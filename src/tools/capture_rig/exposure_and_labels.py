@@ -400,6 +400,27 @@ class AdvancedLabelCatalog:
             raise ExposureContractError("catalog keys must match REQUIRED_JARGON_KEYS")
         if not all(isinstance(entry, AdvancedLabelEntry) for entry in catalog.values()):
             raise ExposureContractError("catalog entries must be AdvancedLabelEntry")
+        # Recompute every loader rule from the entries themselves: a hand-built
+        # catalog must not bypass the field, key, and tooltip checks.
+        for key, entry in catalog.items():
+            fields = (entry.jargon_term, entry.plain_label, entry.tooltip)
+            if entry.key != key or not all(isinstance(field, str) for field in fields):
+                raise ExposureContractError(f"invalid label entry for {key!r}")
+            jargon, plain, tip = (field.strip() for field in fields)
+            if (
+                not jargon
+                or not plain
+                or plain.casefold() == jargon.casefold()
+                or len(tip) < 25
+            ):
+                raise ExposureContractError(f"invalid label entry for {key!r}")
+        if (
+            "db" not in catalog["gain"].tooltip.lower()
+            or "ms" not in catalog["auto_exposure"].tooltip.lower()
+        ):
+            raise ExposureContractError(
+                "gain (dB) and auto_exposure (ms/us) tooltips must state units"
+            )
         self._entries = catalog
 
     def keys(self) -> tuple[str, ...]:

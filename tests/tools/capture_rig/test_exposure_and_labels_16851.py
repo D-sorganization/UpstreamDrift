@@ -335,6 +335,60 @@ def test_non_mapping_label_catalog_entries_raise_contract_error(
         AdvancedLabelCatalog(cast(dict[str, AdvancedLabelEntry], bad_entries))
 
 
+def test_forged_label_catalog_entries_raise_contract_error() -> None:
+    catalog = load_advanced_label_catalog()
+    valid = {key: catalog.resolve(key) for key in REQUIRED_JARGON_KEYS}
+    mode = valid["mode"]
+    forged_variants = [
+        # Non-string field.
+        {
+            **valid,
+            "mode": AdvancedLabelEntry(
+                "mode", cast(str, 1), mode.plain_label, mode.tooltip
+            ),
+        },
+        # Entry key disagrees with the mapping key.
+        {
+            **valid,
+            "mode": AdvancedLabelEntry(
+                "gain", mode.jargon_term, mode.plain_label, mode.tooltip
+            ),
+        },
+        # Empty plain label.
+        {
+            **valid,
+            "mode": AdvancedLabelEntry("mode", mode.jargon_term, "", mode.tooltip),
+        },
+        # Plain label identical to the jargon term.
+        {
+            **valid,
+            "mode": AdvancedLabelEntry(
+                "mode", mode.jargon_term, mode.jargon_term.casefold(), mode.tooltip
+            ),
+        },
+        # Stub tooltip.
+        {
+            **valid,
+            "mode": AdvancedLabelEntry(
+                "mode", mode.jargon_term, mode.plain_label, "short"
+            ),
+        },
+        # Gain tooltip without the dB unit.
+        {
+            **valid,
+            "gain": AdvancedLabelEntry(
+                "gain",
+                valid["gain"].jargon_term,
+                valid["gain"].plain_label,
+                "x" * 40,
+            ),
+        },
+    ]
+    for forged in forged_variants:
+        with pytest.raises(ExposureContractError):
+            AdvancedLabelCatalog(forged)
+
+
 def test_non_string_slider_unit_raises_contract_error() -> None:
     with pytest.raises(ExposureContractError):
         BindCachedSliderSpec(cast(str, 5), 0.0, 10.0, 1.0, 10)
