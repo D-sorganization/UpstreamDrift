@@ -160,11 +160,11 @@ def _has_verified_locator(loc: str, access_channel: str) -> bool:
     """
     if _UNVERIFIED_RE.search(loc):
         return False
-    if _is_page_loc(loc):
-        return True
+    if access_channel == "primary_pdf_text":
+        return _is_page_loc(loc)
     if access_channel not in _PRIMARY_TEXT_CHANNELS:
         return False
-    return bool(_SECTION_ANCHOR_RE.search(loc))
+    return _is_page_loc(loc) or bool(_SECTION_ANCHOR_RE.search(loc))
 
 
 def _iter_numbers(value: Any) -> Iterator[int | float]:
@@ -316,7 +316,13 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
         hdr, _, body = re.split(r"(?m)^##\s+", raw_sec, maxsplit=1)[0].partition("\n")
         key = re.split(r"[\s\u2014-]+", hdr.strip(), maxsplit=1)[0]
         _check(bool(key), "Citation block heading must have a key")
-        meta = {bm.group(1): bm.group(2).strip() for bm in _BULLET_RE.finditer(body)}
+        meta: dict[str, str] = {}
+        for bm in _BULLET_RE.finditer(body):
+            _check(
+                bm.group(1) not in meta,
+                f"{key}: duplicate {bm.group(1)} bullet",
+            )
+            meta[bm.group(1)] = bm.group(2).strip()
         doi = meta.get("doi", "")
         _check(
             doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
@@ -375,6 +381,10 @@ def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
         raise ProvenanceValidationError(
             f"block {block_index}: invalid JSON ({err})"
         ) from err
+    except RecursionError as err:
+        raise ProvenanceValidationError(
+            f"block {block_index}: JSON nesting too deep"
+        ) from err
     _check(
         isinstance(parsed, dict),
         f"block {block_index}: JSON block must be an object",
@@ -400,6 +410,8 @@ def _audit_one_json_block(
     sid_raw, tid_raw = data.get("source_id", ""), data.get("table_id", "")
     _check(isinstance(sid_raw, str), "source_id must be a string")
     _check(isinstance(tid_raw, str), "table_id must be a string")
+    _check(bool(sid_raw.strip()), "source_id must be non-empty")
+    _check(bool(tid_raw.strip()), "table_id must be non-empty")
     sid, tid = sid_raw, tid_raw
     loc_raw = data.get("locator", "")
     _check(
@@ -430,8 +442,11 @@ def _audit_one_json_block(
         f"{key}: access_channel must be a string",
     )
     channel = channel_raw
-    _check_row_leaf_types(rows, key)
-    numbers = [n for row in rows for n in _iter_numbers(row)]
+    try:
+        _check_row_leaf_types(rows, key)
+        numbers = [n for row in rows for n in _iter_numbers(row)]
+    except RecursionError as err:
+        raise ProvenanceValidationError(f"{key}: rows nesting too deep") from err
     try:
         all_finite = all(math.isfinite(n) for n in numbers)
     except OverflowError as err:
@@ -590,6 +605,15 @@ def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
             block.has_page_level_locator == _is_page_loc(block.locator),
             f"{block.citation_key}: forged page-locator flag",
         )
+        if block.verified_from_primary:
+            _check(
+                not _UNVERIFIED_RE.search(block.locator)
+                and (
+                    block.has_page_level_locator
+                    or bool(_SECTION_ANCHOR_RE.search(block.locator))
+                ),
+                f"{block.citation_key}: forged verified locator",
+            )
     _check(
         all(type(k) is str for k in report.owner_action_keys),
         "bad report type: owner_action_keys must hold strings",

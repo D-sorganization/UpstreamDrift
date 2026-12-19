@@ -515,3 +515,65 @@ def test_forged_report_record_fails_closed_in_fully_verified(
 ) -> None:
     with pytest.raises(ProvenanceValidationError):
         is_spn0b_fully_verified(_report_with(block))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    ["unknown", "somewhere in text", "Table 2 pending", "see appendix B"],
+)
+def test_forged_verified_block_without_usable_locator_fails_closed(
+    locator: str,
+) -> None:
+    # The page flag honestly says False, so flag/locator consistency alone
+    # passes; the recomputed verdict must reject a verified block whose
+    # locator is unverified-marked or carries no concrete anchor at all.
+    block = CitationBlockProvenance(
+        "x:T", "10.1234/a", locator, ("ratio",), True, 1, False
+    )
+    with pytest.raises(ProvenanceValidationError):
+        is_spn0b_fully_verified(_report_with(block))
+
+
+def test_json_empty_table_id_fails_closed(tmp_path: Path) -> None:
+    doc = _write_json_doc(
+        tmp_path,
+        _json_block(table_id="", rows=[{"v": 1.0}], locator="p. 4 Table 2"),
+    )
+    with pytest.raises(ProvenanceValidationError, match="table_id"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_verified_block_on_non_primary_channel_fails_closed(
+    tmp_path: Path,
+) -> None:
+    doc = _write_json_doc(
+        tmp_path,
+        _json_block(
+            rows=[{"v": 1.0}],
+            locator="p. 4 Table 2",
+            access_channel="carrier_pigeon",
+        ),
+    )
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_deeply_nested_rows_fail_closed(tmp_path: Path) -> None:
+    nested: object = 1.0
+    for _ in range(2000):
+        nested = [nested]
+    doc = _write_json_doc(
+        tmp_path, _json_block(rows=[{"v": nested}], locator="p. 4 Table 2")
+    )
+    with pytest.raises(ProvenanceValidationError):
+        audit_repo_data_extraction(doc)
+
+
+def test_markdown_duplicate_bullet_fails_closed() -> None:
+    dup = VALID_FIXTURE_MD.replace(
+        "- **locator:** Table I, p. 201\n",
+        "- **locator:** unknown\n- **locator:** Table I, p. 201\n",
+        1,
+    )
+    with pytest.raises(ProvenanceValidationError, match="locator"):
+        parse_and_validate_data_extraction(dup)
