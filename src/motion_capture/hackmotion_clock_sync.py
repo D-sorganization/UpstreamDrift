@@ -8,7 +8,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 from types import MappingProxyType
@@ -30,7 +30,9 @@ _MAC_RE = re.compile(
     r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_PATH_RE = re.compile(r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|/)\.\.(?:/|$))")
+_PATH_RE = re.compile(
+    r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$))"
+)
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _BAD_K_PARTS = ("serial", "bdaddr", "btaddr")
@@ -196,9 +198,12 @@ class ClockSyncModelV1:
         rs, off, dr = self.ref_sensor_ns, self.offset_at_ref_s, self.drift_ppm
         if self.sync_label == "unanchored" or rs is None or off is None or dr is None:
             raise ClockSyncContractError("cannot map unanchored", self.sync_label)
-        dt = np.float64(_ns_diff_s(ns, rs, "dt"))
+        rs_i = _pos_int(rs, "ref_sensor_ns")
+        off_f = _fin_f(off, "offset_at_ref_s", non_neg=False)
+        dr_f = _fin_f(dr, "drift_ppm", non_neg=False)
+        dt = np.float64(_ns_diff_s(ns, rs_i, "dt"))
         m = _fin_f(
-            float(np.float64(off) + np.float64(dr * 1e-6) * dt),
+            float(np.float64(off_f) + np.float64(dr_f * 1e-6) * dt),
             "mapped_offset_s",
             non_neg=False,
         )
@@ -412,17 +417,24 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s", json_num=True)
     unc = _fin_f(m.uncertainty_s, "uncertainty_s", json_num=True)
     exp_mx = max((abs(r) for r in res_vals), default=0.0)
-    exp_rms = math.sqrt(math.fsum(r * r for r in res_vals) / len(res_vals))
+    if exp_mx == 0.0:
+        exp_rms = 0.0
+    else:
+        exp_rms = exp_mx * math.sqrt(
+            math.fsum((r / exp_mx) ** 2 for r in res_vals) / len(res_vals)
+        )
     _guard(
-        abs(rms - exp_rms) <= 1e-9 * max(rms, exp_rms)
+        math.isfinite(exp_rms)
+        and abs(rms - exp_rms) <= 1e-9 * max(rms, exp_rms)
         and abs(mx - exp_mx) <= 1e-9 * max(mx, exp_mx),
         "rms/max_abs do not recompute from residuals",
         m,
     )
-    if m.sync_label == "anchored_2tap":
-        scale = math.fsum(abs(r) for r in res_vals)
+    if m.sync_label == "anchored_2tap" and exp_mx > 0.0:
+        norm_sum = math.fsum(r / exp_mx for r in res_vals)
+        norm_scale = math.fsum(abs(r) / exp_mx for r in res_vals)
         _guard(
-            abs(math.fsum(res_vals)) <= 1e-9 * scale,
+            abs(norm_sum) <= 1e-9 * norm_scale,
             "2-tap residuals are not zero-mean",
             m,
         )
@@ -560,6 +572,12 @@ def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
         sw_tup = _validate_swings(manifest.swings)
         pl, dig = _digest(sid, c_ns, cs, sw_tup, manifest.metadata)
         _scan(pl, "$", allow_manifest_root=True)
-    except (ClockSyncContractError, ValueError, TypeError, AttributeError):
+    except (
+        ClockSyncContractError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+    ):
         return False
     return hmac.compare_digest(dig, manifest.manifest_sha256)

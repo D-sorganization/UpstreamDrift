@@ -352,6 +352,8 @@ def test_builder_and_inputs_reject_bool_wrong_types_and_raw_smuggling() -> None:
         {"contains_raw_capture": True},
         {"imu_raw_samples": [1]},
         {"path": "C:/Users/dev/cap.json"},
+        {"path": r"..\secret.txt"},
+        {"path": r"sub\..\secret.txt"},
     ):
         with pytest.raises(hcs.ManifestSanitizationError):
             hcs.sanitize_manifest_mapping(bad_meta)
@@ -373,3 +375,51 @@ def test_rejects_complex_and_non_json_numpy_scalars() -> None:
                 clock_sync=good,
                 swings=forged_sw,
             )
+
+
+def test_scaled_rms_rejects_overflow_and_underflow_forgeries() -> None:
+    good = _two_tap_model()
+    mf = _seal(good)
+    forged_overflow = dataclasses.replace(
+        good,
+        residuals_s=(1e200, -1e200),
+        rms_residual_s=0.0,
+        max_abs_residual_s=1e200,
+        uncertainty_s=0.005,
+        meets_15ms_threshold=True,
+    )
+    forged_underflow = dataclasses.replace(
+        good,
+        residuals_s=(1e-200, -1e-200),
+        rms_residual_s=0.0,
+        max_abs_residual_s=1e-200,
+        uncertainty_s=0.005,
+        meets_15ms_threshold=True,
+    )
+    for model in (forged_overflow, forged_underflow):
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(model)
+        assert (
+            hcs.verify_bundle_manifest_digest(dataclasses.replace(mf, clock_sync=model))
+            is False
+        )
+    extreme = dataclasses.replace(
+        good,
+        residuals_s=(1e308, -1e308),
+        rms_residual_s=1e308,
+        max_abs_residual_s=1e308,
+        uncertainty_s=1e308,
+        meets_15ms_threshold=False,
+    )
+    assert (
+        hcs.verify_bundle_manifest_digest(dataclasses.replace(mf, clock_sync=extreme))
+        is False
+    )
+    assert hcs.verify_bundle_manifest_digest(_seal(extreme)) is True
+    for bad_map_model in (
+        dataclasses.replace(good, offset_at_ref_s=True),
+        dataclasses.replace(good, drift_ppm=float("nan")),
+        dataclasses.replace(good, ref_sensor_ns=True),
+    ):
+        with pytest.raises(hcs.ClockSyncContractError):
+            bad_map_model.map_sensor_ns_to_host_offset_s(15 * _G)
