@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -147,7 +147,7 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.getByText('t = 0.20s')).toBeInTheDocument();
     expect(delta.textContent).toBe('-4.0 deg');
     fireEvent.change(slider, { target: { value: '4' } });
-    expect(delta.textContent).toBe('-0.0 deg');
+    expect(delta.textContent).toBe('+0.0 deg');
     fireEvent.change(slider, { target: { value: '1' } });
     expect(delta.textContent).toBe('+3.5 deg');
   });
@@ -165,10 +165,10 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.queryByTestId('claude-handoff-payload')).toBeNull();
   });
 
-  it('renders the empty-frames fallback without a scrubber or payload control', () => {
+  it('P2-2: fails closed with fixture-refusal on empty frames array', () => {
     render(<ComparisonReplayViewer fixture={{ ...SAMPLE_FIXTURE, frames: [] }} />);
 
-    expect(screen.getByText('No replay frames available.')).toBeInTheDocument();
+    expect(screen.getByTestId('fixture-refusal')).toBeInTheDocument();
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.queryByRole('button', { name: /Ask Claude/i })).toBeNull();
   });
@@ -331,5 +331,180 @@ describe('ComparisonReplayViewer (#15800)', () => {
       },
       /provenance\.allowlisted/,
     );
+  });
+
+  const makeValidFixture = (): ComparisonReplayFixture =>
+    structuredClone(SAMPLE_FIXTURE) as ComparisonReplayFixture;
+
+  it('P0-1: renders fixture-refusal instead of throwing when frames or trunkAngleDeg is null', () => {
+    const nullFrames = { ...makeValidFixture(), frames: null as unknown as ComparisonReplayFixture['frames'] };
+    expect(() => render(<ComparisonReplayViewer fixture={nullFrames} />)).not.toThrow();
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+    cleanup();
+
+    const badAngles = makeValidFixture();
+    badAngles.frames[0] = {
+      ...badAngles.frames[0],
+      trunkAngleDeg: null as unknown as [number, number],
+    };
+    expect(() => render(<ComparisonReplayViewer fixture={badAngles} />)).not.toThrow();
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+  });
+
+  it('P0-2: rejects non-array frames, null provenance, wrong-length tuples, and array-like points', () => {
+    const cases: unknown[] = [
+      { ...makeValidFixture(), frames: {} },
+      { ...makeValidFixture(), provenance: null },
+      null,
+      { ...makeValidFixture(), runs: null },
+      { ...makeValidFixture(), events: null },
+      (() => {
+        const fx = makeValidFixture();
+        fx.frames[0].trunkAngleDeg = [10, 20, 99] as unknown as [number, number];
+        return fx;
+      })(),
+      (() => {
+        const fx = makeValidFixture();
+        fx.frames[0].skeletons2d = null as unknown as ComparisonReplayFixture['frames'][number]['skeletons2d'];
+        return fx;
+      })(),
+      (() => {
+        const fx = makeValidFixture();
+        fx.frames[0].skeletons2d[0][0] = { length: 2, 0: 0, 1: 0 } as unknown as [number, number];
+        return fx;
+      })(),
+      (() => {
+        const fx = makeValidFixture();
+        fx.frames[0] = null as unknown as ComparisonReplayFixture['frames'][number];
+        return fx;
+      })(),
+    ];
+    for (const fx of cases) {
+      expect(() => render(<ComparisonReplayViewer fixture={fx as ComparisonReplayFixture} />)).not.toThrow();
+      expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it('P1-1: rejects bool/blank/whitespace-duplicate run ids, __proto__, and blank version/provenance', () => {
+    const cases: unknown[] = [
+      { ...makeValidFixture(), version: '   ' },
+      { ...makeValidFixture(), version: 1 },
+      { ...makeValidFixture(), provenance: { sourceRepo: '', upstreamCommit: 'abc', allowlisted: true } },
+      { ...makeValidFixture(), provenance: { sourceRepo: 'repo', upstreamCommit: '   ', allowlisted: true } },
+      {
+        ...makeValidFixture(),
+        runs: [
+          { id: true as unknown as string, label: 'A' },
+          { id: false as unknown as string, label: 'B' },
+        ],
+      },
+      {
+        ...makeValidFixture(),
+        runs: [
+          { id: 'run-1', label: 'A' },
+          { id: ' run-1 ', label: 'B' },
+        ],
+      },
+      {
+        ...makeValidFixture(),
+        runs: [
+          { id: '__proto__', label: 'A' },
+          { id: 'run-2', label: 'B' },
+        ],
+      },
+      {
+        ...makeValidFixture(),
+        runs: [
+          { id: 'run-1', label: '  ' },
+          { id: 'run-2', label: 'B' },
+        ],
+      },
+      { ...makeValidFixture(), runs: [null, { id: 'run-2', label: 'B' }] },
+    ];
+    for (const fx of cases) {
+      expect(() => render(<ComparisonReplayViewer fixture={fx as ComparisonReplayFixture} />)).not.toThrow();
+      expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it('P1-2: rejects non-monotonic or duplicate frame timestamps and inverted/out-of-range events', () => {
+    const nonMono = makeValidFixture();
+    nonMono.frames[0].tS = 0.5;
+    nonMono.frames[1].tS = 0.2;
+    render(<ComparisonReplayViewer fixture={nonMono} />);
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+    cleanup();
+
+    const duplicate = makeValidFixture();
+    duplicate.frames[1].tS = duplicate.frames[0].tS;
+    render(<ComparisonReplayViewer fixture={duplicate} />);
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+    cleanup();
+
+    const negative = makeValidFixture();
+    negative.frames[0].tS = -0.1;
+    render(<ComparisonReplayViewer fixture={negative} />);
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+    cleanup();
+
+    const inverted = { ...makeValidFixture(), events: { topOfSwingS: 0.8, impactS: 0.2 } };
+    render(<ComparisonReplayViewer fixture={inverted} />);
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+    cleanup();
+
+    const outOfRange = { ...makeValidFixture(), events: { topOfSwingS: 0.15, impactS: 9999 } };
+    render(<ComparisonReplayViewer fixture={outOfRange} />);
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+  });
+
+  it('P1-3: normalizes -0.0 to +0.0 deg in delta readout', () => {
+    const fx = makeValidFixture();
+    fx.frames[0].trunkAngleDeg = [10.04, 10.0];
+    render(<ComparisonReplayViewer fixture={fx} />);
+    expect(screen.queryByText(/-0\.0 deg/)).toBeNull();
+    expect(screen.getByText(/\+0\.0 deg/)).toBeTruthy();
+    cleanup();
+
+    const fx2 = makeValidFixture();
+    fx2.frames[0].trunkAngleDeg = [10.001, 10.0];
+    render(<ComparisonReplayViewer fixture={fx2} />);
+    const payload = openPayload();
+    expect(Object.is(payload.deltaDeg, -0)).toBe(false);
+    expect(payload.deltaDeg).toBe(0);
+  });
+
+  it('P1-4: resets frameIndex and selectedEvent when fixture changes', () => {
+    const fxA = makeValidFixture();
+    const { rerender } = render(<ComparisonReplayViewer fixture={fxA} />);
+    fireEvent.click(screen.getByRole('button', { name: /impact/i }));
+    expect(Number((screen.getByRole('slider') as HTMLInputElement).value)).toBe(2);
+
+    const fxB = {
+      ...makeValidFixture(),
+      version: '1.0-b',
+      runs: [
+        { id: 'run-c', label: 'C' },
+        { id: 'run-d', label: 'D' },
+      ] as [ComparisonReplayFixture['runs'][number], ComparisonReplayFixture['runs'][number]],
+    };
+    rerender(<ComparisonReplayViewer fixture={fxB} />);
+    const slider = screen.getByRole('slider') as HTMLInputElement;
+    expect(Number(slider.value)).toBe(0);
+    const payload = openPayload();
+    expect(payload.event).toBe('scrub');
+  });
+
+  it('P2-1: avoids -0.0 and NaN in rendered SVG polyline coordinates', () => {
+    const fx = makeValidFixture();
+    fx.frames[0].skeletons2d[0] = [
+      [-1.2505, 1.4005],
+      [0, 0],
+    ];
+    const { container } = render(<ComparisonReplayViewer fixture={fx} />);
+    const points = container.querySelector('polyline')?.getAttribute('points') ?? '';
+    expect(points).not.toContain('-0.0');
+    expect(points).not.toContain('NaN');
   });
 });

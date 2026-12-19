@@ -32,9 +32,30 @@ export interface ComparisonReplayViewerProps {
   fixture: ComparisonReplayFixture;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isFinitePair(value: unknown): value is [number, number] {
+  return Array.isArray(value) && value.length === 2 && isFiniteNumber(value[0]) && isFiniteNumber(value[1]);
+}
+
+/** Collapses -0 to canonical +0 so readouts and payloads never emit "-0". */
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
 function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): number {
-  if (frames.length === 0) {
-    return 0;
+  if (!Array.isArray(frames) || frames.length === 0 || !Number.isFinite(targetS)) {
+    throw new RangeError('findNearestFrameIndex requires non-empty frames and a finite targetS');
   }
   let bestIdx = 0;
   let bestDiff = Math.abs(frames[0].tS - targetS);
@@ -53,37 +74,97 @@ function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): numb
  * Returns a message naming the offending field, or null when the fixture is valid.
  */
 function validateFixture(fixture: ComparisonReplayFixture): string | null {
-  if (!Array.isArray(fixture.runs) || fixture.runs.length !== 2) {
-    return 'runs: expected two runs';
+  const raw: unknown = fixture;
+  if (!isRecord(raw)) {
+    return 'fixture must be an object';
   }
-  const [runA, runB] = fixture.runs;
-  if (runA.id === runB.id) {
-    return `runs: duplicate run id "${runA.id}"`;
+  if (!isNonEmptyString(raw.version)) {
+    return 'version must be a non-empty string';
   }
-  if (fixture.provenance.allowlisted !== true) {
+  if (!isRecord(raw.provenance)) {
+    return 'provenance must be an object';
+  }
+  if (!isNonEmptyString(raw.provenance.sourceRepo)) {
+    return 'provenance.sourceRepo must be a non-empty string';
+  }
+  if (!isNonEmptyString(raw.provenance.upstreamCommit)) {
+    return 'provenance.upstreamCommit must be a non-empty string';
+  }
+  if (raw.provenance.allowlisted !== true) {
     return 'provenance.allowlisted must be true';
   }
-  if (!Number.isFinite(fixture.events.topOfSwingS)) {
+  if (!Array.isArray(raw.runs) || raw.runs.length !== 2) {
+    return 'runs: expected two runs';
+  }
+  const [runA, runB] = raw.runs as unknown[];
+  if (!isRecord(runA) || !isRecord(runB)) {
+    return 'runs: each run must be an object';
+  }
+  if (!isNonEmptyString(runA.id) || !isNonEmptyString(runA.label)) {
+    return 'runs[0] must have non-empty string id and label';
+  }
+  if (!isNonEmptyString(runB.id) || !isNonEmptyString(runB.label)) {
+    return 'runs[1] must have non-empty string id and label';
+  }
+  const trimmedIds = [runA.id.trim(), runB.id.trim()];
+  if (trimmedIds[0] === trimmedIds[1]) {
+    return `runs: duplicate run id "${runA.id}"`;
+  }
+  if (trimmedIds.includes('__proto__')) {
+    return 'runs: run id "__proto__" is not allowed';
+  }
+  if (!isRecord(raw.events)) {
+    return 'events must be an object';
+  }
+  if (!isFiniteNumber(raw.events.topOfSwingS)) {
     return 'events.topOfSwingS must be a finite number';
   }
-  if (!Number.isFinite(fixture.events.impactS)) {
+  if (!isFiniteNumber(raw.events.impactS)) {
     return 'events.impactS must be a finite number';
   }
-  for (let i = 0; i < fixture.frames.length; i += 1) {
-    const frame = fixture.frames[i];
-    if (!Number.isFinite(frame.tS)) {
+  if (!(raw.events.topOfSwingS < raw.events.impactS)) {
+    return 'events.topOfSwingS must be before events.impactS';
+  }
+  if (!Array.isArray(raw.frames) || raw.frames.length === 0) {
+    return 'frames: expected at least one frame';
+  }
+  let previousTS = -Infinity;
+  for (let i = 0; i < raw.frames.length; i += 1) {
+    const frame: unknown = raw.frames[i];
+    if (!isRecord(frame)) {
+      return `frames[${i}] must be an object`;
+    }
+    if (!isFiniteNumber(frame.tS)) {
       return `frames[${i}].tS must be a finite number`;
     }
-    if (!Number.isFinite(frame.trunkAngleDeg[0])) {
+    if (frame.tS < 0) {
+      return `frames[${i}].tS must be >= 0`;
+    }
+    if (!(frame.tS > previousTS)) {
+      return `frames[${i}].tS must be strictly increasing`;
+    }
+    previousTS = frame.tS;
+    if (!Array.isArray(frame.trunkAngleDeg) || frame.trunkAngleDeg.length !== 2) {
+      return `frames[${i}].trunkAngleDeg must be a pair of finite numbers`;
+    }
+    if (!isFiniteNumber(frame.trunkAngleDeg[0])) {
       return `frames[${i}].trunkAngleDeg[0] must be a finite number`;
     }
-    if (!Number.isFinite(frame.trunkAngleDeg[1])) {
+    if (!isFiniteNumber(frame.trunkAngleDeg[1])) {
       return `frames[${i}].trunkAngleDeg[1] must be a finite number`;
     }
     const skeletonError = validateSkeletons(frame.skeletons2d, i);
     if (skeletonError !== null) {
       return skeletonError;
     }
+  }
+  const firstFrame = raw.frames[0] as Record<string, unknown>;
+  const lastFrame = raw.frames[raw.frames.length - 1] as Record<string, unknown>;
+  if (
+    raw.events.topOfSwingS < (firstFrame.tS as number) ||
+    raw.events.impactS > (lastFrame.tS as number)
+  ) {
+    return 'events must lie within the frame time range';
   }
   return null;
 }
@@ -94,30 +175,55 @@ function validateFixture(fixture: ComparisonReplayFixture): string | null {
  * infinite coordinate makes the browser drop the polyline, so one run's
  * skeleton would vanish while the readout still looks valid.
  */
-function validateSkeletons(skeletons: ComparisonFrame['skeletons2d'], i: number): string | null {
+function validateSkeletons(skeletons: unknown, i: number): string | null {
+  if (!Array.isArray(skeletons)) {
+    return `frames[${i}].skeletons2d must have exactly two run point lists`;
+  }
   for (let r = 0; r < 2; r += 1) {
-    const points = skeletons[r];
+    const points: unknown = skeletons[r];
     if (!Array.isArray(points) || points.length < 2) {
       return `frames[${i}].skeletons2d[${r}] must be a list of at least two points`;
     }
     for (let j = 0; j < points.length; j += 1) {
-      const point = points[j];
-      if (point.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+      if (!isFinitePair(points[j])) {
         return `frames[${i}].skeletons2d[${r}][${j}] must be a pair of finite numbers`;
       }
     }
+  }
+  if (skeletons.length !== 2) {
+    return `frames[${i}].skeletons2d must have exactly two run point lists`;
   }
   return null;
 }
 
 function formatSignedDelta(delta: number): string {
-  const sign = delta >= 0 ? '+' : '';
-  return `${sign}${delta.toFixed(1)} deg`;
+  if (!Number.isFinite(delta)) {
+    throw new RangeError('formatSignedDelta requires a finite delta');
+  }
+  const rounded = normalizeZero(Number(delta.toFixed(1)));
+  const sign = rounded >= 0 ? '+' : '';
+  return `${sign}${rounded.toFixed(1)} deg`;
+}
+
+const PROJECTION_ORIGIN_X = 100;
+const PROJECTION_ORIGIN_Y = 140;
+const PROJECTION_SCALE_X = 80;
+const PROJECTION_SCALE_Y = 100;
+
+function formatProjectionCoordinate(value: number): string {
+  return normalizeZero(Number(value.toFixed(1))).toFixed(1);
 }
 
 function toPolylinePoints(coords: Array<[number, number]>): string {
   return coords
-    .map(([x, y]) => `${(100 + x * 80).toFixed(1)},${(140 - y * 100).toFixed(1)}`)
+    .map(([x, y]) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        throw new RangeError('toPolylinePoints requires finite coordinates');
+      }
+      const px = PROJECTION_ORIGIN_X + x * PROJECTION_SCALE_X;
+      const py = PROJECTION_ORIGIN_Y - y * PROJECTION_SCALE_Y;
+      return `${formatProjectionCoordinate(px)},${formatProjectionCoordinate(py)}`;
+    })
     .join(' ');
 }
 
@@ -130,33 +236,50 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
   const [selectedEvent, setSelectedEvent] = useState<MarkerEvent | null>(null);
   const [showClaudePayload, setShowClaudePayload] = useState(false);
 
-  const safeIndex = Math.min(Math.max(frameIndex, 0), Math.max(fixture.frames.length - 1, 0));
-  const frame = fixture.frames[safeIndex];
-  // A malformed `runs` list is a refusal, not a render: destructuring an absent
-  // second run here would blank the component on `undefined.id` before
-  // `validateFixture` can name the field.
-  const [runA, runB]: Array<ComparisonRunMeta | undefined> = Array.isArray(fixture.runs)
-    ? fixture.runs
-    : [];
+  // Reset transient UI state whenever a new fixture arrives so frame/event
+  // selection from the previous fixture cannot leak into the handoff payload.
+  const [previousFixture, setPreviousFixture] = useState(fixture);
+  if (previousFixture !== fixture) {
+    setPreviousFixture(fixture);
+    setFrameIndex(0);
+    setSelectedEvent(null);
+    setShowClaudePayload(false);
+  }
+
+  // Validate before any field dereference: malformed runtime payloads must
+  // render the refusal instead of throwing TypeError in derived state.
+  const fixtureError = validateFixture(fixture);
+  const isValid = fixtureError === null;
+  const validFrames: ComparisonFrame[] = isValid && Array.isArray(fixture.frames) ? fixture.frames : [];
+  const [runA, runB]: Array<ComparisonRunMeta | undefined> =
+    isValid && Array.isArray(fixture.runs) ? fixture.runs : [];
+  const validProvenance = isValid ? fixture.provenance : null;
+
+  const rawIndex = Number.isFinite(frameIndex) ? Math.trunc(frameIndex) : 0;
+  const safeIndex = Math.min(Math.max(rawIndex, 0), Math.max(validFrames.length - 1, 0));
+  const frame: ComparisonFrame | undefined = validFrames[safeIndex];
 
   const deltaDeg = frame ? frame.trunkAngleDeg[1] - frame.trunkAngleDeg[0] : 0;
 
   const eventTimeS =
-    selectedEvent === 'impact'
-      ? fixture.events.impactS
-      : selectedEvent === 'topOfSwing'
-        ? fixture.events.topOfSwingS
-        : null;
+    !isValid || selectedEvent === null
+      ? null
+      : selectedEvent === 'impact'
+        ? fixture.events.impactS
+        : fixture.events.topOfSwingS;
 
   const jumpToEvent = (event: MarkerEvent) => {
+    if (!isValid) {
+      return;
+    }
     const targetS = event === 'impact' ? fixture.events.impactS : fixture.events.topOfSwingS;
-    setFrameIndex(findNearestFrameIndex(fixture.frames, targetS));
+    setFrameIndex(findNearestFrameIndex(validFrames, targetS));
     setSelectedEvent(event);
   };
 
   const handoffPayload = useMemo(
     () =>
-      frame && runA && runB
+      isValid && frame && runA && runB
         ? {
             event: selectedEvent ?? 'scrub',
             eventTimeS,
@@ -165,19 +288,19 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
               [runA.id]: frame.trunkAngleDeg[0],
               [runB.id]: frame.trunkAngleDeg[1],
             },
-            deltaDeg: Number(deltaDeg.toFixed(2)),
-            provenance: fixture.provenance,
+            deltaDeg: normalizeZero(Number(deltaDeg.toFixed(2))),
+            provenance: validProvenance,
           }
         : null,
-    [selectedEvent, eventTimeS, deltaDeg, fixture.provenance, frame, runA, runB],
+    [selectedEvent, eventTimeS, deltaDeg, isValid, frame, runA, runB, validProvenance],
   );
 
-  const fixtureError = validateFixture(fixture);
-  const refusal = fixtureError ?? (!runA || !runB ? 'runs: expected two runs' : null);
-  if (refusal !== null || !runA || !runB) {
+  if (!isValid || !runA || !runB) {
     return (
       <section aria-label="Comparison Replay Viewer">
-        <p data-testid="fixture-refusal">Invalid replay fixture: {refusal}.</p>
+        <p data-testid="fixture-refusal">
+          Invalid replay fixture: {fixtureError ?? 'runs: expected two runs'}.
+        </p>
       </section>
     );
   }
@@ -185,7 +308,7 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
   if (!frame) {
     return (
       <section aria-label="Comparison Replay Viewer">
-        <p>No replay frames available.</p>
+        <p data-testid="fixture-refusal">Invalid replay fixture: frames: expected at least one frame.</p>
       </section>
     );
   }
@@ -238,10 +361,11 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
           id="comparison-scrubber"
           type="range"
           min={0}
-          max={fixture.frames.length - 1}
+          max={validFrames.length - 1}
           value={safeIndex}
           onChange={(e) => {
-            setFrameIndex(Number(e.target.value));
+            const next = Number(e.target.value);
+            setFrameIndex(Number.isFinite(next) ? Math.trunc(next) : 0);
             setSelectedEvent(null);
           }}
           className="flex-1"
