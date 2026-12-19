@@ -311,3 +311,13 @@ def test_deeply_nested_list_raises_contract_error_not_recursion() -> None:
     clip = dataclasses.replace(_make_replay_clip(nq=52), times_s=nested)
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_self_referencing_list_raises_contract_error_not_hang() -> None:
+    slot = _make_slot(0)
+    cyclic: list[Any] = []
+    cyclic.append(cyclic)
+    changes: dict[str, Any] = {"times_s": cyclic}
+    clip = dataclasses.replace(_make_replay_clip(nq=52), **changes)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)

@@ -166,13 +166,21 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
 
 
 def _has_bool(obj: object) -> bool:
-    """Return True when a list or tuple (at any depth) holds a bool element."""
+    """Return True when a list or tuple (at any depth) holds a bool element.
+
+    Containers already walked are skipped, so a self-referencing list (which
+    NumPy rejects as a non-array) terminates here instead of looping forever.
+    """
     stack: list[object] = [obj]
+    seen: set[int] = set()
     while stack:
         cur = stack.pop()
         if isinstance(cur, (bool, np.bool_)):
             return True
         if isinstance(cur, (list, tuple)):
+            if id(cur) in seen:
+                continue
+            seen.add(id(cur))
             stack.extend(cur)
     return False
 
