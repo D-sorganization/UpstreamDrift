@@ -22,6 +22,8 @@ SRC_MODULE = (
     / "src/shared/python/model_appearance/golfer_mesh_watertight_gate.py"
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _make_closed_box(
     dx: float = 0.20, dy: float = 0.16, dz: float = 0.24, z_min: float = 0.0
