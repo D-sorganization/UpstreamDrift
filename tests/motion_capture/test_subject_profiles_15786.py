@@ -140,6 +140,28 @@ def test_numpy_real_scalars_normalize_to_float_and_numpy_bool_fails_closed() -> 
             SubjectProfile(**{**_GOOD, "height_m": bad_bool})
 
 
+@pytest.mark.parametrize(
+    ("height_m", "mass_kg"),
+    [(1.20, 35.0), (2.30, 180.0), (1.20, 180.0), (2.30, 35.0)],
+)
+def test_canonical_profile_accepts_inclusive_physiological_boundaries(
+    height_m: float, mass_kg: float
+) -> None:
+    profile = SubjectProfile(
+        subject_id="probe", handedness="right", height_m=height_m, mass_kg=mass_kg
+    )
+    assert (profile.height_m, profile.mass_kg) == (height_m, mass_kg)
+
+
+@pytest.mark.parametrize("field", ["height_m", "mass_kg"])
+@pytest.mark.parametrize("bad", [10**400, -(10**400), 1e308 * 2])
+def test_canonical_profile_rejects_overflowing_measurements_as_value_error(
+    field: str, bad: Any
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        SubjectProfile(**{**_GOOD, field: bad})
+
+
 def test_forged_mass_in_a_saved_profile_is_refused(tmp_path: Path) -> None:
     profile = capture_o_profile()
     save_artifact(tmp_path, profile)
