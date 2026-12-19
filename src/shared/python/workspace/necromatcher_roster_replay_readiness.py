@@ -1,0 +1,359 @@
+"""Read-only NecroMatcher 19-golfer roster and swing-replay readiness verifier."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from src.shared.python.contracts import ContractViolationError
+
+SCHEMA_VERSION: str = "necromatcher-roster-replay-readiness/1"
+ALLOWED_WAVES: frozenset[str] = frozenset({"wave_a", "wave_b", "wave_c"})
+# Issue #16432 roster split: Wave A = 7 Legends, Wave B = 8 Classic Tour Icons,
+# Wave C = 4 Modern Tour. Enforced for a full (19-slot) roster only.
+EXPECTED_WAVE_COUNTS: dict[str, int] = {"wave_a": 7, "wave_b": 8, "wave_c": 4}
+ALLOWED_NQ: frozenset[int] = frozenset({44, 52})
+# ADR 0041: an unknown provenance value or badge is refused, never passed through.
+ALLOWED_MASS_PROVENANCE: frozenset[str] = frozenset(
+    {"measured_direct", "unmeasured_historical_estimate"}
+)
+ALLOWED_PROVENANCE_BADGES: frozenset[str] = frozenset(
+    {"observed", "derived", "model_scenario"}
+)
+_SLOT_STR_FIELDS: tuple[str, ...] = (
+    "golfer_slug",
+    "wave_id",
+    "handedness",
+    "inertia_authority",
+    "mass_provenance",
+    "provenance_badge",
+    "uncertainty_note",
+    "appearance_manifest_sha256",
+    "physics_sha256_before",
+    "physics_sha256_after",
+    "manifest_rel_path",
+)
+_CLIP_STR_FIELDS: tuple[str, ...] = (
+    "clip_id",
+    "frame_id",
+    "units",
+    "handedness",
+)
+_ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
+_HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
+_EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+class RosterReplayReadinessError(ContractViolationError, ValueError):
+    """Base error for NecroMatcher roster and replay readiness violations."""
+
+    def __init__(self, message: str, value: object = None) -> None:
+        super().__init__("roster-replay-readiness", message, value)
+
+
+class PhysicsImmutabilityError(RosterReplayReadinessError):
+    """Raised when MuJoCo physics SHA-256 invariance is violated."""
+
+
+class ReplayCompatibilityError(RosterReplayReadinessError):
+    """Raised when kinematic replay trajectory compatibility fails."""
+
+
+class RosterHonestyContractError(RosterReplayReadinessError):
+    """Raised when ADR 0041 historical-uncertainty honesty is violated."""
+
+
+@dataclass(frozen=True, slots=True)
+class GolferPeriodSlotV1:
+    """Immutable descriptor for one NecroMatcher period golfer slot."""
+
+    golfer_slug: str
+    wave_id: str
+    era_decade: int
+    handedness: str
+    stature_m: float
+    total_mass_kg: float
+    expected_nq: int
+    inertia_authority: str
+    mass_provenance: str
+    anatomy_qualified: bool
+    provenance_badge: str
+    uncertainty_note: str
+    appearance_manifest_sha256: str
+    physics_sha256_before: str
+    physics_sha256_after: str
+    manifest_rel_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class KinematicReplayClipV1:
+    """Kinematic driver swing replay trajectory container."""
+
+    clip_id: str
+    frame_id: str
+    units: str
+    handedness: str
+    mirrored_retarget_verified: bool | np.bool_
+    times_s: np.ndarray
+    qpos: np.ndarray
+    jnt_min_rad: np.ndarray
+    jnt_max_rad: np.ndarray
+    phase_indices: tuple[int, int, int, int, int]
+    lead_grip_error_m: np.ndarray
+    trail_grip_error_m: np.ndarray
+    inter_hand_gap_m: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class SlotReplayVerdictV1:
+    """Per-golfer kinematic replay readiness verdict."""
+
+    golfer_slug: str
+    wave_id: str
+    clip_id: str
+    compatible: bool
+    max_quat_norm_error: float
+    max_joint_clamped_fraction: float
+    max_grip_error_m: float
+
+
+@dataclass(frozen=True, slots=True)
+class RosterReplayReadinessReceiptV1:
+    """Deterministic readiness receipt for a NecroMatcher golfer roster."""
+
+    schema_version: str
+    ready: bool
+    golfer_count: int
+    wave_counts: dict[str, int]
+    verdicts: tuple[SlotReplayVerdictV1, ...]
+    receipt_sha256: str
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize receipt to a JSON-compatible dictionary."""
+        return dataclasses.asdict(self)
+
+
+def _req(cond: bool, msg: str) -> None:
+    if not cond:
+        raise RosterReplayReadinessError(msg)
+
+
+def _req_c(cond: bool, msg: str) -> None:
+    if not cond:
+        raise ReplayCompatibilityError(msg)
+
+
+def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
+    _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    if not isinstance(val, (int, float, np.integer, np.floating)):
+        raise RosterReplayReadinessError(f"{name} not numeric", val)
+    try:
+        f = float(val)
+    except OverflowError as exc:
+        raise RosterReplayReadinessError(f"{name} out of float range") from exc
+    _req(math.isfinite(f) and lo <= f <= hi, f"{name} not finite in [{lo}, {hi}]")
+    return 0.0 if f == 0.0 else f
+
+
+def _has_bool(obj: object) -> bool:
+    """Return True when a list or tuple (at any depth) holds a bool element.
+
+    Containers already walked are skipped, so a self-referencing list (which
+    NumPy rejects as a non-array) terminates here instead of looping forever.
+    """
+    stack: list[object] = [obj]
+    seen: set[int] = set()
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (bool, np.bool_)):
+            return True
+        if isinstance(cur, (list, tuple)):
+            if id(cur) in seen:
+                continue
+            seen.add(id(cur))
+            stack.extend(cur)
+    return False
+
+
+def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
+    _req(not _has_bool(arr), f"{name} must not contain bool elements")
+    try:
+        raw = np.asarray(arr)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
+    _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
+    if raw.dtype == object:
+        _req(
+            not any(isinstance(v, (bool, np.bool_)) for v in raw.flat),
+            f"{name} must not have bool dtype",
+        )
+    try:
+        out = np.array(raw, dtype=np.float64, copy=True)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
+    _req_c(out.ndim == ndim, f"{name} must be {ndim}D")
+    _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
+    out[out == 0.0] = 0.0
+    out.setflags(write=False)
+    return out
+
+
+def _req_sha(val: str, name: str) -> str:
+    _req(isinstance(val, str) and bool(_SHA_RE.match(val)), f"{name} invalid sha256")
+    _req(val != _EMPTY_SHA, f"{name} must not be empty sha256")
+    return val
+
+
+def _req_rel_path(path: str, name: str) -> str:
+    _req(isinstance(path, str) and bool(path.strip()), f"{name} path empty")
+    norm = path.replace("\\", "/")
+    bad = norm.startswith("/") or bool(_DRIVE_RE.match(norm)) or ".." in norm.split("/")
+    _req(
+        not bad and not any(s in norm for s in ("file://", "/Users/", "/home/")),
+        f"{name} bad path",
+    )
+    return path
+
+
+def _validate_slot(s: GolferPeriodSlotV1) -> None:
+    _req(isinstance(s, GolferPeriodSlotV1), "slot must be GolferPeriodSlotV1")
+    for field in _SLOT_STR_FIELDS:
+        _req(isinstance(getattr(s, field), str), f"{field} must be str")
+    _req(isinstance(s.anatomy_qualified, bool), "anatomy_qualified must be bool")
+    _req(isinstance(s.era_decade, int), "era_decade must be int")
+    _req(bool(_SLUG_RE.match(s.golfer_slug)), "golfer_slug must be kebab-case")
+    _req(s.wave_id in ALLOWED_WAVES, f"invalid wave_id: {s.wave_id}")
+    _req(not isinstance(s.era_decade, bool) and s.era_decade in _ERAS, "bad era")
+    _req(s.handedness in _HANDED, "invalid slot handedness")
+    _req_f64(s.stature_m, "stature_m", 1.20, 2.30)
+    _req_f64(s.total_mass_kg, "total_mass_kg", 35.0, 160.0)
+    _req_c(
+        isinstance(s.expected_nq, int)
+        and not isinstance(s.expected_nq, bool)
+        and s.expected_nq in ALLOWED_NQ,
+        "nq",
+    )
+    if s.inertia_authority != "de_leva_1996_table4":
+        raise RosterHonestyContractError("bad inertia_authority")
+    _req_sha(s.appearance_manifest_sha256, "appearance_manifest_sha256")
+    b = _req_sha(s.physics_sha256_before, "physics_sha256_before")
+    a = _req_sha(s.physics_sha256_after, "physics_sha256_after")
+    if b != a:
+        raise PhysicsImmutabilityError("physics_sha256 mutated")
+    _req_rel_path(s.manifest_rel_path, "manifest_rel_path")
+    if s.mass_provenance not in ALLOWED_MASS_PROVENANCE:
+        raise RosterHonestyContractError("unknown mass_provenance", s.mass_provenance)
+    if s.provenance_badge not in ALLOWED_PROVENANCE_BADGES:
+        raise RosterHonestyContractError("unknown provenance_badge", s.provenance_badge)
+    if s.mass_provenance == "unmeasured_historical_estimate" and (
+        s.anatomy_qualified is not False or not s.uncertainty_note.strip()
+    ):
+        raise RosterHonestyContractError("unmeasured_historical_estimate dishonesty")
+
+
+def evaluate_golfer_replay_compatibility(
+    slot: GolferPeriodSlotV1, clip: KinematicReplayClipV1
+) -> SlotReplayVerdictV1:
+    """Verify kinematic replay compatibility and physics/honesty invariants."""
+    _validate_slot(slot)
+    _req(isinstance(clip, KinematicReplayClipV1), "clip must be KinematicReplayClipV1")
+    for field in _CLIP_STR_FIELDS:
+        _req(isinstance(getattr(clip, field), str), f"{field} must be str")
+    _req(isinstance(clip.phase_indices, tuple), "phase_indices must be tuple")
+    _req_c(clip.frame_id == "z_up_rh" and clip.units == "SI", "invalid frame/units")
+    _req_c(clip.handedness in _HANDED, "invalid clip handedness")
+    _req_c(
+        isinstance(clip.mirrored_retarget_verified, (bool, np.bool_)),
+        "mirrored_retarget_verified must be bool",
+    )
+    mirrored = bool(clip.mirrored_retarget_verified)
+    ok_hand = clip.handedness == slot.handedness or mirrored
+    _req_c(ok_hand is True, "handedness mismatch")
+    ts, q = _req_arr(clip.times_s, "times_s", 1), _req_arr(clip.qpos, "qpos", 2)
+    n_t, nq = q.shape
+    _req_c(nq in ALLOWED_NQ and nq == slot.expected_nq, f"nq mismatch: {nq}")
+    _req_c(n_t >= 25 and ts.shape == (n_t,), "invalid trajectory length")
+    mono = bool(np.all(np.diff(ts) > 0.0)) and float(ts[-1] - ts[0]) >= 1.20
+    _req_c(mono, "times_s must be monotonic and >= 1.20 s")
+    jmin = _req_arr(clip.jnt_min_rad, "jnt_min_rad", 1)
+    jmax = _req_arr(clip.jnt_max_rad, "jnt_max_rad", 1)
+    ok_lim = jmin.shape == (nq - 7,) and jmax.shape == (nq - 7,)
+    _req_c(ok_lim and bool(np.all(jmin < jmax)), "bad limits")
+    _req_c(0.55 <= float(q[0, 2]) <= 1.35, "address pelvis Z out of [0.55, 1.35]")
+    q_err = float(np.max(np.abs(np.linalg.norm(q[:, 3:7], axis=1) - 1.0)))
+    _req_c(q_err <= 1e-6, f"quaternion norm drift {q_err}")
+    qa = q[:, 7:]
+    _req_c(bool(np.all(qa >= jmin - 1e-6) and np.all(qa <= jmax + 1e-6)), "joint limit")
+    clamp = float(np.max(np.mean((qa <= jmin + 1e-6) | (qa >= jmax - 1e-6), axis=0)))
+    _req_c(clamp <= 0.05, f"joint saturation {clamp} > 0.05")
+    lead = _req_arr(clip.lead_grip_error_m, "lead_grip_error_m", 1)
+    trail = _req_arr(clip.trail_grip_error_m, "trail_grip_error_m", 1)
+    gap = _req_arr(clip.inter_hand_gap_m, "inter_hand_gap_m", 1)
+    ok_g = lead.shape == (n_t,) and trail.shape == (n_t,) and gap.shape == (n_t,)
+    _req_c(ok_g, "grip shape")
+    _req_c(bool(np.all(lead >= 0.0)) and float(np.max(lead)) <= 0.010, "lead_grip")
+    _req_c(bool(np.all(trail >= 0.0)) and float(np.max(trail)) <= 0.010, "trail_grip")
+    _req_c(bool(np.all((gap >= 0.040) & (gap <= 0.160))), "inter_hand_gap")
+    _req_c(len(clip.phase_indices) == 5, "phase_indices must have 5 indices")
+    i0, i1, i2, i3, i4 = clip.phase_indices
+    ok_i = all(type(i) is int for i in clip.phase_indices)
+    _req_c(ok_i and 0 <= i0 < i1 < i2 < i3 < i4 < n_t, "phase_indices")
+    nrm = np.linalg.norm
+    d0, d1, d2 = nrm(qa[i1] - qa[i0]), nrm(qa[i2] - qa[i1]), nrm(qa[i4] - qa[i1])
+    _req_c(bool(d0 >= 0.40 and d1 >= 0.25 and d2 >= 0.60), "phase collapse")
+    q_e, c_e = 0.0 if q_err == 0.0 else q_err, 0.0 if clamp == 0.0 else clamp
+    g_e = float(max(np.max(lead), np.max(trail)))
+    return SlotReplayVerdictV1(
+        slot.golfer_slug, slot.wave_id, clip.clip_id, True, q_e, c_e, g_e
+    )
+
+
+def evaluate_roster_replay_readiness(
+    slots: Sequence[GolferPeriodSlotV1],
+    clips_by_slug: Mapping[str, KinematicReplayClipV1],
+    *,
+    require_full_roster: bool = True,
+) -> RosterReplayReadinessReceiptV1:
+    """Evaluate readiness across a single-slot probe or full 19-golfer Wave A/B/C roster."""
+    _req(isinstance(require_full_roster, bool), "require_full_roster must be bool")
+    _req(isinstance(slots, (list, tuple)), "slots must be list or tuple")
+    _req(isinstance(clips_by_slug, Mapping), "clips_by_slug must be a Mapping")
+    _req(len(slots) > 0, "slots must not be empty")
+    _req(not require_full_roster or len(slots) == 19, f"need 19, got {len(slots)}")
+    seen: set[str] = set()
+    waves: dict[str, int] = {"wave_a": 0, "wave_b": 0, "wave_c": 0}
+    verdicts: list[SlotReplayVerdictV1] = []
+    for s in slots:
+        _validate_slot(s)
+        _req(s.golfer_slug not in seen, f"duplicate golfer_slug: {s.golfer_slug}")
+        seen.add(s.golfer_slug)
+        _req_c(s.golfer_slug in clips_by_slug, f"missing clip for {s.golfer_slug}")
+        v = evaluate_golfer_replay_compatibility(s, clips_by_slug[s.golfer_slug])
+        verdicts.append(v)
+        waves[s.wave_id] += 1
+    _req(
+        not require_full_roster or waves == EXPECTED_WAVE_COUNTS,
+        f"bad wave split: {waves} != {EXPECTED_WAVE_COUNTS}",
+    )
+    rows = [(v.golfer_slug, v.wave_id, v.clip_id, v.compatible) for v in verdicts]
+    raw = json.dumps(
+        {"s": SCHEMA_VERSION, "w": waves, "v": rows}, separators=(",", ":")
+    )
+    h = hashlib.sha256(raw.encode())
+    for v in verdicts:
+        vals = [v.max_quat_norm_error, v.max_joint_clamped_fraction, v.max_grip_error_m]
+        h.update(np.array(vals, dtype="<f8").tobytes())
+    ok, vt, hx = all(v.compatible for v in verdicts), tuple(verdicts), h.hexdigest()
+    return RosterReplayReadinessReceiptV1(
+        SCHEMA_VERSION, ok, len(verdicts), waves, vt, hx
+    )
