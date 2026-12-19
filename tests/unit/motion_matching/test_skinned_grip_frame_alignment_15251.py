@@ -24,6 +24,8 @@ MODULE_PATH = (
     / "src/shared/python/motion_matching/execution/skinned_grip_frame_alignment.py"
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _make_valid_obs() -> GripFrameAlignmentObservation:
     wrist = WristCutPair(
