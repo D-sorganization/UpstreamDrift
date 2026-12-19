@@ -135,6 +135,14 @@ class PhaseAlignmentMap:
         return (b.tour_time_s - a.tour_time_s) / (b.capture_time_s - a.capture_time_s)
 
     def to_record(self) -> dict[str, Any]:
+        """Serialise the frozen map to a JSON-compatible record.
+
+        Postconditions:
+            The returned dict holds ``anchors`` (ordered list of anchor
+            mappings with name, capture/tour times and uncertainty in
+            seconds), ``min_slope`` and ``max_slope``, and
+            ``from_record(to_record())`` reconstructs an equal map.
+        """
         return {
             "anchors": [
                 {
@@ -151,6 +159,18 @@ class PhaseAlignmentMap:
 
     @classmethod
     def from_record(cls, record: Mapping[str, Any]) -> PhaseAlignmentMap:
+        """Rebuild a map from a record produced by :meth:`to_record`.
+
+        The record is re-validated through the normal constructor, so a
+        tampered record cannot bypass the anchor, monotonicity or slope
+        contracts.
+
+        Raises:
+            TypeError: If ``record`` is not a mapping, its ``anchors`` are
+                not a sequence, or an anchor entry is not a mapping.
+            ValueError: If the decoded anchors or slope bounds violate the
+                map's preconditions.
+        """
         if not isinstance(record, Mapping):
             raise TypeError("record must be a mapping")
         raw = record.get("anchors")
