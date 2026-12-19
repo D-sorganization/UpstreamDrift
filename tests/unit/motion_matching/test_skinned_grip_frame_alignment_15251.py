@@ -154,6 +154,61 @@ def test_rejects_bool_nan_inf_out_of_range_and_wrong_type(mutator) -> None:
         validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))
 
 
+_HUGE_INT = 10**400
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda o: replace(o, address_square_face_roll_deg=_HUGE_INT),
+        lambda o: replace(
+            o,
+            visual_geoms=(
+                VisualGeomSpec(
+                    "lead_hand_skin", contype=0, conaffinity=0, mass_kg=_HUGE_INT
+                ),
+            ),
+        ),
+        lambda o: replace(
+            o,
+            physics=replace(
+                o.physics,
+                baseline_grip_contact={"k": _HUGE_INT},
+                candidate_grip_contact={"k": _HUGE_INT},
+            ),
+        ),
+        lambda o: replace(
+            o,
+            physics=replace(
+                o.physics,
+                baseline_grip_contact={"k": 0.02},
+                candidate_grip_contact={"k": _HUGE_INT},
+            ),
+        ),
+    ],
+)
+def test_oversized_python_int_fails_closed_as_grip_frame_error(mutator) -> None:
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))
+
+
+@pytest.mark.parametrize(
+    "tolerance_field",
+    [
+        "face_ortho_tol_deg",
+        "max_wrist_cut_gap_m",
+        "max_cut_normal_tilt_deg",
+        "physics_atol",
+    ],
+)
+def test_policy_tolerances_fail_closed_on_oversized_python_int(
+    tolerance_field: str,
+) -> None:
+    policy = replace(GripFrameAlignmentPolicy(), **{tolerance_field: _HUGE_INT})
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(_make_valid_obs(), policy)
+
+
 def test_module_ast_has_no_assert_or_print() -> None:
     tree = ast.parse(MODULE_PATH.read_text(encoding="utf-8"))
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]

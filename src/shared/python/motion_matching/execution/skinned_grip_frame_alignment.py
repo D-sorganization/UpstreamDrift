@@ -115,7 +115,12 @@ def _require_finite_float(
         raise GripFrameAlignmentError(
             f"{name} must be a real number, got {type(value).__name__}"
         )
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise GripFrameAlignmentError(
+            f"{name} is not representable as a finite float, got {value!r}"
+        ) from exc
     if not np.isfinite(val):
         raise GripFrameAlignmentError(f"{name} must be finite, got {val}")
     if min_val is not None and val < min_val:
