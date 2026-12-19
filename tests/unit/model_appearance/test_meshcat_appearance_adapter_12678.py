@@ -139,6 +139,18 @@ _CASES = [
         ),
         ERR,
     ),
+    (
+        lambda s: s["segments_m"]["head"].update({"semi_axes_m": np.array(0.5)}),
+        TypeError,
+    ),
+    (
+        lambda s: s["segments_m"]["head"].update({"rot_matrix": np.array(1.0)}),
+        TypeError,
+    ),
+    (
+        lambda s: s["cc0_slots"]["head"].update({"origin_m": np.array(0.0)}),
+        TypeError,
+    ),
 ]
 
 
@@ -149,6 +161,15 @@ def test_dbc_pre_coercion_and_geometry_guards_fail_closed(
     spec = copy.deepcopy(_shared_spec())
     mutator(spec)
     with pytest.raises(exc_type):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+def test_zero_d_ndarray_inputs_fail_with_sequence_type_message() -> None:
+    with pytest.raises(TypeError, match="must be a sequence or ndarray"):
+        maa.srgb_to_linear_rgb(np.array(0.5))
+    spec = copy.deepcopy(_shared_spec())
+    spec["segments_m"]["head"]["rot_matrix"] = np.array(1.0)
+    with pytest.raises(TypeError, match="must be a sequence or ndarray"):
         maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
 
 
@@ -251,6 +272,10 @@ def test_static_viewer_guard_and_src_hygiene() -> None:
         maa.audit_viewer_no_local_constants("def (:")
     with pytest.raises(ERR):
         maa.audit_viewer_no_local_constants("x = 1\x00")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("PELVIS_COLOR = 0x1A29_57\n")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("COLOR = b'#1A2957'\n")
     tree = ast.parse(ADAPTER_PATH.read_text(encoding="utf-8"))
     assert [n for n in ast.walk(tree) if isinstance(n, ast.Assert)] == []
     assert not any(

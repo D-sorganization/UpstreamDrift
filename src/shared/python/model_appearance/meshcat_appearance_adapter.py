@@ -73,6 +73,8 @@ def _vec3(raw: Any, name: str, *, unit: bool = False, pos: bool = False) -> np.n
     if isinstance(raw, np.ndarray):
         if raw.dtype == np.bool_:
             raise TypeError(f"{name} must not have bool dtype")
+        if raw.ndim == 0:
+            raise TypeError(f"{name} must be a sequence or ndarray")
         items = raw.tolist()
     elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
         items = list(raw)
@@ -109,6 +111,8 @@ def _so3(raw: Any, name: str, *, allow_none: bool = True) -> np.ndarray:
         if isinstance(raw, np.ndarray):
             if raw.dtype.kind not in "fiu":
                 raise TypeError(f"{name} must have a real non-bool dtype")
+            if raw.ndim == 0:
+                raise TypeError(f"{name} must be a sequence or ndarray")
             rows = raw.tolist()
         elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
             rows = list(raw)
@@ -437,9 +441,13 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and _HEX_STR.match(node.value):
                 raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
+            if isinstance(node.value, bytes) and _HEX_STR.match(
+                node.value.decode("ascii", errors="ignore")
+            ):
+                raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
             if isinstance(node.value, int) and not isinstance(node.value, bool):
                 seg = ast.get_source_segment(py_source, node)
-                if seg and _HEX_INT.match(seg.strip()):
+                if seg and _HEX_INT.match(seg.strip().replace("_", "")):
                     raise MeshCatAppearanceContractError(f"0xRRGGBB forbidden: {seg}")
         elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 3:
             if all(
