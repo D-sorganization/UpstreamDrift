@@ -508,3 +508,92 @@ def test_unhashable_engine_id_raises_contract_error() -> None:
     bad = _with_panel0(engine_id=["mujoco"])
     with pytest.raises(g.R10ContactSheetParityError):
         _build(bad, _bundle("canonical_7iron"))
+
+
+# --- Audit #16895 P0 regressions ---
+
+
+def test_p0_hex64_rejects_trailing_newline() -> None:
+    with pytest.raises(g.R10StagingBundleError):
+        g._hex64("a" * 64 + "\n", "npz_sha256")
+    with pytest.raises(g.R10StagingBundleError):
+        g._hex64("a" * 64 + "\r\n", "npz_sha256")
+
+
+def test_p0_asset_relpath_rejects_trailing_newline() -> None:
+    with pytest.raises(g.R10StagingPathError):
+        g._asset_relpath("assets/club_heads/raw.c3d\n", "clubhead_asset_relpath")
+
+
+def test_p0_staging_path_rejects_trailing_newline() -> None:
+    with pytest.raises(g.R10StagingPathError):
+        g._staging_path("staging/r10/driver/file.c3d\n", "p")
+    with pytest.raises(g.R10StagingPathError):
+        g._staging_path("staging/r10/driver/file.npz\n", "p")
+
+
+@pytest.mark.parametrize(
+    "bad_stamp",
+    (
+        "1999-12-31T23:59:59Z",
+        "1970-01-01T00:00:00Z",
+        "not-a-timestamp",
+        "2026-12-17T12:00:00",  # naive, no Z
+        "2026-12-17T12:00:00+00:00",
+        "",
+    ),
+)
+def test_p0_verify_rejects_resealed_bad_generated_at_utc(bad_stamp: str) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    forged = _reseal(m, generated_at_utc=bad_stamp)
+    assert g.verify_r10_staging_manifest_digest(forged) is False
+
+
+def test_p0_verify_rejects_resealed_newline_seal_and_pinned() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    assert (
+        g.verify_r10_staging_manifest_digest(
+            replace(m, manifest_sha256=m.manifest_sha256 + "\n")
+        )
+        is False
+    )
+    forged = _reseal(m, pinned_driver_head_sha256=PINNED_SHA + "\n")
+    assert g.verify_r10_staging_manifest_digest(forged) is False
+
+
+def test_p0_write_rejects_non_json_extension(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    for name in ("MANIFEST.txt", "MANIFEST", "MANIFEST.json.tmp", "MANIFEST.JSON"):
+        with pytest.raises(g.R10StagingPathError):
+            g.write_r10_staging_manifest(
+                m, tmp_path / "staging" / name, staging_root=tmp_path / "staging"
+            )
+
+
+def test_p0_write_rejects_symlink_staging_root(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(m, link / "MANIFEST.json", staging_root=link)
+
+
+def test_p0_write_rejects_symlink_destination(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    root = tmp_path / "staging"
+    root.mkdir()
+    target = root / "target.json"
+    target.write_text("keep-me", encoding="utf-8")
+    dest = root / "MANIFEST.json"
+    try:
+        dest.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(m, dest, staging_root=root)
+    assert target.read_text(encoding="utf-8") == "keep-me"

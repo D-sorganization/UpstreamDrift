@@ -12,7 +12,7 @@ import re
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -32,9 +32,9 @@ EMPTY_SHA256: Final[str] = (
 )
 SCHEMA_VERSION: Final[str] = "r10-staging-ingest-manifest/1"
 
-_STAGING_RE: Final = re.compile(r"^staging/r10/[a-z0-9._-]+(?:/[a-z0-9._-]+)*$")
-_CLEAN_RE: Final = re.compile(r"^[a-z0-9._-]+(?:/[a-z0-9._-]+)*$")
-_SHA_RE: Final = re.compile(r"^[0-9a-f]{64}$")
+_STAGING_RE: Final = re.compile(r"\Astaging/r10/[a-z0-9._-]+(?:/[a-z0-9._-]+)*\Z")
+_CLEAN_RE: Final = re.compile(r"\A[a-z0-9._-]+(?:/[a-z0-9._-]+)*\Z")
+_SHA_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
 _RAW_EXTS: Final = (".c3d", ".mat", ".mp4", ".mov", ".avi")
 _PRIV_PRE: Final = ("/users/", "/home/", "/tmp/", "file://", "\\\\", "//")
 _MIN_UTC: Final = datetime(2000, 1, 1, tzinfo=UTC)
@@ -401,6 +401,21 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
         )
 
 
+def _valid_generated_at_utc(v: object) -> bool:
+    """True iff ``v`` is a ``Z``-suffixed UTC ISO-8601 stamp at/after _MIN_UTC."""
+    if not isinstance(v, str) or not v.endswith("Z") or any(c.isspace() for c in v):
+        return False
+    try:
+        stamped = datetime.fromisoformat(v[:-1] + "+00:00")
+    except ValueError:
+        return False
+    return (
+        stamped.tzinfo is not None
+        and stamped.utcoffset() == timedelta(0)
+        and stamped >= _MIN_UTC
+    )
+
+
 def _seal_bytes(body: Mapping[str, object]) -> bytes:
     return json.dumps(
         body, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -420,15 +435,7 @@ def build_r10_staging_manifest(
     if write_mode != "staging_only" or live_datastore_write_permitted is not False:
         raise R10StagingPathError("R10 gate is staging_only")
     pinned_sha = _hex64(pinned_driver_head_sha256, "pinned_driver_head_sha256")
-    if not isinstance(generated_at_utc, str) or not generated_at_utc.endswith("Z"):
-        raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
-    try:
-        stamped_utc = datetime.fromisoformat(generated_at_utc.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise R10StagingBundleError(
-            "invalid generated_at_utc", generated_at_utc
-        ) from exc
-    if stamped_utc < _MIN_UTC:
+    if not _valid_generated_at_utc(generated_at_utc):
         raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
     val = provenance_validator or _default_provenance_validator
     try:
@@ -472,6 +479,8 @@ def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
     if manifest.live_datastore_write_permitted is not False:
         return False
     if manifest.coordinate_frame != "z_up_rh" or manifest.units != "SI":
+        return False
+    if not _valid_generated_at_utc(manifest.generated_at_utc):
         return False
     pinned = manifest.pinned_driver_head_sha256
     if not isinstance(pinned, str) or not _SHA_RE.match(pinned):
@@ -530,6 +539,10 @@ def write_r10_staging_manifest(
         raise R10StagingPathError("output_path must be pathlib.Path", output_path)
     if not isinstance(staging_root, Path):
         raise R10StagingPathError("staging_root must be pathlib.Path", staging_root)
+    if output_path.suffix != ".json":
+        raise R10StagingPathError("output_path must be a .json manifest", output_path)
+    if staging_root.is_symlink() or output_path.is_symlink():
+        raise R10StagingPathError("symlink staging destination forbidden", output_path)
     try:
         root = staging_root.resolve()
         dest = output_path.resolve()
@@ -537,21 +550,25 @@ def write_r10_staging_manifest(
         raise R10StagingPathError(
             "unresolvable staging destination", output_path
         ) from exc
-    if dest == root or root not in dest.parents:
+    if root == Path(root.anchor) or dest == root or root not in dest.parents:
         raise R10StagingPathError("output_path outside staging_root", output_path)
+    payload = (
+        json.dumps(asdict(manifest), indent=2, sort_keys=True, allow_nan=False) + "\n"
+    ).encode("utf-8")
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, suffix=".tmp")
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as h:
-            h.write(
-                json.dumps(asdict(manifest), indent=2, sort_keys=True, allow_nan=False)
-                + "\n"
-            )
+        with os.fdopen(fd, "wb") as h:
+            h.write(payload)
             h.flush()
             os.fsync(h.fileno())
         os.replace(tmp, dest)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
+    if dest.read_bytes() != payload:
+        raise R10StagingContractError(
+            "written manifest does not match serialized bytes"
+        )
     return dest
