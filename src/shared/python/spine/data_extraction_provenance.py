@@ -66,6 +66,8 @@ _JSON_FENCE_RE = re.compile(
 )
 _MAX_SAFE_INT = 2**53
 _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
+_PAGE_NUM_RE = re.compile(r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)")
+_ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
 )
@@ -145,10 +147,14 @@ def _is_valid_doi(doi: object, source_id: str) -> bool:
 
 
 def _is_page_loc(loc: str) -> bool:
-    """Return True when ``loc`` names a page and Table/Fig/Supplement."""
-    return not _UNVERIFIED_RE.search(loc) and bool(
+    """Return True when ``loc`` names a real page and Table/Fig/Supplement."""
+    if _UNVERIFIED_RE.search(loc) or not (
         _PAGE_RE.search(loc) and _ANCHOR_RE.search(loc)
-    )
+    ):
+        return False
+    # A bibliographic "p. 0" is not page-level evidence (audit P1-3).
+    pages = [int(num) for num in _PAGE_NUM_RE.findall(loc)]
+    return bool(pages) and all(page >= 1 for page in pages)
 
 
 def _is_separator_cells(cells: list[str]) -> bool:
@@ -187,7 +193,15 @@ def _count_rows(body: str) -> int:
     return sum(
         1
         for cells in _iter_markdown_table_rows(body)
-        if any(re.search(r"\d|~|\bapprox\b|\best\.?\b", c) for c in cells)
+        if any(_ESTIMATE_RE.search(c) for c in cells)
+    )
+
+
+def _prose_outside_meta(body: str) -> str:
+    """Return block prose with meta bullets and pipe-table lines removed."""
+    without_meta = _BULLET_RE.sub("", body)
+    return "\n".join(
+        line for line in without_meta.splitlines() if not line.lstrip().startswith("|")
     )
 
 
@@ -383,6 +397,13 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
             )
         else:
             _check(nrows == 0, f"{key}: unverified numeric/estimated rows", post=True)
+            # Audit P0-2(c): estimates embedded in bullet prose (not a pipe
+            # table) must not slip past the numeric-row count unchecked.
+            _check(
+                _ESTIMATE_RE.search(_prose_outside_meta(body)) is None,
+                f"{key}: unverified numeric/estimated prose",
+                post=True,
+            )
             _check(key in owner_keys, f"{key}: missing from Owner Action", post=True)
         blocks.append(
             CitationBlockProvenance(key, doi, loc, units, verified, nrows, has_loc)

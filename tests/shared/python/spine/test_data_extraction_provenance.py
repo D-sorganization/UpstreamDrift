@@ -137,6 +137,19 @@ def test_unverified_block_with_estimated_numbers_or_missing_owner_queue_fails() 
         parse_and_validate_data_extraction(untracked)
 
 
+def test_unverified_markdown_block_with_numeric_prose_fails_closed() -> None:
+    # Audit P0-2(c): an unverified block that embeds estimates in bullet prose
+    # (not a pipe table) must not report numeric_row_count == 0 and pass.
+    prose = VALID_FIXTURE_MD.replace(
+        "- **verified_from_primary:** false\n\n### Hosea1990",
+        "- **verified_from_primary:** false\n\n"
+        "- L1-L2: ~1.8 deg axial rotation (estimated)\n\n### Hosea1990",
+        1,
+    )
+    with pytest.raises(ProvenanceValidationError, match="Pearcy1984"):
+        parse_and_validate_data_extraction(prose)
+
+
 def test_live_data_extraction_md_and_clean_room_hygiene() -> None:
     assert LIVE_DOC.is_file(), f"Missing {LIVE_DOC}"
     report = audit_repo_data_extraction(LIVE_DOC)
@@ -220,6 +233,14 @@ def test_json_verified_block_requires_page_level_locator(tmp_path: Path) -> None
     bad_channel = _json_block(locator="Table 2", access_channel="not_accessed")
     with pytest.raises(SilentPromotionError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, bad_channel))
+
+
+def test_json_page_zero_locator_fails_closed(tmp_path: Path) -> None:
+    # Audit P1-3: a bibliographic "p. 0" locator must not read as page-level
+    # evidence for a verified block.
+    block = _json_block(locator="Table 1, p. 0")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
 def test_json_html_full_text_block_needs_a_concrete_section_anchor(
