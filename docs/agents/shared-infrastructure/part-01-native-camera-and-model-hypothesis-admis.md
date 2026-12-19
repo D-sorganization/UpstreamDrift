@@ -130,6 +130,14 @@ records import identity, fitting compatibility and reproduction checks.
 - `independent_replay.py` — deterministic open-loop RK4 replay verifier
   (`verify_independent_open_loop_replay`) with zero feedback-gain or
   state-reset leakage (#14918).
+- `provenance_retention_record.py` — swing provenance retention guard
+  (#12642): `authorize_run_input_deletion` blocks Brick run-input
+  deletion until datastore ingestion and the 1-hop delegated
+  provenance check pass; `evaluate_2026_10_11_cohort_record` keeps the
+  4-swing `ceffab6c07` cohort ledger under the 0.1 mm non-widening
+  criterion with unrecoverable swings owner-gated; and
+  `verify_ledger_digest` re-verifies the canonical JSON + SHA-256
+  ledger digest via `hmac.compare_digest`.
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.
