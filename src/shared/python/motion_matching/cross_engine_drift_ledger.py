@@ -80,7 +80,10 @@ def _guard(
 def _require_f64_scalar(value: object, name: str) -> float:
     _guard(not isinstance(value, (bool, np.bool_)), f"{name}: bool", val=value)
     _guard(isinstance(value, (int, float, np.integer, np.floating)), f"{name}: type")
-    out = float(np.float64(value))  # type: ignore[arg-type]
+    try:
+        out = float(np.float64(value))  # type: ignore[arg-type]
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise DriftLedgerContractError(f"{name}: not float64", value) from exc
     _guard(math.isfinite(out), f"{name}: non-finite", val=out)
     return 0.0 if out == 0.0 else out
 
@@ -247,16 +250,9 @@ def _ledger_payload(ledger: CrossEngineDriftLedgerV1) -> dict[str, Any]:
     return data
 
 
-def aggregate_cross_engine_drift_ledger(
-    snapshots: Sequence[EngineMetricSnapshotV1],
-    gates: DriftToleranceGatesV1 = DriftToleranceGatesV1(),
-) -> CrossEngineDriftLedgerV1:
-    """Aggregate pairwise drift across 2..6 canonical engine snapshots."""
-    _guard(2 <= len(snapshots) <= 6, "Expected 2..6 snapshots", val=len(snapshots))
-    _guard(isinstance(gates, DriftToleranceGatesV1), "Invalid gates")
-    ordered = sorted(snapshots, key=lambda s: _ENGINE_INDEX[s.engine_id])
-    engines = tuple(s.engine_id for s in ordered)
-    _guard(len(set(engines)) == len(engines), "Duplicate engine_id")
+def _validate_snapshot_context(
+    ordered: Sequence[EngineMetricSnapshotV1],
+) -> EngineMetricSnapshotV1:
     ref = ordered[0]
     q_dims = {s.q_rad.shape[1] for s in ordered if s.q_rad is not None}
     _guard(len(q_dims) <= 1, "q_rad column mismatch", DriftLedgerContextError)
@@ -279,7 +275,12 @@ def aggregate_cross_engine_drift_ledger(
             DriftLedgerContextError,
             max_dt,
         )
+    return ref
 
+
+def _build_pairs(
+    ordered: Sequence[EngineMetricSnapshotV1], gates: DriftToleranceGatesV1
+) -> tuple[tuple[EnginePairDriftV1, ...], int, int, int]:
     pairs: list[EnginePairDriftV1] = []
     avail = unavail = failed = 0
     for i in range(len(ordered)):
@@ -319,7 +320,21 @@ def aggregate_cross_engine_drift_ledger(
                     avail += 1
                     failed += int(ch.status == "FAIL")
             pairs.append(EnginePairDriftV1(a.engine_id, b.engine_id, cq, cg, cv))
+    return tuple(pairs), avail, unavail, failed
 
+
+def aggregate_cross_engine_drift_ledger(
+    snapshots: Sequence[EngineMetricSnapshotV1],
+    gates: DriftToleranceGatesV1 = DriftToleranceGatesV1(),
+) -> CrossEngineDriftLedgerV1:
+    """Aggregate pairwise drift across 2..6 canonical engine snapshots."""
+    _guard(2 <= len(snapshots) <= 6, "Expected 2..6 snapshots", val=len(snapshots))
+    _guard(isinstance(gates, DriftToleranceGatesV1), "Invalid gates")
+    ordered = sorted(snapshots, key=lambda s: _ENGINE_INDEX[s.engine_id])
+    engines = tuple(s.engine_id for s in ordered)
+    _guard(len(set(engines)) == len(engines), "Duplicate engine_id")
+    ref = _validate_snapshot_context(ordered)
+    pairs, avail, unavail, failed = _build_pairs(ordered, gates)
     overall: LedgerStatus = (
         "FAIL" if failed > 0 else ("INCOMPLETE" if unavail > 0 else "PASS")
     )
@@ -364,7 +379,7 @@ def _channel_consistent(ch: object, spec: tuple[str, str, str, str]) -> bool:
     try:
         rms_gate = _require_f64_scalar(ch.max_rms_gate, "max_rms_gate")
         peak_gate = _require_f64_scalar(ch.max_peak_gate, "max_peak_gate")
-    except Exception:  # noqa: BLE001 - forged types must fail closed, not raise
+    except DriftLedgerContractError:
         return False
     if not (0.0 < rms_gate <= _GATE_CEILINGS[rms_key]):
         return False
@@ -377,7 +392,7 @@ def _channel_consistent(ch: object, spec: tuple[str, str, str, str]) -> bool:
     try:
         rms = _require_f64_scalar(ch.rms, "rms")
         peak = _require_f64_scalar(ch.peak, "peak")
-    except Exception:  # noqa: BLE001
+    except DriftLedgerContractError:
         return False
     if rms < 0.0 or peak < 0.0:
         return False
@@ -468,5 +483,12 @@ def verify_drift_ledger_sha256(ledger: CrossEngineDriftLedgerV1) -> bool:
         return hmac.compare_digest(
             ledger.ledger_sha256, _canonical_sha256(_ledger_payload(ledger))
         )
-    except Exception:  # noqa: BLE001 - forged records fail closed, never raise
+    except (
+        AttributeError,
+        DriftLedgerContractError,
+        KeyError,
+        OverflowError,
+        TypeError,
+        ValueError,
+    ):
         return False

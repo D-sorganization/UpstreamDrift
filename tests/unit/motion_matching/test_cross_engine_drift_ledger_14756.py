@@ -249,7 +249,7 @@ def test_tv06_forged_resealed_records_rejected_by_recomputed_verdicts() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad_val", ["1.0", None, [1.0], {"x": 1}, 0.0, -1.0, float("-inf")]
+    "bad_val", ["1.0", None, [1.0], {"x": 1}, 0.0, -1.0, float("-inf"), True, 10**400]
 )
 def test_tv07_gate_wrong_type_and_out_of_range_rejected(bad_val: object) -> None:
     with pytest.raises((TypeError, DriftLedgerContractError)):
