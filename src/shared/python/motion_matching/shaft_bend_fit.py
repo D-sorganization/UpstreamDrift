@@ -39,6 +39,7 @@ SETTINGS_PATH = Path(__file__).with_name("shaft_bend_fit_settings.json")
 AXES = np.eye(3)[[0, 2]]  # joint bending axes in primitive order: club x, z
 MAX_SHAPES = 2
 _BOUND_SLACK = 1e-9  # relative rounding allowance of the post-fit bound check
+_MAX_FALLOFF_EXPONENT = 1075.0  # 2 ** -1075 already underflows to 0.0 in float64
 
 
 @dataclass(frozen=True)
@@ -68,10 +69,23 @@ class BendSettings:
 
 
 def _read_settings(path: Path | str | None) -> dict[str, Any]:
-    """The settings JSON at ``path`` (``str`` or ``Path``); default file if ``None``."""
-    if path is not None and not isinstance(path, str | Path):
-        raise TypeError(f"path must be a str or Path, got {path!r}")
-    return json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    """The settings JSON at ``path`` (``str`` or ``Path``); default file if ``None``.
+
+    Only ``None`` selects the default file: a blank string is a caller error,
+    not a request for the defaults. The root must be a JSON object.
+    """
+    if path is None:
+        target = SETTINGS_PATH
+    else:
+        if not isinstance(path, str | Path):
+            raise TypeError(f"path must be a str or Path, got {path!r}")
+        if isinstance(path, str) and not path.strip():
+            raise ValueError("path must not be empty; pass None for the default file")
+        target = Path(path)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{target.name} must hold a JSON object, got {raw!r}")
+    return raw
 
 
 def load_bend_settings(path: Path | str | None = None) -> BendSettings:
@@ -109,11 +123,17 @@ class ImpactWeighting:
     half_width_s: float
 
     def __post_init__(self) -> None:
-        """Require ``peak_gain >= 1`` and ``half_width_s > 0``, both finite."""
+        """Require ``peak_gain >= 1`` and ``half_width_s > 0``, both finite.
+
+        Both fields are rewritten as ``float``, so a ``numbers.Real`` such as
+        :class:`fractions.Fraction` cannot reach the numpy profile as an object.
+        """
         gain = _require_finite_real(self.peak_gain, "peak_gain")
         width = _require_finite_real(self.half_width_s, "half_width_s")
         if gain < 1.0 or width <= 0.0:
             raise ValueError(f"invalid impact weighting: {self}")
+        object.__setattr__(self, "peak_gain", gain)
+        object.__setattr__(self, "half_width_s", width)
 
 
 def load_impact_weighting(path: Path | str | None = None) -> ImpactWeighting:
@@ -134,9 +154,13 @@ def impact_frame_weights(
     """Per-frame marker weights ``(frames,)`` peaking at ``contact_frame``.
 
     Preconditions: ``frames >= 1``, ``0 <= contact_frame < frames`` (integers,
-    not bool) and a positive finite ``sample_rate_hz``. Postcondition: every
-    weight lies in ``[1, peak_gain]`` with the maximum at ``contact_frame``.
+    not bool), a positive finite ``sample_rate_hz`` and a validated
+    :class:`ImpactWeighting` (a duck-typed stand-in would skip its range
+    checks). Postcondition: every weight lies in ``[1, peak_gain]`` with the
+    maximum at ``contact_frame``.
     """
+    if not isinstance(weighting, ImpactWeighting):
+        raise TypeError(f"weighting must be an ImpactWeighting, got {weighting!r}")
     for value, what in ((frames, "frames"), (contact_frame, "contact_frame")):
         if isinstance(value, bool | np.bool_) or not isinstance(
             value, numbers.Integral
@@ -148,7 +172,12 @@ def impact_frame_weights(
     if rate <= 0.0:
         raise ValueError(f"sample_rate_hz must be positive, got {sample_rate_hz!r}")
     offset_s = (np.arange(frames) - contact_frame) / rate
-    falloff = np.exp2(-((offset_s / weighting.half_width_s) ** 2))
+    scaled = np.clip(
+        offset_s / weighting.half_width_s,
+        -_MAX_FALLOFF_EXPONENT,
+        _MAX_FALLOFF_EXPONENT,
+    )
+    falloff = np.exp2(-(scaled**2))
     return np.asarray(1.0 + (weighting.peak_gain - 1.0) * falloff, dtype=np.float64)
 
 
@@ -366,10 +395,11 @@ def fit_shaft_bend(
     ``t`` (box-bounded, so the bound is exact) and the first amplitude ``u``
     (unbounded); the amplitudes are ``(u, t - u)``.
 
-    ``frame_weights`` ``(k,)`` (finite, not negative; default ones) scale each
-    frame's marker residual rows, e.g. :func:`impact_frame_weights` to let the
-    head markers near contact win against the smoothness term (#15443 F9).
-    The reported ``rms_m`` and ``marker_rms_m`` stay unweighted.
+    ``frame_weights`` ``(k,)`` (finite, not negative, positive in at least one
+    frame with markers; default ones) scale each frame's marker residual rows,
+    e.g. :func:`impact_frame_weights` to let the head markers near contact win
+    against the smoothness term (#15443 F9). The reported ``rms_m`` and
+    ``marker_rms_m`` stay unweighted.
     """
     offsets = np.asarray(offsets, dtype=float)
     if targets.ndim != 3 or targets.shape[1:] != offsets.shape:
@@ -379,9 +409,14 @@ def fit_shaft_bend(
     from scipy.optimize import least_squares
 
     frames, n_shapes = len(targets), settings.shapes_per_plane
-    row_weights = _checked_frame_weights(frame_weights, frames)[:, None, None]
-    basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
+    weights = _checked_frame_weights(frame_weights, frames)
     valid = np.all(np.isfinite(targets), axis=2)
+    if np.any(valid) and not np.any(weights[valid.any(axis=1)] > 0.0):
+        raise ValueError(
+            "frame_weights must be positive in at least one frame with markers"
+        )
+    row_weights = weights[:, None, None]
+    basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
     goal = np.where(valid[..., None], targets, 0.0)
     rows = np.arange(max(frames - 2, 0))
     keep = np.ones(len(rows))

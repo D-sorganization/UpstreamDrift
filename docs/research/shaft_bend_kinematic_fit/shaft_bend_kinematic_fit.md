@@ -38,8 +38,11 @@ weighting)` gives the profile
 with `g = impact_weight_peak_gain` (4.0) and `h = impact_weight_half_width_s`
 (0.01 s, about 3.6 samples at 360 Hz) from `shaft_bend_fit_settings.json`.
 Both values are chosen, not measured; their rationale is in the file's
-`sources`. Without `frame_weights` the fit is unchanged (unit weights give an
-identical result, tested).
+`sources`. `w` is the marker-residual row multiplier, so the frame's squared
+cost carries `w ** 2` (a gain of 4 is 16 times one frame in the cost).
+Without `frame_weights` the fit is unchanged (unit weights give an identical
+result, tested). At least one frame with markers must carry a positive
+weight, and the profile must be a validated `ImpactWeighting`.
 
 Why: the F3 delivery audit attributed about 0.9 deg of lost spin loft and
 1.5 deg of attack to fit error at contact, where the head turns on the shaft

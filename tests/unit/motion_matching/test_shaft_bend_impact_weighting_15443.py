@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from collections.abc import Iterator
+from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -301,3 +305,85 @@ def test_load_impact_weighting_rejects_non_path(
 ) -> None:
     with pytest.raises(TypeError, match="path"):
         load_impact_weighting(path)
+
+
+def test_contact_gain_is_the_residual_multiplier_not_the_cost_weight() -> None:
+    """``peak_gain`` multiplies the residual, so the cost weight is its square."""
+    gain = load_impact_weighting().peak_gain
+    weights = impact_frame_weights(
+        FRAMES, CONTACT, SAMPLE_RATE_HZ, load_impact_weighting()
+    )
+    assert weights[CONTACT] == pytest.approx(gain)
+    # least_squares minimises 1/2 ||r||^2, so contact carries gain**2 of evidence.
+    assert weights[CONTACT] ** 2 == pytest.approx(gain * gain)
+
+
+ZERO_FRAME_WEIGHTS: list[Any] = [
+    np.zeros(FRAMES),
+    np.full(FRAMES, -0.0),
+    [0.0] * FRAMES,
+]
+
+
+@pytest.mark.parametrize("frame_weights", ZERO_FRAME_WEIGHTS)
+def test_fit_rejects_all_zero_frame_weights(
+    geometry: ChainGeometry, frame_weights: Any, contract_level: None
+) -> None:
+    """Zeroing every weight drops every marker row and the bend is not identified."""
+    markers, _ = _kicked_markers(geometry)
+    with pytest.raises(ValueError, match="frame_weights"):
+        fit_shaft_bend(
+            geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
+        )
+
+
+def test_weighting_coerces_real_subclasses_to_float(contract_level: None) -> None:
+    """A ``numbers.Real`` such as ``Fraction`` is stored as a float, not an object."""
+    frac = ImpactWeighting(peak_gain=Fraction(4, 1), half_width_s=Fraction(1, 100))
+    assert isinstance(frac.peak_gain, float)
+    assert isinstance(frac.half_width_s, float)
+    weights = impact_frame_weights(FRAMES, CONTACT, SAMPLE_RATE_HZ, frac)
+    assert weights.dtype == np.float64
+    assert weights[CONTACT] == pytest.approx(4.0)
+
+
+NON_WEIGHTING_PROFILES: list[Any] = [
+    SimpleNamespace(peak_gain=4.0, half_width_s=0.01),
+    SimpleNamespace(peak_gain=-5.0, half_width_s=0.01),
+    {"peak_gain": 4.0, "half_width_s": 0.01},
+]
+
+
+@pytest.mark.parametrize("weighting", NON_WEIGHTING_PROFILES)
+def test_profile_requires_an_impact_weighting(
+    weighting: Any, contract_level: None
+) -> None:
+    """A duck-typed profile would skip ``__post_init__`` and its range checks."""
+    with pytest.raises(TypeError, match="ImpactWeighting"):
+        impact_frame_weights(FRAMES, CONTACT, SAMPLE_RATE_HZ, weighting)
+
+
+@pytest.mark.parametrize("path", ["", "   ", "\t"])
+def test_empty_settings_path_fails_closed(path: str) -> None:
+    """Only ``None`` selects the default file; a blank path is a caller error."""
+    with pytest.raises(ValueError, match="empty"):
+        load_impact_weighting(path)
+    with pytest.raises(ValueError, match="empty"):
+        load_bend_settings(path)
+
+
+def test_non_object_settings_root_fails_closed(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        load_bend_settings(path)
+
+
+def test_tiny_half_width_does_not_overflow(contract_level: None) -> None:
+    """A near-zero half width is in contract; it must not emit overflow warnings."""
+    tiny = ImpactWeighting(peak_gain=4.0, half_width_s=1e-200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        weights = impact_frame_weights(FRAMES, CONTACT, SAMPLE_RATE_HZ, tiny)
+    assert weights[CONTACT] == pytest.approx(4.0)
+    assert np.all((weights >= 1.0) & (weights <= 4.0))
