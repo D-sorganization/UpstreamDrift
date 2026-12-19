@@ -3,6 +3,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
+import warnings
 
 import numpy as np
 import pytest
@@ -517,6 +519,73 @@ def test_ac05_delivery_error_overflow_raises_contract_error(
         evaluate_target_deviation_ledger(
             matched=matched,
             candidate=cand,
+            target=target,
+            tau_fit_nm=tau,
+            tau_opt_nm=tau,
+            bounds=bounds,
+            seed=1,
+        )
+
+
+def test_ac02_scaled_l2_norm_avoids_overflow_for_finite_deviation() -> None:
+    matched, target, _ = _baseline_fixture()
+    cand = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        bounds = TorqueBoundSpec(
+            tau_min_nm=np.array([-1e308, -1e308], dtype=np.float64),
+            tau_max_nm=np.array([1e308, 1e308], dtype=np.float64),
+            trust_region_radius_nm=1.5e308,
+        )
+        ledger = evaluate_target_deviation_ledger(
+            matched=matched,
+            candidate=cand,
+            target=target,
+            tau_fit_nm=np.array([0.0, 0.0], dtype=np.float64),
+            tau_opt_nm=np.array([1e308, 1e308], dtype=np.float64),
+            bounds=bounds,
+            seed=1,
+        )
+    assert ledger.deviation_l2_nm == pytest.approx(math.sqrt(2.0) * 1e308, rel=1e-12)
+    assert verify_ledger_sha256(ledger) is True
+
+
+def test_ac05_unrepresentable_deviation_raises_contract_error_without_warning() -> None:
+    matched, target, _ = _baseline_fixture()
+    cand = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+    )
+    bounds = TorqueBoundSpec(
+        tau_min_nm=np.array([-1e308], dtype=np.float64),
+        tau_max_nm=np.array([1e308], dtype=np.float64),
+        trust_region_radius_nm=1.5e308,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        with pytest.raises(TargetDeviationContractError):
+            evaluate_target_deviation_ledger(
+                matched=matched,
+                candidate=cand,
+                target=target,
+                tau_fit_nm=np.array([-1e308], dtype=np.float64),
+                tau_opt_nm=np.array([1e308], dtype=np.float64),
+                bounds=bounds,
+                seed=1,
+            )
+
+
+def test_ac05_speed_conversion_overflow_raises_contract_error() -> None:
+    _, target, bounds = _baseline_fixture()
+    huge = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=1e308
+    )
+    tau = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+    with pytest.raises(TargetDeviationContractError):
+        evaluate_target_deviation_ledger(
+            matched=huge,
+            candidate=huge,
             target=target,
             tau_fit_nm=tau,
             tau_opt_nm=tau,

@@ -220,6 +220,17 @@ def _classify_active_bounds(
     return tuple(active)
 
 
+def _l2_norm_scaled(diff: np.ndarray) -> float:
+    """Overflow-safe L2 norm scaled by the largest absolute component."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        scale = float(np.max(np.abs(diff))) if diff.size else 0.0
+        if scale == 0.0:
+            return 0.0
+        if not math.isfinite(scale):
+            return math.inf
+        return scale * float(np.linalg.norm(diff / scale, ord=2))
+
+
 def _canonical_ledger_sha256(payload: dict[str, Any]) -> str:
     """Compute canonical RFC-8259 UTF-8 JSON SHA-256 digest."""
     encoded = json.dumps(
@@ -266,7 +277,12 @@ class DeliveryState:
             face_deg=self.face_deg,
             path_deg=self.path_deg,
             aoa_deg=self.aoa_deg,
-            speed_mph=self.clubhead_speed_mps * _MPS_TO_MPH,
+            speed_mph=_require_f64_scalar(
+                self.clubhead_speed_mps * _MPS_TO_MPH,
+                "clubhead_speed_mph",
+                lo=0.0,
+                lo_inc=False,
+            ),
         )
 
 
@@ -374,7 +390,7 @@ class TorqueBoundSpec:
             lo_inc=True,
         )
         _require(
-            bool(np.all(tau_max - tau_min > 2.0 * bound_atol)),
+            bool(np.all(tau_min + 2.0 * bound_atol < tau_max)),
             "tau_max_nm - tau_min_nm must exceed 2 * bound_atol_nm",
         )
         _require(
@@ -570,7 +586,11 @@ def evaluate_target_deviation_ledger(
         "tau_opt_nm violates torque box bounds beyond bound_atol_nm",
     )
 
-    deviation_l2_nm = _norm_f64(float(np.linalg.norm(tau_opt - tau_fit, ord=2)))
+    with np.errstate(over="ignore", invalid="ignore"):
+        tau_diff = tau_opt - tau_fit
+    deviation_l2_nm = _require_f64_scalar(
+        _l2_norm_scaled(tau_diff), "deviation_l2_nm", lo=0.0, lo_inc=True
+    )
     _require(
         deviation_l2_nm <= bounds.trust_region_radius_nm + tr_atol,
         "tau_opt_nm violates trust_region_radius_nm beyond trust_region_atol_nm",
