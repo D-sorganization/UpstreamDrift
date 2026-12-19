@@ -1,0 +1,411 @@
+"""Failing-first offline zero-mock TDD suite for UpstreamDrift#12642."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Any, Literal, cast
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_matching.provenance_retention_record import (
+    CANONICAL_2026_10_11_SWINGS_MM,
+    EMPTY_SHA256,
+    REPRO_TOL_CEILING_MM,
+    CohortRetentionLedgerV1,
+    DeletionAuthorizationRequestV1,
+    DeletionBlockedError,
+    ProvenanceDelegationError,
+    ProvenanceRetentionError,
+    ProvenanceValidatorFn,
+    SwingRegenerationEntryV1,
+    ToleranceWideningError,
+    authorize_run_input_deletion,
+    default_script_provenance_validator,
+    evaluate_2026_10_11_cohort_record,
+    verify_ledger_digest,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _sha(tag: str) -> str:
+    return hashlib.sha256(tag.encode("utf-8")).hexdigest()
+
+
+def _e(
+    sid: str = "canonical_driver",
+    rec: float = 82.0,
+    reg: float | None = 82.0,
+    ok: bool = True,
+    st: Literal["reproduced", "not_reproduced"] = "reproduced",
+    rc: Literal["recoverable", "unrecoverable"] = "recoverable",
+    gp: str | None = None,
+    **over: object,
+) -> SwingRegenerationEntryV1:
+    r_np = np.float64(rec)
+    g_np = None if reg is None else np.float64(reg)
+    base = SwingRegenerationEntryV1(
+        sid,
+        "ceffab6c07",
+        r_np,
+        g_np,
+        ok,
+        st,
+        rc,
+        gp,
+        f"provenance/2026-10-11/{sid}.json",
+        _sha(sid),
+    )
+    return replace(base, **cast(Any, over)) if over else base
+
+
+def _cohort(
+    reg: float | None = None,
+    claim: Literal["reproduced", "not_reproduced"] = "not_reproduced",
+) -> tuple[SwingRegenerationEntryV1, ...]:
+    g = "brick_run_inputs_deleted_prior_to_datastore_ingest"
+    return (
+        _e("mujoco_hip_zero_twist_driver", 73.6, reg, False, claim, "unrecoverable", g),
+        _e("canonical_driver", 82.0, 82.06),
+        _e("hip_zero_twist_7iron", 82.8, 82.72),
+        _e("drake_own_fit_driver", 86.4, 86.49),
+    )
+
+
+def _eval(
+    entries: tuple[SwingRegenerationEntryV1, ...],
+    tol: float = 0.1,
+    fn: ProvenanceValidatorFn = lambda _p, _d: True,
+) -> CohortRetentionLedgerV1:
+    return evaluate_2026_10_11_cohort_record(
+        entries,
+        evaluated_at_utc="2026-12-17T05:00:00Z",
+        repro_tol_mm=tol,
+        provenance_validator=fn,
+    )
+
+
+def test_tv01_retention_guard_blocks_until_datastore_and_receipt_verified() -> None:
+    calls: list[str] = []
+
+    def ok(rel: str, dig: str) -> bool:
+        calls.append(f"{rel}:{dig[:8]}")
+        return True
+
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2026-12-17T05:00:00Z",
+    )
+    permit = authorize_run_input_deletion(req, provenance_validator=ok)
+    assert permit.deletion_permitted and len(calls) == 1
+    for bad in (
+        {"datastore_ingested": False},
+        {"provenance_complete_verified": False},
+        {"datastore_record_sha256": EMPTY_SHA256},
+    ):
+        with pytest.raises(DeletionBlockedError):
+            authorize_run_input_deletion(replace(req, **bad), provenance_validator=ok)
+
+
+def test_tv02_cohort_3_reproduced_within_0p1mm_and_1_unrecoverable() -> None:
+    assert REPRO_TOL_CEILING_MM == 0.1 and len(CANONICAL_2026_10_11_SWINGS_MM) == 4
+    ledger = _eval(_cohort())
+    assert ledger.reproduced_count == 3 and ledger.unrecoverable_count == 1
+    assert ledger.owner_closure_gated is True
+    assert ledger.repro_tol_mm == pytest.approx(0.1, abs=1e-15)
+    assert ledger.repro_tol_m == pytest.approx(1.0e-4, abs=1e-18)
+    by_id = {r.swing_id: r for r in ledger.outcomes}
+    hip = by_id["mujoco_hip_zero_twist_driver"]
+    assert hip.reproduction_status == "not_reproduced"
+    assert hip.recoverability == "unrecoverable"
+    assert hip.owner_refit_decision == "pending_owner_ruling"
+    delta_mm = by_id["canonical_driver"].abs_fd_delta_mm
+    delta_m = by_id["canonical_driver"].abs_fd_delta_m
+    assert delta_mm is not None and delta_m is not None
+    assert math.isclose(delta_mm, 0.06, abs_tol=1e-12)
+    assert math.isclose(delta_m, 6.0e-5, abs_tol=1e-15)
+    assert verify_ledger_digest(ledger) is True
+
+
+@pytest.mark.parametrize("bad_tol", [0.100001, 0.25, 1.0, 0.0, -0.05])
+def test_tv03_rejects_widening_0p1mm_criterion(bad_tol: float) -> None:
+    with pytest.raises((ToleranceWideningError, ProvenanceRetentionError)):
+        _eval(_cohort(), tol=bad_tol)
+
+
+def test_tv04_rejects_spoofed_reproduced_on_exceedance_or_deleted_inputs() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _eval(_cohort(reg=73.85, claim="reproduced"))
+
+
+def test_tv05_dry_delegation_failure_propagates_fail_closed() -> None:
+    with pytest.raises(ProvenanceDelegationError):
+        _eval(_cohort(), fn=lambda p, _d: "canonical_driver" not in p)
+
+
+@pytest.mark.parametrize(
+    "bad_num",
+    [True, False, np.bool_(True), float("nan"), float("inf"), float("-inf"), -1.0],
+)
+def test_tv06_pre_coercion_rejects_bool_nan_inf_and_negative_fd(
+    bad_num: object,
+) -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _e(recorded_fd_mm=bad_num)
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        r"D:\FleetData\s.json",
+        "/Users/a/s.json",
+        "/home/r/c.mp4",
+        "file:///tmp/r.json",
+        "provenance/../s.json",
+        "provenance/2026-10-11/raw.c3d",
+    ],
+)
+def test_tv07_rejects_private_paths_and_raw_capture_extensions(bad_path: str) -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _e(artifact_relpath=bad_path)
+
+
+def _verdict_fn(verdict: object) -> ProvenanceValidatorFn:
+    """Build a validator that returns ``verdict`` regardless of its type."""
+    return cast(ProvenanceValidatorFn, lambda _p, _d: cast(Any, verdict))
+
+
+@pytest.mark.parametrize("verdict", ["False", "True", 1, np.bool_(True), None])
+def test_tv08_deletion_gate_fails_closed_on_non_bool_validator_verdict(
+    verdict: object,
+) -> None:
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2026-12-17T05:00:00Z",
+    )
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(verdict))
+
+
+@pytest.mark.parametrize("verdict", ["False", 1, np.bool_(True), None])
+def test_tv09_cohort_fails_closed_on_non_bool_validator_verdict(
+    verdict: object,
+) -> None:
+    with pytest.raises(ProvenanceDelegationError):
+        _eval(_cohort(), fn=_verdict_fn(verdict))
+
+
+def test_tv10_overflowing_integer_fd_raises_contract_error() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _e(recorded_fd_mm=10**400)
+
+
+def test_tv11_non_request_argument_raises_contract_error() -> None:
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(
+            cast(Any, {}), provenance_validator=_verdict_fn(True)
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_entries",
+    [[{}] * 4, None, iter(()), "abcd"],
+    ids=["dicts", "none", "generator", "str"],
+)
+def test_tv12_malformed_entries_raise_contract_error(bad_entries: object) -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _eval(cast(Any, bad_entries))
+
+
+def test_tv13_verify_ledger_digest_rejects_non_ledger() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(cast(Any, "x"))
+
+
+def test_tv15_verify_ledger_digest_rejects_nonserializable_payload() -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, repro_tol_mm=cast(Any, object()))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
+
+
+def test_tv16_verify_ledger_digest_rejects_nonserializable_outcomes() -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, outcomes=cast(Any, (object(),)))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
+
+
+def test_tv17_future_verification_timestamp_is_rejected() -> None:
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2999-01-01T00:00:00+00:00",
+    )
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(True))
+    with pytest.raises(ProvenanceRetentionError):
+        evaluate_2026_10_11_cohort_record(
+            _cohort(),
+            evaluated_at_utc="2999-01-01T00:00:00+00:00",
+            provenance_validator=_verdict_fn(True),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_digest",
+    [5, None, "not-a-sha256", "", "0" * 63],
+    ids=["int", "none", "nonhex", "empty", "short"],
+)
+def test_tv14_verify_ledger_digest_rejects_malformed_seal(
+    bad_digest: object,
+) -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, ledger_sha256=cast(Any, bad_digest))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
+
+
+@pytest.mark.parametrize(
+    "forge",
+    [
+        {"unrecoverable_count": 0},
+        {"owner_closure_gated": False},
+        {"outcome_status": "reproduced"},
+    ],
+    ids=["unrecoverable_count", "owner_closure_gated", "outcome_status"],
+)
+def test_tv18_verify_ledger_digest_returns_false_for_forged_content(
+    forge: dict[str, object],
+) -> None:
+    ledger = _eval(_cohort())
+    if "outcome_status" in forge:
+        hip = replace(ledger.outcomes[0], reproduction_status="reproduced")
+        forged = replace(ledger, outcomes=(hip, *ledger.outcomes[1:]))
+    else:
+        forged = replace(ledger, **cast(Any, forge))
+    assert forged != ledger and forged.ledger_sha256 == ledger.ledger_sha256
+    assert verify_ledger_digest(forged) is False
+
+
+def test_tv19_deleted_inputs_within_tolerance_claimed_reproduced_is_spoofed() -> None:
+    g = "brick_run_inputs_deleted_prior_to_datastore_ingest"
+    hip = _e("mujoco_hip_zero_twist_driver", 73.6, 73.65, False, gp=g)
+    with pytest.raises(ProvenanceRetentionError, match="spoofed"):
+        _eval((hip, *_cohort()[1:]))
+
+
+def _write_record(root: Path, record: object) -> tuple[str, str]:
+    rel = "provenance/2026-10-11/canonical_driver.json"
+    raw = json.dumps(record).encode("utf-8")
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_bytes(raw)
+    return rel, hashlib.sha256(raw).hexdigest()
+
+
+_COMPLETE_RECORD: dict[str, object] = {
+    "swing_id": "canonical_driver",
+    "commit": "ceffab6c07",
+    "command": "python3 -m motion_matching.fit canonical_driver",
+    "inputs_sha256": hashlib.sha256(b"inputs").hexdigest(),
+    "artifacts": [{"sha256": hashlib.sha256(b"artifact").hexdigest()}],
+}
+
+
+def test_tv20_default_validator_accepts_complete_matching_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rel, digest = _write_record(tmp_path, _COMPLETE_RECORD)
+    assert default_script_provenance_validator(rel, digest) is True
+    assert default_script_provenance_validator(rel, _sha("other")) is False
+
+
+def test_tv21_default_validator_rejects_incomplete_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    incomplete = {k: v for k, v in _COMPLETE_RECORD.items() if k != "command"}
+    rel, digest = _write_record(tmp_path, incomplete)
+    assert default_script_provenance_validator(rel, digest) is False
+
+
+def test_tv22_default_validator_refuses_traversal_to_a_valid_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _, digest = _write_record(tmp_path, _COMPLETE_RECORD)
+    dotted = "provenance/2026-10-11/../2026-10-11/canonical_driver.json"
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(dotted, digest)
+
+
+@pytest.mark.parametrize("case", ["missing", "non_mapping", "deeply_nested"])
+def test_tv22b_default_validator_raises_on_unreadable_record(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if case == "deeply_nested":
+        rel = "provenance/2026-10-11/nested.json"
+        raw = ("[" * 100000 + "]" * 100000).encode("utf-8")
+        (tmp_path / rel).parent.mkdir(parents=True)
+        (tmp_path / rel).write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        target = rel
+    else:
+        rel, digest = _write_record(tmp_path, [_COMPLETE_RECORD])
+        target = "provenance/2026-10-11/absent.json" if case == "missing" else rel
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(target, digest)
+
+
+def test_tv23_recoverability_contradicting_derived_outcome_is_refused() -> None:
+    hip, *rest = _cohort()
+    with pytest.raises(ProvenanceRetentionError, match="recoverability"):
+        _eval((replace(hip, recoverability="recoverable"), *rest))
+    with pytest.raises(ProvenanceRetentionError, match="recoverability"):
+        _eval((hip, replace(rest[0], recoverability="unrecoverable"), *rest[1:]))
+
+
+def test_tv24_verify_ledger_digest_rejects_cyclic_outcomes_payload() -> None:
+    ledger = _eval(_cohort())
+    circ: list[object] = []
+    circ.append(circ)
+    forged = replace(ledger, outcomes=cast(Any, (circ,)))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(forged)
+
+
+def test_tv25_deletion_request_to_dict_rejects_cyclic_payload() -> None:
+    circ: list[object] = []
+    circ.append(circ)
+    req = DeletionAuthorizationRequestV1(
+        cast(Any, circ),
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2026-12-17T05:00:00Z",
+    )
+    with pytest.raises(ProvenanceRetentionError):
+        req.to_dict()
