@@ -15,6 +15,8 @@ from src.shared.python.model_generation.tests.test_physics_validation import (
     MockOrigin,
 )
 
+pytestmark = pytest.mark.unit
+
 _INERTIA_COMPONENTS = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
 _BAD_SCALARS = [
     True,
