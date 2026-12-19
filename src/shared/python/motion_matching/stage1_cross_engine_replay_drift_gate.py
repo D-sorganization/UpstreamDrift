@@ -77,7 +77,11 @@ def _req_f64(val: object, name: str, allow_neg: bool = False) -> float:
 
 
 def _req_arr(val: object, name: str, ndim: int) -> np.ndarray:
-    if not isinstance(val, np.ndarray) or val.dtype.kind not in ("f", "i", "u"):
+    if (
+        not isinstance(val, np.ndarray)
+        or isinstance(val, np.ma.MaskedArray)
+        or val.dtype.kind not in ("f", "i", "u")
+    ):
         raise CrossEngineContractError(f"{name} must be numeric np.ndarray")
     if val.ndim != ndim:
         raise CrossEngineContextMismatchError(f"{name} must be {ndim}D")
@@ -271,10 +275,10 @@ def _resolve_layout(
         if n_q >= 7:
             return ((3, 7),), ((0, 3),)
         return (), ()
-    quat = _check_slices(
-        tr.quat_wxyz_slices or (), f"{lbl}.quat_wxyz_slices", n_q, n_v, 4
-    )
-    trans = _check_slices(tr.trans_slices or (), f"{lbl}.trans_slices", n_q, n_v, None)
+    quat_raw: object = () if tr.quat_wxyz_slices is None else tr.quat_wxyz_slices
+    trans_raw: object = () if tr.trans_slices is None else tr.trans_slices
+    quat = _check_slices(quat_raw, f"{lbl}.quat_wxyz_slices", n_q, n_v, 4)
+    trans = _check_slices(trans_raw, f"{lbl}.trans_slices", n_q, n_v, None)
     seen: set[int] = set()
     for lo, hi in (*quat, *trans):
         if hi > n_v and (lo, hi) in trans:
@@ -294,11 +298,19 @@ def _cols(mask_slices: _SliceT, n: int) -> np.ndarray:
 
 
 def _quat_geodesic_max(a: np.ndarray, b: np.ndarray, quat: _SliceT) -> float:
+    """Sign-invariant geodesic angle on S^3 after unit normalization."""
     best = 0.0
     for lo, hi in quat:
-        ua, ub = a[:, lo:hi], b[:, lo:hi]
-        dot = np.abs(np.sum(ua * ub, axis=1))
-        theta = 2.0 * np.arccos(np.clip(dot, 0.0, 1.0))
+        ua = a[:, lo:hi]
+        ub = b[:, lo:hi]
+        ua = ua / np.linalg.norm(ua, axis=1, keepdims=True)
+        ub = ub / np.linalg.norm(ub, axis=1, keepdims=True)
+        sign = np.where(np.sum(ua * ub, axis=1, keepdims=True) < 0.0, -1.0, 1.0)
+        ub_aligned = ub * sign
+        theta = 4.0 * np.arctan2(
+            np.linalg.norm(ua - ub_aligned, axis=1),
+            np.linalg.norm(ua + ub_aligned, axis=1),
+        )
         if theta.size:
             best = max(best, float(np.max(theta)))
     return _nz(best)
@@ -329,7 +341,11 @@ def _validate_trace(
     pos = _req_arr(tr.marker_pos_m, f"{lbl}.marker_pos_m", 3)
     ene = _req_arr(tr.total_energy_j, f"{lbl}.total_energy_j", 1)
     msk = tr.valid_marker_mask
-    if not isinstance(msk, np.ndarray) or msk.dtype != np.bool_:
+    if (
+        not isinstance(msk, np.ndarray)
+        or isinstance(msk, np.ma.MaskedArray)
+        or msk.dtype != np.bool_
+    ):
         raise CrossEngineContractError(f"{lbl}.valid_marker_mask must be bool")
     n_t = t_s.shape[0]
     bad_s = msk.ndim != 2 or pos.shape[2] != 3 or msk.shape != pos.shape[:2] or n_t < 5
@@ -407,13 +423,18 @@ def evaluate_cross_engine_replay_drift(
     term_rows = t_a >= (t_a[0] + 0.80 * span - 1e-12 * span)
     if not np.any(m_a[term_rows]):
         raise CrossEngineContextMismatchError("No valid markers in terminal window")
-    # Frame-0 lock scales only by the frame-0 operands (never a later peak).
+    # Frame-0 lock scales only by the frame-0 operands (never a later peak),
+    # checking angular and translational slices separately to preserve units.
     # Quaternion columns are excluded: their geodesic drift is gated below,
     # and an antipodal frame-0 sign flip is the same physical pose.
-    q_mask = _cols(quat_a, q_a.shape[1]) | _cols(trans_a, q_a.shape[1])
+    q_trans_mask = _cols(trans_a, q_a.shape[1])
+    q_mask = _cols(quat_a, q_a.shape[1]) | q_trans_mask
     v_mask = _cols(trans_a, v_a.shape[1])
-    if not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask]) or not _within_scaled(
-        v_r[0][~v_mask], v_a[0][~v_mask]
+    if (
+        not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask])
+        or not _within_scaled(q_r[0][q_trans_mask], q_a[0][q_trans_mask])
+        or not _within_scaled(v_r[0][~v_mask], v_a[0][~v_mask])
+        or not _within_scaled(v_r[0][v_mask], v_a[0][v_mask])
     ):
         raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
     with np.errstate(over="ignore", invalid="ignore"):
@@ -426,8 +447,8 @@ def evaluate_cross_engine_replay_drift(
         )
         v_ang = v_a[:, ~v_mask]
         v_d = _max_abs(v_r[:, ~v_mask], v_ang) if v_ang.size else 0.0
-        q_t = q_a[:, _cols(trans_a, q_a.shape[1])] if trans_a else q_a[:, :0]
-        qt_d = _max_abs(q_r[:, _cols(trans_a, q_a.shape[1])], q_t) if trans_a else 0.0
+        q_t = q_a[:, q_trans_mask] if trans_a else q_a[:, :0]
+        qt_d = _max_abs(q_r[:, q_trans_mask], q_t) if trans_a else 0.0
         vt = v_a[:, v_mask] if trans_a else v_a[:, :0]
         vt_d = _max_abs(v_r[:, v_mask], vt) if trans_a else 0.0
         p_rms, t_rms = _rms(vd), _rms(td)

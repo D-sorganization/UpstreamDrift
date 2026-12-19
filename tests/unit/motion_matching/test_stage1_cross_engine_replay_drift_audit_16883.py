@@ -170,3 +170,119 @@ def test_p0_1_rejects_non_unit_quaternion() -> None:
 def test_numeric_hygiene_budgets(bad_val: object) -> None:
     with pytest.raises(CrossEngineContractError):
         CrossEngineDriftBudgetsV1(max_pos_rms_m=bad_val)  # type: ignore[arg-type]
+
+
+def _req(cond: bool, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
+def test_p0_3_quaternion_geodesic_normalizes_within_unit_tol() -> None:
+    """Valid near-unit quaternions must neither hide a rotation nor fabricate drift."""
+    anc0 = _trace("mujoco")
+    # Norm 1 + 9e-7 passes _QUAT_NORM_TOL (1e-6); a 5.5 mrad rotation exceeds the
+    # 5.0 mrad ceiling and must be rejected rather than masked by unnormalized dot.
+    theta = 5.5e-3
+    scale_hi = 1.0 + 9.0e-7
+    q_a = anc0.q * scale_hi
+    u_rot = np.array([math.cos(theta / 2.0), math.sin(theta / 2.0), 0.0, 0.0])
+    q_r = np.tile(u_rot * scale_hi, (21, 1))
+    rec = evaluate_cross_engine_replay_drift(
+        replace(anc0, q=q_a), replace(anc0, engine_id="pinocchio", q=q_r)
+    )
+    _req(
+        rec.admitted is False and "Q_DRIFT_EXCEEDED" in rec.rejection_reasons,
+        "Near-unit norm slack must not hide >5 mrad quaternion drift",
+    )
+    _req(
+        abs(rec.q_max_drift_rad - theta) <= 1e-12,
+        f"Expected {theta}, got {rec.q_max_drift_rad}",
+    )
+
+    # Identical quaternions with norm 1 - 9e-7 must report zero geodesic drift.
+    q_lo = anc0.q * (1.0 - 9.0e-7)
+    rec_same = evaluate_cross_engine_replay_drift(
+        replace(anc0, q=q_lo), replace(anc0, engine_id="drake", q=q_lo.copy())
+    )
+    _req(
+        rec_same.admitted is True and rec_same.q_max_drift_rad <= 1e-12,
+        f"Identical near-unit quats fabricated drift {rec_same.q_max_drift_rad}",
+    )
+
+    # Orthogonal unit quaternions represent a pi rad 3D rotation.
+    q_orth = np.zeros_like(anc0.q)
+    q_orth[:, 1] = 1.0
+    rec_pi = evaluate_cross_engine_replay_drift(
+        anc0, replace(anc0, engine_id="drake", q=q_orth)
+    )
+    _req(
+        rec_pi.admitted is False and abs(rec_pi.q_max_drift_rad - math.pi) <= 1e-12,
+        f"Expected pi, got {rec_pi.q_max_drift_rad}",
+    )
+
+
+def test_p0_4_frame0_isolation_enforced_on_translational_q_and_v() -> None:
+    """Sub-budget Frame-0 translational q/v offsets must raise isolation error."""
+    anc0 = _trace("mujoco")
+    q_a = np.column_stack([np.zeros((21, 3)), anc0.q, np.zeros((21, 1))])
+    v_a = np.zeros((21, 8), dtype=np.float64)
+    anc = replace(
+        anc0,
+        q=q_a,
+        v=v_a,
+        quat_wxyz_slices=((3, 7),),
+        trans_slices=((0, 3),),
+    )
+    q_bad0 = q_a.copy()
+    q_bad0[0, 0] = 1.0e-3  # below max_q_trans_drift_m (2e-3)
+    with pytest.raises(OpenLoopIsolationViolationError):
+        evaluate_cross_engine_replay_drift(
+            anc, replace(anc, engine_id="pinocchio", q=q_bad0)
+        )
+    v_bad0 = v_a.copy()
+    v_bad0[0, 1] = 1.0e-2  # below max_v_trans_drift_m_s (2e-2)
+    with pytest.raises(OpenLoopIsolationViolationError):
+        evaluate_cross_engine_replay_drift(
+            anc, replace(anc, engine_id="pinocchio", v=v_bad0)
+        )
+
+
+@pytest.mark.parametrize("bad_slices", [False, 0, "", []])
+def test_p1_3_rejects_falsy_non_tuple_layout_slices(bad_slices: object) -> None:
+    anc = _trace("mujoco")
+    with pytest.raises(CrossEngineContractError):
+        evaluate_cross_engine_replay_drift(
+            replace(
+                anc,
+                quat_wxyz_slices=bad_slices,  # type: ignore[arg-type]
+                trans_slices=(),
+            ),
+            replace(anc, engine_id="pinocchio", quat_wxyz_slices=(), trans_slices=()),
+        )
+    with pytest.raises(CrossEngineContractError):
+        evaluate_cross_engine_replay_drift(
+            replace(
+                anc,
+                quat_wxyz_slices=(),
+                trans_slices=bad_slices,  # type: ignore[arg-type]
+            ),
+            replace(anc, engine_id="pinocchio", quat_wxyz_slices=(), trans_slices=()),
+        )
+
+
+def test_p1_4_rejects_masked_arrays() -> None:
+    anc = _trace("mujoco")
+    q_masked = np.ma.masked_array(anc.q.copy(), mask=np.zeros_like(anc.q, dtype=bool))
+    with pytest.raises(CrossEngineContractError):
+        evaluate_cross_engine_replay_drift(
+            replace(anc, q=q_masked), replace(anc, engine_id="pinocchio")
+        )
+    m_masked = np.ma.masked_array(
+        anc.valid_marker_mask.copy(),
+        mask=np.zeros_like(anc.valid_marker_mask, dtype=bool),
+    )
+    with pytest.raises(CrossEngineContractError):
+        evaluate_cross_engine_replay_drift(
+            replace(anc, valid_marker_mask=m_masked),
+            replace(anc, engine_id="pinocchio"),
+        )
