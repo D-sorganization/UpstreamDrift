@@ -6,6 +6,7 @@ from dataclasses import replace
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -409,3 +410,72 @@ def test_tv25_deletion_request_to_dict_rejects_cyclic_payload() -> None:
     )
     with pytest.raises(ProvenanceRetentionError):
         req.to_dict()
+
+
+@pytest.mark.parametrize(
+    "bad_ts",
+    ["2026-12-17 05:00:00+00:00", "20261217T050000+00:00"],
+    ids=["space_separator", "basic_format"],
+)
+def test_tv26_non_rfc3339_timestamps_are_rejected(bad_ts: str) -> None:
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        bad_ts,
+    )
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(True))
+    with pytest.raises(ProvenanceRetentionError):
+        evaluate_2026_10_11_cohort_record(
+            _cohort(),
+            evaluated_at_utc=bad_ts,
+            provenance_validator=_verdict_fn(True),
+        )
+
+
+def test_tv27_underclaimed_reproduction_is_refused() -> None:
+    entries = _cohort()
+    underclaimed = replace(entries[1], claimed_status="not_reproduced")
+    with pytest.raises(ProvenanceRetentionError, match="underclaimed"):
+        _eval((entries[0], underclaimed, *entries[2:]))
+
+
+def test_tv28_trailing_newline_digest_and_relpath_are_rejected() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _e(provenance_sha256=_sha("x") + "\n")
+    with pytest.raises(ProvenanceRetentionError):
+        _e(artifact_relpath="provenance/2026-10-11/canonical_driver.json\n")
+
+
+def test_tv29_default_validator_refuses_symlink_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-16896"
+    outside.mkdir(exist_ok=True)
+    raw = json.dumps(_COMPLETE_RECORD).encode("utf-8")
+    (outside / "rec.json").write_bytes(raw)
+    try:
+        os.symlink(outside, tmp_path / "provenance", target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(
+            "provenance/rec.json", hashlib.sha256(raw).hexdigest()
+        )
+
+
+def test_tv30_default_validator_refuses_oversize_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rel = "provenance/2026-10-11/canonical_driver.json"
+    raw = json.dumps(_COMPLETE_RECORD).encode("utf-8") + b" " * 1_100_000
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_bytes(raw)
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(rel, hashlib.sha256(raw).hexdigest())

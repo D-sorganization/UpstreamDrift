@@ -7,7 +7,7 @@ import hmac
 import json
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,8 +33,12 @@ CANONICAL_2026_10_11_SWINGS_MM: Final[Mapping[str, float]] = MappingProxyType(
         "drake_own_fit_driver": 86.4,
     }
 )
-_SHA_RE: Final = re.compile(r"^[0-9a-f]{64}$")
-_REL_RE: Final = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.json$")
+_SHA_RE: Final = re.compile(r"^[0-9a-f]{64}\Z")
+_REL_RE: Final = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.json\Z")
+_UTC_RE: Final = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
+)
+_MAX_RECORD_BYTES: Final[int] = 1_048_576
 _PRIV_RE: Final = re.compile(
     r"(?:[A-Za-z]:[/\\]|\\\\|/Users/|/home/|/tmp/|file://|\.\.)",
     re.IGNORECASE,
@@ -42,7 +46,6 @@ _PRIV_RE: Final = re.compile(
 _RAW_RE: Final = re.compile(r"\.(?:mp4|mov|c3d|avi|mkv)(?:\b|$)", re.IGNORECASE)
 _MIN_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _FUTURE_SKEW: Final[timedelta] = timedelta(days=1)
-_SI_COUPLING_TOL_M: Final[float] = 1e-15
 _BASELINE_TOL_MM: Final[float] = 1e-9
 ProvenanceValidatorFn = Callable[[str, str], bool]
 
@@ -109,6 +112,7 @@ def _sha(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
 def _utc(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
     _req(isinstance(raw, str) and bool(raw.strip()), f"{name}: empty", exc)
     s = str(raw).strip()
+    _req(bool(_UTC_RE.match(s)), f"{name}: RFC-3339", exc)
     try:
         dt = datetime.fromisoformat(s)
     except ValueError as err:
@@ -147,7 +151,7 @@ class DeletionAuthorizationRequestV1:
     verified_at_utc: str
 
     def to_dict(self) -> dict[str, object]:
-        """Return a shallow dictionary representation of the request."""
+        """Return a deep-copied dictionary representation of the request."""
         try:
             return asdict(self)
         except (TypeError, ValueError, RecursionError) as err:
@@ -208,6 +212,9 @@ class SwingRegenerationEntryV1:
         s(self, "provenance_sha256", _sha(self.provenance_sha256, "sha256"))
 
 
+EntriesV1 = list[SwingRegenerationEntryV1] | tuple[SwingRegenerationEntryV1, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class SwingCohortOutcomeV1:
     """Evaluated outcome for one swing in the 2026-10-11 cohort."""
@@ -243,9 +250,28 @@ def default_script_provenance_validator(relpath: str, expected_sha256: str) -> b
     _txt(relpath, "relpath", ProvenanceDelegationError, rel=True)
     _sha(expected_sha256, "expected_sha256", ProvenanceDelegationError)
     try:
-        raw = Path(relpath).read_bytes()
+        resolved = Path(relpath).resolve()
+        _req(
+            resolved.is_relative_to(Path.cwd().resolve()),
+            "relpath escapes working tree",
+            ProvenanceDelegationError,
+        )
+        with resolved.open("rb") as fh:
+            raw = fh.read(_MAX_RECORD_BYTES + 1)
+        _req(
+            len(raw) <= _MAX_RECORD_BYTES,
+            "record exceeds size cap",
+            ProvenanceDelegationError,
+        )
         res = assess_provenance(json.loads(raw.decode("utf-8")))
-    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError) as err:
+    except (
+        OSError,
+        RuntimeError,
+        UnicodeDecodeError,
+        ValueError,
+        TypeError,
+        RecursionError,
+    ) as err:
         raise ProvenanceDelegationError(f"delegated check failed: {err}") from err
     digest_ok = hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256)
     return digest_ok and not res.missing
@@ -295,6 +321,10 @@ def _eval_entry(
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
     repro = e.brick_inputs_present and d_mm is not None and d_mm <= tol_mm
     _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
+    _req(
+        not (e.claimed_status == "not_reproduced" and repro),
+        f"underclaimed: {e.swing_id}",
+    )
     derived = "recoverable" if repro else "unrecoverable"
     _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
     if not repro:
@@ -311,7 +341,6 @@ def _eval_entry(
         )
     if d_mm is None or d_m is None:
         raise ProvenanceRetentionError("missing delta")
-    _req(abs(d_m - d_mm * MM_TO_M) <= _SI_COUPLING_TOL_M, "SI coupling")
     return SwingCohortOutcomeV1(
         e.swing_id,
         e.recorded_fd_mm,
@@ -325,7 +354,7 @@ def _eval_entry(
 
 
 def evaluate_2026_10_11_cohort_record(
-    entries: Sequence[SwingRegenerationEntryV1],
+    entries: EntriesV1,
     *,
     evaluated_at_utc: str,
     repro_tol_mm: float = REPRO_TOL_CEILING_MM,
