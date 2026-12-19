@@ -66,15 +66,78 @@ def test_unregistered_captures_fail_closed_on_the_canonical_seam(
 
 
 @pytest.mark.parametrize("field", ["height_m", "mass_kg"])
-@pytest.mark.parametrize("bad", [True, False, "1.9", None, float("nan"), float("inf")])
-def test_canonical_profile_rejects_non_measurements(field: str, bad: Any) -> None:
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize("bad", [True, False, "1.9", None, [1.9], 1.9 + 0j])
+def test_canonical_profile_rejects_wrong_types_specifically(
+    field: str, bad: Any
+) -> None:
+    with pytest.raises(TypeError):
         SubjectProfile(**{**_GOOD, field: bad})
+
+
+@pytest.mark.parametrize("field", ["height_m", "mass_kg"])
+@pytest.mark.parametrize(
+    "bad", [0.0, -0.0, -1.949, float("nan"), float("inf"), float("-inf")]
+)
+def test_canonical_profile_rejects_non_positive_and_non_finite_specifically(
+    field: str, bad: float
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        SubjectProfile(**{**_GOOD, field: bad})
+
+
+@pytest.mark.parametrize(
+    ("field", "out_of_range"),
+    [
+        ("height_m", 1e-160),
+        ("height_m", 0.30),
+        ("height_m", 1.19),
+        ("height_m", 2.31),
+        ("height_m", 194.9),
+        ("mass_kg", 1e-160),
+        ("mass_kg", 5.0),
+        ("mass_kg", 34.9),
+        ("mass_kg", 180.1),
+        ("mass_kg", 106600.0),
+    ],
+)
+def test_canonical_profile_rejects_unphysical_or_unit_corrupted_biometrics(
+    field: str, out_of_range: float
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        SubjectProfile(**{**_GOOD, field: out_of_range})
 
 
 def test_canonical_profile_accepts_integer_measurements() -> None:
     profile = SubjectProfile(**{**_GOOD, "height_m": 2, "mass_kg": 100})
     assert (profile.height_m, profile.mass_kg) == (2.0, 100.0)
+    assert type(profile.height_m) is float
+    assert type(profile.mass_kg) is float
+
+
+def test_integer_and_float_measurements_produce_identical_canonical_digest() -> None:
+    p_int = SubjectProfile(**{**_GOOD, "height_m": 2, "mass_kg": 100})
+    p_flt = SubjectProfile(**{**_GOOD, "height_m": 2.0, "mass_kg": 100.0})
+    assert p_int.content_sha256 == p_flt.content_sha256
+    assert p_int == p_flt
+
+
+def test_numpy_real_scalars_normalize_to_float_and_numpy_bool_fails_closed() -> None:
+    np = pytest.importorskip("numpy")
+    profile = SubjectProfile(
+        **{**_GOOD, "height_m": np.float32(1.95), "mass_kg": np.int64(100)}
+    )
+    assert type(profile.height_m) is float
+    assert type(profile.mass_kg) is float
+    assert profile.height_m == float(np.float32(1.95))
+    assert profile.mass_kg == 100.0
+    profile64 = SubjectProfile(
+        **{**_GOOD, "height_m": np.float64(1.95), "mass_kg": np.float64(100.0)}
+    )
+    assert type(profile64.height_m) is float
+    assert type(profile64.mass_kg) is float
+    for bad_bool in (np.bool_(True), np.bool_(False)):
+        with pytest.raises(TypeError):
+            SubjectProfile(**{**_GOOD, "height_m": bad_bool})
 
 
 def test_forged_mass_in_a_saved_profile_is_refused(tmp_path: Path) -> None:

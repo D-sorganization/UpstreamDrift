@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import math
+import numbers
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
@@ -176,6 +177,15 @@ class ModelDefinition:
         return cls(model_id, _canonical_sha256(cp), compute_plant_hash(cp), ver, cp)
 
 
+# Physiological adult-human envelope in SI units (#15786): values outside it
+# are non-human, subnormal (segment inertia underflows to 0.0), or unit
+# corruption such as cm-as-m / g-as-kg, and must fail closed.
+_SUBJECT_BIOMETRIC_BOUNDS_M_KG: dict[str, tuple[float, float]] = {
+    "height_m": (1.20, 2.30),
+    "mass_kg": (35.0, 180.0),
+}
+
+
 @dataclass(frozen=True)
 class SubjectProfile:
     """Immutable golfer subject profile pinned by SHA-256."""
@@ -192,14 +202,26 @@ class SubjectProfile:
         """Validate subject biometrics, immutable source_ref, and digest."""
         _validate_id(self.subject_id, label="subject_id")
         object.__setattr__(self, "handedness", validate_handedness(self.handedness))
-        for name in ("height_m", "mass_kg"):
+        for name, (low, high) in _SUBJECT_BIOMETRIC_BOUNDS_M_KG.items():
             value = getattr(self, name)
             # bool is an int subclass; True would otherwise pass as 1 m / 1 kg.
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            # numbers.Real admits int/float and numpy real scalars (float32,
+            # int64, ...) while excluding bool, numpy bool_, complex and
+            # non-numeric types, so accepted values normalize to plain float.
+            if isinstance(value, bool) or not isinstance(value, numbers.Real):
                 raise TypeError(f"{name} must be a real number, not {type(value)}")
-            # Stored as given, so existing content digests are unchanged.
-            if not (math.isfinite(value) and value > 0.0):
-                raise ValueError("height_m and mass_kg must be finite and > 0")
+            try:
+                coerced = float(value) + 0.0  # folds -0.0; int/np scalar -> float
+            except OverflowError:
+                raise ValueError(
+                    f"{name} must be finite and within [{low:g}, {high:g}] (m or kg)"
+                ) from None
+            if not (math.isfinite(coerced) and low <= coerced <= high):
+                raise ValueError(
+                    f"{name} must be finite and within [{low:g}, {high:g}] (m or kg), "
+                    f"got {coerced!r}"
+                )
+            object.__setattr__(self, name, coerced)
         if self.source_ref is not None:
             ref = validate_immutable_ref(self.source_ref, label="source_ref")
             object.__setattr__(self, "source_ref", ref)
