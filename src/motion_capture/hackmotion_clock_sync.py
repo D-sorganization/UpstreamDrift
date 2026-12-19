@@ -34,7 +34,6 @@ _PATH_RE = re.compile(r"^(?:[/~\\])|(?:file://|[A-Za-z]:\\|\\\\|(?:^|/)\.\.(?:/|
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _BAD_K_PARTS = ("serial", "bdaddr", "btaddr")
-_BAD_K_EDGES = ("raw", "mac")
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
@@ -96,7 +95,9 @@ def _bad_key(key: str) -> bool:
     flat = key.replace("_", "")
     if any(part in flat for part in _BAD_K_PARTS):
         return True
-    return any(flat.startswith(e) or flat.endswith(e) for e in _BAD_K_EDGES)
+    if "macaddr" in flat or flat.endswith("mac"):
+        return True
+    return flat.startswith("raw") or flat.endswith("raw") or flat == "mac"
 
 
 def _scan(val: object, path: str) -> None:
@@ -230,6 +231,11 @@ def fit_wrist_tap_clock_sync(
         _guard(t.prompt_kind in _KINDS, "invalid prompt_kind", t.prompt_kind)
         _pos_int(t.tap_rx_host_ns, f"taps[{i}].rx")
         _pos_int(t.tap_sensor_ns, f"taps[{i}].s")
+    indices = [t.tap_index for t in taps]
+    _guard(len(set(indices)) == len(indices), "duplicate tap_index", indices)
+    kinds = [t.prompt_kind for t in taps]
+    _guard(kinds.count("start_tap") <= 1, "duplicate start_tap", kinds)
+    _guard(kinds.count("end_tap") <= 1, "duplicate end_tap", kinds)
     mc = ClockSyncModelV1
     if not taps:
         return mc(
@@ -319,7 +325,23 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     rms = _fin_f(m.rms_residual_s, "rms_residual_s")
     mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s")
     unc = _fin_f(m.uncertainty_s, "uncertainty_s")
-    _guard(rms <= mx + 1e-15 and unc >= rms, "residual/uncertainty inconsistent", m)
+    res_vals = [float(r) for r in m.residuals_s]
+    exp_mx = max((abs(r) for r in res_vals), default=0.0)
+    exp_rms = math.sqrt(math.fsum(r * r for r in res_vals) / len(res_vals))
+    _guard(
+        abs(rms - exp_rms) <= 1e-9 * max(rms, exp_rms)
+        and abs(mx - exp_mx) <= 1e-9 * max(mx, exp_mx),
+        "rms/max_abs do not recompute from residuals",
+        m,
+    )
+    if m.sync_label == "anchored_2tap":
+        scale = math.fsum(abs(r) for r in res_vals)
+        _guard(
+            abs(math.fsum(res_vals)) <= 1e-9 * scale,
+            "2-tap residuals are not zero-mean",
+            m,
+        )
+    _guard(unc >= rms, "uncertainty below rms residual", m)
     _guard(isinstance(m.meets_15ms_threshold, bool), "meets flag not bool", m)
     _guard(
         not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
@@ -419,12 +441,16 @@ def build_clock_sync_bundle_manifest(
 
 
 def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
-    """Verify the SHA-256 seal of a HackMotionBundleManifestV1."""
-    _, dig = _digest(
-        manifest.session_id,
-        manifest.bundle_created_rx_host_ns,
-        manifest.clock_sync,
-        manifest.swings,
-        manifest.metadata,
-    )
+    """Verify the SHA-256 seal of a HackMotionBundleManifestV1, failing closed."""
+    try:
+        _validate_clock_sync_model(manifest.clock_sync)
+        _, dig = _digest(
+            manifest.session_id,
+            manifest.bundle_created_rx_host_ns,
+            manifest.clock_sync,
+            manifest.swings,
+            manifest.metadata,
+        )
+    except (ClockSyncContractError, ValueError, TypeError, AttributeError):
+        return False
     return hmac.compare_digest(dig, manifest.manifest_sha256)

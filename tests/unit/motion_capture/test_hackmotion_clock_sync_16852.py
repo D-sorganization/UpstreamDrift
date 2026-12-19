@@ -224,6 +224,57 @@ def test_sealed_manifest_does_not_alias_caller_metadata() -> None:
         mf.metadata["k"]["n"] = 5
 
 
+def test_builder_rejects_residual_forgery_and_inconsistent_flags() -> None:
+    good = _two_tap_model()
+    forged = (
+        dataclasses.replace(good, max_abs_residual_s=0.5),
+        dataclasses.replace(good, rms_residual_s=0.5, max_abs_residual_s=0.5),
+        dataclasses.replace(good, residuals_s=(0.5, 0.0)),
+        dataclasses.replace(good, uncertainty_s=True),  # type: ignore[arg-type]
+        dataclasses.replace(good, drift_ppm=float("inf")),
+        dataclasses.replace(good, rms_residual_s=-0.1),
+    )
+    for model in forged:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(model)
+    assert hcs.verify_bundle_manifest_digest(_seal(good)) is True
+
+
+def test_verify_fails_closed_false_on_tampered_manifest() -> None:
+    good = _two_tap_model()
+    mf = _seal(good)
+    tampered_nan = dataclasses.replace(
+        mf, clock_sync=dataclasses.replace(good, uncertainty_s=float("nan"))
+    )
+    tampered_forged = dataclasses.replace(
+        mf, clock_sync=dataclasses.replace(good, max_abs_residual_s=0.5)
+    )
+    assert hcs.verify_bundle_manifest_digest(tampered_nan) is False
+    assert hcs.verify_bundle_manifest_digest(tampered_forged) is False
+
+
+def test_fit_rejects_duplicate_taps() -> None:
+    dup_index = (
+        _t(0, "start_tap", 10 * _G, 2 * _G),
+        _t(0, "end_tap", 110 * _G, 102 * _G),
+    )
+    dup_start = (
+        _t(0, "start_tap", 10 * _G, 2 * _G),
+        _t(1, "start_tap", 110 * _G, 102 * _G),
+    )
+    dup_end = (
+        _t(0, "end_tap", 10 * _G, 2 * _G),
+        _t(1, "end_tap", 110 * _G, 102 * _G),
+    )
+    for taps in (dup_index, dup_start, dup_end):
+        with pytest.raises(hcs.ClockSyncContractError):
+            _fit(taps)
+
+
+def test_sanitizer_accepts_benign_mac_prefix_keys() -> None:
+    hcs.sanitize_manifest_mapping({"machine": "rig_a", "macro_note": "ok"})
+
+
 def test_huge_integer_is_a_contract_error_not_overflow() -> None:
     with pytest.raises(hcs.ClockSyncContractError):
         _fit((), session_span_s=10**400)
