@@ -420,7 +420,11 @@ def test_scaled_rms_rejects_overflow_and_underflow_forgeries() -> None:
         hcs.verify_bundle_manifest_digest(dataclasses.replace(mf, clock_sync=extreme))
         is False
     )
-    assert hcs.verify_bundle_manifest_digest(_seal(extreme)) is True
+    # Scaled RMS accepts +/-1e308 without OverflowError; the anchor binding
+    # (#16879 review 6424892334) then rejects it, because the reference tap's
+    # own residual is 0 in the real fit.
+    with pytest.raises(hcs.ClockSyncContractError, match="anchor"):
+        _seal(extreme)
     for bad_map_model in (
         dataclasses.replace(good, offset_at_ref_s=True),
         dataclasses.replace(good, drift_ppm=float("nan")),
@@ -428,3 +432,50 @@ def test_scaled_rms_rejects_overflow_and_underflow_forgeries() -> None:
     ):
         with pytest.raises(hcs.ClockSyncContractError):
             bad_map_model.map_sensor_ns_to_host_offset_s(15 * _G)
+
+
+def test_sealed_offset_is_bound_to_its_own_anchor() -> None:
+    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),))
+    m2 = _two_tap_model()
+    flip = -(m2.drift_ppm or 0.0)
+    forged = (
+        dataclasses.replace(m1, offset_at_ref_s=999.0),
+        dataclasses.replace(m1, ref_sensor_ns=m1.ref_sensor_ns + 10**15),  # type: ignore[operator]
+        dataclasses.replace(m2, offset_at_ref_s=(m2.offset_at_ref_s or 0.0) + 50.0),
+        dataclasses.replace(
+            m2, offset_at_ref_s=(m2.offset_at_ref_s or 0.0) + 50.0, drift_ppm=flip
+        ),
+        dataclasses.replace(m2, ref_sensor_ns=m2.ref_sensor_ns + 10**15),  # type: ignore[operator]
+        dataclasses.replace(m2, ref_rx_host_ns=m2.ref_rx_host_ns + _G),  # type: ignore[operator]
+    )
+    for model in forged:
+        with pytest.raises(hcs.ClockSyncContractError, match="anchor"):
+            _seal(model)
+        good_mf = _seal(m1 if model.anchor_count == 1 else m2)
+        tampered = dataclasses.replace(good_mf, clock_sync=model)
+        assert hcs.verify_bundle_manifest_digest(tampered) is False
+    assert hcs.verify_bundle_manifest_digest(_seal(m1)) is True
+    assert hcs.verify_bundle_manifest_digest(_seal(m2)) is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "notes from /home/alice/capture/s1",
+        "saved to ~/hm/x",
+        "dir ../up",
+        "see ~alice/capture",
+        "cfg=/etc/hm.json",
+        "dir ..\\up",
+    ],
+)
+def test_sanitizer_rejects_embedded_machine_local_paths(value: str) -> None:
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping({"note": value})
+    with pytest.raises(hcs.ManifestSanitizationError):
+        _seal(_two_tap_model(), {"note": value})
+
+
+def test_sanitizer_keeps_benign_slash_text() -> None:
+    for value in ("and/or", "3 / 4 swings", "v1.2..3", "rig_a"):
+        hcs.sanitize_manifest_mapping({"note": value})

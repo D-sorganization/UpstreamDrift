@@ -31,7 +31,9 @@ _MAC_RE = re.compile(
 )
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _PATH_RE = re.compile(
-    r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$)"
+    r"^(?:[/~\\])"
+    r"|(?:^|[\s'\"(=,;])(?:/(?=[^\s/])|~[\w.-]*[/\\]|\.\.(?:[/\\]|$))"
+    r"|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$)"
     r"|(?:^|[\s'\"])[A-Za-z]:(?![/\\]{2})[^\s/\\])"
 )
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
@@ -375,6 +377,31 @@ def fit_wrist_tap_clock_sync(
     return _fit_multi_tap_ols(taps, min_sp=min_sp, max_dr=max_dr, pj=pj, sj=sj, mt=mt)
 
 
+def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
+    """Bind ``offset_at_ref_s`` to the sealed reference anchor pair.
+
+    1-tap: the offset equals ``ref_rx_host_ns - ref_sensor_ns`` exactly.
+    >=2-tap: the model maps the reference anchor back to its observed offset
+    within the fit's own post-condition tolerance, ``offset + residual[0]``.
+    """
+    rx, rs = (
+        _pos_int(m.ref_rx_host_ns, "ref_rx_host_ns"),
+        _pos_int(m.ref_sensor_ns, "ref_sensor_ns"),
+    )
+    ref_off = _ns_diff_s(rx, rs, "ref_off")
+    off = _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False, json_num=True)
+    if m.sync_label == "anchored_1tap_offset_only":
+        _guard(off == ref_off, "offset_at_ref_s not bound to its anchor", off)
+        return
+    gap = (off + res_vals[0]) - ref_off
+    tol = 1e-11 * max(abs(ref_off), 1.0)
+    _guard(
+        math.isfinite(gap) and abs(gap) <= tol,
+        "offset_at_ref_s not bound to its anchor",
+        gap,
+    )
+
+
 def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     """Re-check every invariant of a fitted model before it is sealed."""
     _guard(isinstance(m, ClockSyncModelV1), "bad clock_sync", m)
@@ -447,6 +474,7 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             "2-tap residuals are not zero-mean",
             m,
         )
+    _check_anchor_binding(m, res_vals)
     _guard(unc >= rms, "uncertainty below rms residual", m)
     _guard(
         not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
