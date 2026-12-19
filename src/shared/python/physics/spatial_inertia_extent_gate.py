@@ -82,8 +82,26 @@ def _real_float(name: str, val: object) -> float:
     return num
 
 
+def _reject_bool_elements(name: str, val: object) -> None:
+    """Refuse ``bool`` leaves nested in a sequence, before numpy coerces them.
+
+    ``np.asarray([True, 0.0, 0.95])`` returns a ``float64`` array, so a
+    post-coercion dtype guard cannot tell ``True`` from ``1.0``; only walking
+    the source container (iteratively, so deep nesting cannot overflow the
+    stack) sees the bool.
+    """
+    stack: list[object] = [val]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (bool, np.bool_)):
+            raise SpatialGateContractError(f"{name} must not be bool", item)
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    _reject_bool_elements(name, val)
     try:
         raw = np.asarray(val)
     except (TypeError, ValueError) as exc:

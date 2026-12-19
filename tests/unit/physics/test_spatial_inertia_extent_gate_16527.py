@@ -718,3 +718,51 @@ def test_review_windows_aliases_of_held_asset_are_held(alias: str) -> None:
         verify_spatial_receipt_digest(sealed) is False,
         f"Forged VERIFIED on held alias {alias!r} verified True",
     )
+
+
+def test_review_bool_elements_in_sequences_are_refused_pre_coercion() -> None:
+    """Blocker: a ``bool`` element inside a sequence must be refused, not read as 1.0/0.0.
+
+    AC-05 requires every public entrypoint to reject ``bool`` / ``np.bool_``
+    before ``np.float64`` coercion.  ``np.asarray([True, 0.0, 0.95])`` silently
+    produces a float64 array, so the check cannot live in the post-coercion
+    dtype guard.
+    """
+    unit_quat = [0.5, 0.5, 0.5, 0.5]
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        validate_floating_base_pose(cast(Any, [True, 0.0, 0.95]), unit_quat)
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        validate_floating_base_pose(
+            [0.0, 0.0, 0.95], cast(Any, [np.bool_(True), 0.0, 0.0, 0.0])
+        )
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            cast(Any, [True, 0.2, 0.6]),
+            [0.5, 0.1, 0.3],
+            asset_relpath="models/golfer.xml",
+        )
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        compute_rotated_rotational_ke_j(
+            np.eye(3), np.diag([0.1, 0.2, 0.25]), cast(Any, [True, 0.0, 0.0])
+        )
+
+    # Nested rows and tuples leak the same way (asarray flattens the dtype).
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        validate_spatial_inertia(
+            "thorax",
+            2.0,
+            cast(Any, [[True, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        )
+    with pytest.raises(SpatialGateContractError, match="bool"):
+        validate_floating_base_pose(
+            cast(Any, (0.0, 0.0, np.bool_(True))), cast(Any, tuple(unit_quat))
+        )
+
+    # Regression: bool-free sequences of the same shape still pass.
+    pose = validate_floating_base_pose([0.0, 0.0, 0.95], unit_quat)
+    _check(abs(pose.quat_norm - 1.0) <= 1.0e-12, "bool-free list pose rejected")
+    ke_j = compute_rotated_rotational_ke_j(
+        np.eye(3).tolist(), np.eye(3).tolist(), [10.0, 0.0, 0.0]
+    )
+    _check(abs(ke_j - 50.0) <= 1.0e-12, f"bool-free list KE wrong: {ke_j}")
