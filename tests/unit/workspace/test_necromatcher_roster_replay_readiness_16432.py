@@ -276,3 +276,38 @@ def test_argument_type_guards_raise_contract_error() -> None:
         )
     with pytest.raises(RosterReplayReadinessError):
         evaluate_roster_replay_readiness([slot], bad_none, require_full_roster=False)
+
+
+@pytest.mark.parametrize(
+    "field, ragged",
+    [
+        ("times_s", [[0.0, 1.0], [2.0]]),
+        ("qpos", [[0.0, 1.0], [2.0]]),
+        ("lead_grip_error_m", [[0.0], [0.0, 0.0]]),
+    ],
+)
+def test_ragged_array_raises_contract_error(field: str, ragged: object) -> None:
+    slot = _make_slot(0)
+    changes: dict[str, Any] = {field: ragged}
+    clip = dataclasses.replace(_make_replay_clip(nq=52), **changes)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+@pytest.mark.parametrize("bad_flag", [None, 0, 0.0, "", 1, "no"])
+def test_non_bool_require_full_roster_raises_contract_error(bad_flag: Any) -> None:
+    slot, clip = _make_slot(0), _make_replay_clip(nq=52)
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        evaluate_roster_replay_readiness(
+            [slot], {slot.golfer_slug: clip}, require_full_roster=bad_flag
+        )
+
+
+def test_deeply_nested_list_raises_contract_error_not_recursion() -> None:
+    slot = _make_slot(0)
+    nested: Any = 0.0
+    for _ in range(5000):
+        nested = [nested]
+    clip = dataclasses.replace(_make_replay_clip(nq=52), times_s=nested)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)

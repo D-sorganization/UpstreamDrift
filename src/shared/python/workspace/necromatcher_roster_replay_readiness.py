@@ -167,14 +167,22 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
 
 def _has_bool(obj: object) -> bool:
     """Return True when a list or tuple (at any depth) holds a bool element."""
-    if isinstance(obj, (bool, np.bool_)):
-        return True
-    return isinstance(obj, (list, tuple)) and any(_has_bool(v) for v in obj)
+    stack: list[object] = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (bool, np.bool_)):
+            return True
+        if isinstance(cur, (list, tuple)):
+            stack.extend(cur)
+    return False
 
 
 def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
     _req(not _has_bool(arr), f"{name} must not contain bool elements")
-    raw = np.asarray(arr)
+    try:
+        raw = np.asarray(arr)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
     if raw.dtype == object:
         _req(
@@ -309,6 +317,7 @@ def evaluate_roster_replay_readiness(
     require_full_roster: bool = True,
 ) -> RosterReplayReadinessReceiptV1:
     """Evaluate readiness across a single-slot probe or full 19-golfer Wave A/B/C roster."""
+    _req(isinstance(require_full_roster, bool), "require_full_roster must be bool")
     _req(isinstance(slots, (list, tuple)), "slots must be list or tuple")
     _req(isinstance(clips_by_slug, Mapping), "clips_by_slug must be a Mapping")
     _req(len(slots) > 0, "slots must not be empty")
