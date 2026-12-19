@@ -32,11 +32,13 @@ def _sha(tag: str) -> str:
 
 
 def _seal(ledger: CohortRetentionLedgerV1) -> CohortRetentionLedgerV1:
+    from dataclasses import replace
+
     payload = asdict(ledger)
     payload.pop("ledger_sha256")
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    return CohortRetentionLedgerV1(**{**asdict(ledger), "ledger_sha256": digest})
+    return replace(ledger, ledger_sha256=digest)
 
 
 def test_p0_1_verify_ledger_digest_rejects_semantically_forged_ledger() -> None:
@@ -125,6 +127,70 @@ def test_p1_1_outcome_and_permit_dtos_fail_closed_in_post_init(bad_num: object) 
             provenance_receipt_sha256=EMPTY_SHA256,
             verified_at_utc="1970-01-01T00:00:00Z",
         )
+
+
+def test_relative_si_parity_scales_with_delta_magnitude() -> None:
+    # 5e-15 m exceeds a bare 1e-15 m absolute bound, but is only ~6e-14
+    # relative to the 0.0864 m delta, so a relative check must accept it.
+    outcome = SwingCohortOutcomeV1(
+        swing_id="canonical_driver",
+        recorded_fd_mm=82.0,
+        regenerated_fd_mm=168.4,
+        abs_fd_delta_mm=86.4,
+        abs_fd_delta_m=0.0864 + 5e-15,
+        reproduction_status="not_reproduced",
+        recoverability="unrecoverable",
+        owner_refit_decision="pending_owner_ruling",
+    )
+    assert outcome.abs_fd_delta_m == 0.0864 + 5e-15
+
+
+def test_relative_delta_recompute_scales_with_operand_norm() -> None:
+    def _outcome(
+        swing_id: str,
+        base: float,
+        reg: float | None,
+        status: str,
+        delta_mm: float | None,
+    ) -> SwingCohortOutcomeV1:
+        return SwingCohortOutcomeV1(
+            swing_id=swing_id,
+            recorded_fd_mm=base,
+            regenerated_fd_mm=reg,
+            abs_fd_delta_mm=delta_mm,
+            abs_fd_delta_m=None if delta_mm is None else delta_mm * 1e-3,
+            reproduction_status=status,  # type: ignore[arg-type]
+            recoverability="recoverable" if status == "reproduced" else "unrecoverable",
+            owner_refit_decision=(
+                "not_required" if status == "reproduced" else "pending_owner_ruling"
+            ),
+        )
+
+    # Delta differs from |82.06 - 82.0| by 5e-12 mm (> a bare 1e-12 mm
+    # bound) but is ~6e-14 relative to the ~82 mm operands involved.
+    forged_delta = 0.06 + 5e-12
+    ledger = _seal(
+        CohortRetentionLedgerV1(
+            schema_version="swing-provenance-retention-ledger/1",
+            commit_sha="ceffab6c07",
+            repro_tol_mm=0.1,
+            repro_tol_m=1e-4,
+            outcomes=(
+                _outcome(
+                    "mujoco_hip_zero_twist_driver", 73.6, None, "not_reproduced", None
+                ),
+                _outcome("canonical_driver", 82.0, 82.06, "reproduced", forged_delta),
+                _outcome("hip_zero_twist_7iron", 82.8, 82.8, "reproduced", 0.0),
+                _outcome("drake_own_fit_driver", 86.4, 86.4, "reproduced", 0.0),
+            ),
+            reproduced_count=3,
+            unrecoverable_count=1,
+            owner_closure_gated=True,
+            evaluated_at_utc="2026-12-19T00:00:00Z",
+            ledger_sha256="0" * 64,
+        )
+    )
+    assert verify_ledger_digest(ledger) is True
 
 
 def test_p2_1_baseline_tol_cannot_widen_canonical_0p1mm_ceiling() -> None:

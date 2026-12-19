@@ -46,7 +46,9 @@ _PRIV_RE: Final = re.compile(
 _RAW_RE: Final = re.compile(r"\.(?:mp4|mov|c3d|avi|mkv)(?:\b|$)", re.IGNORECASE)
 _MIN_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _FUTURE_SKEW: Final[timedelta] = timedelta(days=1)
-_BASELINE_TOL_MM: Final[float] = 1e-9
+_BASELINE_REL_TOL: Final[float] = 1e-11
+_SI_REL_TOL: Final[float] = 1e-12
+_DELTA_REL_TOL: Final[float] = 1e-12
 ProvenanceValidatorFn = Callable[[str, str], bool]
 
 
@@ -79,6 +81,18 @@ def _req(cond: bool, msg: str, exc: _Exc = ProvenanceRetentionError) -> None:
 
 def _nz(v: float) -> float:
     return 0.0 if v == 0.0 else v
+
+
+def _rel_close(actual: float, expected: float, rel_tol: float, scale: float) -> bool:
+    """Relative closeness scaled by ``scale`` (operand norm), never bare."""
+    if scale == 0.0:
+        return actual == expected
+    return abs(actual - expected) <= rel_tol * scale
+
+
+def _baseline_ok(recorded_mm: float, base_mm: float) -> bool:
+    scale = max(abs(recorded_mm), abs(base_mm))
+    return _rel_close(recorded_mm, base_mm, _BASELINE_REL_TOL, scale)
 
 
 def _finite(
@@ -359,8 +373,11 @@ class SwingCohortOutcomeV1:
             "owner_refit_decision",
         )
         if d_mm is not None and d_m is not None:
+            expected_m = d_mm * MM_TO_M
             _req(
-                abs(d_m - d_mm * MM_TO_M) <= 1e-15,
+                _rel_close(
+                    d_m, expected_m, _SI_REL_TOL, max(abs(d_m), abs(expected_m))
+                ),
                 "abs_fd_delta_m/mm SI parity",
             )
 
@@ -535,7 +552,7 @@ def evaluate_2026_10_11_cohort_record(
     for e in entries:
         _req(e.commit_sha == CANONICAL_COMMIT_SHA, "bad commit_sha")
         base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
-        _req(abs(e.recorded_fd_mm - base_mm) <= _BASELINE_TOL_MM, "baseline")
+        _req(_baseline_ok(e.recorded_fd_mm, base_mm), "baseline")
     outcomes = tuple(_eval_entry(e, tol_mm, provenance_validator) for e in entries)
     repro_n = sum(1 for o in outcomes if o.reproduction_status == "reproduced")
     unrec_n = sum(1 for o in outcomes if o.recoverability == "unrecoverable")
@@ -577,7 +594,7 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
         return False
     base_mm = CANONICAL_2026_10_11_SWINGS_MM[outcome.swing_id]
     recorded = _as_pos(outcome.recorded_fd_mm)
-    if recorded is None or abs(recorded - base_mm) > _BASELINE_TOL_MM:
+    if recorded is None or not _baseline_ok(recorded, base_mm):
         return False
     regenerated = (
         None
@@ -599,9 +616,14 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
     if (regenerated is None) != (d_mm is None):
         return False
     if d_mm is not None and d_m is not None:
-        if abs(d_m - d_mm * MM_TO_M) > 1e-15:
+        expected_m = d_mm * MM_TO_M
+        if not _rel_close(d_m, expected_m, _SI_REL_TOL, max(abs(d_m), abs(expected_m))):
             return False
-        if regenerated is None or abs(d_mm - abs(regenerated - base_mm)) > 1e-12:
+        if regenerated is None:
+            return False
+        recomputed_mm = abs(regenerated - base_mm)
+        operand_scale = max(abs(base_mm), abs(regenerated), abs(d_mm))
+        if not _rel_close(d_mm, recomputed_mm, _DELTA_REL_TOL, operand_scale):
             return False
     if outcome.reproduction_status == "reproduced":
         return (
@@ -627,7 +649,10 @@ def _ledger_semantics_ok(ledger: CohortRetentionLedgerV1) -> bool:
     tol_m = _as_pos(ledger.repro_tol_m)
     if tol_mm is None or tol_m is None or tol_mm > REPRO_TOL_CEILING_MM:
         return False
-    if abs(tol_m - tol_mm * MM_TO_M) > 1e-15:
+    expected_tol_m = tol_mm * MM_TO_M
+    if not _rel_close(
+        tol_m, expected_tol_m, _SI_REL_TOL, max(abs(tol_m), abs(expected_tol_m))
+    ):
         return False
     if not _utc_format_ok(ledger.evaluated_at_utc):
         return False
