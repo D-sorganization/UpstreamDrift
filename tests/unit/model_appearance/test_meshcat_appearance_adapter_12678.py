@@ -276,6 +276,14 @@ def test_static_viewer_guard_and_src_hygiene() -> None:
         maa.audit_viewer_no_local_constants("PELVIS_COLOR = 0x1A29_57\n")
     with pytest.raises(ERR):
         maa.audit_viewer_no_local_constants("COLOR = b'#1A2957'\n")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("COLOR = '#1A29_57'\n")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("COLOR = b'#1A29_57'\n")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("TORSO_RADII = (-0.14, 0.14, 0.25)\n")
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("TORSO_RADII = [+0.14, 0.14, 0.25]\n")
     tree = ast.parse(ADAPTER_PATH.read_text(encoding="utf-8"))
     assert [n for n in ast.walk(tree) if isinstance(n, ast.Assert)] == []
     assert not any(

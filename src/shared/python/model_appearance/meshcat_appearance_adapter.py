@@ -437,12 +437,20 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
         tree = ast.parse(py_source)
     except (SyntaxError, ValueError) as exc:
         raise MeshCatAppearanceContractError("py_source is not valid Python") from exc
+
+    def _is_number_constant(elt: ast.expr) -> bool:
+        if isinstance(elt, ast.UnaryOp) and isinstance(elt.op, (ast.UAdd, ast.USub)):
+            return _is_number_constant(elt.operand)
+        return isinstance(elt, ast.Constant) and type(elt.value) in (int, float)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant):
-            if isinstance(node.value, str) and _HEX_STR.match(node.value):
+            if isinstance(node.value, str) and _HEX_STR.match(
+                node.value.replace("_", "")
+            ):
                 raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
             if isinstance(node.value, bytes) and _HEX_STR.match(
-                node.value.decode("ascii", errors="ignore")
+                node.value.decode("ascii", errors="ignore").replace("_", "")
             ):
                 raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
             if isinstance(node.value, int) and not isinstance(node.value, bool):
@@ -450,8 +458,5 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 if seg and _HEX_INT.match(seg.strip().replace("_", "")):
                     raise MeshCatAppearanceContractError(f"0xRRGGBB forbidden: {seg}")
         elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 3:
-            if all(
-                isinstance(e, ast.Constant) and type(e.value) in (int, float)
-                for e in node.elts
-            ):
+            if all(_is_number_constant(e) for e in node.elts):
                 raise MeshCatAppearanceContractError("Hard-coded 3-tuple forbidden")
