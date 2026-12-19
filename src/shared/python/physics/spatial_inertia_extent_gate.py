@@ -143,6 +143,24 @@ def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.fl
     )
     _req(is_real, f"{name} must have real numeric dtype")
     _req(raw.size > 0 and raw.shape == shape, f"{name} must have shape {shape}")
+    if np.issubdtype(raw.dtype, np.integer):
+        # Integers beyond +/-2**53 have no exact float64 counterpart, so the
+        # coercion below would silently round the caller's input instead of
+        # refusing it.
+        limit = 2**53
+        for label, extreme in (("max", int(raw.max())), ("min", int(raw.min()))):
+            _req(
+                -limit <= extreme <= limit,
+                f"{name} integer {label} {extreme} is not exactly "
+                "representable in float64",
+                val=extreme,
+            )
+    elif np.issubdtype(raw.dtype, np.floating):
+        _req(
+            raw.dtype.itemsize in (4, 8),
+            f"{name} dtype {raw.dtype} cannot round-trip through float64",
+            val=str(raw.dtype),
+        )
     out = np.asarray(raw, dtype=np.float64)
     _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
     return out
@@ -272,6 +290,27 @@ class SpatialRigorReceiptV1:
         return json.dumps(self.canonical_payload(), sort_keys=True, allow_nan=False)
 
 
+def _realizable_principal_moments(
+    inertia: NDArray[np.float64], label: str
+) -> tuple[float, float, float]:
+    """Return ascending principal moments of a physically realizable inertia.
+
+    A rigid body requires a positive-definite tensor (``lambda_1 > 0``) and the
+    3D principal-moment triangle law ``lambda_1 + lambda_2 >= lambda_3``. Both
+    are preconditions of any rotational-energy query, so every caller that uses
+    an inertia tensor for physics checks them here.
+    """
+    eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
+    l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
+    _req(l1 > 0.0, f"{label} not SPD ({l1})", val=l1)
+    margin = float(l1 + l2 - l3)
+    msg = f"3D inertia triangle inequality violated for {label}: {margin}"
+    # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
+    # (thin-rod / lamina) boundary, so admit it within a purely relative bound.
+    _req(margin >= -TOL * l3, msg, InertiaTriangleInequalityError, margin)
+    return l1, l2, l3
+
+
 def validate_spatial_inertia(
     link_name: str, mass_kg: float, inertia_body_kgm2: object
 ) -> SpatialInertiaAudit:
@@ -290,15 +329,8 @@ def validate_spatial_inertia(
         f"inertia for {link_name} is asymmetric ({asym})",
         val=asym,
     )
-    eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
-    l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
-    _req(l1 > 0.0, f"{link_name} not SPD ({l1})", val=l1)
-    margin = float(l1 + l2 - l3)
-    msg = f"3D inertia triangle inequality violated for {link_name}: {margin}"
-    # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
-    # (thin-rod / lamina) boundary, so admit it within a purely relative bound.
-    _req(margin >= -TOL * l3, msg, InertiaTriangleInequalityError, margin)
-    return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), margin, True)
+    l1, l2, l3 = _realizable_principal_moments(inertia, link_name)
+    return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), l1 + l2 - l3, True)
 
 
 def verify_urdf_mjcf_extent_parity(
@@ -311,21 +343,23 @@ def verify_urdf_mjcf_extent_parity(
 ) -> ExtentParityAudit:
     """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary.
 
-    Precondition: half-extent parity error is checked against both
-    relative ``TOL`` per component and absolute ``TOL = 1e-12`` m (matching
-    the ``ExtentParityAudit`` receipt contract).
+    Precondition: both extent arrays are validated (real, finite, positive,
+    correctly shaped) on every code path, including the held-asset early
+    return; half-extent parity error is checked against both relative ``TOL``
+    per component and absolute ``TOL = 1e-12`` m (matching the
+    ``ExtentParityAudit`` receipt contract).
     """
     _validate_asset_relpath(asset_relpath)
     _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
     _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
-    if _is_held_16387(asset_relpath):
-        msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
-        _req(allow_held_skip, msg, HeldAssetBoundaryError)
-        return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
     shape = (3,) if geom_kind == "box" else (2,)
     urdf = _real_array("urdf_extents_m", urdf_extents_m, shape)
     mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
     _req(bool(np.all(urdf > 0.0)) and bool(np.all(mjcf > 0.0)), "extents <= 0")
+    if _is_held_16387(asset_relpath):
+        msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
+        _req(allow_held_skip, msg, HeldAssetBoundaryError)
+        return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
     exp = (
         0.5 * urdf
         if geom_kind == "box"
@@ -349,7 +383,8 @@ def compute_rotated_rotational_ke_j(
 
     Precondition: orthogonality and ``det(R) == +1`` are checked against
     absolute ``TOL = 1e-12`` (unit scale); inertia symmetry against
-    ``TOL * ||I||_F``; frame-invariance and non-negativity against
+    ``TOL * ||I||_F``; ``I_B`` must be realizable (SPD and triangle law);
+    frame-invariance and non-negativity against
     ``TOL * |omega|^2 * ||I||_F``.
     """
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
@@ -362,6 +397,10 @@ def compute_rotated_rotational_ke_j(
     _req(abs(det_r - 1.0) <= TOL, msg, RightHandedFrameError, det_r)
     ke_asym, ke_asym_tol = _scaled_asymmetry(inertia_b)
     _req(ke_asym <= ke_asym_tol, "asymmetric inertia")
+    # An unrealizable tensor makes T_rot meaningless (an indefinite I_B can
+    # return positive energy for one omega and negative for another), so the
+    # realizability precondition is enforced before any energy is computed.
+    _realizable_principal_moments(inertia_b, "inertia_body_kgm2")
     ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
     omega_b = rot.T @ omega_w
     ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
@@ -379,8 +418,10 @@ def compute_rotated_rotational_ke_j(
         and ke_w >= -inv_tol,
         "Frame-invariance failed",
     )
-    ke_w = max(ke_w, 0.0)
-    return ke_w
+    # With a realizable I_B the quadratic form is non-negative; only signed
+    # roundoff bounded by ``inv_tol`` can land below zero, so the clamp absorbs
+    # that residue and never masks an unphysical inertia.
+    return max(ke_w, 0.0)
 
 
 def validate_floating_base_pose(
@@ -432,7 +473,12 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
         f"receipt: non-positive principal moment for {name}",
         val=vals,
     )
-    l1, l2, l3 = sorted(vals)
+    _req(
+        vals[0] <= vals[1] <= vals[2],
+        f"receipt: principal moments must be canonical ascending for {name}",
+        val=vals,
+    )
+    l1, l2, l3 = vals
     actual_margin = l1 + l2 - l3
     scale = l3
     _req(
@@ -535,6 +581,11 @@ def _validated_receipt_contents(
         "active_holds must contain only strings",
     )
     holds = cast(tuple[str, ...], tuple(cast(Any, active_holds)))
+    _req(
+        all(bool(h.strip()) for h in holds),
+        "active_holds labels must be non-blank",
+        val=holds,
+    )
     ready = (
         len(holds) == 0
         and len(inertia_items) > 0

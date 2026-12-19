@@ -207,14 +207,21 @@ def test_ac06_deterministic_sha256_receipt_and_16387_hold_lock() -> None:
 
 
 def test_review_large_scale_rotational_ke_uses_scaled_tolerance() -> None:
-    """Frame invariance must hold for large magnitudes (roundoff only)."""
+    """Frame invariance must hold for large magnitudes (roundoff only).
+
+    Tensors are built from box principal moments, which satisfy the rigid-body
+    triangle law; an arbitrary random SPD matrix usually violates I1 + I2 >= I3
+    and is now refused by the KE realizability precondition.
+    """
     rng = np.random.default_rng(16527)
     for _ in range(200):
         q, _r = np.linalg.qr(rng.normal(size=(3, 3)))
         if np.linalg.det(q) < 0.0:
             q[:, 0] = -q[:, 0]
-        a = rng.normal(size=(3, 3)) * 1.0e3
-        inertia = a @ a.T + np.eye(3) * 1.0e3
+        a, b, c = (float(v) for v in rng.uniform(0.5, 3.0, size=3) * 1.0e3)
+        inertia = (1.0e3 / 12.0) * np.diag(
+            np.array([b * b + c * c, a * a + c * c, a * a + b * b], dtype=np.float64)
+        )
         omega = rng.normal(size=3) * 1.0e3
         ke = compute_rotated_rotational_ke_j(q, inertia, omega)
         _check(ke >= 0.0, "Rotational KE must be non-negative")
@@ -838,7 +845,10 @@ def test_review_triangle_inequality_tolerance_scales_without_absolute_floor() ->
 def test_review_rotational_ke_tolerance_scales_without_absolute_floor() -> None:
     """Rotational KE bound scales purely by |omega|^2 * ||I||_F without overflow."""
     neg_tiny = -np.eye(3, dtype=np.float64) * 1.0e-13
-    with pytest.raises(SpatialGateContractError, match="Frame-invariance"):
+    # An indefinite tensor is refused by the realizability precondition, which
+    # now runs before the frame-invariance bound; the energy never reaches the
+    # signed-roundoff branch that this test used to exercise.
+    with pytest.raises(SpatialGateContractError, match="SPD"):
         compute_rotated_rotational_ke_j(
             np.eye(3, dtype=np.float64), neg_tiny, [1.0, 0.0, 0.0]
         )
@@ -936,3 +946,132 @@ def test_review_standard_validation_edge_cases_across_entrypoints() -> None:
             verify_urdf_mjcf_extent_parity(
                 "box", bad_extent, [0.1, 0.1, 0.1], asset_relpath="models/golfer.xml"
             )
+
+
+@pytest.mark.parametrize(
+    ("inertia", "exc_type", "match"),
+    [
+        (np.diag(np.array([0.10, 0.10, -5.0])), SpatialGateContractError, "SPD"),
+        (
+            np.diag(np.array([-1.0e-13, -1.0e-13, -1.0e-13])),
+            SpatialGateContractError,
+            "SPD",
+        ),
+        (np.zeros((3, 3)), SpatialGateContractError, "SPD"),
+        (
+            np.diag(np.array([0.02, 0.02, 0.05])),
+            InertiaTriangleInequalityError,
+            "triangle",
+        ),
+    ],
+    ids=["indefinite", "negative-definite", "zero", "triangle-violating"],
+)
+def test_audit2930_ke_rejects_unrealizable_inertia_before_energy(
+    inertia: np.ndarray, exc_type: type[Exception], match: str
+) -> None:
+    """F-01: 0.5*w^T(R I R^T)w needs I_B > 0 and I1 + I2 >= I3 on every path.
+
+    Previously an indefinite tensor returned 5.0 J and a triangle violator
+    returned 1.0 J because the energy helper never checked realizability and
+    clamped negative energy to 0.0.
+    """
+    with pytest.raises(exc_type, match=match):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64),
+            inertia.astype(np.float64),
+            np.array([10.0, 0.0, 0.0], dtype=np.float64),
+        )
+
+
+def test_audit2930_ke_never_masks_unphysical_energy_as_zero() -> None:
+    """F-01/POST-01: unrealizable inertia must raise, not silently clamp to 0 J."""
+    indefinite = np.diag(np.array([0.10, 0.10, -5.0], dtype=np.float64))
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64),
+            indefinite,
+            np.array([1.0, 0.0, 0.0], dtype=np.float64),
+        )
+
+
+def test_audit2930_real_array_rejects_lossy_numeric_dtypes() -> None:
+    """F-04: float64 coercion must not silently round int64 > 2**53 or widen float16."""
+    quat_ok = [1.0, 0.0, 0.0, 0.0]
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(
+            np.array([2**53 + 1, 0, 0], dtype=np.int64), quat_ok
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(
+            np.array([1.0, 0.0, 0.0], dtype=np.float16), quat_ok
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(np.array([], dtype=np.int64), quat_ok)
+    # Exactly representable integers and float32 still coerce losslessly.
+    exact = validate_floating_base_pose(
+        np.array([2**53, 0, 0], dtype=np.int64), quat_ok
+    )
+    _check(exact.position_m[0] == float(2**53), "2**53 must coerce exactly")
+    narrow = validate_floating_base_pose(
+        np.array([1.0, 0.0, 0.0], dtype=np.float32), quat_ok
+    )
+    _check(narrow.position_m == (1.0, 0.0, 0.0), "float32 must coerce exactly")
+
+
+def test_audit2930_held_skip_still_validates_extent_inputs() -> None:
+    """F-05: the #16387 early return must not bypass extent preconditions."""
+    held = "assets/club_heads/driver-head-460cc.xml"
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            cast(Any, [float("nan"), -1.0, True]),
+            cast(Any, "not_an_array"),
+            asset_relpath=held,
+            allow_held_skip=True,
+        )
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [0.2, 0.2, 0.2],
+            [-0.1, -0.1, -0.1],
+            asset_relpath=held,
+            allow_held_skip=True,
+        )
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "cylinder",
+            [0.04, 0.50],
+            [0.04, 0.25, 0.10],
+            asset_relpath=held,
+            allow_held_skip=True,
+        )
+
+
+def test_audit2930_receipt_requires_ascending_moments_and_nonblank_holds() -> None:
+    """F-06: canonical ascending principal moments; blank hold labels refused."""
+    extent = _verified_extent_audit()
+    unsorted = SpatialInertiaAudit("pelvis", 2.0, (0.04, 0.02, 0.03), 0.01, True)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(unsorted,),
+            extent_audits=(extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(extent,),
+            rotational_ke_samples_j=(1.0,),
+            active_holds=("   ",),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(unsorted,),
+        extent_audits=(extent,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        "Receipt with unsorted principal moments verified True",
+    )
