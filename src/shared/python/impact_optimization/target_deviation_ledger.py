@@ -665,6 +665,39 @@ def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
         return False
 
 
+def _require_tau_within_box(
+    vec: np.ndarray, name: str, bounds: TorqueBoundSpec
+) -> None:
+    """Require a torque vector inside the box, widened only by ``bound_atol_nm``."""
+    _require(
+        bool(np.all(vec >= bounds.tau_min_nm - bounds.bound_atol_nm))
+        and bool(np.all(vec <= bounds.tau_max_nm + bounds.bound_atol_nm)),
+        f"{name} violates torque box bounds beyond bound_atol_nm",
+    )
+
+
+def _require_angle_resolution(
+    candidate: DeliveryState, target: TargetDeliverySpec
+) -> None:
+    """Reject angles whose float64 ulp exceeds the applied atol.
+
+    At magnitudes where the spacing exceeds the tolerance (e.g. ulp 2.0 at
+    1e16 against a 0.5 deg atol), a genuine miss can cancel to a stored
+    error of 0.0 and fake ``targets_met=True``; fail closed instead.
+    """
+    angles = (
+        ("face_deg", candidate.face_deg, target.face_deg, target.face_atol_deg),
+        ("path_deg", candidate.path_deg, target.path_deg, target.path_atol_deg),
+        ("aoa_deg", candidate.aoa_deg, target.aoa_deg, target.aoa_atol_deg),
+    )
+    for name, cand_val, target_val, atol in angles:
+        _require(
+            math.ulp(cand_val) <= atol and math.ulp(target_val) <= atol,
+            f"{name} angle resolution exceeds applied atol {atol}: "
+            f"ulp(candidate)={math.ulp(cand_val)}, ulp(target)={math.ulp(target_val)}",
+        )
+
+
 def verify_ledger_inputs(
     ledger: TargetDeviationLedger,
     matched: DeliveryState,
@@ -706,6 +739,7 @@ def evaluate_target_deviation_ledger(
 ) -> TargetDeviationLedger:
     """Evaluate delivery target errors, torque L2 deviation, and active constraints."""
     _require_ledger_input_types(matched, candidate, target, bounds)
+    _require_angle_resolution(candidate, target)
     valid_frame = _require_frame_id(frame_id)
     valid_seed = _require_seed(seed)
 
@@ -719,11 +753,8 @@ def evaluate_target_deviation_ledger(
 
     box_atol = bounds.bound_atol_nm
     tr_atol = bounds.trust_region_atol_nm
-    _require(
-        bool(np.all(tau_opt >= bounds.tau_min_nm - box_atol))
-        and bool(np.all(tau_opt <= bounds.tau_max_nm + box_atol)),
-        "tau_opt_nm violates torque box bounds beyond bound_atol_nm",
-    )
+    _require_tau_within_box(tau_fit, "tau_fit_nm", bounds)
+    _require_tau_within_box(tau_opt, "tau_opt_nm", bounds)
 
     with np.errstate(over="ignore", invalid="ignore"):
         tau_diff = tau_opt - tau_fit

@@ -794,3 +794,68 @@ def test_dry_gate_finds_no_duplicated_window_inside_the_ledger_module() -> None:
         if len(occ) > 1
     }
     assert duplicated == {}
+
+
+@pytest.mark.parametrize("tau_fit_bad", [[104.0, 0.0], [-104.0, 0.0]])
+def test_ac03_rejects_infeasible_tau_fit_outside_box_bounds(
+    tau_fit_bad: list[float],
+) -> None:
+    """P0-1 (ESCALATE-HUMAN @4d370f21): tau_fit must lie inside the torque box."""
+    matched, target, _ = _baseline_fixture()
+    bounds = TorqueBoundSpec(
+        tau_min_nm=np.array([-100.0, -100.0], dtype=np.float64),
+        tau_max_nm=np.array([100.0, 100.0], dtype=np.float64),
+        trust_region_radius_nm=5.0,
+    )
+    cand = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+    )
+    with pytest.raises(TargetDeviationContractError):
+        evaluate_target_deviation_ledger(
+            matched=matched,
+            candidate=cand,
+            target=target,
+            tau_fit_nm=np.array(tau_fit_bad, dtype=np.float64),
+            tau_opt_nm=np.array([100.0 if tau_fit_bad[0] > 0 else -100.0, 0.0]),
+            bounds=bounds,
+            seed=1,
+        )
+
+
+@pytest.mark.parametrize("field", ["face_deg", "path_deg", "aoa_deg"])
+def test_ac01_rejects_angle_whose_ulp_exceeds_applied_atol(field: str) -> None:
+    """P0-2 (ESCALATE-HUMAN @4d370f21): cancellation must not fake a within-tol miss.
+
+    ``1e16 + 0.6 == 1e16`` in float64 (ulp = 2.0), so a 0.6 deg face miss
+    against a 0.5 deg atol previously produced ``targets_met=True``.
+    """
+    _, _, bounds = _baseline_fixture()
+    matched = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+    )
+    cand_kwargs: dict[str, float] = {
+        "face_deg": 0.0,
+        "path_deg": 1.0,
+        "aoa_deg": -2.0,
+        "clubhead_speed_mps": 46.5,
+    }
+    target_kwargs: dict[str, float] = {
+        "face_deg": 0.0,
+        "path_deg": 1.0,
+        "aoa_deg": -2.0,
+    }
+    cand_kwargs[field] = 1e16 + 0.6
+    target_kwargs[field] = 1e16
+    cand = DeliveryState(**cand_kwargs)
+    target = TargetDeliverySpec(**target_kwargs)
+    tau = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+    with pytest.raises(TargetDeviationContractError):
+        evaluate_target_deviation_ledger(
+            matched=matched,
+            candidate=cand,
+            target=target,
+            tau_fit_nm=tau,
+            tau_opt_nm=tau,
+            bounds=bounds,
+            seed=1,
+        )
