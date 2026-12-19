@@ -19,8 +19,12 @@ from src.shared.python.impact_optimization import (
     TargetDeviationLedger,
     TorqueBoundSpec,
     evaluate_target_deviation_ledger,
+    ledger_input_sha256,
+    verify_ledger_inputs,
     verify_ledger_sha256,
 )
+from src.shared.python.impact_optimization import target_deviation_ledger as tdl
+from src.shared.python.impact_optimization import trust_region_acceptance as tra
 
 pytestmark = pytest.mark.unit
 
@@ -287,6 +291,13 @@ def test_ac04_ledger_invariants_and_fail_closed_verify() -> None:
             deviation_l2_nm=0.0,
             active_torque_bounds=(),
             trust_region_active=False,
+            input_sha256="b" * 64,
+            face_atol_deg=0.5,
+            path_atol_deg=1.5,
+            aoa_atol_deg=1.0,
+            speed_atol_mps=0.5,
+            trust_region_radius_nm=5.0,
+            trust_region_atol_nm=1e-9,
             ledger_sha256="a" * 64,
         )
     with pytest.raises(TargetDeviationContractError):
@@ -301,6 +312,13 @@ def test_ac04_ledger_invariants_and_fail_closed_verify() -> None:
             deviation_l2_nm=0.0,
             active_torque_bounds=(),
             trust_region_active=False,
+            input_sha256="b" * 64,
+            face_atol_deg=0.5,
+            path_atol_deg=1.5,
+            aoa_atol_deg=1.0,
+            speed_atol_mps=0.5,
+            trust_region_radius_nm=5.0,
+            trust_region_atol_nm=1e-9,
             ledger_sha256=None,  # type: ignore[arg-type]
         )
     # Bypassed malformed ledger must fail closed (return False, never raise)
@@ -320,6 +338,13 @@ def test_ac04_ledger_invariants_and_fail_closed_verify() -> None:
             "deviation_l2_nm": 0.0,
             "active_torque_bounds": (),
             "trust_region_active": False,
+            "input_sha256": "b" * 64,
+            "face_atol_deg": 0.5,
+            "path_atol_deg": 1.5,
+            "aoa_atol_deg": 1.0,
+            "speed_atol_mps": 0.5,
+            "trust_region_radius_nm": 5.0,
+            "trust_region_atol_nm": 1e-9,
             "ledger_sha256": "a" * 64,
             **bad_fields,
         }
@@ -355,6 +380,13 @@ def test_ac04_ledger_rejects_duplicate_or_unordered_active_bounds(
             deviation_l2_nm=0.0,
             active_torque_bounds=bad_bounds,  # type: ignore[arg-type]
             trust_region_active=False,
+            input_sha256="b" * 64,
+            face_atol_deg=0.5,
+            path_atol_deg=1.5,
+            aoa_atol_deg=1.0,
+            speed_atol_mps=0.5,
+            trust_region_radius_nm=5.0,
+            trust_region_atol_nm=1e-9,
             ledger_sha256="a" * 64,
         )
     corrupt = object.__new__(TargetDeviationLedger)
@@ -369,6 +401,13 @@ def test_ac04_ledger_rejects_duplicate_or_unordered_active_bounds(
         "deviation_l2_nm": 0.0,
         "active_torque_bounds": bad_bounds,
         "trust_region_active": False,
+        "input_sha256": "b" * 64,
+        "face_atol_deg": 0.5,
+        "path_atol_deg": 1.5,
+        "aoa_atol_deg": 1.0,
+        "speed_atol_mps": 0.5,
+        "trust_region_radius_nm": 5.0,
+        "trust_region_atol_nm": 1e-9,
         "ledger_sha256": "a" * 64,
     }
     for key, val in defaults.items():
@@ -468,6 +507,13 @@ def test_ac04_forged_resealed_ledger_inconsistent_verdicts_rejected(
         "deviation_l2_nm": 0.0,
         "active_torque_bounds": (),
         "trust_region_active": False,
+        "input_sha256": "b" * 64,
+        "face_atol_deg": 0.5,
+        "path_atol_deg": 1.5,
+        "aoa_atol_deg": 1.0,
+        "speed_atol_mps": 0.5,
+        "trust_region_radius_nm": 5.0,
+        "trust_region_atol_nm": 1e-9,
         **forged_overrides,
     }
     payload = {
@@ -592,3 +638,116 @@ def test_ac05_speed_conversion_overflow_raises_contract_error() -> None:
             bounds=bounds,
             seed=1,
         )
+
+
+def _eval_interior(
+    target: TargetDeliverySpec | None = None,
+    tau_fit: list[float] | None = None,
+    tau_opt: list[float] | None = None,
+) -> tuple[TargetDeviationLedger, dict[str, object]]:
+    matched, default_target, bounds = _baseline_fixture()
+    inputs: dict[str, object] = {
+        "matched": matched,
+        "candidate": DeliveryState(
+            face_deg=0.3, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+        ),
+        "target": target if target is not None else default_target,
+        "tau_fit_nm": np.array(tau_fit or [0.0, 0.0, 0.0], dtype=np.float64),
+        "tau_opt_nm": np.array(tau_opt or [3.0, 0.0, 0.0], dtype=np.float64),
+        "bounds": bounds,
+    }
+    ledger = evaluate_target_deviation_ledger(**inputs, seed=5)  # type: ignore[arg-type]
+    return ledger, inputs
+
+
+def _reseal(ledger: TargetDeviationLedger, **overrides: object) -> dict[str, object]:
+    fields = {f.name: getattr(ledger, f.name) for f in dataclasses.fields(ledger)}
+    fields.update(overrides)
+    fields["ledger_sha256"] = tdl._canonical_ledger_sha256(tdl._ledger_payload(fields))
+    return fields
+
+
+def _bypass(fields: dict[str, object]) -> TargetDeviationLedger:
+    forged = object.__new__(TargetDeviationLedger)
+    for key, val in fields.items():
+        object.__setattr__(forged, key, val)
+    return forged
+
+
+def test_ac04_digest_binds_torque_inputs_not_only_outputs() -> None:
+    """Same deviation from different (tau_fit, tau_opt) pairs must not collide."""
+    l_a, in_a = _eval_interior(tau_fit=[0.0, 0.0, 0.0], tau_opt=[3.0, 4.0, 0.0])
+    l_b, in_b = _eval_interior(tau_fit=[10.0, 20.0, 0.0], tau_opt=[13.0, 24.0, 0.0])
+    assert l_a.deviation_l2_nm == l_b.deviation_l2_nm == pytest.approx(5.0)
+    assert l_a.input_sha256 != l_b.input_sha256
+    assert l_a.ledger_sha256 != l_b.ledger_sha256
+    assert l_a.input_sha256 == ledger_input_sha256(**in_a)  # type: ignore[arg-type]
+    assert verify_ledger_inputs(l_a, **in_a) is True  # type: ignore[arg-type]
+    assert verify_ledger_inputs(l_a, **in_b) is False  # type: ignore[arg-type]
+
+
+def test_ac04_ledger_records_applied_tolerances_and_trust_radius() -> None:
+    tight = TargetDeliverySpec(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, face_atol_deg=0.1
+    )
+    ledger, inputs = _eval_interior(target=tight)
+    assert ledger.targets_met is False
+    assert ledger.face_atol_deg == pytest.approx(0.1, abs=1e-15)
+    assert ledger.path_atol_deg == pytest.approx(1.5, abs=1e-15)
+    assert ledger.aoa_atol_deg == pytest.approx(1.0, abs=1e-15)
+    assert ledger.speed_atol_mps == pytest.approx(0.5, abs=1e-15)
+    assert ledger.trust_region_radius_nm == pytest.approx(5.0, abs=1e-15)
+    assert ledger.trust_region_atol_nm == pytest.approx(1e-9, abs=1e-24)
+    loose = dataclasses.replace(tight, face_atol_deg=0.5)
+    assert verify_ledger_inputs(ledger, **{**inputs, "target": loose}) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"targets_met": True},
+        {"targets_met": True, "face_atol_deg": 0.5},
+        {"trust_region_active": True},
+    ],
+)
+def test_ac04_resealed_verdict_flip_under_applied_spec_fails(
+    overrides: dict[str, object],
+) -> None:
+    """A verdict flip resealed with the public digest helper must not verify."""
+    tight = TargetDeliverySpec(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, face_atol_deg=0.1
+    )
+    ledger, inputs = _eval_interior(target=tight)
+    assert verify_ledger_sha256(ledger) is True
+    assert verify_ledger_inputs(ledger, **inputs) is True  # type: ignore[arg-type]
+    fields = _reseal(ledger, **overrides)
+    forged = _bypass(fields)
+    if "face_atol_deg" in overrides:
+        # Self-consistent record, but no longer the inputs it claims.
+        assert verify_ledger_sha256(forged) is True
+    else:
+        with pytest.raises(TargetDeviationContractError):
+            TargetDeviationLedger(**fields)  # type: ignore[arg-type]
+        assert verify_ledger_sha256(forged) is False
+    assert verify_ledger_inputs(forged, **inputs) is False  # type: ignore[arg-type]
+
+
+def test_ac04_verify_ledger_inputs_fails_closed_on_bad_inputs() -> None:
+    ledger, inputs = _eval_interior()
+    assert verify_ledger_inputs(ledger, **{**inputs, "tau_opt_nm": "x"}) is False  # type: ignore[arg-type]
+    assert verify_ledger_inputs(object(), **inputs) is False  # type: ignore[arg-type]
+
+
+def test_ac03_binding_classification_reuses_trust_region_acceptance() -> None:
+    """DRY (#14559): one box/trust-region binding definition across SHOW-C3."""
+    assert not hasattr(tdl, "_classify_active_bounds")
+    assert tdl.box_bound_bindings is tra.box_bound_bindings
+    assert tdl.trust_region_binding is tra.trust_region_binding
+    lb = np.array([-1.0, -1.0, -np.inf])
+    ub = np.array([1.0, 1.0, np.inf])
+    assert tra.box_bound_bindings(np.array([-1.0, 1.0, 5.0]), lb, ub, 1e-9) == (
+        ("lower", 0),
+        ("upper", 1),
+    )
+    assert tra.trust_region_binding(5.0, 5.0, 1e-9) is True
+    assert tra.trust_region_binding(4.0, 5.0, 1e-9) is False

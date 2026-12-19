@@ -17,6 +17,8 @@ from src.shared.python.impact_optimization.target_deviation_ledger import (
     TargetDeviationLedger,
     TorqueBoundSpec,
     evaluate_target_deviation_ledger,
+    ledger_input_sha256,
+    verify_ledger_inputs,
     verify_ledger_sha256,
 )
 from src.shared.python.impact_optimization.trajectory_optimiser import (
@@ -55,9 +57,11 @@ __all__ = [
     "TrustRegionTargetReport",
     "TrustRegionTargetSpec",
     "evaluate_target_deviation_ledger",
+    "ledger_input_sha256",
     "load_limits",
     "optimize_impact_targets_in_trust_region",
     "optimize_impact_targets_on_matched_swing",
     "solve_impact_trajectory",
+    "verify_ledger_inputs",
     "verify_ledger_sha256",
 ]

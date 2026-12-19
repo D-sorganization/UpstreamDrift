@@ -2,10 +2,19 @@
 
 Scoped boundary (SHOW-C3, #14559): complements :class:`TrustRegionTargetReport`
 (which reports mph and 2-D spline-knot optimizer runs) with an SI (``m/s``,
-``N*m``), 1-D torque-vector, RFC-8259 SHA-256 sealed receipt evaluator.
+``N*m``), 1-D torque-vector, RFC-8259 SHA-256 receipt evaluator.
 Exported through :mod:`src.shared.python.impact_optimization` and reuses
-:class:`ImpactTarget`, :class:`ImpactTolerance`, :func:`impact_errors_deg`, and
-:func:`within_tolerance` from the package facade.
+:class:`ImpactTarget`, :class:`ImpactTolerance`, :func:`impact_errors_deg`,
+:func:`within_tolerance`, and the SHOW-C3 binding definitions
+:func:`box_bound_bindings` / :func:`trust_region_binding` from
+:mod:`trust_region_acceptance`.
+
+The digest is an unkeyed integrity checksum, not a signature.  It binds the
+outputs *and* an ``input_sha256`` fingerprint of every input (states, target
+angles and tolerances, both torque vectors, box bounds, trust radius and atols).
+The record carries the applied tolerances and trust radius, so
+:func:`verify_ledger_sha256` re-derives both verdicts from the record alone;
+:func:`verify_ledger_inputs` re-evaluates from the claimed inputs.
 """
 
 from __future__ import annotations
@@ -26,6 +35,10 @@ from src.shared.python.impact_optimization.trajectory_optimiser import (
     ImpactTolerance,
     impact_errors_deg,
     within_tolerance,
+)
+from src.shared.python.impact_optimization.trust_region_acceptance import (
+    box_bound_bindings,
+    trust_region_binding,
 )
 
 EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
@@ -97,14 +110,14 @@ def _require_bool(val: object, name: str) -> bool:
     return val
 
 
-def _require_sha256_hex(digest: object) -> str:
+def _require_sha256_hex(digest: object, name: str = "ledger_sha256") -> str:
     """Validate a 64-character lowercase hexadecimal non-empty SHA-256 digest."""
     _require(
         isinstance(digest, str)
         and len(digest) == 64
         and digest != EMPTY_SHA256
         and all(ch in _HEX_DIGITS for ch in digest),
-        "ledger_sha256 must be a valid non-empty 64-char lowercase hex SHA-256 digest",
+        f"{name} must be a valid non-empty 64-char lowercase hex SHA-256 digest",
     )
     assert isinstance(digest, str)
     return digest
@@ -203,21 +216,6 @@ def _require_f64_1d(arr: object, name: str) -> np.ndarray:
     vec[vec == 0.0] = 0.0
     vec.flags.writeable = False
     return vec
-
-
-def _classify_active_bounds(
-    tau_opt: np.ndarray, bounds: TorqueBoundSpec
-) -> tuple[tuple[str, int], ...]:
-    """Classify coordinates at or within box tolerance of torque bounds."""
-    active: list[tuple[str, int]] = []
-    atol = bounds.bound_atol_nm
-    for idx in range(tau_opt.size):
-        val = float(tau_opt[idx])
-        if val <= float(bounds.tau_min_nm[idx]) + atol:
-            active.append(("lower", idx))
-        elif val >= float(bounds.tau_max_nm[idx]) - atol:
-            active.append(("upper", idx))
-    return tuple(active)
 
 
 def _l2_norm_scaled(diff: np.ndarray) -> float:
@@ -407,32 +405,66 @@ class TorqueBoundSpec:
         )
 
 
+def _require_tolerances(
+    fields: Any,
+) -> tuple[tuple[float, float, float, float], float, float]:
+    """Validate recorded applied tolerances (non-widening) and the trust radius."""
+
+    def tol(name: str, hi: float) -> float:
+        return _require_f64_scalar(
+            getattr(fields, name), name, lo=0.0, hi=hi, lo_inc=False
+        )
+
+    atols = (
+        tol("face_atol_deg", _CANONICAL_ANGLE_TOL.face_deg),
+        tol("path_atol_deg", _CANONICAL_ANGLE_TOL.path_deg),
+        tol("aoa_atol_deg", _CANONICAL_ANGLE_TOL.aoa_deg),
+        tol("speed_atol_mps", _MAX_SPEED_ATOL_MPS),
+    )
+    tr_atol = _require_f64_scalar(
+        fields.trust_region_atol_nm,
+        "trust_region_atol_nm",
+        lo=0.0,
+        hi=MAX_BOUND_ATOL_NM,
+    )
+    radius = _require_f64_scalar(
+        fields.trust_region_radius_nm, "trust_region_radius_nm", lo=tr_atol
+    )
+    _require(radius > tr_atol, "trust_region_radius_nm must exceed its atol")
+    return atols, radius, tr_atol
+
+
 def _require_verdict_consistency(
     errors: tuple[float, float, float, float],
     targets_met: bool,
     deviation_l2_nm: float,
     trust_region_active: bool,
+    applied: tuple[tuple[float, float, float, float], float, float],
 ) -> None:
-    """Enforce verdict consistency against canonical non-widening bounds."""
-    face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps = errors
-    if targets_met:
-        _require(
-            abs(face_err_deg) <= _CANONICAL_ANGLE_TOL.face_deg
-            and abs(path_err_deg) <= _CANONICAL_ANGLE_TOL.path_deg
-            and abs(aoa_err_deg) <= _CANONICAL_ANGLE_TOL.aoa_deg
-            and abs(speed_delta_mps) <= _MAX_SPEED_ATOL_MPS,
-            "targets_met=True contradicts canonical non-widening delivery tolerances",
-        )
-    if trust_region_active:
-        _require(
-            deviation_l2_nm > 0.0,
-            "trust_region_active=True requires strictly positive deviation_l2_nm",
-        )
+    """Re-derive both verdicts from the recorded applied tolerances and radius."""
+    atols, radius, tr_atol = applied
+    within = all(abs(err) <= atol for err, atol in zip(errors, atols, strict=True))
+    _require(
+        targets_met is within,
+        f"targets_met={targets_met} contradicts the recorded applied tolerances",
+    )
+    _require(
+        deviation_l2_nm <= radius + tr_atol,
+        "deviation_l2_nm exceeds the recorded trust_region_radius_nm",
+    )
+    _require(
+        trust_region_active is trust_region_binding(deviation_l2_nm, radius, tr_atol),
+        f"trust_region_active={trust_region_active} contradicts the recorded radius",
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class TargetDeviationLedger:
-    """Immutable cryptographic ledger of target errors and constraint status."""
+    """Immutable checksummed ledger of target errors and constraint status.
+
+    ``seed`` is a caller-supplied provenance tag: it is recorded and hashed but
+    the evaluation is deterministic and never draws from it.
+    """
 
     seed: int
     frame_id: str
@@ -444,6 +476,13 @@ class TargetDeviationLedger:
     deviation_l2_nm: float
     active_torque_bounds: tuple[tuple[str, int], ...]
     trust_region_active: bool
+    input_sha256: str
+    face_atol_deg: float
+    path_atol_deg: float
+    aoa_atol_deg: float
+    speed_atol_mps: float
+    trust_region_radius_nm: float
+    trust_region_atol_nm: float
     ledger_sha256: str
 
     def __post_init__(self) -> None:
@@ -458,12 +497,15 @@ class TargetDeviationLedger:
         trust_region_active = _require_bool(
             self.trust_region_active, "trust_region_active"
         )
+        applied = _require_tolerances(self)
         _require_verdict_consistency(
             (face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps),
             targets_met,
             deviation_l2_nm,
             trust_region_active,
+            applied,
         )
+        (face_atol, path_atol, aoa_atol, speed_atol), radius, tr_atol = applied
         _set_fields(
             self,
             seed=_require_seed(self.seed),
@@ -476,43 +518,118 @@ class TargetDeviationLedger:
             deviation_l2_nm=deviation_l2_nm,
             active_torque_bounds=_require_active_bounds(self.active_torque_bounds),
             trust_region_active=trust_region_active,
+            input_sha256=_require_sha256_hex(self.input_sha256, "input_sha256"),
+            face_atol_deg=face_atol,
+            path_atol_deg=path_atol,
+            aoa_atol_deg=aoa_atol,
+            speed_atol_mps=speed_atol,
+            trust_region_radius_nm=radius,
+            trust_region_atol_nm=tr_atol,
             ledger_sha256=_require_sha256_hex(self.ledger_sha256),
         )
 
 
-def _ledger_payload(
-    *,
-    seed: int,
-    frame_id: str,
-    errors: tuple[float, float, float, float],
-    targets_met: bool,
-    deviation_l2_nm: float,
-    active_torque_bounds: tuple[tuple[str, int], ...],
-    trust_region_active: bool,
-) -> dict[str, Any]:
-    """Build canonical JSON-serializable payload for SHA-256 hashing."""
-    face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps = errors
-    return {
-        "active_torque_bounds": [[kind, idx] for kind, idx in active_torque_bounds],
-        "aoa_err_deg": _norm_f64(aoa_err_deg),
-        "deviation_l2_nm": _norm_f64(deviation_l2_nm),
-        "face_err_deg": _norm_f64(face_err_deg),
-        "frame_id": frame_id,
-        "path_err_deg": _norm_f64(path_err_deg),
-        "seed": seed,
-        "speed_delta_mps": _norm_f64(speed_delta_mps),
-        "targets_met": targets_met,
-        "trust_region_active": trust_region_active,
-    }
+_PAYLOAD_FLOATS: tuple[str, ...] = (
+    "face_err_deg",
+    "path_err_deg",
+    "aoa_err_deg",
+    "speed_delta_mps",
+    "deviation_l2_nm",
+    "face_atol_deg",
+    "path_atol_deg",
+    "aoa_atol_deg",
+    "speed_atol_mps",
+    "trust_region_radius_nm",
+    "trust_region_atol_nm",
+)
+
+
+def _ledger_payload(fields: Any) -> dict[str, Any]:
+    """Build the canonical hashed payload from every ledger field but the digest.
+
+    ``fields`` is a ledger or a ``Mapping`` of its field names.
+    """
+    get = fields.__getitem__ if isinstance(fields, dict) else fields.__getattribute__
+    payload: dict[str, Any] = {name: _norm_f64(get(name)) for name in _PAYLOAD_FLOATS}
+    payload.update(
+        active_torque_bounds=[[kind, idx] for kind, idx in get("active_torque_bounds")],
+        frame_id=get("frame_id"),
+        input_sha256=get("input_sha256"),
+        seed=get("seed"),
+        targets_met=get("targets_met"),
+        trust_region_active=get("trust_region_active"),
+    )
+    return payload
+
+
+def _state_payload(state: DeliveryState) -> list[float]:
+    return [state.face_deg, state.path_deg, state.aoa_deg, state.clubhead_speed_mps]
+
+
+def ledger_input_sha256(
+    matched: DeliveryState,
+    candidate: DeliveryState,
+    target: TargetDeliverySpec,
+    tau_fit_nm: np.ndarray,
+    tau_opt_nm: np.ndarray,
+    bounds: TorqueBoundSpec,
+) -> str:
+    """Canonical SHA-256 fingerprint of every input the ledger verdicts depend on."""
+    _require(isinstance(matched, DeliveryState), "matched must be DeliveryState")
+    _require(isinstance(candidate, DeliveryState), "candidate must be DeliveryState")
+    _require(
+        isinstance(target, TargetDeliverySpec), "target must be TargetDeliverySpec"
+    )
+    _require(isinstance(bounds, TorqueBoundSpec), "bounds must be TorqueBoundSpec")
+    return _canonical_ledger_sha256(
+        {
+            "schema": "target_deviation_ledger.inputs/v1",
+            "matched": _state_payload(matched),
+            "candidate": _state_payload(candidate),
+            "target": [
+                target.face_deg,
+                target.path_deg,
+                target.aoa_deg,
+                target.face_atol_deg,
+                target.path_atol_deg,
+                target.aoa_atol_deg,
+                target.speed_atol_mps,
+            ],
+            "tau_fit_nm": _require_f64_1d(tau_fit_nm, "tau_fit_nm").tolist(),
+            "tau_opt_nm": _require_f64_1d(tau_opt_nm, "tau_opt_nm").tolist(),
+            "tau_min_nm": bounds.tau_min_nm.tolist(),
+            "tau_max_nm": bounds.tau_max_nm.tolist(),
+            "trust_region": [
+                bounds.trust_region_radius_nm,
+                bounds.bound_atol_nm,
+                bounds.trust_region_atol_nm,
+            ],
+        }
+    )
+
+
+_FAIL_CLOSED = (
+    TargetDeviationContractError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    OverflowError,
+)
 
 
 def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
-    """Verify a TargetDeviationLedger's SHA-256 digest in constant time (fail-closed)."""
+    """Verify a ledger's digest and re-derived verdicts in constant time (fail-closed).
+
+    Confirms the record is self-consistent under its recorded applied tolerances
+    and radius.  It cannot confirm the record describes particular inputs; use
+    :func:`verify_ledger_inputs` for that.
+    """
     if not isinstance(ledger, TargetDeviationLedger):
         return False
     try:
-        seed = _require_seed(ledger.seed)
-        frame_id = _require_frame_id(ledger.frame_id)
+        _require_seed(ledger.seed)
+        _require_frame_id(ledger.frame_id)
+        _require_sha256_hex(ledger.input_sha256, "input_sha256")
         errors = (
             _require_f64_scalar(ledger.face_err_deg, "face_err_deg"),
             _require_f64_scalar(ledger.path_err_deg, "path_err_deg"),
@@ -523,30 +640,44 @@ def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
         deviation_l2_nm = _require_f64_scalar(
             ledger.deviation_l2_nm, "deviation_l2_nm", lo=0.0, lo_inc=True
         )
-        active_bounds = _require_active_bounds(ledger.active_torque_bounds)
+        _require_active_bounds(ledger.active_torque_bounds)
         tr_active = _require_bool(ledger.trust_region_active, "trust_region_active")
-        _require_verdict_consistency(errors, targets_met, deviation_l2_nm, tr_active)
-        digest = _require_sha256_hex(ledger.ledger_sha256)
-        expected = _canonical_ledger_sha256(
-            _ledger_payload(
-                seed=seed,
-                frame_id=frame_id,
-                errors=errors,
-                targets_met=targets_met,
-                deviation_l2_nm=deviation_l2_nm,
-                active_torque_bounds=active_bounds,
-                trust_region_active=tr_active,
-            )
+        _require_verdict_consistency(
+            errors, targets_met, deviation_l2_nm, tr_active, _require_tolerances(ledger)
         )
+        digest = _require_sha256_hex(ledger.ledger_sha256)
+        expected = _canonical_ledger_sha256(_ledger_payload(ledger))
         return hmac.compare_digest(digest, expected)
-    except (
-        TargetDeviationContractError,
-        TypeError,
-        ValueError,
-        AttributeError,
-        OverflowError,
-    ):
+    except _FAIL_CLOSED:
         return False
+
+
+def verify_ledger_inputs(
+    ledger: TargetDeviationLedger,
+    matched: DeliveryState,
+    candidate: DeliveryState,
+    target: TargetDeliverySpec,
+    tau_fit_nm: np.ndarray,
+    tau_opt_nm: np.ndarray,
+    bounds: TorqueBoundSpec,
+) -> bool:
+    """Re-evaluate from the claimed inputs and compare digests (fail-closed)."""
+    if not verify_ledger_sha256(ledger):
+        return False
+    try:
+        fresh = evaluate_target_deviation_ledger(
+            matched,
+            candidate,
+            target,
+            tau_fit_nm,
+            tau_opt_nm,
+            bounds,
+            seed=ledger.seed,
+            frame_id=ledger.frame_id,
+        )
+    except _FAIL_CLOSED:
+        return False
+    return hmac.compare_digest(fresh.ledger_sha256, ledger.ledger_sha256)
 
 
 def evaluate_target_deviation_ledger(
@@ -610,34 +741,33 @@ def evaluate_target_deviation_ledger(
         within_tolerance(measured, impact_target, target.to_impact_tolerance())
         and abs(speed_delta_mps) <= target.speed_atol_mps
     )
-    active_torque_bounds = _classify_active_bounds(tau_opt, bounds)
-    trust_region_active = bool(
-        deviation_l2_nm >= bounds.trust_region_radius_nm - tr_atol
-    )
-    digest = _canonical_ledger_sha256(
-        _ledger_payload(
-            seed=valid_seed,
-            frame_id=valid_frame,
-            errors=(face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps),
-            targets_met=targets_met,
-            deviation_l2_nm=deviation_l2_nm,
-            active_torque_bounds=active_torque_bounds,
-            trust_region_active=trust_region_active,
-        )
-    )
-    ledger = TargetDeviationLedger(
-        seed=valid_seed,
-        frame_id=valid_frame,
-        face_err_deg=face_err_deg,
-        path_err_deg=path_err_deg,
-        aoa_err_deg=aoa_err_deg,
-        speed_delta_mps=speed_delta_mps,
-        targets_met=targets_met,
-        deviation_l2_nm=deviation_l2_nm,
-        active_torque_bounds=active_torque_bounds,
-        trust_region_active=trust_region_active,
-        ledger_sha256=digest,
-    )
+    fields: dict[str, Any] = {
+        "seed": valid_seed,
+        "frame_id": valid_frame,
+        "face_err_deg": face_err_deg,
+        "path_err_deg": path_err_deg,
+        "aoa_err_deg": aoa_err_deg,
+        "speed_delta_mps": speed_delta_mps,
+        "targets_met": targets_met,
+        "deviation_l2_nm": deviation_l2_nm,
+        "active_torque_bounds": box_bound_bindings(
+            tau_opt, bounds.tau_min_nm, bounds.tau_max_nm, box_atol
+        ),
+        "trust_region_active": trust_region_binding(
+            deviation_l2_nm, bounds.trust_region_radius_nm, tr_atol
+        ),
+        "input_sha256": ledger_input_sha256(
+            matched, candidate, target, tau_fit, tau_opt, bounds
+        ),
+        "face_atol_deg": target.face_atol_deg,
+        "path_atol_deg": target.path_atol_deg,
+        "aoa_atol_deg": target.aoa_atol_deg,
+        "speed_atol_mps": target.speed_atol_mps,
+        "trust_region_radius_nm": bounds.trust_region_radius_nm,
+        "trust_region_atol_nm": tr_atol,
+    }
+    digest = _canonical_ledger_sha256(_ledger_payload(fields))
+    ledger = TargetDeviationLedger(**fields, ledger_sha256=digest)
     _ensure(ledger.deviation_l2_nm >= 0.0, "deviation_l2_nm must be non-negative")
     _ensure(
         ledger.ledger_sha256 != EMPTY_SHA256 and verify_ledger_sha256(ledger),
