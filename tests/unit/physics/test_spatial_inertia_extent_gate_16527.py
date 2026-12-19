@@ -771,3 +771,168 @@ def test_review_windows_aliases_of_held_asset_are_held(alias: str) -> None:
         verify_spatial_receipt_digest(sealed) is False,
         f"Forged VERIFIED on held alias {alias!r} verified True",
     )
+
+
+def test_review_triangle_inequality_tolerance_scales_without_absolute_floor() -> None:
+    """Triangle inequality bound scales purely by I3 (no bare 1e-12 floor)."""
+    tiny_bad = np.diag(np.array([1.0e-13, 1.0e-13, 5.0e-13], dtype=np.float64))
+    with pytest.raises(InertiaTriangleInequalityError, match="triangle"):
+        validate_spatial_inertia("tiny_bad", 1.0e-6, tiny_bad)
+
+    forged_tiny = SpatialInertiaAudit(
+        "tiny_bad", 1.0e-6, (1.0e-13, 1.0e-13, 5.0e-13), -3.0e-13, True
+    )
+    with pytest.raises(InertiaTriangleInequalityError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(forged_tiny,),
+            extent_audits=(_verified_extent_audit(),),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed_tiny = _sealed_forged_receipt(
+        inertia_audits=(forged_tiny,),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed_tiny) is False,
+        "Forged tiny triangle violation verified True via absolute 1e-12 floor",
+    )
+
+    forged_margin = SpatialInertiaAudit(
+        "tiny_forged_margin", 1.0e-6, (1.0e-13, 1.0e-13, 1.5e-13), 5.0e-13, True
+    )
+    with pytest.raises(InertiaTriangleInequalityError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(forged_margin,),
+            extent_audits=(_verified_extent_audit(),),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed_margin = _sealed_forged_receipt(
+        inertia_audits=(forged_margin,),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed_margin) is False,
+        "Forged 10x triangle margin at tiny scale verified True",
+    )
+
+    tiny_planar = np.diag(np.array([1.0e-13, 1.0e-13, 2.0e-13], dtype=np.float64))
+    audit_ok = validate_spatial_inertia("tiny_planar", 1.0e-6, tiny_planar)
+    _check(audit_ok.passed is True, "Valid tiny planar lamina rejected")
+    receipt_ok = build_spatial_rigor_receipt(
+        inertia_audits=(audit_ok,),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(0.0,),
+    )
+    _check(
+        verify_spatial_receipt_digest(receipt_ok) is True,
+        "Valid tiny planar receipt failed verification",
+    )
+
+
+def test_review_rotational_ke_tolerance_scales_without_absolute_floor() -> None:
+    """Rotational KE bound scales purely by |omega|^2 * ||I||_F without overflow."""
+    neg_tiny = -np.eye(3, dtype=np.float64) * 1.0e-13
+    with pytest.raises(SpatialGateContractError, match="Frame-invariance"):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64), neg_tiny, [1.0, 0.0, 0.0]
+        )
+
+    rz_90 = np.array(
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64
+    )
+    pos_tiny = np.diag(np.array([1.0e-13, 2.0e-13, 2.5e-13], dtype=np.float64))
+    ke_tiny = compute_rotated_rotational_ke_j(rz_90, pos_tiny, [1.0, 0.0, 0.0])
+    _check(abs(ke_tiny - 1.0e-13) <= 1.0e-25, f"Unexpected tiny KE: {ke_tiny}")
+
+    ke_zero = compute_rotated_rotational_ke_j(rz_90, pos_tiny, [0.0, 0.0, 0.0])
+    _check(ke_zero == 0.0, f"Expected 0.0 J at zero omega, got {ke_zero}")
+
+    huge_asym = np.array(
+        [[1.0e200, 1.0e199, 0.0], [0.0, 1.0e200, 0.0], [0.0, 0.0, 1.0e200]],
+        dtype=np.float64,
+    )
+    with pytest.raises(SpatialGateContractError, match="asymmetric"):
+        validate_spatial_inertia("huge_asym", 1.0, huge_asym)
+    with pytest.raises(SpatialGateContractError, match="asymmetric"):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64), huge_asym, [1.0, 0.0, 0.0]
+        )
+
+
+def test_review_extent_parity_rejects_tiny_unhalved_extents() -> None:
+    """Relative extent parity refuses unhalved tiny geometries (no bare 1e-12 floor)."""
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [1.0e-13, 1.0e-13, 1.0e-13],
+            [1.0e-13, 1.0e-13, 1.0e-13],
+            asset_relpath="models/golfer.xml",
+        )
+    ok = verify_urdf_mjcf_extent_parity(
+        "box",
+        [1.0e-13, 1.0e-13, 1.0e-13],
+        [5.0e-14, 5.0e-14, 5.0e-14],
+        asset_relpath="models/golfer.xml",
+    )
+    _check(ok.status == "VERIFIED", f"Expected VERIFIED for tiny box, got {ok.status}")
+
+
+def test_review_standard_validation_edge_cases_across_entrypoints() -> None:
+    """Cover NaN, inf, out-of-range, and wrong types across all public entrypoints."""
+    eye = np.eye(3, dtype=np.float64)
+    quat_ok = [1.0, 0.0, 0.0, 0.0]
+    pos_ok = [0.0, 0.0, 1.0]
+
+    for bad_scalar in (
+        0.0,
+        -0.5,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        "1.0",
+        None,
+        1 + 0j,
+    ):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia("link", cast(Any, bad_scalar), eye)
+
+    for bad_vec3 in (
+        [float("nan"), 0.0, 0.0],
+        [float("inf"), 0.0, 0.0],
+        [float("-inf"), 0.0, 0.0],
+        [1.0 + 0j, 0.0, 0.0],
+        ["1.0", "0.0", "0.0"],
+        [1.0, 0.0],
+        None,
+    ):
+        with pytest.raises(SpatialGateContractError):
+            validate_floating_base_pose(bad_vec3, quat_ok)
+        with pytest.raises(SpatialGateContractError):
+            compute_rotated_rotational_ke_j(eye, eye, bad_vec3)
+
+    for bad_quat in (
+        [float("nan"), 0.0, 0.0, 0.0],
+        [float("inf"), 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        None,
+    ):
+        with pytest.raises(SpatialGateContractError):
+            validate_floating_base_pose(pos_ok, bad_quat)
+
+    for bad_extent in (
+        [0.0, 0.2, 0.2],
+        [-0.2, 0.2, 0.2],
+        [float("nan"), 0.2, 0.2],
+        [float("inf"), 0.2, 0.2],
+        None,
+    ):
+        with pytest.raises(SpatialGateContractError):
+            verify_urdf_mjcf_extent_parity(
+                "box", bad_extent, [0.1, 0.1, 0.1], asset_relpath="models/golfer.xml"
+            )

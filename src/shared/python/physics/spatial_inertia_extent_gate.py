@@ -70,6 +70,16 @@ def _nz(v: float) -> float:
     return 0.0 if v == 0.0 else float(v)
 
 
+def _frobenius_norm(arr: NDArray[np.float64]) -> float:
+    """Return the Euclidean/Frobenius norm without squaring overflow/underflow."""
+    if arr.size == 0:
+        return 0.0
+    peak = float(np.max(np.abs(arr)))
+    if peak == 0.0:
+        return 0.0
+    return peak * float(np.linalg.norm(arr / peak))
+
+
 def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
     """Return (asymmetry, bound) with the bound scaled by ``||mat||_F``.
 
@@ -77,7 +87,7 @@ def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
     inertias and false-admits magnitude-relative asymmetry of tiny ones.
     """
     asym = float(np.max(np.abs(mat - mat.T))) if mat.size else 0.0
-    return asym, TOL * float(np.linalg.norm(mat))
+    return asym, TOL * _frobenius_norm(mat)
 
 
 def _real_float(name: str, val: object) -> float:
@@ -268,7 +278,7 @@ def validate_spatial_inertia(
     """Validate positive mass, symmetry, SPD, and 3D triangle inequality.
 
     Precondition: asymmetry is checked against ``TOL * ||I||_F`` and the
-    triangle margin bound scales as ``TOL * max(1.0, I3)``.
+    triangle margin bound scales purely as ``TOL * I3``.
     """
     _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
     mass = _real_float("mass_kg", mass_kg)
@@ -286,8 +296,8 @@ def validate_spatial_inertia(
     margin = float(l1 + l2 - l3)
     msg = f"3D inertia triangle inequality violated for {link_name}: {margin}"
     # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
-    # (thin-rod / lamina) boundary, so admit it within a magnitude-scaled bound.
-    _req(margin >= -TOL * max(1.0, l3), msg, InertiaTriangleInequalityError, margin)
+    # (thin-rod / lamina) boundary, so admit it within a purely relative bound.
+    _req(margin >= -TOL * l3, msg, InertiaTriangleInequalityError, margin)
     return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), margin, True)
 
 
@@ -301,8 +311,9 @@ def verify_urdf_mjcf_extent_parity(
 ) -> ExtentParityAudit:
     """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary.
 
-    Precondition: half-extent parity error is checked against absolute
-    ``TOL = 1e-12`` m.
+    Precondition: half-extent parity error is checked against both
+    relative ``TOL`` per component and absolute ``TOL = 1e-12`` m (matching
+    the ``ExtentParityAudit`` receipt contract).
     """
     _validate_asset_relpath(asset_relpath)
     _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
@@ -320,9 +331,14 @@ def verify_urdf_mjcf_extent_parity(
         if geom_kind == "box"
         else np.array([urdf[0], 0.5 * urdf[1]], dtype=np.float64)
     )
-    err = float(np.max(np.abs(mjcf - exp)))
-    msg = f"URDF-to-MJCF half-extent parity failed for {geom_kind}: err={err}"
-    _req(err <= TOL, msg, ExtentConversionParityError, err)
+    abs_diff = np.abs(mjcf - exp)
+    err = float(np.max(abs_diff))
+    rel_err = float(np.max(abs_diff / exp))
+    msg = (
+        f"URDF-to-MJCF half-extent parity failed for {geom_kind}: "
+        f"err={err}, rel_err={rel_err}"
+    )
+    _req(err <= TOL and rel_err <= TOL, msg, ExtentConversionParityError, err)
     return ExtentParityAudit(asset_relpath, geom_kind, "VERIFIED", err)
 
 
@@ -333,7 +349,8 @@ def compute_rotated_rotational_ke_j(
 
     Precondition: orthogonality and ``det(R) == +1`` are checked against
     absolute ``TOL = 1e-12`` (unit scale); inertia symmetry against
-    ``TOL * ||I||_F``.
+    ``TOL * ||I||_F``; frame-invariance and non-negativity against
+    ``TOL * |omega|^2 * ||I||_F``.
     """
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
     inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
@@ -348,11 +365,20 @@ def compute_rotated_rotational_ke_j(
     ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
     omega_b = rot.T @ omega_w
     ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
-    # Both forms are mathematically identical; bound roundoff relative to the
-    # magnitude scale |omega|^2 * ||I|| rather than with an absolute epsilon.
-    scale = float(omega_w @ omega_w) * float(np.linalg.norm(inertia_b))
-    inv_tol = TOL * max(1.0, scale)
-    _req(abs(ke_w - ke_b) <= inv_tol and ke_w >= -inv_tol, "Frame-invariance failed")
+    # Both forms are mathematically identical; bound roundoff purely relative
+    # to |omega|^2 * ||I||_F with no bare absolute floor.
+    omega_norm = _frobenius_norm(omega_w)
+    inertia_norm = _frobenius_norm(inertia_b)
+    scale = (omega_norm * inertia_norm) * omega_norm
+    inv_tol = TOL * scale
+    _req(
+        math.isfinite(ke_w)
+        and math.isfinite(ke_b)
+        and math.isfinite(inv_tol)
+        and abs(ke_w - ke_b) <= inv_tol
+        and ke_w >= -inv_tol,
+        "Frame-invariance failed",
+    )
     ke_w = max(ke_w, 0.0)
     return ke_w
 
@@ -408,7 +434,7 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
     )
     l1, l2, l3 = sorted(vals)
     actual_margin = l1 + l2 - l3
-    scale = max(1.0, l3)
+    scale = l3
     _req(
         actual_margin >= -TOL * scale
         and margin >= -TOL * scale
