@@ -173,10 +173,22 @@ def test_ac02_ac03_fail_closed_loop_mismatch_and_glyph_overflow() -> None:
 def test_ac05_pre_coercion_hygiene_and_zero_torque_leak() -> None:
     base = _make_valid_series()
     with pytest.raises(BilateralRenderHygieneError):
-        _build(base, sf=True)  # type: ignore[arg-type]
+        _build(base, sf=cast(Any, True))
     bad_split = replace(base.lead, anchor_pos_m=np.ones((2, 3), dtype=np.bool_))
     with pytest.raises(BilateralRenderHygieneError):
         _build(replace(base, lead=bad_split))
+
+
+def test_ac05_ragged_and_oversized_inputs_fail_closed() -> None:
+    base = _make_valid_series()
+    ragged = cast(Any, [[1.0, 2.0, 3.0], [4.0]])
+    with pytest.raises(BilateralRenderHygieneError):
+        _build(replace(base, lead=replace(base.lead, f_ztcf_n=ragged)))
+    with pytest.raises(BilateralRenderHygieneError):
+        _build(replace(base, timestamps_s=ragged))
+    huge = cast(Any, [10**400, 0.01])
+    with pytest.raises(BilateralRenderHygieneError):
+        _build(replace(base, timestamps_s=huge))
 
 
 def test_ac05_canonical_sha256_receipt_and_headless_qt_free() -> None:

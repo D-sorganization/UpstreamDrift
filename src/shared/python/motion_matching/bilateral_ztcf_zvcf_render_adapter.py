@@ -130,13 +130,19 @@ def _closure(cond: bool, msg: str, val: Any = None) -> None:
 
 def _as_numeric_f64(raw: Any, name: str) -> np.ndarray:
     _hygiene(not isinstance(raw, (bool, np.bool_)), f"{name} bool", raw)
-    arr = np.asarray(raw)
+    try:
+        arr = np.asarray(raw)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise BilateralRenderHygieneError(f"{name} dtype", raw) from exc
     _hygiene(
         arr.dtype != np.bool_ and arr.dtype != object and arr.dtype.kind in "iuf",
         f"{name} dtype",
         arr.dtype,
     )
-    f64 = np.array(arr, dtype=np.float64, copy=True)
+    try:
+        f64 = np.array(arr, dtype=np.float64, copy=True)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise BilateralRenderHygieneError(f"{name} dtype", arr.dtype) from exc
     _hygiene(bool(np.all(np.isfinite(f64))), f"{name} non-finite")
     return f64
 
@@ -297,7 +303,12 @@ def build_bilateral_tip_to_tail_payload(
     _hygiene(n < 2 or bool(np.all(np.diff(t_s) > 0.0)), "timestamps_s not increasing")
     mask: np.ndarray | None = None
     if series.zero_torque_mask is not None:
-        rm = np.asarray(series.zero_torque_mask)
+        try:
+            rm = np.asarray(series.zero_torque_mask)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise BilateralRenderHygieneError(
+                "zero_torque_mask", series.zero_torque_mask
+            ) from exc
         _hygiene(
             rm.dtype == np.bool_ and rm.shape == (n,), "zero_torque_mask", rm.shape
         )
