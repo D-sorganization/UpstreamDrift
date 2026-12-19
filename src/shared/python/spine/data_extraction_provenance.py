@@ -313,7 +313,7 @@ def _rows_in_numeric_count(
 def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
     """Return True when one Owner Action item names ``source_id``."""
     name = _author_token(source_id)
-    year_match = re.search(r"(?:^|_)(\d{4})$", source_id)
+    year_match = re.search(r"(?<!\d)(\d{4})$", source_id)
     year = year_match.group(1) if year_match else ""
     if len(name) < 2:
         return any(source_id in _OWNER_KEY_RE.findall(item) for item in owner_items)
@@ -470,7 +470,7 @@ def _block_doi(data: dict[str, Any], key: str, sid: str, dois: dict[str, str]) -
 def _check_optional_block_meta(
     data: dict[str, Any], key: str, verified: bool, rows: list[Any]
 ) -> None:
-    """Validate optional ``n`` and ``rows_in`` preconditions on a JSON block."""
+    """Validate optional block metadata preconditions on a JSON block."""
     if "n" in data:
         sample_n = data["n"]
         _check(
@@ -481,6 +481,35 @@ def _check_optional_block_meta(
         _check(
             verified and not rows,
             f"{key}: rows_in is only allowed on verified blocks with empty rows",
+        )
+    if "pages" in data:
+        pages = data["pages"]
+        _check(
+            isinstance(pages, str) and bool(pages.strip()),
+            f"{key}: pages must be a non-empty string",
+        )
+    if "page_leaf" in data and data["page_leaf"] is not None:
+        leaf = data["page_leaf"]
+        valid_leaf = (type(leaf) is int and 1 <= leaf <= _MAX_SAFE_INT) or (
+            isinstance(leaf, str) and bool(leaf.strip())
+        )
+        _check(valid_leaf, f"{key}: page_leaf must be a positive int, str, or null")
+    if "sign_convention" in data:
+        sc = data["sign_convention"]
+        valid_sc = (
+            isinstance(sc, dict)
+            and bool(sc)
+            and all(
+                isinstance(k, str)
+                and bool(k.strip())
+                and type(v) is int
+                and v in (-1, 1)
+                for k, v in sc.items()
+            )
+        )
+        _check(
+            valid_sc,
+            f"{key}: sign_convention must map non-empty keys to -1 or 1",
         )
 
 
@@ -541,8 +570,9 @@ def _audit_one_json_block(
     doi = _block_doi(data, key, sid, dois)
     verified = data.get("verified_from_primary")
     _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
-    rows = data.get("rows", [])
-    _check(isinstance(rows, list), f"{key}: rows must be a list")
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        raise ProvenanceValidationError(f"{key}: rows must be a list")
     _check_optional_block_meta(data, key, bool(verified), rows)
     units = _block_units(data, key)
     channel = data.get("access_channel", "")

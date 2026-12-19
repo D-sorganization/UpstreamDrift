@@ -849,3 +849,80 @@ def test_json_rows_in_rejected_when_rows_nonempty_or_unverified(
     )
     with pytest.raises(ProvenanceValidationError, match="rows_in"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, unverified))
+
+
+@pytest.mark.parametrize(
+    "wrong_owner",
+    [
+        "- Lim 1999: unrelated paper.\n",
+        "- Lim: missing publication year.\n",
+    ],
+)
+def test_json_owner_action_requires_matching_year_for_source_id(
+    tmp_path: Path, wrong_owner: str
+) -> None:
+    with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+        audit_repo_data_extraction(_owner_doc(tmp_path, wrong_owner))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"pages": True},
+        {"pages": 123},
+        {"pages": ""},
+        {"pages": "   "},
+        {"page_leaf": True},
+        {"page_leaf": False},
+        {"page_leaf": 0},
+        {"page_leaf": -1},
+        {"page_leaf": 1.5},
+        {"page_leaf": ""},
+        {"page_leaf": 2**60},
+        {"sign_convention": True},
+        {"sign_convention": []},
+        {"sign_convention": {}},
+        {"sign_convention": {"compression": True}},
+        {"sign_convention": {"compression": 2}},
+        {"sign_convention": {"compression": 0}},
+        {"sign_convention": {"compression": 1.0}},
+        {"sign_convention": {"": 1}},
+    ],
+)
+def test_json_optional_meta_fields_fail_closed(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    block = _json_block(**overrides)
+    with pytest.raises(ProvenanceValidationError):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_optional_meta_nulls_and_valid_values(tmp_path: Path) -> None:
+    null_pages = _json_block().replace('"BW"', '"BW", "pages": null')
+    with pytest.raises(ProvenanceValidationError, match="pages"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_pages))
+
+    null_sign = _json_block().replace('"BW"', '"BW", "sign_convention": null')
+    with pytest.raises(ProvenanceValidationError, match="sign_convention"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_sign))
+
+    valid_with_null_leaf = _json_block(
+        pages="197-211",
+        sign_convention={"compression": -1, "ap_shear_forward": 1},
+    ).replace('"BW"', '"BW", "page_leaf": null')
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, valid_with_null_leaf))
+    assert len(report.blocks) == 1
+
+    valid_with_int_leaf = _json_block(pages="197-211", page_leaf=207)
+    report2 = audit_repo_data_extraction(_write_json_doc(tmp_path, valid_with_int_leaf))
+    assert len(report2.blocks) == 1
+
+
+def test_json_missing_rows_key_fails_closed(tmp_path: Path) -> None:
+    missing_rows = _json_block(
+        verified_from_primary=False,
+        access_channel="not_accessed",
+        rows=None,
+    )
+    with pytest.raises(ProvenanceValidationError, match="rows"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, missing_rows))
