@@ -225,13 +225,12 @@ class HackMotionBundleManifestV1:
     manifest_sha256: str
 
 
-def fit_wrist_tap_clock_sync(
+def _validate_clock_sync_inputs(
     taps: Sequence[WristTapAnchorV1],
-    *,
-    session_span_s: float = 0.0,
-    config: ClockSyncConfigV1 = ClockSyncConfigV1(),
-) -> ClockSyncModelV1:
-    """Fit a 0-tap, 1-tap, or >=2-tap wrist clock-sync model."""
+    session_span_s: float,
+    config: ClockSyncConfigV1,
+) -> tuple[int, float, float, float, float, float, float]:
+    """Validate config, session span, and tap anchor entries before fitting."""
     _guard(isinstance(config, ClockSyncConfigV1), "config must be ClockSyncConfigV1")
     _guard(
         isinstance(taps, Sequence) and not isinstance(taps, (str, bytes, bytearray)),
@@ -258,29 +257,19 @@ def fit_wrist_tap_clock_sync(
     kinds = [t.prompt_kind for t in taps]
     _guard(kinds.count("start_tap") <= 1, "duplicate start_tap", kinds)
     _guard(kinds.count("end_tap") <= 1, "duplicate end_tap", kinds)
-    mc = ClockSyncModelV1
-    if not taps:
-        return mc(
-            "unanchored", 0, None, None, None, None, (), None, None, None, False, _AUTH
-        )
-    if len(taps) == 1:
-        t0 = taps[0]
-        oz = _ns_diff_s(t0.tap_rx_host_ns, t0.tap_sensor_ns, "offset_at_ref_s")
-        unc = _fin_f(math.hypot(pj, sj, (ud * 1e-6) * sp), "uncertainty_s")
-        return mc(
-            "anchored_1tap_offset_only",
-            1,
-            t0.tap_rx_host_ns,
-            t0.tap_sensor_ns,
-            oz,
-            0.0,
-            (0.0,),
-            0.0,
-            0.0,
-            unc,
-            unc <= mt,
-            _AUTH,
-        )
+    return min_sp, max_dr, pj, sj, ud, mt, sp
+
+
+def _fit_multi_tap_ols(
+    taps: Sequence[WristTapAnchorV1],
+    *,
+    min_sp: int,
+    max_dr: float,
+    pj: float,
+    sj: float,
+    mt: float,
+) -> ClockSyncModelV1:
+    """Fit >=2-tap OLS clock offset and drift model with residual postconditions."""
     for p, c in zip(taps, taps[1:], strict=False):
         _guard(c.tap_rx_host_ns > p.tap_rx_host_ns, "rx_ns not monotonic")
         _guard(c.tap_sensor_ns > p.tap_sensor_ns, "sensor_ns not monotonic")
@@ -318,7 +307,7 @@ def fit_wrist_tap_clock_sync(
     )
     unc = _fin_f(math.hypot(rms, pj, sj), "uncertainty_s")
     dz = 0.0 if dr == 0.0 else dr
-    m2 = mc(
+    m2 = ClockSyncModelV1(
         "anchored_2tap", len(taps), rrx, rs, oz, dz, res, rms, mr, unc, unc <= mt, _AUTH
     )
     for t, r in zip(taps, res, strict=True):
@@ -329,6 +318,41 @@ def fit_wrist_tap_clock_sync(
             abs((mapped_off + r) - actual_off) <= 1e-11 * scale, "bad map", post=True
         )
     return m2
+
+
+def fit_wrist_tap_clock_sync(
+    taps: Sequence[WristTapAnchorV1],
+    *,
+    session_span_s: float = 0.0,
+    config: ClockSyncConfigV1 = ClockSyncConfigV1(),
+) -> ClockSyncModelV1:
+    """Fit a 0-tap, 1-tap, or >=2-tap wrist clock-sync model."""
+    min_sp, max_dr, pj, sj, ud, mt, sp = _validate_clock_sync_inputs(
+        taps, session_span_s, config
+    )
+    if not taps:
+        return ClockSyncModelV1(
+            "unanchored", 0, None, None, None, None, (), None, None, None, False, _AUTH
+        )
+    if len(taps) == 1:
+        t0 = taps[0]
+        oz = _ns_diff_s(t0.tap_rx_host_ns, t0.tap_sensor_ns, "offset_at_ref_s")
+        unc = _fin_f(math.hypot(pj, sj, (ud * 1e-6) * sp), "uncertainty_s")
+        return ClockSyncModelV1(
+            "anchored_1tap_offset_only",
+            1,
+            t0.tap_rx_host_ns,
+            t0.tap_sensor_ns,
+            oz,
+            0.0,
+            (0.0,),
+            0.0,
+            0.0,
+            unc,
+            unc <= mt,
+            _AUTH,
+        )
+    return _fit_multi_tap_ols(taps, min_sp=min_sp, max_dr=max_dr, pj=pj, sj=sj, mt=mt)
 
 
 def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
