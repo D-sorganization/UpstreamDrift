@@ -351,10 +351,27 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
     """
     if not isinstance(receipt, CrossEngineDriftReceiptV1):
         return False
+    if receipt.schema_id != SCHEMA_ID or receipt.frame_id != "z_up_rh":
+        return False
+    grav = receipt.gravity_m_s2
+    if not isinstance(grav, (tuple, list)) or len(grav) != 3:
+        return False
+    if not all(_finite_metric(g) for g in grav):
+        return False
+    try:
+        if not _within_scaled(
+            np.asarray([float(g) for g in grav], dtype=np.float64),
+            np.asarray(CANONICAL_GRAVITY_M_S2, dtype=np.float64),
+        ):
+            return False
+    except (OverflowError, TypeError, ValueError):
+        return False
     s = receipt.receipt_sha256
     if not isinstance(s, str) or not _SHA256_RE.match(s) or s == EMPTY_SHA256:
         return False
     if not all(_finite_metric(getattr(receipt, f)) for f in _METRIC_FIELDS):
+        return False
+    if any(float(getattr(receipt, f)) < 0.0 for f in _METRIC_FIELDS):
         return False
     bud = receipt.applied_budgets
     if not isinstance(bud, tuple) or len(bud) != len(_BUDGET_FIELDS):

@@ -222,6 +222,23 @@ def test_verifier_rejects_forged_admission_with_recomputed_seal() -> None:
     _req(vr(legacy) is False, "Receipt without bound budgets must not verify")
 
 
+def test_verifier_rejects_resealed_frame_gravity_schema_and_negative_metric() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    _req(vr(rec), "Valid receipt must verify")
+    for fields in (
+        {"frame_id": "y_up_rh"},
+        {"gravity_m_s2": (0.0, 0.0, 1.0)},
+        {"schema_id": "bogus"},
+        {"pos_rms_m": -1.0},
+        {"gravity_m_s2": [1]},
+        {"frame_id": None},
+    ):
+        forged = r(rec, **fields)  # type: ignore[arg-type]
+        forged = r(forged, receipt_sha256=g._canonical_sha256(forged))
+        _req(vr(forged) is False, f"Re-sealed forged receipt must not verify: {fields}")
+
+
 def test_ac01_engine_and_capture_ids_are_typed_and_case_normalised() -> None:
     anc = _base_trace("mujoco")
     with pytest.raises(g.CrossEngineContextMismatchError):
