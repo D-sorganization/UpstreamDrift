@@ -11,13 +11,15 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
 from src.engines.physics_engines.opensim.python.osim46_headless_render import (
     HEADLESS_RENDER_CONFIG_PATH,
+    HeadlessDisplayReceipt,
+    HeadlessFrameReceipt,
     HeadlessRenderSettings,
     OpenSimHeadlessRenderError,
     load_headless_render_settings,
@@ -258,3 +260,115 @@ def test_frame_check_does_not_mutate_the_caller_buffer() -> None:
     before = frame.copy()
     verify_headless_frame(frame, SETTINGS)
     np.testing.assert_array_equal(frame, before)
+
+
+# ------------------------------------------------ review 6419630412 regressions
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [10**400, float("inf"), -float("inf"), "0.5", None],
+    ids=["huge_int", "inf", "neg_inf", "str", "none"],
+)
+def test_settings_wrap_overflow_inf_and_non_numbers(
+    tmp_path: Path, bad: object
+) -> None:
+    with pytest.raises(OpenSimHeadlessRenderError, match="min_foreground_fraction"):
+        load_headless_render_settings(_write(tmp_path, min_foreground_fraction=bad))
+
+
+def test_settings_wrap_a_non_path_argument() -> None:
+    with pytest.raises(OpenSimHeadlessRenderError, match="settings"):
+        load_headless_render_settings(cast(Any, 123))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"launcher_flag_env": ""},
+        {"launcher_flag_value": cast(Any, 1)},
+        {"real_display_numbers": ()},
+        {"real_display_numbers": (-1,)},
+        {"real_display_numbers": cast(Any, [0])},
+        {"min_frame_width_px": 0},
+        {"min_frame_height_px": cast(Any, True)},
+        {"background_tolerance_levels": 999},
+        {"background_tolerance_levels": -1},
+        {"min_foreground_fraction": float("nan")},
+        {"min_foreground_fraction": 0.0},
+        {"min_foreground_fraction": 1.5},
+        {"min_foreground_fraction": cast(Any, 10**400)},
+        {"min_foreground_fraction": cast(Any, True)},
+        {"bounds_status": "invalid"},
+    ],
+)
+def test_directly_built_settings_are_validated(changes: dict[str, Any]) -> None:
+    with pytest.raises(OpenSimHeadlessRenderError):
+        dataclasses.replace(SETTINGS, **changes)
+
+
+def test_forged_settings_cannot_admit_a_blank_frame() -> None:
+    with pytest.raises(OpenSimHeadlessRenderError):
+        verify_headless_frame(
+            _frame(0),
+            HeadlessRenderSettings(
+                launcher_flag_env="",
+                launcher_flag_value="",
+                real_display_numbers=(),
+                min_frame_width_px=0,
+                min_frame_height_px=0,
+                background_tolerance_levels=999,
+                min_foreground_fraction=float("nan"),
+                bounds_status="invalid",
+            ),
+        )
+
+
+def test_non_settings_objects_are_refused() -> None:
+    with pytest.raises(OpenSimHeadlessRenderError, match="HeadlessRenderSettings"):
+        require_osim46_headless_display(_env(f":{VIRTUAL}"), cast(Any, {}))
+    with pytest.raises(OpenSimHeadlessRenderError, match="HeadlessRenderSettings"):
+        verify_headless_frame(_frame(_min_foreground_px()), cast(Any, {}))
+
+
+def _frame_receipt() -> HeadlessFrameReceipt:
+    return verify_headless_frame(_frame(_min_foreground_px()), SETTINGS)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"foreground_fraction": float("nan")},
+        {"foreground_fraction": float("inf")},
+        {"foreground_fraction": -0.1},
+        {"foreground_fraction": SETTINGS.min_foreground_fraction / 2},
+        {"min_foreground_fraction": float("nan")},
+        {"shape": (0, SETTINGS.min_frame_width_px)},
+        {"shape": cast(Any, (SETTINGS.min_frame_height_px,))},
+        {"background_rgb": (np.iinfo(np.uint8).max + 1, 0, 0)},
+        {"background_rgb": (-1, 0, 0)},
+        {"background_rgb": cast(Any, (True, 0, 0))},
+        {"bounds_status": "invalid"},
+    ],
+)
+def test_forged_frame_receipts_are_refused(changes: dict[str, Any]) -> None:
+    with pytest.raises(OpenSimHeadlessRenderError):
+        dataclasses.replace(_frame_receipt(), **changes)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"number": -1},
+        {"screen": -1},
+        {"display": ""},
+        {"number": VIRTUAL + 1},
+        {"display": f"remote:{VIRTUAL}"},
+        {"number": cast(Any, True)},
+    ],
+)
+def test_forged_display_receipts_are_refused(changes: dict[str, Any]) -> None:
+    receipt = require_osim46_headless_display(_env(f":{VIRTUAL}"), SETTINGS)
+    assert isinstance(receipt, HeadlessDisplayReceipt)
+    with pytest.raises(OpenSimHeadlessRenderError):
+        dataclasses.replace(receipt, **changes)

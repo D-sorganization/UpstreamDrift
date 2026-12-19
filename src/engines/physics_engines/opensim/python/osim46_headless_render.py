@@ -28,7 +28,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -67,9 +67,68 @@ class OpenSimHeadlessRenderError(OpenSim46ContractError, RuntimeError):
     """
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _checked_str(key: str, value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise OpenSimHeadlessRenderError(f"{key} must be a non-empty string", value)
+    return value
+
+
+def _checked_int(key: str, value: object, low: int, high: int | None = None) -> int:
+    if not _is_int(value):
+        raise OpenSimHeadlessRenderError(f"{key} must be an int", value)
+    number = int(cast(int, value))
+    if number < low or (high is not None and number > high):
+        raise OpenSimHeadlessRenderError(f"{key} must be in [{low}, {high}]", value)
+    return number
+
+
+def _checked_fraction(key: str, value: object, *, allow_zero: bool = False) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise OpenSimHeadlessRenderError(f"{key} must be a real number", value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise OpenSimHeadlessRenderError(f"{key} overflows a float", value) from exc
+    above_low = number >= 0.0 if allow_zero else number > 0.0
+    if not math.isfinite(number) or not above_low or number > 1.0:
+        interval = "[0, 1]" if allow_zero else "(0, 1]"
+        raise OpenSimHeadlessRenderError(
+            f"{key} must be finite and in {interval}", value
+        )
+    return number
+
+
+def _checked_status(value: object) -> str:
+    if value not in BOUNDS_STATUSES:
+        raise OpenSimHeadlessRenderError(
+            f"bounds_status must be one of {BOUNDS_STATUSES}", value
+        )
+    return str(value)
+
+
+def _checked_display_numbers(value: object) -> tuple[int, ...]:
+    if not isinstance(value, tuple) or not value:
+        raise OpenSimHeadlessRenderError(
+            "real_display_numbers must be a non-empty tuple", value
+        )
+    return tuple(_checked_int("real_display_numbers", item, 0) for item in value)
+
+
 @dataclass(frozen=True, slots=True)
 class HeadlessRenderSettings:
-    """Validated bounds of the headless render contract."""
+    """Validated bounds of the headless render contract.
+
+    Postconditions: both launcher strings are non-empty, ``real_display_numbers``
+    is a non-empty tuple of non-negative ints, the minimum frame size is at
+    least 1 px, ``background_tolerance_levels`` lies in ``[0, 254]``,
+    ``min_foreground_fraction`` is finite and in ``(0, 1]`` and
+    ``bounds_status`` is a known status. A violation raises
+    :class:`OpenSimHeadlessRenderError`, whoever builds the instance.
+    """
 
     launcher_flag_env: str
     launcher_flag_value: str
@@ -79,6 +138,34 @@ class HeadlessRenderSettings:
     background_tolerance_levels: int
     min_foreground_fraction: float
     bounds_status: str
+
+    def __post_init__(self) -> None:
+        put = object.__setattr__
+        for key in ("launcher_flag_env", "launcher_flag_value"):
+            put(self, key, _checked_str(key, getattr(self, key)))
+        put(
+            self,
+            "real_display_numbers",
+            _checked_display_numbers(self.real_display_numbers),
+        )
+        for key in ("min_frame_width_px", "min_frame_height_px"):
+            put(self, key, _checked_int(key, getattr(self, key), 1))
+        put(
+            self,
+            "background_tolerance_levels",
+            _checked_int(
+                "background_tolerance_levels",
+                self.background_tolerance_levels,
+                0,
+                _UINT8_MAX - 1,
+            ),
+        )
+        put(
+            self,
+            "min_foreground_fraction",
+            _checked_fraction("min_foreground_fraction", self.min_foreground_fraction),
+        )
+        put(self, "bounds_status", _checked_status(self.bounds_status))
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,16 +179,35 @@ class XDisplay:
 
 @dataclass(frozen=True, slots=True)
 class HeadlessDisplayReceipt:
-    """The admitted virtual display."""
+    """The admitted virtual display.
+
+    Postconditions: ``display`` parses as a host-less ``:number[.screen]`` whose
+    number and screen equal the non-negative ``number`` and ``screen`` fields.
+    """
 
     display: str
     number: int
     screen: int
 
+    def __post_init__(self) -> None:
+        number = _checked_int("number", self.number, 0)
+        screen = _checked_int("screen", self.screen, 0)
+        parsed = parse_x_display(self.display)
+        if parsed.host or (parsed.number, parsed.screen) != (number, screen):
+            raise OpenSimHeadlessRenderError(
+                "display receipt does not match its DISPLAY", self.display
+            )
+
 
 @dataclass(frozen=True, slots=True)
 class HeadlessFrameReceipt:
-    """Evidence that a captured frame holds a drawn image."""
+    """Evidence that a captured frame holds a drawn image.
+
+    Postconditions: ``shape`` is two ints of at least 1 px, ``background_rgb``
+    is three 8-bit levels, ``min_foreground_fraction`` is finite and in
+    ``(0, 1]``, ``foreground_fraction`` is finite, in ``[0, 1]`` and not below
+    it, and ``bounds_status`` is a known status.
+    """
 
     shape: tuple[int, int]
     background_rgb: tuple[int, int, int]
@@ -109,46 +215,33 @@ class HeadlessFrameReceipt:
     min_foreground_fraction: float
     bounds_status: str
 
-
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _require_str(raw: Mapping[str, Any], key: str) -> str:
-    value = raw[key]
-    if not isinstance(value, str) or not value:
-        raise OpenSimHeadlessRenderError(f"{key} must be a non-empty string", value)
-    return value
-
-
-def _require_int(
-    raw: Mapping[str, Any], key: str, low: int, high: int | None = None
-) -> int:
-    value = raw[key]
-    if not _is_int(value) or value < low or (high is not None and value > high):
-        raise OpenSimHeadlessRenderError(
-            f"{key} must be an int in [{low}, {high}]", value
+    def __post_init__(self) -> None:
+        shape: object = self.shape
+        if not isinstance(shape, tuple) or len(shape) != 2:
+            raise OpenSimHeadlessRenderError("shape must be (height, width)", shape)
+        height, width = (_checked_int("shape", side, 1) for side in shape)
+        rgb: object = self.background_rgb
+        if not isinstance(rgb, tuple) or len(rgb) != _RGB_CHANNELS:
+            raise OpenSimHeadlessRenderError("background_rgb must be (r, g, b)", rgb)
+        red, green, blue = (
+            _checked_int("background_rgb", level, 0, _UINT8_MAX) for level in rgb
         )
-    return int(value)
-
-
-def _require_fraction(raw: Mapping[str, Any], key: str) -> float:
-    value = raw[key]
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise OpenSimHeadlessRenderError(f"{key} must be a real number", value)
-    number = float(value)
-    if not math.isfinite(number) or not 0.0 < number <= 1.0:
-        raise OpenSimHeadlessRenderError(f"{key} must be finite and in (0, 1]", value)
-    return number
-
-
-def _require_display_numbers(raw: Mapping[str, Any], key: str) -> tuple[int, ...]:
-    value = raw[key]
-    if not isinstance(value, list) or not value:
-        raise OpenSimHeadlessRenderError(f"{key} must be a non-empty list", value)
-    if not all(_is_int(item) and item >= 0 for item in value):
-        raise OpenSimHeadlessRenderError(f"{key} must hold non-negative ints", value)
-    return tuple(int(item) for item in value)
+        minimum = _checked_fraction(
+            "min_foreground_fraction", self.min_foreground_fraction
+        )
+        fraction = _checked_fraction(
+            "foreground_fraction", self.foreground_fraction, allow_zero=True
+        )
+        if fraction < minimum:
+            raise OpenSimHeadlessRenderError(
+                "foreground_fraction is below min_foreground_fraction", fraction
+            )
+        put = object.__setattr__
+        put(self, "shape", (height, width))
+        put(self, "background_rgb", (red, green, blue))
+        put(self, "foreground_fraction", fraction)
+        put(self, "min_foreground_fraction", minimum)
+        put(self, "bounds_status", _checked_status(self.bounds_status))
 
 
 def load_headless_render_settings(
@@ -157,15 +250,16 @@ def load_headless_render_settings(
     """Load and validate the headless render settings file.
 
     Raises:
-        OpenSimHeadlessRenderError: on an unreadable file, malformed JSON, a
-            wrong schema or status, a missing key or any value outside its
-            documented range.
+        OpenSimHeadlessRenderError: on a non-path argument, an unreadable file,
+            malformed JSON, a wrong schema or status, a missing key or any
+            value outside its documented range (see
+            :class:`HeadlessRenderSettings`).
     """
     try:
         raw: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         raise OpenSimHeadlessRenderError(
-            f"cannot read headless render settings {path}: {exc}"
+            f"cannot read headless render settings {path!r}: {exc}"
         ) from exc
     if not isinstance(raw, dict):
         raise OpenSimHeadlessRenderError("settings must be a JSON object", type(raw))
@@ -173,25 +267,34 @@ def load_headless_render_settings(
         raise OpenSimHeadlessRenderError(
             f"schema_version must be {_SCHEMA!r}", raw.get("schema_version")
         )
-    if raw.get("bounds_status") not in BOUNDS_STATUSES:
-        raise OpenSimHeadlessRenderError(
-            f"bounds_status must be one of {BOUNDS_STATUSES}", raw.get("bounds_status")
-        )
     try:
+        numbers = raw["real_display_numbers"]
+        if not isinstance(numbers, list):
+            raise OpenSimHeadlessRenderError(
+                "real_display_numbers must be a non-empty list", numbers
+            )
         return HeadlessRenderSettings(
-            launcher_flag_env=_require_str(raw, "launcher_flag_env"),
-            launcher_flag_value=_require_str(raw, "launcher_flag_value"),
-            real_display_numbers=_require_display_numbers(raw, "real_display_numbers"),
-            min_frame_width_px=_require_int(raw, "min_frame_width_px", 1),
-            min_frame_height_px=_require_int(raw, "min_frame_height_px", 1),
-            background_tolerance_levels=_require_int(
-                raw, "background_tolerance_levels", 0, _UINT8_MAX - 1
-            ),
-            min_foreground_fraction=_require_fraction(raw, "min_foreground_fraction"),
-            bounds_status=str(raw["bounds_status"]),
+            launcher_flag_env=raw["launcher_flag_env"],
+            launcher_flag_value=raw["launcher_flag_value"],
+            real_display_numbers=tuple(numbers),
+            min_frame_width_px=raw["min_frame_width_px"],
+            min_frame_height_px=raw["min_frame_height_px"],
+            background_tolerance_levels=raw["background_tolerance_levels"],
+            min_foreground_fraction=raw["min_foreground_fraction"],
+            bounds_status=raw["bounds_status"],
         )
     except KeyError as exc:
         raise OpenSimHeadlessRenderError(f"missing setting {exc.args[0]}") from exc
+
+
+def _settings(settings: object) -> HeadlessRenderSettings:
+    if settings is None:
+        return load_headless_render_settings()
+    if not isinstance(settings, HeadlessRenderSettings):
+        raise OpenSimHeadlessRenderError(
+            "settings must be a HeadlessRenderSettings", type(settings)
+        )
+    return settings
 
 
 def parse_x_display(display: str) -> XDisplay:
@@ -226,7 +329,7 @@ def require_osim46_headless_display(
             malformed, host-qualified or desktop-session display.
     """
     env = os.environ if environ is None else environ
-    cfg = load_headless_render_settings() if settings is None else settings
+    cfg = _settings(settings)
     if env.get(cfg.launcher_flag_env) != cfg.launcher_flag_value:
         raise OpenSimHeadlessRenderError("refusing to run outside the xvfb launcher")
     display = env.get("DISPLAY", "")
@@ -272,7 +375,7 @@ def verify_headless_frame(
         OpenSimHeadlessRenderError: on a malformed frame or when the foreground
             fraction is below ``min_foreground_fraction``.
     """
-    cfg = load_headless_render_settings() if settings is None else settings
+    cfg = _settings(settings)
     frame = _checked_frame(rgb, cfg)
     background = _corner_background(frame)
     delta = np.abs(frame.astype(np.int16) - np.asarray(background, dtype=np.int16))
