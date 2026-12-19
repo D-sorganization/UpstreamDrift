@@ -579,3 +579,91 @@ def test_review_non_spd_inertia_does_not_raise_triangle_inequality_error() -> No
         not isinstance(exc_info.value, InertiaTriangleInequalityError),
         f"Expected base SpatialGateContractError for non-SPD, got {type(exc_info.value).__name__}",
     )
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "models/driver-head-460cc.xml ",
+        "models/driver-head-460cc.xml\t",
+        " models/driver-head-460cc.xml",
+        "\tmodels/driver-head-460cc.xml",
+        "models/driver-head-460cc.xml\x00",
+        "models/driver-head-460cc.stl\n",
+    ],
+    ids=[
+        "trailing-space",
+        "trailing-tab",
+        "leading-space",
+        "leading-tab",
+        "trailing-nul",
+        "trailing-newline",
+    ],
+)
+def test_review_held_path_whitespace_and_control_chars_refused(bad_path: str) -> None:
+    """Review 6420390673: whitespace edges and control chars must fail closed everywhere."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([2.0, 2.0, 2.0], dtype=np.float64),
+            np.array([1.0, 1.0, 1.0], dtype=np.float64),
+            asset_relpath=bad_path,
+            allow_held_skip=True,
+        )
+
+    forged_extent = ExtentParityAudit(bad_path, "box", "VERIFIED", 0.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(forged_extent,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged extent audit with whitespace/control path {bad_path!r} verified True",
+    )
+
+
+def test_review_skipped_hold_validates_geom_kind_and_sibling_held_spellings() -> None:
+    """Non-blocking: SKIPPED_STANDING_HOLD validates geom_kind; .obj/underscore are held."""
+    bad_skip = ExtentParityAudit(
+        "models/driver-head-460cc.xml", "sphere", "SKIPPED_STANDING_HOLD", 0.0
+    )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(bad_skip,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(bad_skip,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=False,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        "SKIPPED_STANDING_HOLD with invalid geom_kind verified True",
+    )
+
+    for sibling in ("models/driver-head-460cc.obj", "models/driver_head_460cc.xml"):
+        res = verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([2.0, 2.0, 2.0], dtype=np.float64),
+            np.array([1.0, 1.0, 1.0], dtype=np.float64),
+            asset_relpath=sibling,
+            allow_held_skip=True,
+        )
+        _check(
+            res.status == "SKIPPED_STANDING_HOLD",
+            f"Expected SKIPPED_STANDING_HOLD for {sibling}, got {res.status}",
+        )

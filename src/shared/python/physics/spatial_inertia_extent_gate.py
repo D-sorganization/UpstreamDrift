@@ -19,7 +19,11 @@ EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
 FRAME_ID: str = "z_up_rh"
 UNITS: str = "SI"
 TOL: float = 1.0e-12
-_HELD: tuple[str, ...] = ("driver-head-460cc.xml", "driver-head-460cc.stl")
+_HELD: tuple[str, ...] = (
+    "driver-head-460cc.xml",
+    "driver-head-460cc.stl",
+    "driver-head-460cc.obj",
+)
 _VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
 _VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
 
@@ -98,8 +102,35 @@ def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.fl
     return out
 
 
+def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
+    """Validate that asset_relpath is a clean, printable, trimmed string."""
+    if not isinstance(asset_relpath, str):
+        raise SpatialGateContractError(f"{prefix}bad path")
+    _req(bool(asset_relpath.strip()), f"{prefix}bad path")
+    _req(
+        asset_relpath == asset_relpath.strip(),
+        f"{prefix}asset_relpath must not have leading or trailing whitespace",
+        val=asset_relpath,
+    )
+    _req(
+        asset_relpath.isprintable(),
+        f"{prefix}asset_relpath must not contain control characters",
+        val=asset_relpath,
+    )
+    return asset_relpath
+
+
 def _is_held_16387(asset_relpath: str) -> bool:
-    norm = posixpath.normpath(asset_relpath.replace("\\", "/")).lower()
+    """Return True if asset_relpath refers to the #16387 held driver-head-460cc asset.
+
+    Normalizes separators, case, ``..`` segments, and underscore variants
+    (covering ``.xml``, ``.stl``, and ``.obj``). Refuses whitespace edges and
+    control characters via ``_validate_asset_relpath``.
+    """
+    clean = _validate_asset_relpath(asset_relpath)
+    norm = (
+        posixpath.normpath(clean.strip().replace("\\", "/")).lower().replace("_", "-")
+    )
     parts = set(norm.split("/"))
     return "driver-head-460cc" in parts or any(norm.endswith(t) for t in _HELD)
 
@@ -215,7 +246,7 @@ def verify_urdf_mjcf_extent_parity(
     Precondition: half-extent parity error is checked against absolute
     ``TOL = 1e-12`` m.
     """
-    _req(isinstance(asset_relpath, str) and bool(asset_relpath.strip()), "bad path")
+    _validate_asset_relpath(asset_relpath)
     _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
     _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
     if _is_held_16387(asset_relpath):
@@ -330,9 +361,10 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
 
 def _check_extent_audit(audit: ExtentParityAudit) -> None:
     """Re-check an extent audit's path, kind, status, hold boundary, and error."""
+    _validate_asset_relpath(audit.asset_relpath, "receipt: ")
     _req(
-        isinstance(audit.asset_relpath, str) and bool(audit.asset_relpath.strip()),
-        "receipt: bad asset_relpath",
+        audit.geom_kind in _VALID_GEOM_KINDS,
+        f"receipt: bad geom_kind {audit.geom_kind!r}",
     )
     _req(
         audit.status in _VALID_EXTENT_STATUSES,
@@ -351,10 +383,6 @@ def _check_extent_audit(audit: ExtentParityAudit) -> None:
             f"receipt: held #16387 asset cannot be VERIFIED: {audit.asset_relpath}",
             HeldAssetBoundaryError,
             audit.asset_relpath,
-        )
-        _req(
-            audit.geom_kind in _VALID_GEOM_KINDS,
-            f"receipt: bad geom_kind {audit.geom_kind!r}",
         )
         _req(
             err <= TOL,
