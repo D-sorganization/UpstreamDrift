@@ -20,6 +20,8 @@ FRAME_ID: str = "z_up_rh"
 UNITS: str = "SI"
 TOL: float = 1.0e-12
 _HELD: tuple[str, ...] = ("driver-head-460cc.xml", "driver-head-460cc.stl")
+_VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
+_VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
 
 
 class SpatialGateContractError(ContractViolationError):
@@ -152,6 +154,21 @@ class SpatialRigorReceiptV1:
         """Return the canonical dictionary excluding the digest field."""
         d = asdict(self)
         d.pop("receipt_sha256", None)
+        d["inertia_audits"] = [
+            {
+                **ia,
+                "mass_kg": _nz(ia["mass_kg"]),
+                "principal_moments_kgm2": [
+                    _nz(m) for m in ia["principal_moments_kgm2"]
+                ],
+                "triangle_margin_kgm2": _nz(ia["triangle_margin_kgm2"]),
+            }
+            for ia in d["inertia_audits"]
+        ]
+        d["extent_audits"] = [
+            {**ea, "max_abs_err_m": _nz(ea["max_abs_err_m"])}
+            for ea in d["extent_audits"]
+        ]
         d["rotational_ke_samples_j"] = [_nz(v) for v in self.rotational_ke_samples_j]
         return d
 
@@ -163,7 +180,11 @@ class SpatialRigorReceiptV1:
 def validate_spatial_inertia(
     link_name: str, mass_kg: float, inertia_body_kgm2: object
 ) -> SpatialInertiaAudit:
-    """Validate positive mass, symmetry, SPD, and 3D triangle inequality."""
+    """Validate positive mass, symmetry, SPD, and 3D triangle inequality.
+
+    Precondition: asymmetry is checked against absolute ``TOL = 1e-12``;
+    the triangle margin bound scales as ``TOL * max(1.0, I3)``.
+    """
     _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
     mass = _real_float("mass_kg", mass_kg)
     _req(mass > 0.0, f"mass_kg must be positive for {link_name}", val=mass)
@@ -172,7 +193,7 @@ def validate_spatial_inertia(
     _req(asym <= TOL, f"inertia for {link_name} is asymmetric ({asym})", val=asym)
     eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
     l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
-    _req(l1 > 0.0, f"{link_name} not SPD ({l1})", InertiaTriangleInequalityError)
+    _req(l1 > 0.0, f"{link_name} not SPD ({l1})", val=l1)
     margin = float(l1 + l2 - l3)
     msg = f"3D inertia triangle inequality violated for {link_name}: {margin}"
     # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
@@ -189,13 +210,18 @@ def verify_urdf_mjcf_extent_parity(
     asset_relpath: str,
     allow_held_skip: bool = True,
 ) -> ExtentParityAudit:
-    """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary."""
+    """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary.
+
+    Precondition: half-extent parity error is checked against absolute
+    ``TOL = 1e-12`` m.
+    """
     _req(isinstance(asset_relpath, str) and bool(asset_relpath.strip()), "bad path")
+    _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
+    _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
     if _is_held_16387(asset_relpath):
         msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
         _req(allow_held_skip, msg, HeldAssetBoundaryError)
         return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
-    _req(geom_kind in ("box", "cylinder", "capsule"), f"bad kind: {geom_kind!r}")
     shape = (3,) if geom_kind == "box" else (2,)
     urdf = _real_array("urdf_extents_m", urdf_extents_m, shape)
     mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
@@ -214,7 +240,11 @@ def verify_urdf_mjcf_extent_parity(
 def compute_rotated_rotational_ke_j(
     rotation_wb: object, inertia_body_kgm2: object, omega_world_rad_s: object
 ) -> float:
-    """Compute 0.5 * omega_W^T (R I_B R^T) omega_W on right-handed SO(3)."""
+    """Compute 0.5 * omega_W^T (R I_B R^T) omega_W on right-handed SO(3).
+
+    Precondition: orthogonality, ``det(R) == +1``, and inertia symmetry are
+    checked against absolute ``TOL = 1e-12``.
+    """
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
     inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
     omega_w = _real_array("omega_world_rad_s", omega_world_rad_s, (3,))
@@ -243,7 +273,11 @@ def validate_floating_base_pose(
     frame_id: str = FRAME_ID,
     units: str = UNITS,
 ) -> FloatingBasePoseAudit:
-    """Validate SE(3) floating-base position and scalar-first unit quaternion."""
+    """Validate SE(3) floating-base position and scalar-first unit quaternion.
+
+    Precondition: quaternion unit-norm error is checked against absolute
+    ``TOL = 1e-12``.
+    """
     _req(frame_id == FRAME_ID, f"frame_id must be {FRAME_ID!r}, got {frame_id!r}")
     _req(units == UNITS, f"units must be {UNITS!r}, got {units!r}")
     pos = _real_array("position_m", position_m, (3,))
@@ -257,24 +291,25 @@ def validate_floating_base_pose(
 
 
 def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
-    """Re-check a self-declared passing inertia audit before it can mark ready."""
+    """Validate inertia audit types/finiteness, and inequalities when passing."""
     _req(
         isinstance(audit.passed, bool),
         f"receipt: passed flag must be bool for {audit.link_name}",
         val=audit.passed,
     )
-    if not audit.passed:
-        return
     name = audit.link_name
     _req(isinstance(name, str) and bool(name.strip()), "receipt: bad link_name")
     mass = _real_float("mass_kg", audit.mass_kg)
-    _req(mass > 0.0, f"receipt: non-positive mass_kg for {name}", val=mass)
     moments = audit.principal_moments_kgm2
     _req(
         isinstance(moments, (tuple, list)) and len(moments) == 3,
         f"receipt: bad principal moments for {name}",
     )
     vals = tuple(_real_float("principal_moment", m) for m in moments)
+    margin = _real_float("triangle_margin_kgm2", audit.triangle_margin_kgm2)
+    if not audit.passed:
+        return
+    _req(mass > 0.0, f"receipt: non-positive mass_kg for {name}", val=mass)
     _req(
         all(m > 0.0 for m in vals),
         f"receipt: non-positive principal moment for {name}",
@@ -283,7 +318,6 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
     l1, l2, l3 = sorted(vals)
     actual_margin = l1 + l2 - l3
     scale = max(1.0, l3)
-    margin = _real_float("triangle_margin_kgm2", audit.triangle_margin_kgm2)
     _req(
         actual_margin >= -TOL * scale
         and margin >= -TOL * scale
@@ -295,19 +329,50 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
 
 
 def _check_extent_audit(audit: ExtentParityAudit) -> None:
-    """Re-check an extent audit's declared error against its own status."""
+    """Re-check an extent audit's path, kind, status, hold boundary, and error."""
+    _req(
+        isinstance(audit.asset_relpath, str) and bool(audit.asset_relpath.strip()),
+        "receipt: bad asset_relpath",
+    )
+    _req(
+        audit.status in _VALID_EXTENT_STATUSES,
+        f"receipt: bad extent status {audit.status!r}",
+    )
     err = _real_float("max_abs_err_m", audit.max_abs_err_m)
     _req(
         err >= 0.0,
         f"receipt: bad parity error for {audit.asset_relpath}",
         val=err,
     )
+    held = _is_held_16387(audit.asset_relpath)
     if audit.status == "VERIFIED":
+        _req(
+            not held,
+            f"receipt: held #16387 asset cannot be VERIFIED: {audit.asset_relpath}",
+            HeldAssetBoundaryError,
+            audit.asset_relpath,
+        )
+        _req(
+            audit.geom_kind in _VALID_GEOM_KINDS,
+            f"receipt: bad geom_kind {audit.geom_kind!r}",
+        )
         _req(
             err <= TOL,
             f"receipt: parity error {err} exceeds tolerance for {audit.asset_relpath}",
             ExtentConversionParityError,
             err,
+        )
+    else:
+        _req(
+            held,
+            f"receipt: non-held asset cannot be SKIPPED_STANDING_HOLD: {audit.asset_relpath}",
+            HeldAssetBoundaryError,
+            audit.asset_relpath,
+        )
+        _req(
+            err == 0.0,
+            f"receipt: SKIPPED_STANDING_HOLD must have max_abs_err_m == 0.0 for {audit.asset_relpath}",
+            val=err,
         )
 
 
