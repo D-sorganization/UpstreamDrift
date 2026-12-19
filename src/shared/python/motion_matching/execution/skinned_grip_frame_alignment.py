@@ -297,8 +297,15 @@ def validate_skinned_grip_frame_alignment(
 
     proj = face - float(np.dot(face, shaft)) * shaft
     e_target = proj / float(np.linalg.norm(proj))
-    dot_dorsal = float(np.clip(np.dot(dorsal, e_target), -1.0, 1.0))
-    face_ortho_error_deg = abs(float(np.rad2deg(np.arccos(dot_dorsal))) - 90.0)
+    # The dorsal axis must coincide with the frame pole (shaft x e_target),
+    # not merely any direction orthogonal to e_target: without pinning both
+    # shaft-orthogonality and polarity, a shaft-parallel or 180-degree flipped
+    # dorsal axis scores zero error. A sagittal mirror flips the pole's
+    # orientation (det(M) = -1), so a left-handed observation expects it negated.
+    e_pole = np.cross(shaft, e_target)
+    expected_dorsal = e_pole if obs.handedness == "right" else -e_pole
+    dot_dorsal = float(np.clip(np.dot(dorsal, expected_dorsal), -1.0, 1.0))
+    face_ortho_error_deg = float(np.rad2deg(np.arccos(dot_dorsal)))
 
     lead_gap, lead_tilt = _check_wrist_pair(obs.lead_wrist, "lead_wrist")
     trail_gap, trail_tilt = _check_wrist_pair(obs.trail_wrist, "trail_wrist")
