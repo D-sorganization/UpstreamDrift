@@ -61,10 +61,10 @@ def phase_alignment_from_record(record: Mapping[str, Any]) -> PhaseAlignmentMap:
     if not isinstance(record, Mapping):
         raise TypeError("record must be a mapping")
     return PhaseAlignmentMap(
-        _checked_float("t_address_s", record.get("t_address_s"), minimum=0.0),
-        _checked_float("t_top_s", record.get("t_top_s"), minimum=0.0),
-        _checked_float("t_impact_s", record.get("t_impact_s"), minimum=0.0),
-        _checked_float("t_finish_s", record.get("t_finish_s"), minimum=0.0),
+        _checked_float("t_address_s", record.get("t_address_s"), minimum=float("-inf")),
+        _checked_float("t_top_s", record.get("t_top_s"), minimum=float("-inf")),
+        _checked_float("t_impact_s", record.get("t_impact_s"), minimum=float("-inf")),
+        _checked_float("t_finish_s", record.get("t_finish_s"), minimum=float("-inf")),
         phi_top=_checked_float("phi_top", record.get("phi_top", 0.4), minimum=0.0),
         phi_impact=_checked_float(
             "phi_impact", record.get("phi_impact", 0.75), minimum=0.0
@@ -122,7 +122,7 @@ def verify_phase_alignment_record(
     for item in samples:
         if not isinstance(item, Mapping):
             raise TypeError("sample record must be a mapping")
-        t_s = _checked_float("t_s", item.get("t_s"), minimum=0.0)
+        t_s = _checked_float("t_s", item.get("t_s"), minimum=float("-inf"))
         claimed = _checked_float("phi", item.get("phi"), minimum=0.0)
         try:
             expected, _slope = alignment.evaluate_phase(t_s)

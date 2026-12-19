@@ -164,3 +164,18 @@ def test_verifier_rejects_bad_sample_types(bad_sample: dict[str, object]) -> Non
     record["samples"] = [bad_sample]
     with pytest.raises((TypeError, ValueError)):
         verify_phase_alignment_record(record)
+
+
+def test_record_round_trip_with_negative_address_time() -> None:
+    m = CanonicalPhaseAlignmentMap(-1.0, 0.0, 0.5, 1.0)
+    record = phase_alignment_to_record(m)
+    assert phase_alignment_from_record(record) == m
+
+
+def test_verifier_passes_genuine_negative_time_sample() -> None:
+    m = CanonicalPhaseAlignmentMap(-1.0, 0.0, 0.5, 1.0)
+    record = phase_alignment_to_record(m)
+    record["samples"] = [{"t_s": -0.5, "phi": m.evaluate_phase(-0.5)[0]}]
+    record["passed"] = True
+    result = verify_phase_alignment_record(record)
+    assert result.passed is True
