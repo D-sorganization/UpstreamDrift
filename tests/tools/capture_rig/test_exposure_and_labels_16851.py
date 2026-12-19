@@ -383,10 +383,40 @@ def test_forged_label_catalog_entries_raise_contract_error() -> None:
                 "x" * 40,
             ),
         },
+        # Auto-exposure tooltip without the ms unit.
+        {
+            **valid,
+            "auto_exposure": AdvancedLabelEntry(
+                "auto_exposure",
+                valid["auto_exposure"].jargon_term,
+                valid["auto_exposure"].plain_label,
+                "x" * 40,
+            ),
+        },
     ]
     for forged in forged_variants:
         with pytest.raises(ExposureContractError):
             AdvancedLabelCatalog(forged)
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "bad_value"),
+    [
+        ("mode", "plain_label", "mode"),
+        ("mode", "tooltip", "too short"),
+        ("gain", "tooltip", "Adjusts sensor brightness without unit mention."),
+        ("auto_exposure", "tooltip", "Adjusts shutter speed automatically each frame."),
+    ],
+)
+def test_load_advanced_label_catalog_enforces_entry_and_unit_contracts(
+    tmp_path: Path, key: str, field: str, bad_value: str
+) -> None:
+    payload = json.loads(DEFAULT_LABELS_PATH.read_text(encoding="utf-8"))
+    payload["labels"][key][field] = bad_value
+    bad = tmp_path / "labels.json"
+    bad.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(bad)
 
 
 def test_non_string_slider_unit_raises_contract_error() -> None:

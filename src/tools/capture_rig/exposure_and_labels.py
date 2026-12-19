@@ -467,19 +467,5 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
         if not all(isinstance(field, str) for field in fields):
             raise ExposureContractError(f"label entry {key!r} fields must be strings")
         jargon, plain, tip = (str(field).strip() for field in fields)
-        if (
-            not jargon
-            or not plain
-            or plain.casefold() == jargon.casefold()
-            or len(tip) < 25
-        ):
-            raise ExposureContractError(f"invalid label entry for {key!r}")
         entries[key] = AdvancedLabelEntry(key, jargon, plain, tip)
-    if (
-        "db" not in entries["gain"].tooltip.lower()
-        or "ms" not in entries["auto_exposure"].tooltip.lower()
-    ):
-        raise ExposureContractError(
-            "gain (dB) and auto_exposure (ms/us) tooltips must state units"
-        )
     return AdvancedLabelCatalog(entries)
