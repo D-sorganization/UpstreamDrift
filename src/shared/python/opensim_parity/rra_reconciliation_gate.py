@@ -337,8 +337,12 @@ class RraGateReceiptV1:
 
 
 def _exceeds(value: float, bound: float) -> bool:
-    """``value > bound`` allowing 1e-12 relative float64 rounding slack."""
-    return value > bound + 1e-12 * max(1.0, abs(bound))
+    """``value > bound`` allowing 1e-12 relative float64 rounding slack.
+
+    The slack scales with the larger operand only, never an absolute floor,
+    so tiny-magnitude metrics keep the same relative protection.
+    """
+    return value > bound + 1e-12 * max(abs(value), abs(bound))
 
 
 def _check_receipt_metric_relations(receipt: RraGateReceiptV1) -> None:
@@ -573,6 +577,7 @@ def verify_rra_receipt(
         raise RraGateError(
             f"receipt n_nodes={receipt.n_nodes} is below min_nodes={cfg.min_nodes}"
         )
+    _check_receipt_metric_relations(receipt)
     if receipt.receipt_sha256 != _receipt_digest(receipt):
         raise RraGateError("receipt_sha256 does not match the receipt fields")
     metrics = {name: getattr(receipt, name) for name in _METRIC_FIELDS}

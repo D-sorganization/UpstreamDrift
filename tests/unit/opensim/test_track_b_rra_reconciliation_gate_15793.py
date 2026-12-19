@@ -684,3 +684,20 @@ def test_moment_reference_point_is_bound_into_receipt() -> None:
     )
     with pytest.raises(RraNumericContractError):
         _make_payload(moment_reference_point="ground_origin")
+
+
+def test_receipt_rejects_tiny_rms_above_peak() -> None:
+    base = evaluate_track_b_rra_gate(_make_payload())
+    with pytest.raises(RraGateError, match="pelvis_force_rms_n"):
+        verify_rra_receipt(
+            _resealed(base, pelvis_force_rms_n=2e-15, pelvis_force_peak_n=1e-15),
+            settings=DEFAULTS,
+        )
+
+
+def test_genuine_tiny_residual_receipt_still_verifies() -> None:
+    tiny = np.full((2, 3), 1e-15)
+    receipt = evaluate_track_b_rra_gate(
+        _make_payload(pelvis_residual_force_n=tiny, pelvis_residual_moment_nm=tiny)
+    )
+    verify_rra_receipt(receipt, settings=DEFAULTS)
