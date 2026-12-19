@@ -479,6 +479,15 @@ def test_fit_axes_and_units_must_be_str(tmp_path: Path) -> None:
             )
 
 
+def _symlink_or_skip(
+    link: Path, target: Path, *, target_is_directory: bool = False
+) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+
 def test_any_staging_dir_inside_the_repo_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -489,12 +498,9 @@ def test_any_staging_dir_inside_the_repo_is_refused(
     raw = (tmp_path / "out" / "albedo_lin.bin").read_bytes()
     monkeypatch.setattr(m, "_ROOT", fake_repo)
     inside = [fake_repo, fake_repo / "docs" / "stage", fake_repo / "manuals" / "x"]
-    link = tmp_path / "link_to_docs"
     for d in inside:
         d.mkdir(parents=True, exist_ok=True)
         (d / "albedo_lin.bin").write_bytes(raw)
-    link.symlink_to(fake_repo / "docs" / "stage", target_is_directory=True)
-    for d in (*inside, link):
         with pytest.raises(m.FaceStagingContractError, match="inside repo"):
             m.write_staging_manifest("golfer_alpha", d, tex, s, False, None)
         assert not (d / "MANIFEST.json").exists()
@@ -502,6 +508,11 @@ def test_any_staging_dir_inside_the_repo_is_refused(
         "golfer_alpha", tmp_path / "out", tex, s, False, None
     )
     assert out == (tmp_path / "out" / "MANIFEST.json").resolve()
+    link = tmp_path / "link_to_docs"
+    _symlink_or_skip(link, fake_repo / "docs" / "stage", target_is_directory=True)
+    with pytest.raises(m.FaceStagingContractError, match="inside repo"):
+        m.write_staging_manifest("golfer_alpha", link, tex, s, False, None)
+    assert not (link / "MANIFEST.json").exists()
 
 
 def test_non_finite_solver_output_fails_before_any_manifest(tmp_path: Path) -> None:
@@ -567,12 +578,10 @@ def test_texture_path_must_be_a_safe_relative_non_manifest_path(tmp_path: Path) 
     s, _, _, _, tex = _fixture(tmp_path)
     raw = b"clean-room-cc0-linear-albedo"
     (tmp_path / "MANIFEST.json").write_bytes(raw)
-    (tmp_path / "alias.bin").symlink_to(tmp_path / "MANIFEST.json")
     abs_in_staging = (tmp_path / "albedo_lin.bin").as_posix()
     for rel in (
         "MANIFEST.json",
         "manifest.JSON",
-        "alias.bin",
         abs_in_staging,
         "./albedo_lin.bin",
         "sub//albedo_lin.bin",
@@ -596,6 +605,18 @@ def test_texture_path_must_be_a_safe_relative_non_manifest_path(tmp_path: Path) 
         hashlib.sha256((tmp_path / "albedo_lin.bin").read_bytes()).hexdigest()
         == tex.sha256
     )
+    (tmp_path / "MANIFEST.json").write_bytes(raw)
+    _symlink_or_skip(tmp_path / "alias.bin", tmp_path / "MANIFEST.json")
+    with pytest.raises(m.FaceStagingContractError):
+        m.write_staging_manifest(
+            "golfer_alpha",
+            tmp_path,
+            replace(tex, rel_posix_path="alias.bin"),
+            s,
+            False,
+            None,
+        )
+    assert (tmp_path / "MANIFEST.json").read_bytes() == raw
 
 
 def test_golfer_slug_with_trailing_newline_is_refused(tmp_path: Path) -> None:
@@ -627,3 +648,45 @@ def test_texture_path_must_not_name_the_manifest_temp_file(tmp_path: Path) -> No
     ok = m.write_staging_manifest("golfer_alpha", tmp_path, tex, s, False, None)
     man = json.loads(ok.read_text(encoding="utf-8"))
     assert man["texture"]["rel_posix_path"] == "albedo_lin.bin"
+
+
+def test_symlink_unavailable_skips_only_symlink_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing symlink privilege skips only symlink checks; non-symlink checks still run."""
+
+    def _deny_symlink(
+        self: Path, target: Path, target_is_directory: bool = False
+    ) -> None:
+        raise OSError(1314, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", _deny_symlink)
+    repo_case = tmp_path / "repo_case"
+    repo_case.mkdir()
+    with pytest.raises(pytest.skip.Exception, match="symlinks unavailable"):
+        test_any_staging_dir_inside_the_repo_is_refused(repo_case, monkeypatch)
+    assert (repo_case / "out" / "MANIFEST.json").is_file()
+
+    tex_case = tmp_path / "tex_case"
+    tex_case.mkdir()
+    with pytest.raises(pytest.skip.Exception, match="symlinks unavailable"):
+        test_texture_path_must_be_a_safe_relative_non_manifest_path(tex_case)
+    assert (tex_case / "MANIFEST.json").is_file()
+
+
+def test_bool_and_non_int_type_errors_are_contract_errors(tmp_path: Path) -> None:
+    """Bool and non-int array rejections raise FaceStagingTypeError (both ContractError and TypeError)."""
+    assert issubclass(m.FaceStagingTypeError, m.FaceStagingContractError)
+    assert issubclass(m.FaceStagingTypeError, TypeError)
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    bad_inputs = (
+        (replace(fit, v_base_m=fit.v_base_m.astype(bool)), phys),
+        (replace(fit, faces=cast(Any, fit.faces.astype(bool))), phys),
+        (replace(fit, faces=cast(Any, fit.faces.astype(np.float64))), phys),
+        (fit, replace(phys, nq=cast(Any, True))),
+    )
+    for bad_fit, bad_phys in bad_inputs:
+        with pytest.raises(m.FaceStagingContractError):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, qc, bad_fit, phys, bad_phys, tex, s
+            )

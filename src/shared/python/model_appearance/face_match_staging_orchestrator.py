@@ -26,6 +26,10 @@ class FaceStagingContractError(ValueError):
     """Raised when a staging face-match DbC contract is violated."""
 
 
+class FaceStagingTypeError(FaceStagingContractError, TypeError):
+    """Raised when a staging face-match type contract (e.g. bool/int) is violated."""
+
+
 def _chk(cond: bool | np.bool_, msg: str) -> None:
     if not cond:
         raise FaceStagingContractError(msg)
@@ -209,7 +213,7 @@ def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F
         isinstance(x, (bool, np.bool_)) for x in arr.ravel()
     )
     if isinstance(raw, bool) or arr.dtype == np.bool_ or has_obj_bool:
-        raise TypeError(f"{name} must not be bool")
+        raise FaceStagingTypeError(f"{name} must not be bool")
     has_obj_complex = arr.dtype == object and any(
         isinstance(x, (complex, np.complexfloating)) for x in arr.ravel()
     )
@@ -233,7 +237,7 @@ def _req_int(raw: object, name: str, ndim: int) -> _I64:
         raise FaceStagingContractError(f"{name} is not an integer array") from exc
     is_bad = isinstance(raw, bool) or arr.dtype == np.bool_
     if is_bad or not np.issubdtype(arr.dtype, np.integer):
-        raise TypeError(f"{name} must be integer")
+        raise FaceStagingTypeError(f"{name} must be integer")
     _chk(arr.ndim == ndim, f"{name} must be {ndim}D")
     return arr.astype(np.int64, copy=False)
 
@@ -311,7 +315,7 @@ def verify_appearance_only_parity(
     checked: list[dict[str, _F64]] = []
     for lbl, snap in (("baseline", baseline), ("candidate", candidate)):
         if isinstance(snap.nq, bool):
-            raise TypeError(f"{lbl}.nq must not be bool")
+            raise FaceStagingTypeError(f"{lbl}.nq must not be bool")
         if not isinstance(snap.nq, (int, np.integer)):
             raise FaceStagingContractError(f"{lbl}.nq has the wrong type")
         _chk(snap.nq == settings.expected_nq, f"{lbl}.nq != {settings.expected_nq}")
