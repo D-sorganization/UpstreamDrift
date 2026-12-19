@@ -15,8 +15,10 @@ import numpy as np
 _VIEWERS = frozenset({"drake_meshcat", "pinocchio_meshcat"})
 _CAPTURES = frozenset({"capture-A", "capture-B", "capture-O"})
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_HEX_STR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
-_HEX_INT = re.compile(r"0[xX]0*[0-9a-fA-F]{6}")
+_HEX_STR = re.compile(
+    r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+)
+_HEX_INT = re.compile(r"0[xX](?:0*[0-9a-fA-F]{6}|0*[0-9a-fA-F]{8})")
 _SEG_TOKENS = {
     "torso": "shirt",
     "head": "skin",
