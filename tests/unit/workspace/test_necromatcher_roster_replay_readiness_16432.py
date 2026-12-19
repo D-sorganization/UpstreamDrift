@@ -349,6 +349,37 @@ def test_audit_p0_1_req_arr_refuses_bool_deque_complex_str_set_and_object_payloa
         evaluate_golfer_replay_compatibility(slot, clip)
 
 
+class _PlainSequence(AbcSequence):
+    """Generic read-only Sequence view (not a list, tuple, set or deque)."""
+
+    def __init__(self, items: tuple[Any, ...]) -> None:
+        self._items = items
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._items[index]
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+def test_audit_p0_1_generic_sequence_bool_cannot_bypass_the_bool_guard() -> None:
+    slot = _make_slot(0)
+    smuggled = _PlainSequence((False, *(0.004,) * 29))
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        evaluate_golfer_replay_compatibility(
+            slot, _make_clip({"lead_grip_error_m": smuggled})
+        )
+
+
+def test_audit_p0_1_generic_sequence_of_floats_is_still_accepted() -> None:
+    slot = _make_slot(0)
+    clean = _PlainSequence((0.004,) * 30)
+    verdict = evaluate_golfer_replay_compatibility(
+        slot, _make_clip({"lead_grip_error_m": clean})
+    )
+    assert verdict.compatible is True
+
+
 def test_audit_p0_2_refuses_negative_grip_bool_phase_indices_and_overflowing_time_span() -> (
     None
 ):

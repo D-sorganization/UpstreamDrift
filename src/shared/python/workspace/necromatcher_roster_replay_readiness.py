@@ -8,7 +8,7 @@ import json
 import math
 import re
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -187,11 +187,11 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
 def _has_bool(obj: object) -> bool:
     """Return True when a container (at any depth) holds a bool element.
 
-    Every non-string container is walked, including object-dtype ndarrays, so a
-    ``deque`` or an object array cannot smuggle ``False``/``True`` past the
-    ``float64`` coercion. Containers already walked are skipped, so a
-    self-referencing list (which NumPy rejects as a non-array) terminates here
-    instead of looping forever.
+    Every non-string container is walked, including object-dtype ndarrays and
+    any ``Sequence``/``Set`` view, so a ``deque``, a custom sequence or an object
+    array cannot smuggle ``False``/``True`` past the ``float64`` coercion.
+    Containers already walked are skipped, so a self-referencing list (which
+    NumPy rejects as a non-array) terminates here instead of looping forever.
     """
     stack: list[object] = [obj]
     seen: set[int] = set()
@@ -204,7 +204,9 @@ def _has_bool(obj: object) -> bool:
                 continue
             seen.add(id(cur))
             stack.extend(cur.flat)
-        elif isinstance(cur, (list, tuple, set, frozenset, deque)):
+        elif isinstance(cur, (Sequence, Set, deque)) and not isinstance(
+            cur, (str, bytes, bytearray)
+        ):
             if id(cur) in seen:
                 continue
             seen.add(id(cur))
