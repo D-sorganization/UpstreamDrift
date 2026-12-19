@@ -19,7 +19,8 @@ from src.shared.python.biomechanics.cop_grf_replay_harness import (
 )
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
 from src.shared.python.biomechanics.grf_cop_physics import (
-    GrfCopContractError, SinglePlateNyquistError, _as_f64, _as_scalar, compute_cop_and_free_moment,
+    GrfCopContractError, SinglePlateNyquistError, _as_f64, _as_scalar, _as_vec3, _check,
+    compute_cop_and_free_moment,
 )
 
 __all__ = [
@@ -38,14 +39,18 @@ _RAW_FALLBACK_MODE = "raw_fallback"
 
 
 def _finite_nonneg(value: float, name: str) -> float:
-    """Validate that ``value`` is finite and non-negative."""
-    if isinstance(value, bool) or not math.isfinite(value) or value < 0.0:
+    """Validate that ``value`` is a finite, non-negative real number (never bool/str)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
         raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
-    return float(value)
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return result
 
 
 def _validate_times(times_s: ArrayLike) -> Array:
     """Validate a 1D finite, strictly increasing timestamp array."""
+    _check(times_s, "times_s")
     t = np.asarray(times_s, dtype=np.float64)
     if t.ndim != 1 or t.size == 0 or not np.all(np.isfinite(t)):
         raise ValueError("times_s must be non-empty finite 1D")
@@ -56,6 +61,7 @@ def _validate_times(times_s: ArrayLike) -> Array:
 
 def _as_1d_finite(values: ArrayLike, n: int, name: str) -> Array:
     """Convert ``values`` to finite float64 array of length ``n``."""
+    _check(values, name)
     arr = np.asarray(values, dtype=np.float64)
     if arr.shape != (n,) or not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be finite with shape ({n},)")
@@ -82,6 +88,10 @@ class GrfHysteresisConfig:
             self.engage_bw_fraction, self.release_bw_fraction, self.dwell_s,
         )):
             _finite_nonneg(val, f"param_{idx}")
+        if self.engage_threshold_n is not None:
+            _finite_nonneg(self.engage_threshold_n, "engage_threshold_n")
+        if self.release_threshold_n is not None:
+            _finite_nonneg(self.release_threshold_n, "release_threshold_n")
         if self.release_n <= 0.0 or self.engage_n < self.release_n:
             raise ValueError("engage_n must be >= release_n > 0")
 
@@ -196,6 +206,8 @@ def compute_raw_fz_hysteresis(
     filtered_fz_n: ArrayLike | None = None,
 ) -> HysteresisGateResult:
     """Compute raw-Fz hysteresis state, gate alpha, and broken CoP segment IDs."""
+    if initial_in_contact is not None and not isinstance(initial_in_contact, (bool, np.bool_)):
+        raise ValueError(f"initial_in_contact must be bool or None, got {initial_in_contact!r}")
     t = _validate_times(times_s)
     fz = _as_1d_finite(raw_fz_n, t.size, "raw_fz_n")
     filt_fz = fz if filtered_fz_n is None else _as_1d_finite(filtered_fz_n, t.size, "filtered_fz_n")
@@ -437,6 +449,9 @@ def process_grf_cop_stream(
     cutoff_hz: float = 18.0,
 ) -> FilteredGrfCopStream | RawWrenchCopStream:
     """Filter 6D contact wrenches (or a raw (T,6) wrench with fs_hz=) before CoP derivation."""
+    orig_arr = _as_vec3(origin, "origin")
+    ground_z = _as_scalar(ground_z, "ground_z")
+    origin = (float(orig_arr[0]), float(orig_arr[1]), float(orig_arr[2]))
     if contacts_by_frame is None:
         if fs_hz is None:
             raise GrfCopContractError("fs_hz is required for raw wrench_6d stream input")
