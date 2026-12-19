@@ -420,6 +420,52 @@ def build_p3_export_bundle(
     return bundle
 
 
+def _validate_benchmark_trial(
+    trial: WarmStartBenchmarkTrialV1,
+    row_by_id: dict[str, ExportRowV1],
+) -> None:
+    if not isinstance(trial, WarmStartBenchmarkTrialV1):
+        raise TypeError(
+            f"Expected WarmStartBenchmarkTrialV1, got {type(trial).__name__}"
+        )
+    for row_id in trial.training_row_ids:
+        row = row_by_id.get(row_id)
+        if row is None:
+            raise P3ExportContractError(
+                f"Trial {trial.trial_id!r} references unknown row_id {row_id!r}"
+            )
+        if not row.is_accepted:
+            raise P3ExportContractError(
+                f"Trial {trial.trial_id!r} references rejected row {row_id!r}"
+            )
+        if row.evidence_level not in _REPLAY_EVIDENCE_LEVELS:
+            raise SyntheticLeakageError(
+                f"Row {row_id!r} has non-replay evidence_level {row.evidence_level!r}"
+            )
+        if row.replay_receipt_sha256 is None:
+            raise ReplayProvenanceError(
+                f"Row {row_id!r} is missing replay_receipt_sha256"
+            )
+        _require_sha256(
+            row.replay_receipt_sha256,
+            "replay_receipt_sha256",
+            error_cls=ReplayProvenanceError,
+        )
+
+    if trial.baseline_13777_delivery_error > trial.target_accuracy_tol:
+        raise BenchmarkAccuracyMismatchError(
+            f"Trial {trial.trial_id!r} baseline delivery error "
+            f"{trial.baseline_13777_delivery_error} exceeds tol "
+            f"{trial.target_accuracy_tol}"
+        )
+    if trial.warmstart_delivery_error > trial.target_accuracy_tol:
+        raise BenchmarkAccuracyMismatchError(
+            f"Trial {trial.trial_id!r} warmstart delivery error "
+            f"{trial.warmstart_delivery_error} exceeds tol "
+            f"{trial.target_accuracy_tol}"
+        )
+
+
 def evaluate_warmstart_benchmark(
     bundle: P3ExportBundleV1,
     trials: Sequence[WarmStartBenchmarkTrialV1],
@@ -447,48 +493,7 @@ def evaluate_warmstart_benchmark(
     trial_ids: list[str] = []
 
     for trial in trials:
-        if not isinstance(trial, WarmStartBenchmarkTrialV1):
-            raise TypeError(
-                f"Expected WarmStartBenchmarkTrialV1, got {type(trial).__name__}"
-            )
-        for row_id in trial.training_row_ids:
-            row = row_by_id.get(row_id)
-            if row is None:
-                raise P3ExportContractError(
-                    f"Trial {trial.trial_id!r} references unknown row_id {row_id!r}"
-                )
-            if not row.is_accepted:
-                raise P3ExportContractError(
-                    f"Trial {trial.trial_id!r} references rejected row {row_id!r}"
-                )
-            if row.evidence_level not in _REPLAY_EVIDENCE_LEVELS:
-                raise SyntheticLeakageError(
-                    f"Row {row_id!r} has non-replay evidence_level "
-                    f"{row.evidence_level!r}"
-                )
-            if row.replay_receipt_sha256 is None:
-                raise ReplayProvenanceError(
-                    f"Row {row_id!r} is missing replay_receipt_sha256"
-                )
-            _require_sha256(
-                row.replay_receipt_sha256,
-                "replay_receipt_sha256",
-                error_cls=ReplayProvenanceError,
-            )
-
-        if trial.baseline_13777_delivery_error > trial.target_accuracy_tol:
-            raise BenchmarkAccuracyMismatchError(
-                f"Trial {trial.trial_id!r} baseline delivery error "
-                f"{trial.baseline_13777_delivery_error} exceeds tol "
-                f"{trial.target_accuracy_tol}"
-            )
-        if trial.warmstart_delivery_error > trial.target_accuracy_tol:
-            raise BenchmarkAccuracyMismatchError(
-                f"Trial {trial.trial_id!r} warmstart delivery error "
-                f"{trial.warmstart_delivery_error} exceeds tol "
-                f"{trial.target_accuracy_tol}"
-            )
-
+        _validate_benchmark_trial(trial, row_by_id)
         baseline_total += trial.baseline_13777_calls
         warmstart_total += trial.warmstart_calls
         trial_ids.append(trial.trial_id)
