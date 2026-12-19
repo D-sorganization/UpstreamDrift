@@ -776,3 +776,76 @@ def test_fully_verified_requires_every_mandatory_source() -> None:
     )
     with pytest.raises(ProvenanceValidationError, match="numeric_row_count"):
         is_spn0b_fully_verified(DataExtractionAuditReport((zero_rows,), frozenset()))
+
+
+def test_forged_report_no_doi_on_journal_source_fails_closed() -> None:
+    valid_dois = {
+        "bruno2015": "10.1115/1.4030408",
+        "pearcy1984": "10.1097/00007632-198409000-00008",
+        "fujii2007": "10.1007/s00586-007-0373-3",
+        "wilke1999": "10.1097/00007632-199904150-00005",
+        "hosea1990": "NO_DOI_BOOK_CHAPTER",
+        "lim2012": "10.1080/14763141.2012.670662",
+        "sugaya1999": "NO_DOI_BOOK_CHAPTER",
+    }
+    valid_blocks = tuple(
+        CitationBlockProvenance(f"{s}:t1", d, "Table 1, p. 1", ("N",), True, 1, True)
+        for s, d in valid_dois.items()
+    )
+    assert is_spn0b_fully_verified(DataExtractionAuditReport(valid_blocks, frozenset()))
+
+    forged_blocks = tuple(
+        CitationBlockProvenance(
+            f"{s}:t1", "NO_DOI_BOOK_CHAPTER", "Table 1, p. 1", ("N",), True, 1, True
+        )
+        for s in valid_dois
+    )
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        is_spn0b_fully_verified(DataExtractionAuditReport(forged_blocks, frozenset()))
+
+
+@pytest.mark.parametrize("bad_doi", ["not-a-doi", "10.9999/wrong", 123, True])
+def test_json_inline_doi_must_match_source_index(
+    tmp_path: Path, bad_doi: object
+) -> None:
+    block = _json_block(doi=bad_doi)
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+    null_doi = _json_block().replace('"BW"', '"BW", "doi": null')
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_doi))
+
+    matching = _json_block(doi="10.1080/14763141.2012.670662")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, matching))
+    assert report.blocks[0].doi == "10.1080/14763141.2012.670662"
+
+
+@pytest.mark.parametrize("bad_n", [True, False, 0, -5, 1.5, "10", 2**60])
+def test_json_sample_size_n_rejects_bool_non_int_and_out_of_range(
+    tmp_path: Path, bad_n: object
+) -> None:
+    block = _json_block(n=bad_n)
+    with pytest.raises(ProvenanceValidationError, match="n"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+    null_n = _json_block().replace('"BW"', '"BW", "n": null')
+    with pytest.raises(ProvenanceValidationError, match="n"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_n))
+
+
+def test_json_rows_in_rejected_when_rows_nonempty_or_unverified(
+    tmp_path: Path,
+) -> None:
+    both = _json_block(rows=[{"value": 6.0}], rows_in="/etc/passwd")
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, both))
+
+    unverified = _json_block(
+        verified_from_primary=False,
+        access_channel="not_accessed",
+        rows=[],
+        rows_in="/etc/passwd",
+    )
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, unverified))

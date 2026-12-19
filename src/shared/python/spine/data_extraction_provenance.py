@@ -20,7 +20,7 @@ CANONICAL_SPINE_UNITS: frozenset[str] = frozenset(
         "Pa",
         "N",
         "kN",
-        "BW",  # fmt: skip
+        "BW",
         "Nm",
         "N*m",
         "pct_mvc",
@@ -28,7 +28,7 @@ CANONICAL_SPINE_UNITS: frozenset[str] = frozenset(
         "cm2",
         "N/cm2",
         "pct",
-        "deg^2/s",  # fmt: skip
+        "deg^2/s",
     }
 )
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+\Z")
@@ -135,6 +135,15 @@ def _check(
         raise exc(msg)
 
 
+def _is_valid_doi(doi: object, source_id: str) -> bool:
+    """Return True when ``doi`` matches DOI syntax or allowed book chapters."""
+    if not isinstance(doi, str):
+        return False
+    return (
+        doi == "NO_DOI_BOOK_CHAPTER" and source_id.lower() in _NO_DOI_ALLOWED
+    ) or bool(DOI_PATTERN.match(doi))
+
+
 def _is_page_loc(loc: str) -> bool:
     """Return True when ``loc`` names a page and Table/Fig/Supplement."""
     return not _UNVERIFIED_RE.search(loc) and bool(
@@ -158,39 +167,32 @@ def _followed_by_separator(lines: list[str], index: int) -> bool:
     return False
 
 
-def _count_rows(body: str) -> int:
-    """Count Markdown table data rows containing finite or estimated numbers.
-
-    The header row of a table (the row immediately followed by the
-    ``---`` separator) is not a data row, so a digit in a column heading
-    such as ``metric2020`` cannot satisfy the verified-row requirement.
-    """
-    n = 0
+def _iter_markdown_table_rows(body: str) -> Iterator[list[str]]:
+    """Yield data-row cell lists from Markdown tables, skipping headers/separators."""
     lines = body.splitlines()
     for index, line in enumerate(lines):
         s = line.strip()
         if not s.startswith("|"):
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and not _is_separator_cells(cells):
-            if _followed_by_separator(lines, index):
-                continue
-            if any(re.search(r"\d|~|\bapprox\b|\best\.?\b", c) for c in cells):
-                n += 1
-    return n
+        if not cells or _is_separator_cells(cells):
+            continue
+        if _followed_by_separator(lines, index):
+            continue
+        yield cells
+
+
+def _count_rows(body: str) -> int:
+    """Count Markdown table data rows containing finite or estimated numbers."""
+    return sum(
+        1
+        for cells in _iter_markdown_table_rows(body)
+        if any(re.search(r"\d|~|\bapprox\b|\best\.?\b", c) for c in cells)
+    )
 
 
 def _has_verified_locator(loc: str, access_channel: str) -> bool:
-    """Return True when a verified block cites a page or a concrete anchor.
-
-    Precondition: ``loc`` is the block's non-empty ``locator`` string.
-    Postcondition: returns False for any locator that is itself marked
-    unverified (``unknown``/``tbd``/``pending``), for a ``primary_pdf_text``
-    block without a printed page, and for a non-primary channel. HTML full
-    text and abstract channels carry no printed page break, so there a named
-    table, figure, section or abstract anchor is the strongest locator that
-    exists.
-    """
+    """Return True when a verified block cites a page or a concrete anchor."""
     if _UNVERIFIED_RE.search(loc):
         return False
     if access_channel == "primary_pdf_text":
@@ -218,24 +220,9 @@ _NUMERIC_CELL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$"
 
 
 def _count_finite_numeric_table_rows(body: str) -> int:
-    """Count Markdown table data rows holding a finite numeric cell.
-
-    A digit embedded in prose or an identifier (``v1``) does not count:
-    the delegated sibling must carry an actual extracted numeric value.
-    Cells outside finite float range (``inf`` from an over-range literal)
-    do not count either. Header rows (followed by a separator) are excluded.
-    """
+    """Count Markdown table data rows holding a finite numeric cell."""
     n = 0
-    lines = body.splitlines()
-    for index, line in enumerate(lines):
-        s = line.strip()
-        if not s.startswith("|"):
-            continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and _is_separator_cells(cells):
-            continue
-        if _followed_by_separator(lines, index):
-            continue
+    for cells in _iter_markdown_table_rows(body):
         for cell in cells:
             if _NUMERIC_CELL_RE.match(cell):
                 try:
@@ -254,13 +241,7 @@ def _has_finite_numeric_table_cell(body: str) -> bool:
 
 
 def _check_row_leaf_types(value: Any, key: str) -> None:
-    """Reject bool and numeric-string leaves inside JSON ``rows``.
-
-    Preconditions: ``value`` is a parsed JSON rows payload.
-    Postconditions: no bool leaf (a bool is never an extracted quantity)
-    and no string leaf shaped like a number (values must be JSON numbers,
-    not digit strings); plain label strings remain allowed.
-    """
+    """Reject bool and numeric-string leaves inside JSON ``rows``."""
     if isinstance(value, bool):
         raise ProvenanceValidationError(f"{key}: bool leaf in rows is not a value")
     if isinstance(value, str):
@@ -290,14 +271,7 @@ def _rows_in_numeric_count(
     source_id: str,
     doc_path: Path | None,
 ) -> int:
-    """Count numeric table rows in the sibling file named by ``rows_in``.
-
-    A verified block may delegate its rows to a sibling file instead of
-    copying a table twice. The named file must exist beside the document,
-    must not be the audited document itself, must name the block's source
-    author, and must carry numeric table rows after that mention, so the
-    delegation cannot hide an empty or unrelated table.
-    """
+    """Count numeric table rows in the confined sibling file named by ``rows_in``."""
     if not isinstance(name, str) or not name.strip():
         return 0
     _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
@@ -329,18 +303,15 @@ def _rows_in_numeric_count(
         mention is not None,
         f"{key}: rows_in {name!r} does not name source {source_id!r}",
     )
-    scoped = body[mention.start() :] if mention is not None else ""
-    count = _count_finite_numeric_table_rows(scoped)
+    count = _count_finite_numeric_table_rows(
+        body[mention.start() :] if mention is not None else ""
+    )
     _check(count > 0, f"{key}: rows_in {name!r} carries no numbers")
     return count
 
 
 def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
-    """Return True when one Owner Action item names ``source_id``.
-
-    An item names a source by its exact backtick key, or by the source's
-    author token and year as whole words (``lim2012`` -> ``Lim ... 2012``).
-    """
+    """Return True when one Owner Action item names ``source_id``."""
     name = _author_token(source_id)
     year_match = re.search(r"(?:^|_)(\d{4})$", source_id)
     year = year_match.group(1) if year_match else ""
@@ -369,11 +340,9 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
         markdown_text,
         re.MULTILINE | re.DOTALL,
     )
-    _check(m is not None, "Missing '## Owner Action' section for pending PDFs")
-    if m is None:  # pragma: no cover - _check above already raised
-        raise ProvenanceValidationError(
-            "Missing '## Owner Action' section for pending PDFs"
-        )
+    if m is None:
+        _check(False, "Missing '## Owner Action' section for pending PDFs")
+        raise ProvenanceValidationError("Missing '## Owner Action' section")
     owner_keys = frozenset(_OWNER_KEY_RE.findall(m.group(1)))
     secs = re.split(r"(?m)^###\s+", markdown_text)
     _check(len(secs) >= 2, "Document must contain at least one ### citation block")
@@ -393,14 +362,7 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
             )
             meta[bm.group(1)] = bm.group(2).strip()
         doi = meta.get("doi", "")
-        _check(
-            (
-                doi == "NO_DOI_BOOK_CHAPTER"
-                and key.lower() in _NO_DOI_ALLOWED
-                or bool(DOI_PATTERN.match(doi))
-            ),
-            f"{key}: DOI {doi!r}",
-        )
+        _check(_is_valid_doi(doi, key), f"{key}: DOI {doi!r}")
         loc = meta.get("locator", "")
         _check(bool(loc), f"{key}: missing locator")
         raw_u = meta.get("units", "")
@@ -455,21 +417,16 @@ def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
             parse_constant=_reject_constant,
         )
     except ProvenanceValidationError as err:
-        raise ProvenanceValidationError(
-            f"block {block_index}: duplicate JSON key ({err})"
-        ) from err
+        raise ProvenanceValidationError(f"block {block_index}: {err}") from err
     except (json.JSONDecodeError, ValueError) as err:
         raise ProvenanceValidationError(
             f"block {block_index}: invalid JSON ({err})"
         ) from err
     except RecursionError as err:
         raise ProvenanceValidationError(
-            f"block {block_index}: JSON nesting too deep"
+            f"block {block_index}: nesting too deep"
         ) from err
-    _check(
-        isinstance(parsed, dict),
-        f"block {block_index}: JSON block must be an object",
-    )
+    _check(isinstance(parsed, dict), f"block {block_index}: JSON block must be object")
     return parsed
 
 
@@ -497,18 +454,34 @@ def _block_identity(data: dict[str, Any]) -> tuple[str, str]:
     return sid_raw, key
 
 
-def _block_doi(key: str, sid: str, dois: dict[str, str]) -> str:
-    """Return the block's DOI, refusing anything outside the documented shapes."""
+def _block_doi(data: dict[str, Any], key: str, sid: str, dois: dict[str, str]) -> str:
+    """Return the block's DOI and verify any inline ``doi`` agrees with it."""
     doi = dois.get(sid, "")
-    _check(
-        (
-            doi == "NO_DOI_BOOK_CHAPTER"
-            and sid.lower() in _NO_DOI_ALLOWED
-            or bool(DOI_PATTERN.match(doi))
-        ),
-        f"{key}: DOI {doi!r}",
-    )
+    _check(_is_valid_doi(doi, sid), f"{key}: DOI {doi!r}")
+    if "doi" in data:
+        inline_doi = data["doi"]
+        _check(
+            isinstance(inline_doi, str) and inline_doi.strip() == doi,
+            f"{key}: inline DOI {inline_doi!r} does not match Source Index {doi!r}",
+        )
     return doi
+
+
+def _check_optional_block_meta(
+    data: dict[str, Any], key: str, verified: bool, rows: list[Any]
+) -> None:
+    """Validate optional ``n`` and ``rows_in`` preconditions on a JSON block."""
+    if "n" in data:
+        sample_n = data["n"]
+        _check(
+            type(sample_n) is int and 1 <= sample_n <= _MAX_SAFE_INT,
+            f"{key}: n must be a positive integer",
+        )
+    if "rows_in" in data:
+        _check(
+            verified and not rows,
+            f"{key}: rows_in is only allowed on verified blocks with empty rows",
+        )
 
 
 def _block_units(data: dict[str, Any], key: str) -> tuple[str, ...]:
@@ -558,32 +531,22 @@ def _audit_one_json_block(
     base_dir: Path | None,
     doc_path: Path | None = None,
 ) -> tuple[CitationBlockProvenance, str | None]:
-    """Validate one parsed JSON block; return its record and Owner Action key.
-
-    Preconditions: ``data`` is a duplicate-free parsed JSON object; ``dois`` maps
-    Source Index ids to DOI strings; ``owner_items`` are Owner Action entries.
-    Postconditions: verified blocks carry a verified locator plus finite numeric
-    data; unverified blocks carry rows only as ``secondary`` citations and yield
-    their ``source_id:table_id`` key for the Owner Action ledger. The key is
-    ``None`` for verified blocks.
-    """
+    """Validate one parsed JSON block; return its record and Owner Action key."""
     sid, key = _block_identity(data)
-    loc_raw = data.get("locator", "")
-    _check(isinstance(loc_raw, str), f"{key}: locator must be a string")
-    loc = loc_raw
-    doi = _block_doi(key, sid, dois)
-    _check(bool(loc.strip()), f"{key}: missing locator")
+    loc = data.get("locator", "")
+    _check(
+        isinstance(loc, str) and bool(loc.strip()),
+        f"{key}: locator must be non-empty str",
+    )
+    doi = _block_doi(data, key, sid, dois)
     verified = data.get("verified_from_primary")
     _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
     rows = data.get("rows", [])
     _check(isinstance(rows, list), f"{key}: rows must be a list")
+    _check_optional_block_meta(data, key, bool(verified), rows)
     units = _block_units(data, key)
-    channel_raw = data.get("access_channel", "")
-    _check(
-        isinstance(channel_raw, str),
-        f"{key}: access_channel must be a string",
-    )
-    channel = channel_raw
+    channel = data.get("access_channel", "")
+    _check(isinstance(channel, str), f"{key}: access_channel must be a string")
     _require_finite_row_numbers(rows, key)
     owner_key: str | None = None
     numeric_row_count = len(rows)
@@ -607,7 +570,7 @@ def _audit_one_json_block(
         )
         _check(
             not _contains_null(rows),
-            f"{key}: verified rows must not contain null measurements",
+            f"{key}: verified rows must not contain nulls",
             post=True,
         )
         if rows:
@@ -616,7 +579,7 @@ def _audit_one_json_block(
                 f"{key}: verified block without a finite numeric row",
                 post=True,
             )
-        if not rows:
+        else:
             numeric_row_count = _rows_in_numeric_count(
                 data.get("rows_in"), base_dir, key, sid, doc_path
             )
@@ -625,10 +588,12 @@ def _audit_one_json_block(
                 f"{key}: verified block without a finite numeric row",
                 post=True,
             )
-    block = CitationBlockProvenance(
-        key, doi, loc, units, bool(verified), numeric_row_count, _is_page_loc(loc)
+    return (
+        CitationBlockProvenance(
+            key, doi, loc, units, bool(verified), numeric_row_count, _is_page_loc(loc)
+        ),
+        owner_key,
     )
-    return block, owner_key
 
 
 def _audit_live_json_extraction(
@@ -636,16 +601,7 @@ def _audit_live_json_extraction(
     base_dir: Path | None = None,
     doc_path: Path | None = None,
 ) -> DataExtractionAuditReport:
-    """Validate the live ``data_extraction.md`` JSON-block + Source Index format.
-
-    Preconditions: ``text`` holds a ``## Source Index`` table, ``## Owner
-    Action`` section and at least one ````json`` block; ``base_dir`` is the
-    document's directory, used to resolve a delegated ``rows_in`` file.
-    Postconditions: verified blocks carry a page-level (or, for HTML/abstract
-    channels, a concrete section) locator plus finite numeric data; unverified
-    blocks carry rows only as ``secondary`` citations and are queued in Owner
-    Action; an explicit non-canonical ``unit`` fails closed.
-    """
+    """Validate the live ``data_extraction.md`` JSON-block + Source Index format."""
     _check(
         "## Source Index" in text,
         "Missing '## Source Index' section in data_extraction.md",
@@ -656,21 +612,13 @@ def _audit_live_json_extraction(
     )
     idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
     dois: dict[str, str] = {}
-    for line in idx.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("|"):
-            continue
-        cells = [x.strip() for x in stripped.strip("|").split("|")]
-        if _is_separator_cells(cells) or cells[0] == "source_id":
+    for cells in _iter_markdown_table_rows(idx):
+        if cells[0] == "source_id":
             continue
         _check(
-            len(cells) == 3,
-            f"malformed Source Index row (expected 3 cells): {stripped!r}",
+            len(cells) == 3, f"malformed Source Index row (expected 3 cells): {cells!r}"
         )
-        _check(
-            cells[0] not in dois,
-            f"duplicate Source Index source_id {cells[0]!r}",
-        )
+        _check(cells[0] not in dois, f"duplicate Source Index source_id {cells[0]!r}")
         dois[cells[0]] = "NO_DOI_BOOK_CHAPTER" if cells[2] == "none" else cells[2]
     owner_sec = text.split("## Owner Action", 1)[1].split("\n## ", 1)[0]
     owner_items = re.split(r"(?m)^\s*(?:\d+\.|[-*])\s+", owner_sec)[1:]
@@ -713,58 +661,43 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
 
 def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> None:
     """Validate one reported block's types, fields and locator consistency."""
-    _check(
-        isinstance(block, CitationBlockProvenance),
-        "bad report type: block must be a CitationBlockProvenance",
-    )
-    _check(
-        isinstance(block.citation_key, str) and block.citation_key not in seen_keys,
-        f"{block.citation_key!r}: duplicate citation block",
-    )
-    seen_keys.add(block.citation_key)
-    _check(
-        isinstance(block.citation_key, str) and bool(block.citation_key.strip()),
-        f"{block.citation_key!r}: citation_key must be a non-empty string",
-    )
-    _check(
-        block.doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(block.doi))
-        if isinstance(block.doi, str)
-        else False,
-        f"{block.citation_key}: DOI {block.doi!r}",
-    )
+    _check(isinstance(block, CitationBlockProvenance), "bad report block type")
+    ck = block.citation_key
+    _check(isinstance(ck, str) and bool(ck.strip()), f"{ck!r}: empty citation_key")
+    _check(ck not in seen_keys, f"{ck!r}: duplicate citation block")
+    seen_keys.add(ck)
+    source_id = ck.split(":", 1)[0].strip()
+    _check(_is_valid_doi(block.doi, source_id), f"{ck}: DOI {block.doi!r}")
     _check(
         isinstance(block.locator, str) and bool(block.locator.strip()),
-        f"{block.citation_key}: locator must be a non-empty string",
+        f"{ck}: locator must be a non-empty string",
     )
     _check(
         type(block.units) is tuple
-        and len(block.units) > 0
-        and all(
-            type(unit) is str and unit in CANONICAL_SPINE_UNITS for unit in block.units
-        ),
-        f"{block.citation_key}: units {block.units!r}",
+        and bool(block.units)
+        and all(type(u) is str and u in CANONICAL_SPINE_UNITS for u in block.units),
+        f"{ck}: units {block.units!r}",
     )
     _check(
         type(block.verified_from_primary) is bool,
-        f"{block.citation_key}: verified_from_primary must be bool",
+        f"{ck}: verified_from_primary must be bool",
     )
     _check(
         type(block.numeric_row_count) is int and block.numeric_row_count >= 0,
-        f"{block.citation_key}: numeric_row_count must be a non-negative int",
+        f"{ck}: numeric_row_count must be a non-negative int",
     )
     _check(
         type(block.has_page_level_locator) is bool,
-        f"{block.citation_key}: has_page_level_locator must be bool",
+        f"{ck}: has_page_level_locator must be bool",
     )
     _check(
         block.has_page_level_locator == _is_page_loc(block.locator),
-        f"{block.citation_key}: forged page-locator flag",
+        f"{ck}: forged page-locator flag",
     )
     if block.verified_from_primary:
         _check(
             block.numeric_row_count >= 1,
-            f"{block.citation_key}: numeric_row_count must be >= 1 "
-            "for a verified block",
+            f"{ck}: numeric_row_count must be >= 1 for a verified block",
         )
         _check(
             not _UNVERIFIED_RE.search(block.locator)
@@ -772,7 +705,7 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
                 block.has_page_level_locator
                 or bool(_SECTION_ANCHOR_RE.search(block.locator))
             ),
-            f"{block.citation_key}: forged verified locator",
+            f"{ck}: forged verified locator",
         )
 
 
