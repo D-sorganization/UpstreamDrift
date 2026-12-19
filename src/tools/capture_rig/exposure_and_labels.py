@@ -132,6 +132,7 @@ class BindCachedSliderSpec:
             isinstance(self.tick_count, bool)
             or not isinstance(self.tick_count, int)
             or self.tick_count < 0
+            or self.tick_count > _MAX_SLIDER_TICKS
         ):
             raise ExposureContractError(f"invalid tick_count: {self.tick_count!r}")
 
@@ -150,9 +151,10 @@ class BindCachedSliderSpec:
     def value_to_tick(self, value: float) -> int:
         """Return the nearest slider tick for a physical ``value``."""
         val = min(max(_req(value, "slider value"), self.min_value), self.max_value)
-        return min(
-            max(round((val - self.min_value) / self.step_value), 0), self.tick_count
-        )
+        quotient = (val - self.min_value) / self.step_value
+        if not math.isfinite(quotient) or quotient > self.tick_count:
+            return self.tick_count
+        return min(max(round(quotient), 0), self.tick_count)
 
 
 @dataclass(frozen=True, slots=True)

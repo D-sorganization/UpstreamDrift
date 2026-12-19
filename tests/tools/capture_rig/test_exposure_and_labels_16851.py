@@ -340,6 +340,17 @@ def test_non_string_slider_unit_raises_contract_error() -> None:
         BindCachedSliderSpec(cast(str, 5), 0.0, 10.0, 1.0, 10)
 
 
+def test_huge_slider_tick_count_raises_contract_error() -> None:
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec("us", 0.0, 1e308, 1e308, 10**400)
+
+
+def test_value_to_tick_with_degenerate_step_clamps() -> None:
+    spec = BindCachedSliderSpec("us", 0.0, 1e308, 5e-324, 10)
+    assert spec.value_to_tick(1e308) == 10
+    assert spec.value_to_tick(1.0) == 10
+
+
 def test_non_utf8_label_catalog_raises_contract_error(tmp_path: Path) -> None:
     bad = tmp_path / "labels.json"
     bad.write_bytes(b"\xff\xfe")
