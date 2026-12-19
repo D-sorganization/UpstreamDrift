@@ -510,12 +510,16 @@ def _audit_live_json_extraction(
         "Missing '## Owner Action' section in data_extraction.md",
     )
     idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
-    dois = {
-        c[0]: ("NO_DOI_BOOK_CHAPTER" if c[2] == "none" else c[2])
-        for line in idx.splitlines()
-        if len(c := [x.strip() for x in line.strip().strip("|").split("|")]) == 3
-        and c[0] not in ("source_id", "---")
-    }
+    dois: dict[str, str] = {}
+    for line in idx.splitlines():
+        cells = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(cells) != 3 or cells[0] in ("source_id", "---"):
+            continue
+        _check(
+            cells[0] not in dois,
+            f"duplicate Source Index source_id {cells[0]!r}",
+        )
+        dois[cells[0]] = "NO_DOI_BOOK_CHAPTER" if cells[2] == "none" else cells[2]
     owner_sec = text.split("## Owner Action", 1)[1].split("\n## ", 1)[0]
     owner_items = re.split(r"(?m)^\s*(?:\d+\.|[-*])\s+", owner_sec)[1:]
     raw_blocks = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)

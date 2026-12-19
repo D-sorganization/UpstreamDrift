@@ -579,3 +579,26 @@ def test_markdown_duplicate_bullet_fails_closed() -> None:
     )
     with pytest.raises(ProvenanceValidationError, match="locator"):
         parse_and_validate_data_extraction(dup)
+
+
+def test_json_duplicate_source_index_row_fails_closed(tmp_path: Path) -> None:
+    # A second Source Index row for the same source_id must not silently
+    # override the first row's DOI (last-wins): a bad DOI followed by a good
+    # one passed the audit at the pre-fix head.
+    doc = _write_json_doc(tmp_path, _json_block())
+    good_row = (
+        "| lim2012 | Lim YT, Chow JW, Chae WS. Sports Biomech 11(2):197-211"
+        " (2012). | 10.1080/14763141.2012.670662 |\n"
+    )
+    text = doc.read_text(encoding="utf-8")
+    assert good_row in text
+    bad_first = text.replace(
+        good_row, "| lim2012 | Superseded bad row. | not-a-doi |\n" + good_row, 1
+    )
+    doc.write_text(bad_first, encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="duplicate.*lim2012"):
+        audit_repo_data_extraction(doc)
+
+    doc.write_text(text.replace(good_row, good_row + good_row, 1), encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="duplicate.*lim2012"):
+        audit_repo_data_extraction(doc)
