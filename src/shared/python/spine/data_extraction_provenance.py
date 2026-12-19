@@ -312,10 +312,13 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
     secs = re.split(r"(?m)^###\s+", markdown_text)
     _check(len(secs) >= 2, "Document must contain at least one ### citation block")
     blocks: list[CitationBlockProvenance] = []
+    seen_keys: set[str] = set()
     for raw_sec in secs[1:]:
         hdr, _, body = re.split(r"(?m)^##\s+", raw_sec, maxsplit=1)[0].partition("\n")
         key = re.split(r"[\s\u2014-]+", hdr.strip(), maxsplit=1)[0]
         _check(bool(key), "Citation block heading must have a key")
+        _check(key not in seen_keys, f"duplicate citation heading {key}")
+        seen_keys.add(key)
         meta: dict[str, str] = {}
         for bm in _BULLET_RE.finditer(body):
             _check(
@@ -526,9 +529,15 @@ def _audit_live_json_extraction(
     _check(bool(raw_blocks), "No JSON citation blocks found in data_extraction.md")
     blocks: list[CitationBlockProvenance] = []
     owner_keys: set[str] = set()
+    seen_keys: set[str] = set()
     for block_index, raw in enumerate(raw_blocks, start=1):
         data = _parse_json_block(raw, block_index)
         block, owner_key = _audit_one_json_block(data, dois, owner_items, base_dir)
+        _check(
+            block.citation_key not in seen_keys,
+            f"duplicate citation block {block.citation_key}",
+        )
+        seen_keys.add(block.citation_key)
         blocks.append(block)
         if owner_key is not None:
             owner_keys.add(owner_key)
@@ -565,11 +574,17 @@ def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
         type(report.owner_action_keys) is frozenset,
         "bad report type: owner_action_keys must be a frozenset",
     )
+    seen_keys: set[str] = set()
     for block in report.blocks:
         _check(
             isinstance(block, CitationBlockProvenance),
             "bad report type: block must be a CitationBlockProvenance",
         )
+        _check(
+            isinstance(block.citation_key, str) and block.citation_key not in seen_keys,
+            f"{block.citation_key!r}: duplicate citation block",
+        )
+        seen_keys.add(block.citation_key)
         _check(
             isinstance(block.citation_key, str) and bool(block.citation_key.strip()),
             f"{block.citation_key!r}: citation_key must be a non-empty string",

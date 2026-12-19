@@ -602,3 +602,46 @@ def test_json_duplicate_source_index_row_fails_closed(tmp_path: Path) -> None:
     doc.write_text(text.replace(good_row, good_row + good_row, 1), encoding="utf-8")
     with pytest.raises(ProvenanceValidationError, match="duplicate.*lim2012"):
         audit_repo_data_extraction(doc)
+
+
+def test_json_duplicate_citation_block_fails_closed(tmp_path: Path) -> None:
+    # A second JSON block for the same source_id:table_id must not silently
+    # duplicate (or contradict) the first block's provenance claim.
+    doc = _write_json_doc(tmp_path, _json_block(), _json_block())
+    with pytest.raises(ProvenanceValidationError, match="duplicate.*lim2012"):
+        audit_repo_data_extraction(doc)
+
+    contradictory = _write_json_doc(
+        tmp_path,
+        _json_block(),
+        _json_block(
+            verified_from_primary=False,
+            access_channel="secondary",
+            rows=[{"v": 1.0}],
+        ),
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate.*lim2012"):
+        audit_repo_data_extraction(contradictory)
+
+
+def test_markdown_duplicate_citation_heading_fails_closed() -> None:
+    lim_section = VALID_FIXTURE_MD.split("### Pearcy1984")[0].split("### Lim2012", 1)[1]
+    dup = VALID_FIXTURE_MD.replace(
+        "### Pearcy1984", "### Lim2012" + lim_section + "### Pearcy1984", 1
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate.*Lim2012"):
+        parse_and_validate_data_extraction(dup)
+
+
+def test_forged_report_duplicate_blocks_fail_closed_in_fully_verified() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:t1",
+        "10.1234/a",
+        "Table I, p. 201",
+        ("ratio",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block, block), frozenset()))
