@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 import math
 from typing import Any, Literal
 
@@ -28,6 +28,13 @@ _GATES = (
     ("grip_weld_gap", "max_grip_weld_gap_m", "grip_weld_gap_m"),
     ("phase_feedback_rms", "feedback_rms_capacity", "feedback_rms_capacity_fraction"),
 )
+
+
+def _real(val: object, name: str) -> float:
+    """Return ``val`` as a float; refuse bool (``True`` would become 1.0) and non-reals."""
+    if isinstance(val, bool | np.bool_) or not isinstance(val, int | float | np.number):
+        raise TypeError(f"{name} must be a real number, not {type(val).__name__}")
+    return float(val)
 
 
 def _arr(val: ArrayLike, name: str, shape: tuple[int, ...]) -> NDArray[np.float64]:
@@ -93,6 +100,8 @@ class BaselineAdmissionThresholds:
 
     def __post_init__(self) -> None:
         """Enforce positive finite values and prohibit loosening beyond contract."""
+        for f in fields(self):
+            _real(getattr(self, f.name), f.name)
         rf, rm = _TOL["root_force_bw_fraction"], _TOL["root_moment_bw_height_fraction"]
         ceils = {**_TOL, "centroidal_force_bw_fraction": rf}
         ceils["centroidal_moment_bw_height_fraction"] = rm
@@ -125,6 +134,7 @@ class TorqueChannelDecomposition:
 
     def __post_init__(self) -> None:
         """Freeze channel arrays and fail closed if the torque identity breaks."""
+        _real(self.identity_atol, "identity_atol")
         if not (math.isfinite(self.identity_atol) and self.identity_atol >= 0.0):
             raise ValueError("identity_atol must be finite and >= 0")
         arrs = [finite_real_array(getattr(self, n), n).copy() for n in _CH]
@@ -335,6 +345,8 @@ def evaluate_canonical_baseline_admission(
 ) -> CanonicalBaselineAdmissionResult:
     """Evaluate all canonical-v2 MuJoCo baseline admission gates (fail-closed)."""
     inp, cfg = admission_input, thresholds or BaselineAdmissionThresholds()
+    for name in ("body_weight_n", "height_m", "impact_time_s", "impact_window_s"):
+        _real(getattr(inp, name), name)
     t, bw, h = _times(inp.times_s), inp.body_weight_n, inp.height_m
     tq, span = inp.torque_decomposition, inp.candidate_interval_s
     if tq.realized.shape[0] != t.size:
