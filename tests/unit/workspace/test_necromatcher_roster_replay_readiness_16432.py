@@ -212,6 +212,7 @@ def test_honesty_rule_fails_closed_on_unknown_provenance(field: str, bad: str) -
         ("manifest_rel_path", 5),
         ("anatomy_qualified", 1),
         ("era_decade", 1990.0),
+        ("expected_nq", ["x"]),
     ],
 )
 def test_slot_fields_have_typed_contract_errors(field: str, bad: object) -> None:
@@ -224,3 +225,54 @@ def test_huge_integer_scalar_is_a_contract_error_not_overflow() -> None:
     slot = _with(_make_slot(0), stature_m=10**400)
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_roster_entry_point_validates_slot_before_seen_lookup() -> None:
+    bad_slot = _with(_make_slot(0), golfer_slug=["x"])
+    clips: dict[str, Any] = {}
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness([bad_slot], clips, require_full_roster=False)
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("clip_id", None),
+        ("frame_id", ["z_up_rh"]),
+        ("units", 42),
+        ("handedness", ["x"]),
+        ("phase_indices", None),
+        ("phase_indices", [0, 8, 14, 19, 29]),
+    ],
+)
+def test_clip_fields_have_typed_contract_errors(field: str, bad: object) -> None:
+    slot = _make_slot(0)
+    changes: dict[str, Any] = {field: bad}
+    clip = dataclasses.replace(_make_replay_clip(nq=52), **changes)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_argument_type_guards_raise_contract_error() -> None:
+    slot, clip = _make_slot(0), _make_replay_clip(nq=52)
+    bad_slot_dict: Any = {"golfer_slug": slot.golfer_slug}
+    bad_none: Any = None
+    bad_slots_dict: Any = {slot.golfer_slug: slot}
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(bad_slot_dict, clip)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, bad_none)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(
+            [bad_slot_dict], {slot.golfer_slug: clip}, require_full_roster=False
+        )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(
+            bad_none, {slot.golfer_slug: clip}, require_full_roster=False
+        )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(
+            bad_slots_dict, {slot.golfer_slug: clip}, require_full_roster=False
+        )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness([slot], bad_none, require_full_roster=False)

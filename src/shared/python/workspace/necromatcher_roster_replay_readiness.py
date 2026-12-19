@@ -40,6 +40,12 @@ _SLOT_STR_FIELDS: tuple[str, ...] = (
     "physics_sha256_after",
     "manifest_rel_path",
 )
+_CLIP_STR_FIELDS: tuple[str, ...] = (
+    "clip_id",
+    "frame_id",
+    "units",
+    "handedness",
+)
 _ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -175,7 +181,10 @@ def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
             not any(isinstance(v, (bool, np.bool_)) for v in raw.flat),
             f"{name} must not have bool dtype",
         )
-    out = np.array(raw, dtype=np.float64, copy=True)
+    try:
+        out = np.array(raw, dtype=np.float64, copy=True)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
     _req_c(out.ndim == ndim, f"{name} must be {ndim}D")
     _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
     out[out == 0.0] = 0.0
@@ -201,6 +210,7 @@ def _req_rel_path(path: str, name: str) -> str:
 
 
 def _validate_slot(s: GolferPeriodSlotV1) -> None:
+    _req(isinstance(s, GolferPeriodSlotV1), "slot must be GolferPeriodSlotV1")
     for field in _SLOT_STR_FIELDS:
         _req(isinstance(getattr(s, field), str), f"{field} must be str")
     _req(isinstance(s.anatomy_qualified, bool), "anatomy_qualified must be bool")
@@ -211,7 +221,12 @@ def _validate_slot(s: GolferPeriodSlotV1) -> None:
     _req(s.handedness in _HANDED, "invalid slot handedness")
     _req_f64(s.stature_m, "stature_m", 1.20, 2.30)
     _req_f64(s.total_mass_kg, "total_mass_kg", 35.0, 160.0)
-    _req_c(not isinstance(s.expected_nq, bool) and s.expected_nq in ALLOWED_NQ, "nq")
+    _req_c(
+        isinstance(s.expected_nq, int)
+        and not isinstance(s.expected_nq, bool)
+        and s.expected_nq in ALLOWED_NQ,
+        "nq",
+    )
     if s.inertia_authority != "de_leva_1996_table4":
         raise RosterHonestyContractError("bad inertia_authority")
     _req_sha(s.appearance_manifest_sha256, "appearance_manifest_sha256")
@@ -235,6 +250,10 @@ def evaluate_golfer_replay_compatibility(
 ) -> SlotReplayVerdictV1:
     """Verify kinematic replay compatibility and physics/honesty invariants."""
     _validate_slot(slot)
+    _req(isinstance(clip, KinematicReplayClipV1), "clip must be KinematicReplayClipV1")
+    for field in _CLIP_STR_FIELDS:
+        _req(isinstance(getattr(clip, field), str), f"{field} must be str")
+    _req(isinstance(clip.phase_indices, tuple), "phase_indices must be tuple")
     _req_c(clip.frame_id == "z_up_rh" and clip.units == "SI", "invalid frame/units")
     _req_c(clip.handedness in _HANDED, "invalid clip handedness")
     _req_c(
@@ -290,12 +309,15 @@ def evaluate_roster_replay_readiness(
     require_full_roster: bool = True,
 ) -> RosterReplayReadinessReceiptV1:
     """Evaluate readiness across a single-slot probe or full 19-golfer Wave A/B/C roster."""
+    _req(isinstance(slots, (list, tuple)), "slots must be list or tuple")
+    _req(isinstance(clips_by_slug, Mapping), "clips_by_slug must be a Mapping")
     _req(len(slots) > 0, "slots must not be empty")
     _req(not require_full_roster or len(slots) == 19, f"need 19, got {len(slots)}")
     seen: set[str] = set()
     waves: dict[str, int] = {"wave_a": 0, "wave_b": 0, "wave_c": 0}
     verdicts: list[SlotReplayVerdictV1] = []
     for s in slots:
+        _validate_slot(s)
         _req(s.golfer_slug not in seen, f"duplicate golfer_slug: {s.golfer_slug}")
         seen.add(s.golfer_slug)
         _req_c(s.golfer_slug in clips_by_slug, f"missing clip for {s.golfer_slug}")
