@@ -6,8 +6,8 @@ thoracic]``; ``flexion_sign`` maps each to flexion-positive space. Spine:
 ``dtheta = clip(w/(w+damping) * (target - theta), +/-step_cap)`` until within
 ``tol_rad`` (``w == 0`` leaves it unchanged). Grip: ``dq_arm = -J_arm^T
 (J_arm J_arm^T + arm_damping I)^-1 (e0 + J_spine dq)``, each hand residual
-<= ``hand_closure_max_err_m``. Feet: returned as copies, checked SO(3) and on
-the reference stance. Linearised kinematics only: callers re-run forward
+<= ``hand_closure_max_err_m``. Feet: returned as copies, checked finite,
+SO(3) and on the reference stance. Linearised kinematics only: callers re-run forward
 kinematics to confirm closure; nothing here qualifies dynamics.
 """
 
@@ -232,6 +232,8 @@ def _check_foot(side: str, foot: FootPose, ref: FootPose, rig: RigSettings) -> N
         rot = np.asarray(pose.rotation, dtype=np.float64)
         if rot.shape != (3, 3) or np.shape(pose.position_m) != (3,):
             raise AddressRefitConstraintError(f"{side} foot needs (3,) and 3x3")
+        if not (np.all(np.isfinite(rot)) and np.all(np.isfinite(pose.position_m))):
+            raise AddressRefitConstraintError(f"{side} foot pose must be finite")
         ortho = np.linalg.norm(rot.T @ rot - np.eye(3))
         if ortho > rig.so3_tol or np.linalg.det(rot) <= 0.0:
             raise AddressRefitConstraintError(f"{side} foot frame is not SO(3)")
@@ -259,9 +261,9 @@ def project_address_posture_refit(
     """Refit the spine toward the settings' address posture, holding grip and feet.
 
     Raises ``ValueError`` on bad shapes and :class:`AddressRefitConstraintError`
-    when the spine starts outside its ROM, a foot is off its stance or not
-    SO(3), the projection does not converge, or a hand cannot close. Ensures
-    driven segments within ``tol_rad`` of target, zero-weight segments and the
+    when the spine starts outside its ROM, a foot is off its stance, not SO(3)
+    or non-finite, the projection does not converge, or a hand cannot close.
+    Ensures driven segments within ``tol_rad`` of target, zero-weight segments and the
     feet unchanged, and each hand residual <= ``hand_closure_max_err_m``.
     """
     _check_shapes(state)

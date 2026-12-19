@@ -203,3 +203,24 @@ def test_ac4_unmet_constraint_fails_closed(edits: dict[str, Any]) -> None:
     error = ValueError if "spine_jacobian" in edits else AddressRefitConstraintError
     with pytest.raises(error):
         _refit(replace(_state(), **edits))
+
+
+def _poisoned(side: str, field: str, bad: float) -> FootPose:
+    foot = _feet()[side]
+    position, rotation = foot.position_m.copy(), foot.rotation.copy()
+    (position if field == "position_m" else rotation).flat[0] = bad
+    return FootPose(position, rotation)
+
+
+@pytest.mark.parametrize("target", ["feet", "feet_reference", "both"])
+@pytest.mark.parametrize("field", ["position_m", "rotation"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_ac4_non_finite_foot_fails_closed(target: str, field: str, bad: float) -> None:
+    poisoned = {**_feet(), "lead": _poisoned("lead", field, bad)}
+    state = _state()
+    if target in ("feet", "both"):
+        state = replace(state, feet=poisoned)
+    if target in ("feet_reference", "both"):
+        state = replace(state, feet_reference=poisoned)
+    with pytest.raises(AddressRefitConstraintError, match="finite"):
+        _refit(state)
