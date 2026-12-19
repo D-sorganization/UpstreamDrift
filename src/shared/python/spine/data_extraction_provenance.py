@@ -551,7 +551,10 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
     _check(
         isinstance(doc_path, Path) and doc_path.is_file(), f"Missing doc: {doc_path}"
     )
-    text = doc_path.read_text(encoding="utf-8")
+    try:
+        text = doc_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ProvenanceValidationError(f"unreadable document: {doc_path}") from exc
     if "## Source Index" in text and "```json" in text:
         return _audit_live_json_extraction(text, doc_path.parent)
     return parse_and_validate_data_extraction(text)

@@ -645,3 +645,12 @@ def test_forged_report_duplicate_blocks_fail_closed_in_fully_verified() -> None:
     )
     with pytest.raises(ProvenanceValidationError, match="duplicate"):
         is_spn0b_fully_verified(DataExtractionAuditReport((block, block), frozenset()))
+
+
+def test_audit_non_utf8_document_fails_closed(tmp_path: Path) -> None:
+    # A document that is not valid UTF-8 must fail with the audit's own
+    # validation error, not leak a raw UnicodeDecodeError to callers.
+    doc = tmp_path / "data_extraction.md"
+    doc.write_bytes(b"\xff\xfe\x00not utf-8")
+    with pytest.raises(ProvenanceValidationError, match="unreadable"):
+        audit_repo_data_extraction(doc)
