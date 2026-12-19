@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.stage1_cross_engine_replay_drift_gate import (
+    CANONICAL_GRAVITY_M_S2,
     CrossEngineContextMismatchError,
     CrossEngineContractError,
     CrossEngineDriftBudgetsV1,
@@ -35,7 +36,7 @@ def _trace(engine_id: str = "mujoco") -> EngineRolloutTraceV1:
         capture_id="audit_001",
         engine_id=engine_id,
         frame_id="z_up_rh",
-        gravity_m_s2=(0.0, 0.0, -9.80665),
+        gravity_m_s2=CANONICAL_GRAVITY_M_S2,
         model_sha256=MODEL_SHA,
         capture_sha256=CAPTURE_SHA,
         timestamps_s=t_s,
