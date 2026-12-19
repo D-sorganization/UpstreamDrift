@@ -70,6 +70,16 @@ def _nz(v: float) -> float:
     return 0.0 if v == 0.0 else float(v)
 
 
+def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
+    """Return (asymmetry, bound) with the bound scaled by ``||mat||_F``.
+
+    A bare absolute bound false-rejects roundoff-level asymmetry of large
+    inertias and false-admits magnitude-relative asymmetry of tiny ones.
+    """
+    asym = float(np.max(np.abs(mat - mat.T))) if mat.size else 0.0
+    return asym, TOL * float(np.linalg.norm(mat))
+
+
 def _real_float(name: str, val: object) -> float:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
     if not isinstance(val, (int, float, np.integer, np.floating)):
@@ -257,15 +267,19 @@ def validate_spatial_inertia(
 ) -> SpatialInertiaAudit:
     """Validate positive mass, symmetry, SPD, and 3D triangle inequality.
 
-    Precondition: asymmetry is checked against absolute ``TOL = 1e-12``;
-    the triangle margin bound scales as ``TOL * max(1.0, I3)``.
+    Precondition: asymmetry is checked against ``TOL * ||I||_F`` and the
+    triangle margin bound scales as ``TOL * max(1.0, I3)``.
     """
     _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
     mass = _real_float("mass_kg", mass_kg)
     _req(mass > 0.0, f"mass_kg must be positive for {link_name}", val=mass)
     inertia = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
-    asym = float(np.max(np.abs(inertia - inertia.T)))
-    _req(asym <= TOL, f"inertia for {link_name} is asymmetric ({asym})", val=asym)
+    asym, asym_tol = _scaled_asymmetry(inertia)
+    _req(
+        asym <= asym_tol,
+        f"inertia for {link_name} is asymmetric ({asym})",
+        val=asym,
+    )
     eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
     l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
     _req(l1 > 0.0, f"{link_name} not SPD ({l1})", val=l1)
@@ -317,8 +331,9 @@ def compute_rotated_rotational_ke_j(
 ) -> float:
     """Compute 0.5 * omega_W^T (R I_B R^T) omega_W on right-handed SO(3).
 
-    Precondition: orthogonality, ``det(R) == +1``, and inertia symmetry are
-    checked against absolute ``TOL = 1e-12``.
+    Precondition: orthogonality and ``det(R) == +1`` are checked against
+    absolute ``TOL = 1e-12`` (unit scale); inertia symmetry against
+    ``TOL * ||I||_F``.
     """
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
     inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
@@ -328,7 +343,8 @@ def compute_rotated_rotational_ke_j(
     det_r = float(np.linalg.det(rot))
     msg = f"rotation_wb must be right-handed SO(3) (det={det_r})"
     _req(abs(det_r - 1.0) <= TOL, msg, RightHandedFrameError, det_r)
-    _req(float(np.max(np.abs(inertia_b - inertia_b.T))) <= TOL, "asymmetric inertia")
+    ke_asym, ke_asym_tol = _scaled_asymmetry(inertia_b)
+    _req(ke_asym <= ke_asym_tol, "asymmetric inertia")
     ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
     omega_b = rot.T @ omega_w
     ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)

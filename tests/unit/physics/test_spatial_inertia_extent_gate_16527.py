@@ -282,6 +282,29 @@ def test_review_bool_elements_refused_before_float64_coercion() -> None:
         )
 
 
+def test_review_inertia_asymmetry_tolerance_scales_with_inertia_norm() -> None:
+    """Asymmetry bound is relative: fp noise at 1e6 scale passes, 50% at 1e-12 fails."""
+    big = np.diag(np.array([1.0e6, 2.0e6, 2.5e6], dtype=np.float64))
+    big[0, 1] = 1.0e-9
+    audit = validate_spatial_inertia("big", 1.0, big)
+    _check(audit.passed is True, "Roundoff-level asymmetry at large scale rejected")
+    ke = compute_rotated_rotational_ke_j(
+        np.eye(3, dtype=np.float64), big, [1.0, 0.0, 0.0]
+    )
+    _check(ke >= 0.0, "KE with roundoff-level large-scale asymmetry rejected")
+
+    tiny = np.array(
+        [[1.0e-12, 5.0e-13, 0.0], [0.0, 1.0e-12, 0.0], [0.0, 0.0, 1.0e-12]],
+        dtype=np.float64,
+    )
+    with pytest.raises(SpatialGateContractError, match="asymmetric"):
+        validate_spatial_inertia("tiny", 1.0, tiny)
+    with pytest.raises(SpatialGateContractError, match="asymmetric"):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64), tiny, [1.0, 0.0, 0.0]
+        )
+
+
 def _verified_extent_audit() -> ExtentParityAudit:
     """Return a genuinely verified extent audit for receipt-builder tests."""
     return verify_urdf_mjcf_extent_parity(
