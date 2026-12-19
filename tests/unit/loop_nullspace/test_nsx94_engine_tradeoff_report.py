@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -158,3 +159,127 @@ def test_producer_fails_closed_without_the_pinned_model(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="myo_sim"):
         report.myosuite_elbow_model_path(tmp_path)
+
+
+# Net torques exercised on the pinned elbow by #13717: 2 and 5 N m are
+# COMPUTED, 200 N m leaves the muscles with a reserve carrying the load.
+_MYOSUITE_FRAMES_NM = (2.0, 5.0, 200.0)
+_NOT_QUALIFIED_TORQUE_NM = 200.0
+
+
+def _accounting(doc: dict, engine: str) -> list[dict]:
+    return next(e for e in doc["entries"] if e["engine"] == engine)["frame_accounting"]
+
+
+def test_frame_accounting_flags_not_qualified_frames() -> None:
+    """Acceptance: every engine carries qualified/NOT_QUALIFIED frame accounting."""
+    doc = load_tradeoff_report()
+    for entry in doc["entries"]:
+        rows = entry["frame_accounting"]
+        assert rows
+        statuses = {row["status"] for row in rows}
+        assert statuses <= {"COMPUTED", "NOT_QUALIFIED"}
+        computed = [
+            row["net_torque_N_m"] for row in rows if row["status"] == "COMPUTED"
+        ]
+        assert entry["net_torque_N_m"] in computed
+    myosuite = _accounting(doc, "myosuite")
+    assert [row["net_torque_N_m"] for row in myosuite] == list(_MYOSUITE_FRAMES_NM)
+    flagged = myosuite[-1]
+    assert flagged["net_torque_N_m"] == _NOT_QUALIFIED_TORQUE_NM
+    assert flagged["status"] == "NOT_QUALIFIED"
+    assert flagged["reasons"]
+
+
+@pytest.mark.requires_mujoco
+def test_regenerated_myosuite_accounting_covers_the_13717_frames() -> None:
+    """The producer sweeps the three #13717 frames, not only the reported one."""
+    pytest.importorskip("mujoco")
+    entry = build_tradeoff_report(engines=("myosuite",))["entries"][0]
+    rows = entry["frame_accounting"]
+    assert [row["net_torque_N_m"] for row in rows] == list(_MYOSUITE_FRAMES_NM)
+    assert [row["status"] for row in rows] == [
+        "COMPUTED",
+        "COMPUTED",
+        "NOT_QUALIFIED",
+    ]
+    assert rows[-1]["reasons"]
+    assert entry["net_torque_N_m"] == 5.0
+    committed = load_tradeoff_report()["entries"]
+    validate_tradeoff_report(
+        {
+            **load_tradeoff_report(),
+            "entries": [entry] + [e for e in committed if e["engine"] != "myosuite"],
+        }
+    )
+
+
+def test_harness_rejects_entry_without_frame_accounting() -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad).pop("frame_accounting", None)
+    with pytest.raises(ValueError, match="frame_accounting"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_accounting_that_omits_the_reported_frame() -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"] = [
+        {"net_torque_N_m": 7.0, "status": "COMPUTED", "reasons": []}
+    ]
+    with pytest.raises(ValueError, match="reported net_torque_N_m"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_not_qualified_frame_without_reasons() -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"][-1]["reasons"] = []
+    with pytest.raises(ValueError, match="reasons"):
+        validate_tradeoff_report(bad)
+
+
+# An int this large has no float image: ``float(10**400)`` raises OverflowError.
+_UNREPRESENTABLE_TORQUE = 10**400
+
+
+def test_harness_rejects_an_accounting_row_torque_beyond_float_range() -> None:
+    """A hostile row torque fails closed with ``ValueError``, not OverflowError."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"][0]["net_torque_N_m"] = (
+        _UNREPRESENTABLE_TORQUE
+    )
+    with pytest.raises(ValueError, match="net_torque_N_m"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_reported_torque_beyond_float_range() -> None:
+    """The entry's own net torque fails closed even when it cannot be a float."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["net_torque_N_m"] = _UNREPRESENTABLE_TORQUE
+    with pytest.raises(ValueError, match="net_torque_N_m"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_non_string_accounting_status() -> None:
+    """An unhashable status fails closed instead of raising TypeError."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"][0]["status"] = ["x"]
+    with pytest.raises(ValueError, match="status"):
+        validate_tradeoff_report(bad)
+
+
+def test_producer_rejects_a_non_real_frame_torque() -> None:
+    """The producer's documented ``ValueError`` covers non-numbers too."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+    from tests.unit.loop_nullspace._muscle_fixtures import pair_frame
+
+    with pytest.raises(ValueError, match="net torque"):
+        report._frame_accounting(pair_frame(), cast(list[float], ["x"]))
+
+
+def test_producer_rejects_a_frame_torque_beyond_float_range() -> None:
+    """The producer rejects a torque int too large to be a float torque."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+    from tests.unit.loop_nullspace._muscle_fixtures import pair_frame
+
+    with pytest.raises(ValueError, match="net torque"):
+        report._frame_accounting(pair_frame(), [_UNREPRESENTABLE_TORQUE])
