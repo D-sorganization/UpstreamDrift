@@ -282,3 +282,26 @@ def test_unknown_rule_kind_fails_closed() -> None:
     """A mistyped rule kind raises instead of silently acting as the 'no' rule."""
     with pytest.raises(PluginDiscoveryAbiError):
         disc._rule_ok("typo", {"uses_cpython_c_api": False}, _host(), "x")
+
+
+@pytest.mark.parametrize("plugin_id", ["   ", "\t\n"])
+def test_whitespace_only_plugin_id_rejected(tmp_path: Path, plugin_id: str) -> None:
+    """A whitespace-only plugin_id is empty for contract purposes."""
+    _write_plugin(tmp_path, "libud.so", plugin_id=plugin_id)
+    with pytest.raises(PluginDescriptorSchemaError):
+        discover_and_verify_plugins(tmp_path, _host())
+
+
+def test_nul_byte_in_library_relpath_raises_path_security_error(
+    tmp_path: Path,
+) -> None:
+    """A NUL byte in library_relpath stays inside the typed path contract."""
+    _write_plugin(tmp_path, "libud.so", overrides={"library_relpath": "libud\x00.so"})
+    with pytest.raises(PluginPathSecurityError):
+        discover_and_verify_plugins(tmp_path, _host())
+
+
+def test_non_path_plugin_dir_raises_path_security_error(tmp_path: Path) -> None:
+    """A non-Path plugin_dir fails closed typed, not as a raw TypeError."""
+    with pytest.raises(PluginPathSecurityError):
+        discover_and_verify_plugins(cast(Any, None), _host())

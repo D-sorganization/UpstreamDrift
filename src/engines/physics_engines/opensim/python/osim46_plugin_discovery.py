@@ -190,10 +190,15 @@ def _schema_error(pid: str, field: str, expected: str, actual: str) -> NoReturn:
 
 
 def _validate_root(plugin_dir: Path) -> tuple[Path, Path]:
-    root = Path(plugin_dir)
+    if not isinstance(plugin_dir, (str, os.PathLike)):
+        _security_error("<root>", "plugin_dir", "path-like directory", repr(plugin_dir))
+    try:
+        root = Path(plugin_dir)
+    except (TypeError, ValueError) as err:
+        _security_error("<root>", "plugin_dir", "path-like directory", str(err))
     try:
         info = root.lstat()
-    except OSError as err:
+    except (OSError, ValueError) as err:
         _security_error("<root>", "plugin_dir", "existing directory", str(err))
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
         _security_error("<root>", "plugin_dir", "real directory", str(root))
@@ -250,8 +255,11 @@ def _validate_schema(data: _D, filename: str) -> str:
         _schema_error(filename, "schema_version", DESCRIPTOR_SCHEMA_VERSION, version)
     for name in _STR_KEYS:
         value = data.get(name)
-        if not isinstance(value, str) or not value:
+        if not isinstance(value, str) or not value.strip():
             _schema_error(filename, name, "non-empty str", repr(value))
+        # library_relpath NULs are reported by the path-security check below.
+        if name != "library_relpath" and "\x00" in value:
+            _schema_error(filename, name, "str without NUL byte", repr(value))
     for name in _INT_KEYS:
         if not _is_plain_int(data.get(name)):
             _schema_error(filename, name, "non-bool int", repr(data.get(name)))
@@ -264,6 +272,10 @@ def _validate_schema(data: _D, filename: str) -> str:
 def _validate_library_relpath(
     relpath: str, root_resolved: Path, pid: str, paired: str
 ) -> None:
+    if "\x00" in relpath:
+        _security_error(
+            pid, "library_relpath", "filename without NUL byte", repr(relpath)
+        )
     posix = PurePosixPath(relpath)
     windows = PureWindowsPath(relpath)
     tokens = "$" in relpath or "%" in relpath
