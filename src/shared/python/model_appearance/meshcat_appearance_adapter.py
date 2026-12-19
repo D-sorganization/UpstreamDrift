@@ -16,7 +16,7 @@ _VIEWERS = frozenset({"drake_meshcat", "pinocchio_meshcat"})
 _CAPTURES = frozenset({"capture-A", "capture-B", "capture-O"})
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _HEX_STR = re.compile(r"^#[0-9a-fA-F]{6}$")
-_HEX_INT = re.compile(r"^0[xX][0-9a-fA-F]{6}$")
+_HEX_INT = re.compile(r"0[xX]0*[0-9a-fA-F]{6}")
 _SEG_TOKENS = {
     "torso": "shirt",
     "head": "skin",
@@ -318,7 +318,7 @@ def _validate_linear_rgb_matches_hex(
 def _validate_cc0_relpath(rel: Any, slot: str) -> str:
     if (
         not isinstance(rel, str)
-        or "\x00" in rel
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in rel)
         or "\\" in rel
         or "%" in rel
         or not rel.startswith("assets/head_cc0/")
@@ -602,9 +602,11 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
         raise MeshCatAppearanceContractError("py_source is not valid Python") from exc
 
     def _is_number_constant(elt: ast.expr) -> bool:
-        if isinstance(elt, ast.UnaryOp) and isinstance(elt.op, (ast.UAdd, ast.USub)):
+        if isinstance(elt, ast.UnaryOp) and isinstance(
+            elt.op, (ast.UAdd, ast.USub, ast.Invert)
+        ):
             return _is_number_constant(elt.operand)
-        return isinstance(elt, ast.Constant) and type(elt.value) in (int, float)
+        return isinstance(elt, ast.Constant) and type(elt.value) in (bool, int, float)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant):
@@ -618,7 +620,7 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
             if isinstance(node.value, int) and not isinstance(node.value, bool):
                 seg = ast.get_source_segment(py_source, node)
-                if seg and _HEX_INT.match(seg.strip().replace("_", "")):
+                if seg and _HEX_INT.fullmatch(seg.strip().replace("_", "")):
                     raise MeshCatAppearanceContractError(f"0xRRGGBB forbidden: {seg}")
         elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 3:
             if all(_is_number_constant(e) for e in node.elts):

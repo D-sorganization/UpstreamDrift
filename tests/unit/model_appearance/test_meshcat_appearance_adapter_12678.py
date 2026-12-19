@@ -617,3 +617,57 @@ def test_p0_descriptor_arrays_and_mappings_not_alias_mutable() -> None:
     assert not axes.flags.writeable
     with pytest.raises(TypeError):
         drake.segments["extra"] = drake.segments["torso"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "bad_rel",
+    [
+        "assets/head_cc0/head\n_base.obj",
+        "assets/head_cc0/head\r_base.obj",
+        "assets/head_cc0/head\t_base.obj",
+        "assets/head_cc0/head\x01_base.obj",
+        "assets/head_cc0/head\x7f_base.obj",
+    ],
+)
+def test_cc0_relpath_rejects_control_characters(bad_rel: str) -> None:
+    spec = _shared_spec()
+    spec["cc0_slots"]["head"]["mesh_relpath"] = bad_rel
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    drake = maa.build_meshcat_scene_descriptor(_shared_spec(), viewer="drake_meshcat")
+    pinocchio = maa.build_meshcat_scene_descriptor(
+        _shared_spec(), viewer="pinocchio_meshcat"
+    )
+    with pytest.raises(ValueError):
+        replace(drake.cc0_slots["head"], mesh_relpath=bad_rel)
+    forged_slot = replace(drake.cc0_slots["head"])
+    object.__setattr__(forged_slot, "mesh_relpath", bad_rel)
+    forged_drake = replace(drake)
+    forged_pinocchio = replace(pinocchio)
+    object.__setattr__(
+        forged_drake,
+        "cc0_slots",
+        {**dict(drake.cc0_slots), "head": forged_slot},
+    )
+    object.__setattr__(
+        forged_pinocchio,
+        "cc0_slots",
+        {**dict(pinocchio.cc0_slots), "head": forged_slot},
+    )
+    with pytest.raises(ValueError):
+        maa.verify_drake_pinocchio_parity(forged_drake, forged_pinocchio)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "SKIN = 0x01A2957\n",
+        "OFFSET = (~3, 1, 2)\n",
+        "OFFSET = (True, 1, 2)\n",
+    ],
+)
+def test_audit_rejects_zero_padded_hex_and_unary_bool_tuples(
+    snippet: str,
+) -> None:
+    with pytest.raises(ValueError):
+        maa.audit_viewer_no_local_constants(snippet)
