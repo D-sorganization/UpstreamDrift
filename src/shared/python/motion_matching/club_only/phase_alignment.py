@@ -19,8 +19,20 @@ from .calibration_and_phase import PhaseAlignmentMap
 
 CANONICAL_EVENT_NAMES: tuple[str, ...] = ("address", "top", "impact", "finish")
 
+# The record layer is the trust boundary: it must not let a record declare a
+# slope or tolerance envelope wider than the canonical map's own defaults,
+# otherwise a forged record redefines its own admission window.
+CANONICAL_SLOPE_MIN: float = 0.1
+CANONICAL_SLOPE_MAX: float = 5.0
+MAX_REL_TOL: float = 1.0e-9
+MAX_ABS_TOL: float = 1.0e-12
+
 __all__ = [
     "CANONICAL_EVENT_NAMES",
+    "CANONICAL_SLOPE_MAX",
+    "CANONICAL_SLOPE_MIN",
+    "MAX_ABS_TOL",
+    "MAX_REL_TOL",
     "PhaseAlignmentMap",
     "PhaseAlignmentVerification",
     "phase_alignment_from_record",
@@ -29,14 +41,21 @@ __all__ = [
 ]
 
 
-def _checked_float(name: str, value: object, *, minimum: float) -> float:
+def _checked_float(
+    name: str, value: object, *, minimum: float, maximum: float = math.inf
+) -> float:
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
     if not math.isfinite(result):
         raise ValueError(f"{name} must be finite")
     if result < minimum:
         raise ValueError(f"{name} must be >= {minimum}")
+    if result > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
     return result
 
 
@@ -70,10 +89,16 @@ def phase_alignment_from_record(record: Mapping[str, Any]) -> PhaseAlignmentMap:
             "phi_impact", record.get("phi_impact", 0.75), minimum=0.0
         ),
         slope_min=_checked_float(
-            "slope_min", record.get("slope_min", 0.1), minimum=0.0
+            "slope_min",
+            record.get("slope_min", CANONICAL_SLOPE_MIN),
+            minimum=0.0,
+            maximum=CANONICAL_SLOPE_MIN,
         ),
         slope_max=_checked_float(
-            "slope_max", record.get("slope_max", 5.0), minimum=0.0
+            "slope_max",
+            record.get("slope_max", CANONICAL_SLOPE_MAX),
+            minimum=0.0,
+            maximum=CANONICAL_SLOPE_MAX,
         ),
     )
 
@@ -85,6 +110,19 @@ class PhaseAlignmentVerification:
     passed: bool
     reasons: tuple[str, ...]
     recomputed: tuple[tuple[float, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Reject non-bool verdicts, mutable containers, and self-contradiction."""
+        if not isinstance(self.passed, bool):
+            raise TypeError("passed must be a bool")
+        if not isinstance(self.reasons, tuple) or not all(
+            isinstance(reason, str) for reason in self.reasons
+        ):
+            raise TypeError("reasons must be a tuple of strings")
+        if not isinstance(self.recomputed, tuple):
+            raise TypeError("recomputed must be a tuple")
+        if self.passed != (not self.reasons):
+            raise ValueError("passed must equal (no failure reasons)")
 
 
 def verify_phase_alignment_record(
@@ -99,10 +137,11 @@ def verify_phase_alignment_record(
     ``passed: True``) yield ``passed=False``. Wrong-type inputs raise
     ``TypeError`` per the design-by-contract precondition. Sample comparison
     scales ``abs_tol`` by ``max(1, |expected|)`` so the tolerance is relative
-    to the recomputed magnitude, never a bare absolute.
+    to the recomputed magnitude, never a bare absolute. A record that carries
+    no samples has no evidence to verify and is therefore not ``passed``.
     """
-    rel_tol = _checked_float("rel_tol", rel_tol, minimum=0.0)
-    abs_tol = _checked_float("abs_tol", abs_tol, minimum=0.0)
+    rel_tol = _checked_float("rel_tol", rel_tol, minimum=0.0, maximum=MAX_REL_TOL)
+    abs_tol = _checked_float("abs_tol", abs_tol, minimum=0.0, maximum=MAX_ABS_TOL)
     if not isinstance(record, Mapping):
         raise TypeError("record must be a mapping")
     reasons: list[str] = []
@@ -119,6 +158,9 @@ def verify_phase_alignment_record(
     samples = record.get("samples", ())
     if not isinstance(samples, Sequence) or isinstance(samples, (str, bytes)):
         raise TypeError("record samples must be a sequence of mappings")
+    if not samples:
+        reasons.append("record carries no samples, so it has no verified evidence")
+        return PhaseAlignmentVerification(False, tuple(reasons), ())
     for item in samples:
         if not isinstance(item, Mapping):
             raise TypeError("sample record must be a mapping")

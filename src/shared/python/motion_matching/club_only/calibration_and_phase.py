@@ -330,7 +330,9 @@ class PhaseAlignmentMap:
         else:
             t0, t1, p0, p1 = ti, tf, self.phi_impact, 1.0
         slope = (p1 - p0) / (t1 - t0)
-        return float(np.clip(p0 + slope * (t - t0), 0.0, 1.0)), float(slope)
+        frac = (t - t0) / (t1 - t0)
+        value = (1.0 - frac) * p0 + frac * p1
+        return float(np.clip(value, 0.0, 1.0)), float(slope)
 
     def evaluate_tour_prior(
         self,

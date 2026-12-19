@@ -12,6 +12,7 @@ from src.shared.python.motion_matching.club_only.calibration_and_phase import (
 )
 from src.shared.python.motion_matching.club_only.phase_alignment import (
     PhaseAlignmentMap as PhaseAlignmentModuleMap,
+    PhaseAlignmentVerification,
     phase_alignment_from_record,
     phase_alignment_to_record,
     verify_phase_alignment_record,
@@ -179,3 +180,57 @@ def test_verifier_passes_genuine_negative_time_sample() -> None:
     record["passed"] = True
     result = verify_phase_alignment_record(record)
     assert result.passed is True
+
+
+def test_record_layer_refuses_self_declared_slope_envelope() -> None:
+    forged = phase_alignment_to_record(_valid_map())
+    forged["slope_min"] = 1.0e-4
+    forged["slope_max"] = 500.0
+    forged["passed"] = True
+    with pytest.raises(ValueError, match="slope"):
+        phase_alignment_from_record(forged)
+    verdict = verify_phase_alignment_record(forged)
+    assert verdict.passed is False
+    assert any("slope" in reason for reason in verdict.reasons)
+
+
+def test_verifier_refuses_record_without_samples() -> None:
+    record = phase_alignment_to_record(_valid_map())
+    record["passed"] = True
+    result = verify_phase_alignment_record(record)
+    assert result.passed is False
+    assert result.recomputed == ()
+    assert any("sample" in reason for reason in result.reasons)
+
+
+@pytest.mark.parametrize("kwargs", [{"rel_tol": 1.0}, {"abs_tol": 1.0e-6}])
+def test_verifier_refuses_widened_tolerances(kwargs: dict[str, float]) -> None:
+    with pytest.raises(ValueError, match="tol"):
+        verify_phase_alignment_record(phase_alignment_to_record(_valid_map()), **kwargs)
+
+
+def test_record_layer_wraps_oversized_integer_as_value_error() -> None:
+    record = phase_alignment_to_record(_valid_map())
+    record["t_top_s"] = 10**400
+    with pytest.raises(ValueError, match="t_top_s"):
+        phase_alignment_from_record(record)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"passed": True, "reasons": ("contradiction",)},
+        {"passed": True, "reasons": ["mutable"]},
+        {"passed": False, "reasons": ()},
+    ],
+)
+def test_verification_dto_refuses_contradiction_and_mutable_reasons(
+    kwargs: dict[str, object],
+) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        PhaseAlignmentVerification(recomputed=(), **kwargs)  # type: ignore[arg-type]
+
+
+def test_evaluate_phase_is_exact_at_interior_knot() -> None:
+    m = CanonicalPhaseAlignmentMap(0.0, 0.3, 0.7, 1.4, phi_top=0.7, phi_impact=0.75)
+    assert m.evaluate_phase(0.3)[0] == 0.7
