@@ -332,6 +332,8 @@ def test_ac04_ledger_invariants_and_fail_closed_verify() -> None:
         (("upper", 1), ("lower", 0)),
         (("lower", True),),
         (("lower", -1),),
+        ((np.array(["lower"]), 0),),
+        ((np.array(["upper", "lower"]), 0),),
     ],
 )
 def test_ac04_ledger_rejects_duplicate_or_unordered_active_bounds(

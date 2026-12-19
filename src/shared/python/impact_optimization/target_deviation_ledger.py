@@ -122,7 +122,7 @@ def _require_active_bounds(bounds: object) -> tuple[tuple[str, int], ...]:
         )
         kind, idx = entry
         _require(
-            kind in ("lower", "upper"),
+            isinstance(kind, str) and kind in ("lower", "upper"),
             f"active bound kind must be 'lower' or 'upper', got {kind!r}",
         )
         _require(
