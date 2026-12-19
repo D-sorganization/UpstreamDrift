@@ -348,6 +348,28 @@ def test_builder_and_inputs_reject_bool_wrong_types_and_raw_smuggling() -> None:
             clock_sync=m1,
             swings=("bad",),  # type: ignore[arg-type]
         )
-    for bad_meta in ({"contains_raw_capture": True}, {"imu_raw_samples": [1]}):
+    for bad_meta in (
+        {"contains_raw_capture": True},
+        {"imu_raw_samples": [1]},
+        {"path": "C:/Users/dev/cap.json"},
+    ):
         with pytest.raises(hcs.ManifestSanitizationError):
             hcs.sanitize_manifest_mapping(bad_meta)
+
+
+def test_rejects_complex_and_non_json_numpy_scalars() -> None:
+    good = _two_tap_model()
+    with pytest.raises(hcs.ClockSyncContractError):
+        _fit((), session_span_s=np.complex128(1.0 + 2.0j))  # type: ignore[arg-type]
+    for bad_val in (np.int64(8), np.float32(8.0), np.complex128(8.0 + 1.0j)):
+        forged = dataclasses.replace(good, offset_at_ref_s=bad_val)  # type: ignore[arg-type]
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(forged)
+        forged_sw = (_Sw(_SWID, 25 * _G, bad_val, "swings/s.json", 512, "a" * 64),)  # type: ignore[arg-type]
+        with pytest.raises(hcs.ClockSyncContractError):
+            _bld(
+                session_id=_SID,
+                bundle_created_rx_host_ns=120 * _G,
+                clock_sync=good,
+                swings=forged_sw,
+            )

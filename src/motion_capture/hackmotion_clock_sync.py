@@ -30,7 +30,7 @@ _MAC_RE = re.compile(
     r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_PATH_RE = re.compile(r"^(?:[/~\\])|(?:file://|[A-Za-z]:\\|\\\\|(?:^|/)\.\.(?:/|$))")
+_PATH_RE = re.compile(r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|/)\.\.(?:/|$))")
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _BAD_K_PARTS = ("serial", "bdaddr", "btaddr")
@@ -64,11 +64,17 @@ def _pos_int(val: object, name: str) -> int:
     return val
 
 
-def _fin_f(val: object, name: str, *, non_neg: bool = True) -> float:
+def _fin_f(
+    val: object, name: str, *, non_neg: bool = True, json_num: bool = False
+) -> float:
     if isinstance(val, (bool, np.bool_)) or not isinstance(
-        val, (int, float, np.number)
+        val, (int, float, np.integer, np.floating)
     ):
         raise ClockSyncContractError(f"{name} not numeric", val, ct="pre-condition")
+    if json_num and not isinstance(val, (int, float)):
+        raise ClockSyncContractError(
+            f"{name} not JSON numeric", val, ct="pre-condition"
+        )
     try:
         fv = float(val)
     except OverflowError as exc:
@@ -391,18 +397,20 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     _guard(len(m.residuals_s) == m.anchor_count, "residual count != anchors", m)
     _pos_int(m.ref_rx_host_ns, "ref_rx_host_ns")
     _pos_int(m.ref_sensor_ns, "ref_sensor_ns")
-    _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False)
-    drift = _fin_f(m.drift_ppm, "drift_ppm", non_neg=False)
-    res_vals = [_fin_f(r, "residual", non_neg=False) for r in m.residuals_s]
+    _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False, json_num=True)
+    drift = _fin_f(m.drift_ppm, "drift_ppm", non_neg=False, json_num=True)
+    res_vals = [
+        _fin_f(r, "residual", non_neg=False, json_num=True) for r in m.residuals_s
+    ]
     if m.sync_label == "anchored_1tap_offset_only":
         _guard(
             drift == 0.0 and res_vals == [0.0], "1-tap must have zero drift/residual", m
         )
     else:
         _guard(abs(drift) <= 500.0, "drift_ppm out of bounds", drift)
-    rms = _fin_f(m.rms_residual_s, "rms_residual_s")
-    mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s")
-    unc = _fin_f(m.uncertainty_s, "uncertainty_s")
+    rms = _fin_f(m.rms_residual_s, "rms_residual_s", json_num=True)
+    mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s", json_num=True)
+    unc = _fin_f(m.uncertainty_s, "uncertainty_s", json_num=True)
     exp_mx = max((abs(r) for r in res_vals), default=0.0)
     exp_rms = math.sqrt(math.fsum(r * r for r in res_vals) / len(res_vals))
     _guard(
@@ -484,7 +492,12 @@ def _validate_swings(
         seen.add(sw_id)
         _pos_int(sw.swing_mark_rx_host_ns, f"sw[{i}].rx")
         if sw.estimated_impact_host_offset_s is not None:
-            _fin_f(sw.estimated_impact_host_offset_s, "offset_s", non_neg=False)
+            _fin_f(
+                sw.estimated_impact_host_offset_s,
+                "offset_s",
+                non_neg=False,
+                json_num=True,
+            )
         rp = sw.artifact_relpath
         ok_p = (
             isinstance(rp, str)
