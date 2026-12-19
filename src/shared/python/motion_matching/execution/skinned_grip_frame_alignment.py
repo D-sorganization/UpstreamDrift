@@ -1,0 +1,347 @@
+"""Skinned-hand clubface-squared grip frame and forearm-cut alignment validator.
+
+Implements offline Design-by-Contract (DbC) validation for the skinned-human
+hand visual backend in Z-up right-handed SI coordinates (Refs #15251).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import numpy as np
+
+
+class GripFrameAlignmentError(ValueError):
+    """Raised when skinned grip frame alignment preconditions are violated."""
+
+
+@dataclass(frozen=True, slots=True)
+class GripFrameAlignmentPolicy:
+    """Tolerance policy for skinned grip frame and forearm-cut alignment."""
+
+    face_ortho_tol_deg: float = 0.5
+    max_wrist_cut_gap_m: float = 0.002
+    max_cut_normal_tilt_deg: float = 5.0
+    physics_atol: float = 1e-12
+
+
+@dataclass(frozen=True, slots=True)
+class WristCutPair:
+    """Forearm and skinned wrist cut-plane positions (m) and unit normals."""
+
+    forearm_wrist_m: np.ndarray
+    skinned_wrist_m: np.ndarray
+    forearm_cut_normal: np.ndarray
+    wrist_cut_normal: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class VisualGeomSpec:
+    """Visual-only geom record that must remain massless and non-colliding."""
+
+    name: str
+    contype: int
+    conaffinity: int
+    mass_kg: float
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsParityBundle:
+    """Baseline vs. candidate physics arrays and grip contact parameters."""
+
+    baseline_grip_contact: Mapping[str, float]
+    candidate_grip_contact: Mapping[str, float]
+    baseline_body_mass_kg: np.ndarray
+    candidate_body_mass_kg: np.ndarray
+    baseline_body_inertia_kgm2: np.ndarray
+    candidate_body_inertia_kgm2: np.ndarray
+    baseline_jnt_range_rad: np.ndarray
+    candidate_jnt_range_rad: np.ndarray
+    baseline_qfrc_inverse: np.ndarray
+    candidate_qfrc_inverse: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class GripFrameAlignmentObservation:
+    """Read-only observation bundle for skinned-hand grip frame alignment."""
+
+    coordinate_frame: str
+    units: str
+    handedness: str
+    hand_visual_backend: str
+    nq: int
+    address_square_face_roll_deg: float
+    shaft_axis_unit: np.ndarray
+    clubface_normal_unit: np.ndarray
+    hand_dorsal_axis_unit: np.ndarray
+    grasp_rotation: np.ndarray
+    lead_wrist: WristCutPair
+    trail_wrist: WristCutPair
+    visual_geoms: tuple[VisualGeomSpec, ...]
+    physics: PhysicsParityBundle
+
+
+@dataclass(frozen=True, slots=True)
+class GripFrameAlignmentReport:
+    """Immutable validation report for skinned grip frame alignment."""
+
+    passed: bool
+    failed_checks: tuple[str, ...]
+    face_ortho_error_deg: float
+    max_wrist_cut_gap_m: float
+    max_cut_normal_tilt_deg: float
+    max_physics_delta: float
+
+
+def _require_strict_int(value: object, name: str) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise GripFrameAlignmentError(
+            f"{name} must be a non-bool integer, got {type(value).__name__}"
+        )
+    return int(value)
+
+
+def _require_finite_float(
+    value: object,
+    name: str,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise GripFrameAlignmentError(
+            f"{name} must be a real number, got {type(value).__name__}"
+        )
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise GripFrameAlignmentError(
+            f"{name} is not representable as a finite float, got {value!r}"
+        ) from exc
+    if not np.isfinite(val):
+        raise GripFrameAlignmentError(f"{name} must be finite, got {val}")
+    if min_val is not None and val < min_val:
+        raise GripFrameAlignmentError(f"{name} must be >= {min_val}, got {val}")
+    if max_val is not None and val > max_val:
+        raise GripFrameAlignmentError(f"{name} must be <= {max_val}, got {val}")
+    return val
+
+
+def _require_numeric_array(
+    arr: object, name: str, *, shape: tuple[int, ...] | None = None
+) -> np.ndarray:
+    if not isinstance(arr, np.ndarray):
+        raise GripFrameAlignmentError(
+            f"{name} must be a numpy.ndarray, got {type(arr).__name__}"
+        )
+    if (
+        arr.dtype == np.bool_
+        or arr.dtype == object
+        or not np.issubdtype(arr.dtype, np.number)
+        or np.issubdtype(arr.dtype, np.complexfloating)
+    ):
+        raise GripFrameAlignmentError(f"{name} has invalid dtype {arr.dtype}")
+    if shape is not None and arr.shape != shape:
+        raise GripFrameAlignmentError(
+            f"{name} must have shape {shape}, got {arr.shape}"
+        )
+    out = np.asarray(arr, dtype=np.float64)
+    if not np.all(np.isfinite(out)):
+        raise GripFrameAlignmentError(f"{name} contains non-finite values")
+    return out
+
+
+def _require_unit_vec3(arr: object, name: str) -> np.ndarray:
+    vec = _require_numeric_array(arr, name, shape=(3,))
+    norm = float(np.linalg.norm(vec))
+    if abs(norm - 1.0) > 1e-6:
+        raise GripFrameAlignmentError(f"{name} must be unit-length (norm={norm})")
+    return vec
+
+
+def _check_wrist_pair(pair: object, name: str) -> tuple[float, float]:
+    if not isinstance(pair, WristCutPair):
+        raise GripFrameAlignmentError(f"{name} must be a WristCutPair")
+    p_forearm = _require_numeric_array(
+        pair.forearm_wrist_m, f"{name}.forearm_wrist_m", shape=(3,)
+    )
+    p_skinned = _require_numeric_array(
+        pair.skinned_wrist_m, f"{name}.skinned_wrist_m", shape=(3,)
+    )
+    n_forearm = _require_unit_vec3(
+        pair.forearm_cut_normal, f"{name}.forearm_cut_normal"
+    )
+    n_skinned = _require_unit_vec3(pair.wrist_cut_normal, f"{name}.wrist_cut_normal")
+    gap_m = float(np.linalg.norm(p_forearm - p_skinned))
+    dot_n = float(np.clip(np.dot(n_forearm, n_skinned), -1.0, 1.0))
+    tilt_deg = float(np.rad2deg(np.arccos(dot_n)))
+    return gap_m, tilt_deg
+
+
+def _compute_physics_delta(physics: object) -> float:
+    if not isinstance(physics, PhysicsParityBundle):
+        raise GripFrameAlignmentError("physics must be a PhysicsParityBundle")
+    if not isinstance(physics.baseline_grip_contact, Mapping) or not isinstance(
+        physics.candidate_grip_contact, Mapping
+    ):
+        raise GripFrameAlignmentError("grip_contact parameters must be mappings")
+    if set(physics.baseline_grip_contact.keys()) != set(
+        physics.candidate_grip_contact.keys()
+    ):
+        raise GripFrameAlignmentError(
+            "baseline and candidate grip_contact keys must match"
+        )
+
+    max_delta = 0.0
+    for key, b_raw in physics.baseline_grip_contact.items():
+        b_val = _require_finite_float(b_raw, f"baseline_grip_contact[{key}]")
+        c_val = _require_finite_float(
+            physics.candidate_grip_contact[key], f"candidate_grip_contact[{key}]"
+        )
+        max_delta = max(max_delta, abs(b_val - c_val))
+
+    array_pairs = (
+        ("body_mass_kg", physics.baseline_body_mass_kg, physics.candidate_body_mass_kg),
+        (
+            "body_inertia_kgm2",
+            physics.baseline_body_inertia_kgm2,
+            physics.candidate_body_inertia_kgm2,
+        ),
+        (
+            "jnt_range_rad",
+            physics.baseline_jnt_range_rad,
+            physics.candidate_jnt_range_rad,
+        ),
+        ("qfrc_inverse", physics.baseline_qfrc_inverse, physics.candidate_qfrc_inverse),
+    )
+    for label, b_arr_raw, c_arr_raw in array_pairs:
+        b_arr = _require_numeric_array(b_arr_raw, f"baseline_{label}")
+        c_arr = _require_numeric_array(
+            c_arr_raw, f"candidate_{label}", shape=b_arr.shape
+        )
+        if b_arr.size > 0:
+            max_delta = max(max_delta, float(np.max(np.abs(b_arr - c_arr))))
+    return max_delta
+
+
+def _validate_preconditions(
+    obs: GripFrameAlignmentObservation,
+    policy: GripFrameAlignmentPolicy,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if not isinstance(obs, GripFrameAlignmentObservation):
+        raise GripFrameAlignmentError("obs must be a GripFrameAlignmentObservation")
+    if not isinstance(policy, GripFrameAlignmentPolicy):
+        raise GripFrameAlignmentError("policy must be a GripFrameAlignmentPolicy")
+
+    _require_finite_float(
+        policy.face_ortho_tol_deg, "policy.face_ortho_tol_deg", min_val=0.0
+    )
+    _require_finite_float(
+        policy.max_wrist_cut_gap_m, "policy.max_wrist_cut_gap_m", min_val=0.0
+    )
+    _require_finite_float(
+        policy.max_cut_normal_tilt_deg, "policy.max_cut_normal_tilt_deg", min_val=0.0
+    )
+    _require_finite_float(policy.physics_atol, "policy.physics_atol", min_val=0.0)
+
+    if obs.coordinate_frame != "z_up_rh":
+        raise GripFrameAlignmentError(
+            f"coordinate_frame must be 'z_up_rh', got {obs.coordinate_frame!r}"
+        )
+    if obs.units != "SI_meters":
+        raise GripFrameAlignmentError(f"units must be 'SI_meters', got {obs.units!r}")
+    if obs.handedness not in {"right", "left"}:
+        raise GripFrameAlignmentError(
+            f"handedness must be 'right' or 'left', got {obs.handedness!r}"
+        )
+    if obs.hand_visual_backend != "skinned_human":
+        raise GripFrameAlignmentError(
+            f"hand_visual_backend must be 'skinned_human', got {obs.hand_visual_backend!r}"
+        )
+    if _require_strict_int(obs.nq, "nq") != 52:
+        raise GripFrameAlignmentError(f"nq must be 52, got {obs.nq!r}")
+    _require_finite_float(
+        obs.address_square_face_roll_deg,
+        "address_square_face_roll_deg",
+        min_val=-180.0,
+        max_val=180.0,
+    )
+
+    shaft = _require_unit_vec3(obs.shaft_axis_unit, "shaft_axis_unit")
+    face = _require_unit_vec3(obs.clubface_normal_unit, "clubface_normal_unit")
+    dorsal = _require_unit_vec3(obs.hand_dorsal_axis_unit, "hand_dorsal_axis_unit")
+    if float(np.linalg.norm(np.cross(shaft, face))) <= 1e-6:
+        raise GripFrameAlignmentError(
+            "shaft_axis_unit and clubface_normal_unit must not be collinear"
+        )
+
+    rot = _require_numeric_array(obs.grasp_rotation, "grasp_rotation", shape=(3, 3))
+    ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3, dtype=np.float64))))
+    det_err = abs(float(np.linalg.det(rot)) - 1.0)
+    if ortho_err > 1e-12 or det_err > 1e-12:
+        raise GripFrameAlignmentError(
+            f"grasp_rotation must be in SO(3) within 1e-12 (ortho_err={ortho_err}, det_err={det_err})"
+        )
+    return shaft, face, dorsal
+
+
+def validate_skinned_grip_frame_alignment(
+    obs: GripFrameAlignmentObservation,
+    policy: GripFrameAlignmentPolicy = GripFrameAlignmentPolicy(),
+) -> GripFrameAlignmentReport:
+    """Validate skinned-hand clubface-squared grip frame and forearm-cut alignment."""
+    shaft, face, dorsal = _validate_preconditions(obs, policy)
+
+    proj = face - float(np.dot(face, shaft)) * shaft
+    e_target = proj / float(np.linalg.norm(proj))
+    dot_dorsal = float(np.clip(np.dot(dorsal, e_target), -1.0, 1.0))
+    face_ortho_error_deg = abs(float(np.rad2deg(np.arccos(dot_dorsal))) - 90.0)
+
+    lead_gap, lead_tilt = _check_wrist_pair(obs.lead_wrist, "lead_wrist")
+    trail_gap, trail_tilt = _check_wrist_pair(obs.trail_wrist, "trail_wrist")
+    max_wrist_cut_gap_m = max(lead_gap, trail_gap)
+    max_cut_normal_tilt_deg = max(lead_tilt, trail_tilt)
+
+    if not obs.visual_geoms:
+        raise GripFrameAlignmentError("visual_geoms must be non-empty")
+    geom_isolated = True
+    for idx, geom in enumerate(obs.visual_geoms):
+        if not isinstance(geom, VisualGeomSpec):
+            raise GripFrameAlignmentError(
+                f"visual_geoms[{idx}] must be a VisualGeomSpec"
+            )
+        contype = _require_strict_int(geom.contype, f"visual_geoms[{idx}].contype")
+        conaffinity = _require_strict_int(
+            geom.conaffinity, f"visual_geoms[{idx}].conaffinity"
+        )
+        mass_kg = _require_finite_float(
+            geom.mass_kg, f"visual_geoms[{idx}].mass_kg", min_val=0.0
+        )
+        if contype != 0 or conaffinity != 0 or mass_kg != 0.0:
+            geom_isolated = False
+
+    max_physics_delta = _compute_physics_delta(obs.physics)
+
+    failed: list[str] = []
+    if face_ortho_error_deg > policy.face_ortho_tol_deg:
+        failed.append("clubface_dorsal_orthogonality")
+    if max_wrist_cut_gap_m > policy.max_wrist_cut_gap_m:
+        failed.append("forearm_wrist_cut_gap")
+    if max_cut_normal_tilt_deg > policy.max_cut_normal_tilt_deg:
+        failed.append("forearm_wrist_cut_normal")
+    if not geom_isolated:
+        failed.append("visual_geom_isolation")
+    if max_physics_delta > policy.physics_atol:
+        failed.append("grip_contact_physics_invariance")
+
+    return GripFrameAlignmentReport(
+        passed=len(failed) == 0,
+        failed_checks=tuple(failed),
+        face_ortho_error_deg=face_ortho_error_deg,
+        max_wrist_cut_gap_m=max_wrist_cut_gap_m,
+        max_cut_normal_tilt_deg=max_cut_normal_tilt_deg,
+        max_physics_delta=max_physics_delta,
+    )
