@@ -133,6 +133,10 @@ class SubjectProfile:
         return resolve_capture(capture_id, data_dir=data_dir)
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the canonical JSON-serialisable record for this profile.
+
+        Postcondition: ``SubjectProfile.from_dict(self.to_dict()) == self``.
+        """
         return {
             "profile_id": self.profile_id,
             "height_m": self.height_m,
