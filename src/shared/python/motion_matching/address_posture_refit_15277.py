@@ -9,6 +9,14 @@ thoracic]``; ``flexion_sign`` maps each to flexion-positive space. Spine:
 <= ``hand_closure_max_err_m``. Feet: returned as copies, checked finite,
 SO(3) and on the reference stance. Linearised kinematics only: callers re-run forward
 kinematics to confirm closure; nothing here qualifies dynamics.
+
+All contract violations raise :class:`AddressRefitSettingsError` (settings) or
+:class:`AddressRefitConstraintError` (state/result) -- never a raw
+``ValueError``/``TypeError`` -- including under ``python -O``. Inputs are
+rejected pre-coercion when bool, object, complex or non-finite. Driven
+segments must end inside their neutral band; a zero-weight segment is held
+exactly unchanged by design and reported via ``in_band`` rather than driven.
+Returned arrays are read-only with ``-0.0`` normalised to ``+0.0``.
 """
 
 from __future__ import annotations
@@ -29,6 +37,8 @@ FRAME_ID, UNITS = "z_up_rh", "SI"
 SEGMENTS = ("lumbar", "thoracic")
 FEET = ("lead", "trail")
 _HAND_ROWS = {"lead": slice(0, 3), "trail": slice(3, 6)}
+_SO3_TOL_MAX = 1e-6
+_ARM_STEP_CAP_DEFAULT_RAD = 0.5
 
 
 class AddressRefitSettingsError(ValueError):
@@ -37,6 +47,46 @@ class AddressRefitSettingsError(ValueError):
 
 class AddressRefitConstraintError(ValueError):
     """The refit cannot meet a posture, grip or stance constraint."""
+
+
+def _scalar(value: Any, name: str, *, positive: bool = False) -> float:
+    """Finite real scalar as float; bool/non-numeric rejected pre-coercion."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise AddressRefitSettingsError(f"{name} must be a number, got {value!r}")
+    out = float(value)
+    if not math.isfinite(out) or (positive and out <= 0.0):
+        raise AddressRefitSettingsError(f"{name} is out of range: {value!r}")
+    return out
+
+
+def _numeric_array(value: Any, shape: tuple[int, ...], name: str) -> Array:
+    """Real finite float64 copy of ``value``; bool/object/complex rejected first."""
+    try:
+        arr = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise AddressRefitConstraintError(f"{name} must be a numeric array") from exc
+    if arr.dtype.kind not in "fiu":
+        raise AddressRefitConstraintError(
+            f"{name} must be real numeric, got dtype {arr.dtype}"
+        )
+    if arr.shape != shape:
+        raise AddressRefitConstraintError(
+            f"{name} must have shape {shape}, got {arr.shape}"
+        )
+    out = arr.astype(np.float64, copy=True)
+    if not np.all(np.isfinite(out)):
+        raise AddressRefitConstraintError(f"{name} must be finite")
+    out[out == 0.0] = 0.0
+    return out
+
+
+def _freeze(arr: Array) -> Array:
+    """Read-only float64 copy with ``-0.0`` normalised to ``+0.0``."""
+    out = np.where(arr == 0.0, 0.0, arr).astype(np.float64, copy=True)
+    out.setflags(write=False)
+    return out
 
 
 @dataclass(frozen=True)
@@ -51,9 +101,34 @@ class SegmentSettings:
     weight: float
     flexion_sign: float
 
+    def __post_init__(self) -> None:
+        for name in (
+            "target_rad",
+            "neutral_min_rad",
+            "neutral_max_rad",
+            "rom_min_rad",
+            "rom_max_rad",
+            "weight",
+            "flexion_sign",
+        ):
+            object.__setattr__(self, name, _scalar(getattr(self, name), name))
+        if not (
+            self.rom_min_rad
+            < self.neutral_min_rad
+            <= self.target_rad
+            <= self.neutral_max_rad
+            < self.rom_max_rad
+        ):
+            raise AddressRefitSettingsError(
+                "need rom_min < neutral_min <= target <= neutral_max < rom_max"
+            )
+        if self.weight < 0.0 or self.flexion_sign not in (1.0, -1.0):
+            raise AddressRefitSettingsError("weight >= 0 and flexion_sign +/-1")
+
     def in_band(self, q: float) -> bool:
         """Whether model coordinate ``q`` lies in the neutral band."""
-        return self.neutral_min_rad <= self.flexion_sign * q <= self.neutral_max_rad
+        value = _scalar(q, "q") * self.flexion_sign
+        return self.neutral_min_rad <= value <= self.neutral_max_rad
 
 
 @dataclass(frozen=True)
@@ -65,6 +140,22 @@ class SolverSettings:
     tol_rad: float
     max_iterations: int
     arm_damping: float
+    # Bound on the single linearised arm step (rad); payloads may override.
+    arm_step_cap_rad: float = _ARM_STEP_CAP_DEFAULT_RAD
+
+    def __post_init__(self) -> None:
+        for name in (
+            "damping",
+            "step_cap_rad",
+            "tol_rad",
+            "arm_damping",
+            "arm_step_cap_rad",
+        ):
+            object.__setattr__(
+                self, name, _scalar(getattr(self, name), name, positive=True)
+            )
+        if type(self.max_iterations) is not int or self.max_iterations < 1:
+            raise AddressRefitSettingsError("max_iterations must be an int >= 1")
 
 
 @dataclass(frozen=True)
@@ -76,6 +167,16 @@ class RigSettings:
     foot_rot_max_drift_rad: float
     so3_tol: float
 
+    def __post_init__(self) -> None:
+        for name in fields(self):
+            object.__setattr__(
+                self,
+                name.name,
+                _scalar(getattr(self, name.name), name.name, positive=True),
+            )
+        if self.so3_tol > _SO3_TOL_MAX:
+            raise AddressRefitSettingsError(f"so3_tol must be <= {_SO3_TOL_MAX}")
+
 
 @dataclass(frozen=True)
 class AddressRefitSettings:
@@ -84,6 +185,16 @@ class AddressRefitSettings:
     segments: Mapping[str, SegmentSettings]
     solver: SolverSettings
     rig: RigSettings
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.segments, Mapping)
+            or set(self.segments) != set(SEGMENTS)
+            or not all(isinstance(s, SegmentSettings) for s in self.segments.values())
+            or not isinstance(self.solver, SolverSettings)
+            or not isinstance(self.rig, RigSettings)
+        ):
+            raise AddressRefitSettingsError("segments/solver/rig are inconsistent")
 
 
 @dataclass(frozen=True)
@@ -128,26 +239,20 @@ def _section(payload: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 
 def _number(section: Mapping[str, Any], key: str, *, positive: bool = False) -> float:
-    raw = section.get(key)
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        raise AddressRefitSettingsError(f"{key} must be a number, got {raw!r}")
-    if not math.isfinite(raw) or (positive and raw <= 0.0):
-        raise AddressRefitSettingsError(f"{key} is out of range: {raw!r}")
-    return float(raw)
+    return _scalar(section.get(key), key, positive=positive)
 
 
 def _parse_segment(name: str, section: Mapping[str, Any]) -> SegmentSettings:
-    keys = ("target_rad", "neutral_min_rad", "neutral_max_rad")
-    target, lo, hi = (_number(section, k) for k in keys)
-    rom_lo, rom_hi = _number(section, "rom_min_rad"), _number(section, "rom_max_rad")
-    if not rom_lo < lo <= target <= hi < rom_hi:
-        raise AddressRefitSettingsError(
-            f"{name}: need rom_min < neutral_min <= target <= neutral_max < rom_max"
-        )
-    weight, sign = _number(section, "weight"), _number(section, "flexion_sign")
-    if weight < 0.0 or sign not in (1.0, -1.0):
-        raise AddressRefitSettingsError(f"{name}: weight >= 0 and sign +/-1")
-    return SegmentSettings(target, lo, hi, rom_lo, rom_hi, weight, sign)
+    del name  # validation lives in SegmentSettings.__post_init__
+    return SegmentSettings(
+        _number(section, "target_rad"),
+        _number(section, "neutral_min_rad"),
+        _number(section, "neutral_max_rad"),
+        _number(section, "rom_min_rad"),
+        _number(section, "rom_max_rad"),
+        _number(section, "weight"),
+        _number(section, "flexion_sign"),
+    )
 
 
 def _positive(cls: type[Any], section: Mapping[str, Any]) -> dict[str, float]:
@@ -155,10 +260,19 @@ def _positive(cls: type[Any], section: Mapping[str, Any]) -> dict[str, float]:
 
 
 def _parse_solver(section: Mapping[str, Any]) -> SolverSettings:
-    values: dict[str, Any] = _positive(SolverSettings, section)
-    if values["max_iterations"] != int(values["max_iterations"]):
+    raw = section.get("max_iterations")
+    if type(raw) is not int:
         raise AddressRefitSettingsError("max_iterations must be an integer")
-    return SolverSettings(**{**values, "max_iterations": int(values["max_iterations"])})
+    return SolverSettings(
+        damping=_number(section, "damping", positive=True),
+        step_cap_rad=_number(section, "step_cap_rad", positive=True),
+        tol_rad=_number(section, "tol_rad", positive=True),
+        max_iterations=raw,
+        arm_damping=_number(section, "arm_damping", positive=True),
+        arm_step_cap_rad=_number(section, "arm_step_cap_rad", positive=True)
+        if "arm_step_cap_rad" in section
+        else _ARM_STEP_CAP_DEFAULT_RAD,
+    )
 
 
 def parse_address_refit_settings(payload: Mapping[str, Any]) -> AddressRefitSettings:
@@ -181,18 +295,28 @@ def parse_address_refit_settings(payload: Mapping[str, Any]) -> AddressRefitSett
     )
 
 
-def _check_shapes(state: AddressRefitState) -> None:
-    n_arm = int(np.size(state.arm_q))
-    expected = {
-        "spine_q": (state.spine_q, (2,)),
-        "arm_q": (state.arm_q, (n_arm,)),
-        "hand_error_m": (state.hand_error_m, (6,)),
-        "spine_jacobian": (state.spine_jacobian, (6, 2)),
-        "arm_jacobian": (state.arm_jacobian, (6, n_arm)),
+def _validated_arrays(state: AddressRefitState) -> dict[str, Array]:
+    """Pre-coercion-validated float64 copies of every state array."""
+    if not isinstance(state, AddressRefitState):
+        raise AddressRefitConstraintError("state must be an AddressRefitState")
+    try:
+        arm_raw = np.asarray(state.arm_q)
+    except (TypeError, ValueError) as exc:
+        raise AddressRefitConstraintError("arm_q must be a numeric array") from exc
+    if arm_raw.dtype.kind not in "fiu" or arm_raw.ndim != 1:
+        raise AddressRefitConstraintError("arm_q must be a 1-D real numeric array")
+    n_arm = int(arm_raw.size)
+    if n_arm < 1:
+        raise AddressRefitConstraintError("arm_q must have at least one DOF")
+    return {
+        "spine_q": _numeric_array(state.spine_q, (2,), "spine_q"),
+        "arm_q": _numeric_array(state.arm_q, (n_arm,), "arm_q"),
+        "hand_error_m": _numeric_array(state.hand_error_m, (6,), "hand_error_m"),
+        "spine_jacobian": _numeric_array(
+            state.spine_jacobian, (6, 2), "spine_jacobian"
+        ),
+        "arm_jacobian": _numeric_array(state.arm_jacobian, (6, n_arm), "arm_jacobian"),
     }
-    for name, (value, shape) in expected.items():
-        if np.shape(value) != shape or not np.all(np.isfinite(value)):
-            raise ValueError(f"{name} must be finite with shape {shape}")
 
 
 def _project_spine(spine_q: Array, settings: AddressRefitSettings) -> tuple[Array, int]:
@@ -211,47 +335,76 @@ def _project_spine(spine_q: Array, settings: AddressRefitSettings) -> tuple[Arra
         if np.all(np.abs(targets - theta)[driven] <= settings.solver.tol_rad):
             out = signs * theta
             out[~driven] = spine_q[~driven]  # exactly unchanged, no round-off
+            for idx, (seg, name) in enumerate(zip(segs, SEGMENTS, strict=True)):
+                if driven[idx] and not seg.in_band(float(out[idx])):
+                    raise AddressRefitConstraintError(
+                        f"{name} converged outside its neutral band"
+                    )
+                if not seg.rom_min_rad <= signs[idx] * out[idx] <= seg.rom_max_rad:
+                    raise AddressRefitConstraintError(f"{name} ends outside its ROM")
             return out, iteration
         theta = theta + np.clip(gain * (targets - theta), -cap, cap)
     raise AddressRefitConstraintError("spine projection did not converge")
 
 
 def _compensate_arms(
-    state: AddressRefitState, spine_delta: Array, arm_damping: float
+    hand_error_m: Array,
+    spine_jacobian: Array,
+    arm_jacobian: Array,
+    spine_delta: Array,
+    arm_damping: float,
+    arm_step_cap_rad: float,
 ) -> tuple[Array, Array]:
-    """Damped minimum-norm arm step and the predicted hand residual after it."""
-    j_arm = np.asarray(state.arm_jacobian, dtype=np.float64)
-    error = state.hand_error_m + state.spine_jacobian @ spine_delta
-    gram = j_arm @ j_arm.T + arm_damping * np.eye(6)
-    dq_arm = -j_arm.T @ np.linalg.solve(gram, error)
-    return dq_arm, error + j_arm @ dq_arm
+    """Damped minimum-norm arm step and the predicted hand residual after it.
+
+    The single linearised arm step is bounded by ``arm_step_cap_rad``; a
+    larger step would leave the small-angle regime the linearisation is
+    valid in and fails closed instead.
+    """
+    error = hand_error_m + spine_jacobian @ spine_delta
+    gram = arm_jacobian @ arm_jacobian.T + arm_damping * np.eye(6)
+    try:
+        dq_arm = -arm_jacobian.T @ np.linalg.solve(gram, error)
+    except np.linalg.LinAlgError as exc:
+        raise AddressRefitConstraintError("arm compensation is singular") from exc
+    if not np.all(np.isfinite(dq_arm)):
+        raise AddressRefitConstraintError("arm compensation is non-finite")
+    if float(np.max(np.abs(dq_arm))) > arm_step_cap_rad:
+        raise AddressRefitConstraintError(
+            "arm compensation step exceeds arm_step_cap_rad; "
+            "linearised step would leave the small-angle regime"
+        )
+    return dq_arm, error + arm_jacobian @ dq_arm
 
 
-def _check_foot(side: str, foot: FootPose, ref: FootPose, rig: RigSettings) -> None:
-    for pose in (foot, ref):
-        rot = np.asarray(pose.rotation, dtype=np.float64)
-        if rot.shape != (3, 3) or np.shape(pose.position_m) != (3,):
-            raise AddressRefitConstraintError(f"{side} foot needs (3,) and 3x3")
-        if not (np.all(np.isfinite(rot)) and np.all(np.isfinite(pose.position_m))):
-            raise AddressRefitConstraintError(f"{side} foot pose must be finite")
-        ortho = np.linalg.norm(rot.T @ rot - np.eye(3))
-        if ortho > rig.so3_tol or np.linalg.det(rot) <= 0.0:
-            raise AddressRefitConstraintError(f"{side} foot frame is not SO(3)")
-    drift = np.linalg.norm(np.subtract(foot.position_m, ref.position_m))
-    cos_turn = (np.trace(np.asarray(ref.rotation).T @ foot.rotation) - 1.0) / 2.0
-    turn = float(np.arccos(np.clip(cos_turn, -1.0, 1.0)))
-    if drift > rig.foot_pos_max_drift_m or turn > rig.foot_rot_max_drift_rad:
-        raise AddressRefitConstraintError(f"{side} foot is off its stance")
+def _validated_foot(side: str, pose: FootPose, rig: RigSettings) -> tuple[Array, Array]:
+    if not isinstance(pose, FootPose):
+        raise AddressRefitConstraintError(f"{side} foot must be a FootPose")
+    pos = _numeric_array(pose.position_m, (3,), f"{side} foot position_m")
+    rot = _numeric_array(pose.rotation, (3, 3), f"{side} foot rotation")
+    ortho = np.linalg.norm(rot.T @ rot - np.eye(3))
+    if ortho > rig.so3_tol or abs(float(np.linalg.det(rot)) - 1.0) > rig.so3_tol:
+        raise AddressRefitConstraintError(f"{side} foot frame is not SO(3)")
+    return pos, rot
 
 
 def _copy_feet(state: AddressRefitState, rig: RigSettings) -> dict[str, FootPose]:
+    if not isinstance(state.feet, Mapping) or not isinstance(
+        state.feet_reference, Mapping
+    ):
+        raise AddressRefitConstraintError("feet and feet_reference must be mappings")
     feet: dict[str, FootPose] = {}
     for side in FEET:
         if side not in state.feet or side not in state.feet_reference:
             raise AddressRefitConstraintError(f"{side} foot is missing")
-        foot = state.feet[side]
-        _check_foot(side, foot, state.feet_reference[side], rig)
-        feet[side] = FootPose(np.array(foot.position_m), np.array(foot.rotation))
+        pos, rot = _validated_foot(side, state.feet[side], rig)
+        ref_pos, ref_rot = _validated_foot(side, state.feet_reference[side], rig)
+        drift = float(np.linalg.norm(pos - ref_pos))
+        cos_turn = (float(np.trace(ref_rot.T @ rot)) - 1.0) / 2.0
+        turn = float(np.arccos(np.clip(cos_turn, -1.0, 1.0)))
+        if drift > rig.foot_pos_max_drift_m or turn > rig.foot_rot_max_drift_rad:
+            raise AddressRefitConstraintError(f"{side} foot is off its stance")
+        feet[side] = FootPose(_freeze(pos), _freeze(rot))
     return feet
 
 
@@ -260,28 +413,49 @@ def project_address_posture_refit(
 ) -> AddressRefitResult:
     """Refit the spine toward the settings' address posture, holding grip and feet.
 
-    Raises ``ValueError`` on bad shapes and :class:`AddressRefitConstraintError`
-    when the spine starts outside its ROM, a foot is off its stance, not SO(3)
-    or non-finite, the projection does not converge, or a hand cannot close.
-    Ensures driven segments within ``tol_rad`` of target, zero-weight segments and the
-    feet unchanged, and each hand residual <= ``hand_closure_max_err_m``.
+    Raises :class:`AddressRefitConstraintError` when the spine starts outside
+    its ROM, a driven segment ends outside its neutral band, a foot is off its
+    stance, not SO(3) or non-finite, the projection does not converge, the arm
+    step exceeds ``arm_step_cap_rad``, or a hand cannot close.
+    Ensures driven segments within ``tol_rad`` of target and in band, zero-weight
+    segments and the feet (position and rotation) unchanged, and each hand
+    residual <= ``hand_closure_max_err_m``.
     """
-    _check_shapes(state)
+    if not isinstance(settings, AddressRefitSettings):
+        raise AddressRefitConstraintError("settings must be an AddressRefitSettings")
+    arrays = _validated_arrays(state)
     feet = _copy_feet(state, settings.rig)
-    spine_in = np.asarray(state.spine_q, dtype=np.float64)
+    spine_in = arrays["spine_q"]
     spine_out, iterations = _project_spine(spine_in, settings)
     spine_delta = spine_out - spine_in
-    arm_damping = settings.solver.arm_damping
-    dq_arm, residual = _compensate_arms(state, spine_delta, arm_damping)
+    dq_arm, residual = _compensate_arms(
+        arrays["hand_error_m"],
+        arrays["spine_jacobian"],
+        arrays["arm_jacobian"],
+        spine_delta,
+        settings.solver.arm_damping,
+        settings.solver.arm_step_cap_rad,
+    )
     hand_after = {s: float(np.linalg.norm(residual[r])) for s, r in _HAND_ROWS.items()}
     if max(hand_after.values()) > settings.rig.hand_closure_max_err_m:
         raise AddressRefitConstraintError(f"grip cannot close: {hand_after}")
-    moved = [s for s in FEET if np.any(feet[s].position_m != state.feet[s].position_m)]
+    # Feet were validated in _copy_feet, so this post-check coercion is safe.
+    moved = [
+        s
+        for s in FEET
+        if not np.array_equal(
+            feet[s].position_m,
+            np.asarray(state.feet[s].position_m, dtype=np.float64),
+        )
+        or not np.array_equal(
+            feet[s].rotation, np.asarray(state.feet[s].rotation, dtype=np.float64)
+        )
+    ]
     ensure(not moved, "the refit must not move the feet", moved)
     return AddressRefitResult(
-        spine_q=spine_out,
-        spine_delta=spine_delta,
-        arm_q=np.asarray(state.arm_q, dtype=np.float64) + dq_arm,
+        spine_q=_freeze(spine_out),
+        spine_delta=_freeze(spine_delta),
+        arm_q=_freeze(arrays["arm_q"] + dq_arm),
         hand_error_after_m=hand_after,
         in_band={
             n: settings.segments[n].in_band(float(v))

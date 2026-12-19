@@ -11,9 +11,12 @@ import pytest
 
 from src.shared.python.motion_matching.address_posture_refit_15277 import (
     AddressRefitConstraintError,
+    AddressRefitSettings,
     AddressRefitSettingsError,
     AddressRefitState,
     FootPose,
+    RigSettings,
+    SolverSettings,
     parse_address_refit_settings,
     project_address_posture_refit,
 )
@@ -196,12 +199,11 @@ _MIRROR = {"lead": FootPose(np.array([0.2, 0.15, 0.0]), np.diag([1.0, 1.0, -1.0]
         {"feet": _foot("trail", yaw=0.05)},  # trail foot turned
         {"feet": {**_feet(), **_MIRROR}, "feet_reference": {**_feet(), **_MIRROR}},
         {"feet": {"lead": _feet()["lead"]}},  # trail foot missing
-        {"spine_jacobian": np.zeros((6, 3))},  # shape mismatch: plain ValueError
+        {"spine_jacobian": np.zeros((6, 3))},  # shape mismatch: typed error
     ],
 )
 def test_ac4_unmet_constraint_fails_closed(edits: dict[str, Any]) -> None:
-    error = ValueError if "spine_jacobian" in edits else AddressRefitConstraintError
-    with pytest.raises(error):
+    with pytest.raises(AddressRefitConstraintError):
         _refit(replace(_state(), **edits))
 
 
@@ -224,3 +226,110 @@ def test_ac4_non_finite_foot_fails_closed(target: str, field: str, bad: float) -
         state = replace(state, feet_reference=poisoned)
     with pytest.raises(AddressRefitConstraintError, match="finite"):
         _refit(state)
+
+
+@pytest.mark.parametrize(
+    "bad_vec",
+    [
+        np.array([True, False], dtype=bool),
+        np.array([np.nan, 0.1]),
+        np.array([np.inf, 0.1]),
+        np.array([0.0, "bad"], dtype=object),
+        np.array([0.0 + 1.0j, 0.1]),
+    ],
+)
+def test_audit_p0_1_rejects_bool_nonfinite_object_complex_pre_coercion(
+    bad_vec: np.ndarray,
+) -> None:
+    with pytest.raises(AddressRefitConstraintError):
+        _refit(replace(_state(), spine_q=bad_vec))
+
+
+def test_audit_p0_1_rejects_bool_foot_pose() -> None:
+    bool_foot = FootPose(np.array([True, False, False]), np.eye(3, dtype=bool))
+    feet = {"lead": bool_foot, "trail": bool_foot}
+    with pytest.raises(AddressRefitConstraintError):
+        _refit(replace(_state(), feet=feet, feet_reference=feet))
+
+
+def test_audit_p0_2_driven_segment_outside_band_at_tol_fails_closed() -> None:
+    # Lumbar target (2 deg) is in band, tol is wide, and the input spine is
+    # within tol of the target yet outside the neutral band (-3..7 deg):
+    # flex-space input 7.5 deg vs target 2 deg, |diff| = 5.5 deg <= tol 6 deg.
+    edits = {
+        ("segments", "lumbar", "neutral_max_rad"): 7.0 * _DEG,
+        ("solver", "tol_rad"): 6.0 * _DEG,
+        ("segments", "thoracic", "weight"): 0.0,
+    }
+    state = replace(_state(), spine_q=np.array([7.5 * _DEG, -0.05]))
+    with pytest.raises(AddressRefitConstraintError, match="neutral band"):
+        _refit(state, settings=edits)
+
+
+def test_audit_p1_1_rejects_multi_revolution_arm_compensation() -> None:
+    state = replace(
+        _state(),
+        spine_q=np.array([0.25, -0.05]),
+        spine_jacobian=np.array([[-0.2, 0.0], *[[0.0, 0.0]] * 5]),
+        arm_jacobian=1e-3 * np.eye(6),
+    )
+    with pytest.raises(AddressRefitConstraintError, match="arm"):
+        _refit(state, settings={("solver", "arm_damping"): 1e-9})
+
+
+@pytest.mark.parametrize("so3_tol", [6.0, 1e-3])
+def test_audit_p1_2_rejects_widened_so3_tol(so3_tol: float) -> None:
+    with pytest.raises(AddressRefitSettingsError):
+        parse_address_refit_settings(_edited({("rig", "so3_tol"): so3_tol}))
+    with pytest.raises(AddressRefitSettingsError):
+        RigSettings(1e-4, 1e-3, 1e-2, so3_tol)
+
+
+@pytest.mark.parametrize("bad_iters", [10.0, True, 0, -3, "50", float("inf")])
+def test_audit_p1_3_rejects_non_int_or_out_of_range_max_iterations(
+    bad_iters: Any,
+) -> None:
+    with pytest.raises(AddressRefitSettingsError):
+        parse_address_refit_settings(_edited({("solver", "max_iterations"): bad_iters}))
+
+
+def test_audit_p1_3_rejects_negative_damping_direct_dto() -> None:
+    with pytest.raises(AddressRefitSettingsError):
+        SolverSettings(
+            damping=-1.0,
+            step_cap_rad=0.1,
+            tol_rad=1e-3,
+            max_iterations=5,
+            arm_damping=1e-6,
+        )
+    with pytest.raises(AddressRefitSettingsError):
+        SolverSettings(1.0, 0.1, 1e-3, 5, -1.0)  # type: ignore[arg-type]
+
+
+def test_audit_p2_1_outputs_are_read_only() -> None:
+    result = _refit()
+    for arr in (result.spine_q, result.spine_delta, result.arm_q):
+        assert not arr.flags.writeable
+    for foot in result.feet.values():
+        assert not foot.position_m.flags.writeable
+        assert not foot.rotation.flags.writeable
+
+
+def test_audit_p1_3_p2_1_zero_arm_dof_rejected() -> None:
+    state = replace(_state(), arm_q=np.zeros(0), arm_jacobian=np.zeros((6, 0)))
+    with pytest.raises(AddressRefitConstraintError):
+        _refit(state)
+
+
+def test_audit_p2_1_none_feet_raises_typed_error() -> None:
+    with pytest.raises(AddressRefitConstraintError):
+        _refit(replace(_state(), feet=None))  # type: ignore[arg-type]
+
+
+def test_audit_scalar_bool_rejected_in_settings() -> None:
+    with pytest.raises(AddressRefitSettingsError):
+        parse_address_refit_settings(
+            _edited({("segments", "lumbar", "weight"): np.bool_(True)})
+        )
+    settings: AddressRefitSettings = parse_address_refit_settings(_payload())
+    assert settings.solver.max_iterations == 200
