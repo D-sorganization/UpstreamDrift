@@ -21,6 +21,8 @@ Example:
 from __future__ import annotations  # noqa: E402, F404
 
 import logging  # noqa: E402
+import math  # noqa: E402
+from collections.abc import Iterable  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from typing import TYPE_CHECKING  # noqa: E402
 
@@ -39,6 +41,13 @@ if TYPE_CHECKING:
     from src.shared.python.model_generation.core.types import Inertia, Joint, Link
 
 logger = logging.getLogger(__name__)
+
+# Slack for "COM lies on a degenerate support": relative part scales with
+# the support extent / COM distance (translation-invariant — never the COM
+# norm, i.e. distance from the world origin); the atol floor (metres) covers
+# the zero-extent single-point case where no relative scale exists.
+_DEGENERATE_SUPPORT_RTOL = 1e-12
+_DEGENERATE_SUPPORT_ATOL_M = 1e-9
 
 
 @dataclass
@@ -217,7 +226,61 @@ class PhysicsValidator:
         return result
 
     @staticmethod
+    def _require_finite_number(value: object, name: str) -> float:
+        """Return *value* as a float, rejecting bool/non-numeric/non-finite."""
+        if isinstance(value, bool) or not isinstance(
+            value, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(f"{name} must be a finite number")
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError(f"{name} must be a finite number")
+        return number
+
+    @classmethod
+    def _require_finite_vector(
+        cls, values: object, name: str, size: int | None = None
+    ) -> np.ndarray:
+        """Return *values* as a 1-D float array of finite numbers only."""
+        if isinstance(values, np.ndarray):
+            if values.dtype.kind not in "fiu":
+                raise ValueError(f"{name} must be a finite number vector")
+            items: list[object] = list(values.ravel())
+        elif isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
+            raise ValueError(f"{name} must be a finite number vector")
+        else:
+            items = list(values)
+        if size is not None and len(items) != size:
+            raise ValueError(f"{name} must have {size} finite components")
+        return np.array(
+            [cls._require_finite_number(item, name) for item in items], dtype=float
+        )
+
+    @classmethod
+    def _require_support_points(cls, support_points: object) -> np.ndarray:
+        """Return support points as an (n, 2) float array, or empty (0, 2)."""
+        if support_points is None:
+            return np.empty((0, 2))
+        if isinstance(support_points, np.ndarray):
+            if support_points.dtype.kind not in "fiu":
+                raise ValueError("support points must be finite")
+            rows: list[object] = list(support_points)
+        elif isinstance(support_points, (str, bytes)) or not isinstance(
+            support_points, Iterable
+        ):
+            raise ValueError("support points must be finite")
+        else:
+            rows = list(support_points)
+        if not rows:
+            return np.empty((0, 2))
+        return np.array(
+            [cls._require_finite_vector(row, "support point", size=2) for row in rows],
+            dtype=float,
+        )
+
+    @classmethod
     def _compute_center_of_mass(
+        cls,
         links: list[Link],
     ) -> tuple[np.ndarray, float] | None:
         """Compute overall center of mass from links with inertial data.
@@ -230,9 +293,11 @@ class PhysicsValidator:
 
         for link in links:
             if hasattr(link, "inertial") and link.inertial:
-                mass = link.inertial.mass
+                mass = cls._require_finite_number(link.inertial.mass, "mass")
                 origin = link.inertial.origin
-                pos = np.array([origin.x, origin.y, origin.z])
+                pos = cls._require_finite_vector(
+                    [origin.x, origin.y, origin.z], "origin", size=3
+                )
                 weighted_position += mass * pos
                 total_mass += mass
 
@@ -277,6 +342,68 @@ class PhysicsValidator:
 
         return support_points, support_link_names
 
+    @staticmethod
+    def _hull_polygon(
+        points: np.ndarray,
+    ) -> list[tuple[float, float]] | None:
+        """Convex hull of *points*, or None when they span no area.
+
+        Fewer than three distinct points, collinear points, and a missing
+        SciPy all return None so the caller degrades to segment/point
+        geometry instead of guessing stability.
+        """
+        distinct = np.unique(points, axis=0)
+        if len(distinct) < 3:
+            return None
+        centered = distinct - distinct[0]
+        singular = np.linalg.svd(centered, compute_uv=False)
+        if singular[0] == 0 or singular[1] <= 1e-12 * singular[0]:
+            return None
+        try:
+            from scipy.spatial import ConvexHull, QhullError
+        except ImportError:
+            return None
+        try:
+            hull = ConvexHull(distinct)
+        except QhullError:
+            return None
+        return [tuple(distinct[i].tolist()) for i in hull.vertices]
+
+    def _degenerate_stability(
+        self, com_xy: np.ndarray, points: np.ndarray
+    ) -> tuple[bool, float]:
+        """Stability against a point/segment support set (FC-020).
+
+        The support set is one point, or the segment between the two
+        farthest-apart support points (the whole set when collinear).
+        Stable only when the COM projection lies on it; the margin is
+        zero there and the negative distance to it elsewhere.
+        """
+        if len(points) == 0:
+            return False, float("-inf")
+        distinct = np.unique(points, axis=0)
+        if len(distinct) == 1:
+            segment = [tuple(distinct[0].tolist())]
+        else:
+            pairs = [
+                (float(np.linalg.norm(a - b)), a, b)
+                for i, a in enumerate(distinct)
+                for b in distinct[i + 1 :]
+            ]
+            _, first, second = max(pairs, key=lambda pair: pair[0])
+            segment = [tuple(first.tolist()), tuple(second.tolist())]
+        distance = float(self._distance_to_polygon_edge(com_xy, segment))
+        segment_length = (
+            float(np.linalg.norm(np.asarray(segment[0]) - np.asarray(segment[1])))
+            if len(segment) == 2
+            else 0.0
+        )
+        scale = max(segment_length, distance)
+        slack = _DEGENERATE_SUPPORT_ATOL_M + _DEGENERATE_SUPPORT_RTOL * scale
+        if distance <= slack:
+            return True, 0.0
+        return False, -distance
+
     def _evaluate_stability(
         self,
         com: np.ndarray,
@@ -287,34 +414,30 @@ class PhysicsValidator:
 
         Returns:
             Tuple of (is_stable, margin, support_polygon, tipping_angle_deg).
+            Margin is positive inside the support, negative outside, and
+            zero on a degenerate (point/segment) support under the COM.
         """
         if com is None:
             raise ValueError("com must be provided")
-        support_polygon: list[tuple[float, float]] | None = None
+        com_arr = self._require_finite_vector(com, "com", size=3)
+        total_mass = self._require_finite_number(total_mass, "total_mass")
+        points = self._require_support_points(support_points)
 
-        if len(support_points) < 3:
-            is_stable = len(support_points) > 0
-            margin = 0.0 if is_stable else float("inf")
-            support_polygon = list(support_points) if support_points else None
+        com_2d = com_arr[:2]
+        hull_polygon = self._hull_polygon(points)
+        if hull_polygon is not None:
+            support_polygon = hull_polygon
+            is_stable = self._point_in_polygon(com_2d, support_polygon)
+            distance = self._distance_to_polygon_edge(com_2d, support_polygon)
+            margin = float(distance if is_stable else -distance)
+            if margin == 0:
+                margin = 0.0  # normalize -0.0 (COM exactly on hull edge)
         else:
-            try:
-                from scipy.spatial import ConvexHull
-
-                points = np.array(support_points)
-                hull = ConvexHull(points)
-                support_polygon = [tuple(points[i].tolist()) for i in hull.vertices]
-
-                com_2d = com[:2]
-                is_stable = self._point_in_polygon(com_2d, support_polygon)
-                margin = self._distance_to_polygon_edge(com_2d, support_polygon)
-
-            except ImportError:
-                is_stable = True
-                support_polygon = list(support_points)
-                margin = 0.0
+            is_stable, margin = self._degenerate_stability(com_2d, points)
+            support_polygon = [tuple(row) for row in points.tolist()] or None
 
         if margin > 0 and total_mass > 0:
-            height = com[2] if com[2] > 0 else 1.0
+            height = com_arr[2] if com_arr[2] > 0 else 1.0
             tipping_angle = float(np.degrees(np.arctan(margin / height)))
         else:
             tipping_angle = 0.0
