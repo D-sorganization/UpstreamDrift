@@ -240,7 +240,7 @@ def default_script_provenance_validator(relpath: str, expected_sha256: str) -> b
     try:
         raw = Path(relpath).read_bytes()
         res = assess_provenance(json.loads(raw.decode("utf-8")))
-    except (OSError, UnicodeDecodeError, ValueError, TypeError) as err:
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError) as err:
         raise ProvenanceDelegationError(f"delegated check failed: {err}") from err
     digest_ok = hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256)
     return digest_ok and not res.missing

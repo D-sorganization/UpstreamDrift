@@ -359,13 +359,21 @@ def test_tv22_default_validator_refuses_traversal_to_a_valid_record(
         default_script_provenance_validator(dotted, digest)
 
 
-@pytest.mark.parametrize("case", ["missing", "non_mapping"])
+@pytest.mark.parametrize("case", ["missing", "non_mapping", "deeply_nested"])
 def test_tv22b_default_validator_raises_on_missing_or_non_mapping(
     case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    rel, digest = _write_record(tmp_path, [_COMPLETE_RECORD])
-    target = "provenance/2026-10-11/absent.json" if case == "missing" else rel
+    if case == "deeply_nested":
+        rel = "provenance/2026-10-11/nested.json"
+        raw = ("[" * 100000 + "]" * 100000).encode("utf-8")
+        (tmp_path / rel).parent.mkdir(parents=True)
+        (tmp_path / rel).write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        target = rel
+    else:
+        rel, digest = _write_record(tmp_path, [_COMPLETE_RECORD])
+        target = "provenance/2026-10-11/absent.json" if case == "missing" else rel
     with pytest.raises(ProvenanceDelegationError):
         default_script_provenance_validator(target, digest)
 
