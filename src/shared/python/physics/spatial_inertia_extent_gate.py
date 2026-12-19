@@ -144,9 +144,10 @@ def _is_held_16387(asset_relpath: str) -> bool:
     ``_validate_asset_relpath``.
     """
     clean = _validate_asset_relpath(asset_relpath)
-    norm = (
-        posixpath.normpath(clean.strip().replace("\\", "/")).lower().replace("_", "-")
-    )
+    raw = clean.strip().replace("\\", "/").lower().replace("_", "-")
+    if len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":":
+        raw = raw[2:]
+    norm = posixpath.normpath(raw)
     parts = [_windows_component(part) for part in norm.split("/")]
     if any(part.partition(".")[0] == _HELD_STEM for part in parts):
         return True

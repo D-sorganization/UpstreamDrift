@@ -675,6 +675,8 @@ _WINDOWS_HELD_ALIASES: tuple[str, ...] = (
     "models/driver-head-460cc.xml::$DATA",
     "models/driver-head-460cc.urdf",
     "models/driver-head-460cc.mjcf.xml",
+    "C:driver-head-460cc.xml",
+    "c:driver-head-460cc.xml",
 )
 
 
