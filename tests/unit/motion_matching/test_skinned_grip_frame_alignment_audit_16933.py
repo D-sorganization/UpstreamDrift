@@ -9,6 +9,7 @@ import pytest
 
 from src.shared.python.motion_matching.execution.skinned_grip_frame_alignment import (
     GripFrameAlignmentError,
+    GripFrameAlignmentPolicy,
     GripFrameAlignmentReport,
     VisualGeomSpec,
     validate_skinned_grip_frame_alignment,
@@ -155,3 +156,80 @@ def test_str_subclass_geom_name_and_contact_key_pass() -> None:
     )
     rep = validate_skinned_grip_frame_alignment(obs)
     assert rep.passed is True
+
+
+@pytest.mark.parametrize(
+    ("field", "val"),
+    [
+        ("face_ortho_tol_deg", 180.0),
+        ("face_ortho_tol_deg", 5.5),
+        ("max_wrist_cut_gap_m", 1e9),
+        ("max_wrist_cut_gap_m", 0.011),
+        ("max_cut_normal_tilt_deg", 180.0),
+        ("max_cut_normal_tilt_deg", 15.5),
+        ("physics_atol", 1e9),
+        ("physics_atol", 1e-5),
+        ("face_ortho_tol_deg", float("nan")),
+        ("face_ortho_tol_deg", float("inf")),
+        ("face_ortho_tol_deg", True),
+        ("face_ortho_tol_deg", -1e-6),
+        ("face_ortho_tol_deg", "0.5"),
+    ],
+)
+def test_p1_1_policy_tolerances_reject_widened_or_invalid_bounds(
+    field: str, val: object
+) -> None:
+    policy = replace(GripFrameAlignmentPolicy(), **{field: val})  # type: ignore[arg-type]
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(_make_valid_obs(), policy)
+
+
+def test_p1_1_policy_tolerance_ceilings_are_inclusive() -> None:
+    policy = replace(
+        GripFrameAlignmentPolicy(),
+        face_ortho_tol_deg=5.0,
+        max_wrist_cut_gap_m=0.010,
+        max_cut_normal_tilt_deg=15.0,
+        physics_atol=1e-6,
+    )
+    rep = validate_skinned_grip_frame_alignment(_make_valid_obs(), policy)
+    assert rep.passed is True
+
+
+def test_p1_2_physics_parity_rejects_empty_grip_contact() -> None:
+    base = _make_valid_obs()
+    obs = replace(
+        base,
+        physics=replace(
+            base.physics,
+            baseline_grip_contact={},
+            candidate_grip_contact={},
+        ),
+    )
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(obs)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("qfrc_inverse", np.zeros((1,), dtype=np.float64)),
+        ("qfrc_inverse", np.zeros((51,), dtype=np.float64)),
+        ("body_mass_kg", np.array([], dtype=np.float64)),
+        ("body_inertia_kgm2", np.zeros((12,), dtype=np.float64)),
+        ("jnt_range_rad", np.array([-1.0, 1.0], dtype=np.float64)),
+    ],
+)
+def test_p1_2_physics_parity_rejects_wrong_shape_or_empty_arrays(
+    field: str, value: np.ndarray
+) -> None:
+    base = _make_valid_obs()
+    obs = replace(
+        base,
+        physics=replace(
+            base.physics,
+            **{f"baseline_{field}": value, f"candidate_{field}": value},  # type: ignore[arg-type]
+        ),
+    )
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(obs)

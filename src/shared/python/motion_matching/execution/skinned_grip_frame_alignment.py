@@ -16,6 +16,14 @@ class GripFrameAlignmentError(ValueError):
     """Raised when skinned grip frame alignment preconditions are violated."""
 
 
+# Fail-closed ceilings: a caller may tighten, never widen, a tolerance past
+# these bounds, or the gate becomes vacuous (audit band2-2941 P1-1).
+_POLICY_FACE_ORTHO_TOL_MAX_DEG = 5.0
+_POLICY_WRIST_CUT_GAP_MAX_M = 0.010
+_POLICY_CUT_NORMAL_TILT_MAX_DEG = 15.0
+_POLICY_PHYSICS_ATOL_MAX = 1e-6
+
+
 @dataclass(frozen=True, slots=True)
 class GripFrameAlignmentPolicy:
     """Tolerance policy for skinned grip frame and forearm-cut alignment."""
@@ -189,7 +197,7 @@ def _check_wrist_pair(pair: object, name: str) -> tuple[float, float]:
     return gap_m, tilt_deg
 
 
-def _compute_physics_delta(physics: object) -> float:
+def _compute_physics_delta(physics: object, nq: int) -> float:
     if not isinstance(physics, PhysicsParityBundle):
         raise GripFrameAlignmentError("physics must be a PhysicsParityBundle")
     if not isinstance(physics.baseline_grip_contact, Mapping) or not isinstance(
@@ -206,6 +214,8 @@ def _compute_physics_delta(physics: object) -> float:
         raise GripFrameAlignmentError(
             "baseline and candidate grip_contact keys must match"
         )
+    if not physics.baseline_grip_contact:
+        raise GripFrameAlignmentError("grip_contact must be non-empty")
 
     max_delta = 0.0
     for key, b_raw in physics.baseline_grip_contact.items():
@@ -214,6 +224,21 @@ def _compute_physics_delta(physics: object) -> float:
             physics.candidate_grip_contact[key], f"candidate_grip_contact[{key}]"
         )
         max_delta = max(max_delta, abs(b_val - c_val))
+
+    def _require_canonical_shape(arr: np.ndarray, label: str) -> None:
+        if label == "body_mass_kg":
+            canonical = arr.ndim == 1
+        elif label == "body_inertia_kgm2":
+            canonical = arr.ndim in (2, 3) and arr.shape[1:] in ((3,), (3, 3))
+        elif label == "jnt_range_rad":
+            canonical = arr.ndim == 2 and arr.shape[1] == 2
+        else:
+            canonical = arr.shape == (nq,)
+        if not canonical or arr.size == 0:
+            raise GripFrameAlignmentError(
+                f"baseline_{label} must be non-empty with canonical shape, "
+                f"got {arr.shape}"
+            )
 
     array_pairs = (
         ("body_mass_kg", physics.baseline_body_mass_kg, physics.candidate_body_mass_kg),
@@ -234,8 +259,8 @@ def _compute_physics_delta(physics: object) -> float:
         c_arr = _require_numeric_array(
             c_arr_raw, f"candidate_{label}", shape=b_arr.shape
         )
-        if b_arr.size > 0:
-            max_delta = max(max_delta, float(np.max(np.abs(b_arr - c_arr))))
+        _require_canonical_shape(b_arr, label)
+        max_delta = max(max_delta, float(np.max(np.abs(b_arr - c_arr))))
     return max_delta
 
 
@@ -249,15 +274,29 @@ def _validate_preconditions(
         raise GripFrameAlignmentError("policy must be a GripFrameAlignmentPolicy")
 
     _require_finite_float(
-        policy.face_ortho_tol_deg, "policy.face_ortho_tol_deg", min_val=0.0
+        policy.face_ortho_tol_deg,
+        "policy.face_ortho_tol_deg",
+        min_val=0.0,
+        max_val=_POLICY_FACE_ORTHO_TOL_MAX_DEG,
     )
     _require_finite_float(
-        policy.max_wrist_cut_gap_m, "policy.max_wrist_cut_gap_m", min_val=0.0
+        policy.max_wrist_cut_gap_m,
+        "policy.max_wrist_cut_gap_m",
+        min_val=0.0,
+        max_val=_POLICY_WRIST_CUT_GAP_MAX_M,
     )
     _require_finite_float(
-        policy.max_cut_normal_tilt_deg, "policy.max_cut_normal_tilt_deg", min_val=0.0
+        policy.max_cut_normal_tilt_deg,
+        "policy.max_cut_normal_tilt_deg",
+        min_val=0.0,
+        max_val=_POLICY_CUT_NORMAL_TILT_MAX_DEG,
     )
-    _require_finite_float(policy.physics_atol, "policy.physics_atol", min_val=0.0)
+    _require_finite_float(
+        policy.physics_atol,
+        "policy.physics_atol",
+        min_val=0.0,
+        max_val=_POLICY_PHYSICS_ATOL_MAX,
+    )
 
     if _require_str(obs.coordinate_frame, "coordinate_frame") != "z_up_rh":
         raise GripFrameAlignmentError(
@@ -351,7 +390,7 @@ def validate_skinned_grip_frame_alignment(
         if contype != 0 or conaffinity != 0 or mass_kg != 0.0:
             geom_isolated = False
 
-    max_physics_delta = _compute_physics_delta(obs.physics)
+    max_physics_delta = _compute_physics_delta(obs.physics, obs.nq)
 
     failed: list[str] = []
     if face_ortho_error_deg > policy.face_ortho_tol_deg:
