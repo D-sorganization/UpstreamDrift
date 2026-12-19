@@ -252,6 +252,36 @@ def test_review_ragged_input_never_leaks_raw_value_error() -> None:
         validate_floating_base_pose([[0, 0], [0, 0]], [1.0, 0.0, 0.0, 0.0])
 
 
+def test_review_bool_elements_refused_before_float64_coercion() -> None:
+    """AC-05: bool elements inside real sequences never coerce to 0.0/1.0."""
+    quat_ok = [0.5, 0.5, 0.5, 0.5]
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose([True, 0.0, 0.95], quat_ok)
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose([0.0, 0.0, 0.95], [True, 0.0, 0.0, 0.0])
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose([np.bool_(True), 0.0, 0.95], quat_ok)
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [True, 0.2, 0.6],
+            [0.5, 0.1, 0.3],
+            asset_relpath="models/golfer.xml",
+        )
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64),
+            np.diag(np.array([0.1, 0.2, 0.25], dtype=np.float64)),
+            [True, 0.0, 0.0],
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "forged",
+            1.0,
+            [[True, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        )
+
+
 def _verified_extent_audit() -> ExtentParityAudit:
     """Return a genuinely verified extent audit for receipt-builder tests."""
     return verify_urdf_mjcf_extent_parity(

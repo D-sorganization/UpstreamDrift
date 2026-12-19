@@ -82,8 +82,33 @@ def _real_float(name: str, val: object) -> float:
     return num
 
 
+def _contains_bool_element(val: object) -> bool:
+    """Return True if val or any nested list/tuple/ndarray element is a bool.
+
+    ``np.asarray`` silently promotes ``True`` to ``1.0`` inside a numeric
+    sequence, so bools must be refused by walking the raw input *before*
+    any array coercion runs.
+    """
+    if isinstance(val, (bool, np.bool_)):
+        return True
+    if isinstance(val, np.ndarray):
+        if val.dtype == np.bool_:
+            return True
+        if val.dtype == object:
+            return any(_contains_bool_element(item) for item in val.flat)
+        return False
+    if isinstance(val, (list, tuple)):
+        return any(_contains_bool_element(item) for item in val)
+    return False
+
+
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    _req(
+        not _contains_bool_element(val),
+        f"{name} must not contain bool elements",
+        val=val,
+    )
     try:
         raw = np.asarray(val)
     except (TypeError, ValueError) as exc:
