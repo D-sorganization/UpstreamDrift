@@ -349,10 +349,28 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
     return DataExtractionAuditReport(blocks=tuple(blocks), owner_action_keys=owner_keys)
 
 
+def _object_no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object, rejecting duplicate keys instead of last-wins.
+
+    Preconditions: ``pairs`` is the ``object_pairs_hook`` pair list.
+    Postconditions: every key appears exactly once in the result.
+    """
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ProvenanceValidationError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
     """Parse one ````json`` citation block, failing closed on malformed input."""
     try:
-        parsed: Any = json.loads(raw)
+        parsed: Any = json.loads(raw, object_pairs_hook=_object_no_duplicate_keys)
+    except ProvenanceValidationError as err:
+        raise ProvenanceValidationError(
+            f"block {block_index}: duplicate JSON key ({err})"
+        ) from err
     except (json.JSONDecodeError, ValueError) as err:
         raise ProvenanceValidationError(
             f"block {block_index}: invalid JSON ({err})"
@@ -400,8 +418,16 @@ def _audit_live_json_extraction(
     owner_keys: set[str] = set()
     for block_index, raw in enumerate(raw_blocks, start=1):
         data = _parse_json_block(raw, block_index)
-        sid, tid = str(data.get("source_id", "")), str(data.get("table_id", ""))
-        key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), str(data.get("locator", ""))
+        sid_raw, tid_raw = data.get("source_id", ""), data.get("table_id", "")
+        _check(isinstance(sid_raw, str), "source_id must be a string")
+        _check(isinstance(tid_raw, str), "table_id must be a string")
+        sid, tid = sid_raw, tid_raw
+        loc_raw = data.get("locator", "")
+        _check(
+            isinstance(loc_raw, str),
+            f"{sid}:{tid}: locator must be a string",
+        )
+        key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), loc_raw
         _check(
             doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
             f"{key}: DOI {doi!r}",
@@ -415,10 +441,16 @@ def _audit_live_json_extraction(
         if raw_unit is None:
             units: tuple[str, ...] = ("ratio",)
         else:
-            utok = str(raw_unit).strip()
+            _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
+            utok = raw_unit.strip()
             _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
             units = (utok,)
-        channel = str(data.get("access_channel", ""))
+        channel_raw = data.get("access_channel", "")
+        _check(
+            isinstance(channel_raw, str),
+            f"{key}: access_channel must be a string",
+        )
+        channel = channel_raw
         _check_row_leaf_types(rows, key)
         numbers = [n for row in rows for n in _iter_numbers(row)]
         try:
@@ -478,8 +510,74 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
 
 
 def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
-    """Return True iff every citation block is primary-verified and queue is empty."""
+    """Return True iff every citation block is primary-verified and queue is empty.
+
+    Preconditions: ``report`` is a ``DataExtractionAuditReport``.
+    Postconditions: the verdict is recomputed from the report's own fields
+    (DOI shape, canonical units, locator/page-flag consistency, exact field
+    types, and the unverified-key set), so a hand-forged record whose fields
+    disagree with each other fails closed instead of reading as verified.
+    A delegated ``rows_in`` block legitimately has ``numeric_row_count`` 0,
+    so the count is only required to be a non-negative ``int`` (never bool).
+    """
     _check(isinstance(report, DataExtractionAuditReport), "bad report type")
+    _check(type(report.blocks) is tuple, "bad report type: blocks must be a tuple")
+    _check(
+        type(report.owner_action_keys) is frozenset,
+        "bad report type: owner_action_keys must be a frozenset",
+    )
+    for block in report.blocks:
+        _check(
+            isinstance(block, CitationBlockProvenance),
+            "bad report type: block must be a CitationBlockProvenance",
+        )
+        _check(
+            isinstance(block.citation_key, str) and bool(block.citation_key.strip()),
+            f"{block.citation_key!r}: citation_key must be a non-empty string",
+        )
+        _check(
+            block.doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(block.doi))
+            if isinstance(block.doi, str)
+            else False,
+            f"{block.citation_key}: DOI {block.doi!r}",
+        )
+        _check(
+            isinstance(block.locator, str) and bool(block.locator.strip()),
+            f"{block.citation_key}: locator must be a non-empty string",
+        )
+        _check(
+            type(block.units) is tuple
+            and len(block.units) > 0
+            and all(
+                type(unit) is str and unit in CANONICAL_SPINE_UNITS
+                for unit in block.units
+            ),
+            f"{block.citation_key}: units {block.units!r}",
+        )
+        _check(
+            type(block.verified_from_primary) is bool,
+            f"{block.citation_key}: verified_from_primary must be bool",
+        )
+        _check(
+            type(block.numeric_row_count) is int and block.numeric_row_count >= 0,
+            f"{block.citation_key}: numeric_row_count must be a non-negative int",
+        )
+        _check(
+            type(block.has_page_level_locator) is bool,
+            f"{block.citation_key}: has_page_level_locator must be bool",
+        )
+        _check(
+            block.has_page_level_locator == _is_page_loc(block.locator),
+            f"{block.citation_key}: forged page-locator flag",
+        )
+    _check(
+        all(type(k) is str for k in report.owner_action_keys),
+        "bad report type: owner_action_keys must hold strings",
+    )
+    _check(
+        report.unverified_keys <= report.owner_action_keys,
+        "forged report: unverified blocks missing from owner queue",
+    )
     res = (
         len(report.blocks) > 0
         and all(b.verified_from_primary for b in report.blocks)

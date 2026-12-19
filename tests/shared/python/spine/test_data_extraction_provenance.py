@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from src.shared.python.spine.data_extraction_provenance import (
+    CitationBlockProvenance,
+    DataExtractionAuditReport,
     ProvenanceValidationError,
     SilentPromotionError,
     audit_repo_data_extraction,
@@ -414,3 +416,102 @@ def test_json_owner_action_must_name_the_unverified_source(tmp_path: Path) -> No
     ):
         report = audit_repo_data_extraction(_owner_doc(tmp_path, listed))
         assert report.owner_action_keys == {"lim2012:G2_L4L5_loads_table_I"}
+
+
+def test_json_duplicate_keys_fail_closed(tmp_path: Path) -> None:
+    dup_verified = (
+        '{"source_id": "lim2012", "table_id": "T1", '
+        '"locator": "Table I, p. 207", "verified_from_primary": false, '
+        '"verified_from_primary": true, "access_channel": "primary_pdf_text", '
+        '"unit": "BW", "rows": [{"value": 6.0}]}'
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, dup_verified))
+
+    dup_locator = (
+        '{"source_id": "lim2012", "table_id": "T1", '
+        '"locator": "unknown", "locator": "Table I, p. 207", '
+        '"verified_from_primary": true, "access_channel": "primary_pdf_text", '
+        '"unit": "BW", "rows": [{"value": 6.0}]}'
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, dup_locator))
+
+    dup_row_key = (
+        '{"source_id": "lim2012", "table_id": "T1", '
+        '"locator": "Table I, p. 207", "verified_from_primary": true, '
+        '"access_channel": "primary_pdf_text", "unit": "BW", '
+        '"rows": [{"value": 6.0, "value": 9.0}]}'
+    )
+    with pytest.raises(ProvenanceValidationError, match="duplicate"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, dup_row_key))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"locator": 123},
+        {"locator": ["Table I, p. 207"]},
+        {"locator": True},
+        {"access_channel": ["primary_pdf_text"]},
+        {"access_channel": 123},
+        {"source_id": 123},
+        {"table_id": True},
+        {"unit": ["BW"]},
+        {"unit": 123},
+    ],
+)
+def test_json_wrong_typed_string_fields_fail_closed(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    block = _json_block(**overrides)
+    with pytest.raises(ProvenanceValidationError):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def _report_with(block: CitationBlockProvenance) -> DataExtractionAuditReport:
+    return DataExtractionAuditReport(blocks=(block,), owner_action_keys=frozenset())
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        # Page flag claims a page locator the locator text does not carry.
+        CitationBlockProvenance(
+            "x:T", "10.1234/a", "garbage", ("ratio",), True, 1, True
+        ),
+        # Non-canonical unit recorded on the forged record.
+        CitationBlockProvenance(
+            "x:T", "10.1234/a", "p. 1", ("furlongs",), True, 1, True
+        ),
+        # Malformed DOI recorded on the forged record.
+        CitationBlockProvenance("x:T", "not-doi", "p. 1", ("ratio",), True, 1, True),
+        # Bool where a count is expected (bool is an int subclass).
+        CitationBlockProvenance(
+            "x:T",
+            "10.1234/a",
+            "p. 1",
+            ("ratio",),
+            True,
+            True,
+            True,  # type: ignore[arg-type]
+        ),
+        # Int 1 where the verified flag must be a real bool.
+        CitationBlockProvenance(
+            "x:T",
+            "10.1234/a",
+            "p. 1",
+            ("ratio",),
+            1,
+            1,
+            True,  # type: ignore[arg-type]
+        ),
+        # Empty locator recorded on the forged record.
+        CitationBlockProvenance("x:T", "10.1234/a", "", ("ratio",), True, 1, False),
+    ],
+)
+def test_forged_report_record_fails_closed_in_fully_verified(
+    block: CitationBlockProvenance,
+) -> None:
+    with pytest.raises(ProvenanceValidationError):
+        is_spn0b_fully_verified(_report_with(block))
