@@ -213,6 +213,30 @@ def _has_finite_numeric_table_cell(body: str) -> bool:
     return False
 
 
+def _check_row_leaf_types(value: Any, key: str) -> None:
+    """Reject bool and numeric-string leaves inside JSON ``rows``.
+
+    Preconditions: ``value`` is a parsed JSON rows payload.
+    Postconditions: no bool leaf (a bool is never an extracted quantity)
+    and no string leaf shaped like a number (values must be JSON numbers,
+    not digit strings); plain label strings remain allowed.
+    """
+    if isinstance(value, bool):
+        raise ProvenanceValidationError(f"{key}: bool leaf in rows is not a value")
+    if isinstance(value, str):
+        _check(
+            _NUMERIC_CELL_RE.match(value.strip()) is None,
+            f"{key}: numeric string leaf in rows must be a JSON number",
+        )
+        return
+    if isinstance(value, dict):
+        for item in value.values():
+            _check_row_leaf_types(item, key)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            _check_row_leaf_types(item, key)
+
+
 def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> bool:
     """Return True when ``rows_in`` names an existing sibling file with numbers.
 
@@ -311,7 +335,7 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
         verified, has_loc, nrows = flag == "true", _is_page_loc(loc), _count_rows(body)
         if verified:
             _check(
-                has_loc and nrows >= 1,
+                has_loc and nrows >= 1 and _has_finite_numeric_table_cell(body),
                 f"{key}: silent promotion",
                 SilentPromotionError,
                 post=True,
@@ -395,6 +419,7 @@ def _audit_live_json_extraction(
             _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
             units = (utok,)
         channel = str(data.get("access_channel", ""))
+        _check_row_leaf_types(rows, key)
         numbers = [n for row in rows for n in _iter_numbers(row)]
         try:
             all_finite = all(math.isfinite(n) for n in numbers)

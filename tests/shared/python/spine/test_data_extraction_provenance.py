@@ -71,6 +71,24 @@ def test_verified_markdown_header_digit_row_is_not_a_data_row() -> None:
         parse_and_validate_data_extraction(header_only)
 
 
+def test_verified_markdown_label_digit_row_is_not_a_finite_numeric_row() -> None:
+    label_only = VALID_FIXTURE_MD.replace(
+        "| L4-L5 | peak_compression | 6100.0 | N |",
+        "| L4-L5 | metric2020 | pending | N |",
+    )
+    with pytest.raises(SilentPromotionError, match="Lim2012"):
+        parse_and_validate_data_extraction(label_only)
+
+
+def test_verified_markdown_estimated_tilde_row_is_not_a_finite_numeric_row() -> None:
+    tilde_only = VALID_FIXTURE_MD.replace(
+        "| L4-L5 | peak_compression | 6100.0 | N |",
+        "| L4-L5 | peak_compression | ~6100 | N |",
+    )
+    with pytest.raises(SilentPromotionError, match="Lim2012"):
+        parse_and_validate_data_extraction(tilde_only)
+
+
 def test_missing_or_malformed_doi_fails_closed() -> None:
     bad_md = VALID_FIXTURE_MD.replace("10.1080/14763141.2012.670662", "doi-pending")
     with pytest.raises(ProvenanceValidationError, match="DOI"):
@@ -281,6 +299,41 @@ def test_json_malformed_or_non_object_block_fails_closed(tmp_path: Path) -> None
 def test_json_rows_in_with_nul_byte_fails_closed(tmp_path: Path) -> None:
     block = _json_block(rows=[], rows_in="bad\x00name.md")
     with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_bool_leaf_in_rows_fails_closed(tmp_path: Path) -> None:
+    mixed = _json_block(rows=[{"value": 6.0}, {"value": True}])
+    with pytest.raises(ProvenanceValidationError, match="bool"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, mixed))
+    secondary = _json_block(
+        verified_from_primary=False,
+        access_channel="secondary",
+        source_id="hosea1990",
+        rows=[{"v": True}],
+    )
+    with pytest.raises(ProvenanceValidationError, match="bool"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, secondary))
+
+
+def test_json_numeric_string_leaf_in_rows_fails_closed(tmp_path: Path) -> None:
+    mixed = _json_block(rows=[{"value": 6.0}, {"value": "999"}])
+    with pytest.raises(ProvenanceValidationError, match="string"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, mixed))
+    secondary = _json_block(
+        verified_from_primary=False,
+        access_channel="secondary",
+        source_id="hosea1990",
+        rows=[{"v": "999"}],
+    )
+    with pytest.raises(ProvenanceValidationError, match="string"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, secondary))
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf")])
+def test_json_non_finite_float_row_fails_closed(tmp_path: Path, bad: float) -> None:
+    block = _json_block(rows=[{"value": bad}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
