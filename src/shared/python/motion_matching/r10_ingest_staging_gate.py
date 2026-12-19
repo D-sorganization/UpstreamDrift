@@ -214,6 +214,56 @@ def _default_provenance_validator(payload: Mapping[str, object]) -> None:
         raise ValueError(f"provenance failed: {res.missing}, {res.status}")
 
 
+_CLUB_RECORD_KEYS: Final = frozenset(
+    {
+        "frame_id",
+        "units",
+        "npz_relpath",
+        "npz_sha256",
+        "npz_size_bytes",
+        "provenance_relpath",
+        "provenance_sha256",
+        "provenance_size_bytes",
+        "clubhead_asset_relpath",
+        "clubhead_access_mode",
+        "clubhead_asset_sha256",
+        "provenance_verified",
+        "max_pose_spread_rad",
+        "contact_sheet_panels",
+    }
+)
+_PANEL_RECORD_KEYS: Final = frozenset(
+    {
+        "engine_id",
+        "contact_sheet_relpath",
+        "sheet_sha256",
+        "sheet_size_bytes",
+        "cross_engine_pose_spread_rad",
+    }
+)
+
+
+def _check_panel_common(
+    engine_id: object,
+    contact_sheet_relpath: object,
+    sheet_sha256: object,
+    sheet_size_bytes: object,
+    cross_engine_pose_spread_rad: object,
+) -> tuple[str, float]:
+    if not isinstance(engine_id, str):
+        raise R10ContactSheetParityError("engine_id must be str", engine_id)
+    rp = _staging_path(contact_sheet_relpath, "contact_sheet_relpath")
+    base = rp.rsplit("/", 1)[-1]
+    if not base.startswith("realism__") or not base.endswith(".png"):
+        raise R10ContactSheetParityError("must be realism__*.png", rp)
+    _hex64(sheet_sha256, "sheet_sha256")
+    _pos_int(sheet_size_bytes, "sheet_size_bytes")
+    sp = _f64_scalar(cross_engine_pose_spread_rad, "cross_engine_pose_spread_rad")
+    if not 0.0 <= sp <= MAX_POSE_SPREAD_RAD:
+        raise R10ContactSheetParityError(f"cross_engine_pose_spread_rad {sp}")
+    return engine_id, sp
+
+
 def _validate_panels(
     panels: tuple[ContactSheetPanelSpecV1, ...],
 ) -> tuple[float, list[dict[str, object]]]:
@@ -223,15 +273,14 @@ def _validate_panels(
     for p in panels:
         if not isinstance(p, ContactSheetPanelSpecV1):
             raise R10ContactSheetParityError("panel must be ContactSheetPanelSpecV1")
-        if not isinstance(p.engine_id, str):
-            raise R10ContactSheetParityError("engine_id must be str", p.engine_id)
-        seen.append(p.engine_id)
-        rp = _staging_path(p.contact_sheet_relpath, "contact_sheet_relpath")
-        base = rp.rsplit("/", 1)[-1]
-        if not base.startswith("realism__") or not base.endswith(".png"):
-            raise R10ContactSheetParityError("must be realism__*.png", rp)
-        _hex64(p.sheet_sha256, "sheet_sha256")
-        _pos_int(p.sheet_size_bytes, "sheet_size_bytes")
+        engine_id, sp = _check_panel_common(
+            p.engine_id,
+            p.contact_sheet_relpath,
+            p.sheet_sha256,
+            p.sheet_size_bytes,
+            p.cross_engine_pose_spread_rad,
+        )
+        seen.append(engine_id)
         if p.keyframe_labels != CANONICAL_KEYFRAMES:
             raise R10ContactSheetParityError("keyframe_labels mismatch")
         ix = p.keyframe_indices
@@ -244,9 +293,6 @@ def _validate_panels(
         deltas = _f64_vec(p.adjacent_tile_l1_deltas, "adjacent_tile_l1_deltas", 4)
         if float(np.min(stds)) < 1.0 or float(np.min(deltas)) < 1.0:
             raise R10ContactSheetParityError("tiles lack variance/delta >= 1.0")
-        sp = _f64_scalar(p.cross_engine_pose_spread_rad, "cross_engine_pose_spread_rad")
-        if not 0.0 <= sp <= MAX_POSE_SPREAD_RAD:
-            raise R10ContactSheetParityError(f"cross_engine_pose_spread_rad {sp}")
         max_spread = max(max_spread, sp)
         rec_p = asdict(p)
         rec_p["cross_engine_pose_spread_rad"] = sp
@@ -266,32 +312,64 @@ def _validate_panels(
     return max_spread, out
 
 
+def _check_club_common(
+    club_id: str,
+    frame_id: object,
+    units: object,
+    npz_relpath: object,
+    npz_sha256: object,
+    npz_size_bytes: object,
+    provenance_relpath: object,
+    provenance_sha256: object,
+    provenance_size_bytes: object,
+    clubhead_asset_relpath: object,
+    clubhead_access_mode: object,
+    clubhead_asset_sha256: object,
+    pinned_sha: str,
+) -> None:
+    if frame_id != "z_up_rh" or units != "SI":
+        raise R10StagingBundleError("requires z_up_rh and SI")
+    npz_p = _staging_path(npz_relpath, "npz_relpath")
+    prov_p = _staging_path(provenance_relpath, "provenance_relpath")
+    if not npz_p.endswith(".npz") or not prov_p.endswith(".provenance.json"):
+        raise R10StagingBundleError("bad bundle extension")
+    _hex64(npz_sha256, "npz_sha256")
+    _hex64(provenance_sha256, "provenance_sha256")
+    _pos_int(npz_size_bytes, "npz_size_bytes")
+    _pos_int(provenance_size_bytes, "provenance_size_bytes")
+    asset_sha = _hex64(clubhead_asset_sha256, "clubhead_asset_sha256")
+    if clubhead_access_mode != "readonly":
+        raise R10HeldAssetViolationError("HELD_DRIVER_HEAD requires readonly")
+    if club_id == "canonical_driver":
+        if (
+            clubhead_asset_relpath != HELD_DRIVER_HEAD_RELPATH
+            or not hmac.compare_digest(asset_sha, pinned_sha)
+        ):
+            raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
+    else:
+        _asset_relpath(clubhead_asset_relpath, "clubhead_asset_relpath")
+
+
 def _validate_bundle(
     b: StagingClubBundleV1,
     pinned_sha: str,
     val: Callable[[Mapping[str, object]], object],
 ) -> dict[str, object]:
-    if b.frame_id != "z_up_rh" or b.units != "SI":
-        raise R10StagingBundleError("requires z_up_rh and SI")
-    npz_p = _staging_path(b.npz_relpath, "npz_relpath")
-    prov_p = _staging_path(b.provenance_relpath, "provenance_relpath")
-    if not npz_p.endswith(".npz") or not prov_p.endswith(".provenance.json"):
-        raise R10StagingBundleError("bad bundle extension")
-    for k in ("npz_sha256", "provenance_sha256"):
-        _hex64(getattr(b, k), k)
-    for k in ("npz_size_bytes", "provenance_size_bytes"):
-        _pos_int(getattr(b, k), k)
-    asset_sha = _hex64(b.clubhead_asset_sha256, "clubhead_asset_sha256")
-    if b.clubhead_access_mode != "readonly":
-        raise R10HeldAssetViolationError("HELD_DRIVER_HEAD requires readonly")
-    if b.club_id == "canonical_driver":
-        if (
-            b.clubhead_asset_relpath != HELD_DRIVER_HEAD_RELPATH
-            or not hmac.compare_digest(asset_sha, pinned_sha)
-        ):
-            raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
-    else:
-        _asset_relpath(b.clubhead_asset_relpath, "clubhead_asset_relpath")
+    _check_club_common(
+        b.club_id,
+        b.frame_id,
+        b.units,
+        b.npz_relpath,
+        b.npz_sha256,
+        b.npz_size_bytes,
+        b.provenance_relpath,
+        b.provenance_sha256,
+        b.provenance_size_bytes,
+        b.clubhead_asset_relpath,
+        b.clubhead_access_mode,
+        b.clubhead_asset_sha256,
+        pinned_sha,
+    )
     try:
         verdict = val(b.provenance_payload)
     except Exception as exc:
@@ -310,6 +388,58 @@ def _validate_bundle(
         contact_sheet_panels=panels_out,
     )
     return rec
+
+
+def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
+    if not isinstance(rec, Mapping):
+        raise R10StagingBundleError("club record must be Mapping")
+    if set(rec.keys()) != _CLUB_RECORD_KEYS:
+        raise R10StagingBundleError("club record keys mismatch")
+    _check_club_common(
+        club_id,
+        rec["frame_id"],
+        rec["units"],
+        rec["npz_relpath"],
+        rec["npz_sha256"],
+        rec["npz_size_bytes"],
+        rec["provenance_relpath"],
+        rec["provenance_sha256"],
+        rec["provenance_size_bytes"],
+        rec["clubhead_asset_relpath"],
+        rec["clubhead_access_mode"],
+        rec["clubhead_asset_sha256"],
+        pinned_sha,
+    )
+    if rec["provenance_verified"] is not True:
+        raise R10ProvenanceDelegationError("provenance_verified must be True")
+    max_spread = _f64_scalar(rec["max_pose_spread_rad"], "max_pose_spread_rad")
+    if not 0.0 <= max_spread <= MAX_POSE_SPREAD_RAD:
+        raise R10ContactSheetParityError(f"max_pose_spread_rad {max_spread}")
+    panels = rec["contact_sheet_panels"]
+    if not isinstance(panels, (list, tuple)):
+        raise R10ContactSheetParityError("contact_sheet_panels must be a sequence")
+    seen: list[str] = []
+    panel_max_spread = 0.0
+    for p in panels:
+        if not isinstance(p, Mapping) or set(p.keys()) != _PANEL_RECORD_KEYS:
+            raise R10ContactSheetParityError("panel record keys mismatch")
+        engine_id, sp = _check_panel_common(
+            p["engine_id"],
+            p["contact_sheet_relpath"],
+            p["sheet_sha256"],
+            p["sheet_size_bytes"],
+            p["cross_engine_pose_spread_rad"],
+        )
+        seen.append(engine_id)
+        panel_max_spread = max(panel_max_spread, sp)
+    if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
+        raise R10ContactSheetParityError(
+            f"missing/extra engines: {sorted(REQUIRED_ENGINES - set(seen))}"
+        )
+    if max_spread != panel_max_spread:
+        raise R10ContactSheetParityError(
+            f"max_pose_spread_rad {max_spread} != panel max {panel_max_spread}"
+        )
 
 
 def _seal_bytes(body: Mapping[str, object]) -> bytes:
@@ -393,9 +523,13 @@ def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
     if not isinstance(clubs, Mapping):
         return False
     try:
-        return set(clubs) == set(REQUIRED_CLUBS)
-    except TypeError:
+        if set(clubs) != set(REQUIRED_CLUBS):
+            return False
+        for club_id, rec in clubs.items():
+            _validate_club_record(club_id, rec, pinned)
+    except (TypeError, R10StagingContractError):
         return False
+    return True
 
 
 def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:

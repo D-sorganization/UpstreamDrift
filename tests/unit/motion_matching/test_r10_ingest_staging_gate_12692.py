@@ -309,7 +309,7 @@ def test_forged_manifest_payload_with_valid_hex_seal_is_rejected(
 
 
 def _reseal(
-    m: g.R10StagingIngestManifestV1, **changes: object
+    m: g.R10StagingIngestManifestV1, **changes: Any
 ) -> g.R10StagingIngestManifestV1:
     body = asdict(m)
     body.pop("manifest_sha256", None)
@@ -322,6 +322,34 @@ def _reseal(
     return replace(m, **changes, manifest_sha256=seal)
 
 
+def _club_edit(club_id: str, **updates: Any) -> Any:
+    def _build_patch(m: g.R10StagingIngestManifestV1) -> dict[str, Any]:
+        return {
+            "clubs": {
+                **m.clubs,
+                club_id: {**m.clubs[club_id], **updates},
+            }
+        }
+
+    return _build_patch
+
+
+def _panel0_edit(club_id: str, **updates: Any) -> Any:
+    def _build_patch(m: g.R10StagingIngestManifestV1) -> dict[str, Any]:
+        panels = list(
+            cast(list[dict[str, Any]], m.clubs[club_id]["contact_sheet_panels"])
+        )
+        panels[0] = {**panels[0], **updates}
+        return {
+            "clubs": {
+                **m.clubs,
+                club_id: {**m.clubs[club_id], "contact_sheet_panels": panels},
+            }
+        }
+
+    return _build_patch
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -331,13 +359,103 @@ def _reseal(
         {"coordinate_frame": "y_up_lh"},
         {"units": "imperial"},
         {"clubs": {}},
+        {"clubs": {"canonical_driver": {}, "canonical_7iron": {}}},
+        pytest.param(
+            _club_edit("canonical_driver", provenance_verified=False),
+            id="club-provenance-verified-false",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", max_pose_spread_rad=10.0),
+            id="club-max-pose-spread-exceeded",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", frame_id="y_up_lh"),
+            id="club-frame-id",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", units="imperial"),
+            id="club-units",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", npz_relpath="live_datastore/r10/driver.npz"),
+            id="club-npz-relpath",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", npz_sha256=g.EMPTY_SHA256),
+            id="club-npz-sha256",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", npz_size_bytes=0),
+            id="club-npz-size-bytes",
+        ),
+        pytest.param(
+            _club_edit(
+                "canonical_driver",
+                provenance_relpath="live_datastore/r10/driver.provenance.json",
+            ),
+            id="club-provenance-relpath",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", provenance_sha256="z" * 64),
+            id="club-provenance-sha256",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", provenance_size_bytes=0),
+            id="club-provenance-size-bytes",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", clubhead_access_mode="readwrite"),
+            id="club-clubhead-access-mode",
+        ),
+        pytest.param(
+            _club_edit(
+                "canonical_driver",
+                clubhead_asset_relpath="assets/club_heads/other.xml",
+            ),
+            id="club-driver-head-relpath",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", clubhead_asset_sha256="9" * 64),
+            id="club-driver-head-sha256",
+        ),
+        pytest.param(
+            _club_edit(
+                "canonical_7iron",
+                clubhead_asset_relpath="assets/../../etc/passwd.xml",
+            ),
+            id="club-7iron-asset-traversal",
+        ),
+        pytest.param(
+            _club_edit("canonical_driver", contact_sheet_panels=[]),
+            id="club-empty-panels",
+        ),
+        pytest.param(
+            _panel0_edit("canonical_driver", sheet_sha256=g.EMPTY_SHA256),
+            id="panel-sheet-sha256",
+        ),
+        pytest.param(
+            _panel0_edit("canonical_driver", sheet_size_bytes=0),
+            id="panel-sheet-size-bytes",
+        ),
+        pytest.param(
+            _panel0_edit(
+                "canonical_driver",
+                contact_sheet_relpath="staging/r10/sheets/bad.png",
+            ),
+            id="panel-contact-sheet-relpath",
+        ),
+        pytest.param(
+            _panel0_edit("canonical_driver", cross_engine_pose_spread_rad=10.0),
+            id="panel-pose-spread-exceeded",
+        ),
     ],
 )
 def test_resealed_invariant_forgery_fails_the_verifier_and_the_writer(
-    tmp_path: Path, changes: dict[str, object]
+    tmp_path: Path, changes: dict[str, Any] | Any
 ) -> None:
     m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
-    forged = _reseal(m, **changes)
+    patch = changes(m) if callable(changes) else changes
+    forged = _reseal(m, **patch)
     assert forged.manifest_sha256 != m.manifest_sha256
     assert g.verify_r10_staging_manifest_digest(forged) is False
     with pytest.raises(g.R10StagingContractError):
