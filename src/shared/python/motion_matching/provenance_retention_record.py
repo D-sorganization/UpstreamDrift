@@ -81,7 +81,15 @@ def _nz(v: float) -> float:
     return 0.0 if v == 0.0 else v
 
 
-def _pos(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
+def _finite(
+    raw: object,
+    name: str,
+    exc: _Exc,
+    *,
+    allow_zero: bool,
+    range_msg: str,
+) -> float:
+    """Coerce a real number, rejecting bool/non-finite/overflow pre-coercion."""
     _req(not isinstance(raw, (bool, np.bool_)), f"{name}: bool", exc)
     if not isinstance(raw, (int, float, np.integer, np.floating)):
         raise exc(f"{name}: num")
@@ -89,8 +97,13 @@ def _pos(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
         v = float(raw)
     except OverflowError as err:
         raise exc(f"{name}: overflows float64") from err
-    _req(math.isfinite(v) and v > 0.0, f"{name}: <= 0 or non-finite", exc)
+    in_range = v >= 0.0 if allow_zero else v > 0.0
+    _req(math.isfinite(v) and in_range, f"{name}: {range_msg}", exc)
     return _nz(v)
+
+
+def _pos(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
+    return _finite(raw, name, exc, allow_zero=False, range_msg="<= 0 or non-finite")
 
 
 def _txt(
@@ -119,15 +132,7 @@ def _sha(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
 
 
 def _nonneg(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
-    _req(not isinstance(raw, (bool, np.bool_)), f"{name}: bool", exc)
-    if not isinstance(raw, (int, float, np.integer, np.floating)):
-        raise exc(f"{name}: num")
-    try:
-        v = float(raw)
-    except OverflowError as err:
-        raise exc(f"{name}: overflows float64") from err
-    _req(math.isfinite(v) and v >= 0.0, f"{name}: < 0 or non-finite", exc)
-    return _nz(v)
+    return _finite(raw, name, exc, allow_zero=True, range_msg="< 0 or non-finite")
 
 
 def _utc(
@@ -552,27 +557,17 @@ def evaluate_2026_10_11_cohort_record(
 
 
 def _as_pos(value: object) -> float | None:
-    if isinstance(value, (bool, np.bool_)) or not isinstance(
-        value, (int, float, np.integer, np.floating)
-    ):
-        return None
     try:
-        parsed = float(value)
-    except OverflowError:
+        return _pos(value, "value")
+    except ProvenanceRetentionError:
         return None
-    return parsed if math.isfinite(parsed) and parsed > 0.0 else None
 
 
 def _as_nonneg(value: object) -> float | None:
-    if isinstance(value, (bool, np.bool_)) or not isinstance(
-        value, (int, float, np.integer, np.floating)
-    ):
-        return None
     try:
-        parsed = float(value)
-    except OverflowError:
+        return _nonneg(value, "value")
+    except ProvenanceRetentionError:
         return None
-    return parsed if math.isfinite(parsed) and parsed >= 0.0 else None
 
 
 def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:

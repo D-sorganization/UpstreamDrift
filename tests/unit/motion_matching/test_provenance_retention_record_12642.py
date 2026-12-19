@@ -479,3 +479,28 @@ def test_tv30_default_validator_refuses_oversize_record(
     (tmp_path / rel).write_bytes(raw)
     with pytest.raises(ProvenanceDelegationError):
         default_script_provenance_validator(rel, hashlib.sha256(raw).hexdigest())
+
+
+def test_tv31_shared_numeric_coercion_normalizes_negative_zero() -> None:
+    from src.shared.python.motion_matching.provenance_retention_record import (
+        _as_nonneg,
+        _as_pos,
+        _nonneg,
+        _pos,
+    )
+
+    # -0.0 is accepted as non-negative and normalized to +0.0 by _nz.
+    assert _nonneg(-0.0, "x") == 0.0
+    assert math.copysign(1.0, _nonneg(-0.0, "x")) == 1.0
+    coerced = _as_nonneg(-0.0)
+    assert coerced is not None and math.copysign(1.0, coerced) == 1.0
+    # Bool, non-finite, wrong-type and overflow values are rejected.
+    for bad in (True, np.True_, float("nan"), float("inf"), "1", 10**400):
+        assert _as_nonneg(bad) is None
+        assert _as_pos(bad) is None
+    assert _as_pos(0.0) is None
+    assert _as_pos(2) == 2.0
+    with pytest.raises(ProvenanceRetentionError):
+        _pos(-0.0, "x")
+    with pytest.raises(ProvenanceRetentionError):
+        _nonneg(float("nan"), "x")
