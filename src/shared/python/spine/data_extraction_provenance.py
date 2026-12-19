@@ -382,6 +382,97 @@ def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
     return parsed
 
 
+def _audit_one_json_block(
+    data: dict[str, Any],
+    dois: dict[str, str],
+    owner_items: list[str],
+    base_dir: Path | None,
+) -> tuple[CitationBlockProvenance, str | None]:
+    """Validate one parsed JSON block; return its record and Owner Action key.
+
+    Preconditions: ``data`` is a duplicate-free parsed JSON object; ``dois`` maps
+    Source Index ids to DOI strings; ``owner_items`` are Owner Action entries.
+    Postconditions: verified blocks carry a verified locator plus finite numeric
+    data; unverified blocks carry rows only as ``secondary`` citations and yield
+    their ``source_id:table_id`` key for the Owner Action ledger. The key is
+    ``None`` for verified blocks.
+    """
+    sid_raw, tid_raw = data.get("source_id", ""), data.get("table_id", "")
+    _check(isinstance(sid_raw, str), "source_id must be a string")
+    _check(isinstance(tid_raw, str), "table_id must be a string")
+    sid, tid = sid_raw, tid_raw
+    loc_raw = data.get("locator", "")
+    _check(
+        isinstance(loc_raw, str),
+        f"{sid}:{tid}: locator must be a string",
+    )
+    key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), loc_raw
+    _check(
+        doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
+        f"{key}: DOI {doi!r}",
+    )
+    _check(bool(loc.strip()), f"{key}: missing locator")
+    verified = data.get("verified_from_primary")
+    _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
+    rows = data.get("rows", [])
+    _check(isinstance(rows, list), f"{key}: rows must be a list")
+    raw_unit = data.get("unit")
+    if raw_unit is None:
+        units: tuple[str, ...] = ("ratio",)
+    else:
+        _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
+        utok = raw_unit.strip()
+        _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
+        units = (utok,)
+    channel_raw = data.get("access_channel", "")
+    _check(
+        isinstance(channel_raw, str),
+        f"{key}: access_channel must be a string",
+    )
+    channel = channel_raw
+    _check_row_leaf_types(rows, key)
+    numbers = [n for row in rows for n in _iter_numbers(row)]
+    try:
+        all_finite = all(math.isfinite(n) for n in numbers)
+    except OverflowError as err:
+        raise ProvenanceValidationError(
+            f"{key}: value outside finite float range"
+        ) from err
+    _check(
+        all_finite,
+        f"{key}: non-finite value",
+        post=True,
+    )
+    owner_key: str | None = None
+    if not verified:
+        owner_key = key
+        _check(
+            not rows or channel == "secondary",
+            f"{key}: unverified block carries rows without a secondary citation",
+            post=True,
+        )
+        _check(
+            _owner_action_names(owner_items, sid),
+            f"{key}: missing Owner Action",
+            post=True,
+        )
+    else:
+        _check(
+            _has_verified_locator(loc, channel),
+            f"{key}: silent promotion",
+            SilentPromotionError,
+        )
+        _check(
+            bool(numbers) or _rows_in_holds_numbers(data.get("rows_in"), base_dir, key),
+            f"{key}: verified block without a finite numeric row",
+            post=True,
+        )
+    block = CitationBlockProvenance(
+        key, doi, loc, units, bool(verified), len(rows), _is_page_loc(loc)
+    )
+    return block, owner_key
+
+
 def _audit_live_json_extraction(
     text: str, base_dir: Path | None = None
 ) -> DataExtractionAuditReport:
@@ -418,81 +509,10 @@ def _audit_live_json_extraction(
     owner_keys: set[str] = set()
     for block_index, raw in enumerate(raw_blocks, start=1):
         data = _parse_json_block(raw, block_index)
-        sid_raw, tid_raw = data.get("source_id", ""), data.get("table_id", "")
-        _check(isinstance(sid_raw, str), "source_id must be a string")
-        _check(isinstance(tid_raw, str), "table_id must be a string")
-        sid, tid = sid_raw, tid_raw
-        loc_raw = data.get("locator", "")
-        _check(
-            isinstance(loc_raw, str),
-            f"{sid}:{tid}: locator must be a string",
-        )
-        key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), loc_raw
-        _check(
-            doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
-            f"{key}: DOI {doi!r}",
-        )
-        _check(bool(loc.strip()), f"{key}: missing locator")
-        verified = data.get("verified_from_primary")
-        _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
-        rows = data.get("rows", [])
-        _check(isinstance(rows, list), f"{key}: rows must be a list")
-        raw_unit = data.get("unit")
-        if raw_unit is None:
-            units: tuple[str, ...] = ("ratio",)
-        else:
-            _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
-            utok = raw_unit.strip()
-            _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
-            units = (utok,)
-        channel_raw = data.get("access_channel", "")
-        _check(
-            isinstance(channel_raw, str),
-            f"{key}: access_channel must be a string",
-        )
-        channel = channel_raw
-        _check_row_leaf_types(rows, key)
-        numbers = [n for row in rows for n in _iter_numbers(row)]
-        try:
-            all_finite = all(math.isfinite(n) for n in numbers)
-        except OverflowError as err:
-            raise ProvenanceValidationError(
-                f"{key}: value outside finite float range"
-            ) from err
-        _check(
-            all_finite,
-            f"{key}: non-finite value",
-            post=True,
-        )
-        if not verified:
-            owner_keys.add(key)
-            _check(
-                not rows or channel == "secondary",
-                f"{key}: unverified block carries rows without a secondary citation",
-                post=True,
-            )
-            _check(
-                _owner_action_names(owner_items, sid),
-                f"{key}: missing Owner Action",
-                post=True,
-            )
-        else:
-            _check(
-                _has_verified_locator(loc, channel),
-                f"{key}: silent promotion",
-                SilentPromotionError,
-            )
-            _check(
-                bool(numbers)
-                or _rows_in_holds_numbers(data.get("rows_in"), base_dir, key),
-                f"{key}: verified block without a finite numeric row",
-                post=True,
-            )
-        blocks.append(
-            CitationBlockProvenance(
-                key, doi, loc, units, bool(verified), len(rows), _is_page_loc(loc)
-            )
-        )
+        block, owner_key = _audit_one_json_block(data, dois, owner_items, base_dir)
+        blocks.append(block)
+        if owner_key is not None:
+            owner_keys.add(owner_key)
     return DataExtractionAuditReport(
         blocks=tuple(blocks), owner_action_keys=frozenset(owner_keys)
     )
