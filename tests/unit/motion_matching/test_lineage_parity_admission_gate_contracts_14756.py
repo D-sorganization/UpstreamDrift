@@ -1,0 +1,217 @@
+"""Contract holes and isolated negatives for the lineage parity admission gate (#14756)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+import src.shared.python.motion_matching.lineage_parity_admission_gate as g
+
+pytestmark = pytest.mark.unit
+
+H1, H_TIP, H_TAU = "1" * 64, "4" * 64, "5" * 64
+_Z2, _Z3 = np.zeros((10, 2)), np.zeros((10, 3, 3))
+_T = np.linspace(0.0, 0.9, 10)
+
+
+def _anc(tip=H_TIP, idx=3, model=H1):  # type: ignore[no-untyped-def]
+    return g.LineageChainAnchorV1(model, H1, H1, tip, idx)
+
+
+def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True):  # type: ignore[no-untyped-def]
+    return g.BoundedTorqueSummaryV1(ok, tot, ev, cap, err, H_TAU)
+
+
+def _sub(eng, q=_Z2, p=_Z3, rmse=0.01, anc=None, t=_T):  # type: ignore[no-untyped-def]
+    return g.EngineFitSubmissionV1(eng, "z_up_rh", "SI", t, q, p, rmse, anc or _anc())
+
+
+def _eval(ref, cand, tau=None, slices=()):  # type: ignore[no-untyped-def]
+    return g.evaluate_lineage_parity_admission(
+        ref, cand, tau or _tau(), H_TIP, 3, quat_wxyz_slices=slices
+    )
+
+
+def _receipt(**kw):  # type: ignore[no-untyped-def]
+    base = {
+        "admitted": True,
+        "reason_codes": (),
+        "reference_engine_id": "mujoco",
+        "candidate_engine_id": "drake",
+        "frame_count": 10,
+        "q_pairwise_rms_rad": 0.0,
+        "q_pairwise_max_rad": 0.0,
+        "pos_pairwise_rms_m": 0.0,
+        "terminal_pos_rms_m": 0.0,
+        "max_torque_rel_err": 0.0,
+        "chain_tip_sha256": H_TIP,
+        "chain_index": 3,
+        "torque_receipt_sha256": H_TAU,
+    }
+    return g.LineageParityAdmissionReceiptV1(**{**base, **kw})
+
+
+def test_valid_receipt_still_seals_and_verifies() -> None:
+    assert g.verify_admission_receipt_sha256(_receipt()) is True
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("admitted", 1),
+        ("reason_codes", ["X"]),
+        ("reason_codes", (3,)),
+        ("reference_engine_id", "drake"),
+        ("candidate_engine_id", "bogus"),
+        ("frame_count", -7),
+        ("frame_count", True),
+        ("q_pairwise_rms_rad", -1.0),
+        ("pos_pairwise_rms_m", float("nan")),
+        ("max_torque_rel_err", float("inf")),
+        ("chain_tip_sha256", "not-a-sha"),
+        ("torque_receipt_sha256", g.EMPTY_SHA256),
+        ("chain_index", -9),
+        ("admitted", False),
+    ],
+)
+def test_receipt_rejects_garbage_at_construction(field: str, bad: object) -> None:
+    with pytest.raises((TypeError, g.LineageAdmissionContractError)):
+        _receipt(**{field: bad})
+
+
+def test_receipt_rejects_admitted_with_reason_codes() -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        _receipt(admitted=True, reason_codes=("TORQUE_GATE_FAILED_16812",))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [np.zeros((10, 2), dtype=np.complex128), np.zeros((10, 2), dtype=object)],
+)
+def test_freeze_rejects_complex_and_object_arrays(bad: np.ndarray) -> None:
+    with pytest.raises(TypeError):
+        _sub("mujoco", q=bad)
+
+
+@pytest.mark.parametrize(
+    "slices",
+    [((50, 54),), ((4, 0),), ((0, 3),), ((0, 4), (2, 6)), ((0.0, 4),), ((-1, 3),)],
+)
+def test_quaternion_slices_are_validated(slices: tuple) -> None:
+    q = np.tile([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (10, 1))
+    with pytest.raises(g.LineageAdmissionContextError):
+        _eval(_sub("mujoco", q=q), _sub("drake", q=q), slices=slices)
+
+
+def test_quaternion_sign_alignment_needs_the_slice() -> None:
+    q = np.tile([1.0, 0.0, 0.0, 0.0], (10, 1))
+    ref, cand = _sub("mujoco", q=q), _sub("drake", q=-q)
+    assert _eval(ref, cand, slices=((0, 4),)).admitted is True
+    assert "TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350" in _eval(ref, cand).reason_codes
+
+
+def test_evaluate_rejects_wrong_argument_types() -> None:
+    sub = _sub("mujoco")
+    with pytest.raises(TypeError):
+        g.evaluate_lineage_parity_admission(None, sub, _tau(), H_TIP, 3)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        g.evaluate_lineage_parity_admission(sub, None, _tau(), H_TIP, 3)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        g.evaluate_lineage_parity_admission(sub, _sub("drake"), None, H_TIP, 3)  # type: ignore[arg-type]
+
+
+def _reasons(ref, cand, tau=None):  # type: ignore[no-untyped-def]
+    return set(_eval(ref, cand, tau).reason_codes)
+
+
+STALE = {"STALE_LINEAGE_HASH_CHAIN_16789"}
+TRUNC = {"TORQUE_GATE_FRAME_TRUNCATION_16812"}
+
+
+@pytest.mark.parametrize(
+    "cand_anc, ref_anc",
+    [
+        (_anc(idx=2), None),
+        (_anc(model="2" * 64), None),
+        (None, _anc(tip="9" * 64)),
+        (_anc(tip="9" * 64), None),
+    ],
+)
+def test_each_lineage_mismatch_alone_is_stale(cand_anc, ref_anc) -> None:  # type: ignore[no-untyped-def]
+    assert _reasons(_sub("mujoco", anc=ref_anc), _sub("drake", anc=cand_anc)) == STALE
+
+
+def test_target_rmse_mismatch_alone() -> None:
+    got = _reasons(_sub("mujoco"), _sub("drake", rmse=0.0102))
+    assert got == {"TARGET_RMSE_PARITY_MISMATCH_10350"}
+
+
+def test_terminal_residual_alone_and_whole_horizon_alone() -> None:
+    divergent = {"TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350"}
+    tail = np.zeros((10, 3, 3))
+    tail[8:] = 2.0e-4  # terminal rms 2e-4 > 1.5e-4, whole-horizon 8.9e-5 <= 1e-4
+    assert _reasons(_sub("mujoco"), _sub("drake", p=tail)) == divergent
+    flat = np.full((10, 3, 3), 1.2e-4)  # whole 1.2e-4 > 1e-4, terminal <= 1.5e-4
+    assert _reasons(_sub("mujoco"), _sub("drake", p=flat)) == divergent
+    small = np.full((10, 3, 3), 5.0e-5)
+    assert _reasons(_sub("mujoco"), _sub("drake", p=small)) == set()
+
+
+@pytest.mark.parametrize(
+    "tau, expected",
+    [
+        (_tau(ok=False), {"TORQUE_GATE_FAILED_16812"}),
+        (_tau(err=2e-3), {"TORQUE_GATE_FAILED_16812"}),
+        (_tau(12, 12), TRUNC),
+        (_tau(10, 10, 5), TRUNC),
+        (_tau(10, 9), TRUNC),
+    ],
+)
+def test_each_torque_defect_alone(tau, expected) -> None:  # type: ignore[no-untyped-def]
+    assert _reasons(_sub("mujoco"), _sub("drake"), tau) == expected
+
+
+def test_context_and_input_checks_fail_closed() -> None:
+    ref = _sub("mujoco")
+    with pytest.raises(g.LineageAdmissionContextError):
+        _eval(ref, _sub("drake", t=_T + 1e-6))  # timestamp skew
+    with pytest.raises(g.LineageAdmissionContextError):
+        _eval(ref, _sub("drake", q=np.zeros((9, 2)), p=np.zeros((9, 3, 3)), t=_T[:9]))
+    with pytest.raises(g.LineageAdmissionContractError):
+        _sub("mujoco", t=_T[::-1].copy())  # not increasing
+    with pytest.raises(g.LineageAdmissionContractError):
+        _sub("mujoco", q=np.where(np.eye(10, 2) > 0, np.nan, 0.0))
+    with pytest.raises(g.LineageAdmissionContractError):
+        _tau(10, 11)  # evaluated > total
+
+
+def test_receipt_replace_cannot_forge_admission() -> None:
+    rec = _eval(_sub("mujoco"), _sub("drake"))
+    with pytest.raises(g.LineageAdmissionContractError):
+        replace(rec, admitted=True, reason_codes=("X",))
+
+
+_HUGE = 10**400
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: _anc(idx=_HUGE),
+        lambda: _tau(tot=_HUGE),
+        lambda: _tau(err=_HUGE),
+        lambda: _sub("drake", rmse=_HUGE),
+        lambda: _receipt(frame_count=_HUGE),
+        lambda: g.evaluate_lineage_parity_admission(
+            _sub("mujoco"), _sub("drake"), _tau(), H_TIP, _HUGE
+        ),
+    ],
+)
+def test_out_of_float_range_integers_raise_the_contract_error(
+    build: Callable[[], object],
+) -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        build()
