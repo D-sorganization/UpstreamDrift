@@ -313,41 +313,28 @@ def _validate_panels(
 
 
 def _check_club_common(
-    club_id: str,
-    frame_id: object,
-    units: object,
-    npz_relpath: object,
-    npz_sha256: object,
-    npz_size_bytes: object,
-    provenance_relpath: object,
-    provenance_sha256: object,
-    provenance_size_bytes: object,
-    clubhead_asset_relpath: object,
-    clubhead_access_mode: object,
-    clubhead_asset_sha256: object,
-    pinned_sha: str,
+    club_id: str, rec: Mapping[str, object], pinned_sha: str
 ) -> None:
-    if frame_id != "z_up_rh" or units != "SI":
+    if rec["frame_id"] != "z_up_rh" or rec["units"] != "SI":
         raise R10StagingBundleError("requires z_up_rh and SI")
-    npz_p = _staging_path(npz_relpath, "npz_relpath")
-    prov_p = _staging_path(provenance_relpath, "provenance_relpath")
+    npz_p = _staging_path(rec["npz_relpath"], "npz_relpath")
+    prov_p = _staging_path(rec["provenance_relpath"], "provenance_relpath")
     if not npz_p.endswith(".npz") or not prov_p.endswith(".provenance.json"):
         raise R10StagingBundleError("bad bundle extension")
-    _hex64(npz_sha256, "npz_sha256")
-    _hex64(provenance_sha256, "provenance_sha256")
-    _pos_int(npz_size_bytes, "npz_size_bytes")
-    _pos_int(provenance_size_bytes, "provenance_size_bytes")
-    asset_sha = _hex64(clubhead_asset_sha256, "clubhead_asset_sha256")
-    if clubhead_access_mode != "readonly":
+    _hex64(rec["npz_sha256"], "npz_sha256")
+    _hex64(rec["provenance_sha256"], "provenance_sha256")
+    _pos_int(rec["npz_size_bytes"], "npz_size_bytes")
+    _pos_int(rec["provenance_size_bytes"], "provenance_size_bytes")
+    asset_sha = _hex64(rec["clubhead_asset_sha256"], "clubhead_asset_sha256")
+    if rec["clubhead_access_mode"] != "readonly":
         raise R10HeldAssetViolationError("HELD_DRIVER_HEAD requires readonly")
     if club_id == "canonical_driver":
-        if (
-            clubhead_asset_relpath != HELD_DRIVER_HEAD_RELPATH
-            or not hmac.compare_digest(asset_sha, pinned_sha)
-        ):
+        if rec[
+            "clubhead_asset_relpath"
+        ] != HELD_DRIVER_HEAD_RELPATH or not hmac.compare_digest(asset_sha, pinned_sha):
             raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
     else:
-        _asset_relpath(clubhead_asset_relpath, "clubhead_asset_relpath")
+        _asset_relpath(rec["clubhead_asset_relpath"], "clubhead_asset_relpath")
 
 
 def _validate_bundle(
@@ -355,21 +342,8 @@ def _validate_bundle(
     pinned_sha: str,
     val: Callable[[Mapping[str, object]], object],
 ) -> dict[str, object]:
-    _check_club_common(
-        b.club_id,
-        b.frame_id,
-        b.units,
-        b.npz_relpath,
-        b.npz_sha256,
-        b.npz_size_bytes,
-        b.provenance_relpath,
-        b.provenance_sha256,
-        b.provenance_size_bytes,
-        b.clubhead_asset_relpath,
-        b.clubhead_access_mode,
-        b.clubhead_asset_sha256,
-        pinned_sha,
-    )
+    rec = asdict(b)
+    _check_club_common(b.club_id, rec, pinned_sha)
     try:
         verdict = val(b.provenance_payload)
     except Exception as exc:
@@ -379,7 +353,6 @@ def _validate_bundle(
             "provenance validator must raise on failure and return None", verdict
         )
     max_spread, panels_out = _validate_panels(b.contact_sheet_panels)
-    rec = asdict(b)
     rec.pop("club_id", None)
     rec.pop("provenance_payload", None)
     rec.update(
@@ -395,21 +368,7 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
         raise R10StagingBundleError("club record must be Mapping")
     if set(rec.keys()) != _CLUB_RECORD_KEYS:
         raise R10StagingBundleError("club record keys mismatch")
-    _check_club_common(
-        club_id,
-        rec["frame_id"],
-        rec["units"],
-        rec["npz_relpath"],
-        rec["npz_sha256"],
-        rec["npz_size_bytes"],
-        rec["provenance_relpath"],
-        rec["provenance_sha256"],
-        rec["provenance_size_bytes"],
-        rec["clubhead_asset_relpath"],
-        rec["clubhead_access_mode"],
-        rec["clubhead_asset_sha256"],
-        pinned_sha,
-    )
+    _check_club_common(club_id, rec, pinned_sha)
     if rec["provenance_verified"] is not True:
         raise R10ProvenanceDelegationError("provenance_verified must be True")
     max_spread = _f64_scalar(rec["max_pose_spread_rad"], "max_pose_spread_rad")
