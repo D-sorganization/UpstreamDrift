@@ -161,20 +161,7 @@ class PhysicsValidator:
             satisfies_triangle_inequality=True,
         )
 
-        # Build the 3x3 inertia matrix from validated components: a bool,
-        # non-numeric or non-finite entry is a caller error (ValueError), not
-        # a NaN-eigenvalue verdict or an uncaught numpy dtype crash.
-        ixx, iyy, izz, ixy, ixz, iyz = (
-            self._require_finite_number(getattr(inertia, name, None), name)
-            for name in _INERTIA_COMPONENTS
-        )
-        tensor = np.array(
-            [
-                [ixx, ixy, ixz],
-                [ixy, iyy, iyz],
-                [ixz, iyz, izz],
-            ]
-        )
+        tensor, diagonal = self._build_inertia_tensor(inertia)
 
         # Check symmetry
         if not np.allclose(tensor, tensor.T, rtol=1e-10):
@@ -184,36 +171,8 @@ class PhysicsValidator:
                 f"Inertia tensor is not symmetric for {component or 'unknown'}"
             )
 
-        # Compute eigenvalues
-        try:
-            eigenvalues = np.linalg.eigvalsh(tensor)
-            result.eigenvalues = tuple(eigenvalues.tolist())
-
-            # Check positive definiteness
-            if not np.all(eigenvalues > 0):
-                result.is_positive_definite = False
-                result.is_valid = False
-                result.errors.append(
-                    f"Inertia tensor is not positive definite. "
-                    f"Eigenvalues: {eigenvalues}"
-                )
-
-            # Compute condition number
-            if eigenvalues.min() > 0:
-                result.condition_number = eigenvalues.max() / eigenvalues.min()
-                if result.condition_number > 1e5:
-                    result.warnings.append(
-                        f"High condition number ({result.condition_number:.2e}) "
-                        "may cause numerical instability"
-                    )
-
-            # Compute principal axes
-            _, eigenvectors = np.linalg.eigh(tensor)
-            result.principal_axes = eigenvectors
-
-        except np.linalg.LinAlgError as e:
-            result.is_valid = False
-            result.errors.append(f"Failed to compute eigenvalues: {e}")
+        eigenvalues = self._populate_eigenvalues(result, tensor)
+        if eigenvalues is None:
             return result
 
         # Triangle inequality on principal moments (ascending eigenvalues), not on
@@ -227,7 +186,7 @@ class PhysicsValidator:
                 f"{i1:.6g} + {i2:.6g} < {i3:.6g}"
             )
         # Check for very small inertia values
-        min_inertia = min(ixx, iyy, izz)
+        min_inertia = min(diagonal)
         if min_inertia < 1e-9:
             result.warnings.append(
                 f"Very small inertia value ({min_inertia:.2e}) may cause "
@@ -235,6 +194,61 @@ class PhysicsValidator:
             )
 
         return result
+
+    @classmethod
+    def _build_inertia_tensor(
+        cls, inertia: Inertia
+    ) -> tuple[np.ndarray, tuple[float, float, float]]:
+        """Build the 3x3 tensor from validated components; return its diagonal.
+
+        A bool, non-numeric or non-finite entry is a caller error
+        (ValueError), not a NaN-eigenvalue verdict or a numpy dtype crash.
+        """
+        ixx, iyy, izz, ixy, ixz, iyz = (
+            cls._require_finite_number(getattr(inertia, name, None), name)
+            for name in _INERTIA_COMPONENTS
+        )
+        tensor = np.array(
+            [
+                [ixx, ixy, ixz],
+                [ixy, iyy, iyz],
+                [ixz, iyz, izz],
+            ]
+        )
+        return tensor, (ixx, iyy, izz)
+
+    @staticmethod
+    def _populate_eigenvalues(
+        result: InertiaValidationResult, tensor: np.ndarray
+    ) -> np.ndarray | None:
+        """Fill eigenvalue fields on *result*; return eigenvalues or None.
+
+        On ``LinAlgError`` the result is marked invalid and None is
+        returned so the caller returns it unchanged otherwise.
+        """
+        try:
+            eigenvalues = np.linalg.eigvalsh(tensor)
+            result.eigenvalues = tuple(eigenvalues.tolist())
+            _, eigenvectors = np.linalg.eigh(tensor)
+        except np.linalg.LinAlgError as e:
+            result.is_valid = False
+            result.errors.append(f"Failed to compute eigenvalues: {e}")
+            return None
+        if not np.all(eigenvalues > 0):
+            result.is_positive_definite = False
+            result.is_valid = False
+            result.errors.append(
+                f"Inertia tensor is not positive definite. Eigenvalues: {eigenvalues}"
+            )
+        if eigenvalues.min() > 0:
+            result.condition_number = eigenvalues.max() / eigenvalues.min()
+            if result.condition_number > 1e5:
+                result.warnings.append(
+                    f"High condition number ({result.condition_number:.2e}) "
+                    "may cause numerical instability"
+                )
+        result.principal_axes = eigenvectors
+        return eigenvalues
 
     @staticmethod
     def _require_finite_number(value: object, name: str) -> float:
