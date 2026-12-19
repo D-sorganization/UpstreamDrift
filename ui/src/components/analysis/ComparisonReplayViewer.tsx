@@ -53,6 +53,12 @@ function normalizeZero(value: number): number {
   return value === 0 ? 0 : value;
 }
 
+/** SVG projection of normalized skeleton coordinates onto the 200x160 viewBox. */
+const PROJECTION_ORIGIN_X = 100;
+const PROJECTION_ORIGIN_Y = 140;
+const PROJECTION_SCALE_X = 80;
+const PROJECTION_SCALE_Y = 100;
+
 function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): number {
   if (!Array.isArray(frames) || frames.length === 0 || !Number.isFinite(targetS)) {
     throw new RangeError('findNearestFrameIndex requires non-empty frames and a finite targetS');
@@ -153,6 +159,9 @@ function validateFixture(fixture: ComparisonReplayFixture): string | null {
     if (!isFiniteNumber(frame.trunkAngleDeg[1])) {
       return `frames[${i}].trunkAngleDeg[1] must be a finite number`;
     }
+    if (!Number.isFinite(frame.trunkAngleDeg[1] - frame.trunkAngleDeg[0])) {
+      return `frames[${i}].trunkAngleDeg delta must be finite`;
+    }
     const skeletonError = validateSkeletons(frame.skeletons2d, i);
     if (skeletonError !== null) {
       return skeletonError;
@@ -188,6 +197,13 @@ function validateSkeletons(skeletons: unknown, i: number): string | null {
       if (!isFinitePair(points[j])) {
         return `frames[${i}].skeletons2d[${r}][${j}] must be a pair of finite numbers`;
       }
+      const [pointX, pointY] = points[j];
+      if (
+        !Number.isFinite(PROJECTION_ORIGIN_X + pointX * PROJECTION_SCALE_X) ||
+        !Number.isFinite(PROJECTION_ORIGIN_Y - pointY * PROJECTION_SCALE_Y)
+      ) {
+        return `frames[${i}].skeletons2d[${r}][${j}] must project to finite coordinates`;
+      }
     }
   }
   if (skeletons.length !== 2) {
@@ -204,11 +220,6 @@ function formatSignedDelta(delta: number): string {
   const sign = rounded >= 0 ? '+' : '';
   return `${sign}${rounded.toFixed(1)} deg`;
 }
-
-const PROJECTION_ORIGIN_X = 100;
-const PROJECTION_ORIGIN_Y = 140;
-const PROJECTION_SCALE_X = 80;
-const PROJECTION_SCALE_Y = 100;
 
 function formatProjectionCoordinate(value: number): string {
   return normalizeZero(Number(value.toFixed(1))).toFixed(1);

@@ -507,4 +507,24 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(points).not.toContain('-0.0');
     expect(points).not.toContain('NaN');
   });
+
+  it('refuses finite trunk angles whose delta overflows instead of throwing', () => {
+    const fx = makeValidFixture();
+    fx.frames[0].trunkAngleDeg = [-1e308, 1e308];
+    expect(() => render(<ComparisonReplayViewer fixture={fx} />)).not.toThrow();
+    expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+  });
+
+  it('refuses skeleton coordinates that overflow the SVG projection', () => {
+    for (const point of [
+      [1e308, 0],
+      [0, 1e308],
+    ] as Array<[number, number]>) {
+      const fx = makeValidFixture();
+      fx.frames[0].skeletons2d[0][0] = point;
+      render(<ComparisonReplayViewer fixture={fx} />);
+      expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+      cleanup();
+    }
+  });
 });
