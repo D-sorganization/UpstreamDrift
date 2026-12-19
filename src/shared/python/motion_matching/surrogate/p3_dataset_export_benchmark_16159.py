@@ -239,6 +239,8 @@ class WarmStartBenchmarkTrialV1:
         )
         if not row_ids:
             raise P3ExportContractError("training_row_ids must be non-empty")
+        if len(set(row_ids)) != len(row_ids):
+            raise P3ExportContractError("training_row_ids must be unique")
 
         object.__setattr__(self, "target_accuracy_tol", tol)
         object.__setattr__(self, "baseline_13777_calls", base_calls)
@@ -326,15 +328,137 @@ def _verdict_payload(verdict: WarmStartBenchmarkVerdictV1) -> dict[str, Any]:
     }
 
 
+def _require_non_negative_int(value: object, name: str) -> int:
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be an integer, not bool")
+    if not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
+    val = int(value)
+    if val < 0:
+        raise P3ExportContractError(f"{name} must be >= 0, got {val}")
+    return val
+
+
 def verify_bundle_manifest_digest(bundle: P3ExportBundleV1) -> bool:
-    """Verify RFC-8259 SHA-256 manifest digest on a ``P3ExportBundleV1``."""
-    expected = _canonical_json_sha256(_bundle_payload(bundle))
+    """Verify a bundle by recomputing its structure and RFC-8259 digest.
+
+    Recomputation (not digest comparison alone) rejects forged records whose
+    digest was recomputed over inconsistent totals, row accounting, or
+    consumer targets.
+    """
+    if not isinstance(bundle, P3ExportBundleV1):
+        return False
+    try:
+        if (
+            bundle.schema_version != SCHEMA_VERSION
+            or bundle.manifest_schema != MANIFEST_SCHEMA
+            or bundle.frame_id != FRAME_ID
+            or bundle.units != UNITS
+            or not isinstance(bundle.manifest_sha256, str)
+        ):
+            return False
+        if isinstance(bundle.consumer_targets, (str, bytes)) or not isinstance(
+            bundle.consumer_targets, Sequence
+        ):
+            return False
+        targets = tuple(bundle.consumer_targets)
+        if (
+            not targets
+            or targets != tuple(sorted(set(targets)))
+            or not set(targets).issubset(_ALLOWED_CONSUMERS)
+            or any(not isinstance(t, str) for t in targets)
+        ):
+            return False
+        if isinstance(bundle.rows, (str, bytes)) or not isinstance(
+            bundle.rows, Sequence
+        ):
+            return False
+        rows = tuple(bundle.rows)
+        if any(not isinstance(r, ExportRowV1) for r in rows):
+            return False
+        # Re-validate every row from its payload so forged fields fail closed.
+        for row in rows:
+            if ExportRowV1(**_row_payload(row)) != row:
+                return False
+        row_ids = tuple(r.row_id for r in rows)
+        if row_ids != tuple(sorted(row_ids)) or len(set(row_ids)) != len(row_ids):
+            return False
+        accepted = sum(1 for r in rows if r.is_accepted)
+        expected_replay = tuple(
+            r.row_id
+            for r in rows
+            if r.is_accepted and r.evidence_level in _REPLAY_EVIDENCE_LEVELS
+        )
+        expected_rejected = tuple(r.row_id for r in rows if not r.is_accepted)
+        if (
+            _require_non_negative_int(bundle.total_rows, "total_rows") != len(rows)
+            or _require_non_negative_int(bundle.accepted_rows, "accepted_rows")
+            != accepted
+            or _require_non_negative_int(bundle.rejected_rows, "rejected_rows")
+            != len(rows) - accepted
+            or bundle.consumer_targets != targets
+            or bundle.rows != rows
+            or bundle.replay_eligible_row_ids != expected_replay
+            or bundle.retained_rejected_row_ids != expected_rejected
+        ):
+            return False
+        expected = _canonical_json_sha256(_bundle_payload(bundle))
+    except (TypeError, ValueError, AttributeError):
+        return False
     return hmac.compare_digest(expected, bundle.manifest_sha256)
 
 
 def verify_benchmark_verdict_digest(verdict: WarmStartBenchmarkVerdictV1) -> bool:
-    """Verify RFC-8259 SHA-256 verdict digest on a ``WarmStartBenchmarkVerdictV1``."""
-    expected = _canonical_json_sha256(_verdict_payload(verdict))
+    """Verify a verdict by recomputing speedup/gate from its totals, then digest.
+
+    Recomputation (not digest comparison alone) rejects forged records whose
+    digest was recomputed over an inflated speedup ratio or flipped gate.
+    Float agreement uses a relative tolerance scaled by the expected ratio.
+    """
+    if not isinstance(verdict, WarmStartBenchmarkVerdictV1):
+        return False
+    try:
+        if verdict.manifest_schema != MANIFEST_SCHEMA or not isinstance(
+            verdict.verdict_sha256, str
+        ):
+            return False
+        _require_sha256(verdict.bundle_manifest_sha256, "bundle_manifest_sha256")
+        min_speedup = _require_f64(verdict.min_speedup, "min_speedup", allow_zero=False)
+        if min_speedup < 1.0 or verdict.min_speedup != min_speedup:
+            return False
+        baseline_total = _require_pos_int(
+            verdict.baseline_total_calls, "baseline_total_calls"
+        )
+        warmstart_total = _require_pos_int(
+            verdict.warmstart_total_calls, "warmstart_total_calls"
+        )
+        if verdict.baseline_total_calls != baseline_total or (
+            verdict.warmstart_total_calls != warmstart_total
+        ):
+            return False
+        ratio = _require_f64(verdict.speedup_ratio, "speedup_ratio", allow_zero=False)
+        expected_ratio = _normalize_zero(float(baseline_total) / float(warmstart_total))
+        if not math.isclose(ratio, expected_ratio, rel_tol=1e-12, abs_tol=0.0):
+            return False
+        if not isinstance(verdict.speedup_gate_passed, bool) or (
+            verdict.speedup_gate_passed != (expected_ratio >= min_speedup)
+        ):
+            return False
+        if isinstance(verdict.trial_ids, (str, bytes)) or not isinstance(
+            verdict.trial_ids, Sequence
+        ):
+            return False
+        trial_ids = tuple(verdict.trial_ids)
+        if (
+            not trial_ids
+            or verdict.trial_ids != trial_ids
+            or len(set(trial_ids)) != len(trial_ids)
+            or any(not isinstance(t, str) or not t.strip() for t in trial_ids)
+        ):
+            return False
+        expected = _canonical_json_sha256(_verdict_payload(verdict))
+    except (TypeError, ValueError, AttributeError):
+        return False
     return hmac.compare_digest(expected, verdict.verdict_sha256)
 
 
@@ -492,8 +616,12 @@ def evaluate_warmstart_benchmark(
     warmstart_total = 0
     trial_ids: list[str] = []
 
+    seen_trial_ids: set[str] = set()
     for trial in trials:
         _validate_benchmark_trial(trial, row_by_id)
+        if trial.trial_id in seen_trial_ids:
+            raise P3ExportContractError(f"Duplicate trial_id {trial.trial_id!r}")
+        seen_trial_ids.add(trial.trial_id)
         baseline_total += trial.baseline_13777_calls
         warmstart_total += trial.warmstart_calls
         trial_ids.append(trial.trial_id)

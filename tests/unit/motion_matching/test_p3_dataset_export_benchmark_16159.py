@@ -15,6 +15,9 @@ from src.shared.python.motion_matching.surrogate.p3_dataset_export_benchmark_161
     ReplayProvenanceError,
     SyntheticLeakageError,
     WarmStartBenchmarkTrialV1,
+    _bundle_payload,
+    _canonical_json_sha256,
+    _verdict_payload,
     build_p3_export_bundle,
     evaluate_warmstart_benchmark,
     verify_benchmark_verdict_digest,
@@ -115,13 +118,13 @@ def test_ac04_benchmark_speedup_gate_and_matched_accuracy() -> None:
         "t1", 0.05, 50, 0.02, 25, 0.019, ("row_1", "row_2")
     )
     verdict = evaluate_warmstart_benchmark(bundle, [t_fast])
-    assert verdict.speedup_ratio == pytest.approx(2.0, abs=1e-12)
+    assert verdict.speedup_ratio == pytest.approx(2.0, rel=1e-12)
     assert verdict.speedup_gate_passed is True
     assert verify_benchmark_verdict_digest(verdict) is True
 
     t_slow = WarmStartBenchmarkTrialV1("t2", 0.05, 20, 0.02, 25, 0.02, ("row_1",))
     slow_v = evaluate_warmstart_benchmark(bundle, [t_slow])
-    assert slow_v.speedup_ratio == pytest.approx(0.8, abs=1e-12)
+    assert slow_v.speedup_ratio == pytest.approx(0.8, rel=1e-12)
     assert slow_v.speedup_gate_passed is False
 
     t_inacc = WarmStartBenchmarkTrialV1("t3", 0.05, 40, 0.02, 10, 0.06, ("row_1",))
@@ -140,3 +143,57 @@ def test_ac05_pre_coercion_bool_nan_inf_and_python_o_safety() -> None:
         _row("r_nan", delivery_error_norm=float("nan"))
     with pytest.raises(P3ExportContractError):
         WarmStartBenchmarkTrialV1("t_inf", float("inf"), 10, 0.01, 5, 0.01, ("r",))
+
+
+def test_forged_bundle_with_recomputed_digest_fails_verification() -> None:
+    bundle = build_p3_export_bundle([_row("row_1")])
+    forged = dataclasses.replace(bundle, total_rows=99, accepted_rows=99)
+    forged = dataclasses.replace(
+        forged, manifest_sha256=_canonical_json_sha256(_bundle_payload(forged))
+    )
+    assert verify_bundle_manifest_digest(forged) is False
+    trial = WarmStartBenchmarkTrialV1("t1", 0.05, 50, 0.02, 25, 0.019, ("row_1",))
+    with pytest.raises(P3ExportContractError):
+        evaluate_warmstart_benchmark(forged, [trial])
+
+
+def test_forged_verdict_with_recomputed_digest_fails_verification() -> None:
+    bundle = build_p3_export_bundle([_row("row_1")])
+    trial = WarmStartBenchmarkTrialV1("t1", 0.05, 20, 0.02, 25, 0.019, ("row_1",))
+    verdict = evaluate_warmstart_benchmark(bundle, [trial])
+    assert verdict.speedup_gate_passed is False
+    forged = dataclasses.replace(verdict, speedup_ratio=999.0, speedup_gate_passed=True)
+    forged = dataclasses.replace(
+        forged, verdict_sha256=_canonical_json_sha256(_verdict_payload(forged))
+    )
+    assert verify_benchmark_verdict_digest(forged) is False
+    tampered = dataclasses.replace(verdict, speedup_ratio=999.0)
+    assert verify_benchmark_verdict_digest(tampered) is False
+
+
+def test_validation_edge_cases_bool_nan_inf_wrong_type_out_of_range() -> None:
+    bundle = build_p3_export_bundle([_row("row_1")])
+    trial = WarmStartBenchmarkTrialV1("t1", 0.05, 50, 0.02, 25, 0.019, ("row_1",))
+    for bad_speedup in (True, float("nan"), float("inf"), "2.0", 0.0, -1.0, 0.5):
+        with pytest.raises((TypeError, P3ExportContractError)):
+            evaluate_warmstart_benchmark(bundle, [trial], min_speedup=bad_speedup)  # type: ignore[arg-type]
+    for bad_tol in (True, float("nan"), float("inf"), 0.0, -0.1, "0.05"):
+        with pytest.raises((TypeError, P3ExportContractError)):
+            WarmStartBenchmarkTrialV1("tx", bad_tol, 10, 0.01, 5, 0.01, ("row_1",))  # type: ignore[arg-type]
+    for bad_calls in (True, 0, -1, 1.5, "10", float("nan")):
+        with pytest.raises((TypeError, P3ExportContractError)):
+            WarmStartBenchmarkTrialV1("tx", 0.05, bad_calls, 0.01, 5, 0.01, ("row_1",))  # type: ignore[arg-type]
+    with pytest.raises(P3ExportContractError):
+        _row("r_neg", delivery_error_norm=-0.1)
+    with pytest.raises(TypeError):
+        build_p3_export_bundle([_row("row_1")], consumer_targets="#13777")  # type: ignore[arg-type]
+    with pytest.raises(P3ExportContractError):
+        build_p3_export_bundle([_row("row_1")], consumer_targets=("#99999",))
+    with pytest.raises((TypeError, P3ExportContractError)):
+        evaluate_warmstart_benchmark(bundle, [])  # type: ignore[arg-type]
+    with pytest.raises(P3ExportContractError):
+        evaluate_warmstart_benchmark(bundle, [trial, trial])
+    with pytest.raises(P3ExportContractError):
+        WarmStartBenchmarkTrialV1(
+            "t_dup", 0.05, 50, 0.02, 25, 0.019, ("row_1", "row_1")
+        )
