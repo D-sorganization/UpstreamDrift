@@ -430,9 +430,11 @@ def test_huge_slider_tick_count_raises_contract_error() -> None:
 
 
 def test_value_to_tick_with_degenerate_step_clamps() -> None:
-    spec = BindCachedSliderSpec("us", 0.0, 1e308, 5e-324, 10)
-    assert spec.value_to_tick(1e308) == 10
-    assert spec.value_to_tick(1.0) == 10
+    # Audit P0-1 (#16875): the quotient 1e308 / 5e-324 is unbounded, so no
+    # tick_count <= _MAX_SLIDER_TICKS can be bijective; fail closed at
+    # construction instead of clamping every value to the last tick.
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec("us", 0.0, 1e308, 5e-324, 10)
 
 
 def test_non_utf8_label_catalog_raises_contract_error(tmp_path: Path) -> None:

@@ -80,6 +80,21 @@ def test_p1_3_near_one_second_renders_seconds_not_one_over_one() -> None:
     assert readout.display_text.startswith("1.00 s")
 
 
+def test_p0_1_degenerate_step_rejects_inconsistent_tick_count() -> None:
+    # Quotient (1e308 - 0) / 5e-324 exceeds _MAX_SLIDER_TICKS, so a
+    # tick_count of 10 cannot be bijective; construction must fail closed
+    # instead of silently clamping every value to the last tick.
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec("us", 0.0, 1e308, 5e-324, 10)
+
+
+def test_p0_1_nonfinite_quotient_rejects_inconsistent_tick_count() -> None:
+    # (max - min) overflows to inf, so the quotient is non-finite; the
+    # consistency check must reject rather than skip.
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec("us", -1e308, 1e308, 1.0, 10)
+
+
 def test_p2_2_camera_exposure_spec_rejects_inverted_exposure_bounds() -> None:
     with pytest.raises(ExposureContractError):
         CameraExposureSpec("cam0", 60.0, 5000.0, 1000.0, 10.0, 0.0, 12.0, 0.5)

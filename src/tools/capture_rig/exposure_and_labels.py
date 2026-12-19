@@ -135,14 +135,19 @@ class BindCachedSliderSpec:
             or self.tick_count > _MAX_SLIDER_TICKS
         ):
             raise ExposureContractError(f"invalid tick_count: {self.tick_count!r}")
-        quotient = (self.max_value - self.min_value) / self.step_value
-        if math.isfinite(quotient) and quotient <= _MAX_SLIDER_TICKS:
-            expected = int(math.floor(quotient))
-            if self.tick_count != expected:
-                raise ExposureContractError(
-                    f"tick_count {self.tick_count} inconsistent with "
-                    f"(max_value - min_value) / step_value = {expected}"
-                )
+        # Fail closed when the quotient is non-finite or unbounded too:
+        # _tick_count raises there instead of letting an inconsistent
+        # tick_count silently clamp distinct ticks onto max_value.
+        expected = _tick_count(
+            float(self.max_value) - float(self.min_value),
+            float(self.step_value),
+            "slider",
+        )
+        if self.tick_count != expected:
+            raise ExposureContractError(
+                f"tick_count {self.tick_count} inconsistent with "
+                f"(max_value - min_value) / step_value = {expected}"
+            )
 
     def tick_to_value(self, tick: int) -> float:
         """Return the physical value for ``tick``, clamped to ``max_value``."""
@@ -170,8 +175,10 @@ class BindCachedSliderSpec:
                 f"{self.min_value!r}..{self.max_value!r}"
             )
         quotient = (val - self.min_value) / self.step_value
-        if not math.isfinite(quotient) or quotient > self.tick_count:
-            return self.tick_count
+        if not math.isfinite(quotient):
+            raise ExposureContractError(
+                f"slider value {val!r} produced non-finite tick quotient"
+            )
         return min(max(round(quotient), 0), self.tick_count)
 
 
@@ -239,9 +246,10 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
     exp_us = _req(exposure_us, "exposure_us", 0.0, False)
     gain = _req(gain_db, "gain_db", 0.0)
     exp_s, exp_ms = exp_us / 1_000_000.0, exp_us / 1_000.0
-    # Relative check: an absolute 1e-9 us bound is below float round-off for
-    # exposures from about 16 s up, so it rejected valid inputs.
-    if not math.isclose(exp_s * 1_000_000.0, exp_us, rel_tol=1e-12, abs_tol=1e-9):
+    # Purely relative check (abs_tol=0): a fixed absolute bound would mask
+    # subnormal-seconds precision loss for tiny exposures, while rel_tol
+    # alone still covers float round-off for exposures from about 16 s up.
+    if not math.isclose(exp_s * 1_000_000.0, exp_us, rel_tol=1e-12, abs_tol=0.0):
         raise ExposureContractError(
             "SI exposure_s conversion violated precision invariant"
         )
