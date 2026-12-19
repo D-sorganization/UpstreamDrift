@@ -74,3 +74,36 @@ def test_p0_1_signed_axis_metric_stays_zero_on_valid_right_handed_frame() -> Non
 def test_wrong_type_fields_fail_closed_as_grip_frame_error(mutator) -> None:
     with pytest.raises(GripFrameAlignmentError):
         validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))
+
+
+def test_left_handed_mirrored_frame_passes() -> None:
+    # Sagittal mirror M = diag(-1, 1, 1) (det = -1) flips the frame pole,
+    # so a properly mirrored left-handed observation must pass at ~0 deg.
+    base = _make_valid_obs()
+    mirror = np.diag([-1.0, 1.0, 1.0])
+    obs = replace(
+        base,
+        handedness="left",
+        shaft_axis_unit=mirror @ base.shaft_axis_unit,
+        clubface_normal_unit=mirror @ base.clubface_normal_unit,
+        hand_dorsal_axis_unit=mirror @ base.hand_dorsal_axis_unit,
+    )
+    rep = validate_skinned_grip_frame_alignment(obs)
+    assert rep.passed is True
+    assert rep.failed_checks == ()
+    assert rep.face_ortho_error_deg <= 1e-9
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda o: replace(o, handedness=np.array(["right"])),
+        lambda o: replace(o, handedness=np.array(["right", "left"])),
+        lambda o: replace(o, coordinate_frame=np.array(["z_up_rh"])),
+        lambda o: replace(o, units=np.array(["SI_meters"])),
+        lambda o: replace(o, hand_visual_backend=np.array(["skinned_human"])),
+    ],
+)
+def test_array_valued_string_fields_fail_closed_as_grip_frame_error(mutator) -> None:
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))

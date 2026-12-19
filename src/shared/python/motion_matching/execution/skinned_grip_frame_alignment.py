@@ -94,6 +94,14 @@ class GripFrameAlignmentReport:
     max_physics_delta: float
 
 
+def _require_str(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise GripFrameAlignmentError(
+            f"{name} must be a str, got {type(value).__name__}"
+        )
+    return value
+
+
 def _require_strict_int(value: object, name: str) -> int:
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
         raise GripFrameAlignmentError(
@@ -247,17 +255,17 @@ def _validate_preconditions(
     )
     _require_finite_float(policy.physics_atol, "policy.physics_atol", min_val=0.0)
 
-    if obs.coordinate_frame != "z_up_rh":
+    if _require_str(obs.coordinate_frame, "coordinate_frame") != "z_up_rh":
         raise GripFrameAlignmentError(
             f"coordinate_frame must be 'z_up_rh', got {obs.coordinate_frame!r}"
         )
-    if obs.units != "SI_meters":
+    if _require_str(obs.units, "units") != "SI_meters":
         raise GripFrameAlignmentError(f"units must be 'SI_meters', got {obs.units!r}")
-    if obs.handedness not in ("right", "left"):
+    if _require_str(obs.handedness, "handedness") not in ("right", "left"):
         raise GripFrameAlignmentError(
             f"handedness must be 'right' or 'left', got {obs.handedness!r}"
         )
-    if obs.hand_visual_backend != "skinned_human":
+    if _require_str(obs.hand_visual_backend, "hand_visual_backend") != "skinned_human":
         raise GripFrameAlignmentError(
             f"hand_visual_backend must be 'skinned_human', got {obs.hand_visual_backend!r}"
         )
