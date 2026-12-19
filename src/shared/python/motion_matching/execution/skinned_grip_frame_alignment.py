@@ -23,6 +23,11 @@ _POLICY_WRIST_CUT_GAP_MAX_M = 0.010
 _POLICY_CUT_NORMAL_TILT_MAX_DEG = 15.0
 _POLICY_PHYSICS_ATOL_MAX = 1e-6
 
+# A skinned-hand visual geom must not be a capsule proxy for the deformable
+# hand, so its name may not advertise the retired capsule backend
+# (audit band2-2941 P2-1).
+_CAPSULED_HAND_NAME_TOKENS = ("capsule", "hand_mobility")
+
 
 @dataclass(frozen=True, slots=True)
 class GripFrameAlignmentPolicy:
@@ -72,7 +77,18 @@ class PhysicsParityBundle:
 
 @dataclass(frozen=True, slots=True)
 class GripFrameAlignmentObservation:
-    """Read-only observation bundle for skinned-hand grip frame alignment."""
+    """Read-only observation bundle for skinned-hand grip frame alignment.
+
+    ``address_square_face_roll_deg`` and ``grasp_rotation`` are carried, not
+    re-applied. The club's address square-face roll is already baked into
+    ``clubface_normal_unit`` upstream (``model_appearance.club_head_mesh.
+    club_face_normal`` -> ``face_roll_rotation``, read by
+    ``grip_hands.face_square_axes``), so rotating the expected frame by the
+    roll again here would double-count it; the scalar is validated for domain
+    and forwarded so a caller can attribute a failure to the address pose.
+    ``grasp_rotation`` is the hand-to-club SO(3) pose, validated for SO(3)
+    membership only because this gate models no wrist-follower axis mapping.
+    """
 
     coordinate_frame: str
     units: str
@@ -100,6 +116,41 @@ class GripFrameAlignmentReport:
     max_wrist_cut_gap_m: float
     max_cut_normal_tilt_deg: float
     max_physics_delta: float
+
+    def __post_init__(self) -> None:
+        # The verdict and the failing-check list are one bijection: a report
+        # claiming a pass while naming failed checks (or vice versa) would let
+        # a caller read a green flag out of a red gate (audit band2-2941 P2-2).
+        if not isinstance(self.passed, bool):
+            raise GripFrameAlignmentError(
+                f"passed must be a bool, got {type(self.passed).__name__}"
+            )
+        checks = self.failed_checks
+        if not isinstance(checks, tuple):
+            raise GripFrameAlignmentError(
+                f"failed_checks must be a tuple of str, got {type(checks).__name__}"
+            )
+        for idx, name in enumerate(checks):
+            if not isinstance(name, str) or not name:
+                raise GripFrameAlignmentError(
+                    f"failed_checks[{idx}] must be a non-empty str, got {name!r}"
+                )
+        if len(set(checks)) != len(checks):
+            raise GripFrameAlignmentError(
+                f"failed_checks must not repeat a check, got {checks!r}"
+            )
+        if self.passed is not (len(checks) == 0):
+            raise GripFrameAlignmentError(
+                "passed must be True exactly when failed_checks is empty, "
+                f"got passed={self.passed} with {checks!r}"
+            )
+        for label in (
+            "face_ortho_error_deg",
+            "max_wrist_cut_gap_m",
+            "max_cut_normal_tilt_deg",
+            "max_physics_delta",
+        ):
+            _require_finite_float(getattr(self, label), label, min_val=0.0)
 
 
 def _require_str(value: object, name: str) -> str:
@@ -363,23 +414,36 @@ def validate_skinned_grip_frame_alignment(
     max_wrist_cut_gap_m = max(lead_gap, trail_gap)
     max_cut_normal_tilt_deg = max(lead_tilt, trail_tilt)
 
-    if obs.visual_geoms is None or isinstance(obs.visual_geoms, (str, bytes, Mapping)):
-        raise GripFrameAlignmentError("visual_geoms must be a non-empty iterable")
-    try:
-        geoms = tuple(obs.visual_geoms)
-    except TypeError as exc:
+    if not isinstance(obs.visual_geoms, tuple):
         raise GripFrameAlignmentError(
-            "visual_geoms must be a non-empty iterable"
-        ) from exc
-    if not geoms:
+            f"visual_geoms must be an immutable tuple, got {type(obs.visual_geoms).__name__}"
+        )
+    if not obs.visual_geoms:
         raise GripFrameAlignmentError("visual_geoms must be non-empty")
     geom_isolated = True
-    for idx, geom in enumerate(geoms):
+    seen_names: set[str] = set()
+    for idx, geom in enumerate(obs.visual_geoms):
         if not isinstance(geom, VisualGeomSpec):
             raise GripFrameAlignmentError(
                 f"visual_geoms[{idx}] must be a VisualGeomSpec"
             )
-        _require_str(geom.name, f"visual_geoms[{idx}].name")
+        name = _require_str(geom.name, f"visual_geoms[{idx}].name")
+        if not name.strip():
+            raise GripFrameAlignmentError(
+                f"visual_geoms[{idx}].name must be a non-empty str"
+            )
+        lowered = name.lower()
+        banned = [tok for tok in _CAPSULED_HAND_NAME_TOKENS if tok in lowered]
+        if banned:
+            raise GripFrameAlignmentError(
+                f"visual_geoms[{idx}].name {name!r} names a capsuled-hand geom "
+                f"({', '.join(banned)})"
+            )
+        if name in seen_names:
+            raise GripFrameAlignmentError(
+                f"visual_geoms[{idx}].name {name!r} is duplicated"
+            )
+        seen_names.add(name)
         contype = _require_strict_int(geom.contype, f"visual_geoms[{idx}].contype")
         conaffinity = _require_strict_int(
             geom.conaffinity, f"visual_geoms[{idx}].conaffinity"

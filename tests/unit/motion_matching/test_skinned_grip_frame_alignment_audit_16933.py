@@ -233,3 +233,115 @@ def test_p1_2_physics_parity_rejects_wrong_shape_or_empty_arrays(
     )
     with pytest.raises(GripFrameAlignmentError):
         validate_skinned_grip_frame_alignment(obs)
+
+
+def test_p2_1_visual_geom_rejects_empty_name_and_duplicates() -> None:
+    obs = _make_valid_obs()
+    unnamed = VisualGeomSpec("", contype=0, conaffinity=0, mass_kg=0.0)
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(replace(obs, visual_geoms=(unnamed,)))
+
+    blank = VisualGeomSpec("   ", contype=0, conaffinity=0, mass_kg=0.0)
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(replace(obs, visual_geoms=(blank,)))
+
+    duplicated = VisualGeomSpec("lead_hand_skin", contype=0, conaffinity=0, mass_kg=0.0)
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(
+            replace(obs, visual_geoms=(duplicated, duplicated))
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "capsule",
+        "hand_mobility",
+        "Lead_Hand_Capsule_Skin",
+        "hand_mobility_proxy",
+    ],
+)
+def test_p2_1_visual_geom_rejects_capsuled_hand_geom_names(name: str) -> None:
+    obs = replace(
+        _make_valid_obs(),
+        visual_geoms=(VisualGeomSpec(name, contype=0, conaffinity=0, mass_kg=0.0),),
+    )
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(obs)
+
+
+def test_p2_1_visual_geoms_must_be_an_immutable_tuple() -> None:
+    geom = VisualGeomSpec("lead_hand_skin", contype=0, conaffinity=0, mass_kg=0.0)
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(
+            replace(_make_valid_obs(), visual_geoms=[geom])  # type: ignore[arg-type]
+        )
+
+
+def _make_report(**overrides: object) -> GripFrameAlignmentReport:
+    fields: dict[str, object] = {
+        "passed": True,
+        "failed_checks": (),
+        "face_ortho_error_deg": 0.0,
+        "max_wrist_cut_gap_m": 0.0,
+        "max_cut_normal_tilt_deg": 0.0,
+        "max_physics_delta": 0.0,
+    }
+    fields.update(overrides)
+    return GripFrameAlignmentReport(**fields)  # type: ignore[arg-type]
+
+
+def test_p2_2_report_accepts_consistent_verdicts() -> None:
+    passing = _make_report()
+    assert passing.passed is True
+    assert passing.failed_checks == ()
+
+    failing = _make_report(
+        passed=False,
+        failed_checks=("clubface_dorsal_orthogonality",),
+        face_ortho_error_deg=45.0,
+    )
+    assert failing.passed is False
+    assert failing.failed_checks == ("clubface_dorsal_orthogonality",)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"passed": True, "failed_checks": ("clubface_dorsal_orthogonality",)},
+        {"passed": False, "failed_checks": ()},
+        {
+            "passed": False,
+            "failed_checks": ("forearm_wrist_cut_gap", "forearm_wrist_cut_gap"),
+        },
+        {"passed": False, "failed_checks": ("",)},
+        {"passed": False, "failed_checks": ("forearm_wrist_cut_gap", 3)},
+        {"passed": False, "failed_checks": ["forearm_wrist_cut_gap"]},
+        {"passed": "yes"},
+        {"passed": 1},
+    ],
+)
+def test_p2_2_report_rejects_inconsistent_verdict(overrides: dict[str, object]) -> None:
+    with pytest.raises((ValueError, GripFrameAlignmentError)):
+        _make_report(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("face_ortho_error_deg", float("nan")),
+        ("face_ortho_error_deg", float("inf")),
+        ("face_ortho_error_deg", -1e-9),
+        ("max_wrist_cut_gap_m", -0.001),
+        ("max_cut_normal_tilt_deg", float("nan")),
+        ("max_physics_delta", -1.0),
+        ("max_wrist_cut_gap_m", "0.0"),
+    ],
+)
+def test_p2_2_report_rejects_non_finite_or_negative_metrics(
+    field: str, value: object
+) -> None:
+    with pytest.raises((ValueError, GripFrameAlignmentError)):
+        _make_report(
+            passed=False, failed_checks=("forearm_wrist_cut_gap",), **{field: value}
+        )
