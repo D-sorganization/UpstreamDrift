@@ -355,7 +355,11 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
     """Reject inline hex color literals or 3-tuple RGB/radius constants in viewer."""
     if not isinstance(py_source, str):
         raise TypeError("py_source must be a string")
-    for node in ast.walk(ast.parse(py_source)):
+    try:
+        tree = ast.parse(py_source)
+    except (SyntaxError, ValueError) as exc:
+        raise MeshCatAppearanceContractError("py_source is not valid Python") from exc
+    for node in ast.walk(tree):
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and _HEX_STR.match(node.value):
                 raise MeshCatAppearanceContractError(f"Hex forbidden: {node.value!r}")
