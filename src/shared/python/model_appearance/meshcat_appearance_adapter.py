@@ -100,8 +100,10 @@ def _vec3(raw: Any, name: str, *, unit: bool = False, pos: bool = False) -> np.n
     return arr
 
 
-def _so3(raw: Any, name: str) -> np.ndarray:
+def _so3(raw: Any, name: str, *, allow_none: bool = True) -> np.ndarray:
     if raw is None:
+        if not allow_none:
+            raise TypeError(f"{name} must be a sequence or ndarray")
         rot = np.eye(3, dtype=np.float64)
     else:
         if isinstance(raw, np.ndarray):
@@ -126,6 +128,68 @@ def _require_str(value: Any, name: str) -> str:
     if not isinstance(value, str):
         raise MeshCatAppearanceContractError(f"{name} must be a string")
     return value
+
+
+def _validate_hex64(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not _HEX64.match(value):
+        raise MeshCatAppearanceContractError(f"{name} must be 64-char hex")
+    return value
+
+
+def _validate_torso_axes(name: str, axes: np.ndarray) -> None:
+    if name == "torso":
+        ratio = float(axes[1] / axes[0])
+        if float(axes[1] - axes[0]) < 1e-4 or not (1.15 <= ratio <= 1.80):
+            raise MeshCatAppearanceContractError("Torso ML/AP ratio out of bounds")
+
+
+def _validate_color_hex(value: Any, name: str) -> int:
+    if type(value) is not int or not (0 <= value <= 0xFFFFFF):
+        raise MeshCatAppearanceContractError(f"{name} must be 24-bit 0xRRGGBB int")
+    return value
+
+
+def _linear_to_srgb_channel(lin: float) -> float:
+    if lin <= 0.04045 / 12.92:
+        return lin * 12.92
+    return 1.055 * (lin ** (1.0 / 2.4)) - 0.055
+
+
+def _validate_linear_rgb_matches_hex(
+    linear_rgb: Any, color_hex: int, name: str
+) -> None:
+    if not isinstance(linear_rgb, tuple):
+        raise MeshCatAppearanceContractError(f"{name}.linear_rgb must be a 3-tuple")
+    try:
+        arr = _vec3(linear_rgb, f"{name}.linear_rgb", unit=True)
+    except TypeError as exc:
+        raise MeshCatAppearanceContractError(str(exc)) from exc
+    hex_bytes = ((color_hex >> 16) & 0xFF, (color_hex >> 8) & 0xFF, color_hex & 0xFF)
+    for lin, byte_val in zip(arr, hex_bytes, strict=True):
+        srgb_255 = _linear_to_srgb_channel(float(lin)) * 255.0
+        if abs(srgb_255 - byte_val) > 0.5 + 1e-6:
+            raise MeshCatAppearanceContractError(
+                f"{name}.linear_rgb inconsistent with color_hex"
+            )
+
+
+def _validate_cc0_relpath(rel: Any, slot: str) -> str:
+    if (
+        not isinstance(rel, str)
+        or "\x00" in rel
+        or "\\" in rel
+        or not rel.startswith("assets/head_cc0/")
+        or any(part in ("", ".", "..") for part in rel.split("/"))
+    ):
+        raise MeshCatAppearanceContractError(f"{slot} mesh_relpath invalid")
+    return rel
+
+
+def _validate_cc0_origin(raw: Any, slot: str) -> np.ndarray:
+    origin = _vec3(raw, f"{slot}.origin_m")
+    if float(np.linalg.norm(origin)) > 1e-3:
+        raise MeshCatAppearanceContractError(f"{slot} origin_m exceeds 1e-3 m")
+    return origin
 
 
 def srgb_to_linear_rgb(
@@ -164,7 +228,6 @@ def build_meshcat_scene_descriptor(
     _require_schema_version(shared_spec)
     cid = shared_spec.get("capture_id")
     nq = shared_spec.get("nq")
-    sha = shared_spec.get("inertial_sha256")
     if not isinstance(viewer, str) or not isinstance(cid, str):
         raise MeshCatAppearanceContractError("Invalid viewer or capture_id")
     if viewer not in _VIEWERS or cid not in _CAPTURES:
@@ -180,8 +243,7 @@ def build_meshcat_scene_descriptor(
         or nq != 52
     ):
         raise MeshCatAppearanceContractError("appearance_only=True and nq=52 required")
-    if not isinstance(sha, str) or not _HEX64.match(sha):
-        raise MeshCatAppearanceContractError("inertial_sha256 must be 64-char hex")
+    sha = _validate_hex64(shared_spec.get("inertial_sha256"), "inertial_sha256")
     colors = shared_spec.get("colors_srgb")
     raw_segs = shared_spec.get("segments_m")
     raw_cc0 = shared_spec.get("cc0_slots")
@@ -207,10 +269,7 @@ def build_meshcat_scene_descriptor(
         ):
             raise MeshCatAppearanceContractError(f"Segment {name!r} invalid")
         axes = _vec3(cfg.get("semi_axes_m"), f"{name}.semi_axes_m", pos=True)
-        if name == "torso":
-            ratio = float(axes[1] / axes[0])
-            if float(axes[1] - axes[0]) < 1e-4 or not (1.15 <= ratio <= 1.80):
-                raise MeshCatAppearanceContractError("Torso ML/AP ratio out of bounds")
+        _validate_torso_axes(name, axes)
         srgb = palette[tok]
         rot = _so3(cfg.get("rot_matrix"), f"{name}.rot_matrix")
         segments[name] = MeshCatSegmentVisual(
@@ -228,20 +287,9 @@ def build_meshcat_scene_descriptor(
             != "CC0-1.0"
         ):
             raise MeshCatAppearanceContractError(f"{slot} must be CC0-1.0 mapping")
-        rel = cfg.get("mesh_relpath")
-        if (
-            not isinstance(rel, str)
-            or "\\" in rel
-            or ".." in rel.split("/")
-            or not rel.startswith("assets/head_cc0/")
-        ):
-            raise MeshCatAppearanceContractError(f"{slot} mesh_relpath invalid")
-        origin = _vec3(cfg.get("origin_m"), f"{slot}.origin_m")
-        if float(np.linalg.norm(origin)) > 1e-3:
-            raise MeshCatAppearanceContractError(f"{slot} origin_m exceeds 1e-3 m")
-        s_sha = cfg.get("sha256")
-        if not isinstance(s_sha, str) or not _HEX64.match(s_sha):
-            raise MeshCatAppearanceContractError(f"{slot} sha256 invalid")
+        rel = _validate_cc0_relpath(cfg.get("mesh_relpath"), slot)
+        origin = _validate_cc0_origin(cfg.get("origin_m"), slot)
+        s_sha = _validate_hex64(cfg.get("sha256"), f"{slot}.sha256")
         token = _CC0_TOKENS[slot]
         if token not in palette:
             raise MeshCatAppearanceContractError(f"{slot} needs colors_srgb[{token!r}]")
@@ -271,19 +319,51 @@ def _validated_atol(atol: Any) -> float:
     return value
 
 
+def _validate_built_segment(viewer: str, name: str, seg: Any) -> None:
+    if not isinstance(seg, MeshCatSegmentVisual):
+        raise MeshCatAppearanceContractError(f"{viewer}: segment {name!r} invalid")
+    seg_name = _require_str(seg.segment_name, f"{viewer}.{name}.segment_name")
+    token = _require_str(seg.material_token, f"{viewer}.{name}.material_token")
+    if seg_name != name or token != _SEG_TOKENS[name]:
+        raise MeshCatAppearanceContractError(f"{viewer}: segment {name!r} invalid")
+    if seg.collision_enabled is not False:
+        raise MeshCatAppearanceContractError(f"Segment {name!r} collision enabled")
+    try:
+        axes = _vec3(seg.semi_axes_m, f"{name}.semi_axes_m", pos=True)
+        _validate_torso_axes(name, axes)
+        _so3(seg.rot_matrix, f"{name}.rot_matrix", allow_none=False)
+    except TypeError as exc:
+        raise MeshCatAppearanceContractError(str(exc)) from exc
+    c_hex = _validate_color_hex(seg.color_hex, f"{name}.color_hex")
+    _validate_linear_rgb_matches_hex(seg.linear_rgb, c_hex, name)
+
+
+def _validate_built_cc0_slot(viewer: str, name: str, slot: Any) -> None:
+    if not isinstance(slot, MeshCatCC0Slot):
+        raise MeshCatAppearanceContractError(f"{viewer}: cc0 slot {name!r} invalid")
+    s_name = _require_str(slot.slot_name, f"{viewer}.{name}.slot_name")
+    spdx = _require_str(slot.license_spdx, f"{viewer}.{name}.license_spdx")
+    if s_name != name or spdx != "CC0-1.0":
+        raise MeshCatAppearanceContractError(f"{viewer}: cc0 slot {name!r} invalid")
+    _validate_cc0_relpath(slot.mesh_relpath, name)
+    try:
+        _validate_cc0_origin(slot.origin_m, name)
+    except TypeError as exc:
+        raise MeshCatAppearanceContractError(str(exc)) from exc
+    _validate_color_hex(slot.color_hex, f"{name}.color_hex")
+    _validate_hex64(slot.sha256, f"{name}.sha256")
+
+
 def _require_built_invariants(desc: MeshCatSceneDescriptor) -> None:
     """Re-check the builder's invariants: a descriptor may be constructed by hand."""
-    cid, sha = desc.capture_id, desc.inertial_sha256
+    cid = desc.capture_id
     if not isinstance(cid, str) or cid not in _CAPTURES:
         raise MeshCatAppearanceContractError(f"{desc.viewer}: invalid capture_id")
     if desc.appearance_only is not True or type(desc.nq) is not int or desc.nq != 52:
         raise MeshCatAppearanceContractError(
             f"{desc.viewer}: appearance_only=True and nq=52 required"
         )
-    if not isinstance(sha, str) or not _HEX64.match(sha):
-        raise MeshCatAppearanceContractError(
-            f"{desc.viewer}: inertial_sha256 must be 64-char hex"
-        )
+    _validate_hex64(desc.inertial_sha256, f"{desc.viewer}: inertial_sha256")
     segs, slots = desc.segments, desc.cc0_slots
     if not isinstance(segs, Mapping) or set(segs) != set(_SEG_TOKENS):
         raise MeshCatAppearanceContractError(
@@ -296,18 +376,9 @@ def _require_built_invariants(desc: MeshCatSceneDescriptor) -> None:
             f"{desc.viewer}: cc0_slots need head and hair (headwear optional)"
         )
     for name, seg in segs.items():
-        if (
-            not isinstance(seg, MeshCatSegmentVisual)
-            or seg.material_token != _SEG_TOKENS[name]
-        ):
-            raise MeshCatAppearanceContractError(
-                f"{desc.viewer}: segment {name!r} invalid"
-            )
+        _validate_built_segment(desc.viewer, name, seg)
     for name, slot in slots.items():
-        if not isinstance(slot, MeshCatCC0Slot) or slot.license_spdx != "CC0-1.0":
-            raise MeshCatAppearanceContractError(
-                f"{desc.viewer}: cc0 slot {name!r} invalid"
-            )
+        _validate_built_cc0_slot(desc.viewer, name, slot)
 
 
 def verify_drake_pinocchio_parity(
@@ -322,7 +393,10 @@ def verify_drake_pinocchio_parity(
     ):
         raise TypeError("drake_desc and pin_desc must be MeshCatSceneDescriptor")
     atol = _validated_atol(atol)
-    if drake_desc.viewer != "drake_meshcat" or pin_desc.viewer != "pinocchio_meshcat":
+    if (
+        _require_str(drake_desc.viewer, "drake_desc.viewer") != "drake_meshcat"
+        or _require_str(pin_desc.viewer, "pin_desc.viewer") != "pinocchio_meshcat"
+    ):
         raise MeshCatAppearanceContractError("Expected drake and pinocchio viewers")
     _require_built_invariants(drake_desc)
     _require_built_invariants(pin_desc)

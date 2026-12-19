@@ -308,3 +308,100 @@ def test_parity_checks_appearance_only_on_the_pinocchio_descriptor() -> None:
     drake, pin = _descriptor_pair()
     with pytest.raises(ERR):
         maa.verify_drake_pinocchio_parity(drake, replace(pin, appearance_only=False))
+
+
+def _with_forged_segment(
+    desc: maa.MeshCatSceneDescriptor, key: str, changes: dict[str, Any]
+) -> maa.MeshCatSceneDescriptor:
+    segs = dict(desc.segments)
+    segs[key] = replace(segs[key], **changes)
+    return replace(desc, segments=segs)
+
+
+def _with_forged_slot(
+    desc: maa.MeshCatSceneDescriptor, key: str, changes: dict[str, Any]
+) -> maa.MeshCatSceneDescriptor:
+    slots = dict(desc.cc0_slots)
+    slots[key] = replace(slots[key], **changes)
+    return replace(desc, cc0_slots=slots)
+
+
+_FORGED_SEGMENT_CASES: list[tuple[str, dict[str, Any]]] = [
+    ("torso", {"semi_axes_m": _v(-1.0, -1.0, -1.0)}),
+    ("torso", {"semi_axes_m": _v(0.10, 1.00, 0.25)}),
+    ("torso", {"semi_axes_m": _v(np.nan, 0.1725, 0.245)}),
+    ("torso", {"semi_axes_m": _v(np.inf, 0.1725, 0.245)}),
+    ("torso", {"semi_axes_m": [True, 0.1725, 0.245]}),
+    ("torso", {"rot_matrix": np.zeros((3, 3), dtype=np.float64)}),
+    ("torso", {"rot_matrix": None}),
+    ("torso", {"rot_matrix": np.eye(3, dtype=bool)}),
+    ("torso", {"color_hex": 2**40}),
+    ("torso", {"color_hex": -1}),
+    ("torso", {"color_hex": True}),
+    ("torso", {"linear_rgb": (float("nan"), 0.5, 0.5)}),
+    ("torso", {"linear_rgb": (float("inf"), 0.5, 0.5)}),
+    ("torso", {"linear_rgb": (-0.1, 0.5, 0.5)}),
+    ("torso", {"linear_rgb": (1.5, 0.5, 0.5)}),
+    ("torso", {"linear_rgb": (True, 0.5, 0.5)}),
+    ("torso", {"color_hex": 0xFFFFFF, "linear_rgb": (0.0, 0.0, 0.0)}),
+    ("torso", {"segment_name": "pelvis"}),
+    ("torso", {"segment_name": np.array(["torso", "x"])}),
+    ("torso", {"material_token": np.array(["shirt", "x"])}),
+]
+
+
+@pytest.mark.parametrize(("seg_name", "changes"), _FORGED_SEGMENT_CASES)
+def test_parity_rejects_forged_segment_contents_in_both_descriptors(
+    seg_name: str, changes: dict[str, Any]
+) -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR) as exc_info:
+        maa.verify_drake_pinocchio_parity(
+            _with_forged_segment(drake, seg_name, changes),
+            _with_forged_segment(pin, seg_name, changes),
+        )
+    assert "mismatch" not in str(exc_info.value).lower()
+
+
+_FORGED_CC0_CASES: list[tuple[str, dict[str, Any]]] = [
+    ("head", {"mesh_relpath": "assets/head_cc0/../../../etc/passwd"}),
+    ("head", {"mesh_relpath": "/etc/passwd"}),
+    ("head", {"mesh_relpath": "assets/head_cc0\\head_base.obj"}),
+    ("head", {"mesh_relpath": "assets/head_cc0/"}),
+    ("head", {"mesh_relpath": np.array(["assets/head_cc0/head_base.obj", "x"])}),
+    ("head", {"origin_m": _v(5.0, 0.0, 0.0)}),
+    ("head", {"origin_m": _v(np.nan, 0.0, 0.0)}),
+    ("head", {"origin_m": _v(np.inf, 0.0, 0.0)}),
+    ("head", {"origin_m": [True, 0.0, 0.0]}),
+    ("head", {"sha256": "zz"}),
+    ("head", {"sha256": np.array(["b" * 64, "x"])}),
+    ("head", {"color_hex": 2**40}),
+    ("head", {"color_hex": -1}),
+    ("head", {"color_hex": True}),
+    ("head", {"slot_name": "hair"}),
+    ("head", {"slot_name": np.array(["head", "x"])}),
+    ("head", {"license_spdx": np.array(["CC0-1.0", "x"])}),
+]
+
+
+@pytest.mark.parametrize(("slot_name", "changes"), _FORGED_CC0_CASES)
+def test_parity_rejects_forged_cc0_slot_contents_in_both_descriptors(
+    slot_name: str, changes: dict[str, Any]
+) -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR) as exc_info:
+        maa.verify_drake_pinocchio_parity(
+            _with_forged_slot(drake, slot_name, changes),
+            _with_forged_slot(pin, slot_name, changes),
+        )
+    assert "mismatch" not in str(exc_info.value).lower()
+
+
+def test_parity_rejects_ndarray_viewer_without_raw_value_error() -> None:
+    drake, pin = _descriptor_pair()
+    bad_drake: Any = np.array(["drake_meshcat", "x"])
+    bad_pin: Any = np.array(["pinocchio_meshcat", "x"])
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(replace(drake, viewer=bad_drake), pin)
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(drake, replace(pin, viewer=bad_pin))
