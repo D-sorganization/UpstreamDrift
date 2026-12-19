@@ -1,4 +1,12 @@
-"""Trust-region target-deviation and constraint ledger for matched-swing optimization."""
+"""Trust-region target-deviation and constraint ledger for matched-swing optimization.
+
+Scoped boundary (SHOW-C3, #14559): complements :class:`TrustRegionTargetReport`
+(which reports mph and 2-D spline-knot optimizer runs) with an SI (``m/s``,
+``N*m``), 1-D torque-vector, RFC-8259 SHA-256 sealed receipt evaluator.
+Exported through :mod:`src.shared.python.impact_optimization` and reuses
+:class:`ImpactTarget`, :class:`ImpactTolerance`, :func:`impact_errors_deg`, and
+:func:`within_tolerance` from the package facade.
+"""
 
 from __future__ import annotations
 
@@ -6,16 +14,28 @@ import hashlib
 import hmac
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
+from src.shared.python.impact_optimization.impact_target import ImpactTarget
+from src.shared.python.impact_optimization.trajectory_optimiser import (
+    ImpactTolerance,
+    impact_errors_deg,
+    within_tolerance,
+)
 
 EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
+MAX_BOUND_ATOL_NM: float = 1e-6
 _MAX_SEED: int = 2**63 - 1
 _CANONICAL_FRAME_ID: str = "z_up_rh"
+_HEX_DIGITS: frozenset[str] = frozenset("0123456789abcdef")
+_CANONICAL_ANGLE_TOL: ImpactTolerance = ImpactTolerance()
+_MAX_SPEED_ATOL_MPS: float = 0.5
+_MPS_TO_MPH: float = 2.2369362920544
 
 
 class TargetDeviationContractError(ContractViolationError, ValueError):
@@ -50,6 +70,67 @@ def _set_fields(obj: object, **fields: Any) -> None:
         object.__setattr__(obj, key, value)
 
 
+def _require_seed(seed: object) -> int:
+    """Validate deterministic RNG seed is a non-bool int in [0, 2**63 - 1]."""
+    _require(
+        isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed <= _MAX_SEED,
+        f"seed must be a non-bool int in [0, {_MAX_SEED}], got {seed!r}",
+    )
+    assert isinstance(seed, int)
+    return seed
+
+
+def _require_frame_id(frame_id: object) -> str:
+    """Validate canonical coordinate frame identifier."""
+    _require(
+        isinstance(frame_id, str) and frame_id == _CANONICAL_FRAME_ID,
+        f"frame_id must be {_CANONICAL_FRAME_ID!r}, got {frame_id!r}",
+    )
+    assert isinstance(frame_id, str)
+    return frame_id
+
+
+def _require_bool(val: object, name: str) -> bool:
+    """Validate strict Python bool."""
+    _require(isinstance(val, bool), f"{name} must be bool, got {type(val).__name__}")
+    assert isinstance(val, bool)
+    return val
+
+
+def _require_sha256_hex(digest: object) -> str:
+    """Validate a 64-character lowercase hexadecimal non-empty SHA-256 digest."""
+    _require(
+        isinstance(digest, str)
+        and len(digest) == 64
+        and digest != EMPTY_SHA256
+        and all(ch in _HEX_DIGITS for ch in digest),
+        "ledger_sha256 must be a valid non-empty 64-char lowercase hex SHA-256 digest",
+    )
+    assert isinstance(digest, str)
+    return digest
+
+
+def _require_active_bounds(bounds: object) -> tuple[tuple[str, int], ...]:
+    """Validate active torque bound classification tuples."""
+    _require(isinstance(bounds, tuple), "active_torque_bounds must be a tuple")
+    assert isinstance(bounds, tuple)
+    for entry in bounds:
+        _require(
+            isinstance(entry, tuple) and len(entry) == 2,
+            f"active_torque_bounds entry must be a 2-tuple, got {entry!r}",
+        )
+        kind, idx = entry
+        _require(
+            kind in ("lower", "upper"),
+            f"active bound kind must be 'lower' or 'upper', got {kind!r}",
+        )
+        _require(
+            isinstance(idx, int) and not isinstance(idx, bool) and idx >= 0,
+            f"active bound index must be non-negative int, got {idx!r}",
+        )
+    return bounds
+
+
 def _require_f64_scalar(
     val: object,
     name: str,
@@ -65,7 +146,12 @@ def _require_f64_scalar(
         raise TargetDeviationContractError(
             f"{name} must be real numeric, got {type(val).__name__}"
         )
-    fval = float(val)
+    try:
+        fval = float(val)
+    except (OverflowError, ValueError, TypeError) as exc:
+        raise TargetDeviationContractError(
+            f"{name} cannot be represented as float64: {val!r}"
+        ) from exc
     if not math.isfinite(fval):
         raise TargetDeviationContractError(f"{name} must be finite, got {val!r}")
     if lo is not None and not (fval >= lo if lo_inc else fval > lo):
@@ -77,8 +163,6 @@ def _require_f64_scalar(
 
 def _require_f64_1d(arr: object, name: str) -> np.ndarray:
     """Validate and return a read-only 1-D float64 copy of a numeric vector."""
-    if isinstance(arr, (bool, np.bool_, str, bytes, bytearray)) or arr is None:
-        raise TargetDeviationContractError(f"{name} must be 1-D numeric sequence")
     if isinstance(arr, np.ndarray):
         if arr.dtype == np.bool_ or arr.dtype == object:
             raise TargetDeviationContractError(
@@ -90,17 +174,20 @@ def _require_f64_1d(arr: object, name: str) -> np.ndarray:
             raise TargetDeviationContractError(
                 f"{name} must have real numeric dtype, got {arr.dtype}"
             )
-    else:
         try:
-            items = list(arr)  # type: ignore[call-overload]
-        except TypeError as exc:
+            vec = np.array(arr, dtype=np.float64, copy=True)
+        except (OverflowError, ValueError, TypeError) as exc:
             raise TargetDeviationContractError(
-                f"{name} must be 1-D numeric sequence"
+                f"{name} cannot be converted to float64 array"
             ) from exc
-        for item in items:
-            _require_f64_scalar(item, f"{name}[]")
+    else:
+        if not isinstance(arr, Sequence) or isinstance(arr, (str, bytes, bytearray)):
+            raise TargetDeviationContractError(
+                f"{name} must be 1-D numeric sequence, got {type(arr).__name__}"
+            )
+        items = [_require_f64_scalar(item, f"{name}[]") for item in arr]
+        vec = np.array(items, dtype=np.float64, copy=True)
 
-    vec = np.array(arr, dtype=np.float64, copy=True)
     _require(vec.ndim == 1, f"{name} must be 1-D, got ndim={vec.ndim}")
     _require(vec.size >= 1, f"{name} must be non-empty")
     _require(bool(np.all(np.isfinite(vec))), f"{name} must contain only finite values")
@@ -112,14 +199,14 @@ def _require_f64_1d(arr: object, name: str) -> np.ndarray:
 def _classify_active_bounds(
     tau_opt: np.ndarray, bounds: TorqueBoundSpec
 ) -> tuple[tuple[str, int], ...]:
-    """Classify coordinates at or within tolerance of box bounds."""
+    """Classify coordinates at or within box tolerance of torque bounds."""
     active: list[tuple[str, int]] = []
     atol = bounds.bound_atol_nm
     for idx in range(tau_opt.size):
         val = float(tau_opt[idx])
         if val <= float(bounds.tau_min_nm[idx]) + atol:
             active.append(("lower", idx))
-        if val >= float(bounds.tau_max_nm[idx]) - atol:
+        elif val >= float(bounds.tau_max_nm[idx]) - atol:
             active.append(("upper", idx))
     return tuple(active)
 
@@ -130,6 +217,18 @@ def _canonical_ledger_sha256(payload: dict[str, Any]) -> str:
         payload, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+@dataclass(slots=True)
+class _MeasuredDelivery:
+    """Internal ``MeasuredImpact`` view for facade angle/tolerance helpers."""
+
+    face_deg: float | None
+    path_deg: float | None
+    aoa_deg: float
+    speed_mph: float
+    strike_offset_x_m: float | None = None
+    strike_offset_y_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +251,15 @@ class DeliveryState:
             ),
         )
 
+    def _as_measured_impact(self) -> _MeasuredDelivery:
+        """Return a ``MeasuredImpact``-compatible projection for shared helpers."""
+        return _MeasuredDelivery(
+            face_deg=self.face_deg,
+            path_deg=self.path_deg,
+            aoa_deg=self.aoa_deg,
+            speed_mph=self.clubhead_speed_mps * _MPS_TO_MPH,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TargetDeliverySpec:
@@ -160,10 +268,10 @@ class TargetDeliverySpec:
     face_deg: float
     path_deg: float
     aoa_deg: float
-    face_atol_deg: float = 0.5
-    path_atol_deg: float = 1.5
-    aoa_atol_deg: float = 1.0
-    speed_atol_mps: float = 0.5
+    face_atol_deg: float = _CANONICAL_ANGLE_TOL.face_deg
+    path_atol_deg: float = _CANONICAL_ANGLE_TOL.path_deg
+    aoa_atol_deg: float = _CANONICAL_ANGLE_TOL.aoa_deg
+    speed_atol_mps: float = _MAX_SPEED_ATOL_MPS
 
     def __post_init__(self) -> None:
         _set_fields(
@@ -172,17 +280,47 @@ class TargetDeliverySpec:
             path_deg=_require_f64_scalar(self.path_deg, "path_deg"),
             aoa_deg=_require_f64_scalar(self.aoa_deg, "aoa_deg"),
             face_atol_deg=_require_f64_scalar(
-                self.face_atol_deg, "face_atol_deg", lo=0.0, hi=0.5, lo_inc=False
+                self.face_atol_deg,
+                "face_atol_deg",
+                lo=0.0,
+                hi=_CANONICAL_ANGLE_TOL.face_deg,
+                lo_inc=False,
             ),
             path_atol_deg=_require_f64_scalar(
-                self.path_atol_deg, "path_atol_deg", lo=0.0, hi=1.5, lo_inc=False
+                self.path_atol_deg,
+                "path_atol_deg",
+                lo=0.0,
+                hi=_CANONICAL_ANGLE_TOL.path_deg,
+                lo_inc=False,
             ),
             aoa_atol_deg=_require_f64_scalar(
-                self.aoa_atol_deg, "aoa_atol_deg", lo=0.0, hi=1.0, lo_inc=False
+                self.aoa_atol_deg,
+                "aoa_atol_deg",
+                lo=0.0,
+                hi=_CANONICAL_ANGLE_TOL.aoa_deg,
+                lo_inc=False,
             ),
             speed_atol_mps=_require_f64_scalar(
-                self.speed_atol_mps, "speed_atol_mps", lo=0.0, hi=0.5, lo_inc=False
+                self.speed_atol_mps,
+                "speed_atol_mps",
+                lo=0.0,
+                hi=_MAX_SPEED_ATOL_MPS,
+                lo_inc=False,
             ),
+        )
+
+    def to_impact_target(self) -> ImpactTarget:
+        """Bridge angle targets to the canonical ``ImpactTarget`` facade type."""
+        return ImpactTarget(
+            face_deg=self.face_deg, path_deg=self.path_deg, aoa_deg=self.aoa_deg
+        )
+
+    def to_impact_tolerance(self) -> ImpactTolerance:
+        """Bridge angle tolerances to the canonical ``ImpactTolerance`` facade type."""
+        return ImpactTolerance(
+            face_deg=self.face_atol_deg,
+            path_deg=self.path_atol_deg,
+            aoa_deg=self.aoa_atol_deg,
         )
 
 
@@ -194,6 +332,7 @@ class TorqueBoundSpec:
     tau_max_nm: np.ndarray
     trust_region_radius_nm: float
     bound_atol_nm: float = 1e-9
+    trust_region_atol_nm: float = 1e-9
 
     def __post_init__(self) -> None:
         tau_min = _require_f64_1d(self.tau_min_nm, "tau_min_nm")
@@ -205,19 +344,41 @@ class TorqueBoundSpec:
         _require(
             bool(np.all(tau_min < tau_max)), "tau_min_nm must be strictly < tau_max_nm"
         )
+        tr_radius = _require_f64_scalar(
+            self.trust_region_radius_nm,
+            "trust_region_radius_nm",
+            lo=0.0,
+            lo_inc=False,
+        )
+        bound_atol = _require_f64_scalar(
+            self.bound_atol_nm,
+            "bound_atol_nm",
+            lo=0.0,
+            hi=MAX_BOUND_ATOL_NM,
+            lo_inc=True,
+        )
+        tr_atol = _require_f64_scalar(
+            self.trust_region_atol_nm,
+            "trust_region_atol_nm",
+            lo=0.0,
+            hi=MAX_BOUND_ATOL_NM,
+            lo_inc=True,
+        )
+        _require(
+            bool(np.all(tau_max - tau_min > 2.0 * bound_atol)),
+            "tau_max_nm - tau_min_nm must exceed 2 * bound_atol_nm",
+        )
+        _require(
+            tr_radius > tr_atol,
+            "trust_region_radius_nm must exceed trust_region_atol_nm",
+        )
         _set_fields(
             self,
             tau_min_nm=tau_min,
             tau_max_nm=tau_max,
-            trust_region_radius_nm=_require_f64_scalar(
-                self.trust_region_radius_nm,
-                "trust_region_radius_nm",
-                lo=0.0,
-                lo_inc=False,
-            ),
-            bound_atol_nm=_require_f64_scalar(
-                self.bound_atol_nm, "bound_atol_nm", lo=0.0, lo_inc=True
-            ),
+            trust_region_radius_nm=tr_radius,
+            bound_atol_nm=bound_atol,
+            trust_region_atol_nm=tr_atol,
         )
 
 
@@ -236,6 +397,28 @@ class TargetDeviationLedger:
     active_torque_bounds: tuple[tuple[str, int], ...]
     trust_region_active: bool
     ledger_sha256: str
+
+    def __post_init__(self) -> None:
+        _set_fields(
+            self,
+            seed=_require_seed(self.seed),
+            frame_id=_require_frame_id(self.frame_id),
+            face_err_deg=_require_f64_scalar(self.face_err_deg, "face_err_deg"),
+            path_err_deg=_require_f64_scalar(self.path_err_deg, "path_err_deg"),
+            aoa_err_deg=_require_f64_scalar(self.aoa_err_deg, "aoa_err_deg"),
+            speed_delta_mps=_require_f64_scalar(
+                self.speed_delta_mps, "speed_delta_mps"
+            ),
+            targets_met=_require_bool(self.targets_met, "targets_met"),
+            deviation_l2_nm=_require_f64_scalar(
+                self.deviation_l2_nm, "deviation_l2_nm", lo=0.0, lo_inc=True
+            ),
+            active_torque_bounds=_require_active_bounds(self.active_torque_bounds),
+            trust_region_active=_require_bool(
+                self.trust_region_active, "trust_region_active"
+            ),
+            ledger_sha256=_require_sha256_hex(self.ledger_sha256),
+        )
 
 
 def _ledger_payload(
@@ -265,28 +448,45 @@ def _ledger_payload(
 
 
 def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
-    """Verify a TargetDeviationLedger's SHA-256 digest in constant time."""
+    """Verify a TargetDeviationLedger's SHA-256 digest in constant time (fail-closed)."""
     if not isinstance(ledger, TargetDeviationLedger):
         return False
-    if len(ledger.ledger_sha256) != 64 or ledger.ledger_sha256 == EMPTY_SHA256:
-        return False
-    expected = _canonical_ledger_sha256(
-        _ledger_payload(
-            seed=ledger.seed,
-            frame_id=ledger.frame_id,
-            errors=(
-                ledger.face_err_deg,
-                ledger.path_err_deg,
-                ledger.aoa_err_deg,
-                ledger.speed_delta_mps,
-            ),
-            targets_met=ledger.targets_met,
-            deviation_l2_nm=ledger.deviation_l2_nm,
-            active_torque_bounds=ledger.active_torque_bounds,
-            trust_region_active=ledger.trust_region_active,
+    try:
+        seed = _require_seed(ledger.seed)
+        frame_id = _require_frame_id(ledger.frame_id)
+        errors = (
+            _require_f64_scalar(ledger.face_err_deg, "face_err_deg"),
+            _require_f64_scalar(ledger.path_err_deg, "path_err_deg"),
+            _require_f64_scalar(ledger.aoa_err_deg, "aoa_err_deg"),
+            _require_f64_scalar(ledger.speed_delta_mps, "speed_delta_mps"),
         )
-    )
-    return hmac.compare_digest(ledger.ledger_sha256, expected)
+        targets_met = _require_bool(ledger.targets_met, "targets_met")
+        deviation_l2_nm = _require_f64_scalar(
+            ledger.deviation_l2_nm, "deviation_l2_nm", lo=0.0, lo_inc=True
+        )
+        active_bounds = _require_active_bounds(ledger.active_torque_bounds)
+        tr_active = _require_bool(ledger.trust_region_active, "trust_region_active")
+        digest = _require_sha256_hex(ledger.ledger_sha256)
+        expected = _canonical_ledger_sha256(
+            _ledger_payload(
+                seed=seed,
+                frame_id=frame_id,
+                errors=errors,
+                targets_met=targets_met,
+                deviation_l2_nm=deviation_l2_nm,
+                active_torque_bounds=active_bounds,
+                trust_region_active=tr_active,
+            )
+        )
+        return hmac.compare_digest(digest, expected)
+    except (
+        TargetDeviationContractError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        OverflowError,
+    ):
+        return False
 
 
 def evaluate_target_deviation_ledger(
@@ -307,14 +507,8 @@ def evaluate_target_deviation_ledger(
         isinstance(target, TargetDeliverySpec), "target must be TargetDeliverySpec"
     )
     _require(isinstance(bounds, TorqueBoundSpec), "bounds must be TorqueBoundSpec")
-    _require(
-        frame_id == _CANONICAL_FRAME_ID,
-        f"frame_id must be {_CANONICAL_FRAME_ID!r}, got {frame_id!r}",
-    )
-    _require(
-        isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed <= _MAX_SEED,
-        f"seed must be a non-bool int in [0, {_MAX_SEED}], got {seed!r}",
-    )
+    valid_frame = _require_frame_id(frame_id)
+    valid_seed = _require_seed(seed)
 
     tau_fit = _require_f64_1d(tau_fit_nm, "tau_fit_nm")
     tau_opt = _require_f64_1d(tau_opt_nm, "tau_opt_nm")
@@ -324,37 +518,41 @@ def evaluate_target_deviation_ledger(
         "Shape mismatch",
     )
 
-    atol = bounds.bound_atol_nm
+    box_atol = bounds.bound_atol_nm
+    tr_atol = bounds.trust_region_atol_nm
     _require(
-        bool(np.all(tau_opt >= bounds.tau_min_nm - atol))
-        and bool(np.all(tau_opt <= bounds.tau_max_nm + atol)),
+        bool(np.all(tau_opt >= bounds.tau_min_nm - box_atol))
+        and bool(np.all(tau_opt <= bounds.tau_max_nm + box_atol)),
         "tau_opt_nm violates torque box bounds beyond bound_atol_nm",
     )
 
     deviation_l2_nm = _norm_f64(float(np.linalg.norm(tau_opt - tau_fit, ord=2)))
     _require(
-        deviation_l2_nm <= bounds.trust_region_radius_nm + atol,
-        "tau_opt_nm violates trust_region_radius_nm beyond bound_atol_nm",
+        deviation_l2_nm <= bounds.trust_region_radius_nm + tr_atol,
+        "tau_opt_nm violates trust_region_radius_nm beyond trust_region_atol_nm",
     )
 
-    face_err_deg = _norm_f64(candidate.face_deg - target.face_deg)
-    path_err_deg = _norm_f64(candidate.path_deg - target.path_deg)
-    aoa_err_deg = _norm_f64(candidate.aoa_deg - target.aoa_deg)
+    measured = candidate._as_measured_impact()
+    impact_target = target.to_impact_target()
+    raw_face, raw_path, raw_aoa = impact_errors_deg(measured, impact_target)
+    face_err_deg = _norm_f64(raw_face)
+    path_err_deg = _norm_f64(raw_path)
+    aoa_err_deg = _norm_f64(raw_aoa)
     speed_delta_mps = _norm_f64(
         candidate.clubhead_speed_mps - matched.clubhead_speed_mps
     )
     targets_met = (
-        abs(face_err_deg) <= target.face_atol_deg
-        and abs(path_err_deg) <= target.path_atol_deg
-        and abs(aoa_err_deg) <= target.aoa_atol_deg
+        within_tolerance(measured, impact_target, target.to_impact_tolerance())
         and abs(speed_delta_mps) <= target.speed_atol_mps
     )
     active_torque_bounds = _classify_active_bounds(tau_opt, bounds)
-    trust_region_active = bool(deviation_l2_nm >= bounds.trust_region_radius_nm - atol)
+    trust_region_active = bool(
+        deviation_l2_nm >= bounds.trust_region_radius_nm - tr_atol
+    )
     digest = _canonical_ledger_sha256(
         _ledger_payload(
-            seed=seed,
-            frame_id=frame_id,
+            seed=valid_seed,
+            frame_id=valid_frame,
             errors=(face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps),
             targets_met=targets_met,
             deviation_l2_nm=deviation_l2_nm,
@@ -363,8 +561,8 @@ def evaluate_target_deviation_ledger(
         )
     )
     ledger = TargetDeviationLedger(
-        seed=seed,
-        frame_id=frame_id,
+        seed=valid_seed,
+        frame_id=valid_frame,
         face_err_deg=face_err_deg,
         path_err_deg=path_err_deg,
         aoa_err_deg=aoa_err_deg,
