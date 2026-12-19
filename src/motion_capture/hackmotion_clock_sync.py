@@ -471,6 +471,35 @@ def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
     )
 
 
+def _check_residual_stats(m: ClockSyncModelV1, res_vals: list[float]) -> float:
+    """Recompute rms/max from residuals (relative guards); return sealed rms."""
+    rms = _fin_f(m.rms_residual_s, "rms_residual_s", json_num=True)
+    mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s", json_num=True)
+    exp_mx = max((abs(r) for r in res_vals), default=0.0)
+    if exp_mx == 0.0:
+        exp_rms = 0.0
+    else:
+        exp_rms = exp_mx * math.sqrt(
+            math.fsum((r / exp_mx) ** 2 for r in res_vals) / len(res_vals)
+        )
+    _guard(
+        math.isfinite(exp_rms)
+        and abs(rms - exp_rms) <= 1e-9 * max(rms, exp_rms)
+        and abs(mx - exp_mx) <= 1e-9 * max(mx, exp_mx),
+        "rms/max_abs do not recompute from residuals",
+        m,
+    )
+    if m.sync_label == "anchored_2tap" and exp_mx > 0.0:
+        norm_sum = math.fsum(r / exp_mx for r in res_vals)
+        norm_scale = math.fsum(abs(r) / exp_mx for r in res_vals)
+        _guard(
+            abs(norm_sum) <= 1e-9 * norm_scale,
+            "2-tap residuals are not zero-mean",
+            m,
+        )
+    return rms
+
+
 def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     """Re-check every invariant of a fitted model before it is sealed."""
     _guard(isinstance(m, ClockSyncModelV1), "bad clock_sync", m)
@@ -526,31 +555,8 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
         )
     else:
         _guard(abs(drift) <= 500.0, "drift_ppm out of bounds", drift)
-    rms = _fin_f(m.rms_residual_s, "rms_residual_s", json_num=True)
-    mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s", json_num=True)
     unc = _fin_f(m.uncertainty_s, "uncertainty_s", json_num=True)
-    exp_mx = max((abs(r) for r in res_vals), default=0.0)
-    if exp_mx == 0.0:
-        exp_rms = 0.0
-    else:
-        exp_rms = exp_mx * math.sqrt(
-            math.fsum((r / exp_mx) ** 2 for r in res_vals) / len(res_vals)
-        )
-    _guard(
-        math.isfinite(exp_rms)
-        and abs(rms - exp_rms) <= 1e-9 * max(rms, exp_rms)
-        and abs(mx - exp_mx) <= 1e-9 * max(mx, exp_mx),
-        "rms/max_abs do not recompute from residuals",
-        m,
-    )
-    if m.sync_label == "anchored_2tap" and exp_mx > 0.0:
-        norm_sum = math.fsum(r / exp_mx for r in res_vals)
-        norm_scale = math.fsum(abs(r) / exp_mx for r in res_vals)
-        _guard(
-            abs(norm_sum) <= 1e-9 * norm_scale,
-            "2-tap residuals are not zero-mean",
-            m,
-        )
+    rms = _check_residual_stats(m, res_vals)
     _check_anchor_binding(m, res_vals)
     pj = _fin_f(m.prompt_jitter_s, "prompt_jitter_s", json_num=True)
     sj = _fin_f(m.sensor_peak_jitter_s, "sensor_peak_jitter_s", json_num=True)
