@@ -1,0 +1,363 @@
+"""Failing-first provenance & schema audit tests for UpstreamDrift#12737 (SPN-0b)."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.spine.data_extraction_provenance import (
+    ProvenanceValidationError,
+    SilentPromotionError,
+    audit_repo_data_extraction,
+    is_spn0b_fully_verified,
+    parse_and_validate_data_extraction,
+)
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+LIVE_DOC = REPO_ROOT / "docs" / "research" / "segmental_spine" / "data_extraction.md"
+VALIDATOR_SRC = (
+    REPO_ROOT / "src" / "shared" / "python" / "spine" / "data_extraction_provenance.py"
+)
+
+VALID_FIXTURE_MD = """# Segmental Spine Data Extraction
+
+### Lim2012 — Lim, Chow & Chae (2012)
+- **doi:** 10.1080/14763141.2012.670662
+- **locator:** Table I, p. 201
+- **units:** N, Nm
+- **verified_from_primary:** true
+
+| level | metric | value | units |
+| :--- | :--- | :--- | :--- |
+| L4-L5 | peak_compression | 6100.0 | N |
+
+### Pearcy1984 — Pearcy & Tibrewal (1984)
+- **doi:** 10.1097/00007632-198409000-00008
+- **locator:** UNVERIFIED_AWAITING_PDF (Spine 9(6):582-587)
+- **units:** deg
+- **verified_from_primary:** false
+
+### Hosea1990 — Hosea, Gatt & Galli (1990)
+- **doi:** NO_DOI_BOOK_CHAPTER
+- **locator:** UNVERIFIED_AWAITING_PDF (Science and Golf, pp. 43-48)
+- **units:** N, Nm
+- **verified_from_primary:** false
+
+## Owner Action / Awaiting Primary PDF
+- `Pearcy1984`: Supply primary PDF for Spine 9(6):582-587.
+- `Hosea1990`: Supply primary scan for Science and Golf pp. 43-48.
+"""
+
+
+def test_valid_fixture_parses_verified_and_unverified_blocks() -> None:
+    report = parse_and_validate_data_extraction(VALID_FIXTURE_MD)
+    by_key = {b.citation_key: b for b in report.blocks}
+    assert by_key["Lim2012"].verified_from_primary is True
+    assert by_key["Pearcy1984"].verified_from_primary is False
+    assert by_key["Hosea1990"].doi == "NO_DOI_BOOK_CHAPTER"
+    assert is_spn0b_fully_verified(report) is False
+
+
+def test_verified_markdown_header_digit_row_is_not_a_data_row() -> None:
+    header_only = VALID_FIXTURE_MD.replace(
+        "| L4-L5 | peak_compression | 6100.0 | N |\n", ""
+    ).replace("| level | metric | value | units |", "| metric2020 | value | x | y |")
+    with pytest.raises(SilentPromotionError, match="Lim2012"):
+        parse_and_validate_data_extraction(header_only)
+
+
+def test_missing_or_malformed_doi_fails_closed() -> None:
+    bad_md = VALID_FIXTURE_MD.replace("10.1080/14763141.2012.670662", "doi-pending")
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        parse_and_validate_data_extraction(bad_md)
+
+
+def test_missing_units_or_non_boolean_flag_fails_closed() -> None:
+    no_units = VALID_FIXTURE_MD.replace("- **units:** N, Nm\n", "", 1)
+    with pytest.raises(ProvenanceValidationError, match="units"):
+        parse_and_validate_data_extraction(no_units)
+
+    bad_flag = VALID_FIXTURE_MD.replace(
+        "verified_from_primary:** true", "verified_from_primary:** Yes"
+    )
+    with pytest.raises(ProvenanceValidationError, match="verified_from_primary"):
+        parse_and_validate_data_extraction(bad_flag)
+
+
+def test_silent_promotion_without_page_locator_fails_closed() -> None:
+    promoted = VALID_FIXTURE_MD.replace(
+        "- **locator:** UNVERIFIED_AWAITING_PDF (Spine 9(6):582-587)\n"
+        "- **units:** deg\n"
+        "- **verified_from_primary:** false",
+        "- **locator:** Table 2 (page unknown)\n"
+        "- **units:** deg\n"
+        "- **verified_from_primary:** true",
+    )
+    with pytest.raises(SilentPromotionError, match="Pearcy1984"):
+        parse_and_validate_data_extraction(promoted)
+
+
+def test_unverified_block_with_estimated_numbers_or_missing_owner_queue_fails() -> None:
+    estimated = VALID_FIXTURE_MD.replace(
+        "### Hosea1990",
+        "| L1-L2 | axial_rot | ~1.8 | deg |\n\n### Hosea1990",
+    )
+    with pytest.raises(ProvenanceValidationError, match="Pearcy1984"):
+        parse_and_validate_data_extraction(estimated)
+
+    untracked = VALID_FIXTURE_MD.replace(
+        "- `Pearcy1984`: Supply primary PDF for Spine 9(6):582-587.\n", ""
+    )
+    with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+        parse_and_validate_data_extraction(untracked)
+
+
+def test_live_data_extraction_md_and_clean_room_hygiene() -> None:
+    assert LIVE_DOC.is_file(), f"Missing {LIVE_DOC}"
+    report = audit_repo_data_extraction(LIVE_DOC)
+    assert len(report.blocks) >= 6
+    assert is_spn0b_fully_verified(report) is False
+
+    tree = ast.parse(VALIDATOR_SRC.read_text(encoding="utf-8"))
+    prints = [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "print"
+    ]
+    assert prints == []
+    forbidden = [
+        p.name
+        for p in LIVE_DOC.parent.rglob("*")
+        if p.suffix.lower() in {".osim", ".vtp", ".stl"}
+    ]
+    assert forbidden == []
+
+
+JSON_DOC_TEMPLATE = """# Segmental Spine Data Extraction
+
+## Source Index
+
+| source_id | Citation | DOI |
+|---|---|---|
+| lim2012 | Lim YT, Chow JW, Chae WS. Sports Biomech 11(2):197-211 (2012). | 10.1080/14763141.2012.670662 |
+| pearcy1984 | Pearcy MJ, Tibrewal SB. Spine 9(6):582-587 (1984). | 10.1097/00007632-198409000-00008 |
+| hosea1990 | Hosea TM, Gatt CJ, Galli KM. Science and Golf (1990). | none |
+
+## Extracted Tables
+
+{blocks}
+
+## Owner Action / Awaiting Primary PDF
+- `pearcy1984`: Supply primary PDF for Spine 9(6):582-587.
+- `hosea1990`: Supply primary scan for Science and Golf pp. 43-48.
+- `lim2012`: Re-check the abstract block against the PDF.
+"""
+
+
+def _json_block(**overrides: object) -> str:
+    """Return one Source-Index JSON block with the live-document key set."""
+    block: dict[str, object] = {
+        "source_id": "lim2012",
+        "table_id": "G2_L4L5_loads_table_I",
+        "locator": "Table I, p. 207 (full text)",
+        "access_channel": "primary_pdf_text",
+        "verified_from_primary": True,
+        "unit": "BW",
+        "rows": [{"quantity": "peak_compression", "value": 6.0}],
+    }
+    for name, value in overrides.items():
+        if value is None:
+            block.pop(name, None)
+        else:
+            block[name] = value
+    return json.dumps(block)
+
+
+def _write_json_doc(tmp_path: Path, *blocks: str) -> Path:
+    """Write a ``data_extraction.md`` in the live JSON-block + Source Index format."""
+    joined = "\n\n".join(f"```json\n{block}\n```" for block in blocks)
+    doc = tmp_path / "data_extraction.md"
+    doc.write_text(JSON_DOC_TEMPLATE.replace("{blocks}", joined), encoding="utf-8")
+    return doc
+
+
+def test_json_verified_block_requires_page_level_locator(tmp_path: Path) -> None:
+    unknown = _json_block(locator="unknown")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, unknown))
+
+    no_page = _json_block(locator="Table 2")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, no_page))
+
+    bad_channel = _json_block(locator="Table 2", access_channel="not_accessed")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, bad_channel))
+
+
+def test_json_html_full_text_block_needs_a_concrete_section_anchor(
+    tmp_path: Path,
+) -> None:
+    anchored = _json_block(
+        locator="Main text, model description",
+        access_channel="primary_html_full_text",
+    )
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, anchored))
+    assert report.blocks[0].has_page_level_locator is False
+    assert report.blocks[0].units == ("BW",)
+
+    vague = _json_block(
+        locator="somewhere in the paper", access_channel="primary_html_full_text"
+    )
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, vague))
+
+
+def test_json_unverified_block_with_rows_fails_closed(tmp_path: Path) -> None:
+    estimated = _json_block(
+        verified_from_primary=False,
+        access_channel="not_accessed",
+        rows=[{"v": 999.0}],
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, estimated))
+
+    no_channel = _json_block(
+        verified_from_primary=False, access_channel=None, rows=[{"v": 999.0}]
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, no_channel))
+
+
+def test_json_secondary_unverified_block_may_keep_cited_rows(tmp_path: Path) -> None:
+    cited = _json_block(
+        source_id="hosea1990",
+        verified_from_primary=False,
+        access_channel="secondary",
+        locator="Citing review PMC4335481; 1990 chapter not read",
+        rows=[{"group": "amateur", "compression_N": 6100.0}],
+    )
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, cited))
+    assert report.unverified_keys == frozenset({"hosea1990:G2_L4L5_loads_table_I"})
+
+
+def test_json_unknown_unit_fails_closed_instead_of_coercion(tmp_path: Path) -> None:
+    coerced = _json_block(unit="furlongs")
+    with pytest.raises(ProvenanceValidationError, match="unit"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, coerced))
+
+
+def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> None:
+    empty = _json_block(rows=[])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, empty))
+
+    labels_only = _json_block(rows=[{"quantity": "peak_compression"}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, labels_only))
+
+    non_finite = _json_block(rows=[{"value": float("nan")}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, non_finite))
+
+    missing_sibling = _json_block(rows=[], rows_in="lim_2012_extraction.md")
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, missing_sibling))
+
+
+def test_json_malformed_or_non_object_block_fails_closed(tmp_path: Path) -> None:
+    for raw in ("{not json", "[1, 2]", '"text"', "42"):
+        with pytest.raises(ProvenanceValidationError):
+            audit_repo_data_extraction(_write_json_doc(tmp_path, raw))
+
+
+def test_json_rows_in_with_nul_byte_fails_closed(tmp_path: Path) -> None:
+    block = _json_block(rows=[], rows_in="bad\x00name.md")
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400)])
+def test_json_out_of_range_int_row_fails_closed(tmp_path: Path, huge: int) -> None:
+    block = _json_block(rows=[{"value": huge}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_verified_rows_in_existing_sibling_file_is_accepted(
+    tmp_path: Path,
+) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text(
+        "| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n", encoding="utf-8"
+    )
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+    assert [b.numeric_row_count for b in report.blocks] == [0]
+    assert is_spn0b_fully_verified(report) is True
+
+
+def test_json_rows_in_must_stay_inside_the_document_directory(tmp_path: Path) -> None:
+    docdir = tmp_path / "doc"
+    docdir.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("| downswing | 6.1 |\n", encoding="utf-8")
+    for name in (str(outside), "../outside.md"):
+        block = _json_block(rows=[], rows_in=name)
+        with pytest.raises(ProvenanceValidationError, match="rows_in"):
+            audit_repo_data_extraction(_write_json_doc(docdir, block))
+
+
+def _owner_doc(tmp_path: Path, owner_section: str) -> Path:
+    unverified = _json_block(
+        verified_from_primary=False, rows=[], access_channel="abstract_only"
+    )
+    doc = _write_json_doc(tmp_path, unverified)
+    head = doc.read_text(encoding="utf-8").split("## Owner Action", 1)[0]
+    doc.write_text(head + "## Owner Action\n" + owner_section, encoding="utf-8")
+    return doc
+
+
+def test_json_missing_owner_action_section_fails_closed(tmp_path: Path) -> None:
+    doc = _write_json_doc(tmp_path, _json_block())
+    head = doc.read_text(encoding="utf-8").split("## Owner Action", 1)[0]
+    doc.write_text(head, encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_rows_in_sibling_without_numeric_table_cell_fails_closed(
+    tmp_path: Path,
+) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text("v1 heading only, no extracted numbers\n", encoding="utf-8")
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+
+
+def test_json_rows_in_header_only_sibling_fails_closed(tmp_path: Path) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text("| 2012 | value |\n| :--- | :--- |\n", encoding="utf-8")
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+
+
+def test_json_owner_action_must_name_the_unverified_source(tmp_path: Path) -> None:
+    for unrelated in ("- Re-check the limit of foo bar in 2012.\n", "- foo bar\n"):
+        with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+            audit_repo_data_extraction(_owner_doc(tmp_path, unrelated))
+    for listed in (
+        "- `lim2012`: supply the PDF.\n",
+        "1. Lim, Chow and Chae 2012: PDF.\n",
+    ):
+        report = audit_repo_data_extraction(_owner_doc(tmp_path, listed))
+        assert report.owner_action_keys == {"lim2012:G2_L4L5_loads_table_I"}

@@ -1,0 +1,472 @@
+"""Markdown provenance & schema audit for UpstreamDrift#12737 (SPN-0b)."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator
+
+from src.shared.python.contracts import ContractViolationError, ensure, require
+
+CANONICAL_SPINE_UNITS: frozenset[str] = frozenset(
+    {
+        "deg",
+        "rad",
+        "ratio",
+        "MPa",
+        "Pa",
+        "N",
+        "kN",
+        "BW",  # fmt: skip
+        "Nm",
+        "N*m",
+        "pct_mvc",
+        "mm",
+        "cm2",
+        "N/cm2",
+        "pct",
+        "deg^2/s",  # fmt: skip
+    }
+)
+DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
+_PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
+_ANCHOR_RE = re.compile(
+    r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
+)
+_UNVERIFIED_RE = re.compile(r"(?i)\b(?:unverified|tbd|pending|unknown)\b")
+_SECTION_ANCHOR_RE = re.compile(
+    r"(?i)\b(?:main\s+text|sections?|results?|abstract|table|fig\.?|figure|supplement)"
+)
+_PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
+    {"primary_html_full_text", "primary_abstract"}
+)
+_BULLET_RE = re.compile(r"^-\s+\*\*([a-z_]+):\*\*\s*(.+?)\s*$", re.MULTILINE)
+_OWNER_KEY_RE = re.compile(r"`([A-Za-z0-9_]+)`")
+
+
+class ProvenanceValidationError(ContractViolationError, ValueError):
+    """Raised when a SPN-0b extraction block violates provenance invariants."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("PRE/POST", message)
+
+
+class SilentPromotionError(ProvenanceValidationError):
+    """Raised when an unverified block is promoted without page-level evidence."""
+
+
+@dataclass(frozen=True, slots=True)
+class CitationBlockProvenance:
+    """Immutable provenance summary for one extracted citation block."""
+
+    citation_key: str
+    doi: str
+    locator: str
+    units: tuple[str, ...]
+    verified_from_primary: bool
+    numeric_row_count: int
+    has_page_level_locator: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DataExtractionAuditReport:
+    """Audit result across all citation blocks and the owner-action queue."""
+
+    blocks: tuple[CitationBlockProvenance, ...]
+    owner_action_keys: frozenset[str]
+
+    @property
+    def unverified_keys(self) -> frozenset[str]:
+        """Return citation keys still awaiting primary verification."""
+        return frozenset(
+            b.citation_key for b in self.blocks if not b.verified_from_primary
+        )
+
+
+def _check(
+    cond: bool,
+    msg: str,
+    exc: type[ProvenanceValidationError] = ProvenanceValidationError,
+    *,
+    post: bool = False,
+) -> None:
+    """Enforce a contract condition identically in normal and ``python -O`` runs."""
+    try:
+        ensure(cond, msg) if post else require(cond, msg)
+    except ContractViolationError as err:
+        raise exc(msg) from err
+    if not cond:
+        raise exc(msg)
+
+
+def _is_page_loc(loc: str) -> bool:
+    """Return True when ``loc`` names a page and Table/Fig/Supplement."""
+    return not _UNVERIFIED_RE.search(loc) and bool(
+        _PAGE_RE.search(loc) and _ANCHOR_RE.search(loc)
+    )
+
+
+def _is_separator_cells(cells: list[str]) -> bool:
+    return bool(cells) and all(set(c) <= set(":- ") for c in cells)
+
+
+def _followed_by_separator(lines: list[str], index: int) -> bool:
+    """Return True when the next non-blank line after ``index`` is a separator."""
+    for later in lines[index + 1 :]:
+        stripped = later.strip()
+        if not stripped:
+            continue
+        if not stripped.startswith("|"):
+            return False
+        return _is_separator_cells([c.strip() for c in stripped.strip("|").split("|")])
+    return False
+
+
+def _count_rows(body: str) -> int:
+    """Count Markdown table data rows containing finite or estimated numbers.
+
+    The header row of a table (the row immediately followed by the
+    ``---`` separator) is not a data row, so a digit in a column heading
+    such as ``metric2020`` cannot satisfy the verified-row requirement.
+    """
+    n = 0
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if cells and not _is_separator_cells(cells):
+            if _followed_by_separator(lines, index):
+                continue
+            if any(re.search(r"\d|~|\bapprox\b|\best\.?\b", c) for c in cells):
+                n += 1
+    return n
+
+
+def _has_verified_locator(loc: str, access_channel: str) -> bool:
+    """Return True when a verified block cites a page or a concrete anchor.
+
+    Precondition: ``loc`` is the block's non-empty ``locator`` string.
+    Postcondition: returns False for any locator that is itself marked
+    unverified (``unknown``/``tbd``/``pending``), for a ``primary_pdf_text``
+    block without a printed page, and for a non-primary channel. HTML full
+    text and abstract channels carry no printed page break, so there a named
+    table, figure, section or abstract anchor is the strongest locator that
+    exists.
+    """
+    if _UNVERIFIED_RE.search(loc):
+        return False
+    if _is_page_loc(loc):
+        return True
+    if access_channel not in _PRIMARY_TEXT_CHANNELS:
+        return False
+    return bool(_SECTION_ANCHOR_RE.search(loc))
+
+
+def _iter_numbers(value: Any) -> Iterator[int | float]:
+    """Yield every numeric leaf of a parsed JSON row, skipping booleans."""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int | float):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_numbers(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _iter_numbers(item)
+
+
+_NUMERIC_CELL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _has_finite_numeric_table_cell(body: str) -> bool:
+    """Return True when a Markdown table cell holds a finite number.
+
+    A digit embedded in prose or an identifier (``v1``) does not count:
+    the delegated sibling must carry an actual extracted numeric value.
+    Cells outside finite float range (``inf`` from an over-range literal)
+    do not count either.
+    """
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if cells and _is_separator_cells(cells):
+            continue
+        if _followed_by_separator(lines, index):
+            continue
+        for cell in cells:
+            if _NUMERIC_CELL_RE.match(cell):
+                try:
+                    value = float(cell)
+                except ValueError:
+                    continue
+                if math.isfinite(value):
+                    return True
+    return False
+
+
+def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> bool:
+    """Return True when ``rows_in`` names an existing sibling file with numbers.
+
+    A verified block may delegate its rows to a sibling file instead of
+    copying a table twice; the named file must exist beside the document and
+    actually carry numbers, so the delegation cannot hide an empty table.
+    """
+    if not isinstance(name, str) or not name.strip():
+        return False
+    _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
+    if base_dir is None:
+        raise ProvenanceValidationError(f"{key}: rows_in {name!r} cannot be verified")
+    root = base_dir.resolve()
+    rel = Path(name.strip())
+    target = (root / rel).resolve()
+    _check(
+        not rel.is_absolute() and target.is_relative_to(root),
+        f"{key}: rows_in {name!r} escapes the document directory",
+    )
+    _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
+    try:
+        body = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ProvenanceValidationError(f"{key}: rows_in {name!r} unreadable") from exc
+    _check(
+        _has_finite_numeric_table_cell(body),
+        f"{key}: rows_in {name!r} carries no numbers",
+    )
+    return True
+
+
+def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
+    """Return True when one Owner Action item names ``source_id``.
+
+    An item names a source by its exact backtick key, or by the source's
+    author token and year as whole words (``lim2012`` -> ``Lim ... 2012``).
+    """
+    name, year = (
+        source_id.rstrip("0123456789"),
+        source_id[len(source_id.rstrip("0123456789")) :],
+    )
+    if len(name) < 2:
+        return any(source_id in _OWNER_KEY_RE.findall(item) for item in owner_items)
+    pats = [re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)]
+    if year:
+        pats.append(re.compile(rf"\b{re.escape(year)}\b"))
+    return any(
+        source_id in _OWNER_KEY_RE.findall(item) or all(p.search(item) for p in pats)
+        for item in owner_items
+    )
+
+
+def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAuditReport:
+    """Parse and validate a SPN-0b Markdown extraction document.
+
+    Preconditions: non-empty Markdown with ``###`` citation blocks (``doi``,
+    ``locator``, ``units``, literal ``verified_from_primary``) and ``## Owner Action``.
+    Postconditions: verified blocks carry page-level locators and ``>= 1`` numeric
+    row; unverified blocks carry ``0`` numeric rows and appear in ``owner_action_keys``.
+    """
+    _check(isinstance(markdown_text, str) and bool(markdown_text.strip()), "empty md")
+    m = re.search(
+        r"^##\s+Owner Action[^\n]*\n(.*?)(?=^##\s|\Z)",
+        markdown_text,
+        re.MULTILINE | re.DOTALL,
+    )
+    _check(m is not None, "Missing '## Owner Action' section for pending PDFs")
+    if m is None:  # pragma: no cover - _check above already raised
+        raise ProvenanceValidationError(
+            "Missing '## Owner Action' section for pending PDFs"
+        )
+    owner_keys = frozenset(_OWNER_KEY_RE.findall(m.group(1)))
+    secs = re.split(r"(?m)^###\s+", markdown_text)
+    _check(len(secs) >= 2, "Document must contain at least one ### citation block")
+    blocks: list[CitationBlockProvenance] = []
+    for raw_sec in secs[1:]:
+        hdr, _, body = re.split(r"(?m)^##\s+", raw_sec, maxsplit=1)[0].partition("\n")
+        key = re.split(r"[\s\u2014-]+", hdr.strip(), maxsplit=1)[0]
+        _check(bool(key), "Citation block heading must have a key")
+        meta = {bm.group(1): bm.group(2).strip() for bm in _BULLET_RE.finditer(body)}
+        doi = meta.get("doi", "")
+        _check(
+            doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
+            f"{key}: DOI {doi!r}",
+        )
+        loc = meta.get("locator", "")
+        _check(bool(loc), f"{key}: missing locator")
+        raw_u = meta.get("units", "")
+        units = tuple(t.strip() for t in raw_u.split(",") if t.strip())
+        _check(
+            bool(units) and all(t in CANONICAL_SPINE_UNITS for t in units),
+            f"{key}: units {raw_u!r}",
+        )
+        flag = meta.get("verified_from_primary", "")
+        _check(flag in {"true", "false"}, f"{key}: verified_from_primary={flag!r}")
+        verified, has_loc, nrows = flag == "true", _is_page_loc(loc), _count_rows(body)
+        if verified:
+            _check(
+                has_loc and nrows >= 1,
+                f"{key}: silent promotion",
+                SilentPromotionError,
+                post=True,
+            )
+        else:
+            _check(nrows == 0, f"{key}: unverified numeric/estimated rows", post=True)
+            _check(key in owner_keys, f"{key}: missing from Owner Action", post=True)
+        blocks.append(
+            CitationBlockProvenance(key, doi, loc, units, verified, nrows, has_loc)
+        )
+    return DataExtractionAuditReport(blocks=tuple(blocks), owner_action_keys=owner_keys)
+
+
+def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
+    """Parse one ````json`` citation block, failing closed on malformed input."""
+    try:
+        parsed: Any = json.loads(raw)
+    except (json.JSONDecodeError, ValueError) as err:
+        raise ProvenanceValidationError(
+            f"block {block_index}: invalid JSON ({err})"
+        ) from err
+    _check(
+        isinstance(parsed, dict),
+        f"block {block_index}: JSON block must be an object",
+    )
+    return parsed
+
+
+def _audit_live_json_extraction(
+    text: str, base_dir: Path | None = None
+) -> DataExtractionAuditReport:
+    """Validate the live ``data_extraction.md`` JSON-block + Source Index format.
+
+    Preconditions: ``text`` holds a ``## Source Index`` table, ``## Owner
+    Action`` section and at least one ````json`` block; ``base_dir`` is the
+    document's directory, used to resolve a delegated ``rows_in`` file.
+    Postconditions: verified blocks carry a page-level (or, for HTML/abstract
+    channels, a concrete section) locator plus finite numeric data; unverified
+    blocks carry rows only as ``secondary`` citations and are queued in Owner
+    Action; an explicit non-canonical ``unit`` fails closed.
+    """
+    _check(
+        "## Source Index" in text,
+        "Missing '## Source Index' section in data_extraction.md",
+    )
+    _check(
+        "## Owner Action" in text,
+        "Missing '## Owner Action' section in data_extraction.md",
+    )
+    idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
+    dois = {
+        c[0]: ("NO_DOI_BOOK_CHAPTER" if c[2] == "none" else c[2])
+        for line in idx.splitlines()
+        if len(c := [x.strip() for x in line.strip().strip("|").split("|")]) == 3
+        and c[0] not in ("source_id", "---")
+    }
+    owner_sec = text.split("## Owner Action", 1)[1].split("\n## ", 1)[0]
+    owner_items = re.split(r"(?m)^\s*(?:\d+\.|[-*])\s+", owner_sec)[1:]
+    raw_blocks = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
+    _check(bool(raw_blocks), "No JSON citation blocks found in data_extraction.md")
+    blocks: list[CitationBlockProvenance] = []
+    owner_keys: set[str] = set()
+    for block_index, raw in enumerate(raw_blocks, start=1):
+        data = _parse_json_block(raw, block_index)
+        sid, tid = str(data.get("source_id", "")), str(data.get("table_id", ""))
+        key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), str(data.get("locator", ""))
+        _check(
+            doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
+            f"{key}: DOI {doi!r}",
+        )
+        _check(bool(loc.strip()), f"{key}: missing locator")
+        verified = data.get("verified_from_primary")
+        _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
+        rows = data.get("rows", [])
+        _check(isinstance(rows, list), f"{key}: rows must be a list")
+        raw_unit = data.get("unit")
+        if raw_unit is None:
+            units: tuple[str, ...] = ("ratio",)
+        else:
+            utok = str(raw_unit).strip()
+            _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
+            units = (utok,)
+        channel = str(data.get("access_channel", ""))
+        numbers = [n for row in rows for n in _iter_numbers(row)]
+        try:
+            all_finite = all(math.isfinite(n) for n in numbers)
+        except OverflowError as err:
+            raise ProvenanceValidationError(
+                f"{key}: value outside finite float range"
+            ) from err
+        _check(
+            all_finite,
+            f"{key}: non-finite value",
+            post=True,
+        )
+        if not verified:
+            owner_keys.add(key)
+            _check(
+                not rows or channel == "secondary",
+                f"{key}: unverified block carries rows without a secondary citation",
+                post=True,
+            )
+            _check(
+                _owner_action_names(owner_items, sid),
+                f"{key}: missing Owner Action",
+                post=True,
+            )
+        else:
+            _check(
+                _has_verified_locator(loc, channel),
+                f"{key}: silent promotion",
+                SilentPromotionError,
+            )
+            _check(
+                bool(numbers)
+                or _rows_in_holds_numbers(data.get("rows_in"), base_dir, key),
+                f"{key}: verified block without a finite numeric row",
+                post=True,
+            )
+        blocks.append(
+            CitationBlockProvenance(
+                key, doi, loc, units, bool(verified), len(rows), _is_page_loc(loc)
+            )
+        )
+    return DataExtractionAuditReport(
+        blocks=tuple(blocks), owner_action_keys=frozenset(owner_keys)
+    )
+
+
+def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
+    """Validate the repository's ``data_extraction.md`` file on disk."""
+    _check(
+        isinstance(doc_path, Path) and doc_path.is_file(), f"Missing doc: {doc_path}"
+    )
+    text = doc_path.read_text(encoding="utf-8")
+    if "## Source Index" in text and "```json" in text:
+        return _audit_live_json_extraction(text, doc_path.parent)
+    return parse_and_validate_data_extraction(text)
+
+
+def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
+    """Return True iff every citation block is primary-verified and queue is empty."""
+    _check(isinstance(report, DataExtractionAuditReport), "bad report type")
+    res = (
+        len(report.blocks) > 0
+        and all(b.verified_from_primary for b in report.blocks)
+        and report.owner_action_keys == frozenset()
+    )
+    ensure(
+        res
+        == (
+            len(report.blocks) > 0
+            and all(b.verified_from_primary for b in report.blocks)
+            and report.owner_action_keys == frozenset()
+        ),
+        "post",
+    )
+    return res
