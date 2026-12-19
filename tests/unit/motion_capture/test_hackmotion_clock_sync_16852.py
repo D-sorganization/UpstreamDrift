@@ -230,7 +230,7 @@ def test_builder_rejects_residual_forgery_and_inconsistent_flags() -> None:
         dataclasses.replace(good, max_abs_residual_s=0.5),
         dataclasses.replace(good, rms_residual_s=0.5, max_abs_residual_s=0.5),
         dataclasses.replace(good, residuals_s=(0.5, 0.0)),
-        dataclasses.replace(good, uncertainty_s=True),  # type: ignore[arg-type]
+        dataclasses.replace(good, uncertainty_s=True),
         dataclasses.replace(good, drift_ppm=float("inf")),
         dataclasses.replace(good, rms_residual_s=-0.1),
     )
@@ -276,5 +276,78 @@ def test_sanitizer_accepts_benign_mac_prefix_keys() -> None:
 
 
 def test_huge_integer_is_a_contract_error_not_overflow() -> None:
+    good = _two_tap_model()
     with pytest.raises(hcs.ClockSyncContractError):
         _fit((), session_span_s=10**400)
+    with pytest.raises(hcs.ClockSyncContractError):
+        _fit((_t(0, "start_tap", 10**400, _G),))
+    with pytest.raises(hcs.ClockSyncContractError):
+        good.map_sensor_ns_to_host_offset_s(10**400)
+
+
+def test_fit_and_seal_handle_high_uptime_and_non_integer_timestamps() -> None:
+    base = 10**16 + 137
+    taps_hi = (
+        _t(0, "start_tap", base, 2 * _G + 71),
+        _t(1, "end_tap", base + 100 * _G + 2_000_123, 102 * _G + 71),
+    )
+    m_hi = _fit(taps_hi)
+    assert hcs.verify_bundle_manifest_digest(_seal(m_hi)) is True
+    for k in range(1, 8):
+        taps = (
+            _t(0, "start_tap", 10 * _G + k * 137, 2 * _G + k * 71),
+            _t(1, "end_tap", 110 * _G + k * 1_000_003, 102 * _G + k * 999_983),
+        )
+        m = _fit(taps)
+        assert hcs.verify_bundle_manifest_digest(_seal(m)) is True
+
+
+def test_verify_rejects_forged_header_digest_metadata_and_swings() -> None:
+    good = _two_tap_model()
+    mf = _seal(good)
+    tampered: tuple[Any, ...] = (
+        dataclasses.replace(mf, schema_id="evil/v99"),
+        dataclasses.replace(mf, contains_raw_capture=True),
+        dataclasses.replace(mf, manifest_sha256=None),
+        "not_a_manifest",
+    )
+    for item in tampered:
+        assert hcs.verify_bundle_manifest_digest(item) is False
+    bad_sw = (_Sw(_SWID, 25 * _G, 8.0, "../escape.json", 0, hcs.EMPTY_SHA256),)
+    _, forged_dig = hcs._digest(_SID, 120 * _G, good, bad_sw, {"deviceSerial": "HM12"})
+    forged_mf = hcs.HackMotionBundleManifestV1(
+        hcs.SCHEMA_ID,
+        _SID,
+        120 * _G,
+        False,
+        good,
+        bad_sw,
+        {"deviceSerial": "HM12"},
+        forged_dig,
+    )
+    assert hcs.verify_bundle_manifest_digest(forged_mf) is False
+
+
+def test_builder_and_inputs_reject_bool_wrong_types_and_raw_smuggling() -> None:
+    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),))
+    m0 = _fit(())
+    forged = (
+        dataclasses.replace(m1, anchor_count=True),
+        dataclasses.replace(m1, drift_ppm=25.0),
+        dataclasses.replace(m0, meets_15ms_threshold=0),  # type: ignore[arg-type]
+    )
+    for model in forged:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(model)
+    with pytest.raises(hcs.ClockSyncContractError):
+        _fit((), config="bad")  # type: ignore[arg-type]
+    with pytest.raises(hcs.ClockSyncContractError):
+        _bld(
+            session_id=_SID,
+            bundle_created_rx_host_ns=120 * _G,
+            clock_sync=m1,
+            swings=("bad",),  # type: ignore[arg-type]
+        )
+    for bad_meta in ({"contains_raw_capture": True}, {"imu_raw_samples": [1]}):
+        with pytest.raises(hcs.ManifestSanitizationError):
+            hcs.sanitize_manifest_mapping(bad_meta)

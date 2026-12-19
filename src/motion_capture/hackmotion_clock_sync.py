@@ -77,6 +77,15 @@ def _fin_f(val: object, name: str, *, non_neg: bool = True) -> float:
     return 0.0 if fv == 0.0 else fv
 
 
+def _ns_diff_s(a: int, b: int, name: str) -> float:
+    try:
+        val = float(a - b) * 1e-9
+    except OverflowError as exc:
+        raise ClockSyncContractError(f"{name} outside float64 range", a - b) from exc
+    _guard(math.isfinite(val), f"{name} non-finite", val)
+    return 0.0 if val == 0.0 else val
+
+
 def _uuid_str(val: object, name: str) -> str:
     if not isinstance(val, str):
         raise ClockSyncContractError(f"{name} must be str", val, ct="pre-condition")
@@ -95,12 +104,12 @@ def _bad_key(key: str) -> bool:
     flat = key.replace("_", "")
     if any(part in flat for part in _BAD_K_PARTS):
         return True
-    if "macaddr" in flat or flat.endswith("mac"):
+    if "macaddr" in flat or flat.endswith("mac") or flat == "mac":
         return True
-    return flat.startswith("raw") or flat.endswith("raw") or flat == "mac"
+    return flat.startswith("raw") or flat.endswith("raw") or "raw" in key.split("_")
 
 
-def _scan(val: object, path: str) -> None:
+def _scan(val: object, path: str, *, allow_manifest_root: bool = False) -> None:
     """Fail closed: only plain JSON scalars, lists, tuples and snake_case-keyed mappings."""
     if isinstance(val, str):
         if _MAC_RE.search(val) or _PATH_RE.search(val):
@@ -109,8 +118,11 @@ def _scan(val: object, path: str) -> None:
         for k, v in val.items():
             if not isinstance(k, str):
                 raise ManifestSanitizationError(f"non-str key at {path}")
-            if k == "contains_raw_capture":
-                _scan(v, f"{path}.{k}")
+            if allow_manifest_root and path == "$" and k == "contains_raw_capture":
+                if v is not False:
+                    raise ManifestSanitizationError(
+                        "contains_raw_capture must be False"
+                    )
                 continue
             if _bad_key(k):
                 raise ManifestSanitizationError(f"forbidden key {k!r} at {path}")
@@ -178,8 +190,12 @@ class ClockSyncModelV1:
         rs, off, dr = self.ref_sensor_ns, self.offset_at_ref_s, self.drift_ppm
         if self.sync_label == "unanchored" or rs is None or off is None or dr is None:
             raise ClockSyncContractError("cannot map unanchored", self.sync_label)
-        dt = np.float64((ns - rs) * 1e-9)
-        m = float(np.float64(off) + np.float64(dr * 1e-6) * dt)
+        dt = np.float64(_ns_diff_s(ns, rs, "dt"))
+        m = _fin_f(
+            float(np.float64(off) + np.float64(dr * 1e-6) * dt),
+            "mapped_offset_s",
+            non_neg=False,
+        )
         return 0.0 if m == 0.0 else m
 
 
@@ -216,6 +232,11 @@ def fit_wrist_tap_clock_sync(
     config: ClockSyncConfigV1 = ClockSyncConfigV1(),
 ) -> ClockSyncModelV1:
     """Fit a 0-tap, 1-tap, or >=2-tap wrist clock-sync model."""
+    _guard(isinstance(config, ClockSyncConfigV1), "config must be ClockSyncConfigV1")
+    _guard(
+        isinstance(taps, Sequence) and not isinstance(taps, (str, bytes, bytearray)),
+        "taps must be Sequence",
+    )
     min_sp = _pos_int(config.min_anchor_span_ns, "min_anchor_span_ns")
     max_dr = _fin_f(config.max_abs_drift_ppm, "max_abs_drift_ppm")
     _guard(min_sp >= 1_000_000_000 and 0.0 < max_dr <= 500.0, "bad span/drift")
@@ -226,6 +247,7 @@ def fit_wrist_tap_clock_sync(
     _guard(0.0 < mt <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S, "thresh > 0.015", mt)
     sp = _fin_f(session_span_s, "session_span_s")
     for i, t in enumerate(taps):
+        _guard(isinstance(t, WristTapAnchorV1), "bad tap entry", t)
         b = isinstance(t.tap_index, (bool, np.bool_))
         _guard(not b and isinstance(t.tap_index, int) and t.tap_index >= 0, "bad idx")
         _guard(t.prompt_kind in _KINDS, "invalid prompt_kind", t.prompt_kind)
@@ -243,9 +265,8 @@ def fit_wrist_tap_clock_sync(
         )
     if len(taps) == 1:
         t0 = taps[0]
-        off = float(np.float64((t0.tap_rx_host_ns - t0.tap_sensor_ns) * 1e-9))
-        unc = float(math.hypot(pj, sj, (ud * 1e-6) * sp))
-        oz = 0.0 if off == 0.0 else off
+        oz = _ns_diff_s(t0.tap_rx_host_ns, t0.tap_sensor_ns, "offset_at_ref_s")
+        unc = _fin_f(math.hypot(pj, sj, (ud * 1e-6) * sp), "uncertainty_s")
         return mc(
             "anchored_1tap_offset_only",
             1,
@@ -265,28 +286,48 @@ def fit_wrist_tap_clock_sync(
         _guard(c.tap_sensor_ns > p.tap_sensor_ns, "sensor_ns not monotonic")
     _guard(taps[-1].tap_rx_host_ns - taps[0].tap_rx_host_ns >= min_sp, "span < min")
     rrx, rs = taps[0].tap_rx_host_ns, taps[0].tap_sensor_ns
-    dx = np.array([(t.tap_sensor_ns - rs) * 1e-9 for t in taps], dtype=np.float64)
-    dy = np.array([(t.tap_rx_host_ns - rrx) * 1e-9 for t in taps], dtype=np.float64)
+    dx = np.array(
+        [_ns_diff_s(t.tap_sensor_ns, rs, "dx") for t in taps], dtype=np.float64
+    )
+    dy = np.array(
+        [_ns_diff_s(t.tap_rx_host_ns, rrx, "dy") for t in taps], dtype=np.float64
+    )
     xm, ym = np.mean(dx), np.mean(dy)
     xc, yc = dx - xm, dy - ym
-    beta = np.float64(np.sum(xc * yc) / np.sum(xc * xc))
-    dr = float((beta - np.float64(1.0)) * np.float64(1e6))
+    denom = _fin_f(float(np.sum(xc * xc)), "ols_denom")
+    _guard(denom > 0.0, "degenerate tap span")
+    beta = np.float64(np.sum(xc * yc) / denom)
+    dr = _fin_f(
+        float((beta - np.float64(1.0)) * np.float64(1e6)), "drift_ppm", non_neg=False
+    )
     _guard(abs(dr) <= max_dr, "drift_ppm > max_abs_drift_ppm", dr)
-    ra = dy - (ym + beta * xc)
+    raw_ra = dy - (ym + beta * xc)
+    dy_scale = float(np.max(np.abs(dy)))
+    _guard(
+        abs(math.fsum(float(r) for r in raw_ra)) <= 1e-11 * dy_scale,
+        "OLS residuals not zero-mean",
+        post=True,
+    )
+    ra = raw_ra - np.mean(raw_ra)
     res = tuple(0.0 if float(r) == 0.0 else float(r) for r in ra)
-    rms, mr = float(np.sqrt(np.mean(ra * ra))), float(np.max(np.abs(ra)))
-    off_r = float(np.float64((rrx - rs) * 1e-9) + (ym - beta * xm))
-    unc = float(math.hypot(rms, pj, sj))
-    oz, dz = 0.0 if off_r == 0.0 else off_r, 0.0 if dr == 0.0 else dr
+    rms = _fin_f(float(np.sqrt(np.mean(ra * ra))), "rms_residual_s")
+    mr = _fin_f(float(np.max(np.abs(ra))), "max_abs_residual_s")
+    ref_off = _ns_diff_s(rrx, rs, "ref_off")
+    oz = _fin_f(
+        float(np.float64(ref_off) + (ym - beta * xm)), "offset_at_ref_s", non_neg=False
+    )
+    unc = _fin_f(math.hypot(rms, pj, sj), "uncertainty_s")
+    dz = 0.0 if dr == 0.0 else dr
     m2 = mc(
         "anchored_2tap", len(taps), rrx, rs, oz, dz, res, rms, mr, unc, unc <= mt, _AUTH
     )
-    _guard(abs(math.fsum(res)) <= 1e-11, "OLS residuals not zero-mean", post=True)
     for t, r in zip(taps, res, strict=True):
-        rec = t.tap_sensor_ns * 1e-9 + m2.map_sensor_ns_to_host_offset_s(
-            t.tap_sensor_ns
+        mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
+        actual_off = _ns_diff_s(t.tap_rx_host_ns, t.tap_sensor_ns, "actual_off")
+        scale = max(abs(mapped_off), abs(actual_off), dy_scale)
+        _guard(
+            abs((mapped_off + r) - actual_off) <= 1e-11 * scale, "bad map", post=True
         )
-        _guard(abs(rec - (t.tap_rx_host_ns * 1e-9 - r)) <= 1e-11, "bad map", post=True)
     return m2
 
 
@@ -294,6 +335,14 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     """Re-check every invariant of a fitted model before it is sealed."""
     _guard(isinstance(m, ClockSyncModelV1), "bad clock_sync", m)
     _guard(m.adr0041_timing_authority == _AUTH, "bad timing authority", m)
+    _guard(isinstance(m.meets_15ms_threshold, bool), "meets flag not bool", m)
+    _guard(
+        not isinstance(m.anchor_count, (bool, np.bool_))
+        and isinstance(m.anchor_count, int),
+        "anchor_count not int",
+        m.anchor_count,
+    )
+    _guard(isinstance(m.residuals_s, tuple), "residuals_s not tuple", m)
     if m.sync_label == "unanchored":
         floats = (
             m.offset_at_ref_s,
@@ -318,14 +367,18 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     _guard(len(m.residuals_s) == m.anchor_count, "residual count != anchors", m)
     _pos_int(m.ref_rx_host_ns, "ref_rx_host_ns")
     _pos_int(m.ref_sensor_ns, "ref_sensor_ns")
-    for name in ("offset_at_ref_s", "drift_ppm"):
-        _fin_f(getattr(m, name), name, non_neg=False)
-    for r in m.residuals_s:
-        _fin_f(r, "residual", non_neg=False)
+    _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False)
+    drift = _fin_f(m.drift_ppm, "drift_ppm", non_neg=False)
+    res_vals = [_fin_f(r, "residual", non_neg=False) for r in m.residuals_s]
+    if m.sync_label == "anchored_1tap_offset_only":
+        _guard(
+            drift == 0.0 and res_vals == [0.0], "1-tap must have zero drift/residual", m
+        )
+    else:
+        _guard(abs(drift) <= 500.0, "drift_ppm out of bounds", drift)
     rms = _fin_f(m.rms_residual_s, "rms_residual_s")
     mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s")
     unc = _fin_f(m.uncertainty_s, "uncertainty_s")
-    res_vals = [float(r) for r in m.residuals_s]
     exp_mx = max((abs(r) for r in res_vals), default=0.0)
     exp_rms = math.sqrt(math.fsum(r * r for r in res_vals) / len(res_vals))
     _guard(
@@ -342,7 +395,6 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             m,
         )
     _guard(unc >= rms, "uncertainty below rms residual", m)
-    _guard(isinstance(m.meets_15ms_threshold, bool), "meets flag not bool", m)
     _guard(
         not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
         "meets_15ms_threshold true above the 15 ms limit",
@@ -392,23 +444,17 @@ def _digest(
     return pl, hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def build_clock_sync_bundle_manifest(
-    *,
-    session_id: str,
-    bundle_created_rx_host_ns: int,
-    clock_sync: ClockSyncModelV1,
+def _validate_swings(
     swings: Sequence[BundleSwingEntryV1],
-    metadata: Mapping[str, object] | None = None,
-) -> HackMotionBundleManifestV1:
-    """Validate and seal an ADR-0041 HackMotion capture bundle manifest."""
-    sid, c_ns = _uuid_str(session_id, "sid"), _pos_int(bundle_created_rx_host_ns, "ns")
-    clock_sync = _validate_clock_sync_model(clock_sync)
-    raw_meta = {} if metadata is None else metadata
-    _guard(isinstance(raw_meta, Mapping), "metadata must be a Mapping", metadata)
-    sanitize_manifest_mapping(raw_meta)
-    meta = _freeze_mapping(raw_meta)
+) -> tuple[BundleSwingEntryV1, ...]:
+    _guard(
+        isinstance(swings, Sequence)
+        and not isinstance(swings, (str, bytes, bytearray)),
+        "swings must be Sequence",
+    )
     seen: set[str] = set()
     for i, sw in enumerate(swings):
+        _guard(isinstance(sw, BundleSwingEntryV1), "bad swing entry", sw)
         sw_id = _uuid_str(sw.swing_id, f"sw[{i}].id")
         _guard(sw_id not in seen, "duplicate swing_id", sw_id)
         seen.add(sw_id)
@@ -431,9 +477,27 @@ def build_clock_sync_bundle_manifest(
             "bad sha",
             s2,
         )
-    sw_tup = tuple(swings)
+    return tuple(swings)
+
+
+def build_clock_sync_bundle_manifest(
+    *,
+    session_id: str,
+    bundle_created_rx_host_ns: int,
+    clock_sync: ClockSyncModelV1,
+    swings: Sequence[BundleSwingEntryV1],
+    metadata: Mapping[str, object] | None = None,
+) -> HackMotionBundleManifestV1:
+    """Validate and seal an ADR-0041 HackMotion capture bundle manifest."""
+    sid, c_ns = _uuid_str(session_id, "sid"), _pos_int(bundle_created_rx_host_ns, "ns")
+    clock_sync = _validate_clock_sync_model(clock_sync)
+    raw_meta = {} if metadata is None else metadata
+    _guard(isinstance(raw_meta, Mapping), "metadata must be a Mapping", metadata)
+    sanitize_manifest_mapping(raw_meta)
+    meta = _freeze_mapping(raw_meta)
+    sw_tup = _validate_swings(swings)
     pl, dig = _digest(sid, c_ns, clock_sync, sw_tup, meta)
-    sanitize_manifest_mapping(pl)
+    _scan(pl, "$", allow_manifest_root=True)
     _guard(bool(_HEX64.fullmatch(dig)), "invalid manifest_sha256", post=True)
     return HackMotionBundleManifestV1(
         SCHEMA_ID, sid, c_ns, False, clock_sync, sw_tup, meta, dig
@@ -441,16 +505,24 @@ def build_clock_sync_bundle_manifest(
 
 
 def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
-    """Verify the SHA-256 seal of a HackMotionBundleManifestV1, failing closed."""
+    """Verify contract invariants and SHA-256 seal of a manifest, failing closed."""
     try:
-        _validate_clock_sync_model(manifest.clock_sync)
-        _, dig = _digest(
-            manifest.session_id,
-            manifest.bundle_created_rx_host_ns,
-            manifest.clock_sync,
-            manifest.swings,
-            manifest.metadata,
+        _guard(isinstance(manifest, HackMotionBundleManifestV1), "bad manifest")
+        _guard(manifest.schema_id == SCHEMA_ID, "bad schema_id")
+        _guard(manifest.contains_raw_capture is False, "contains_raw_capture")
+        _guard(
+            isinstance(manifest.manifest_sha256, str)
+            and bool(_HEX64.fullmatch(manifest.manifest_sha256)),
+            "bad manifest_sha256",
         )
+        sid = _uuid_str(manifest.session_id, "sid")
+        c_ns = _pos_int(manifest.bundle_created_rx_host_ns, "ns")
+        cs = _validate_clock_sync_model(manifest.clock_sync)
+        _guard(isinstance(manifest.metadata, Mapping), "metadata must be a Mapping")
+        sanitize_manifest_mapping(manifest.metadata)
+        sw_tup = _validate_swings(manifest.swings)
+        pl, dig = _digest(sid, c_ns, cs, sw_tup, manifest.metadata)
+        _scan(pl, "$", allow_manifest_root=True)
     except (ClockSyncContractError, ValueError, TypeError, AttributeError):
         return False
     return hmac.compare_digest(dig, manifest.manifest_sha256)
