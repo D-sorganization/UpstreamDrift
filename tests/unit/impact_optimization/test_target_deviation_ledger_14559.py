@@ -15,6 +15,8 @@ from src.shared.python.impact_optimization.target_deviation_ledger import (
     verify_ledger_sha256,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _baseline_fixture() -> tuple[DeliveryState, TargetDeliverySpec, TorqueBoundSpec]:
     matched = DeliveryState(
