@@ -751,3 +751,46 @@ def test_ac03_binding_classification_reuses_trust_region_acceptance() -> None:
     )
     assert tra.trust_region_binding(5.0, 5.0, 1e-9) is True
     assert tra.trust_region_binding(4.0, 5.0, 1e-9) is False
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("matched", "matched must be DeliveryState"),
+        ("candidate", "candidate must be DeliveryState"),
+        ("target", "target must be TargetDeliverySpec"),
+        ("bounds", "bounds must be TorqueBoundSpec"),
+    ],
+)
+def test_ac05_shared_input_type_guard_rejects_each_wrong_type(
+    field: str, message: str
+) -> None:
+    matched, target, bounds = _baseline_fixture()
+    args = {
+        "matched": matched,
+        "candidate": matched,
+        "target": target,
+        "bounds": bounds,
+    }
+    args[field] = object()
+    with pytest.raises(TargetDeviationContractError, match=message):
+        tdl._require_ledger_input_types(**args)
+
+
+def test_dry_gate_finds_no_duplicated_window_inside_the_ledger_module() -> None:
+    from pathlib import Path
+
+    from scripts.ci import check_dry_duplication_gate as gate
+
+    repo_root = Path(gate.__file__).resolve().parents[2]
+    config = gate._load_json(repo_root, gate.DEFAULT_CONFIG_PATH)
+    module = Path(tdl.__file__).resolve()
+    occurrences = gate._iter_occurrences(
+        repo_root=repo_root, paths=[module], config=config
+    )
+    duplicated = {
+        fp: [o.format(repo_root) for o in occ]
+        for fp, occ in occurrences.items()
+        if len(occ) > 1
+    }
+    assert duplicated == {}

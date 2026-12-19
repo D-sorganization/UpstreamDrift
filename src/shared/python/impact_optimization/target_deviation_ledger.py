@@ -566,6 +566,24 @@ def _state_payload(state: DeliveryState) -> list[float]:
     return [state.face_deg, state.path_deg, state.aoa_deg, state.clubhead_speed_mps]
 
 
+def _require_ledger_input_types(
+    matched: DeliveryState,
+    candidate: DeliveryState,
+    target: TargetDeliverySpec,
+    bounds: TorqueBoundSpec,
+) -> None:
+    """Precondition shared by every ledger entry point: inputs have exact types.
+
+    Raises ``TargetDeviationContractError`` naming the first mistyped input.
+    """
+    _require(isinstance(matched, DeliveryState), "matched must be DeliveryState")
+    _require(isinstance(candidate, DeliveryState), "candidate must be DeliveryState")
+    _require(
+        isinstance(target, TargetDeliverySpec), "target must be TargetDeliverySpec"
+    )
+    _require(isinstance(bounds, TorqueBoundSpec), "bounds must be TorqueBoundSpec")
+
+
 def ledger_input_sha256(
     matched: DeliveryState,
     candidate: DeliveryState,
@@ -575,12 +593,7 @@ def ledger_input_sha256(
     bounds: TorqueBoundSpec,
 ) -> str:
     """Canonical SHA-256 fingerprint of every input the ledger verdicts depend on."""
-    _require(isinstance(matched, DeliveryState), "matched must be DeliveryState")
-    _require(isinstance(candidate, DeliveryState), "candidate must be DeliveryState")
-    _require(
-        isinstance(target, TargetDeliverySpec), "target must be TargetDeliverySpec"
-    )
-    _require(isinstance(bounds, TorqueBoundSpec), "bounds must be TorqueBoundSpec")
+    _require_ledger_input_types(matched, candidate, target, bounds)
     return _canonical_ledger_sha256(
         {
             "schema": "target_deviation_ledger.inputs/v1",
@@ -692,12 +705,7 @@ def evaluate_target_deviation_ledger(
     frame_id: str = _CANONICAL_FRAME_ID,
 ) -> TargetDeviationLedger:
     """Evaluate delivery target errors, torque L2 deviation, and active constraints."""
-    _require(isinstance(matched, DeliveryState), "matched must be DeliveryState")
-    _require(isinstance(candidate, DeliveryState), "candidate must be DeliveryState")
-    _require(
-        isinstance(target, TargetDeliverySpec), "target must be TargetDeliverySpec"
-    )
-    _require(isinstance(bounds, TorqueBoundSpec), "bounds must be TorqueBoundSpec")
+    _require_ledger_input_types(matched, candidate, target, bounds)
     valid_frame = _require_frame_id(frame_id)
     valid_seed = _require_seed(seed)
 
