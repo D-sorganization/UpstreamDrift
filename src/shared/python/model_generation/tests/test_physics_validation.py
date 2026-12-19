@@ -255,7 +255,7 @@ class TestStaticStability:
         """Negative mass is out of range, never a silently unstable verdict."""
         link = self._grounded_link("base", mass=-1.0, x=0.0, y=0.0, z=0.0)
 
-        with pytest.raises(ValueError, match="positive"):
+        with pytest.raises(ValueError, match="non-negative"):
             validator.check_static_stability(_as_links([link]))
 
     @pytest.mark.parametrize("total_mass", [-1.0, 0.0, np.bool_(True)])

@@ -49,6 +49,9 @@ logger = logging.getLogger(__name__)
 _DEGENERATE_SUPPORT_RTOL = 1e-12
 _DEGENERATE_SUPPORT_ATOL_M = 1e-9
 
+# Unique entries of the symmetric 3x3 inertia tensor, in validation order.
+_INERTIA_COMPONENTS = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+
 
 @dataclass
 class InertiaValidationResult:
@@ -144,6 +147,10 @@ class PhysicsValidator:
 
         Returns:
             Detailed InertiaValidationResult
+
+        Raises:
+            ValueError: If any of ``ixx, iyy, izz, ixy, ixz, iyz`` is a bool,
+                non-numeric, NaN or infinite.
         """
         if inertia is None:
             raise ValueError("inertia must be provided")
@@ -154,14 +161,10 @@ class PhysicsValidator:
             satisfies_triangle_inequality=True,
         )
 
-        # Build the 3x3 inertia matrix
-        tensor = np.array(
-            [
-                [inertia.ixx, inertia.ixy, inertia.ixz],
-                [inertia.ixy, inertia.iyy, inertia.iyz],
-                [inertia.ixz, inertia.iyz, inertia.izz],
-            ]
-        )
+        # Components validated up front: a bool, non-numeric or non-finite
+        # entry is a caller error (ValueError), not a NaN-eigenvalue verdict
+        # or an uncaught numpy dtype crash.
+        tensor = self._require_inertia_tensor(inertia)
 
         # Check symmetry
         if not np.allclose(tensor, tensor.T, rtol=1e-10):
@@ -213,10 +216,8 @@ class PhysicsValidator:
                 "Triangle inequality violated for principal moments: "
                 f"{i1:.6g} + {i2:.6g} < {i3:.6g}"
             )
-        Ixx, Iyy, Izz = inertia.ixx, inertia.iyy, inertia.izz
-
         # Check for very small inertia values
-        min_inertia = min(Ixx, Iyy, Izz)
+        min_inertia = min(float(value) for value in np.diag(tensor))
         if min_inertia < 1e-9:
             result.warnings.append(
                 f"Very small inertia value ({min_inertia:.2e}) may cause "
@@ -236,6 +237,26 @@ class PhysicsValidator:
         if not math.isfinite(number):
             raise ValueError(f"{name} must be a finite number")
         return number
+
+    @classmethod
+    def _require_inertia_tensor(cls, inertia: Inertia) -> np.ndarray:
+        """Build the symmetric 3x3 matrix from validated tensor components.
+
+        Raises:
+            ValueError: If any of ``ixx, iyy, izz, ixy, ixz, iyz`` is a bool,
+                non-numeric, NaN or infinite.
+        """
+        ixx, iyy, izz, ixy, ixz, iyz = (
+            cls._require_finite_number(getattr(inertia, name, None), name)
+            for name in _INERTIA_COMPONENTS
+        )
+        return np.array(
+            [
+                [ixx, ixy, ixz],
+                [ixy, iyy, iyz],
+                [ixz, iyz, izz],
+            ]
+        )
 
     @classmethod
     def _require_finite_vector(
@@ -279,6 +300,26 @@ class PhysicsValidator:
         )
 
     @classmethod
+    def _inertial_mass_and_position(cls, inertial: object) -> tuple[float, np.ndarray]:
+        """Return a link inertial's validated ``(mass, origin)``.
+
+        Raises:
+            ValueError: If the mass is bool/non-numeric/non-finite or negative
+                (zero is allowed for massless frames), or an origin coordinate
+                is bool/non-numeric/non-finite.
+        """
+        mass = cls._require_finite_number(getattr(inertial, "mass", None), "mass")
+        if mass < 0.0:
+            raise ValueError(f"mass must be non-negative, got {mass!r}")
+        origin = getattr(inertial, "origin", None)
+        pos = cls._require_finite_vector(
+            [getattr(origin, axis, None) for axis in ("x", "y", "z")],
+            "origin",
+            size=3,
+        )
+        return mass, pos
+
+    @classmethod
     def _compute_center_of_mass(
         cls,
         links: list[Link],
@@ -293,13 +334,7 @@ class PhysicsValidator:
 
         for link in links:
             if hasattr(link, "inertial") and link.inertial:
-                mass = cls._require_finite_number(link.inertial.mass, "mass")
-                if mass < 0:
-                    raise ValueError("mass must be positive (negative mass is invalid)")
-                origin = link.inertial.origin
-                pos = cls._require_finite_vector(
-                    [origin.x, origin.y, origin.z], "origin", size=3
-                )
+                mass, pos = cls._inertial_mass_and_position(link.inertial)
                 weighted_position += mass * pos
                 total_mass += mass
 
@@ -571,6 +606,10 @@ class PhysicsValidator:
 
         Returns:
             Complete PhysicsValidationResult
+
+        Raises:
+            ValueError: If a link's mass, origin or inertia tensor component
+                is bool, non-numeric or non-finite, or a mass is negative.
         """
         if links is None:
             raise ValueError("links must be provided")
@@ -600,10 +639,8 @@ class PhysicsValidator:
                         result.errors.extend(inertia_result.errors)
                     result.warnings.extend(inertia_result.warnings)
 
-                # Accumulate for COM
-                mass = inertial.mass
-                origin = inertial.origin
-                pos = np.array([origin.x, origin.y, origin.z])
+                # Accumulate for COM (validated: NaN/inf/negative mass raises)
+                mass, pos = self._inertial_mass_and_position(inertial)
                 weighted_position += mass * pos
                 total_mass += mass
 
