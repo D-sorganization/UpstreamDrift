@@ -25,13 +25,17 @@ _SEG_TOKENS = {
 _CC0_TOKENS = {"head": "skin", "hair": "hair", "headwear": "headwear"}
 _SCHEMA_VERSION = "model-appearance/1"
 _PARITY_ATOL_MAX = 1e-12
+_EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_MIN_SEMI_AXIS_M = 0.01
+_MAX_SEMI_AXIS_M = 0.60
+_CC0_EXTENSIONS = (".glb", ".gltf", ".obj")
 
 
 class MeshCatAppearanceContractError(ValueError):
     """Raised when a shared-appearance descriptor violates the MeshCat contract."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class MeshCatSegmentVisual:
     """Immutable visual descriptor for a single MeshCat body segment."""
 
@@ -43,8 +47,40 @@ class MeshCatSegmentVisual:
     linear_rgb: tuple[float, float, float]
     collision_enabled: bool = False
 
+    def __post_init__(self) -> None:
+        if self.collision_enabled is not False:
+            raise MeshCatAppearanceContractError("collision_enabled must be False")
+        name = _require_str(self.segment_name, "segment_name")
+        token = _require_str(self.material_token, "material_token")
+        if name not in _SEG_TOKENS or token != _SEG_TOKENS[name]:
+            raise MeshCatAppearanceContractError(f"Segment {name!r} invalid")
+        try:
+            axes = _vec3(self.semi_axes_m, f"{name}.semi_axes_m", pos=True)
+            _validate_segment_axes(name, axes)
+            rot = _so3(self.rot_matrix, f"{name}.rot_matrix", allow_none=False)
+        except TypeError as exc:
+            raise MeshCatAppearanceContractError(str(exc)) from exc
+        c_hex = _validate_color_hex(self.color_hex, f"{name}.color_hex")
+        lin = _validate_linear_rgb_matches_hex(self.linear_rgb, c_hex, name)
+        object.__setattr__(self, "semi_axes_m", axes)
+        object.__setattr__(self, "rot_matrix", rot)
+        object.__setattr__(self, "linear_rgb", tuple(float(c) for c in lin))
 
-@dataclass(frozen=True)
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, MeshCatSegmentVisual):
+            return NotImplemented
+        return (
+            self.segment_name == other.segment_name
+            and self.material_token == other.material_token
+            and np.array_equal(self.semi_axes_m, other.semi_axes_m)
+            and np.array_equal(self.rot_matrix, other.rot_matrix)
+            and self.color_hex == other.color_hex
+            and tuple(self.linear_rgb) == tuple(other.linear_rgb)
+            and self.collision_enabled == other.collision_enabled
+        )
+
+
+@dataclass(frozen=True, eq=False)
 class MeshCatCC0Slot:
     """Immutable descriptor for a CC0-1.0 head, hair, or headwear mesh slot."""
 
@@ -54,9 +90,40 @@ class MeshCatCC0Slot:
     origin_m: np.ndarray
     color_hex: int
     sha256: str
+    collision_enabled: bool = False
+
+    def __post_init__(self) -> None:
+        if self.collision_enabled is not False:
+            raise MeshCatAppearanceContractError("collision_enabled must be False")
+        name = _require_str(self.slot_name, "slot_name")
+        if name not in _CC0_TOKENS:
+            raise MeshCatAppearanceContractError(f"CC0 slot {name!r} invalid")
+        if _require_str(self.license_spdx, f"{name}.license_spdx") != "CC0-1.0":
+            raise MeshCatAppearanceContractError(f"{name} must be CC0-1.0")
+        _validate_cc0_relpath(self.mesh_relpath, name)
+        try:
+            origin = _validate_cc0_origin(self.origin_m, name)
+        except TypeError as exc:
+            raise MeshCatAppearanceContractError(str(exc)) from exc
+        _validate_color_hex(self.color_hex, f"{name}.color_hex")
+        _validate_hex64(self.sha256, f"{name}.sha256")
+        object.__setattr__(self, "origin_m", origin)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, MeshCatCC0Slot):
+            return NotImplemented
+        return (
+            self.slot_name == other.slot_name
+            and self.mesh_relpath == other.mesh_relpath
+            and self.license_spdx == other.license_spdx
+            and np.array_equal(self.origin_m, other.origin_m)
+            and self.color_hex == other.color_hex
+            and self.sha256 == other.sha256
+            and self.collision_enabled == other.collision_enabled
+        )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class MeshCatSceneDescriptor:
     """Immutable cross-viewer MeshCat scene appearance descriptor."""
 
@@ -67,6 +134,59 @@ class MeshCatSceneDescriptor:
     segments: Mapping[str, MeshCatSegmentVisual]
     cc0_slots: Mapping[str, MeshCatCC0Slot]
     appearance_only: bool = True
+
+    def __post_init__(self) -> None:
+        viewer = _require_str(self.viewer, "viewer")
+        if viewer not in _VIEWERS:
+            raise MeshCatAppearanceContractError("Invalid viewer")
+        cid = _require_str(self.capture_id, "capture_id")
+        if cid not in _CAPTURES:
+            raise MeshCatAppearanceContractError("Invalid capture_id")
+        if (
+            self.appearance_only is not True
+            or type(self.nq) is not int
+            or self.nq != 52
+        ):
+            raise MeshCatAppearanceContractError(
+                "appearance_only=True and nq=52 required"
+            )
+        _validate_hex64(self.inertial_sha256, "inertial_sha256")
+        if not isinstance(self.segments, Mapping) or set(self.segments) != set(
+            _SEG_TOKENS
+        ):
+            raise MeshCatAppearanceContractError(
+                f"segments must be exactly {sorted(_SEG_TOKENS)}"
+            )
+        if not isinstance(self.cc0_slots, Mapping) or not (
+            {"head", "hair"} <= set(self.cc0_slots) <= set(_CC0_TOKENS)
+        ):
+            raise MeshCatAppearanceContractError(
+                "cc0_slots need head and hair (headwear optional)"
+            )
+        segs = dict(self.segments)
+        for key, seg in segs.items():
+            if not isinstance(seg, MeshCatSegmentVisual) or seg.segment_name != key:
+                raise MeshCatAppearanceContractError(f"Segment {key!r} invalid")
+        slots = dict(self.cc0_slots)
+        for key, slot in slots.items():
+            if not isinstance(slot, MeshCatCC0Slot) or slot.slot_name != key:
+                raise MeshCatAppearanceContractError(f"CC0 slot {key!r} invalid")
+        object.__setattr__(self, "segments", MappingProxyType(segs))
+        object.__setattr__(self, "cc0_slots", MappingProxyType(slots))
+        _require_token_color_binding(viewer, segs, slots)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, MeshCatSceneDescriptor):
+            return NotImplemented
+        return (
+            self.viewer == other.viewer
+            and self.capture_id == other.capture_id
+            and self.nq == other.nq
+            and self.inertial_sha256 == other.inertial_sha256
+            and self.appearance_only == other.appearance_only
+            and dict(self.segments) == dict(other.segments)
+            and dict(self.cc0_slots) == dict(other.cc0_slots)
+        )
 
 
 def _vec3(raw: Any, name: str, *, unit: bool = False, pos: bool = False) -> np.ndarray:
@@ -103,6 +223,7 @@ def _vec3(raw: Any, name: str, *, unit: bool = False, pos: bool = False) -> np.n
 
 
 def _so3(raw: Any, name: str, *, allow_none: bool = True) -> np.ndarray:
+    rot: np.ndarray
     if raw is None:
         if not allow_none:
             raise TypeError(f"{name} must be a sequence or ndarray")
@@ -135,15 +256,28 @@ def _require_str(value: Any, name: str) -> str:
 
 
 def _validate_hex64(value: Any, name: str) -> str:
-    if not isinstance(value, str) or not _HEX64.fullmatch(value):
+    if (
+        not isinstance(value, str)
+        or not _HEX64.fullmatch(value)
+        or value == _EMPTY_SHA256
+    ):
         raise MeshCatAppearanceContractError(f"{name} must be 64-char hex")
     return value
 
 
-def _validate_torso_axes(name: str, axes: np.ndarray) -> None:
+def _validate_segment_axes(name: str, axes: np.ndarray) -> None:
+    if bool(np.any(axes < _MIN_SEMI_AXIS_M)) or bool(np.any(axes > _MAX_SEMI_AXIS_M)):
+        raise MeshCatAppearanceContractError(
+            f"{name}.semi_axes_m must be within "
+            f"[{_MIN_SEMI_AXIS_M}, {_MAX_SEMI_AXIS_M}] m"
+        )
     if name == "torso":
         ratio = float(axes[1] / axes[0])
-        if float(axes[1] - axes[0]) < 1e-4 or not (1.15 <= ratio <= 1.80):
+        if (
+            float(axes[1] - axes[0]) < 1e-4
+            or not (1.15 <= ratio <= 1.80)
+            or not float(axes[2]) > float(axes[1])
+        ):
             raise MeshCatAppearanceContractError("Torso ML/AP ratio out of bounds")
 
 
@@ -161,7 +295,7 @@ def _linear_to_srgb_channel(lin: float) -> float:
 
 def _validate_linear_rgb_matches_hex(
     linear_rgb: Any, color_hex: int, name: str
-) -> None:
+) -> np.ndarray:
     if not isinstance(linear_rgb, tuple):
         raise MeshCatAppearanceContractError(f"{name}.linear_rgb must be a 3-tuple")
     try:
@@ -170,11 +304,15 @@ def _validate_linear_rgb_matches_hex(
         raise MeshCatAppearanceContractError(str(exc)) from exc
     hex_bytes = ((color_hex >> 16) & 0xFF, (color_hex >> 8) & 0xFF, color_hex & 0xFF)
     for lin, byte_val in zip(arr, hex_bytes, strict=True):
+        # Canonical forward round-trip (round-half-even, as in
+        # srgb_to_meshcat_hex); the 1e-7 nudge absorbs float round-trip
+        # error at exact half-LSB ties without admitting 1-LSB drift.
         srgb_255 = _linear_to_srgb_channel(float(lin)) * 255.0
-        if abs(srgb_255 - byte_val) > 0.5 + 1e-6:
+        if int(round(srgb_255 + 1e-7)) != byte_val:
             raise MeshCatAppearanceContractError(
                 f"{name}.linear_rgb inconsistent with color_hex"
             )
+    return arr
 
 
 def _validate_cc0_relpath(rel: Any, slot: str) -> str:
@@ -182,7 +320,9 @@ def _validate_cc0_relpath(rel: Any, slot: str) -> str:
         not isinstance(rel, str)
         or "\x00" in rel
         or "\\" in rel
+        or "%" in rel
         or not rel.startswith("assets/head_cc0/")
+        or not rel.endswith(_CC0_EXTENSIONS)
         or any(part in ("", ".", "..") for part in rel.split("/"))
     ):
         raise MeshCatAppearanceContractError(f"{slot} mesh_relpath invalid")
@@ -262,6 +402,14 @@ def build_meshcat_scene_descriptor(
     palette = {k: _vec3(v, f"colors_srgb[{k!r}]", unit=True) for k, v in colors.items()}
     if not {"skin", "shirt", "trousers", "hair"} <= set(palette):
         raise MeshCatAppearanceContractError("Missing required color tokens")
+    if set(raw_segs) != set(_SEG_TOKENS):
+        raise MeshCatAppearanceContractError(
+            f"segments_m must be exactly {sorted(_SEG_TOKENS)}"
+        )
+    if not {"head", "hair"} <= set(raw_cc0) <= set(_CC0_TOKENS):
+        raise MeshCatAppearanceContractError(
+            "cc0_slots need head and hair (headwear optional)"
+        )
 
     segments: dict[str, MeshCatSegmentVisual] = {}
     for name, tok in _SEG_TOKENS.items():
@@ -273,7 +421,7 @@ def build_meshcat_scene_descriptor(
         ):
             raise MeshCatAppearanceContractError(f"Segment {name!r} invalid")
         axes = _vec3(cfg.get("semi_axes_m"), f"{name}.semi_axes_m", pos=True)
-        _validate_torso_axes(name, axes)
+        _validate_segment_axes(name, axes)
         srgb = palette[tok]
         rot = _so3(cfg.get("rot_matrix"), f"{name}.rot_matrix")
         segments[name] = MeshCatSegmentVisual(
@@ -334,7 +482,7 @@ def _validate_built_segment(viewer: str, name: str, seg: Any) -> None:
         raise MeshCatAppearanceContractError(f"Segment {name!r} collision enabled")
     try:
         axes = _vec3(seg.semi_axes_m, f"{name}.semi_axes_m", pos=True)
-        _validate_torso_axes(name, axes)
+        _validate_segment_axes(name, axes)
         _so3(seg.rot_matrix, f"{name}.rot_matrix", allow_none=False)
     except TypeError as exc:
         raise MeshCatAppearanceContractError(str(exc)) from exc
@@ -475,3 +623,43 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
         elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 3:
             if all(_is_number_constant(e) for e in node.elts):
                 raise MeshCatAppearanceContractError("Hard-coded 3-tuple forbidden")
+        elif isinstance(node, ast.JoinedStr):
+            parts: list[str] = []
+            for value in node.values:
+                expr = value.value if isinstance(value, ast.FormattedValue) else value
+                if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+                    parts.append(expr.value.replace("_", ""))
+            if any(
+                re.fullmatch(r"#?[0-9a-fA-F]{6}", part) for part in parts
+            ) or _HEX_STR.match("".join(parts)):
+                raise MeshCatAppearanceContractError("Hex forbidden in f-string")
+        elif isinstance(node, ast.Call):
+            func_name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else ""
+            )
+            hex_arg = (
+                isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, (str, bytes))
+                and bool(
+                    re.fullmatch(
+                        r"[0-9a-fA-F]{6}([0-9a-fA-F]{2})?",
+                        node.args[0].value.decode("ascii", "ignore")
+                        if isinstance(node.args[0].value, bytes)
+                        else node.args[0].value.replace("_", ""),
+                    )
+                )
+            )
+            if func_name == "fromhex" and node.args and hex_arg:
+                raise MeshCatAppearanceContractError("Hex forbidden in fromhex call")
+            if (
+                func_name == "int"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == 16
+                and hex_arg
+            ):
+                raise MeshCatAppearanceContractError("Hex forbidden in int(..., 16)")

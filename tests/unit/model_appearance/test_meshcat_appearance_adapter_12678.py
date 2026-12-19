@@ -316,14 +316,14 @@ def _forged_pair_cases() -> list[dict[str, Any]]:
 
 
 def test_parity_rejects_the_hand_built_empty_descriptor_pair() -> None:
-    drake = maa.MeshCatSceneDescriptor(
-        "drake_meshcat", "capture-A", 7, "0" * 64, {}, {}
-    )
-    pin = maa.MeshCatSceneDescriptor(
-        "pinocchio_meshcat", "capture-A", 7, "0" * 64, {}, {}
-    )
+    # Fail-closed DTO: invalid hand-built descriptors are rejected at
+    # construction (__post_init__), before parity can be consulted.
     with pytest.raises(ERR):
-        maa.verify_drake_pinocchio_parity(drake, pin)
+        maa.MeshCatSceneDescriptor("drake_meshcat", "capture-A", 7, "0" * 64, {}, {})
+    with pytest.raises(ERR):
+        maa.MeshCatSceneDescriptor(
+            "pinocchio_meshcat", "capture-A", 7, "0" * 64, {}, {}
+        )
 
 
 @pytest.mark.parametrize("changes", _forged_pair_cases())
@@ -491,3 +491,129 @@ def test_parity_rejects_cc0_slot_color_unbound_from_its_segment_token() -> None:
             _with_forged_slot(pin, "head", red),
         )
     assert "mismatch" not in str(exc_info.value).lower()
+
+
+EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def test_p0_dto_equality_and_post_init_rejections() -> None:
+    spec = _shared_spec()
+    d1 = maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    d2 = maa.build_meshcat_scene_descriptor(copy.deepcopy(spec), viewer="drake_meshcat")
+    assert (d1 == d2) is True
+    seg = d1.segments["torso"]
+    with pytest.raises((ValueError, TypeError)):
+        replace(seg, collision_enabled=True)
+    with pytest.raises((ValueError, TypeError)):
+        replace(seg, semi_axes_m=np.array([110.0, 165.0, 240.0]))
+    with pytest.raises((ValueError, TypeError)):
+        replace(seg, semi_axes_m=np.array([0.12, 0.18, 1e-9]))
+    slot = d1.cc0_slots["head"]
+    with pytest.raises((ValueError, TypeError)):
+        replace(slot, collision_enabled=True)  # type: ignore[call-arg]
+    with pytest.raises(ValueError):
+        replace(slot, sha256=EMPTY_SHA256)
+
+
+def test_p0_rejects_empty_sha256_on_builder() -> None:
+    spec = _shared_spec()
+    spec["inertial_sha256"] = EMPTY_SHA256
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    spec = _shared_spec()
+    spec["cc0_slots"]["head"]["sha256"] = EMPTY_SHA256
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+def test_p0_parity_rejects_bool_atol_and_same_viewer() -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises((TypeError, ValueError)):
+        maa.verify_drake_pinocchio_parity(drake, pin, atol=False)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        maa.verify_drake_pinocchio_parity(drake, drake)
+
+
+@pytest.mark.parametrize(
+    "bad_rgb",
+    [
+        (True, 0.2, 0.3),
+        (np.bool_(True), 0.2, 0.3),
+        (-0.05, 0.2, 0.3),
+        (np.nan, 0.2, 0.3),
+    ],
+)
+def test_p1_colorimetry_rejects_bool_nan_and_out_of_gamut(bad_rgb: tuple) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        maa.srgb_to_linear_rgb(bad_rgb)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        maa.srgb_to_meshcat_hex(bad_rgb)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_torso", [[110.0, 165.0, 240.0], [0.12, 0.18, 1e-9]])
+def test_p1_rejects_mm_giant_or_pancake_torso(bad_torso: list) -> None:
+    spec = _shared_spec()
+    spec["segments_m"]["torso"]["semi_axes_m"] = bad_torso
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+def test_p1_rejects_np_bool_so3_and_extra_keys_and_bad_relpath() -> None:
+    spec = _shared_spec()
+    spec["segments_m"]["head"]["rot_matrix"] = np.eye(3, dtype=np.bool_)
+    with pytest.raises((TypeError, ValueError)):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    spec = _shared_spec()
+    spec["segments_m"]["thigh_l"] = {"semi_axes_m": _v(0.07, 0.07, 0.21)}
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    spec = _shared_spec()
+    spec["cc0_slots"]["headware"] = _slot("assets/head_cc0/cap.obj", 0.0, "d")
+    with pytest.raises(ValueError):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    for bad_rel in (
+        "assets/head_cc0/%2e%2e/secret.obj",
+        "assets/head_cc0/head.txt",
+        "assets/head_cc0//head.obj",
+    ):
+        spec = _shared_spec()
+        spec["cc0_slots"]["head"]["mesh_relpath"] = bad_rel
+        with pytest.raises(ValueError):
+            maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "OFFSET = (0.0, -0.05, 0.12)\n",
+        "PURE_BLUE = 0x0000FF\n",
+        "DYN_HEX = f\"#{'ff0000'}\"\n",
+        "PARSED = int('c89678', 16)\n",
+    ],
+)
+def test_p1_ast_audit_rejects_negative_vec3_low_hex_fstring_and_hex_int(
+    snippet: str,
+) -> None:
+    with pytest.raises(ValueError):
+        maa.audit_viewer_no_local_constants(snippet)
+
+
+def test_p1_canonical_half_lsb_hex_rejected() -> None:
+    drake = maa.build_meshcat_scene_descriptor(_shared_spec(), viewer="drake_meshcat")
+    seg = drake.segments["torso"]
+    # srgb 127.5/255 -> byte round-half-even 128; 0x7f7f7f is 1 LSB off the
+    # canonical hex and must not pass via the old +/-0.5 tolerance.
+    lin_half = maa.srgb_to_linear_rgb((127.5 / 255.0,) * 3)
+    with pytest.raises(ValueError):
+        replace(seg, linear_rgb=lin_half, color_hex=0x7F7F7F)
+    ok = replace(seg, linear_rgb=lin_half, color_hex=0x808080)
+    assert ok.color_hex == 0x808080
+
+
+def test_p0_descriptor_arrays_and_mappings_not_alias_mutable() -> None:
+    spec = _shared_spec()
+    drake = maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    axes = drake.segments["torso"].semi_axes_m
+    assert not axes.flags.writeable
+    with pytest.raises(TypeError):
+        drake.segments["extra"] = drake.segments["torso"]  # type: ignore[index]
