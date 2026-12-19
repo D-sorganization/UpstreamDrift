@@ -334,7 +334,7 @@ def test_verify_rejects_forged_header_digest_metadata_and_swings() -> None:
 
 
 def test_builder_and_inputs_reject_bool_wrong_types_and_raw_smuggling() -> None:
-    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),))
+    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),), session_span_s=_f(60.0))
     m0 = _fit(())
     forged = (
         dataclasses.replace(m1, anchor_count=True),
@@ -435,7 +435,7 @@ def test_scaled_rms_rejects_overflow_and_underflow_forgeries() -> None:
 
 
 def test_sealed_offset_is_bound_to_its_own_anchor() -> None:
-    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),))
+    m1 = _fit((_t(0, "start_tap", 20 * _G, 4 * _G),), session_span_s=_f(60.0))
     m2 = _two_tap_model()
     flip = -(m2.drift_ppm or 0.0)
     forged = (

@@ -20,6 +20,10 @@ from src.shared.python.contracts import ContractViolationError, ensure, require
 
 SCHEMA_ID: Final[str] = "hackmotion_clock_sync_manifest/v1"
 MAX_SYNC_UNCERTAINTY_THRESHOLD_S: Final[float] = 0.015
+_CLOSURE_REL_TOL: Final[float] = 1e-11
+# Keeps a relative closure allowance 1500x under the 15 ms acceptance threshold
+# no matter how large the offsets (e.g. epoch-scale host clocks) grow.
+_CLOSURE_ABS_CAP_S: Final[float] = 1e-5
 EMPTY_SHA256: Final[str] = (
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 )
@@ -103,6 +107,22 @@ def _ns_diff_s(a: int, b: int, name: str) -> float:
         raise ClockSyncContractError(f"{name} outside float64 range", a - b) from exc
     _guard(math.isfinite(val), f"{name} non-finite", val)
     return 0.0 if val == 0.0 else val
+
+
+def _closure_budget(expected: float, *operands: float, time_base: float = 1.0) -> float:
+    """Return the post-condition budget for a float closure check.
+
+    ``time_base`` is the fit's own span in seconds, which sets the intended
+    precision. Scaling a relative tolerance by the *operand magnitudes* instead
+    lets an epoch-sized offset (1.7e9 s) widen a 1e-11 allowance to ~17 ms and
+    hide a millisecond-scale mapping bug, so the relative term is capped well
+    below the 15 ms acceptance threshold while the operands only contribute the
+    float64 representation error they genuinely carry (~1e-16 relative).
+    """
+    magnitudes = max((abs(v) for v in (expected, *operands)), default=0.0)
+    representable = 8.0 * float(np.finfo(np.float64).eps) * magnitudes
+    relative = min(_CLOSURE_REL_TOL * max(abs(time_base), 1.0), _CLOSURE_ABS_CAP_S)
+    return max(relative, representable)
 
 
 def _uuid_str(val: object, name: str) -> str:
@@ -212,6 +232,7 @@ class ClockSyncModelV1:
         rs_i = _pos_int(rs, "ref_sensor_ns")
         off_f = _fin_f(off, "offset_at_ref_s", non_neg=False)
         dr_f = _fin_f(dr, "drift_ppm", non_neg=False)
+        _guard(abs(dr_f) <= 500.0, "drift_ppm out of bounds", dr_f)
         dt = np.float64(_ns_diff_s(ns, rs_i, "dt"))
         m = _fin_f(
             float(np.float64(off_f) + np.float64(dr_f * 1e-6) * dt),
@@ -276,9 +297,26 @@ def _validate_clock_sync_inputs(
         _pos_int(t.tap_sensor_ns, f"taps[{i}].s")
     indices = [t.tap_index for t in taps]
     _guard(len(set(indices)) == len(indices), "duplicate tap_index", indices)
+    _guard(
+        all(
+            later > earlier
+            for earlier, later in zip(indices, indices[1:], strict=False)
+        ),
+        "tap_index must increase with sequence position",
+        indices,
+    )
     kinds = [t.prompt_kind for t in taps]
     _guard(kinds.count("start_tap") <= 1, "duplicate start_tap", kinds)
     _guard(kinds.count("end_tap") <= 1, "duplicate end_tap", kinds)
+    if len(taps) >= 2:
+        # Prompt kinds describe the prompted boundary pair; a list that starts
+        # with the end tap or stops at the start tap reads a backwards capture.
+        _guard(kinds[0] == "start_tap", "start_tap must be the first anchor", kinds)
+        _guard(kinds[-1] == "end_tap", "end_tap must be the last anchor", kinds)
+    # A 1-tap fit has no second anchor, so its uncertainty includes the assumed
+    # drift rate growth over the session. Defaulting that span to 0.0 would
+    # silently drop the term and report a fit as meeting 15 ms when it does not.
+    _guard(len(taps) != 1 or sp > 0.0, "1-tap fit needs session_span_s > 0", sp)
     return min_sp, max_dr, pj, sj, ud, mt, sp
 
 
@@ -335,9 +373,11 @@ def _fit_multi_tap_ols(
     for t, r in zip(taps, res, strict=True):
         mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
         actual_off = _ns_diff_s(t.tap_rx_host_ns, t.tap_sensor_ns, "actual_off")
-        scale = max(abs(mapped_off), abs(actual_off), dy_scale)
         _guard(
-            abs((mapped_off + r) - actual_off) <= 1e-11 * scale, "bad map", post=True
+            abs((mapped_off + r) - actual_off)
+            <= _closure_budget(actual_off, mapped_off, r, time_base=dy_scale),
+            "bad map",
+            post=True,
         )
     return m2
 
@@ -394,9 +434,8 @@ def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
         _guard(off == ref_off, "offset_at_ref_s not bound to its anchor", off)
         return
     gap = (off + res_vals[0]) - ref_off
-    tol = 1e-11 * max(abs(ref_off), 1.0)
     _guard(
-        math.isfinite(gap) and abs(gap) <= tol,
+        math.isfinite(gap) and abs(gap) <= _closure_budget(ref_off, off, res_vals[0]),
         "offset_at_ref_s not bound to its anchor",
         gap,
     )
@@ -566,6 +605,23 @@ def _validate_swings(
     return tuple(swings)
 
 
+def _validate_swing_timeline(
+    swings: Sequence[BundleSwingEntryV1], bundle_created_rx_host_ns: int
+) -> None:
+    """Require swing marks to be causal (not after the seal) and time-ordered.
+
+    The manifest claims the swings happened inside the session it seals, so a
+    mark after ``bundle_created_rx_host_ns`` is an impossible capture, and list
+    order is the only ordering the sealed record carries.
+    """
+    previous = 0
+    for i, sw in enumerate(swings):
+        mark = _pos_int(sw.swing_mark_rx_host_ns, f"sw[{i}].rx")
+        _guard(mark <= bundle_created_rx_host_ns, "swing mark after bundle seal", mark)
+        _guard(mark > previous, "swing marks not in increasing time order", mark)
+        previous = mark
+
+
 def build_clock_sync_bundle_manifest(
     *,
     session_id: str,
@@ -582,6 +638,7 @@ def build_clock_sync_bundle_manifest(
     sanitize_manifest_mapping(raw_meta)
     meta = _freeze_mapping(raw_meta)
     sw_tup = _validate_swings(swings)
+    _validate_swing_timeline(sw_tup, c_ns)
     pl, dig = _digest(sid, c_ns, clock_sync, sw_tup, meta)
     _scan(pl, "$", allow_manifest_root=True)
     _guard(bool(_HEX64.fullmatch(dig)), "invalid manifest_sha256", post=True)
@@ -607,6 +664,7 @@ def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
         _guard(isinstance(manifest.metadata, Mapping), "metadata must be a Mapping")
         sanitize_manifest_mapping(manifest.metadata)
         sw_tup = _validate_swings(manifest.swings)
+        _validate_swing_timeline(sw_tup, c_ns)
         pl, dig = _digest(sid, c_ns, cs, sw_tup, manifest.metadata)
         _scan(pl, "$", allow_manifest_root=True)
     except (
