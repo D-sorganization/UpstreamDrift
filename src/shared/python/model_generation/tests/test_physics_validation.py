@@ -249,6 +249,27 @@ class TestStaticStability:
         with pytest.raises(ValueError, match="finite"):
             validator.check_static_stability(_as_links([link]))
 
+    def test_negative_mass_fails_with_typed_error(
+        self, validator: PhysicsValidator
+    ) -> None:
+        """Negative mass is out of range, never a silently unstable verdict."""
+        link = self._grounded_link("base", mass=-1.0, x=0.0, y=0.0, z=0.0)
+
+        with pytest.raises(ValueError, match="positive"):
+            validator.check_static_stability(_as_links([link]))
+
+    @pytest.mark.parametrize("total_mass", [-1.0, 0.0, np.bool_(True)])
+    def test_invalid_total_mass_fails_with_typed_error(
+        self, validator: PhysicsValidator, total_mass: object
+    ) -> None:
+        """Non-positive or bool total mass is rejected by _evaluate_stability."""
+        with pytest.raises(ValueError):
+            validator._evaluate_stability(
+                np.array([0.0, 0.0, 1.0]),
+                total_mass=cast(Any, total_mass),
+                support_points=[(0.0, 0.0)],
+            )
+
     @pytest.mark.parametrize("mass", [True, float("inf"), float("-inf"), "1.0", None])
     def test_invalid_mass_fails_with_typed_error(
         self, validator: PhysicsValidator, mass: object

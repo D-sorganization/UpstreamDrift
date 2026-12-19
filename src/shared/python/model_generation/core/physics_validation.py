@@ -294,6 +294,8 @@ class PhysicsValidator:
         for link in links:
             if hasattr(link, "inertial") and link.inertial:
                 mass = cls._require_finite_number(link.inertial.mass, "mass")
+                if mass < 0:
+                    raise ValueError("mass must be positive (negative mass is invalid)")
                 origin = link.inertial.origin
                 pos = cls._require_finite_vector(
                     [origin.x, origin.y, origin.z], "origin", size=3
@@ -421,6 +423,8 @@ class PhysicsValidator:
             raise ValueError("com must be provided")
         com_arr = self._require_finite_vector(com, "com", size=3)
         total_mass = self._require_finite_number(total_mass, "total_mass")
+        if total_mass <= 0:
+            raise ValueError("total_mass must be positive")
         points = self._require_support_points(support_points)
 
         com_2d = com_arr[:2]
