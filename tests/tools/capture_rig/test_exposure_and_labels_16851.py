@@ -254,6 +254,16 @@ def test_tiny_finite_exposure_raises_contract_error() -> None:
         format_exposure_units(1e-310, 0.0)
 
 
+@pytest.mark.parametrize("underflowing_us", [5e-324, 1e-320])
+def test_exposure_that_underflows_to_zero_seconds_raises_contract_error(
+    underflowing_us: float,
+) -> None:
+    """An exposure whose seconds value underflows to 0.0 must not divide by zero."""
+    assert underflowing_us / 1_000_000.0 == 0.0
+    with pytest.raises(ExposureContractError):
+        format_exposure_units(underflowing_us, 0.0)
+
+
 def test_sub_second_exposure_of_one_microsecond_still_renders_fraction() -> None:
     readout = format_exposure_units(1.0, 0.0)
     if readout.shutter_denominator != 1_000_000:

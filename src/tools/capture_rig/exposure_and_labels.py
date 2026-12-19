@@ -225,6 +225,13 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
         raise ExposureContractError(
             "SI exposure_s conversion violated precision invariant"
         )
+    if exp_s <= 0.0:
+        # exp_us / 1e6 underflowed to exactly 0.0 (e.g. 5e-324 us), so the
+        # shutter fraction below would divide by zero instead of reporting an
+        # unrepresentable exposure.
+        raise ExposureContractError(
+            f"exposure_us too small to represent in seconds: {exp_us!r}"
+        )
     if exp_s >= 1.0:
         # Past one second the "1/N s" fraction stops carrying information.
         denom = 0
