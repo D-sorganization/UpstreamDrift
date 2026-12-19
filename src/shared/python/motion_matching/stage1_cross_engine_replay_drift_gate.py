@@ -49,6 +49,19 @@ def _rms(x: np.ndarray) -> float:
     return _nz(float(np.sqrt(np.mean(x * x))))
 
 
+def _within_scaled(
+    a: np.ndarray, b: np.ndarray, scale_hint: np.ndarray | None = None
+) -> bool:
+    """True when max|a-b| is within 1e-12 relative to the larger operand norm."""
+    scale = max(
+        float(np.max(np.abs(a))) if a.size else 0.0,
+        float(np.max(np.abs(b))) if b.size else 0.0,
+    )
+    if scale_hint is not None and scale_hint.size:
+        scale = max(scale, float(np.max(np.abs(scale_hint))))
+    return _max_abs(a, b) <= 1e-12 * scale
+
+
 def _req_f64(val: object, name: str, allow_neg: bool = False) -> float:
     if isinstance(val, (bool, np.bool_)) or not isinstance(val, _NUM_T):
         raise CrossEngineContractError(f"{name} must be non-bool real scalar")
@@ -222,7 +235,7 @@ def _validate_trace(
     if bad_s or bad_a or ene.shape[0] != n_t or not np.all(np.diff(t_s) > 0.0):
         raise CrossEngineContextMismatchError(f"{lbl} shape, energy, or clock invalid")
     g_ref = np.asarray(CANONICAL_GRAVITY_M_S2)
-    if tr.frame_id != "z_up_rh" or _max_abs(g_v, g_ref) > 1e-12:
+    if tr.frame_id != "z_up_rh" or not _within_scaled(g_v, g_ref):
         raise CrossEngineContextMismatchError(f"{lbl} frame or gravity non-canonical")
     _req_sha(tr.model_sha256, "model_sha256")
     _req_sha(tr.capture_sha256, "capture_sha256")
@@ -259,16 +272,19 @@ def evaluate_cross_engine_replay_drift(
     _req_id(replay.capture_id, "replay.capture_id")
     if any(getattr(anchor, k) != getattr(replay, k) for k in _PROV_KEYS):
         raise CrossEngineContextMismatchError("Provenance mismatch")
-    if t_a.shape != t_r.shape or _max_abs(t_a, t_r) > 1e-12:
+    if t_a.shape != t_r.shape or not _within_scaled(t_a, t_r):
         raise CrossEngineContextMismatchError("Clock alignment mismatch")
     if q_a.shape != q_r.shape or v_a.shape != v_r.shape:
         raise CrossEngineContextMismatchError("State dimension mismatch")
     if m_a.shape != m_r.shape or not np.array_equal(m_a, m_r) or not np.any(m_a):
         raise CrossEngineContextMismatchError("valid_marker_mask mismatch or all False")
-    term_rows = t_a >= (t_a[0] + 0.80 * (t_a[-1] - t_a[0]) - 1e-12)
+    span = float(t_a[-1] - t_a[0])
+    term_rows = t_a >= (t_a[0] + 0.80 * span - 1e-12 * span)
     if not np.any(m_a[term_rows]):
         raise CrossEngineContextMismatchError("No valid markers in terminal window")
-    if _max_abs(q_r[0], q_a[0]) > 1e-12 or _max_abs(v_r[0], v_a[0]) > 1e-12:
+    if not _within_scaled(q_r[0], q_a[0], q_a) or not _within_scaled(
+        v_r[0], v_a[0], v_a
+    ):
         raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
     with np.errstate(over="ignore", invalid="ignore"):
         dist = np.linalg.norm(p_r - p_a, axis=2)

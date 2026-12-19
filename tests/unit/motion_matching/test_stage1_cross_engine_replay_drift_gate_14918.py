@@ -279,6 +279,26 @@ def test_huge_int_trace_scalar_raises_the_contract_error(
         ev(r(anc, **fields), anc)
 
 
+def test_alignment_tolerances_scale_with_magnitude_not_bare_absolute() -> None:
+    anc = _base_trace("mujoco")
+    rep = r(anc, engine_id="pinocchio")
+    gz = g.CANONICAL_GRAVITY_M_S2[2]
+    near_gravity = (0.0, 0.0, gz * (1.0 + 5e-13))
+    rec = ev(anc, r(rep, gravity_m_s2=near_gravity))
+    _req(rec.admitted is True, "gravity within relative tolerance must admit")
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(anc, r(rep, gravity_m_s2=(0.0, 0.0, gz * (1.0 + 1e-9))))
+    t_big = 1e6 + anc.timestamps_s
+    t_near = t_big.copy()
+    t_near[-1] += 5e-7
+    rec2 = ev(r(anc, timestamps_s=t_big), r(rep, timestamps_s=t_near))
+    _req(rec2.admitted is True, "clock within relative tolerance must admit")
+    t_far = t_big.copy()
+    t_far[-1] += 5e-5
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(r(anc, timestamps_s=t_big), r(rep, timestamps_s=t_far))
+
+
 def test_verifier_returns_false_for_a_huge_int_applied_budget() -> None:
     anc = _base_trace("mujoco")
     rec = ev(anc, r(anc, engine_id="pinocchio"))
