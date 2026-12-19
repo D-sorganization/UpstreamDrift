@@ -325,6 +325,52 @@ def test_ac04_ledger_invariants_and_fail_closed_verify() -> None:
 
 
 @pytest.mark.parametrize(
+    "bad_bounds",
+    [
+        (("lower", 0), ("upper", 0)),
+        (("lower", 0), ("lower", 0)),
+        (("upper", 1), ("lower", 0)),
+        (("lower", True),),
+        (("lower", -1),),
+    ],
+)
+def test_ac04_ledger_rejects_duplicate_or_unordered_active_bounds(
+    bad_bounds: object,
+) -> None:
+    with pytest.raises(TargetDeviationContractError):
+        TargetDeviationLedger(
+            seed=1,
+            frame_id="z_up_rh",
+            face_err_deg=0.0,
+            path_err_deg=0.0,
+            aoa_err_deg=0.0,
+            speed_delta_mps=0.0,
+            targets_met=True,
+            deviation_l2_nm=0.0,
+            active_torque_bounds=bad_bounds,  # type: ignore[arg-type]
+            trust_region_active=False,
+            ledger_sha256="a" * 64,
+        )
+    corrupt = object.__new__(TargetDeviationLedger)
+    defaults = {
+        "seed": 1,
+        "frame_id": "z_up_rh",
+        "face_err_deg": 0.0,
+        "path_err_deg": 0.0,
+        "aoa_err_deg": 0.0,
+        "speed_delta_mps": 0.0,
+        "targets_met": True,
+        "deviation_l2_nm": 0.0,
+        "active_torque_bounds": bad_bounds,
+        "trust_region_active": False,
+        "ledger_sha256": "a" * 64,
+    }
+    for key, val in defaults.items():
+        object.__setattr__(corrupt, key, val)
+    assert verify_ledger_sha256(corrupt) is False
+
+
+@pytest.mark.parametrize(
     "bad_val", [True, np.bool_(False), float("nan"), float("inf"), 10**400]
 )
 def test_ac05_pre_coercion_scalar_rejected(bad_val: object) -> None:

@@ -114,6 +114,7 @@ def _require_active_bounds(bounds: object) -> tuple[tuple[str, int], ...]:
     """Validate active torque bound classification tuples."""
     _require(isinstance(bounds, tuple), "active_torque_bounds must be a tuple")
     assert isinstance(bounds, tuple)
+    previous_idx = -1
     for entry in bounds:
         _require(
             isinstance(entry, tuple) and len(entry) == 2,
@@ -128,6 +129,12 @@ def _require_active_bounds(bounds: object) -> tuple[tuple[str, int], ...]:
             isinstance(idx, int) and not isinstance(idx, bool) and idx >= 0,
             f"active bound index must be non-negative int, got {idx!r}",
         )
+        _require(
+            idx > previous_idx,
+            "active_torque_bounds indices must be strictly increasing "
+            f"(one bound per coordinate, in order), got {bounds!r}",
+        )
+        previous_idx = idx
     return bounds
 
 
