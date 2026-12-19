@@ -345,6 +345,7 @@ def test_ac05_pre_coercion_scalar_rejected(bad_val: object) -> None:
         {1.0, 2.0, 3.0},
         frozenset([1.0, 2.0, 3.0]),
         [10**400, 0.0, 0.0],
+        np.ma.array([10.0, -20.0, 15.0], mask=[True, False, False]),
         np.array([1, 2, 3], dtype=object),
         np.array([True, False, True], dtype=np.bool_),
         np.zeros((1, 3), dtype=np.float64),

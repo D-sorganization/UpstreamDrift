@@ -164,6 +164,8 @@ def _require_f64_scalar(
 def _require_f64_1d(arr: object, name: str) -> np.ndarray:
     """Validate and return a read-only 1-D float64 copy of a numeric vector."""
     if isinstance(arr, np.ndarray):
+        if isinstance(arr, np.ma.MaskedArray):
+            raise TargetDeviationContractError(f"{name} must not be a masked array")
         if arr.dtype == np.bool_ or arr.dtype == object:
             raise TargetDeviationContractError(
                 f"{name} must not have dtype {arr.dtype}"
