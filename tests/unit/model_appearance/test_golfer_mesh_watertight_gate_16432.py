@@ -185,3 +185,79 @@ def test_ac06_src_module_python_o_and_import_hygiene() -> None:
             assert all(a.name.split(".")[0] not in forbidden for a in node.names)
         if isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in forbidden
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "head_extent_bounds_m",
+        "hair_extent_bounds_m",
+        "headwear_extent_bounds_m",
+    ],
+)
+@pytest.mark.parametrize(
+    "bad_bounds",
+    [
+        ((0.14, 0.26),),
+        ((0.14, 0.26), (0.12, 0.22), (0.17, 0.30), (0.10, 0.20)),
+        None,
+        3,
+        "abc",
+        ((0.14, 0.26, 0.30), (0.12, 0.22), (0.17, 0.30)),
+        (("a", 0.30), (0.12, 0.22), (0.17, 0.30)),
+        ((False, 0.26), (0.12, 0.22), (0.17, 0.30)),
+        ((0.14, True), (0.12, 0.22), (0.17, 0.30)),
+        ((np.nan, 0.26), (0.12, 0.22), (0.17, 0.30)),
+        ((0.14, np.inf), (0.12, 0.22), (0.17, 0.30)),
+        ((0.30, 0.14), (0.12, 0.22), (0.17, 0.30)),
+        ((-0.01, 0.26), (0.12, 0.22), (0.17, 0.30)),
+        ((0.0, 0.0), (0.12, 0.22), (0.17, 0.30)),
+    ],
+)
+def test_ac07_rejects_malformed_policy_extent_envelopes(
+    field_name: str, bad_bounds: object
+) -> None:
+    policy = WatertightGeometryPolicy(**{field_name: bad_bounds})  # type: ignore[arg-type]
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(_make_mesh_input(), policy=policy)
+
+
+@pytest.mark.parametrize(
+    "bad_batch",
+    [None, 3, "abc", b"abc", [], ["not_a_mesh"]],
+)
+def test_ac08_rejects_invalid_batch_inputs_as_contract_violation(
+    bad_batch: object,
+) -> None:
+    with pytest.raises(ContractViolationError):
+        validate_wave_mesh_batch(bad_batch)  # type: ignore[arg-type]
+
+
+def test_ac08_rejects_unhashable_metadata_fields_as_contract_violation() -> None:
+    v, f = _make_closed_box()
+    bad_id = WatertightMeshInput(
+        asset_id=["bad"],  # type: ignore[arg-type]
+        wave="A",
+        asset_kind="head",
+        coordinate_frame="z_up_rh",
+        units="SI_meters",
+        vertices_m=v,
+        faces=f,
+    )
+    with pytest.raises(ContractViolationError):
+        validate_wave_mesh_batch([bad_id])
+
+    bad_wave = dataclasses.replace(_make_mesh_input(), wave=["A"])  # type: ignore[arg-type]
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(bad_wave)
+
+    bad_kind = dataclasses.replace(_make_mesh_input(), asset_kind=["head"])  # type: ignore[arg-type]
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(bad_kind)
+
+
+def test_ac09_rejects_unreferenced_interior_vertices() -> None:
+    v, f = _make_closed_box()
+    v_with_orphan = np.vstack([v, np.array([[0.0, 0.0, 0.12]], dtype=np.float64)])
+    with pytest.raises(ContractViolationError, match="(?i)unreferenced|orphan"):
+        validate_watertight_mesh(_make_mesh_input(verts=v_with_orphan, faces=f))

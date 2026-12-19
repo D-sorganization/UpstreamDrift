@@ -10,7 +10,7 @@ import math
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, TypeGuard
 
 import numpy as np
 
@@ -107,6 +107,44 @@ def _is_finite_real_scalar(value: object) -> bool:
     return math.isfinite(float(value))
 
 
+def _is_non_string_sequence(value: object) -> TypeGuard[Sequence[Any]]:
+    """Return True iff ``value`` is a non-text Sequence (not str/bytes/bytearray)."""
+    return isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray)
+    )
+
+
+def _validate_extent_bounds(name: str, bounds: object) -> None:
+    """Validate one 3-axis SI extent envelope as 3 finite, non-bool ordered pairs."""
+    if not _is_non_string_sequence(bounds) or len(bounds) != 3:
+        _check_pre(
+            False,
+            f"{name} must be a sequence of exactly 3 (lo, hi) axis pairs",
+            bounds,
+        )
+        return
+    for axis_idx, pair in enumerate(bounds):
+        if not _is_non_string_sequence(pair) or len(pair) != 2:
+            _check_pre(
+                False,
+                f"{name}[{axis_idx}] must be a (lo, hi) pair",
+                pair,
+            )
+            return
+        lo, hi = pair[0], pair[1]
+        _check_pre(
+            _is_finite_real_scalar(lo) and _is_finite_real_scalar(hi),
+            f"{name}[{axis_idx}] bounds must be finite non-bool real scalars",
+            pair,
+        )
+        lo_f, hi_f = float(lo), float(hi)
+        _check_pre(
+            0.0 <= lo_f <= hi_f and hi_f > 0.0,
+            f"{name}[{axis_idx}] must satisfy 0 <= lo <= hi with hi > 0",
+            pair,
+        )
+
+
 def _validate_policy(policy: WatertightGeometryPolicy) -> None:
     """Validate all policy scalars and extent envelopes pre-coercion."""
     _check_pre(
@@ -146,6 +184,12 @@ def _validate_policy(policy: WatertightGeometryPolicy) -> None:
         "z_min_floor_m must be < z_max_ceiling_m",
         (policy.z_min_floor_m, policy.z_max_ceiling_m),
     )
+    for bounds_name in (
+        "head_extent_bounds_m",
+        "hair_extent_bounds_m",
+        "headwear_extent_bounds_m",
+    ):
+        _validate_extent_bounds(bounds_name, getattr(policy, bounds_name))
 
 
 def _require_mesh_arrays(
@@ -162,18 +206,26 @@ def _require_mesh_arrays(
         "asset_id must be a non-empty string",
         mesh.asset_id,
     )
-    _check_pre(mesh.wave in WAVE_TAGS, "wave must be in {'A', 'B', 'C'}", mesh.wave)
     _check_pre(
-        mesh.asset_kind in ASSET_KINDS,
+        isinstance(mesh.wave, str) and mesh.wave in WAVE_TAGS,
+        "wave must be in {'A', 'B', 'C'}",
+        mesh.wave,
+    )
+    _check_pre(
+        isinstance(mesh.asset_kind, str) and mesh.asset_kind in ASSET_KINDS,
         "asset_kind must be in {'head', 'hair', 'headwear'}",
         mesh.asset_kind,
     )
     _check_pre(
-        mesh.coordinate_frame == "z_up_rh",
+        isinstance(mesh.coordinate_frame, str) and mesh.coordinate_frame == "z_up_rh",
         "coordinate_frame must be 'z_up_rh'",
         mesh.coordinate_frame,
     )
-    _check_pre(mesh.units == "SI_meters", "units must be 'SI_meters'", mesh.units)
+    _check_pre(
+        isinstance(mesh.units, str) and mesh.units == "SI_meters",
+        "units must be 'SI_meters'",
+        mesh.units,
+    )
     v_raw, f_raw = mesh.vertices_m, mesh.faces
     _check_pre(
         isinstance(v_raw, np.ndarray) and v_raw.dtype.kind in {"f", "i", "u"},
@@ -216,6 +268,13 @@ def _require_mesh_arrays(
     _check_pre(
         bool(np.all(distinct)),
         "each face must reference 3 distinct vertex indices (degenerate face)",
+    )
+    referenced = np.zeros(v_count, dtype=np.bool_)
+    referenced[faces] = True
+    _check_pre(
+        bool(np.all(referenced)),
+        "vertices_m must not contain unreferenced orphan vertices",
+        int(np.count_nonzero(~referenced)),
     )
     return verts, faces
 
@@ -304,10 +363,11 @@ def _check_z_up_envelope(
     bounds = bounds_map[asset_kind]
     for axis_idx, (lo, hi) in enumerate(bounds):
         ext = float(extents[axis_idx])
+        lo_f, hi_f = float(lo), float(hi)
         _check_pre(
-            lo <= ext <= hi,
+            lo_f <= ext <= hi_f,
             f"mesh extent on axis {axis_idx} outside {asset_kind} SI envelope",
-            (ext, lo, hi),
+            (ext, lo_f, hi_f),
         )
     return (
         (float(aabb_min[0]), float(aabb_min[1]), float(aabb_min[2])),
@@ -362,6 +422,11 @@ def validate_wave_mesh_batch(
 ) -> dict[str, WatertightMeshReport]:
     """Validate a non-empty batch of Wave A/B/C meshes with unique ``asset_id`` keys."""
     _validate_policy(policy)
+    _check_pre(
+        _is_non_string_sequence(meshes),
+        "meshes must be a sequence of WatertightMeshInput",
+        type(meshes).__name__,
+    )
     _check_pre(len(meshes) > 0, "mesh batch must not be empty", len(meshes))
     reports: dict[str, WatertightMeshReport] = {}
     for mesh in meshes:
@@ -369,6 +434,11 @@ def validate_wave_mesh_batch(
             isinstance(mesh, WatertightMeshInput),
             "batch element must be WatertightMeshInput",
             type(mesh).__name__,
+        )
+        _check_pre(
+            isinstance(mesh.asset_id, str) and bool(mesh.asset_id.strip()),
+            "asset_id must be a non-empty string",
+            mesh.asset_id,
         )
         _check_pre(
             mesh.asset_id not in reports,
