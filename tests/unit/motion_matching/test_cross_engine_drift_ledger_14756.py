@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 
 import numpy as np
 import pytest
@@ -15,6 +16,8 @@ from src.shared.python.motion_matching.cross_engine_drift_ledger import (
     DriftToleranceGatesV1,
     DriftToleranceWideningError,
     EngineMetricSnapshotV1,
+    _canonical_sha256,
+    _ledger_payload,
     aggregate_cross_engine_drift_ledger,
     verify_drift_ledger_sha256,
 )
@@ -75,11 +78,12 @@ def test_tv01_nominal_pairwise_pass_canonical_order_and_sha256_invariance() -> N
         raise AssertionError(
             f"Wrong canonical pair order: {pair.engine_a}, {pair.engine_b}"
         )
-    if abs((pair.joint_kinematics.rms or -1.0) - 2.0e-3) > 1.0e-12:
+    # Relative comparisons only (scaled by expected magnitude), never bare absolute.
+    if not math.isclose(pair.joint_kinematics.rms or -1.0, 2.0e-3, rel_tol=1e-9):
         raise AssertionError(f"Unexpected q rms: {pair.joint_kinematics.rms}")
-    if abs((pair.grf.rms or -1.0) - 5.0) > 1.0e-12:
+    if not math.isclose(pair.grf.rms or -1.0, 5.0, rel_tol=1e-9):
         raise AssertionError(f"Unexpected GRF rms: {pair.grf.rms}")
-    if abs((pair.clubhead_velocity.peak or -1.0) - 0.20) > 1.0e-12:
+    if not math.isclose(pair.clubhead_velocity.peak or -1.0, 0.20, rel_tol=1e-9):
         raise AssertionError(
             f"Unexpected clubhead vel peak: {pair.clubhead_velocity.peak}"
         )
@@ -175,3 +179,128 @@ def test_tv05_pre_coercion_hygiene_and_buffer_immutability(bad_val: object) -> N
         snap.q_rad[0, 0] = 1.0
     if not np.array_equal(q_raw, q_copy):
         raise AssertionError("Caller array mutated")
+
+
+def _resealed(ledger: CrossEngineDriftLedgerV1) -> CrossEngineDriftLedgerV1:
+    """Attacker helper: recompute a valid digest over forged fields."""
+    return replace(ledger, ledger_sha256=_canonical_sha256(_ledger_payload(ledger)))
+
+
+def _valid_pair() -> CrossEngineDriftLedgerV1:
+    q = np.zeros((4, 2), dtype=np.float64)
+    return aggregate_cross_engine_drift_ledger(
+        [_snap("mujoco", q_rad=q), _snap("drake", q_rad=q + 1.0e-3)]
+    )
+
+
+def test_tv06_forged_resealed_records_rejected_by_recomputed_verdicts() -> None:
+    led = _valid_pair()
+    pair = led.pairs[0]
+    # Forge 1: flip a PASS channel to FAIL, fix counts/overall, reseal.
+    forged_ch = replace(pair.joint_kinematics, status="FAIL")
+    forged = _resealed(
+        replace(
+            led,
+            pairs=(replace(pair, joint_kinematics=forged_ch),),
+            failed_channel_count=1,
+            overall_status="FAIL",
+        )
+    )
+    if verify_drift_ledger_sha256(forged):
+        raise AssertionError("Resealed forged channel verdict verified")
+    # Forge 2: hide a real failure behind PASS without changing rms, reseal.
+    bad_q = np.zeros((4, 2), dtype=np.float64)
+    failing = aggregate_cross_engine_drift_ledger(
+        [_snap("mujoco", q_rad=bad_q), _snap("drake", q_rad=bad_q + 0.5)]
+    )
+    fpair = failing.pairs[0]
+    forged2 = _resealed(
+        replace(
+            failing,
+            pairs=(
+                replace(
+                    fpair,
+                    joint_kinematics=replace(fpair.joint_kinematics, status="PASS"),
+                ),
+            ),
+            failed_channel_count=0,
+            overall_status="PASS",
+        )
+    )
+    if verify_drift_ledger_sha256(forged2):
+        raise AssertionError("Resealed hidden-failure ledger verified")
+    # Forge 3: wrong counts only, resealed.
+    if verify_drift_ledger_sha256(_resealed(replace(led, available_channel_count=99))):
+        raise AssertionError("Resealed forged count verified")
+    # Forge 4: UNAVAILABLE channel carrying numeric rms, resealed.
+    unavail = replace(led.pairs[0].grf, rms=0.0, peak=0.0)
+    forged4 = _resealed(replace(led, pairs=(replace(led.pairs[0], grf=unavail),)))
+    if verify_drift_ledger_sha256(forged4):
+        raise AssertionError("Resealed UNAVAILABLE-with-values ledger verified")
+    # Forge 5: drop a pair from a 3-engine ledger, reseal.
+    q = np.zeros((4, 2), dtype=np.float64)
+    three = aggregate_cross_engine_drift_ledger(
+        [_snap("mujoco", q_rad=q), _snap("os9", q_rad=q), _snap("drake", q_rad=q)]
+    )
+    if verify_drift_ledger_sha256(_resealed(replace(three, pairs=three.pairs[:2]))):
+        raise AssertionError("Resealed incomplete-pair ledger verified")
+    if not verify_drift_ledger_sha256(led):
+        raise AssertionError("Valid ledger rejected")
+
+
+@pytest.mark.parametrize(
+    "bad_val", ["1.0", None, [1.0], {"x": 1}, 0.0, -1.0, float("-inf")]
+)
+def test_tv07_gate_wrong_type_and_out_of_range_rejected(bad_val: object) -> None:
+    with pytest.raises((TypeError, DriftLedgerContractError)):
+        DriftToleranceGatesV1(max_grf_rms_n=bad_val)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, DriftLedgerContractError)):
+        DriftToleranceGatesV1(max_q_peak_rad=-0.1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad_arr",
+    [
+        np.array([[np.nan, 0.0], [0.0, 0.0]]),
+        np.array([[np.inf, 0.0], [0.0, 0.0]]),
+        np.array([[1.0 + 1.0j, 0.0], [0.0, 0.0]]),
+        np.array([[0.0, 0.0], [0.0, 0.0]], dtype=object),
+        np.array([["a", "b"], ["c", "d"]]),
+    ],
+)
+def test_tv08_array_dtype_and_finiteness_rejected(bad_arr: np.ndarray) -> None:
+    with pytest.raises((TypeError, DriftLedgerContractError)):
+        _snap("mujoco", q_rad=bad_arr, t_s=np.array([0.0, 0.01]))
+
+
+def test_tv09_snapshot_count_and_duplicate_rejected() -> None:
+    q = np.zeros((4, 2), dtype=np.float64)
+    with pytest.raises(DriftLedgerContractError):
+        aggregate_cross_engine_drift_ledger([_snap("mujoco", q_rad=q)])
+    with pytest.raises(DriftLedgerContractError):
+        aggregate_cross_engine_drift_ledger(
+            [_snap("mujoco", q_rad=q), _snap("mujoco", q_rad=q)]
+        )
+    with pytest.raises(DriftLedgerContractError):
+        _snap("mujoco", q_rad=q, t_s=np.array([0.0]))
+
+
+def test_tv10_time_alignment_tolerance_is_relative_to_magnitude() -> None:
+    q = np.zeros((4, 2), dtype=np.float64)
+    big = 1.0e6 + T_S  # magnitude-scaled alignment must not use bare 1e-12
+    led = aggregate_cross_engine_drift_ledger(
+        [
+            _snap("mujoco", q_rad=q, t_s=big),
+            _snap("drake", q_rad=q, t_s=big + 5.0e-7),
+        ]
+    )
+    # Only q is available, so a relative-aligned ledger is INCOMPLETE, not PASS.
+    if led.overall_status != "INCOMPLETE":
+        raise AssertionError(f"Relative-aligned ledger wrong: {led.overall_status}")
+    with pytest.raises(DriftLedgerContextError):
+        aggregate_cross_engine_drift_ledger(
+            [
+                _snap("mujoco", q_rad=q, t_s=big),
+                _snap("drake", q_rad=q, t_s=big + 5.0),
+            ]
+        )

@@ -35,7 +35,17 @@ _GATE_CEILINGS: Final[dict[str, float]] = {
     "max_clubhead_vel_rms_mps": 0.25,
     "max_clubhead_vel_peak_mps": 0.75,
 }
-_TIME_ALIGN_TOL_S: Final[float] = 1.0e-12
+_TIME_ALIGN_REL_TOL: Final[float] = 1.0e-12  # scaled by max|timestamps_s|, min 1 s
+_CHANNEL_SPECS: Final[tuple[tuple[str, str, str, str], ...]] = (
+    ("joint_kinematics", "rad", "max_q_rms_rad", "max_q_peak_rad"),
+    ("grf", "N", "max_grf_rms_n", "max_grf_peak_n"),
+    (
+        "clubhead_velocity",
+        "m/s",
+        "max_clubhead_vel_rms_mps",
+        "max_clubhead_vel_peak_mps",
+    ),
+)
 
 ChannelStatus = Literal["PASS", "FAIL", "UNAVAILABLE"]
 LedgerStatus = Literal["PASS", "INCOMPLETE", "FAIL"]
@@ -258,8 +268,13 @@ def aggregate_cross_engine_drift_ledger(
             DriftLedgerContextError,
         )
         max_dt = float(np.max(np.abs(snap.timestamps_s - ref.timestamps_s)))
+        scale = max(
+            1.0,
+            float(np.max(np.abs(ref.timestamps_s))),
+            float(np.max(np.abs(snap.timestamps_s))),
+        )
         _guard(
-            max_dt <= _TIME_ALIGN_TOL_S,
+            max_dt <= _TIME_ALIGN_REL_TOL * scale,
             "timestamps_s misaligned",
             DriftLedgerContextError,
             max_dt,
@@ -335,18 +350,123 @@ def aggregate_cross_engine_drift_ledger(
     _guard(avail + unavail == 3 * len(ledger.pairs), "Channel count")
     _guard(digest != EMPTY_SHA256 and len(digest) == 64, "Invalid digest")
     ensure(len(ledger.ledger_sha256) == 64, "Invalid ledger_sha256")
+    _guard(verify_drift_ledger_sha256(ledger), "Ledger failed self-verification")
     return ledger
 
 
-def verify_drift_ledger_sha256(ledger: CrossEngineDriftLedgerV1) -> bool:
-    """Verify ledger_sha256 using constant-time hmac.compare_digest."""
+def _channel_consistent(ch: object, spec: tuple[str, str, str, str]) -> bool:
+    """Recompute one channel verdict from its stored rms/peak and gates."""
+    if not isinstance(ch, ChannelDriftResultV1):
+        return False
+    name, unit, rms_key, peak_key = spec
+    if ch.channel != name or ch.unit != unit:
+        return False
+    try:
+        rms_gate = _require_f64_scalar(ch.max_rms_gate, "max_rms_gate")
+        peak_gate = _require_f64_scalar(ch.max_peak_gate, "max_peak_gate")
+    except Exception:  # noqa: BLE001 - forged types must fail closed, not raise
+        return False
+    if not (0.0 < rms_gate <= _GATE_CEILINGS[rms_key]):
+        return False
+    if not (0.0 < peak_gate <= _GATE_CEILINGS[peak_key]) or peak_gate < rms_gate:
+        return False
+    if ch.status == "UNAVAILABLE":
+        return ch.rms is None and ch.peak is None
+    if ch.status not in ("PASS", "FAIL") or ch.rms is None or ch.peak is None:
+        return False
+    try:
+        rms = _require_f64_scalar(ch.rms, "rms")
+        peak = _require_f64_scalar(ch.peak, "peak")
+    except Exception:  # noqa: BLE001
+        return False
+    if rms < 0.0 or peak < 0.0:
+        return False
+    # Peak (max magnitude) cannot be below RMS beyond a magnitude-scaled slack.
+    if peak < rms - _TIME_ALIGN_REL_TOL * max(1.0, rms, peak):
+        return False
+    recomputed: ChannelStatus = (
+        "PASS" if (rms <= rms_gate and peak <= peak_gate) else "FAIL"
+    )
+    return ch.status == recomputed
+
+
+def _ledger_consistent(ledger: CrossEngineDriftLedgerV1) -> bool:
+    """Recompute schema, pair completeness, counts, and overall verdict."""
+    if ledger.schema_id != SCHEMA_ID:
+        return False
     if (
-        not isinstance(ledger, CrossEngineDriftLedgerV1)
-        or len(ledger.ledger_sha256) != 64
+        not isinstance(ledger.run_id, str)
+        or not ledger.run_id.strip()
+        or not ledger.run_id.isascii()
     ):
         return False
-    if ledger.ledger_sha256 == EMPTY_SHA256:
+    engines = ledger.engines
+    if not isinstance(engines, tuple) or not (2 <= len(engines) <= 6):
         return False
-    return hmac.compare_digest(
-        ledger.ledger_sha256, _canonical_sha256(_ledger_payload(ledger))
+    if any(e not in _ENGINE_INDEX for e in engines):
+        return False
+    if list(engines) != sorted(engines, key=lambda e: _ENGINE_INDEX[e]):
+        return False
+    if len(set(engines)) != len(engines):
+        return False
+    for count in (
+        ledger.available_channel_count,
+        ledger.unavailable_channel_count,
+        ledger.failed_channel_count,
+    ):
+        if isinstance(count, bool) or not isinstance(count, int):
+            return False
+    expected_pairs = [
+        (engines[i], engines[j])
+        for i in range(len(engines))
+        for j in range(i + 1, len(engines))
+    ]
+    if not isinstance(ledger.pairs, tuple) or len(ledger.pairs) != len(expected_pairs):
+        return False
+    avail = unavail = failed = 0
+    for pair, (exp_a, exp_b) in zip(ledger.pairs, expected_pairs, strict=True):
+        if not isinstance(pair, EnginePairDriftV1):
+            return False
+        if (pair.engine_a, pair.engine_b) != (exp_a, exp_b):
+            return False
+        channels = (pair.joint_kinematics, pair.grf, pair.clubhead_velocity)
+        for ch, spec in zip(channels, _CHANNEL_SPECS, strict=True):
+            if not _channel_consistent(ch, spec):
+                return False
+            if ch.status == "UNAVAILABLE":
+                unavail += 1
+            else:
+                avail += 1
+                failed += int(ch.status == "FAIL")
+    if (avail, unavail, failed) != (
+        ledger.available_channel_count,
+        ledger.unavailable_channel_count,
+        ledger.failed_channel_count,
+    ):
+        return False
+    overall: LedgerStatus = (
+        "FAIL" if failed > 0 else ("INCOMPLETE" if unavail > 0 else "PASS")
     )
+    return ledger.overall_status == overall
+
+
+def verify_drift_ledger_sha256(ledger: CrossEngineDriftLedgerV1) -> bool:
+    """Recompute verdicts/counts from stored metrics, then check the digest.
+
+    A resealed (attacker-recomputed) digest over forged verdicts, counts,
+    overall status, or incomplete pairs fails the recomputation checks.
+    """
+    try:
+        if not isinstance(ledger, CrossEngineDriftLedgerV1):
+            return False
+        if not isinstance(ledger.ledger_sha256, str) or len(ledger.ledger_sha256) != 64:
+            return False
+        if ledger.ledger_sha256 == EMPTY_SHA256:
+            return False
+        if not _ledger_consistent(ledger):
+            return False
+        return hmac.compare_digest(
+            ledger.ledger_sha256, _canonical_sha256(_ledger_payload(ledger))
+        )
+    except Exception:  # noqa: BLE001 - forged records fail closed, never raise
+        return False
