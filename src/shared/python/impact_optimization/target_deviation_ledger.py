@@ -391,6 +391,29 @@ class TorqueBoundSpec:
         )
 
 
+def _require_verdict_consistency(
+    errors: tuple[float, float, float, float],
+    targets_met: bool,
+    deviation_l2_nm: float,
+    trust_region_active: bool,
+) -> None:
+    """Enforce verdict consistency against canonical non-widening bounds."""
+    face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps = errors
+    if targets_met:
+        _require(
+            abs(face_err_deg) <= _CANONICAL_ANGLE_TOL.face_deg
+            and abs(path_err_deg) <= _CANONICAL_ANGLE_TOL.path_deg
+            and abs(aoa_err_deg) <= _CANONICAL_ANGLE_TOL.aoa_deg
+            and abs(speed_delta_mps) <= _MAX_SPEED_ATOL_MPS,
+            "targets_met=True contradicts canonical non-widening delivery tolerances",
+        )
+    if trust_region_active:
+        _require(
+            deviation_l2_nm > 0.0,
+            "trust_region_active=True requires strictly positive deviation_l2_nm",
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class TargetDeviationLedger:
     """Immutable cryptographic ledger of target errors and constraint status."""
@@ -408,24 +431,35 @@ class TargetDeviationLedger:
     ledger_sha256: str
 
     def __post_init__(self) -> None:
+        face_err_deg = _require_f64_scalar(self.face_err_deg, "face_err_deg")
+        path_err_deg = _require_f64_scalar(self.path_err_deg, "path_err_deg")
+        aoa_err_deg = _require_f64_scalar(self.aoa_err_deg, "aoa_err_deg")
+        speed_delta_mps = _require_f64_scalar(self.speed_delta_mps, "speed_delta_mps")
+        targets_met = _require_bool(self.targets_met, "targets_met")
+        deviation_l2_nm = _require_f64_scalar(
+            self.deviation_l2_nm, "deviation_l2_nm", lo=0.0, lo_inc=True
+        )
+        trust_region_active = _require_bool(
+            self.trust_region_active, "trust_region_active"
+        )
+        _require_verdict_consistency(
+            (face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps),
+            targets_met,
+            deviation_l2_nm,
+            trust_region_active,
+        )
         _set_fields(
             self,
             seed=_require_seed(self.seed),
             frame_id=_require_frame_id(self.frame_id),
-            face_err_deg=_require_f64_scalar(self.face_err_deg, "face_err_deg"),
-            path_err_deg=_require_f64_scalar(self.path_err_deg, "path_err_deg"),
-            aoa_err_deg=_require_f64_scalar(self.aoa_err_deg, "aoa_err_deg"),
-            speed_delta_mps=_require_f64_scalar(
-                self.speed_delta_mps, "speed_delta_mps"
-            ),
-            targets_met=_require_bool(self.targets_met, "targets_met"),
-            deviation_l2_nm=_require_f64_scalar(
-                self.deviation_l2_nm, "deviation_l2_nm", lo=0.0, lo_inc=True
-            ),
+            face_err_deg=face_err_deg,
+            path_err_deg=path_err_deg,
+            aoa_err_deg=aoa_err_deg,
+            speed_delta_mps=speed_delta_mps,
+            targets_met=targets_met,
+            deviation_l2_nm=deviation_l2_nm,
             active_torque_bounds=_require_active_bounds(self.active_torque_bounds),
-            trust_region_active=_require_bool(
-                self.trust_region_active, "trust_region_active"
-            ),
+            trust_region_active=trust_region_active,
             ledger_sha256=_require_sha256_hex(self.ledger_sha256),
         )
 
@@ -475,6 +509,7 @@ def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
         )
         active_bounds = _require_active_bounds(ledger.active_torque_bounds)
         tr_active = _require_bool(ledger.trust_region_active, "trust_region_active")
+        _require_verdict_consistency(errors, targets_met, deviation_l2_nm, tr_active)
         digest = _require_sha256_hex(ledger.ledger_sha256)
         expected = _canonical_ledger_sha256(
             _ledger_payload(
@@ -544,11 +579,12 @@ def evaluate_target_deviation_ledger(
     measured = candidate._as_measured_impact()
     impact_target = target.to_impact_target()
     raw_face, raw_path, raw_aoa = impact_errors_deg(measured, impact_target)
-    face_err_deg = _norm_f64(raw_face)
-    path_err_deg = _norm_f64(raw_path)
-    aoa_err_deg = _norm_f64(raw_aoa)
-    speed_delta_mps = _norm_f64(
-        candidate.clubhead_speed_mps - matched.clubhead_speed_mps
+    face_err_deg = _require_f64_scalar(raw_face, "face_err_deg")
+    path_err_deg = _require_f64_scalar(raw_path, "path_err_deg")
+    aoa_err_deg = _require_f64_scalar(raw_aoa, "aoa_err_deg")
+    speed_delta_mps = _require_f64_scalar(
+        candidate.clubhead_speed_mps - matched.clubhead_speed_mps,
+        "speed_delta_mps",
     )
     targets_met = (
         within_tolerance(measured, impact_target, target.to_impact_tolerance())

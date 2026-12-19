@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 
 import numpy as np
 import pytest
@@ -437,4 +439,87 @@ def test_ac05_bad_seed_and_frame_id_rejected(seed: object, frame_id: str) -> Non
             bounds=bounds,
             seed=seed,  # type: ignore[arg-type]
             frame_id=frame_id,
+        )
+
+
+@pytest.mark.parametrize(
+    "forged_overrides",
+    [
+        {"face_err_deg": 0.51, "targets_met": True},
+        {"path_err_deg": -1.51, "targets_met": True},
+        {"aoa_err_deg": 1.01, "targets_met": True},
+        {"speed_delta_mps": -0.51, "targets_met": True},
+        {"deviation_l2_nm": 0.0, "trust_region_active": True},
+    ],
+)
+def test_ac04_forged_resealed_ledger_inconsistent_verdicts_rejected(
+    forged_overrides: dict[str, object],
+) -> None:
+    fields: dict[str, object] = {
+        "seed": 1,
+        "frame_id": "z_up_rh",
+        "face_err_deg": 0.0,
+        "path_err_deg": 0.0,
+        "aoa_err_deg": 0.0,
+        "speed_delta_mps": 0.0,
+        "targets_met": False,
+        "deviation_l2_nm": 0.0,
+        "active_torque_bounds": (),
+        "trust_region_active": False,
+        **forged_overrides,
+    }
+    payload = {
+        **fields,
+        "active_torque_bounds": [],
+    }
+    forged_sha = hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+    fields["ledger_sha256"] = forged_sha
+
+    with pytest.raises(TargetDeviationContractError):
+        TargetDeviationLedger(**fields)  # type: ignore[arg-type]
+
+    forged = object.__new__(TargetDeviationLedger)
+    for key, val in fields.items():
+        object.__setattr__(forged, key, val)
+    assert verify_ledger_sha256(forged) is False
+
+
+@pytest.mark.parametrize(
+    ("cand_kwargs", "target_kwargs"),
+    [
+        (
+            {"face_deg": 1e308, "path_deg": 0.0, "aoa_deg": 0.0},
+            {"face_deg": -1e308, "path_deg": 0.0, "aoa_deg": 0.0},
+        ),
+        (
+            {"face_deg": 0.0, "path_deg": 1e308, "aoa_deg": 0.0},
+            {"face_deg": 0.0, "path_deg": -1e308, "aoa_deg": 0.0},
+        ),
+        (
+            {"face_deg": 0.0, "path_deg": 0.0, "aoa_deg": -1e308},
+            {"face_deg": 0.0, "path_deg": 0.0, "aoa_deg": 1e308},
+        ),
+    ],
+)
+def test_ac05_delivery_error_overflow_raises_contract_error(
+    cand_kwargs: dict[str, float],
+    target_kwargs: dict[str, float],
+) -> None:
+    matched, _, bounds = _baseline_fixture()
+    cand = DeliveryState(clubhead_speed_mps=46.5, **cand_kwargs)
+    target = TargetDeliverySpec(**target_kwargs)
+    tau = np.array([0.0, 0.0, 0.0], dtype=np.float64)
+    with pytest.raises(TargetDeviationContractError):
+        evaluate_target_deviation_ledger(
+            matched=matched,
+            candidate=cand,
+            target=target,
+            tau_fit_nm=tau,
+            tau_opt_nm=tau,
+            bounds=bounds,
+            seed=1,
         )
