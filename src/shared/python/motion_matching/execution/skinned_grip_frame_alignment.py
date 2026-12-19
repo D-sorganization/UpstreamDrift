@@ -253,7 +253,7 @@ def _validate_preconditions(
         )
     if obs.units != "SI_meters":
         raise GripFrameAlignmentError(f"units must be 'SI_meters', got {obs.units!r}")
-    if obs.handedness not in {"right", "left"}:
+    if obs.handedness not in ("right", "left"):
         raise GripFrameAlignmentError(
             f"handedness must be 'right' or 'left', got {obs.handedness!r}"
         )
@@ -312,10 +312,18 @@ def validate_skinned_grip_frame_alignment(
     max_wrist_cut_gap_m = max(lead_gap, trail_gap)
     max_cut_normal_tilt_deg = max(lead_tilt, trail_tilt)
 
-    if not obs.visual_geoms:
+    if obs.visual_geoms is None or isinstance(obs.visual_geoms, (str, bytes, Mapping)):
+        raise GripFrameAlignmentError("visual_geoms must be a non-empty iterable")
+    try:
+        geoms = tuple(obs.visual_geoms)
+    except TypeError as exc:
+        raise GripFrameAlignmentError(
+            "visual_geoms must be a non-empty iterable"
+        ) from exc
+    if not geoms:
         raise GripFrameAlignmentError("visual_geoms must be non-empty")
     geom_isolated = True
-    for idx, geom in enumerate(obs.visual_geoms):
+    for idx, geom in enumerate(geoms):
         if not isinstance(geom, VisualGeomSpec):
             raise GripFrameAlignmentError(
                 f"visual_geoms[{idx}] must be a VisualGeomSpec"

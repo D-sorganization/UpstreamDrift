@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.execution.skinned_grip_frame_alignment import (
+    GripFrameAlignmentError,
     GripFrameAlignmentReport,
     validate_skinned_grip_frame_alignment,
 )
@@ -59,3 +60,17 @@ def test_p0_1_signed_axis_metric_stays_zero_on_valid_right_handed_frame() -> Non
     assert rep.passed is True
     assert isinstance(rep, GripFrameAlignmentReport)
     assert rep.face_ortho_error_deg <= 1e-9
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda o: replace(o, handedness=["right"]),
+        lambda o: replace(o, handedness={"right"}),
+        lambda o: replace(o, visual_geoms=123),
+        lambda o: replace(o, visual_geoms=iter(())),
+    ],
+)
+def test_wrong_type_fields_fail_closed_as_grip_frame_error(mutator) -> None:
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))
