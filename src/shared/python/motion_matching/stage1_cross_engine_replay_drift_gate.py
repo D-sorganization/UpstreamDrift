@@ -53,6 +53,8 @@ def _within_scaled(
     a: np.ndarray, b: np.ndarray, scale_hint: np.ndarray | None = None
 ) -> bool:
     """True when max|a-b| is within 1e-12 relative to the larger operand norm."""
+    if a.size == 0 and b.size == 0:
+        return True
     scale = max(
         float(np.max(np.abs(a))) if a.size else 0.0,
         float(np.max(np.abs(b))) if b.size else 0.0,
@@ -79,6 +81,12 @@ def _req_arr(val: object, name: str, ndim: int) -> np.ndarray:
         raise CrossEngineContractError(f"{name} must be numeric np.ndarray")
     if val.ndim != ndim:
         raise CrossEngineContextMismatchError(f"{name} must be {ndim}D")
+    if val.dtype.kind in ("i", "u") and val.size:
+        # float64 represents integers losslessly only up to 2**53 in magnitude.
+        limit = np.iinfo(np.int64).max if val.dtype.kind == "i" else 2**53
+        bound = 2**53 if val.dtype.kind == "i" else limit
+        if np.any(np.abs(val.astype(object)) > bound):
+            raise CrossEngineContractError(f"{name} integer exceeds 2**53 exact range")
     arr = np.asarray(val, dtype=np.float64)
     if not np.all(np.isfinite(arr)):
         raise CrossEngineContractError(f"{name} contains non-finite values")
@@ -107,6 +115,8 @@ class CrossEngineDriftBudgetsV1:
     max_terminal_pos_rms_m: float = 3.0e-3
     max_pos_peak_m: float = 5.0e-3
     max_energy_drift_j: float = 5.0e-2
+    max_q_trans_drift_m: float = 2.0e-3
+    max_v_trans_drift_m_s: float = 2.0e-2
 
     def __post_init__(self) -> None:
         ceils = (
@@ -116,6 +126,8 @@ class CrossEngineDriftBudgetsV1:
             ("max_terminal_pos_rms_m", 3e-3),
             ("max_pos_peak_m", 5e-3),
             ("max_energy_drift_j", 5e-2),
+            ("max_q_trans_drift_m", 2e-3),
+            ("max_v_trans_drift_m_s", 2e-2),
         )
         for fname, ceil in ceils:
             val = _req_f64(getattr(self, fname), fname)
@@ -145,6 +157,12 @@ class EngineRolloutTraceV1:
     kp_max: float = 0.0
     kd_max: float = 0.0
     state_reset_count: int = 0
+    # Column layout of q (and the matching v columns): wxyz quaternion slices
+    # on S^3 and translational slices in metres. None infers the legacy
+    # floating-base convention (4 cols = one quaternion; >=7 cols =
+    # [x,y,z] + quaternion + remaining angular DOFs); () declares none.
+    quat_wxyz_slices: tuple[tuple[int, int], ...] | None = None
+    trans_slices: tuple[tuple[int, int], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +189,8 @@ class CrossEngineDriftReceiptV1:
     applied_budgets: tuple[float, ...] = ()
     frame_id: str = ""
     gravity_m_s2: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    q_trans_max_drift_m: float = 0.0
+    v_trans_max_drift_m_s: float = 0.0
 
 
 _BUDGET_FIELDS = (
@@ -180,6 +200,8 @@ _BUDGET_FIELDS = (
     "max_terminal_pos_rms_m",
     "max_pos_peak_m",
     "max_energy_drift_j",
+    "max_q_trans_drift_m",
+    "max_v_trans_drift_m_s",
 )
 _REASON_CODES = (
     "Q_DRIFT_EXCEEDED",
@@ -188,6 +210,8 @@ _REASON_CODES = (
     "TERMINAL_POS_RMS_DRIFT_EXCEEDED",
     "POS_PEAK_DRIFT_EXCEEDED",
     "ENERGY_DRIFT_EXCEEDED",
+    "Q_TRANS_DRIFT_EXCEEDED",
+    "V_TRANS_DRIFT_EXCEEDED",
 )
 
 
@@ -211,9 +235,87 @@ def _canonical_sha256(r: CrossEngineDriftReceiptV1) -> str:
     ).hexdigest()
 
 
+_SliceT = tuple[tuple[int, int], ...]
+_QUAT_NORM_TOL = 1e-6
+
+
+def _check_slices(
+    val: object, name: str, n_q: int, n_v: int, width: int | None
+) -> _SliceT:
+    if not isinstance(val, tuple):
+        raise CrossEngineContractError(f"{name} must be a tuple of (start, stop) pairs")
+    out: list[tuple[int, int]] = []
+    for sl in val:
+        if (
+            not isinstance(sl, tuple)
+            or len(sl) != 2
+            or any(
+                isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, np.integer))
+                for x in sl
+            )
+        ):
+            raise CrossEngineContractError(f"{name} entries must be int pairs")
+        lo, hi = int(sl[0]), int(sl[1])
+        if lo < 0 or hi > n_q or hi <= lo or (width is not None and hi - lo != width):
+            raise CrossEngineContractError(f"{name} slice ({lo}, {hi}) invalid")
+        out.append((lo, hi))
+    return tuple(out)
+
+
+def _resolve_layout(
+    tr: EngineRolloutTraceV1, lbl: str, n_q: int, n_v: int
+) -> tuple[_SliceT, _SliceT]:
+    if tr.quat_wxyz_slices is None and tr.trans_slices is None:
+        if n_q == 4:
+            return ((0, 4),), ()
+        if n_q >= 7:
+            return ((3, 7),), ((0, 3),)
+        return (), ()
+    quat = _check_slices(
+        tr.quat_wxyz_slices or (), f"{lbl}.quat_wxyz_slices", n_q, n_v, 4
+    )
+    trans = _check_slices(tr.trans_slices or (), f"{lbl}.trans_slices", n_q, n_v, None)
+    seen: set[int] = set()
+    for lo, hi in (*quat, *trans):
+        if hi > n_v and (lo, hi) in trans:
+            raise CrossEngineContractError(f"{lbl}.trans_slices exceeds v width")
+        cols = set(range(lo, hi))
+        if seen & cols:
+            raise CrossEngineContractError(f"{lbl} q slices overlap")
+        seen |= cols
+    return quat, trans
+
+
+def _cols(mask_slices: _SliceT, n: int) -> np.ndarray:
+    mask = np.zeros(n, dtype=np.bool_)
+    for lo, hi in mask_slices:
+        mask[lo:hi] = True
+    return mask
+
+
+def _quat_geodesic_max(a: np.ndarray, b: np.ndarray, quat: _SliceT) -> float:
+    best = 0.0
+    for lo, hi in quat:
+        ua, ub = a[:, lo:hi], b[:, lo:hi]
+        dot = np.abs(np.sum(ua * ub, axis=1))
+        theta = 2.0 * np.arccos(np.clip(dot, 0.0, 1.0))
+        if theta.size:
+            best = max(best, float(np.max(theta)))
+    return _nz(best)
+
+
 def _validate_trace(
     tr: EngineRolloutTraceV1, lbl: str
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    _SliceT,
+    _SliceT,
+]:
     kp, kd = _req_f64(tr.kp_max, f"{lbl}.kp"), _req_f64(tr.kd_max, f"{lbl}.kd")
     rst = tr.state_reset_count
     if isinstance(rst, bool) or not isinstance(rst, int) or rst < 0:
@@ -232,8 +334,27 @@ def _validate_trace(
     n_t = t_s.shape[0]
     bad_s = msk.ndim != 2 or pos.shape[2] != 3 or msk.shape != pos.shape[:2] or n_t < 5
     bad_a = any(a.shape[0] != n_t or a.shape[1] < 1 for a in (q, v, pos))
-    if bad_s or bad_a or ene.shape[0] != n_t or not np.all(np.diff(t_s) > 0.0):
+    dts = np.diff(t_s) if n_t >= 2 else np.empty(0)
+    # Reject degenerate clocks and extreme step jumps (>10x median, or >1 s),
+    # which would alias fast dynamics behind a monotone grid.
+    bad_dt = (
+        dts.size == 0
+        or not np.all(dts > 0.0)
+        or float(np.max(dts)) > 1.0
+        or float(np.max(dts)) > 10.0 * float(np.median(dts))
+    )
+    if bad_s or bad_a or ene.shape[0] != n_t or bad_dt:
         raise CrossEngineContextMismatchError(f"{lbl} shape, energy, or clock invalid")
+    quat, trans = _resolve_layout(tr, lbl, q.shape[1], v.shape[1])
+    if any(hi > v.shape[1] for _, hi in trans):
+        raise CrossEngineContractError(f"{lbl}.trans_slices exceeds v width")
+    for lo, hi in quat:
+        norms = np.linalg.norm(q[:, lo:hi], axis=1)
+        if (
+            not np.all(np.isfinite(norms))
+            or float(np.max(np.abs(norms - 1.0))) > _QUAT_NORM_TOL
+        ):
+            raise CrossEngineContractError(f"{lbl}.q quaternion slice not unit norm")
     g_ref = np.asarray(CANONICAL_GRAVITY_M_S2)
     if tr.frame_id != "z_up_rh" or not _within_scaled(g_v, g_ref):
         raise CrossEngineContextMismatchError(f"{lbl} frame or gravity non-canonical")
@@ -241,7 +362,7 @@ def _validate_trace(
     _req_sha(tr.capture_sha256, "capture_sha256")
     if kp > 0.0 or kd > 0.0 or rst != 0:
         raise OpenLoopIsolationViolationError(f"{lbl} open-loop isolation violated")
-    return t_s, q, v, pos, msk, ene
+    return t_s, q, v, pos, msk, ene, quat, trans
 
 
 def evaluate_cross_engine_replay_drift(
@@ -251,10 +372,12 @@ def evaluate_cross_engine_replay_drift(
 ) -> CrossEngineDriftReceiptV1:
     """Adjudicate cross-engine open-loop replay drift and seal a canonical receipt.
 
-    Energy contract (AC-03, zero-reference): ``energy_max_drift_j`` compares
-    each trace against its own first sample, so a constant cross-engine
-    energy offset is invisible by design; only within-trace energy change
-    drift is gated. The sealed receipt binds the applied budgets, frame_id
+    Quaternion ``q`` slices are compared by sign-invariant geodesic angle
+    on S^3; translational ``q``/``v`` columns are gated in metres (m/s)
+    against their own budgets, never pooled into the radian metrics.
+    ``energy_max_drift_j`` is the larger of within-trace energy-change
+    drift and the initial-energy offset, so a constant cross-engine offset
+    cannot hide. The sealed receipt binds the applied budgets, frame_id
     and gravity so an auditor can tell which ceilings produced the verdict.
     """
     if not (
@@ -263,8 +386,10 @@ def evaluate_cross_engine_replay_drift(
         and isinstance(budgets, CrossEngineDriftBudgetsV1)
     ):  # noqa: E501
         raise CrossEngineContractError("Invalid trace or budget type")
-    t_a, q_a, v_a, p_a, m_a, e_a = _validate_trace(anchor, "anchor")
-    t_r, q_r, v_r, p_r, m_r, e_r = _validate_trace(replay, "replay")
+    t_a, q_a, v_a, p_a, m_a, e_a, quat_a, trans_a = _validate_trace(anchor, "anchor")
+    t_r, q_r, v_r, p_r, m_r, e_r, quat_r, trans_r = _validate_trace(replay, "replay")
+    if quat_a != quat_r or trans_a != trans_r:
+        raise CrossEngineContextMismatchError("q column layout mismatch")
     ae = _req_id(anchor.engine_id, "anchor.engine_id")
     if ae == _req_id(replay.engine_id, "replay.engine_id"):
         raise CrossEngineContextMismatchError("Distinct engine_ids required")
@@ -282,20 +407,40 @@ def evaluate_cross_engine_replay_drift(
     term_rows = t_a >= (t_a[0] + 0.80 * span - 1e-12 * span)
     if not np.any(m_a[term_rows]):
         raise CrossEngineContextMismatchError("No valid markers in terminal window")
-    if not _within_scaled(q_r[0], q_a[0], q_a) or not _within_scaled(
-        v_r[0], v_a[0], v_a
+    # Frame-0 lock scales only by the frame-0 operands (never a later peak).
+    # Quaternion columns are excluded: their geodesic drift is gated below,
+    # and an antipodal frame-0 sign flip is the same physical pose.
+    q_mask = _cols(quat_a, q_a.shape[1]) | _cols(trans_a, q_a.shape[1])
+    v_mask = _cols(trans_a, v_a.shape[1])
+    if not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask]) or not _within_scaled(
+        v_r[0][~v_mask], v_a[0][~v_mask]
     ):
         raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
     with np.errstate(over="ignore", invalid="ignore"):
         dist = np.linalg.norm(p_r - p_a, axis=2)
         vd, td = dist[m_a], dist[m_a & term_rows[:, None]]
-        q_d, v_d = _max_abs(q_r, q_a), _max_abs(v_r, v_a)
+        q_ang = q_a[:, ~q_mask]
+        q_d = max(
+            _max_abs(q_r[:, ~q_mask], q_ang) if q_ang.size else 0.0,
+            _quat_geodesic_max(q_r, q_a, quat_a),
+        )
+        v_ang = v_a[:, ~v_mask]
+        v_d = _max_abs(v_r[:, ~v_mask], v_ang) if v_ang.size else 0.0
+        q_t = q_a[:, _cols(trans_a, q_a.shape[1])] if trans_a else q_a[:, :0]
+        qt_d = _max_abs(q_r[:, _cols(trans_a, q_a.shape[1])], q_t) if trans_a else 0.0
+        vt = v_a[:, v_mask] if trans_a else v_a[:, :0]
+        vt_d = _max_abs(v_r[:, v_mask], vt) if trans_a else 0.0
         p_rms, t_rms = _rms(vd), _rms(td)
-        p_pk, e_d = _nz(float(np.max(vd))), _max_abs(e_r - e_r[0], e_a - e_a[0])
-    if not all(math.isfinite(x) for x in (q_d, v_d, p_rms, t_rms, p_pk, e_d)):
+        p_pk = _nz(float(np.max(vd)))
+        e_d = max(
+            _max_abs(e_r - e_r[0], e_a - e_a[0]),
+            _nz(abs(float(e_r[0]) - float(e_a[0]))),
+        )
+    metrics = (q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d)
+    if not all(math.isfinite(x) for x in metrics):
         raise CrossEngineContractError("derived drift metric is not finite (overflow)")
     applied = tuple(getattr(budgets, f) for f in _BUDGET_FIELDS)
-    reasons = _reasons((q_d, v_d, p_rms, t_rms, p_pk, e_d), applied)
+    reasons = _reasons(metrics, applied)
     draft = CrossEngineDriftReceiptV1(
         SCHEMA_ID,
         anchor.capture_id,
@@ -315,6 +460,8 @@ def evaluate_cross_engine_replay_drift(
         applied_budgets=applied,
         frame_id=anchor.frame_id,
         gravity_m_s2=CANONICAL_GRAVITY_M_S2,
+        q_trans_max_drift_m=qt_d,
+        v_trans_max_drift_m_s=vt_d,
     )
     return replace(draft, receipt_sha256=_canonical_sha256(draft))
 
@@ -326,6 +473,8 @@ _METRIC_FIELDS = (
     "terminal_pos_rms_m",
     "pos_peak_m",
     "energy_max_drift_j",
+    "q_trans_max_drift_m",
+    "v_trans_max_drift_m_s",
 )
 
 
