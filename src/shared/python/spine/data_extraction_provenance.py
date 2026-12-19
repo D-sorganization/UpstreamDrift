@@ -541,7 +541,7 @@ def _audit_one_json_block(
     if "unit" in data:
         _check(raw_unit is not None, f"{key}: unit must not be null")
         _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
-        utok = raw_unit.strip()
+        utok = str(raw_unit).strip()
         _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
         units = (utok,)
     channel_raw = data.get("access_channel", "")
