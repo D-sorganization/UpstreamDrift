@@ -109,15 +109,39 @@ def _is_page_loc(loc: str) -> bool:
     )
 
 
+def _is_separator_cells(cells: list[str]) -> bool:
+    return bool(cells) and all(set(c) <= set(":- ") for c in cells)
+
+
+def _followed_by_separator(lines: list[str], index: int) -> bool:
+    """Return True when the next non-blank line after ``index`` is a separator."""
+    for later in lines[index + 1 :]:
+        stripped = later.strip()
+        if not stripped:
+            continue
+        if not stripped.startswith("|"):
+            return False
+        return _is_separator_cells([c.strip() for c in stripped.strip("|").split("|")])
+    return False
+
+
 def _count_rows(body: str) -> int:
-    """Count Markdown table data rows containing finite or estimated numbers."""
+    """Count Markdown table data rows containing finite or estimated numbers.
+
+    The header row of a table (the row immediately followed by the
+    ``---`` separator) is not a data row, so a digit in a column heading
+    such as ``metric2020`` cannot satisfy the verified-row requirement.
+    """
     n = 0
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
         s = line.strip()
         if not s.startswith("|"):
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and not all(set(c) <= set(":- ") for c in cells):
+        if cells and not _is_separator_cells(cells):
+            if _followed_by_separator(lines, index):
+                continue
             if any(re.search(r"\d|~|\bapprox\b|\best\.?\b", c) for c in cells):
                 n += 1
     return n
@@ -168,12 +192,15 @@ def _has_finite_numeric_table_cell(body: str) -> bool:
     Cells outside finite float range (``inf`` from an over-range literal)
     do not count either.
     """
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
         s = line.strip()
         if not s.startswith("|"):
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and all(set(c) <= set(":- ") for c in cells):
+        if cells and _is_separator_cells(cells):
+            continue
+        if _followed_by_separator(lines, index):
             continue
         for cell in cells:
             if _NUMERIC_CELL_RE.match(cell):

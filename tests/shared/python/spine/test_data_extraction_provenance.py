@@ -63,6 +63,14 @@ def test_valid_fixture_parses_verified_and_unverified_blocks() -> None:
     assert is_spn0b_fully_verified(report) is False
 
 
+def test_verified_markdown_header_digit_row_is_not_a_data_row() -> None:
+    header_only = VALID_FIXTURE_MD.replace(
+        "| L4-L5 | peak_compression | 6100.0 | N |\n", ""
+    ).replace("| level | metric | value | units |", "| metric2020 | value | x | y |")
+    with pytest.raises(SilentPromotionError, match="Lim2012"):
+        parse_and_validate_data_extraction(header_only)
+
+
 def test_missing_or_malformed_doi_fails_closed() -> None:
     bad_md = VALID_FIXTURE_MD.replace("10.1080/14763141.2012.670662", "doi-pending")
     with pytest.raises(ProvenanceValidationError, match="DOI"):
@@ -330,6 +338,14 @@ def test_json_rows_in_sibling_without_numeric_table_cell_fails_closed(
 ) -> None:
     sibling = tmp_path / "lim_2012_extraction.md"
     sibling.write_text("v1 heading only, no extracted numbers\n", encoding="utf-8")
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+
+
+def test_json_rows_in_header_only_sibling_fails_closed(tmp_path: Path) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text("| 2012 | value |\n| :--- | :--- |\n", encoding="utf-8")
     delegated = _json_block(rows=[], rows_in=sibling.name)
     with pytest.raises(ProvenanceValidationError, match="rows_in"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
