@@ -1,0 +1,125 @@
+{
+  "schema_version": "replay_pose.v1",
+  "coordinate_frame": "world_z_up",
+  "units": {
+    "length": "m",
+    "time": "s",
+    "rotation": "quaternion_wxyz"
+  },
+  "tracks": ["body.pelvis", "club", "ball"],
+  "impact_t_s": 0.73,
+  "bind_pose_offsets": {
+    "body.pelvis": {
+      "position_m": [0.0, -0.02, 0.0],
+      "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+    }
+  },
+  "frames": [
+    {
+      "t_s": 0.0,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.923879533, 0.0, 0.0, -0.382683432]
+        },
+        "club": {
+          "position_m": [1.1, 0.0, 0.05],
+          "quaternion_wxyz": [0.707106781, 0.0, 0.0, -0.707106781]
+        },
+        "ball": {
+          "position_m": [0.0, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    },
+    {
+      "t_s": 0.2,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.97236992, 0.0, 0.0, -0.233445364]
+        },
+        "club": {
+          "position_m": [0.889919, 0.646564, 0.05],
+          "quaternion_wxyz": [0.891006524, 0.0, 0.0, -0.4539905]
+        },
+        "ball": {
+          "position_m": [0.0, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    },
+    {
+      "t_s": 0.4,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.996917334, 0.0, 0.0, -0.078459096]
+        },
+        "club": {
+          "position_m": [0.339919, 1.046162, 0.05],
+          "quaternion_wxyz": [0.987688341, 0.0, 0.0, -0.156434465]
+        },
+        "ball": {
+          "position_m": [0.0, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    },
+    {
+      "t_s": 0.6,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.996917334, 0.0, 0.0, 0.078459096]
+        },
+        "club": {
+          "position_m": [-0.339919, 1.046162, 0.05],
+          "quaternion_wxyz": [0.987688341, 0.0, 0.0, 0.156434465]
+        },
+        "ball": {
+          "position_m": [0.0, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    },
+    {
+      "t_s": 0.73,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.983728629, 0.0, 0.0, 0.179660749]
+        },
+        "club": {
+          "position_m": [-0.727443, 0.825122, 0.05],
+          "quaternion_wxyz": [0.935444031, 0.0, 0.0, 0.353474844]
+        },
+        "ball": {
+          "position_m": [0.0, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    },
+    {
+      "t_s": 0.9,
+      "transforms": {
+        "body.pelvis": {
+          "position_m": [0.0, 0.0, 0.95],
+          "quaternion_wxyz": [0.951056516, 0.0, 0.0, 0.309016994]
+        },
+        "club": {
+          "position_m": [-1.046162, 0.339919, 0.05],
+          "quaternion_wxyz": [0.809016994, 0.0, 0.0, 0.587785252]
+        },
+        "ball": {
+          "position_m": [10.2, 0.0, 0.0214],
+          "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "source": "synthetic golden fixture for #15829 WP-1",
+    "license": "CC0-1.0"
+  }
+}

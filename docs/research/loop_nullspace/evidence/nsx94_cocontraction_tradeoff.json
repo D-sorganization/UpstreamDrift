@@ -5,6 +5,25 @@
       "engine_version": "3.3.4",
       "fiber_nullity": 5,
       "fixture": "pinned-myoelbow-1dof6muscles",
+      "frame_accounting": [
+        {
+          "net_torque_N_m": 2.0,
+          "reasons": [],
+          "status": "COMPUTED"
+        },
+        {
+          "net_torque_N_m": 5.0,
+          "reasons": [],
+          "status": "COMPUTED"
+        },
+        {
+          "net_torque_N_m": 200.0,
+          "reasons": [
+            "reserve fraction 0.7302 exceeds 0.1: reserves carry the load, so the muscle set does not close the torque"
+          ],
+          "status": "NOT_QUALIFIED"
+        }
+      ],
       "index_name": "total_activation",
       "joint_stiffness_trace_Nm_per_rad": [
         5.774375707995105,
@@ -45,6 +64,13 @@
       "engine": "opensim",
       "fiber_nullity": 1,
       "fixture": "constructed-millard-elbow",
+      "frame_accounting": [
+        {
+          "net_torque_N_m": 15.0,
+          "reasons": [],
+          "status": "COMPUTED"
+        }
+      ],
       "index_name": "total_activation",
       "joint_stiffness_trace_Nm_per_rad": [
         3.5618841387967453,
