@@ -192,9 +192,14 @@ class SubjectProfile:
         """Validate subject biometrics, immutable source_ref, and digest."""
         _validate_id(self.subject_id, label="subject_id")
         object.__setattr__(self, "handedness", validate_handedness(self.handedness))
-        h, m = self.height_m, self.mass_kg
-        if h <= 0.0 or m <= 0.0 or not math.isfinite(h + m):
-            raise ValueError("height_m and mass_kg must be finite and > 0")
+        for name in ("height_m", "mass_kg"):
+            value = getattr(self, name)
+            # bool is an int subclass; True would otherwise pass as 1 m / 1 kg.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be a real number, not {type(value)}")
+            # Stored as given, so existing content digests are unchanged.
+            if not (math.isfinite(value) and value > 0.0):
+                raise ValueError("height_m and mass_kg must be finite and > 0")
         if self.source_ref is not None:
             ref = validate_immutable_ref(self.source_ref, label="source_ref")
             object.__setattr__(self, "source_ref", ref)

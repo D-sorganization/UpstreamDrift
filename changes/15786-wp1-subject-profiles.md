@@ -1,4 +1,4 @@
 ---
 issue: 15786
-summary: "Multi-subject WP-1 slice: immutable SubjectProfile (capture-O 1.949m/106.6kg) with DbC validation, segment length/mass scaling conserving subject mass, fail-closed CAPTURE_DATA_DIR resolution via capture registry, CMU Subject 64 capture IDs registered but unqualified until ASF anthropometrics are derived, and a forged-record verifier"
+summary: "WP-1: canonical SubjectProfile rejects bool/non-real height and mass (True no longer passes as 1 m / 1 kg); tests pin capture-O and CMU Subject 64 fail-closed resolution on the existing subject_library seam, with no parallel profile type"
 ---
