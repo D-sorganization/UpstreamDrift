@@ -135,6 +135,14 @@ class BindCachedSliderSpec:
             or self.tick_count > _MAX_SLIDER_TICKS
         ):
             raise ExposureContractError(f"invalid tick_count: {self.tick_count!r}")
+        quotient = (self.max_value - self.min_value) / self.step_value
+        if math.isfinite(quotient) and quotient <= _MAX_SLIDER_TICKS:
+            expected = int(math.floor(quotient))
+            if self.tick_count != expected:
+                raise ExposureContractError(
+                    f"tick_count {self.tick_count} inconsistent with "
+                    f"(max_value - min_value) / step_value = {expected}"
+                )
 
     def tick_to_value(self, tick: int) -> float:
         """Return the physical value for ``tick``, clamped to ``max_value``."""
@@ -146,11 +154,21 @@ class BindCachedSliderSpec:
             raise ExposureContractError(
                 f"tick {tick!r} out of range 0..{self.tick_count}"
             )
-        return min(self.min_value + tick * self.step_value, self.max_value)
+        raw = self.min_value + tick * self.step_value
+        if not math.isfinite(raw):
+            raise ExposureContractError(
+                f"tick {tick} value overflowed finite range: {raw!r}"
+            )
+        return min(raw, self.max_value)
 
     def value_to_tick(self, value: float) -> int:
         """Return the nearest slider tick for a physical ``value``."""
-        val = min(max(_req(value, "slider value"), self.min_value), self.max_value)
+        val = _req(value, "slider value")
+        if val < self.min_value or val > self.max_value:
+            raise ExposureContractError(
+                f"slider value {val!r} out of range "
+                f"{self.min_value!r}..{self.max_value!r}"
+            )
         quotient = (val - self.min_value) / self.step_value
         if not math.isfinite(quotient) or quotient > self.tick_count:
             return self.tick_count
@@ -177,7 +195,7 @@ class CameraExposureSpec:
         _req(self.fps_hz, "fps_hz", 0.0, False)
         _req(self.max_duty_cycle, "max_duty_cycle", 0.0, False, 1.0)
         _req(self.min_exposure_us, "min_exposure_us", 0.0, False)
-        _req(self.hw_max_exposure_us, "hw_max_exposure_us", 0.0, False)
+        _req(self.hw_max_exposure_us, "hw_max_exposure_us", self.min_exposure_us, False)
         _req(self.exposure_step_us, "exposure_step_us", 0.0, False)
         _req(self.min_gain_db, "min_gain_db", 0.0)
         _req(self.max_gain_db, "max_gain_db", self.min_gain_db, False)
@@ -245,7 +263,13 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
                 f"exposure_us too small to render a shutter fraction: {exp_us!r}"
             )
         denom = round(reciprocal)
-        text = f"{exp_ms:.2f} ms ({exp_us:.0f} us | ~1/{denom} s), Gain {gain:.1f} dB"
+        if denom <= 1:
+            denom = 0
+            text = f"{exp_s:.2f} s ({exp_us:.0f} us), Gain {gain:.1f} dB"
+        else:
+            text = (
+                f"{exp_ms:.2f} ms ({exp_us:.0f} us | ~1/{denom} s), Gain {gain:.1f} dB"
+            )
     return ExposureUnitReadout(exp_s, exp_ms, exp_us, denom, gain, text)
 
 
@@ -290,15 +314,24 @@ class BindCachedExposureController:
                 "dB", spec.min_gain_db, spec.max_gain_db, spec.gain_step_db, gain_n
             ),
         )
+        is_rebind = spec.camera_id in self._specs
+        if is_rebind:
+            # Sync hardware to the reset state before replacing the binding,
+            # so reported state never diverges from the driver (write-first:
+            # a failed write leaves the previous binding untouched).
+            self._apply_fn(spec.camera_id, True, spec.min_exposure_us, spec.min_gain_db)
         self._specs[spec.camera_id] = spec
         self._bindings[spec.camera_id] = binding
         self._states[spec.camera_id] = CameraExposureState(
             spec.camera_id, True, spec.min_exposure_us, 0, spec.min_gain_db, 0
         )
-        # The driver state is unknown until this controller writes it (it may have
-        # come up in manual, or kept a previous binding's ticks), so the next
-        # commit must always reach the hardware.
-        self._applied.pop(spec.camera_id, None)
+        if is_rebind:
+            self._applied[spec.camera_id] = (True, 0, 0)
+        else:
+            # The driver state is unknown until this controller writes it (it may have
+            # come up in manual, or kept a previous binding's ticks), so the next
+            # commit must always reach the hardware.
+            self._applied.pop(spec.camera_id, None)
         return binding
 
     def state(self, camera_id: str) -> CameraExposureState:
