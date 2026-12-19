@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import sys
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -363,3 +363,65 @@ def test_tv13_bushing_force_passes_damping_in_trans_damping_slot(
     _check(rot_k.vals == (0.0, 0.0, 0.0))
     _check(trans_c.vals == (100.0, 100.0, 100.0))
     _check(rot_c.vals == (0.0, 0.0, 0.0))
+
+
+def test_tv14_precoercion_rejects_datetime64_and_timedelta64() -> None:
+    dt = np.array(["2024-01-01"] * 6, dtype="datetime64[D]")
+    td = np.array([1, 2, 3, 4, 5, 6], dtype="timedelta64[s]")
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, dt))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, td))
+    dt_obj = np.array([np.datetime64("2024-01-01")] + [0.0] * 5, dtype=object)
+    td_obj = np.array([np.timedelta64(1, "s")] + [0.0] * 5, dtype=object)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, dt_obj))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, td_obj))
+
+
+def test_tv15_enforce_headless_runtime_env_rejects_non_mutable_mapping() -> None:
+    bad_envs: tuple[Any, ...] = ("offscreen", 123, [], MappingProxyType({}))
+    for bad in bad_envs:
+        with pytest.raises(r.HeadlessContractError):
+            r.enforce_headless_runtime_env(bad)
+
+
+def test_tv16_result_dataclasses_validate_fields_on_construction() -> None:
+    sha = "a1" * 32
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(cast(Any, 1), sha, 0.0, 0.0, 0.0, ())
+    with pytest.raises(r.SameSwingSyncError):
+        r.SameSwingCohortVerdict(True, "bad-sha", 0.0, 0.0, 0.0, ())
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(True, sha, math.nan, 0.0, 0.0, ())
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(True, sha, 0.0, math.inf, 0.0, ())
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(True, sha, 0.0, 0.0, -1.0, ())
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(
+            False, sha, 0.0, 0.0, 0.0, cast(Any, ["OWNER_ASSETS_UNVERIFIED"])
+        )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(True, sha, 0.0, 0.0, 0.0, ("EXTRA",))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.SameSwingCohortVerdict(False, sha, 0.0, 0.0, 0.0, ())
+
+    z6 = np.zeros(6)
+    nan6 = np.array([math.nan, 0.0, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.PassiveWrenchDecomposition(nan6, z6, 0.0, False)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.PassiveWrenchDecomposition(z6, z6, math.nan, False)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.PassiveWrenchDecomposition(z6, z6, -0.1, False)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.PassiveWrenchDecomposition(z6, z6, 0.0, cast(Any, "yes"))
+
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.OpenSimComplianceProbeResult(math.nan, 0.0, 0.0)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.OpenSimComplianceProbeResult(0.0, math.inf, 0.0)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.OpenSimComplianceProbeResult(0.0, 0.0, -1e-6)

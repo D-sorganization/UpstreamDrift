@@ -98,17 +98,15 @@ def _arr(
 ) -> np.ndarray:
     try:
         r = np.asarray(raw)
-        _req(not np.issubdtype(r.dtype, np.bool_), nm, exc)
-        _req(not np.issubdtype(r.dtype, np.complexfloating), nm, exc)
-        _req(
-            not (np.issubdtype(r.dtype, np.str_) or np.issubdtype(r.dtype, np.bytes_)),
-            nm,
-            exc,
-        )
+        _req(r.dtype.kind in ("f", "i", "u", "O"), nm, exc)
         if r.dtype == object:
             _req(
-                not any(
-                    isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat
+                all(
+                    isinstance(x, (int, float, np.integer, np.floating))
+                    and not isinstance(
+                        x, (bool, np.bool_, np.timedelta64, np.datetime64)
+                    )
+                    for x in r.flat
                 ),
                 nm,
                 exc,
@@ -145,6 +143,19 @@ class PassiveWrenchDecomposition:
     stop_wrench_6: np.ndarray
     stop_torque_share: float
     stop_contaminated: bool
+
+    def __post_init__(self) -> None:
+        bw = _arr(self.bushing_wrench_6, "bushing_wrench_6", (6,))
+        sw = _arr(self.stop_wrench_6, "stop_wrench_6", (6,))
+        sh = _flt(self.stop_torque_share, "stop_torque_share")
+        _req(sh >= 0.0, "stop_torque_share >= 0")
+        _req(isinstance(self.stop_contaminated, bool), "stop_contaminated")
+        for k, v in zip(
+            ("bushing_wrench_6", "stop_wrench_6", "stop_torque_share"),
+            (bw, sw, sh),
+            strict=True,
+        ):
+            object.__setattr__(self, k, v)
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +212,41 @@ class SameSwingCohortVerdict:
     max_30dof_translation_m: float
     disqualification_reasons: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        _req(isinstance(self.cohort_qualified, bool), "cohort_qualified")
+        _req(
+            isinstance(self.swing_input_sha256, str)
+            and _SHA_RE.fullmatch(self.swing_input_sha256) is not None
+            and self.swing_input_sha256 != _EMPTY,
+            "swing_input_sha256",
+            SameSwingSyncError,
+        )
+        ang = _flt(self.max_axis_misalignment_deg, "max_axis_misalignment_deg")
+        _req(0.0 <= ang <= 180.0, "max_axis_misalignment_deg in [0, 180]")
+        res = _flt(self.max_reserve_share, "max_reserve_share")
+        _req(0.0 <= res <= 1.0, "max_reserve_share in [0, 1]")
+        tr = _flt(self.max_30dof_translation_m, "max_30dof_translation_m")
+        _req(tr >= 0.0, "max_30dof_translation_m >= 0")
+        _req(
+            isinstance(self.disqualification_reasons, tuple)
+            and all(isinstance(r, str) for r in self.disqualification_reasons),
+            "disqualification_reasons",
+        )
+        _req(
+            bool(self.disqualification_reasons) != self.cohort_qualified,
+            "cohort_qualified must match disqualification_reasons emptiness",
+        )
+        for k, v in zip(
+            (
+                "max_axis_misalignment_deg",
+                "max_reserve_share",
+                "max_30dof_translation_m",
+            ),
+            (ang, res, tr),
+            strict=True,
+        ):
+            object.__setattr__(self, k, v)
+
 
 @dataclass(frozen=True, slots=True)
 class OpenSimComplianceProbeResult:
@@ -210,11 +256,35 @@ class OpenSimComplianceProbeResult:
     bushing_translation_z_m: float
     equilibrium_accel_residual_m_s2: float
 
+    def __post_init__(self) -> None:
+        pin_z = _flt(self.pin_translation_z_m, "pin_translation_z_m")
+        bush_z = _flt(self.bushing_translation_z_m, "bushing_translation_z_m")
+        resid = _flt(
+            self.equilibrium_accel_residual_m_s2, "equilibrium_accel_residual_m_s2"
+        )
+        _req(resid >= 0.0, "equilibrium_accel_residual_m_s2 >= 0")
+        for k, v in zip(
+            (
+                "pin_translation_z_m",
+                "bushing_translation_z_m",
+                "equilibrium_accel_residual_m_s2",
+            ),
+            (pin_z, bush_z, resid),
+            strict=True,
+        ):
+            object.__setattr__(self, k, v)
+
 
 def enforce_headless_runtime_env(
     env: MutableMapping[str, str] | None = None,
 ) -> None:
     """Enforce offscreen Qt and Agg Matplotlib backends."""
+    if env is not None:
+        _req(
+            isinstance(env, MutableMapping),
+            "env must be MutableMapping",
+            HeadlessContractError,
+        )
     tgt: MutableMapping[str, str] = os.environ if env is None else env
     for key, req_val in (("QT_QPA_PLATFORM", "offscreen"), ("MPLBACKEND", "Agg")):
         cur = tgt.get(key, "")
