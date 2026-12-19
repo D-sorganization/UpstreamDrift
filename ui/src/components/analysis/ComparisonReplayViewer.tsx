@@ -198,9 +198,16 @@ function validateSkeletons(skeletons: unknown, i: number): string | null {
         return `frames[${i}].skeletons2d[${r}][${j}] must be a pair of finite numbers`;
       }
       const [pointX, pointY] = points[j];
+      const projectedX = PROJECTION_ORIGIN_X + pointX * PROJECTION_SCALE_X;
+      const projectedY = PROJECTION_ORIGIN_Y - pointY * PROJECTION_SCALE_Y;
+      // Number.prototype.toFixed switches to exponential notation at
+      // magnitudes >= 1e21; an "8e+21" points entry is not a decimal
+      // coordinate an SVG consumer must parse, so refuse it like overflow.
       if (
-        !Number.isFinite(PROJECTION_ORIGIN_X + pointX * PROJECTION_SCALE_X) ||
-        !Number.isFinite(PROJECTION_ORIGIN_Y - pointY * PROJECTION_SCALE_Y)
+        !Number.isFinite(projectedX) ||
+        !Number.isFinite(projectedY) ||
+        Math.abs(projectedX) >= 1e21 ||
+        Math.abs(projectedY) >= 1e21
       ) {
         return `frames[${i}].skeletons2d[${r}][${j}] must project to finite coordinates`;
       }
@@ -290,7 +297,7 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
 
   const handoffPayload = useMemo(
     () =>
-      isValid && frame && runA && runB
+      isValid && frame && runA && runB && validProvenance
         ? {
             event: selectedEvent ?? 'scrub',
             eventTimeS,
@@ -300,7 +307,13 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
               [runB.id]: frame.trunkAngleDeg[1],
             },
             deltaDeg: normalizeZero(Number(deltaDeg.toFixed(2))),
-            provenance: validProvenance,
+            // Only the typed provenance fields are ever sent in the preview;
+            // extra runtime fields on the fixture object must not ride along.
+            provenance: {
+              sourceRepo: validProvenance.sourceRepo,
+              upstreamCommit: validProvenance.upstreamCommit,
+              allowlisted: validProvenance.allowlisted,
+            },
           }
         : null,
     [selectedEvent, eventTimeS, deltaDeg, isValid, frame, runA, runB, validProvenance],

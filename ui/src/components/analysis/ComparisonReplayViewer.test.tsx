@@ -545,6 +545,32 @@ describe('ComparisonReplayViewer (#15800)', () => {
     }
   });
 
+  it('refuses skeleton coordinates whose projection formats exponentially', () => {
+    // A finite projection at >= 1e21 formats via toFixed as "8e+21", not a
+    // decimal coordinate; SVG consumers are not required to parse that in a
+    // points list, so the polyline would silently vanish (same class as the
+    // overflow refusal below, at a smaller magnitude).
+    for (const point of [
+      [1e20, 0],
+      [0, 1e20],
+      [-1e20, 0],
+    ] as Array<[number, number]>) {
+      const fx = makeValidFixture();
+      fx.frames[0].skeletons2d[0][0] = point;
+      expectRefusal(fx, /frames\[0\]\.skeletons2d\[0\]\[0\] must project to finite coordinates/);
+      cleanup();
+    }
+  });
+
+  it('sends only the typed provenance fields in the handoff payload', () => {
+    const fx = makeValidFixture();
+    (fx.provenance as unknown as Record<string, unknown>).extraNote = 'do-not-send';
+    render(<ComparisonReplayViewer fixture={fx} />);
+    const payload = openPayload();
+    expect(payload.provenance).toEqual(SAMPLE_FIXTURE.provenance);
+    expect(screen.getByTestId('claude-handoff-payload').textContent).not.toContain('do-not-send');
+  });
+
   it('refuses skeleton coordinates that overflow the SVG projection', () => {
     for (const point of [
       [1e308, 0],
