@@ -104,7 +104,10 @@ def _is_finite_real_scalar(value: object) -> bool:
         return False
     if not isinstance(value, (int, float, np.integer, np.floating)):
         return False
-    return math.isfinite(float(value))
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def _is_non_string_sequence(value: object) -> TypeGuard[Sequence[Any]]:
@@ -228,7 +231,9 @@ def _require_mesh_arrays(
     )
     v_raw, f_raw = mesh.vertices_m, mesh.faces
     _check_pre(
-        isinstance(v_raw, np.ndarray) and v_raw.dtype.kind in {"f", "i", "u"},
+        isinstance(v_raw, np.ndarray)
+        and not isinstance(v_raw, np.ma.MaskedArray)
+        and v_raw.dtype.kind in {"f", "i", "u"},
         "vertices_m must be a numeric (non-bool, non-object) ndarray",
         getattr(v_raw, "dtype", type(v_raw).__name__),
     )
@@ -243,7 +248,9 @@ def _require_mesh_arrays(
         "vertices_m must contain only finite values (no NaN or Inf)",
     )
     _check_pre(
-        isinstance(f_raw, np.ndarray) and f_raw.dtype.kind in {"i", "u"},
+        isinstance(f_raw, np.ndarray)
+        and not isinstance(f_raw, np.ma.MaskedArray)
+        and f_raw.dtype.kind in {"i", "u"},
         "faces must be an integer (non-bool, non-object) ndarray",
         getattr(f_raw, "dtype", type(f_raw).__name__),
     )

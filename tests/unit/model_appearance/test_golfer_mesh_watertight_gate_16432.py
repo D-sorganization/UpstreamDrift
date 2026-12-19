@@ -261,3 +261,34 @@ def test_ac09_rejects_unreferenced_interior_vertices() -> None:
     v_with_orphan = np.vstack([v, np.array([[0.0, 0.0, 0.12]], dtype=np.float64)])
     with pytest.raises(ContractViolationError, match="(?i)unreferenced|orphan"):
         validate_watertight_mesh(_make_mesh_input(verts=v_with_orphan, faces=f))
+
+
+@pytest.mark.parametrize(
+    "policy_kwargs",
+    [
+        {"head_extent_bounds_m": ((0.14, 10**400), (0.12, 0.22), (0.17, 0.30))},
+        {"head_extent_bounds_m": ((10**400, 0.30), (0.12, 0.22), (0.17, 0.30))},
+        {"hair_extent_bounds_m": ((0.05, 0.36), (0.05, 10**400), (0.02, 0.36))},
+        {"min_triangle_area_m2": 10**400},
+        {"min_signed_volume_m3": 10**400},
+        {"z_min_floor_m": -(10**400)},
+        {"z_max_ceiling_m": 10**400},
+    ],
+)
+def test_ac10_rejects_oversized_int_policy_scalars_as_contract_violation(
+    policy_kwargs: dict[str, object],
+) -> None:
+    policy = WatertightGeometryPolicy(**policy_kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(_make_mesh_input(), policy=policy)
+
+
+def test_ac11_rejects_masked_array_mesh_inputs() -> None:
+    v, f = _make_closed_box()
+    masked_v = np.ma.array(v, mask=np.zeros(v.shape, dtype=bool))
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(_make_mesh_input(verts=masked_v, faces=f))
+
+    masked_f = np.ma.array(f, mask=np.zeros(f.shape, dtype=bool))
+    with pytest.raises(ContractViolationError):
+        validate_watertight_mesh(_make_mesh_input(verts=v, faces=masked_f))
