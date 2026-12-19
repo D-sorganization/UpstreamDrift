@@ -329,6 +329,12 @@ _METRIC_FIELDS = (
 )
 
 
+def _norm_id(val: object) -> str | None:
+    if not isinstance(val, str) or not val.strip():
+        return None
+    return val.strip().casefold()
+
+
 def _finite_metric(val: object) -> bool:
     if isinstance(val, (bool, np.bool_)) or not isinstance(val, _NUM_T):
         return False
@@ -353,6 +359,18 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
         return False
     if receipt.schema_id != SCHEMA_ID or receipt.frame_id != "z_up_rh":
         return False
+    anchor_id = _norm_id(receipt.anchor_engine_id)
+    replay_id = _norm_id(receipt.replay_engine_id)
+    if (
+        anchor_id is None
+        or replay_id is None
+        or anchor_id == replay_id
+        or _norm_id(receipt.capture_id) is None
+    ):
+        return False
+    for sha in (receipt.model_sha256, receipt.capture_sha256):
+        if not isinstance(sha, str) or not _SHA256_RE.match(sha) or sha == EMPTY_SHA256:
+            return False
     grav = receipt.gravity_m_s2
     if not isinstance(grav, (tuple, list)) or len(grav) != 3:
         return False

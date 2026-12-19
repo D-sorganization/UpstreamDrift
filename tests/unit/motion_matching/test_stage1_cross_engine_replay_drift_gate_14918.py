@@ -316,6 +316,30 @@ def test_alignment_tolerances_scale_with_magnitude_not_bare_absolute() -> None:
         ev(r(anc, timestamps_s=t_big), r(rep, timestamps_s=t_far))
 
 
+def test_verifier_rejects_resealed_forged_provenance() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    _req(vr(rec), "Valid receipt must verify")
+    for fields in (
+        {"replay_engine_id": "MuJoCo"},
+        {"replay_engine_id": " mujoco "},
+        {"replay_engine_id": ""},
+        {"anchor_engine_id": 7},
+        {"capture_id": ""},
+        {"capture_id": 7},
+        {"model_sha256": EMPTY},
+        {"model_sha256": "A" * 64},
+        {"capture_sha256": "xyz"},
+        {"capture_sha256": None},
+    ):
+        forged = r(rec, **fields)  # type: ignore[arg-type]
+        forged = r(forged, receipt_sha256=g._canonical_sha256(forged))
+        _req(
+            vr(forged) is False,
+            f"Re-sealed forged provenance must not verify: {fields}",
+        )
+
+
 def test_verifier_returns_false_for_a_huge_int_applied_budget() -> None:
     anc = _base_trace("mujoco")
     rec = ev(anc, r(anc, engine_id="pinocchio"))
