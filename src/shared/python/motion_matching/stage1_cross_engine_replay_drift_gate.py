@@ -381,6 +381,60 @@ def _validate_trace(
     return t_s, q, v, pos, msk, ene, quat, trans
 
 
+def _drift_metrics(
+    a_data: tuple[np.ndarray, ...],
+    r_data: tuple[np.ndarray, ...],
+    quat: _SliceT,
+    trans: _SliceT,
+    term_rows: np.ndarray,
+) -> tuple[float, ...]:
+    """Frame-0 lock plus whole-horizon drift metrics for validated traces.
+
+    ``a_data``/``r_data`` are ``(t, q, v, pos, mask, energy)`` unpackings of
+    the ``_validate_trace`` returns. Frame-0 scales only by the frame-0
+    operands (never a later peak), checking angular and translational
+    slices separately to preserve units. Quaternion columns are excluded:
+    their geodesic drift is gated here, and an antipodal frame-0 sign flip
+    is the same physical pose.
+    """
+    _t_a, q_a, v_a, p_a, m_a, e_a = a_data
+    _t_r, q_r, v_r, p_r, _m_r, e_r = r_data
+    q_trans_mask = _cols(trans, q_a.shape[1])
+    q_mask = _cols(quat, q_a.shape[1]) | q_trans_mask
+    v_mask = _cols(trans, v_a.shape[1])
+    if (
+        not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask])
+        or not _within_scaled(q_r[0][q_trans_mask], q_a[0][q_trans_mask])
+        or not _within_scaled(v_r[0][~v_mask], v_a[0][~v_mask])
+        or not _within_scaled(v_r[0][v_mask], v_a[0][v_mask])
+    ):
+        raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
+    with np.errstate(over="ignore", invalid="ignore"):
+        dist = np.linalg.norm(p_r - p_a, axis=2)
+        vd, td = dist[m_a], dist[m_a & term_rows[:, None]]
+        q_ang = q_a[:, ~q_mask]
+        q_d = max(
+            _max_abs(q_r[:, ~q_mask], q_ang) if q_ang.size else 0.0,
+            _quat_geodesic_max(q_r, q_a, quat),
+        )
+        v_ang = v_a[:, ~v_mask]
+        v_d = _max_abs(v_r[:, ~v_mask], v_ang) if v_ang.size else 0.0
+        q_t = q_a[:, q_trans_mask] if trans else q_a[:, :0]
+        qt_d = _max_abs(q_r[:, q_trans_mask], q_t) if trans else 0.0
+        vt = v_a[:, v_mask] if trans else v_a[:, :0]
+        vt_d = _max_abs(v_r[:, v_mask], vt) if trans else 0.0
+        p_rms, t_rms = _rms(vd), _rms(td)
+        p_pk = _nz(float(np.max(vd)))
+        e_d = max(
+            _max_abs(e_r - e_r[0], e_a - e_a[0]),
+            _nz(abs(float(e_r[0]) - float(e_a[0]))),
+        )
+    metrics = (q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d)
+    if not all(math.isfinite(x) for x in metrics):
+        raise CrossEngineContractError("derived drift metric is not finite (overflow)")
+    return metrics
+
+
 def evaluate_cross_engine_replay_drift(
     anchor: EngineRolloutTraceV1,
     replay: EngineRolloutTraceV1,
@@ -423,45 +477,15 @@ def evaluate_cross_engine_replay_drift(
     term_rows = t_a >= (t_a[0] + 0.80 * span - 1e-12 * span)
     if not np.any(m_a[term_rows]):
         raise CrossEngineContextMismatchError("No valid markers in terminal window")
-    # Frame-0 lock scales only by the frame-0 operands (never a later peak),
-    # checking angular and translational slices separately to preserve units.
-    # Quaternion columns are excluded: their geodesic drift is gated below,
-    # and an antipodal frame-0 sign flip is the same physical pose.
-    q_trans_mask = _cols(trans_a, q_a.shape[1])
-    q_mask = _cols(quat_a, q_a.shape[1]) | q_trans_mask
-    v_mask = _cols(trans_a, v_a.shape[1])
-    if (
-        not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask])
-        or not _within_scaled(q_r[0][q_trans_mask], q_a[0][q_trans_mask])
-        or not _within_scaled(v_r[0][~v_mask], v_a[0][~v_mask])
-        or not _within_scaled(v_r[0][v_mask], v_a[0][v_mask])
-    ):
-        raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
-    with np.errstate(over="ignore", invalid="ignore"):
-        dist = np.linalg.norm(p_r - p_a, axis=2)
-        vd, td = dist[m_a], dist[m_a & term_rows[:, None]]
-        q_ang = q_a[:, ~q_mask]
-        q_d = max(
-            _max_abs(q_r[:, ~q_mask], q_ang) if q_ang.size else 0.0,
-            _quat_geodesic_max(q_r, q_a, quat_a),
-        )
-        v_ang = v_a[:, ~v_mask]
-        v_d = _max_abs(v_r[:, ~v_mask], v_ang) if v_ang.size else 0.0
-        q_t = q_a[:, q_trans_mask] if trans_a else q_a[:, :0]
-        qt_d = _max_abs(q_r[:, q_trans_mask], q_t) if trans_a else 0.0
-        vt = v_a[:, v_mask] if trans_a else v_a[:, :0]
-        vt_d = _max_abs(v_r[:, v_mask], vt) if trans_a else 0.0
-        p_rms, t_rms = _rms(vd), _rms(td)
-        p_pk = _nz(float(np.max(vd)))
-        e_d = max(
-            _max_abs(e_r - e_r[0], e_a - e_a[0]),
-            _nz(abs(float(e_r[0]) - float(e_a[0]))),
-        )
-    metrics = (q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d)
-    if not all(math.isfinite(x) for x in metrics):
-        raise CrossEngineContractError("derived drift metric is not finite (overflow)")
+    q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d = _drift_metrics(
+        (t_a, q_a, v_a, p_a, m_a, e_a),
+        (t_r, q_r, v_r, p_r, m_r, e_r),
+        quat_a,
+        trans_a,
+        term_rows,
+    )
     applied = tuple(getattr(budgets, f) for f in _BUDGET_FIELDS)
-    reasons = _reasons(metrics, applied)
+    reasons = _reasons((q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d), applied)
     draft = CrossEngineDriftReceiptV1(
         SCHEMA_ID,
         anchor.capture_id,
