@@ -598,6 +598,29 @@ def test_p1_ast_audit_rejects_negative_vec3_low_hex_fstring_and_hex_int(
         maa.audit_viewer_no_local_constants(snippet)
 
 
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "SKIN_SHORT = '#f00'\n",
+        "SKIN_SHORT = b'#ABC'\n",
+        "SKIN_RGBA = '#ff0000aa'\n",
+        "SKIN_RGBA = b'#FF0000AA'\n",
+        "DYN_SHORT = f\"#{'f00'}\"\n",
+        "DYN_RGBA = f\"#{'ff0000aa'}\"\n",
+    ],
+)
+def test_p1_ast_audit_rejects_short_and_alpha_hex_string_literals(
+    snippet: str,
+) -> None:
+    with pytest.raises(ValueError):
+        maa.audit_viewer_no_local_constants(snippet)
+
+
+def test_ast_audit_still_accepts_non_color_three_letter_words() -> None:
+    maa.audit_viewer_no_local_constants("MSG = 'add'\n")
+    maa.audit_viewer_no_local_constants('MSG = f"value: {x}"\n')
+
+
 def test_p1_canonical_half_lsb_hex_rejected() -> None:
     drake = maa.build_meshcat_scene_descriptor(_shared_spec(), viewer="drake_meshcat")
     seg = drake.segments["torso"]
