@@ -31,7 +31,40 @@ CANONICAL_SPINE_UNITS: frozenset[str] = frozenset(
         "deg^2/s",  # fmt: skip
     }
 )
-DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
+DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+\Z")
+_NO_DOI_ALLOWED: frozenset[str] = frozenset({"hosea1990", "sugaya1999"})
+_REQUIRED_SPN0B_SOURCES: frozenset[str] = frozenset(
+    {
+        "bruno2015",
+        "pearcy1984",
+        "fujii2007",
+        "wilke1999",
+        "hosea1990",
+        "lim2012",
+        "sugaya1999",
+    }
+)
+_JSON_BLOCK_KEYS: frozenset[str] = frozenset(
+    {
+        "source_id",
+        "table_id",
+        "doi",
+        "locator",
+        "unit",
+        "access_channel",
+        "verified_from_primary",
+        "rows",
+        "rows_in",
+        "n",
+        "pages",
+        "page_leaf",
+        "sign_convention",
+    }
+)
+_JSON_FENCE_RE = re.compile(
+    r"(?i)(?:```|~~~)[ \t]*json[^\S\r\n]*\r?\n(.*?)(?:```|~~~)", re.DOTALL
+)
+_MAX_SAFE_INT = 2**53
 _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
@@ -184,14 +217,15 @@ def _iter_numbers(value: Any) -> Iterator[int | float]:
 _NUMERIC_CELL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 
 
-def _has_finite_numeric_table_cell(body: str) -> bool:
-    """Return True when a Markdown table cell holds a finite number.
+def _count_finite_numeric_table_rows(body: str) -> int:
+    """Count Markdown table data rows holding a finite numeric cell.
 
     A digit embedded in prose or an identifier (``v1``) does not count:
     the delegated sibling must carry an actual extracted numeric value.
     Cells outside finite float range (``inf`` from an over-range literal)
-    do not count either.
+    do not count either. Header rows (followed by a separator) are excluded.
     """
+    n = 0
     lines = body.splitlines()
     for index, line in enumerate(lines):
         s = line.strip()
@@ -209,8 +243,14 @@ def _has_finite_numeric_table_cell(body: str) -> bool:
                 except ValueError:
                     continue
                 if math.isfinite(value):
-                    return True
-    return False
+                    n += 1
+                    break
+    return n
+
+
+def _has_finite_numeric_table_cell(body: str) -> bool:
+    """Return True when a Markdown table cell holds a finite number."""
+    return _count_finite_numeric_table_rows(body) > 0
 
 
 def _check_row_leaf_types(value: Any, key: str) -> None:
@@ -237,15 +277,29 @@ def _check_row_leaf_types(value: Any, key: str) -> None:
             _check_row_leaf_types(item, key)
 
 
-def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> bool:
-    """Return True when ``rows_in`` names an existing sibling file with numbers.
+def _author_token(source_id: str) -> str:
+    """Return the leading alphabetic author token of a ``source_id``."""
+    match = re.match(r"[A-Za-z]+", source_id)
+    return match.group(0).lower() if match else ""
+
+
+def _rows_in_numeric_count(
+    name: object,
+    base_dir: Path | None,
+    key: str,
+    source_id: str,
+    doc_path: Path | None,
+) -> int:
+    """Count numeric table rows in the sibling file named by ``rows_in``.
 
     A verified block may delegate its rows to a sibling file instead of
-    copying a table twice; the named file must exist beside the document and
-    actually carry numbers, so the delegation cannot hide an empty table.
+    copying a table twice. The named file must exist beside the document,
+    must not be the audited document itself, must name the block's source
+    author, and must carry numeric table rows after that mention, so the
+    delegation cannot hide an empty or unrelated table.
     """
     if not isinstance(name, str) or not name.strip():
-        return False
+        return 0
     _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
     if base_dir is None:
         raise ProvenanceValidationError(f"{key}: rows_in {name!r} cannot be verified")
@@ -256,16 +310,29 @@ def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> boo
         not rel.is_absolute() and target.is_relative_to(root),
         f"{key}: rows_in {name!r} escapes the document directory",
     )
+    _check(
+        doc_path is None or target != doc_path.resolve(),
+        f"{key}: rows_in {name!r} must not reference the audited document",
+    )
     _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
     try:
         body = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ProvenanceValidationError(f"{key}: rows_in {name!r} unreadable") from exc
-    _check(
-        _has_finite_numeric_table_cell(body),
-        f"{key}: rows_in {name!r} carries no numbers",
+    token = _author_token(source_id)
+    mention = (
+        re.search(rf"\b{re.escape(token)}\b", body, re.IGNORECASE)
+        if len(token) >= 2
+        else None
     )
-    return True
+    _check(
+        mention is not None,
+        f"{key}: rows_in {name!r} does not name source {source_id!r}",
+    )
+    scoped = body[mention.start() :] if mention is not None else ""
+    count = _count_finite_numeric_table_rows(scoped)
+    _check(count > 0, f"{key}: rows_in {name!r} carries no numbers")
+    return count
 
 
 def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
@@ -274,10 +341,9 @@ def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
     An item names a source by its exact backtick key, or by the source's
     author token and year as whole words (``lim2012`` -> ``Lim ... 2012``).
     """
-    name, year = (
-        source_id.rstrip("0123456789"),
-        source_id[len(source_id.rstrip("0123456789")) :],
-    )
+    name = _author_token(source_id)
+    year_match = re.search(r"(?:^|_)(\d{4})$", source_id)
+    year = year_match.group(1) if year_match else ""
     if len(name) < 2:
         return any(source_id in _OWNER_KEY_RE.findall(item) for item in owner_items)
     pats = [re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)]
@@ -328,7 +394,11 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
             meta[bm.group(1)] = bm.group(2).strip()
         doi = meta.get("doi", "")
         _check(
-            doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
+            (
+                doi == "NO_DOI_BOOK_CHAPTER"
+                and key.lower() in _NO_DOI_ALLOWED
+                or bool(DOI_PATTERN.match(doi))
+            ),
             f"{key}: DOI {doi!r}",
         )
         loc = meta.get("locator", "")
@@ -374,8 +444,16 @@ def _object_no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
     """Parse one ````json`` citation block, failing closed on malformed input."""
+
+    def _reject_constant(value: str) -> Any:
+        raise ValueError(f"non-RFC-8259 JSON constant {value!r}")
+
     try:
-        parsed: Any = json.loads(raw, object_pairs_hook=_object_no_duplicate_keys)
+        parsed: Any = json.loads(
+            raw,
+            object_pairs_hook=_object_no_duplicate_keys,
+            parse_constant=_reject_constant,
+        )
     except ProvenanceValidationError as err:
         raise ProvenanceValidationError(
             f"block {block_index}: duplicate JSON key ({err})"
@@ -395,11 +473,23 @@ def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
     return parsed
 
 
+def _contains_null(value: Any) -> bool:
+    """Return True when a parsed JSON value contains a ``null`` leaf."""
+    if value is None:
+        return True
+    if isinstance(value, dict):
+        return any(_contains_null(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_contains_null(item) for item in value)
+    return False
+
+
 def _audit_one_json_block(
     data: dict[str, Any],
     dois: dict[str, str],
     owner_items: list[str],
     base_dir: Path | None,
+    doc_path: Path | None = None,
 ) -> tuple[CitationBlockProvenance, str | None]:
     """Validate one parsed JSON block; return its record and Owner Action key.
 
@@ -416,6 +506,11 @@ def _audit_one_json_block(
     _check(bool(sid_raw.strip()), "source_id must be non-empty")
     _check(bool(tid_raw.strip()), "table_id must be non-empty")
     sid, tid = sid_raw, tid_raw
+    unknown_keys = sorted(set(data) - _JSON_BLOCK_KEYS)
+    _check(
+        not unknown_keys,
+        f"{sid}:{tid}: unknown JSON key(s) {unknown_keys!r}",
+    )
     loc_raw = data.get("locator", "")
     _check(
         isinstance(loc_raw, str),
@@ -423,7 +518,11 @@ def _audit_one_json_block(
     )
     key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), loc_raw
     _check(
-        doi == "NO_DOI_BOOK_CHAPTER" or bool(DOI_PATTERN.match(doi)),
+        (
+            doi == "NO_DOI_BOOK_CHAPTER"
+            and sid.lower() in _NO_DOI_ALLOWED
+            or bool(DOI_PATTERN.match(doi))
+        ),
         f"{key}: DOI {doi!r}",
     )
     _check(bool(loc.strip()), f"{key}: missing locator")
@@ -431,10 +530,16 @@ def _audit_one_json_block(
     _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
     rows = data.get("rows", [])
     _check(isinstance(rows, list), f"{key}: rows must be a list")
-    raw_unit = data.get("unit")
-    if raw_unit is None:
+    if "unit" not in data:
+        # Absent unit means dimensionless by design (mixed-unit blocks such
+        # as Bruno B1-B5 carry per-row quantities); an explicit null unit
+        # or a typo'd key is a fabrication and fails closed below.
         units: tuple[str, ...] = ("ratio",)
+        raw_unit = None
     else:
+        raw_unit = data.get("unit")
+    if "unit" in data:
+        _check(raw_unit is not None, f"{key}: unit must not be null")
         _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
         utok = raw_unit.strip()
         _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
@@ -461,7 +566,13 @@ def _audit_one_json_block(
         f"{key}: non-finite value",
         post=True,
     )
+    _check(
+        all(not isinstance(n, int) or abs(n) <= _MAX_SAFE_INT for n in numbers),
+        f"{key}: integer value outside exact float64 range",
+        post=True,
+    )
     owner_key: str | None = None
+    numeric_row_count = len(rows)
     if not verified:
         owner_key = key
         _check(
@@ -481,18 +592,35 @@ def _audit_one_json_block(
             SilentPromotionError,
         )
         _check(
-            bool(numbers) or _rows_in_holds_numbers(data.get("rows_in"), base_dir, key),
-            f"{key}: verified block without a finite numeric row",
+            not _contains_null(rows),
+            f"{key}: verified rows must not contain null measurements",
             post=True,
         )
+        if rows:
+            _check(
+                all(any(True for _ in _iter_numbers(row)) for row in rows),
+                f"{key}: verified block without a finite numeric row",
+                post=True,
+            )
+        if not rows:
+            numeric_row_count = _rows_in_numeric_count(
+                data.get("rows_in"), base_dir, key, sid, doc_path
+            )
+            _check(
+                numeric_row_count > 0,
+                f"{key}: verified block without a finite numeric row",
+                post=True,
+            )
     block = CitationBlockProvenance(
-        key, doi, loc, units, bool(verified), len(rows), _is_page_loc(loc)
+        key, doi, loc, units, bool(verified), numeric_row_count, _is_page_loc(loc)
     )
     return block, owner_key
 
 
 def _audit_live_json_extraction(
-    text: str, base_dir: Path | None = None
+    text: str,
+    base_dir: Path | None = None,
+    doc_path: Path | None = None,
 ) -> DataExtractionAuditReport:
     """Validate the live ``data_extraction.md`` JSON-block + Source Index format.
 
@@ -515,9 +643,16 @@ def _audit_live_json_extraction(
     idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
     dois: dict[str, str] = {}
     for line in idx.splitlines():
-        cells = [x.strip() for x in line.strip().strip("|").split("|")]
-        if len(cells) != 3 or cells[0] in ("source_id", "---"):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
             continue
+        cells = [x.strip() for x in stripped.strip("|").split("|")]
+        if _is_separator_cells(cells) or cells[0] == "source_id":
+            continue
+        _check(
+            len(cells) == 3,
+            f"malformed Source Index row (expected 3 cells): {stripped!r}",
+        )
         _check(
             cells[0] not in dois,
             f"duplicate Source Index source_id {cells[0]!r}",
@@ -525,14 +660,16 @@ def _audit_live_json_extraction(
         dois[cells[0]] = "NO_DOI_BOOK_CHAPTER" if cells[2] == "none" else cells[2]
     owner_sec = text.split("## Owner Action", 1)[1].split("\n## ", 1)[0]
     owner_items = re.split(r"(?m)^\s*(?:\d+\.|[-*])\s+", owner_sec)[1:]
-    raw_blocks = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
+    raw_blocks = _JSON_FENCE_RE.findall(text)
     _check(bool(raw_blocks), "No JSON citation blocks found in data_extraction.md")
     blocks: list[CitationBlockProvenance] = []
     owner_keys: set[str] = set()
     seen_keys: set[str] = set()
     for block_index, raw in enumerate(raw_blocks, start=1):
         data = _parse_json_block(raw, block_index)
-        block, owner_key = _audit_one_json_block(data, dois, owner_items, base_dir)
+        block, owner_key = _audit_one_json_block(
+            data, dois, owner_items, base_dir, doc_path
+        )
         _check(
             block.citation_key not in seen_keys,
             f"duplicate citation block {block.citation_key}",
@@ -555,8 +692,8 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
         text = doc_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ProvenanceValidationError(f"unreadable document: {doc_path}") from exc
-    if "## Source Index" in text and "```json" in text:
-        return _audit_live_json_extraction(text, doc_path.parent)
+    if "## Source Index" in text and _JSON_FENCE_RE.search(text):
+        return _audit_live_json_extraction(text, doc_path.parent, doc_path)
     return parse_and_validate_data_extraction(text)
 
 
@@ -568,8 +705,9 @@ def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
     (DOI shape, canonical units, locator/page-flag consistency, exact field
     types, and the unverified-key set), so a hand-forged record whose fields
     disagree with each other fails closed instead of reading as verified.
-    A delegated ``rows_in`` block legitimately has ``numeric_row_count`` 0,
-    so the count is only required to be a non-negative ``int`` (never bool).
+    A delegated ``rows_in`` block records the sibling file's numeric row
+    count, so a verified block always carries ``numeric_row_count >= 1``.
+    Deleting a mandatory SPN-0b source makes the verdict False, never True.
     """
     _check(isinstance(report, DataExtractionAuditReport), "bad report type")
     _check(type(report.blocks) is tuple, "bad report type: blocks must be a tuple")
@@ -629,6 +767,11 @@ def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
         )
         if block.verified_from_primary:
             _check(
+                block.numeric_row_count >= 1,
+                f"{block.citation_key}: numeric_row_count must be >= 1 "
+                "for a verified block",
+            )
+            _check(
                 not _UNVERIFIED_RE.search(block.locator)
                 and (
                     block.has_page_level_locator
@@ -644,15 +787,16 @@ def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
         report.unverified_keys <= report.owner_action_keys,
         "forged report: unverified blocks missing from owner queue",
     )
+    present_sources = {b.citation_key.split(":", 1)[0].lower() for b in report.blocks}
     res = (
-        len(report.blocks) > 0
+        present_sources >= _REQUIRED_SPN0B_SOURCES
         and all(b.verified_from_primary for b in report.blocks)
         and report.owner_action_keys == frozenset()
     )
     ensure(
         res
         == (
-            len(report.blocks) > 0
+            present_sources >= _REQUIRED_SPN0B_SOURCES
             and all(b.verified_from_primary for b in report.blocks)
             and report.owner_action_keys == frozenset()
         ),

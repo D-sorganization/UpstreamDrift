@@ -284,7 +284,7 @@ def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> 
         audit_repo_data_extraction(_write_json_doc(tmp_path, labels_only))
 
     non_finite = _json_block(rows=[{"value": float("nan")}])
-    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+    with pytest.raises(ProvenanceValidationError, match="non-RFC-8259"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, non_finite))
 
     missing_sibling = _json_block(rows=[], rows_in="lim_2012_extraction.md")
@@ -335,7 +335,7 @@ def test_json_numeric_string_leaf_in_rows_fails_closed(tmp_path: Path) -> None:
 @pytest.mark.parametrize("bad", [float("inf"), float("-inf")])
 def test_json_non_finite_float_row_fails_closed(tmp_path: Path, bad: float) -> None:
     block = _json_block(rows=[{"value": bad}])
-    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+    with pytest.raises(ProvenanceValidationError, match="non-RFC-8259"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
@@ -351,12 +351,15 @@ def test_json_verified_rows_in_existing_sibling_file_is_accepted(
 ) -> None:
     sibling = tmp_path / "lim_2012_extraction.md"
     sibling.write_text(
-        "| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n", encoding="utf-8"
+        "# Lim 2012 extraction\n\n| phase | value |\n| :--- | :--- |\n"
+        "| downswing | 6.1 |\n",
+        encoding="utf-8",
     )
     delegated = _json_block(rows=[], rows_in=sibling.name)
     report = audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
-    assert [b.numeric_row_count for b in report.blocks] == [0]
-    assert is_spn0b_fully_verified(report) is True
+    assert [b.numeric_row_count for b in report.blocks] == [1]
+    # One verified source alone is not the whole mandatory SPN-0b set.
+    assert is_spn0b_fully_verified(report) is False
 
 
 def test_json_rows_in_must_stay_inside_the_document_directory(tmp_path: Path) -> None:
@@ -654,3 +657,122 @@ def test_audit_non_utf8_document_fails_closed(tmp_path: Path) -> None:
     doc.write_bytes(b"\xff\xfe\x00not utf-8")
     with pytest.raises(ProvenanceValidationError, match="unreadable"):
         audit_repo_data_extraction(doc)
+
+
+def test_json_explicit_null_unit_and_unknown_key_fail_closed(
+    tmp_path: Path,
+) -> None:
+    null_unit = (
+        '{"source_id": "lim2012", "table_id": "T1", '
+        '"locator": "Table I, p. 207", "access_channel": "primary_pdf_text", '
+        '"verified_from_primary": true, "unit": null, '
+        '"rows": [{"value": 6.0}]}'
+    )
+    with pytest.raises(ProvenanceValidationError, match="unit"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_unit))
+
+    typo_unit = _json_block(unit=None, units="psi")
+    with pytest.raises(ProvenanceValidationError, match="units"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, typo_unit))
+
+
+def test_json_non_rfc8259_constant_and_oversized_int_fail_closed(
+    tmp_path: Path,
+) -> None:
+    nan_meta = _json_block().replace('"BW"', '"BW", "meta": NaN')
+    with pytest.raises(ProvenanceValidationError):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, nan_meta))
+
+    huge = _json_block(rows=[{"value": 2**60}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, huge))
+
+
+def test_json_verified_rows_must_each_carry_a_measurement(
+    tmp_path: Path,
+) -> None:
+    null_value = _json_block(rows=[{"idx": 1, "value": None}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, null_value))
+
+    label_only_second = _json_block(rows=[{"value": 6.0}, {"quantity": "peak_shear"}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, label_only_second))
+
+
+def test_json_rows_in_self_reference_and_unbound_sibling_fail_closed(
+    tmp_path: Path,
+) -> None:
+    self_ref = _json_block(rows=[], rows_in="data_extraction.md")
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, self_ref))
+
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text(
+        "| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n",
+        encoding="utf-8",
+    )
+    unbound = _json_block(rows=[], rows_in=sibling.name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, unbound))
+
+
+def test_json_uppercase_fence_is_not_silently_skipped(tmp_path: Path) -> None:
+    doc = _write_json_doc(tmp_path, _json_block())
+    text = doc.read_text(encoding="utf-8")
+    bad_upper = (
+        '```JSON\n{"source_id": "lim2012", "table_id": "BAD", '
+        '"verified_from_primary": "yes"}\n```\n'
+    )
+    doc.write_text(text + bad_upper, encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_malformed_source_index_row_fails_closed(tmp_path: Path) -> None:
+    doc = _write_json_doc(tmp_path, _json_block())
+    text = doc.read_text(encoding="utf-8")
+    doc.write_text(
+        text.replace(
+            "## Extracted Tables", "| stray | a | b | c |\n\n## Extracted Tables"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ProvenanceValidationError, match="Source Index"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_no_doi_only_for_book_chapter_sources(tmp_path: Path) -> None:
+    doc = _write_json_doc(tmp_path, _json_block())
+    text = doc.read_text(encoding="utf-8").replace(
+        "10.1080/14763141.2012.670662", "none"
+    )
+    doc.write_text(text, encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        audit_repo_data_extraction(doc)
+
+
+def test_fully_verified_requires_every_mandatory_source() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:t1",
+        "10.1080/14763141.2012.670662",
+        "Table I, p. 201",
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    report = DataExtractionAuditReport((block,), frozenset())
+    assert is_spn0b_fully_verified(report) is False
+
+    zero_rows = CitationBlockProvenance(
+        "lim2012:t1",
+        "10.1080/14763141.2012.670662",
+        "Table I, p. 201",
+        ("N",),
+        True,
+        0,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="numeric_row_count"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((zero_rows,), frozenset()))
