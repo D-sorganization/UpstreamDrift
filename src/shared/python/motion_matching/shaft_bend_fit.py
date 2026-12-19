@@ -181,7 +181,11 @@ def impact_frame_weights(
     return np.asarray(1.0 + (weighting.peak_gain - 1.0) * falloff, dtype=np.float64)
 
 
-def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
+def _checked_frame_weights(
+    frame_weights: Array | None,
+    frames: int,
+    live: NDArray[np.bool_] | None = None,
+) -> Array:
     """Validated ``(frames,)`` non-negative finite weights; ones when ``None``.
 
     Every element is a real number in the sense of :func:`_require_finite_real`:
@@ -189,6 +193,8 @@ def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
     that overflow a float) are refused with the same error types the scalar
     checks raise. A Python sequence is inspected element-wise so that numpy
     cannot silently coerce a mixed list such as ``[True, 1.0, ...]`` to floats.
+    ``live`` marks frames that carry targets; at least one of those must keep a
+    positive weight, else the marker rows vanish and no bend is identified.
     """
     if frame_weights is None:
         return np.ones(frames)
@@ -210,6 +216,9 @@ def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
         raise ValueError(f"frame_weights must be ({frames},), got {weights.shape}")
     if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
         raise ValueError("frame_weights must be finite and not negative")
+    kept = weights if live is None else weights[live]
+    if kept.size and not np.any(kept > 0.0):
+        raise ValueError("frame_weights must be positive in at least one marked frame")
     return weights
 
 
@@ -409,12 +418,8 @@ def fit_shaft_bend(
     from scipy.optimize import least_squares
 
     frames, n_shapes = len(targets), settings.shapes_per_plane
-    weights = _checked_frame_weights(frame_weights, frames)
     valid = np.all(np.isfinite(targets), axis=2)
-    if np.any(valid) and not np.any(weights[valid.any(axis=1)] > 0.0):
-        raise ValueError(
-            "frame_weights must be positive in at least one frame with markers"
-        )
+    weights = _checked_frame_weights(frame_weights, frames, valid.any(axis=1))
     row_weights = weights[:, None, None]
     basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
     goal = np.where(valid[..., None], targets, 0.0)

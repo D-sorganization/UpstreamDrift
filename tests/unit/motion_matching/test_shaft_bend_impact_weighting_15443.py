@@ -337,6 +337,18 @@ def test_fit_rejects_all_zero_frame_weights(
         )
 
 
+def test_fit_rejects_weights_positive_only_on_a_frameless_marker_frame(
+    geometry: ChainGeometry, contract_level: None
+) -> None:
+    """A weight that lands only on a frame without markers still drops every row."""
+    markers, _ = _kicked_markers(geometry)
+    markers[0] = np.nan
+    weights = np.zeros(FRAMES)
+    weights[0] = 1.0
+    with pytest.raises(ValueError, match="marked frame"):
+        fit_shaft_bend(geometry, markers, OFFSETS, load_bend_settings(), (), weights)
+
+
 def test_weighting_coerces_real_subclasses_to_float(contract_level: None) -> None:
     """A ``numbers.Real`` such as ``Fraction`` is stored as a float, not an object."""
     frac = ImpactWeighting(peak_gain=Fraction(4, 1), half_width_s=Fraction(1, 100))
