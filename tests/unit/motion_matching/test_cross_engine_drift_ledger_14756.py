@@ -19,6 +19,8 @@ from src.shared.python.motion_matching.cross_engine_drift_ledger import (
     verify_drift_ledger_sha256,
 )
 
+pytestmark = pytest.mark.unit
+
 T_S = np.array([0.0, 0.01, 0.02, 0.03], dtype=np.float64)
 
 
