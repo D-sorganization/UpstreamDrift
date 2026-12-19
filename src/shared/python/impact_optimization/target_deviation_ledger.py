@@ -242,16 +242,14 @@ def _ledger_payload(
     *,
     seed: int,
     frame_id: str,
-    face_err_deg: float,
-    path_err_deg: float,
-    aoa_err_deg: float,
-    speed_delta_mps: float,
+    errors: tuple[float, float, float, float],
     targets_met: bool,
     deviation_l2_nm: float,
     active_torque_bounds: tuple[tuple[str, int], ...],
     trust_region_active: bool,
 ) -> dict[str, Any]:
     """Build canonical JSON-serializable payload for SHA-256 hashing."""
+    face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps = errors
     return {
         "active_torque_bounds": [[kind, idx] for kind, idx in active_torque_bounds],
         "aoa_err_deg": _norm_f64(aoa_err_deg),
@@ -276,10 +274,12 @@ def verify_ledger_sha256(ledger: TargetDeviationLedger) -> bool:
         _ledger_payload(
             seed=ledger.seed,
             frame_id=ledger.frame_id,
-            face_err_deg=ledger.face_err_deg,
-            path_err_deg=ledger.path_err_deg,
-            aoa_err_deg=ledger.aoa_err_deg,
-            speed_delta_mps=ledger.speed_delta_mps,
+            errors=(
+                ledger.face_err_deg,
+                ledger.path_err_deg,
+                ledger.aoa_err_deg,
+                ledger.speed_delta_mps,
+            ),
             targets_met=ledger.targets_met,
             deviation_l2_nm=ledger.deviation_l2_nm,
             active_torque_bounds=ledger.active_torque_bounds,
@@ -355,10 +355,7 @@ def evaluate_target_deviation_ledger(
         _ledger_payload(
             seed=seed,
             frame_id=frame_id,
-            face_err_deg=face_err_deg,
-            path_err_deg=path_err_deg,
-            aoa_err_deg=aoa_err_deg,
-            speed_delta_mps=speed_delta_mps,
+            errors=(face_err_deg, path_err_deg, aoa_err_deg, speed_delta_mps),
             targets_met=targets_met,
             deviation_l2_nm=deviation_l2_nm,
             active_torque_bounds=active_torque_bounds,
