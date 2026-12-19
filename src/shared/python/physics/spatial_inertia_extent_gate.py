@@ -1,0 +1,550 @@
+"""Spatial inertia realizability, URDF-to-MJCF extent parity, and SE(3) gate."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import posixpath
+from dataclasses import asdict, dataclass, replace
+from typing import Any, Literal, cast
+
+import numpy as np
+from numpy.typing import NDArray
+
+from src.shared.python.contracts import ContractViolationError
+
+EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
+FRAME_ID: str = "z_up_rh"
+UNITS: str = "SI"
+TOL: float = 1.0e-12
+_HELD: tuple[str, ...] = (
+    "driver-head-460cc.xml",
+    "driver-head-460cc.stl",
+    "driver-head-460cc.obj",
+)
+_HELD_STEM: str = "driver-head-460cc"
+_VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
+_VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
+
+
+class SpatialGateContractError(ContractViolationError):
+    """Raised when a spatial-inertia or extent gate contract is violated."""
+
+    def __init__(self, message: str, value: Any = None) -> None:
+        super().__init__("spatial-gate", message, value)
+
+
+class InertiaTriangleInequalityError(SpatialGateContractError):
+    """Raised when inertia violates the 3D principal-moment triangle law."""
+
+
+class ExtentConversionParityError(SpatialGateContractError):
+    """Raised when URDF full-extent to MJCF half-extent conversion drifts."""
+
+
+class HeldAssetBoundaryError(SpatialGateContractError):
+    """Raised when a #16387 held asset is accessed with allow_held_skip=False."""
+
+
+class RightHandedFrameError(SpatialGateContractError):
+    """Raised when a rotation matrix is non-orthogonal or det != +1."""
+
+
+class QuaternionManifoldError(SpatialGateContractError):
+    """Raised when a quaternion leaves the unit S^3 manifold."""
+
+
+def _req(
+    cond: bool,
+    msg: str,
+    exc: type[SpatialGateContractError] = SpatialGateContractError,
+    val: Any = None,
+) -> None:
+    if not cond:
+        raise exc(msg, val)
+
+
+def _nz(v: float) -> float:
+    return 0.0 if v == 0.0 else float(v)
+
+
+def _real_float(name: str, val: object) -> float:
+    _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    if not isinstance(val, (int, float, np.integer, np.floating)):
+        raise SpatialGateContractError(f"{name} must be a real scalar", val)
+    try:
+        num = float(val)
+    except OverflowError as exc:
+        raise SpatialGateContractError(f"{name} overflows float64", val) from exc
+    _req(math.isfinite(num), f"{name} must be finite", val=num)
+    return num
+
+
+def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
+    _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    try:
+        raw = np.asarray(val)
+    except (TypeError, ValueError) as exc:
+        # Ragged input raises before any dtype/shape guard can run, so it must be
+        # re-raised as the contract error instead of leaking a bare ValueError.
+        raise SpatialGateContractError(
+            f"{name} is not a homogeneous array", val
+        ) from exc
+    _req(raw.dtype not in (np.bool_, object), f"{name} bad dtype {raw.dtype}")
+    is_real = np.issubdtype(raw.dtype, np.number) and not np.issubdtype(
+        raw.dtype, np.complexfloating
+    )
+    _req(is_real, f"{name} must have real numeric dtype")
+    _req(raw.size > 0 and raw.shape == shape, f"{name} must have shape {shape}")
+    out = np.asarray(raw, dtype=np.float64)
+    _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
+    return out
+
+
+def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
+    """Validate that asset_relpath is a clean, printable, trimmed string."""
+    if not isinstance(asset_relpath, str):
+        raise SpatialGateContractError(f"{prefix}bad path")
+    _req(bool(asset_relpath.strip()), f"{prefix}bad path")
+    _req(
+        asset_relpath == asset_relpath.strip(),
+        f"{prefix}asset_relpath must not have leading or trailing whitespace",
+        val=asset_relpath,
+    )
+    _req(
+        asset_relpath.isprintable(),
+        f"{prefix}asset_relpath must not contain control characters",
+        val=asset_relpath,
+    )
+    return asset_relpath
+
+
+def _windows_component(component: str) -> str:
+    """Return the name Windows opens for one path component.
+
+    Win32 drops everything from the first ``:`` (an NTFS alternate data stream
+    such as ``::$DATA``) and then strips trailing dots and spaces, so
+    ``driver-head-460cc.xml.`` and ``driver-head-460cc.xml::$DATA`` both open
+    ``driver-head-460cc.xml``.
+    """
+    return component.partition(":")[0].rstrip(". ")
+
+
+def _is_held_16387(asset_relpath: str) -> bool:
+    """Return True if asset_relpath refers to the #16387 held driver-head-460cc asset.
+
+    Normalizes separators, case, ``..`` segments, and underscore variants, then
+    reduces every component to the name Windows would open (no ``:stream``
+    suffix, no trailing dots or spaces). The asset is held whenever any
+    component's stem (the text before its first dot) is ``driver-head-460cc``,
+    which covers ``.xml``, ``.stl``, ``.obj``, ``.urdf`` and ``.mjcf.xml``.
+    Refuses whitespace edges and control characters via
+    ``_validate_asset_relpath``.
+    """
+    clean = _validate_asset_relpath(asset_relpath)
+    raw = clean.strip().replace("\\", "/").lower().replace("_", "-")
+    if len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":":
+        raw = raw[2:]
+    norm = posixpath.normpath(raw)
+    parts = [_windows_component(part) for part in norm.split("/")]
+    if any(part.partition(".")[0] == _HELD_STEM for part in parts):
+        return True
+    return any("/".join(parts).endswith(t) for t in _HELD)
+
+
+@dataclass(frozen=True, slots=True)
+class SpatialInertiaAudit:
+    """Result of validating a rigid-body 3D spatial inertia tensor."""
+
+    link_name: str
+    mass_kg: float
+    principal_moments_kgm2: tuple[float, float, float]
+    triangle_margin_kgm2: float
+    passed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExtentParityAudit:
+    """Result of verifying URDF full-extent to MJCF half-extent parity."""
+
+    asset_relpath: str
+    geom_kind: str
+    status: Literal["VERIFIED", "SKIPPED_STANDING_HOLD"]
+    max_abs_err_m: float
+
+
+@dataclass(frozen=True, slots=True)
+class FloatingBasePoseAudit:
+    """Result of validating an SE(3) floating-base pose in z_up_rh / SI."""
+
+    position_m: tuple[float, float, float]
+    quat_wxyz: tuple[float, float, float, float]
+    quat_norm: float
+    frame_id: str
+    units: str
+
+
+@dataclass(frozen=True, slots=True)
+class SpatialRigorReceiptV1:
+    """Tamper-evident canonical JSON receipt for spatial rigor audits."""
+
+    schema_version: str
+    coordinate_frame: str
+    units: str
+    inertia_audits: tuple[SpatialInertiaAudit, ...]
+    extent_audits: tuple[ExtentParityAudit, ...]
+    rotational_ke_samples_j: tuple[float, ...]
+    active_holds: tuple[str, ...]
+    epic_ready_to_close: bool
+    receipt_sha256: str
+
+    def canonical_payload(self) -> dict[str, Any]:
+        """Return the canonical dictionary excluding the digest field."""
+        d = asdict(self)
+        d.pop("receipt_sha256", None)
+        d["inertia_audits"] = [
+            {
+                **ia,
+                "mass_kg": _nz(ia["mass_kg"]),
+                "principal_moments_kgm2": [
+                    _nz(m) for m in ia["principal_moments_kgm2"]
+                ],
+                "triangle_margin_kgm2": _nz(ia["triangle_margin_kgm2"]),
+            }
+            for ia in d["inertia_audits"]
+        ]
+        d["extent_audits"] = [
+            {**ea, "max_abs_err_m": _nz(ea["max_abs_err_m"])}
+            for ea in d["extent_audits"]
+        ]
+        d["rotational_ke_samples_j"] = [_nz(v) for v in self.rotational_ke_samples_j]
+        return d
+
+    def to_canonical_json(self) -> str:
+        """Serialize the canonical payload as RFC-8259 sorted JSON."""
+        return json.dumps(self.canonical_payload(), sort_keys=True, allow_nan=False)
+
+
+def validate_spatial_inertia(
+    link_name: str, mass_kg: float, inertia_body_kgm2: object
+) -> SpatialInertiaAudit:
+    """Validate positive mass, symmetry, SPD, and 3D triangle inequality.
+
+    Precondition: asymmetry is checked against absolute ``TOL = 1e-12``;
+    the triangle margin bound scales as ``TOL * max(1.0, I3)``.
+    """
+    _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
+    mass = _real_float("mass_kg", mass_kg)
+    _req(mass > 0.0, f"mass_kg must be positive for {link_name}", val=mass)
+    inertia = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
+    asym = float(np.max(np.abs(inertia - inertia.T)))
+    _req(asym <= TOL, f"inertia for {link_name} is asymmetric ({asym})", val=asym)
+    eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
+    l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
+    _req(l1 > 0.0, f"{link_name} not SPD ({l1})", val=l1)
+    margin = float(l1 + l2 - l3)
+    msg = f"3D inertia triangle inequality violated for {link_name}: {margin}"
+    # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
+    # (thin-rod / lamina) boundary, so admit it within a magnitude-scaled bound.
+    _req(margin >= -TOL * max(1.0, l3), msg, InertiaTriangleInequalityError, margin)
+    return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), margin, True)
+
+
+def verify_urdf_mjcf_extent_parity(
+    geom_kind: str,
+    urdf_extents_m: object,
+    mjcf_size_m: object,
+    *,
+    asset_relpath: str,
+    allow_held_skip: bool = True,
+) -> ExtentParityAudit:
+    """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary.
+
+    Precondition: half-extent parity error is checked against absolute
+    ``TOL = 1e-12`` m.
+    """
+    _validate_asset_relpath(asset_relpath)
+    _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
+    _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
+    if _is_held_16387(asset_relpath):
+        msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
+        _req(allow_held_skip, msg, HeldAssetBoundaryError)
+        return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
+    shape = (3,) if geom_kind == "box" else (2,)
+    urdf = _real_array("urdf_extents_m", urdf_extents_m, shape)
+    mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
+    _req(bool(np.all(urdf > 0.0)) and bool(np.all(mjcf > 0.0)), "extents <= 0")
+    exp = (
+        0.5 * urdf
+        if geom_kind == "box"
+        else np.array([urdf[0], 0.5 * urdf[1]], dtype=np.float64)
+    )
+    err = float(np.max(np.abs(mjcf - exp)))
+    msg = f"URDF-to-MJCF half-extent parity failed for {geom_kind}: err={err}"
+    _req(err <= TOL, msg, ExtentConversionParityError, err)
+    return ExtentParityAudit(asset_relpath, geom_kind, "VERIFIED", err)
+
+
+def compute_rotated_rotational_ke_j(
+    rotation_wb: object, inertia_body_kgm2: object, omega_world_rad_s: object
+) -> float:
+    """Compute 0.5 * omega_W^T (R I_B R^T) omega_W on right-handed SO(3).
+
+    Precondition: orthogonality, ``det(R) == +1``, and inertia symmetry are
+    checked against absolute ``TOL = 1e-12``.
+    """
+    rot = _real_array("rotation_wb", rotation_wb, (3, 3))
+    inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
+    omega_w = _real_array("omega_world_rad_s", omega_world_rad_s, (3,))
+    ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3, dtype=np.float64))))
+    _req(ortho_err <= TOL, f"not orthogonal ({ortho_err})", RightHandedFrameError)
+    det_r = float(np.linalg.det(rot))
+    msg = f"rotation_wb must be right-handed SO(3) (det={det_r})"
+    _req(abs(det_r - 1.0) <= TOL, msg, RightHandedFrameError, det_r)
+    _req(float(np.max(np.abs(inertia_b - inertia_b.T))) <= TOL, "asymmetric inertia")
+    ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
+    omega_b = rot.T @ omega_w
+    ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
+    # Both forms are mathematically identical; bound roundoff relative to the
+    # magnitude scale |omega|^2 * ||I|| rather than with an absolute epsilon.
+    scale = float(omega_w @ omega_w) * float(np.linalg.norm(inertia_b))
+    inv_tol = TOL * max(1.0, scale)
+    _req(abs(ke_w - ke_b) <= inv_tol and ke_w >= -inv_tol, "Frame-invariance failed")
+    ke_w = max(ke_w, 0.0)
+    return ke_w
+
+
+def validate_floating_base_pose(
+    position_m: object,
+    quat_wxyz: object,
+    *,
+    frame_id: str = FRAME_ID,
+    units: str = UNITS,
+) -> FloatingBasePoseAudit:
+    """Validate SE(3) floating-base position and scalar-first unit quaternion.
+
+    Precondition: quaternion unit-norm error is checked against absolute
+    ``TOL = 1e-12``.
+    """
+    _req(frame_id == FRAME_ID, f"frame_id must be {FRAME_ID!r}, got {frame_id!r}")
+    _req(units == UNITS, f"units must be {UNITS!r}, got {units!r}")
+    pos = _real_array("position_m", position_m, (3,))
+    quat = _real_array("quat_wxyz", quat_wxyz, (4,))
+    qnorm = float(np.linalg.norm(quat))
+    msg = f"quat_wxyz must be a unit quaternion on S^3 (norm={qnorm})"
+    _req(abs(qnorm - 1.0) <= TOL, msg, QuaternionManifoldError, qnorm)
+    p = (float(pos[0]), float(pos[1]), float(pos[2]))
+    q = (float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3]))
+    return FloatingBasePoseAudit(p, q, qnorm, frame_id, units)
+
+
+def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
+    """Validate inertia audit types/finiteness, and inequalities when passing."""
+    _req(
+        isinstance(audit.passed, bool),
+        f"receipt: passed flag must be bool for {audit.link_name}",
+        val=audit.passed,
+    )
+    name = audit.link_name
+    _req(isinstance(name, str) and bool(name.strip()), "receipt: bad link_name")
+    mass = _real_float("mass_kg", audit.mass_kg)
+    moments = audit.principal_moments_kgm2
+    _req(
+        isinstance(moments, (tuple, list)) and len(moments) == 3,
+        f"receipt: bad principal moments for {name}",
+    )
+    vals = tuple(_real_float("principal_moment", m) for m in moments)
+    margin = _real_float("triangle_margin_kgm2", audit.triangle_margin_kgm2)
+    if not audit.passed:
+        return
+    _req(mass > 0.0, f"receipt: non-positive mass_kg for {name}", val=mass)
+    _req(
+        all(m > 0.0 for m in vals),
+        f"receipt: non-positive principal moment for {name}",
+        val=vals,
+    )
+    l1, l2, l3 = sorted(vals)
+    actual_margin = l1 + l2 - l3
+    scale = max(1.0, l3)
+    _req(
+        actual_margin >= -TOL * scale
+        and margin >= -TOL * scale
+        and abs(margin - actual_margin) <= TOL * scale,
+        f"receipt: triangle margin violated for {name}",
+        InertiaTriangleInequalityError,
+        margin,
+    )
+
+
+def _check_extent_audit(audit: ExtentParityAudit) -> None:
+    """Re-check an extent audit's path, kind, status, hold boundary, and error."""
+    _validate_asset_relpath(audit.asset_relpath, "receipt: ")
+    _req(
+        audit.geom_kind in _VALID_GEOM_KINDS,
+        f"receipt: bad geom_kind {audit.geom_kind!r}",
+    )
+    _req(
+        audit.status in _VALID_EXTENT_STATUSES,
+        f"receipt: bad extent status {audit.status!r}",
+    )
+    err = _real_float("max_abs_err_m", audit.max_abs_err_m)
+    _req(
+        err >= 0.0,
+        f"receipt: bad parity error for {audit.asset_relpath}",
+        val=err,
+    )
+    held = _is_held_16387(audit.asset_relpath)
+    if audit.status == "VERIFIED":
+        _req(
+            not held,
+            f"receipt: held #16387 asset cannot be VERIFIED: {audit.asset_relpath}",
+            HeldAssetBoundaryError,
+            audit.asset_relpath,
+        )
+        _req(
+            err <= TOL,
+            f"receipt: parity error {err} exceeds tolerance for {audit.asset_relpath}",
+            ExtentConversionParityError,
+            err,
+        )
+    else:
+        _req(
+            held,
+            f"receipt: non-held asset cannot be SKIPPED_STANDING_HOLD: {audit.asset_relpath}",
+            HeldAssetBoundaryError,
+            audit.asset_relpath,
+        )
+        _req(
+            err == 0.0,
+            f"receipt: SKIPPED_STANDING_HOLD must have max_abs_err_m == 0.0 for {audit.asset_relpath}",
+            val=err,
+        )
+
+
+def _validated_receipt_contents(
+    inertia_audits: object,
+    extent_audits: object,
+    rotational_ke_samples_j: object,
+    active_holds: object,
+) -> tuple[tuple[float, ...], tuple[str, ...], bool]:
+    """Re-check every receipt input and recompute the ready verdict from them."""
+    for label, seq in (
+        ("inertia_audits", inertia_audits),
+        ("extent_audits", extent_audits),
+        ("rotational_ke_samples_j", rotational_ke_samples_j),
+        ("active_holds", active_holds),
+    ):
+        _req(
+            isinstance(seq, (tuple, list)),
+            f"{label} must be a sequence of audits or samples",
+            val=type(seq).__name__,
+        )
+    inertia_items = tuple(cast(Any, inertia_audits))
+    extent_items = tuple(cast(Any, extent_audits))
+    for inertia_audit in inertia_items:
+        _req(
+            isinstance(inertia_audit, SpatialInertiaAudit),
+            "inertia audit has bad type",
+        )
+        _check_inertia_audit(inertia_audit)
+    for extent_audit in extent_items:
+        _req(
+            isinstance(extent_audit, ExtentParityAudit),
+            "extent audit has bad type",
+        )
+        _check_extent_audit(extent_audit)
+    ke = tuple(
+        _nz(_real_float("ke", k)) for k in tuple(cast(Any, rotational_ke_samples_j))
+    )
+    _req(
+        all(k >= 0.0 for k in ke),
+        "receipt: rotational KE samples must be non-negative",
+        val=ke,
+    )
+    _req(
+        all(isinstance(h, str) for h in tuple(cast(Any, active_holds))),
+        "active_holds must contain only strings",
+    )
+    holds = cast(tuple[str, ...], tuple(cast(Any, active_holds)))
+    ready = (
+        len(holds) == 0
+        and len(inertia_items) > 0
+        and len(extent_items) > 0
+        and all(a.passed for a in inertia_items)
+        and all(a.status == "VERIFIED" for a in extent_items)
+    )
+    return ke, holds, ready
+
+
+def build_spatial_rigor_receipt(
+    *,
+    inertia_audits: tuple[SpatialInertiaAudit, ...],
+    extent_audits: tuple[ExtentParityAudit, ...],
+    rotational_ke_samples_j: tuple[float, ...],
+    active_holds: tuple[str, ...] = (),
+) -> SpatialRigorReceiptV1:
+    """Build a deterministic, hold-aware SHA-256 receipt for spatial audits."""
+    ke, holds, ready = _validated_receipt_contents(
+        inertia_audits, extent_audits, rotational_ke_samples_j, active_holds
+    )
+    i_audits, e_audits = tuple(inertia_audits), tuple(extent_audits)
+    draft = SpatialRigorReceiptV1(
+        "spatial_rigor_receipt_v1",
+        FRAME_ID,
+        UNITS,
+        i_audits,
+        e_audits,
+        ke,
+        holds,
+        ready,
+        "",
+    )
+    digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
+    _req(digest != EMPTY_SHA256 and len(digest) == 64, "Invalid SHA-256 digest")
+    return replace(draft, receipt_sha256=digest)
+
+
+def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
+    """Verify receipt integrity, recomputing every verdict from its inputs.
+
+    A correct digest alone is not sufficient: a directly constructed receipt
+    can be sealed with a valid SHA-256, so the schema/frame/units, every
+    audit, the KE samples, and the ``epic_ready_to_close`` flag are all
+    re-checked here. Any forged or malformed content verifies as False.
+    """
+    _req(
+        isinstance(receipt, SpatialRigorReceiptV1),
+        "receipt must be a SpatialRigorReceiptV1",
+        val=type(receipt).__name__,
+    )
+    if not isinstance(receipt.receipt_sha256, str):
+        return False
+    try:
+        _req(
+            receipt.schema_version == "spatial_rigor_receipt_v1"
+            and receipt.coordinate_frame == FRAME_ID
+            and receipt.units == UNITS,
+            "receipt metadata mismatch",
+        )
+        _req(
+            isinstance(receipt.epic_ready_to_close, bool),
+            "receipt ready flag must be bool",
+        )
+        _, _, ready = _validated_receipt_contents(
+            receipt.inertia_audits,
+            receipt.extent_audits,
+            receipt.rotational_ke_samples_j,
+            receipt.active_holds,
+        )
+        _req(
+            receipt.epic_ready_to_close == ready,
+            "receipt ready flag does not match recomputed verdict",
+        )
+        expected = hashlib.sha256(
+            receipt.to_canonical_json().encode("utf-8")
+        ).hexdigest()
+    except (SpatialGateContractError, TypeError, ValueError, AttributeError):
+        return False
+    return hmac.compare_digest(expected, receipt.receipt_sha256)

@@ -1,0 +1,720 @@
+"""Failing-first offline TDD suite for UpstreamDrift#16527 spatial inertia & extent gate."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import replace
+from typing import Any, cast
+
+import numpy as np
+import pytest
+
+from src.shared.python.physics.spatial_inertia_extent_gate import (
+    EMPTY_SHA256,
+    FRAME_ID,
+    UNITS,
+    ExtentConversionParityError,
+    ExtentParityAudit,
+    HeldAssetBoundaryError,
+    InertiaTriangleInequalityError,
+    QuaternionManifoldError,
+    RightHandedFrameError,
+    SpatialGateContractError,
+    SpatialInertiaAudit,
+    SpatialRigorReceiptV1,
+    build_spatial_rigor_receipt,
+    compute_rotated_rotational_ke_j,
+    validate_floating_base_pose,
+    validate_spatial_inertia,
+    verify_spatial_receipt_digest,
+    verify_urdf_mjcf_extent_parity,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _check(condition: bool, message: str) -> None:
+    """python -O safe assertion helper (zero bare assert dependency)."""
+    if not condition:
+        raise AssertionError(message)
+
+
+def test_ac01_inertia_accepts_physical_box_and_rejects_spd_triangle_violation() -> None:
+    """AC-01: Uniform 2 kg box (0.2 x 0.3 x 0.4 m) passes; SPD diag(0.02, 0.02, 0.05) fails."""
+    # Exact box moments: Ixx = 2/12*(0.09+0.16)=0.25/6, Iyy = 0.20/6, Izz = 0.13/6
+    valid_inertia = np.diag(
+        np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0], dtype=np.float64)
+    )
+    audit = validate_spatial_inertia("pelvis", 2.0, valid_inertia)
+    _check(audit.passed is True, "Valid uniform box inertia should pass")
+    _check(
+        abs(audit.triangle_margin_kgm2 - (0.08 / 6.0)) <= 1.0e-12,
+        f"Unexpected triangle margin: {audit.triangle_margin_kgm2}",
+    )
+
+    # Strictly SPD (all eigenvalues > 0), yet unphysical: 0.02 + 0.02 < 0.05
+    unphysical_spd = np.diag(np.array([0.02, 0.02, 0.05], dtype=np.float64))
+    with pytest.raises(InertiaTriangleInequalityError, match="triangle"):
+        validate_spatial_inertia("upper_shank_r", 1.5, unphysical_spd)
+
+
+def test_ac02_ac03_urdf_to_mjcf_half_extents_and_held_driver_head_boundary() -> None:
+    """AC-02/AC-03: Enforces half-extent conversion and protects held driver-head-460cc.xml."""
+    box_ok = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.40, 0.20, 0.60], dtype=np.float64),
+        np.array([0.20, 0.10, 0.30], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(
+        box_ok.status == "VERIFIED" and box_ok.max_abs_err_m <= 1.0e-12,
+        "Box parity failed",
+    )
+
+    cyl_ok = verify_urdf_mjcf_extent_parity(
+        "cylinder",
+        np.array([0.04, 0.50], dtype=np.float64),
+        np.array([0.04, 0.25], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(
+        cyl_ok.status == "VERIFIED" and cyl_ok.max_abs_err_m <= 1.0e-12,
+        "Cylinder failed",
+    )
+
+    # Unhalved URDF length leaked into MJCF half-length must fail loud
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "capsule",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04, 0.50], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+        )
+
+    # Standing hold #16387 skip in read-only audit vs hard refusal when skip disabled
+    held_skip = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.10, 0.10, 0.10], dtype=np.float64),
+        np.array([0.05, 0.05, 0.05], dtype=np.float64),
+        asset_relpath="assets/club_heads/driver-head-460cc.xml",
+        allow_held_skip=True,
+    )
+    _check(
+        held_skip.status == "SKIPPED_STANDING_HOLD",
+        f"Unexpected status: {held_skip.status}",
+    )
+
+    with pytest.raises(HeldAssetBoundaryError, match="16387"):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([0.10, 0.10, 0.10], dtype=np.float64),
+            np.array([0.05, 0.05, 0.05], dtype=np.float64),
+            asset_relpath="assets/club_heads/driver-head-460cc.xml",
+            allow_held_skip=False,
+        )
+
+
+def test_ac04_right_handed_so3_and_rotated_anisotropic_rotational_ke() -> None:
+    """AC-04: Rz(pi/2) swaps X/Y principal moments (10.0 J vs unrotated 5.0 J); rejects det=-1."""
+    inertia_body = np.diag(np.array([0.10, 0.20, 0.25], dtype=np.float64))
+    rz_90 = np.array(
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    omega_world = np.array([10.0, 0.0, 0.0], dtype=np.float64)
+    ke_j = compute_rotated_rotational_ke_j(rz_90, inertia_body, omega_world)
+    _check(abs(ke_j - 10.0) <= 1.0e-12, f"Expected 10.0 J under Rz(pi/2), got {ke_j}")
+
+    reflection_lh = np.diag(np.array([1.0, -1.0, 1.0], dtype=np.float64))
+    with pytest.raises(RightHandedFrameError, match="right-handed"):
+        compute_rotated_rotational_ke_j(reflection_lh, inertia_body, omega_world)
+
+
+def test_ac05_se3_quaternion_manifold_and_pre_coercion_hygiene() -> None:
+    """AC-05: Unit scalar-first quaternion passes; unnormalized/bool/NaN/Inf/bad-frame fail."""
+    pos = np.array([0.0, 0.0, 0.95], dtype=np.float64)
+    quat_ok = np.array([0.5, 0.5, 0.5, 0.5], dtype=np.float64)
+    pose_ok = validate_floating_base_pose(pos, quat_ok, frame_id="z_up_rh", units="SI")
+    _check(
+        abs(pose_ok.quat_norm - 1.0) <= 1.0e-12, "Normalized quaternion check failed"
+    )
+
+    with pytest.raises(QuaternionManifoldError, match="unit quaternion"):
+        validate_floating_base_pose(
+            pos,
+            np.array([1.0, 0.2, 0.0, 0.0], dtype=np.float64),
+            frame_id="z_up_rh",
+            units="SI",
+        )
+
+    for bad_mass in (True, np.bool_(True), float("nan"), float("inf"), -1.0):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia(
+                "thorax",
+                cast(Any, bad_mass),
+                np.diag(np.array([0.10, 0.12, 0.15], dtype=np.float64)),
+            )
+
+    with pytest.raises(SpatialGateContractError, match="z_up_rh"):
+        validate_floating_base_pose(pos, quat_ok, frame_id="y_up_rh", units="SI")
+
+
+def test_ac06_deterministic_sha256_receipt_and_16387_hold_lock() -> None:
+    """AC-06: Canonical JSON receipt is order-independent, tamper-evident, and hold-aware."""
+    inertia_ok = validate_spatial_inertia(
+        "pelvis",
+        2.0,
+        np.diag(np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0], dtype=np.float64)),
+    )
+    extent_ok = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.4, 0.2, 0.6], dtype=np.float64),
+        np.array([0.2, 0.1, 0.3], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+
+    r1 = build_spatial_rigor_receipt(
+        inertia_audits=(inertia_ok,),
+        extent_audits=(extent_ok,),
+        rotational_ke_samples_j=(-0.0, 10.0),
+        active_holds=("#16387",),
+    )
+    r2 = build_spatial_rigor_receipt(
+        inertia_audits=(inertia_ok,),
+        extent_audits=(extent_ok,),
+        rotational_ke_samples_j=(0.0, 10.0),
+        active_holds=("#16387",),
+    )
+    _check(r1.receipt_sha256 == r2.receipt_sha256, "-0.0 vs +0.0 digest drift")
+    _check(
+        r1.receipt_sha256 != EMPTY_SHA256 and len(r1.receipt_sha256) == 64,
+        "Bad SHA-256",
+    )
+    _check(
+        verify_spatial_receipt_digest(r1) is True, "Receipt self-verification failed"
+    )
+    _check(
+        r1.epic_ready_to_close is False,
+        "Epic must remain open while #16387 is held",
+    )
+
+    payload = json.loads(r1.to_canonical_json())
+    _check(
+        payload["coordinate_frame"] == "z_up_rh" and payload["units"] == "SI",
+        "Bad metadata",
+    )
+
+
+def test_review_large_scale_rotational_ke_uses_scaled_tolerance() -> None:
+    """Frame invariance must hold for large magnitudes (roundoff only)."""
+    rng = np.random.default_rng(16527)
+    for _ in range(200):
+        q, _r = np.linalg.qr(rng.normal(size=(3, 3)))
+        if np.linalg.det(q) < 0.0:
+            q[:, 0] = -q[:, 0]
+        a = rng.normal(size=(3, 3)) * 1.0e3
+        inertia = a @ a.T + np.eye(3) * 1.0e3
+        omega = rng.normal(size=3) * 1.0e3
+        ke = compute_rotated_rotational_ke_j(q, inertia, omega)
+        _check(ke >= 0.0, "Rotational KE must be non-negative")
+
+
+def test_review_empty_audits_never_mark_epic_ready() -> None:
+    """A receipt with no inertia or extent audits must not be ready to close."""
+    receipt = build_spatial_rigor_receipt(
+        inertia_audits=(), extent_audits=(), rotational_ke_samples_j=()
+    )
+    _check(receipt.epic_ready_to_close is False, "Vacuous receipt marked ready")
+
+
+def test_review_degenerate_thin_rod_triangle_boundary_is_realizable() -> None:
+    """I3 == I1 + I2 is a physically realizable (planar) rigid-body boundary."""
+    audit = validate_spatial_inertia(
+        "thin_rod", 1.0, np.diag(np.array([0.01, 0.01, 0.02], dtype=np.float64))
+    )
+    _check(audit.passed is True, "Degenerate triangle boundary rejected")
+    with pytest.raises(InertiaTriangleInequalityError):
+        validate_spatial_inertia(
+            "bad", 1.0, np.diag(np.array([0.01, 0.01, 0.0201], dtype=np.float64))
+        )
+
+
+def test_review_ragged_input_never_leaks_raw_value_error() -> None:
+    """Ragged matrices must raise the contract error, never a bare ValueError."""
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("ragged", 1.0, [[1, 0, 0], [0, 1], [0, 0, 1]])
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            [[1, 0, 0], [0, 1]], np.eye(3, dtype=np.float64), [1, 1, 1]
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose([[0, 0], [0, 0]], [1.0, 0.0, 0.0, 0.0])
+
+
+def _verified_extent_audit() -> ExtentParityAudit:
+    """Return a genuinely verified extent audit for receipt-builder tests."""
+    return verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.4, 0.2, 0.6], dtype=np.float64),
+        np.array([0.2, 0.1, 0.3], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+
+
+def _verified_inertia_audit() -> SpatialInertiaAudit:
+    """Return a genuinely verified inertia audit for receipt-builder tests."""
+    return validate_spatial_inertia(
+        "pelvis",
+        2.0,
+        np.diag(np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0], dtype=np.float64)),
+    )
+
+
+@pytest.mark.parametrize(
+    "forged_inertia",
+    [
+        SpatialInertiaAudit("bad", -1.0, (0.1, 0.1, 0.15), 0.05, True),
+        SpatialInertiaAudit("bad", 1.0, (-1.0, -1.0, 5.0), 1.0, True),
+        SpatialInertiaAudit("bad", 1.0, (0.02, 0.02, 0.05), -0.01, True),
+        SpatialInertiaAudit("bad", 1.0, (0.02, 0.02, 0.05), 0.5, True),
+        SpatialInertiaAudit("bad", cast(Any, True), (0.1, 0.1, 0.15), 0.05, True),
+    ],
+    ids=[
+        "negative-mass",
+        "negative-moment",
+        "violated-margin",
+        "forged-positive-margin",
+        "bool-mass",
+    ],
+)
+def test_review_forged_inertia_audit_cannot_build_receipt(
+    forged_inertia: SpatialInertiaAudit,
+) -> None:
+    """A self-declared passing inertia audit must be re-checked by the builder."""
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(forged_inertia,),
+            extent_audits=(_verified_extent_audit(),),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+
+def test_review_forged_extent_and_ke_cannot_build_receipt() -> None:
+    """A 99 m parity error, bool error, or negative KE sample must be refused."""
+    forged_extent = ExtentParityAudit("a.xml", "box", "VERIFIED", 99.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    bool_extent = ExtentParityAudit("a.xml", "box", "VERIFIED", cast(Any, False))
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(bool_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(_verified_extent_audit(),),
+            rotational_ke_samples_j=(-5.0,),
+        )
+
+
+def test_review_failed_audit_stays_recordable_but_never_ready() -> None:
+    """An honestly failing audit must still be recordable, and can never be ready."""
+    failed = SpatialInertiaAudit("bad", 1.0, (0.02, 0.02, 0.05), -0.01, False)
+    receipt = build_spatial_rigor_receipt(
+        inertia_audits=(failed,),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(0.0,),
+    )
+    _check(receipt.epic_ready_to_close is False, "Failed audit marked ready")
+
+
+def test_review_receipt_api_type_guards() -> None:
+    """None arguments must raise the contract error, not TypeError/AttributeError."""
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=cast(Any, None),
+            extent_audits=(),
+            rotational_ke_samples_j=(),
+        )
+    with pytest.raises(SpatialGateContractError):
+        verify_spatial_receipt_digest(cast(Any, None))
+
+
+def _sealed_forged_receipt(**overrides: Any) -> SpatialRigorReceiptV1:
+    """Build a directly-constructed receipt sealed with a correct digest."""
+    fields: dict[str, Any] = {
+        "schema_version": "spatial_rigor_receipt_v1",
+        "coordinate_frame": FRAME_ID,
+        "units": UNITS,
+        "inertia_audits": (
+            SpatialInertiaAudit("bad", -1.0, (-1.0, -1.0, 5.0), -7.0, True),
+        ),
+        "extent_audits": (ExtentParityAudit("a.xml", "box", "VERIFIED", 99.0),),
+        "rotational_ke_samples_j": (-5.0,),
+        "active_holds": (),
+        "epic_ready_to_close": True,
+        "receipt_sha256": "",
+    }
+    fields.update(overrides)
+    draft = SpatialRigorReceiptV1(**fields)
+    try:
+        digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
+    except ValueError:
+        digest = "0" * 64
+    return replace(draft, receipt_sha256=digest)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"rotational_ke_samples_j": (cast(Any, True),)},
+        {"rotational_ke_samples_j": (float("nan"),)},
+        {"schema_version": "forged_v99"},
+        {"coordinate_frame": "y_up_rh"},
+        {"units": "imperial"},
+        {"epic_ready_to_close": cast(Any, 1)},
+    ],
+    ids=["forged-audits", "bool-ke", "nan-ke", "schema", "frame", "units", "int-ready"],
+)
+def test_review_verify_recomputes_verdicts_and_refuses_forged_receipt(
+    overrides: dict[str, Any],
+) -> None:
+    """A correctly sealed but forged receipt must never verify as ready."""
+    forged = _sealed_forged_receipt(**overrides)
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "Forged receipt verified by digest alone",
+    )
+
+
+def test_review_verify_refuses_ready_flip_under_active_hold() -> None:
+    """Recomputing the verdict must catch a ready flip sealed with a new digest."""
+    honest = build_spatial_rigor_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=("#16387",),
+    )
+    flipped = replace(honest, epic_ready_to_close=True, receipt_sha256="")
+    resealed = replace(
+        flipped,
+        receipt_sha256=hashlib.sha256(
+            flipped.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+    _check(
+        verify_spatial_receipt_digest(resealed) is False,
+        "Ready flip under an active hold verified",
+    )
+    _check(
+        verify_spatial_receipt_digest(honest) is True,
+        "Honest receipt no longer verifies",
+    )
+
+
+def test_review_held_asset_verified_forgery_refused_in_builder_and_verifier() -> None:
+    """Blocker 1: Held #16387 asset with VERIFIED must not build or verify True."""
+    forged_held = ExtentParityAudit(
+        "models/driver-head-460cc.xml", "box", "VERIFIED", 0.0
+    )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged_held,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(forged_held,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        "Forged VERIFIED on held #16387 asset verified True",
+    )
+
+    held_skip = ExtentParityAudit(
+        "models/driver-head-460cc.xml", "box", "SKIPPED_STANDING_HOLD", 0.0
+    )
+    honest_skip = build_spatial_rigor_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(held_skip,),
+        rotational_ke_samples_j=(1.0,),
+    )
+    _check(
+        honest_skip.epic_ready_to_close is False,
+        "SKIPPED_STANDING_HOLD must never count toward epic_ready_to_close",
+    )
+    _check(
+        verify_spatial_receipt_digest(honest_skip) is True,
+        "Honest SKIPPED_STANDING_HOLD receipt should verify",
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_extent",
+    [
+        ExtentParityAudit("models/golfer.xml", "box", cast(Any, "BOGUS"), 0.0),
+        ExtentParityAudit("models/golfer.xml", "sphere", "VERIFIED", 0.0),
+        ExtentParityAudit("", "box", "VERIFIED", 0.0),
+        ExtentParityAudit("   ", "box", "VERIFIED", 0.0),
+        ExtentParityAudit("models/golfer.xml", "box", "SKIPPED_STANDING_HOLD", 0.0),
+        ExtentParityAudit(
+            "models/driver-head-460cc.xml", "box", "SKIPPED_STANDING_HOLD", 1.0e-13
+        ),
+    ],
+    ids=[
+        "bogus-status",
+        "bogus-geom-kind",
+        "empty-path",
+        "blank-path",
+        "skip-on-non-held",
+        "nonzero-err-on-skip",
+    ],
+)
+def test_review_extent_audit_status_kind_and_path_validated(
+    bad_extent: ExtentParityAudit,
+) -> None:
+    """Blocker 2: ExtentParityAudit status, geom_kind, path, and skip error are checked."""
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(bad_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(bad_extent,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=bad_extent.status == "VERIFIED",
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged extent audit {bad_extent!r} verified True",
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_non_passing",
+    [
+        SpatialInertiaAudit("bad", float("nan"), (0.1, 0.1, 0.15), 0.05, False),
+        SpatialInertiaAudit("bad", 1.0, (float("inf"), 0.1, 0.15), 0.05, False),
+        SpatialInertiaAudit("bad", 1.0, (0.1, 0.1, 0.15), float("nan"), False),
+        SpatialInertiaAudit("", 1.0, (0.1, 0.1, 0.15), 0.05, False),
+        SpatialInertiaAudit("bad", cast(Any, True), (0.1, 0.1, 0.15), 0.05, False),
+    ],
+    ids=["nan-mass", "inf-moment", "nan-margin", "empty-name", "bool-mass"],
+)
+def test_review_non_passing_inertia_audit_still_validates_finiteness_and_types(
+    bad_non_passing: SpatialInertiaAudit,
+) -> None:
+    """Blocker 3: Non-passing inertia audit with NaN/bad types raises SpatialGateContractError."""
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(bad_non_passing,),
+            extent_audits=(_verified_extent_audit(),),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+
+def test_review_canonical_digest_normalizes_negative_zero_in_audit_floats() -> None:
+    """Should-fix 4: -0.0 and 0.0 in extent/inertia audit floats yield identical digests."""
+    e_neg = ExtentParityAudit("models/golfer.xml", "box", "VERIFIED", -0.0)
+    e_pos = ExtentParityAudit("models/golfer.xml", "box", "VERIFIED", 0.0)
+    i_neg = SpatialInertiaAudit("thin_rod", 1.0, (0.01, 0.01, 0.02), -0.0, True)
+    i_pos = SpatialInertiaAudit("thin_rod", 1.0, (0.01, 0.01, 0.02), 0.0, True)
+    r_neg = build_spatial_rigor_receipt(
+        inertia_audits=(i_neg,),
+        extent_audits=(e_neg,),
+        rotational_ke_samples_j=(0.0,),
+    )
+    r_pos = build_spatial_rigor_receipt(
+        inertia_audits=(i_pos,),
+        extent_audits=(e_pos,),
+        rotational_ke_samples_j=(0.0,),
+    )
+    _check(
+        r_neg.receipt_sha256 == r_pos.receipt_sha256,
+        "-0.0 vs 0.0 in audit floats caused digest drift",
+    )
+
+
+def test_review_verify_extent_validates_kind_and_allow_held_skip_early() -> None:
+    """Should-fix 5: geom_kind and allow_held_skip bool are validated before held return."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            cast(Any, 123),
+            np.array([0.1, 0.1, 0.1], dtype=np.float64),
+            np.array([0.05, 0.05, 0.05], dtype=np.float64),
+            asset_relpath="models/driver-head-460cc.xml",
+            allow_held_skip=True,
+        )
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([0.1, 0.1, 0.1], dtype=np.float64),
+            np.array([0.05, 0.05, 0.05], dtype=np.float64),
+            asset_relpath="models/driver-head-460cc.xml",
+            allow_held_skip=cast(Any, "no"),
+        )
+
+
+def test_review_non_spd_inertia_does_not_raise_triangle_inequality_error() -> None:
+    """Nit: l1 <= 0 (non-SPD) should raise base SpatialGateContractError, not triangle error."""
+    non_spd = np.diag(np.array([-0.01, 0.1, 0.1], dtype=np.float64))
+    with pytest.raises(SpatialGateContractError) as exc_info:
+        validate_spatial_inertia("non_spd", 1.0, non_spd)
+    _check(
+        not isinstance(exc_info.value, InertiaTriangleInequalityError),
+        f"Expected base SpatialGateContractError for non-SPD, got {type(exc_info.value).__name__}",
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "models/driver-head-460cc.xml ",
+        "models/driver-head-460cc.xml\t",
+        " models/driver-head-460cc.xml",
+        "\tmodels/driver-head-460cc.xml",
+        "models/driver-head-460cc.xml\x00",
+        "models/driver-head-460cc.stl\n",
+    ],
+    ids=[
+        "trailing-space",
+        "trailing-tab",
+        "leading-space",
+        "leading-tab",
+        "trailing-nul",
+        "trailing-newline",
+    ],
+)
+def test_review_held_path_whitespace_and_control_chars_refused(bad_path: str) -> None:
+    """Review 6420390673: whitespace edges and control chars must fail closed everywhere."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([2.0, 2.0, 2.0], dtype=np.float64),
+            np.array([1.0, 1.0, 1.0], dtype=np.float64),
+            asset_relpath=bad_path,
+            allow_held_skip=True,
+        )
+
+    forged_extent = ExtentParityAudit(bad_path, "box", "VERIFIED", 0.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(forged_extent,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged extent audit with whitespace/control path {bad_path!r} verified True",
+    )
+
+
+def test_review_skipped_hold_validates_geom_kind_and_sibling_held_spellings() -> None:
+    """Non-blocking: SKIPPED_STANDING_HOLD validates geom_kind; .obj/underscore are held."""
+    bad_skip = ExtentParityAudit(
+        "models/driver-head-460cc.xml", "sphere", "SKIPPED_STANDING_HOLD", 0.0
+    )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(bad_skip,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(bad_skip,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=False,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        "SKIPPED_STANDING_HOLD with invalid geom_kind verified True",
+    )
+
+    for sibling in ("models/driver-head-460cc.obj", "models/driver_head_460cc.xml"):
+        res = verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([2.0, 2.0, 2.0], dtype=np.float64),
+            np.array([1.0, 1.0, 1.0], dtype=np.float64),
+            asset_relpath=sibling,
+            allow_held_skip=True,
+        )
+        _check(
+            res.status == "SKIPPED_STANDING_HOLD",
+            f"Expected SKIPPED_STANDING_HOLD for {sibling}, got {res.status}",
+        )
+
+
+_WINDOWS_HELD_ALIASES: tuple[str, ...] = (
+    "models/driver-head-460cc.xml.",
+    "models/driver-head-460cc.xml..",
+    "models/driver-head-460cc.xml::$DATA",
+    "models/driver-head-460cc.urdf",
+    "models/driver-head-460cc.mjcf.xml",
+    "C:driver-head-460cc.xml",
+    "c:driver-head-460cc.xml",
+)
+
+
+@pytest.mark.parametrize("alias", _WINDOWS_HELD_ALIASES)
+def test_review_windows_aliases_of_held_asset_are_held(alias: str) -> None:
+    """Blocker: spellings Windows opens as the held file must stay held (#16387).
+
+    Trailing dots and the NTFS ``::$DATA`` stream resolve to
+    ``driver-head-460cc.xml``; ``.urdf`` and ``.mjcf.xml`` share its stem.
+    """
+    full = np.array([2.0, 2.0, 2.0], dtype=np.float64)
+    half = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+    res = verify_urdf_mjcf_extent_parity(
+        "box", full, half, asset_relpath=alias, allow_held_skip=True
+    )
+    _check(
+        res.status == "SKIPPED_STANDING_HOLD",
+        f"Expected SKIPPED_STANDING_HOLD for {alias!r}, got {res.status}",
+    )
+    with pytest.raises(HeldAssetBoundaryError):
+        verify_urdf_mjcf_extent_parity(
+            "box", full, half, asset_relpath=alias, allow_held_skip=False
+        )
+    forged = ExtentParityAudit(alias, "box", "VERIFIED", 0.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(forged,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged VERIFIED on held alias {alias!r} verified True",
+    )
