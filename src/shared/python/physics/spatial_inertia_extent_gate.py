@@ -23,6 +23,7 @@ _MAX_CONTAINER_DEPTH: int = 64
 # No real rig link approaches 1e12 kg*m^2; larger moments only arise from
 # non-finite or overflowed arithmetic and are refused rather than propagated.
 _SI_INERTIA_CEILING_KGM2: float = 1.0e12
+_SMALLEST_NORMAL_M: float = float(np.finfo(np.float64).tiny)
 _HELD: tuple[str, ...] = (
     "driver-head-460cc.xml",
     "driver-head-460cc.stl",
@@ -81,7 +82,8 @@ def _frobenius_norm(arr: NDArray[np.float64]) -> float:
     peak = float(np.max(np.abs(arr)))
     if peak == 0.0:
         return 0.0
-    return peak * float(np.linalg.norm(arr / peak))
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
+        return peak * float(np.linalg.norm(arr / peak))
 
 
 def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
@@ -90,7 +92,8 @@ def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
     A bare absolute bound false-rejects roundoff-level asymmetry of large
     inertias and false-admits magnitude-relative asymmetry of tiny ones.
     """
-    asym = float(np.max(np.abs(mat - mat.T))) if mat.size else 0.0
+    with np.errstate(over="ignore", invalid="ignore"):
+        asym = float(np.max(np.abs(mat - mat.T))) if mat.size else 0.0
     return asym, TOL * _frobenius_norm(mat)
 
 
@@ -381,7 +384,8 @@ def _realizable_principal_moments(
     meaningful for a near-lamina tensor.
     """
     try:
-        eig = np.linalg.eigvalsh(0.5 * inertia + 0.5 * inertia.T)
+        with np.errstate(over="ignore", invalid="ignore"):
+            eig = np.linalg.eigvalsh(0.5 * inertia + 0.5 * inertia.T)
     except np.linalg.LinAlgError as exc:
         raise SpatialGateContractError(
             f"{label} eigenvalues are not computable", label
@@ -444,11 +448,12 @@ def validate_spatial_inertia(
             "com_offset_m is required when inertia_frame='link_origin'",
         )
         offset = _real_array("com_offset_m", com_offset_m, (3,))
-        shift = mass * (
-            float(offset @ offset) * np.eye(3, dtype=np.float64)
-            - np.outer(offset, offset)
-        )
-        inertia = inertia - shift
+        with np.errstate(over="ignore", invalid="ignore"):
+            shift = mass * (
+                float(offset @ offset) * np.eye(3, dtype=np.float64)
+                - np.outer(offset, offset)
+            )
+            inertia = inertia - shift
         _req(
             bool(np.all(np.isfinite(inertia))),
             f"origin-referenced inertia for {link_name} overflows the CoM shift",
@@ -466,7 +471,10 @@ def validate_spatial_inertia(
         val=asym,
     )
     l1, l2, l3 = _realizable_principal_moments(inertia, link_name)
-    return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), l1 + l2 - l3, True)
+    margin = _nz(l1 - (l3 - l2))
+    return SpatialInertiaAudit(
+        link_name, _nz(mass), (_nz(l1), _nz(l2), _nz(l3)), margin, True
+    )
 
 
 def verify_urdf_mjcf_extent_parity(
@@ -504,14 +512,19 @@ def verify_urdf_mjcf_extent_parity(
         msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
         _req(allow_held_skip, msg, HeldAssetBoundaryError)
         return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
-    exp = (
-        0.5 * urdf
-        if geom_kind == "box"
-        else np.array([urdf[0], 0.5 * urdf[1]], dtype=np.float64)
-    )
-    abs_diff = np.abs(mjcf - exp)
-    err = float(np.max(abs_diff))
-    rel_err = float(np.max(abs_diff / exp))
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
+        exp = (
+            0.5 * urdf
+            if geom_kind == "box"
+            else np.array([urdf[0], 0.5 * urdf[1]], dtype=np.float64)
+        )
+        _req(
+            bool(np.all(urdf >= _SMALLEST_NORMAL_M)) and bool(np.all(exp > 0.0)),
+            "extents must be at least the smallest normal float64 extent",
+        )
+        abs_diff = np.abs(mjcf - exp)
+        err = float(np.max(abs_diff))
+        rel_err = float(np.max(abs_diff / exp))
     msg = (
         f"URDF-to-MJCF half-extent parity failed for {geom_kind}: "
         f"err={err}, rel_err={rel_err}"
@@ -534,9 +547,11 @@ def compute_rotated_rotational_ke_j(
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
     inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
     omega_w = _real_array("omega_world_rad_s", omega_world_rad_s, (3,))
-    ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3, dtype=np.float64))))
+    with np.errstate(over="ignore", invalid="ignore"):
+        ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3, dtype=np.float64))))
     _req(ortho_err <= TOL, f"not orthogonal ({ortho_err})", RightHandedFrameError)
-    det_r = float(np.linalg.det(rot))
+    with np.errstate(over="ignore", invalid="ignore"):
+        det_r = float(np.linalg.det(rot))
     msg = f"rotation_wb must be right-handed SO(3) (det={det_r})"
     _req(abs(det_r - 1.0) <= TOL, msg, RightHandedFrameError, det_r)
     ke_asym, ke_asym_tol = _scaled_asymmetry(inertia_b)
@@ -545,9 +560,10 @@ def compute_rotated_rotational_ke_j(
     # return positive energy for one omega and negative for another), so the
     # realizability precondition is enforced before any energy is computed.
     _realizable_principal_moments(inertia_b, "inertia_body_kgm2")
-    ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
-    omega_b = rot.T @ omega_w
-    ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
+    with np.errstate(over="ignore", invalid="ignore"):
+        ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
+        omega_b = rot.T @ omega_w
+        ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
     # Both forms are mathematically identical; bound roundoff purely relative
     # to |omega|^2 * ||I||_F with no bare absolute floor.
     omega_norm = _frobenius_norm(omega_w)
@@ -587,7 +603,7 @@ def validate_floating_base_pose(
     _req(units == UNITS, f"units must be {UNITS!r}, got {units!r}")
     pos = _real_array("position_m", position_m, (3,))
     quat = _real_array("quat_wxyz", quat_wxyz, (4,))
-    qnorm = float(np.linalg.norm(quat))
+    qnorm = _frobenius_norm(quat)
     msg = f"quat_wxyz must be a unit quaternion on S^3 (norm={qnorm})"
     _req(abs(qnorm - 1.0) <= TOL, msg, QuaternionManifoldError, qnorm)
     p = (_nz(float(pos[0])), _nz(float(pos[1])), _nz(float(pos[2])))
@@ -637,7 +653,8 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
         val=vals,
     )
     l1, l2, l3 = vals
-    actual_margin = l1 + l2 - l3
+    with np.errstate(over="ignore", invalid="ignore"):
+        actual_margin = l1 - (l3 - l2)
     scale = l3
     _req(
         actual_margin >= -TOL * scale

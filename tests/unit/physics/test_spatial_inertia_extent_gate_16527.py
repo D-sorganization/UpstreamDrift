@@ -1378,3 +1378,51 @@ def test_audit3028b_non_string_kind_status_and_frame_refused() -> None:
             ),
             rotational_ke_samples_j=(0.0,),
         )
+
+
+def test_audit3028b_errstate_overflow_never_leaks_floatingpointerror() -> None:
+    """P0-2/P1-1 residue: caller ``errstate(all='raise')`` must not leak.
+
+    Overflow-prone arithmetic is evaluated under a local ignore-and-check
+    errstate, so extreme tensors, huge offsets, rotations and quaternions
+    fail closed as ``SpatialGateContractError`` instead of escaping as a
+    bare ``FloatingPointError``.
+    """
+    huge_asym = np.array(
+        [[1.0, 1.0e308, 0.0], [-1.0e308, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64
+    )
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("x", 1.0, huge_asym)
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "x",
+            1.0,
+            np.eye(3) * 0.2,
+            com_offset_m=np.array([1.0e200, 0.0, 0.0]),
+            inertia_frame="link_origin",
+        )
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.full((3, 3), 1.0e200), np.eye(3) * 0.1, [1.0, 0.0, 0.0]
+        )
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose([0.0, 0.0, 0.0], [1.0e200, 0.0, 0.0, 0.0])
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+            np.diag([1.0e-100, 1.0e15, 1.0e15]),
+            np.array([0.0, 1.0e150, 0.0]),
+        )
+
+
+def test_audit3028b_subnormal_extents_rejected_under_errstate() -> None:
+    """P1-1 residue: subnormal extents underflow ``0.5 * urdf`` to zero and
+    must fail closed as a contract error, never leak ``FloatingPointError``
+    or a divide-by-zero warning under a strict caller errstate."""
+    with np.errstate(all="raise"), pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [5.0e-324, 5.0e-324, 5.0e-324],
+            [5.0e-324, 5.0e-324, 5.0e-324],
+            asset_relpath="assets/box.xml",
+        )
