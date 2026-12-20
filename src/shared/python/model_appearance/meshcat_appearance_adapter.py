@@ -613,6 +613,20 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
             return _is_number_constant(elt.operand)
         return isinstance(elt, ast.Constant) and type(elt.value) in (bool, int, float)
 
+    def _joined_constant_text(expr: ast.expr) -> str | None:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, (str, bytes)):
+            return (
+                expr.value.decode("ascii", errors="ignore")
+                if isinstance(expr.value, bytes)
+                else expr.value
+            )
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            left = _joined_constant_text(expr.left)
+            right = _joined_constant_text(expr.right)
+            if left is not None and right is not None:
+                return left + right
+        return None
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and _HEX_STR.match(
@@ -640,6 +654,10 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 re.fullmatch(r"#?[0-9a-fA-F]{6}", part) for part in parts
             ) or _HEX_STR.match("".join(parts)):
                 raise MeshCatAppearanceContractError("Hex forbidden in f-string")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            joined = _joined_constant_text(node)
+            if joined is not None and _HEX_STR.match(joined.replace("_", "")):
+                raise MeshCatAppearanceContractError("Hex forbidden in concatenation")
         elif isinstance(node, ast.Call) and node.args:
             func_name = (
                 node.func.id
@@ -655,7 +673,7 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 and bool(
                     re.fullmatch(
                         r"[0-9a-fA-F]{6}([0-9a-fA-F]{2})?",
-                        first_arg.value.decode("ascii", "ignore")
+                        first_arg.value.decode("ascii", "ignore").replace("_", "")
                         if isinstance(first_arg.value, bytes)
                         else first_arg.value.replace("_", ""),
                     )

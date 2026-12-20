@@ -731,6 +731,24 @@ def test_audit_rejects_int_keyword_base16_hex() -> None:
         maa.audit_viewer_no_local_constants("PARSED = int('c89678', base=16)\n")
 
 
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "PARSED = bytes.fromhex(b'1A29_57')\n",
+        "PARSED = int(b'1A29_57', 16)\n",
+        "COLOR = '#1A295' + '7'\n",
+        "COLOR = b'#1A295' + b'7'\n",
+    ],
+)
+def test_audit_rejects_bytes_underscore_and_concatenated_hex(snippet: str) -> None:
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants(snippet)
+
+
+def test_audit_accepts_non_hex_concatenated_strings() -> None:
+    maa.audit_viewer_no_local_constants("MSG = '#1A295' + 'zz'\n")
+
+
 def test_parity_rejects_forged_cc0_collision_enabled() -> None:
     drake, pinocchio = _descriptor_pair()
     forged_slot = replace(drake.cc0_slots["head"])
