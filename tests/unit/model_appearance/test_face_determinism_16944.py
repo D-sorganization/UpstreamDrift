@@ -63,10 +63,56 @@ def test_host_whitespace_and_control_rejected(host: str) -> None:
         HostRun(host, _pin(), _score())
 
 
+# Invisible format characters (Cf), C1 controls and line/paragraph separators
+# (Zl/Zp) are all ways to make one host look like two, so they fail closed too.
+@pytest.mark.parametrize(
+    "suffix", ["\u200b", "\u200d", "\ufeff", "\u2028", "\u2029", "\x85", "\x9b"]
+)
+def test_host_invisible_characters_rejected(suffix: str) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        HostRun("node-a" + suffix, _pin(), _score())
+
+
+def test_host_duplicate_through_invisible_char_stays_distinct() -> None:
+    with pytest.raises((ValueError, TypeError)):
+        compare_host_runs([_run("node-a"), _run("node-a\u200b")])
+
+
 @pytest.mark.parametrize("build", ["4.10.0\n", " 4.10.0", "4.10.0 ", "4.10\x00.0"])
 def test_opencv_build_whitespace_rejected(build: str) -> None:
     with pytest.raises((ValueError, TypeError)):
         _pin(opencv_build=build)
+
+
+@pytest.mark.parametrize("build", ["4.10.0\u200b", "4.10.0\ufeff", "4.10.0\x9b"])
+def test_opencv_build_invisible_characters_rejected(build: str) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        _pin(opencv_build=build)
+
+
+@pytest.mark.parametrize("suffix", ["\n", "\r\n", " ", "\t"])
+def test_pin_sha256_trailing_whitespace_rejected(suffix: str) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        _pin(sface_onnx_sha256=_HEX + suffix)
+
+
+def test_pin_sha256_trailing_newline_rejected_on_template() -> None:
+    with pytest.raises((ValueError, TypeError)):
+        _pin(alignment_template_sha256=_HEX + "\n")
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400)])
+def test_oversized_numbers_are_value_errors(huge: object) -> None:
+    # An int too large for float64 must fail closed as ValueError, never
+    # leak a raw OverflowError outside the documented contract.
+    with pytest.raises(ValueError):
+        HostRun("a", _pin(), _forged_score(huge, (0.01,), True))
+    with pytest.raises(ValueError):
+        compare_host_runs([_run("a"), _run("b")], cosine_spread=huge)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        compare_host_runs([_run("a"), _run("b")], landmark_rms_spread=huge)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        DeterminismReport(("a", "b"), (), True, huge, 0.0, False)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("cosine", [True, float("nan"), float("inf"), 1.5, "0.7"])
@@ -106,9 +152,9 @@ def test_compare_rejects_bad_containers() -> None:
     with pytest.raises((ValueError, TypeError)):
         compare_host_runs({_run("a"), _run("b")})  # type: ignore[arg-type]
     with pytest.raises((ValueError, TypeError)):
-        compare_host_runs([_run("a"), object()])  # type: ignore[arg-type]
+        compare_host_runs([_run("a"), object()])  # type: ignore[list-item]
     with pytest.raises((ValueError, TypeError)):
-        compare_host_runs([_run("a"), None])  # type: ignore[arg-type]
+        compare_host_runs([_run("a"), None])  # type: ignore[list-item]
 
 
 @pytest.mark.parametrize(

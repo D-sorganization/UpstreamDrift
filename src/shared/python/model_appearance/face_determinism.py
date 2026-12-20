@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 
@@ -43,8 +44,14 @@ SFACE_ALIGNMENT_TEMPLATE: tuple[tuple[float, float], ...] = (
 DEFAULT_COSINE_SPREAD = 1e-5
 DEFAULT_LANDMARK_RMS_SPREAD = 1e-6
 SFACE_ARTIFACT_ID = "opencv_zoo_sface"
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+# Format (Cf: ZWSP/ZWJ/BOM/soft hyphen), control (Cc: C0/DEL/C1), surrogate,
+# private-use and line/paragraph-separator characters are all invisible or
+# layout-only, so two spellings of one host would compare as two hosts.
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
 def _clean_token(value: object, name: str) -> str:
@@ -52,15 +59,18 @@ def _clean_token(value: object, name: str) -> str:
         raise TypeError(f"{name} must be a string")
     if not value or value != value.strip():
         raise ValueError(f"{name} must be non-empty without surrounding whitespace")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-        raise ValueError(f"{name} must not contain control characters")
+    if any(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in value):
+        raise ValueError(f"{name} must not contain control or invisible characters")
     return value
 
 
 def _real_number(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a real number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite")
     return number
@@ -85,7 +95,7 @@ def template_digest(template: object) -> str:
         raise TypeError("alignment template must be a non-bool real numeric array")
     if raw.ndim != 2 or raw.shape[0] < 1 or raw.shape[1] != 2:
         raise ValueError("alignment template must have shape (N, 2) with N >= 1")
-    array = np.ascontiguousarray(raw.astype("<f8")) + 0.0
+    array = np.ascontiguousarray(raw.astype(np.float64) + 0.0).astype("<f8")
     if not np.isfinite(array).all():
         raise ValueError("alignment template must be a non-empty finite array")
     digest = hashlib.sha256(repr(array.shape).encode("ascii"))
@@ -94,7 +104,7 @@ def template_digest(template: object) -> str:
 
 
 def _sha(value: object, name: str) -> str:
-    if not isinstance(value, str) or not _SHA256.match(value):
+    if not isinstance(value, str) or not _SHA256.fullmatch(value):
         raise ValueError(f"{name} must be 64 lowercase hex")
     if value == _EMPTY_SHA256:
         raise ValueError(f"{name} must not be the empty-content SHA-256")
@@ -244,9 +254,13 @@ class DeterminismReport:
 def _tolerance(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite non-negative number")
-    if not math.isfinite(value) or value < 0.0:
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite non-negative number") from exc
+    if not math.isfinite(number) or number < 0.0:
         raise ValueError(f"{name} must be a finite non-negative number")
-    return float(value)
+    return number
 
 
 def compare_host_runs(
