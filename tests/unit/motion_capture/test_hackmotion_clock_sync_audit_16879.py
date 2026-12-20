@@ -7,6 +7,9 @@ about contract budgets inside the fit, not only about public call results.
 
 from __future__ import annotations
 
+import dataclasses
+import math
+
 import numpy as np
 import pytest
 
@@ -142,3 +145,57 @@ def test_one_tap_fit_needs_a_positive_session_span() -> None:
         hcs.fit_wrist_tap_clock_sync(taps, session_span_s=np.float64(0.0))
     model = hcs.fit_wrist_tap_clock_sync(taps, session_span_s=np.float64(200.0))
     assert model.meets_15ms_threshold is False
+
+
+def _seal(model: hcs.ClockSyncModelV1) -> hcs.HackMotionBundleManifestV1:
+    return hcs.build_clock_sync_bundle_manifest(
+        session_id=_SID,
+        bundle_created_rx_host_ns=200 * _G,
+        clock_sync=model,
+        swings=(),
+    )
+
+
+def test_meets_flag_is_bound_to_the_sealed_threshold() -> None:
+    """P0-1: flipping ``meets_15ms_threshold`` either way must not seal."""
+    good = hcs.fit_wrist_tap_clock_sync(_epoch_taps())
+    assert good.meets_15ms_threshold is True
+    assert good.uncertainty_s is not None and good.uncertainty_s <= 0.015
+    forged = dataclasses.replace(good, meets_15ms_threshold=False)
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)
+    sealed = _seal(good)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged)
+        )
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_threshold",
+    [None, True, math.nan, math.inf, -math.inf, 0.0, -0.001, 0.016, "0.015"],
+)
+def test_sealed_threshold_must_be_a_finite_non_widening_number(
+    bad_threshold: object,
+) -> None:
+    """P0-1: the sealed gate is a finite non-bool number in (0, 0.015]."""
+    good = hcs.fit_wrist_tap_clock_sync(_epoch_taps())
+    forged = dataclasses.replace(
+        good,
+        uncertainty_threshold_s=bad_threshold,  # type: ignore[arg-type]
+    )
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)
+
+
+def test_stricter_configured_threshold_still_seals() -> None:
+    """A fit gated below 15 ms keeps its False flag and seals/verifies."""
+    cfg = hcs.ClockSyncConfigV1(max_uncertainty_threshold_s=0.004)
+    strict = hcs.fit_wrist_tap_clock_sync(_epoch_taps(), config=cfg)
+    assert strict.meets_15ms_threshold is False
+    assert hcs.verify_bundle_manifest_digest(_seal(strict)) is True
+    forged = dataclasses.replace(strict, meets_15ms_threshold=True)
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)

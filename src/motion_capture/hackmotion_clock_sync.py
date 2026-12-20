@@ -282,6 +282,7 @@ class ClockSyncModelV1:
     drift_growth_s: float | None = None
     end_rx_host_ns: int | None = None
     end_sensor_ns: int | None = None
+    uncertainty_threshold_s: float | None = None
 
     def map_sensor_ns_to_host_offset_s(self, sensor_ns: int) -> float:
         """Map a sensor ns timestamp to its host clock offset in seconds."""
@@ -445,6 +446,7 @@ def _fit_multi_tap_ols(
         drift_growth_s=0.0,
         end_rx_host_ns=taps[-1].tap_rx_host_ns,
         end_sensor_ns=taps[-1].tap_sensor_ns,
+        uncertainty_threshold_s=mt,
     )
     for t, r in zip(taps, res, strict=True):
         mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
@@ -492,6 +494,7 @@ def fit_wrist_tap_clock_sync(
             prompt_jitter_s=pj,
             sensor_peak_jitter_s=sj,
             drift_growth_s=(ud * 1e-6) * sp,
+            uncertainty_threshold_s=mt,
         )
     return _fit_multi_tap_ols(taps, min_sp=min_sp, max_dr=max_dr, pj=pj, sj=sj, mt=mt)
 
@@ -596,6 +599,7 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             m.drift_growth_s,
             m.end_rx_host_ns,
             m.end_sensor_ns,
+            m.uncertainty_threshold_s,
             *floats,
         )
         ok_un = (
@@ -647,9 +651,15 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
         m,
     )
     _guard(unc >= rms, "uncertainty below rms residual", m)
+    thr = _fin_f(m.uncertainty_threshold_s, "uncertainty_threshold_s", json_num=True)
     _guard(
-        not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
-        "meets_15ms_threshold true above the 15 ms limit",
+        0.0 < thr <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
+        "uncertainty_threshold_s outside (0, 0.015]",
+        thr,
+    )
+    _guard(
+        m.meets_15ms_threshold == (unc <= thr),
+        "meets_15ms_threshold inconsistent with sealed threshold",
         unc,
     )
     return m
