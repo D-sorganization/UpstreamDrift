@@ -316,11 +316,32 @@ describe('ComparisonReplayViewer (#15800)', () => {
     const tokenBlock = /token:\s*\{([\s\S]*?)\}/.exec(tailwindSource)?.[1] ?? '';
     const definedTokens = new Set([...tokenBlock.matchAll(/(\w+):/g)].map((m) => m[1]));
     const usedTokens = new Set(
-      [...componentSource.matchAll(/(?:text|bg|border)-token-([a-z]+)/g)].map((m) => m[1]),
+      [...componentSource.matchAll(/(?:text|bg|border|stroke)-token-([a-z]+)/g)].map((m) => m[1]),
     );
 
     expect(usedTokens.size).toBeGreaterThan(0);
     expect([...usedTokens].filter((token) => !definedTokens.has(token))).toEqual([]);
+  });
+
+  it('draws each run skeleton with a theme-token stroke, not a hard-coded colour', () => {
+    render(<ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />);
+    const polylines = document.querySelectorAll('polyline');
+    expect(polylines).toHaveLength(2);
+    for (const polyline of polylines) {
+      expect(polyline.getAttribute('stroke')).toBeNull();
+    }
+    expect(polylines[0].getAttribute('class')).toContain('stroke-token-info');
+    expect(polylines[1].getAttribute('class')).toContain('stroke-token-warning');
+  });
+
+  it('gives the skeleton SVG an accessible name', () => {
+    render(<ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />);
+    const svg = screen.getByTestId('comparison-skeleton-svg');
+    expect(svg.getAttribute('role')).toBe('img');
+    const labelId = svg.getAttribute('aria-labelledby');
+    expect(labelId).toBeTruthy();
+    const title = labelId ? document.getElementById(labelId) : null;
+    expect(title?.textContent ?? '').toMatch(/skeleton/i);
   });
 
   it('refuses a fixture that is not allowlisted', () => {

@@ -42,6 +42,8 @@ export default {
           text: 'var(--sidekick-color-text)',
           muted: 'var(--sidekick-color-text-muted)',
           subtle: 'var(--sidekick-color-text-subtle)',
+          info: 'var(--sidekick-color-info)',
+          warning: 'var(--sidekick-color-warning)',
         },
       },
     },

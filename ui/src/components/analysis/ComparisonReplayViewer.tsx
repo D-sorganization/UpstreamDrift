@@ -361,17 +361,22 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
         data-testid="comparison-skeleton-svg"
         viewBox="0 0 200 160"
         className="h-48 w-full rounded bg-canvas"
+        role="img"
+        aria-labelledby="comparison-skeleton-svg-title"
       >
+        <title id="comparison-skeleton-svg-title">
+          Ghosted 2D skeleton overlay comparing both runs
+        </title>
         <polyline
           fill="none"
-          stroke="#38bdf8"
+          className="stroke-token-info"
           strokeWidth="3"
           strokeOpacity="0.6"
           points={toPolylinePoints(frame.skeletons2d[0])}
         />
         <polyline
           fill="none"
-          stroke="#f59e0b"
+          className="stroke-token-warning"
           strokeWidth="3"
           points={toPolylinePoints(frame.skeletons2d[1])}
         />
