@@ -348,8 +348,8 @@ def _evaluate_clip_for_valid_slot(
         span = float(ts[-1]) - float(ts[0])
     mono = bool(np.all(np.isfinite(steps)) and np.all(steps > 0.0))
     _req_c(
-        mono and math.isfinite(span) and span >= 1.20,
-        "times_s must be monotonic and >= 1.20 s",
+        mono and float(ts[0]) >= -1.0e6 and math.isfinite(span) and span >= 1.20,
+        "times_s must be monotonic, bounded, and >= 1.20 s",
     )
     jmin = _req_arr(clip.jnt_min_rad, "jnt_min_rad", 1)
     jmax = _req_arr(clip.jnt_max_rad, "jnt_max_rad", 1)

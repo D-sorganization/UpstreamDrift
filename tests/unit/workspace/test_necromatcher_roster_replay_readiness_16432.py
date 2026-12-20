@@ -498,3 +498,13 @@ def test_audit_p2_1_roster_validates_each_slot_exactly_once(
         [slot], {slot.golfer_slug: _make_replay_clip(nq=52)}, require_full_roster=False
     )
     assert calls == [slot.golfer_slug]
+
+
+def test_audit_p0_2_refuses_time_origin_below_bounded_epoch() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    shifted = dataclasses.replace(
+        base, times_s=np.asarray(base.times_s, dtype=float) - 2.0e6
+    )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, shifted)
