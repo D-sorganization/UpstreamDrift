@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+import unicodedata
 
 import numpy as np
 import math
@@ -173,10 +174,25 @@ def _validate_scale_inputs(
             f"Capture must have at least {evaluation_frames} frames to evaluate the rigid assumption; "
             f"got {capture.frames} frames"
         )
+    seen_keys: set[str] = set()
     for seg, length in nominal.items():
-        if not isinstance(seg, str) or not seg:
+        if type(seg) is not str or not seg:
             raise ValueError(
                 f"Nominal length keys must be non-empty strings; got {seg!r}"
+            )
+        # A key that changes under NFKC+strip ("femur_r ", full-width forms) can
+        # collide with its canonical twin once normalised elsewhere, silently
+        # splitting or shadowing one segment's scale (#16957 P1-2).
+        canonical = unicodedata.normalize("NFKC", seg).strip()
+        if canonical != seg:
+            raise ValueError(
+                f"Segment key {seg!r} is not a stripped NFKC-canonical identifier; "
+                f"expected {canonical!r}"
+            )
+        if canonical not in SEGMENT_DEFINITIONS:
+            raise ValueError(
+                f"Segment key {seg!r} is not a canonical segment name from "
+                "SEGMENT_DEFINITIONS"
             )
         if isinstance(length, bool) or not isinstance(
             length, (int, float, np.integer, np.floating)

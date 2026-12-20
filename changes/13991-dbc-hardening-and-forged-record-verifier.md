@@ -1,7 +1,7 @@
 ---
 issue: 13991
-summary: "DbC hardening and forged-record verifier for OpenSim segment scaling gate"
+summary: "DbC hardening, forged-record verifier and #16957 audit closure for the OpenSim segment scaling gate"
 dl_state: "in_review"
-next_step: "Merge queue decides; #13991 remains open for remaining ADR-0060 slices"
+next_step: "Independent non-Qwen exact-head PASS, then merge queue; #13991 remains open for remaining ADR-0060 slices"
 branch: "feat/upstreamdrift-13991-slice-3119"
 ---
