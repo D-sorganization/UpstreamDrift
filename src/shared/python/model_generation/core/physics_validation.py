@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """Physics Validation for URDF Models.
 
 This module provides comprehensive physics validation to catch issues
@@ -24,7 +23,7 @@ import logging  # noqa: E402
 import math  # noqa: E402
 from collections.abc import Iterable  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
-from typing import TYPE_CHECKING  # noqa: E402
+from typing import TYPE_CHECKING, Any, cast  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -161,7 +160,7 @@ class PhysicsValidator:
             satisfies_triangle_inequality=True,
         )
 
-        tensor, diagonal = self._build_inertia_tensor(inertia)
+        tensor = self._build_inertia_tensor(inertia)
 
         # Check symmetry
         if not np.allclose(tensor, tensor.T, rtol=1e-10):
@@ -176,30 +175,27 @@ class PhysicsValidator:
             return result
 
         # Triangle inequality on principal moments (ascending eigenvalues), not on
-        # the diagonal: a rotated tensor's diagonal hides a violation.
-        i1, i2, i3 = eigenvalues
-        if i1 + i2 < i3 - TRIANGLE_INEQUALITY_RTOL * abs(i3):
+        # the diagonal: a rotated tensor's diagonal hides a violation. Written as
+        # i1 < i3 - i2 so no sum can overflow float64 (i3 - i2 lies in [0, i3]).
+        i1, i2, i3 = (float(v) for v in eigenvalues)
+        if i1 < (i3 - i2) - TRIANGLE_INEQUALITY_RTOL * abs(i3):
             result.satisfies_triangle_inequality = False
             result.is_valid = False
             result.errors.append(
                 "Triangle inequality violated for principal moments: "
                 f"{i1:.6g} + {i2:.6g} < {i3:.6g}"
             )
-        # Check for very small inertia values
-        min_inertia = min(diagonal)
-        if min_inertia < 1e-9:
+        # Smallest principal moment: frame-independent, unlike min(diagonal).
+        if i1 < 1e-9:
             result.warnings.append(
-                f"Very small inertia value ({min_inertia:.2e}) may cause "
-                "numerical instability"
+                f"Very small inertia value ({i1:.2e}) may cause numerical instability"
             )
 
         return result
 
     @classmethod
-    def _build_inertia_tensor(
-        cls, inertia: Inertia
-    ) -> tuple[np.ndarray, tuple[float, float, float]]:
-        """Build the 3x3 tensor from validated components; return its diagonal.
+    def _build_inertia_tensor(cls, inertia: object) -> np.ndarray:
+        """Build the symmetric 3x3 tensor from validated components.
 
         A bool, non-numeric or non-finite entry is a caller error
         (ValueError), not a NaN-eigenvalue verdict or a numpy dtype crash.
@@ -208,14 +204,13 @@ class PhysicsValidator:
             cls._require_finite_number(getattr(inertia, name, None), name)
             for name in _INERTIA_COMPONENTS
         )
-        tensor = np.array(
+        return np.array(
             [
                 [ixx, ixy, ixz],
                 [ixy, iyy, iyz],
                 [ixz, iyz, izz],
             ]
         )
-        return tensor, (ixx, iyy, izz)
 
     @staticmethod
     def _populate_eigenvalues(
@@ -223,28 +218,37 @@ class PhysicsValidator:
     ) -> np.ndarray | None:
         """Fill eigenvalue fields on *result*; return eigenvalues or None.
 
-        On ``LinAlgError`` the result is marked invalid and None is
-        returned so the caller returns it unchanged otherwise.
+        On ``LinAlgError`` or non-finite (float64 overflow) eigenvalues the
+        result is marked invalid and None is returned.
         """
         try:
-            eigenvalues = np.linalg.eigvalsh(tensor)
-            result.eigenvalues = tuple(eigenvalues.tolist())
-            _, eigenvectors = np.linalg.eigh(tensor)
+            eigenvalues, eigenvectors = np.linalg.eigh(tensor)
         except np.linalg.LinAlgError as e:
             result.is_valid = False
             result.errors.append(f"Failed to compute eigenvalues: {e}")
             return None
-        if not np.all(eigenvalues > 0):
+        if not np.all(np.isfinite(eigenvalues)):
+            result.is_positive_definite = False
+            result.is_valid = False
+            result.errors.append(
+                "Inertia tensor has non-finite principal moments (float64 overflow)"
+            )
+            return None
+        lam_min, lam_mid, lam_max = (float(v) for v in eigenvalues)
+        result.eigenvalues = (lam_min, lam_mid, lam_max)
+        if lam_min <= 0.0:
             result.is_positive_definite = False
             result.is_valid = False
             result.errors.append(
                 f"Inertia tensor is not positive definite. Eigenvalues: {eigenvalues}"
             )
-        if eigenvalues.min() > 0:
-            result.condition_number = eigenvalues.max() / eigenvalues.min()
-            if result.condition_number > 1e5:
+        else:
+            with np.errstate(over="ignore"):
+                ratio = float(np.float64(lam_max) / np.float64(lam_min))
+            result.condition_number = ratio if math.isfinite(ratio) else None
+            if not math.isfinite(ratio) or ratio > 1e5:
                 result.warnings.append(
-                    f"High condition number ({result.condition_number:.2e}) "
+                    f"High condition number ({ratio:.2e}) "
                     "may cause numerical instability"
                 )
         result.principal_axes = eigenvectors
@@ -253,11 +257,14 @@ class PhysicsValidator:
     @staticmethod
     def _require_finite_number(value: object, name: str) -> float:
         """Return *value* as a float, rejecting bool/non-numeric/non-finite."""
-        if isinstance(value, bool) or not isinstance(
+        if isinstance(value, (bool, np.bool_)) or not isinstance(
             value, (int, float, np.integer, np.floating)
         ):
             raise ValueError(f"{name} must be a finite number")
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            raise ValueError(f"{name} must be a finite number") from None
         if not math.isfinite(number):
             raise ValueError(f"{name} must be a finite number")
         return number
@@ -315,6 +322,8 @@ class PhysicsValidator:
         mass = cls._require_finite_number(getattr(inertial, "mass", None), "mass")
         if mass < 0.0:
             raise ValueError(f"mass must be non-negative, got {mass!r}")
+        if mass == 0.0:
+            mass = 0.0  # normalize -0.0
         origin = getattr(inertial, "origin", None)
         pos = cls._require_finite_vector(
             [getattr(origin, axis, None) for axis in ("x", "y", "z")],
@@ -326,25 +335,32 @@ class PhysicsValidator:
     @classmethod
     def _compute_center_of_mass(
         cls,
-        links: list[Link],
+        links: Iterable[Link],
     ) -> tuple[np.ndarray, float] | None:
         """Compute overall center of mass from links with inertial data.
 
+        Masses are scaled by the largest mass before weighting, so finite
+        mass/position products cannot overflow float64 into NaN.
+
         Returns:
             Tuple of (com_array, total_mass) or None if no mass found.
+            Raises ValueError when the total mass or COM is not finite.
         """
-        total_mass = 0.0
-        weighted_position = np.zeros(3)
-
-        for link in links:
-            if hasattr(link, "inertial") and link.inertial:
-                mass, pos = cls._inertial_mass_and_position(link.inertial)
-                weighted_position += mass * pos
-                total_mass += mass
-
+        inertials = (getattr(link, "inertial", None) for link in links)
+        entries = [cls._inertial_mass_and_position(i) for i in inertials if i]
+        total_mass = sum(mass for mass, _ in entries)
+        if not math.isfinite(total_mass):
+            raise ValueError("total mass overflows float64")
         if total_mass <= 0:
             return None
-        return weighted_position / total_mass, total_mass
+        m_max = max(mass for mass, _ in entries)
+        weights = np.array([mass / m_max for mass, _ in entries])
+        positions = np.array([pos for _, pos in entries])
+        with np.errstate(over="ignore", invalid="ignore"):
+            com = (weights @ positions) / weights.sum()
+        if not np.all(np.isfinite(com)):
+            raise ValueError("center of mass is not finite (float64 overflow)")
+        return com, float(total_mass)
 
     @staticmethod
     def _find_support_polygon(
@@ -467,6 +483,7 @@ class PhysicsValidator:
         points = self._require_support_points(support_points)
 
         com_2d = com_arr[:2]
+        support_polygon: list[tuple[float, float]] | None
         hull_polygon = self._hull_polygon(points)
         if hull_polygon is not None:
             support_polygon = hull_polygon
@@ -509,13 +526,18 @@ class PhysicsValidator:
         """
         if links is None:
             raise ValueError("links must be provided")
-        if not links:
-            return StabilityResult(
-                is_stable=False,
-                center_of_mass=(0.0, 0.0, 0.0),
-            )
+        links = list(links)
+        return self._stability_from_com(
+            links, self._compute_center_of_mass(links), support_link_names
+        )
 
-        com_result = self._compute_center_of_mass(links)
+    def _stability_from_com(
+        self,
+        links: list[Link],
+        com_result: tuple[np.ndarray, float] | None,
+        support_link_names: list[str] | None,
+    ) -> StabilityResult:
+        """Stability analysis from an already computed ``(com, total_mass)``."""
         if com_result is None:
             return StabilityResult(
                 is_stable=False,
@@ -560,20 +582,9 @@ class PhysicsValidator:
 
         # Extract bounding spheres for each collision geometry
         for link in links:
-            if hasattr(link, "collision") and link.collision:
-                # Simplified: use bounding sphere approximation
-                geom = link.collision.geometry
-                origin = link.collision.origin
-
-                # Estimate bounding sphere based on geometry type
-                if hasattr(geom, "radius"):
-                    radius = geom.radius
-                elif hasattr(geom, "size"):
-                    radius = max(geom.size) / 2
-                else:
-                    radius = 0.1  # Default
-
-                center = np.array([origin.x, origin.y, origin.z])
+            collision = getattr(link, "collision", None)
+            if collision:
+                center, radius = self._collision_sphere(collision)
                 collision_spheres.append((link.name, center, radius))
 
         # Check pairwise distances
@@ -593,9 +604,59 @@ class PhysicsValidator:
 
         return result
 
+    @classmethod
+    def _collision_sphere(cls, collision: object) -> tuple[np.ndarray, float]:
+        """Return a bounding sphere ``(center, radius)``; ValueError if not finite."""
+        origin = getattr(collision, "origin", None)
+        center = cls._require_finite_vector(
+            [getattr(origin, axis, None) for axis in ("x", "y", "z")],
+            "collision origin",
+            size=3,
+        )
+        geom: Any = getattr(collision, "geometry", None)
+        if hasattr(geom, "radius"):
+            radius = cls._require_finite_number(geom.radius, "collision radius")
+        elif hasattr(geom, "size"):
+            extents = cls._require_finite_vector(geom.size, "collision size")
+            if extents.size == 0:
+                raise ValueError("collision size must have finite components")
+            radius = float(extents.max()) / 2
+        else:
+            radius = 0.1  # Default
+        return center, radius
+
+    def _check_link_inertia(
+        self, result: PhysicsValidationResult, name: str, inertial: object
+    ) -> None:
+        """Validate one link's mass/inertia coupling into *result*.
+
+        Any tensor attribute present means all six are validated (fail
+        closed). A massless link must carry exactly zero inertia; a massive
+        link must have a positive-definite tensor.
+        """
+        mass, _ = self._inertial_mass_and_position(inertial)
+        if not any(hasattr(inertial, comp) for comp in _INERTIA_COMPONENTS):
+            return
+        tensor = self._build_inertia_tensor(inertial)
+        if mass == 0.0:
+            if np.any(tensor != 0.0):
+                result.is_valid = False
+                result.errors.append(
+                    f"Link {name} is massless but has non-zero inertia"
+                )
+            return
+        inertia_result = self.validate_inertia_tensor(
+            cast("Inertia", inertial), component=name
+        )
+        result.inertia_results[name] = inertia_result
+        if not inertia_result.is_valid:
+            result.is_valid = False
+            result.errors.extend(inertia_result.errors)
+        result.warnings.extend(inertia_result.warnings)
+
     def validate_physics(
         self,
-        links: list[Link],
+        links: Iterable[Link],
         joints: list[Joint] | None = None,
         check_stability: bool = True,
         check_collisions: bool = True,
@@ -612,50 +673,28 @@ class PhysicsValidator:
             Complete PhysicsValidationResult
 
         Raises:
-            ValueError: If a link's mass, origin or inertia tensor component
-                is bool, non-numeric or non-finite, or a mass is negative.
+            ValueError: If a link's mass, origin or any present inertia tensor
+                component is bool, non-numeric or non-finite, a mass is
+                negative, or the total mass / COM overflows float64.
         """
         if links is None:
             raise ValueError("links must be provided")
+        links = list(links)  # materialize once: generators are read repeatedly
         result = PhysicsValidationResult(is_valid=True)
 
-        # Validate each link's inertia
-        total_mass = 0.0
-        weighted_position = np.zeros(3)
-
         for link in links:
-            if hasattr(link, "inertial") and link.inertial:
-                inertial = link.inertial
+            inertial = getattr(link, "inertial", None)
+            if inertial:
+                self._check_link_inertia(result, link.name, inertial)
 
-                # Check if inertial has full tensor attributes
-                has_inertia_tensor = hasattr(inertial, "ixx") and hasattr(
-                    inertial, "iyy"
-                )
-
-                if has_inertia_tensor:
-                    inertia_result = self.validate_inertia_tensor(
-                        inertial, component=link.name
-                    )
-                    result.inertia_results[link.name] = inertia_result
-
-                    if not inertia_result.is_valid:
-                        result.is_valid = False
-                        result.errors.extend(inertia_result.errors)
-                    result.warnings.extend(inertia_result.warnings)
-
-                # Accumulate for COM (validated: NaN/inf/negative mass raises)
-                mass, pos = self._inertial_mass_and_position(inertial)
-                weighted_position += mass * pos
-                total_mass += mass
-
-        result.total_mass = total_mass
-        if total_mass > 0:
-            com = weighted_position / total_mass
+        com_result = self._compute_center_of_mass(links)
+        if com_result is not None:
+            com, result.total_mass = com_result
             result.center_of_mass = tuple(com.tolist())
 
-        # Stability analysis
+        # Stability analysis (reuses the COM computed above)
         if check_stability:
-            result.stability = self.check_static_stability(links)
+            result.stability = self._stability_from_com(links, com_result, None)
             if not result.stability.is_stable:
                 result.warnings.append("Model may be statically unstable")
 
