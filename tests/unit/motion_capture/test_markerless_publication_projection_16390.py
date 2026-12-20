@@ -18,6 +18,7 @@ from src.shared.python.motion_capture.markerless_publication_projection import (
     WP3_TIER_ID,
     MarkerlessPublicationProjectionV1,
     PublicationContractError,
+    PublicationProjectionRequest,
     PublicationProvenanceError,
     PublicationSanitizationError,
     PublicationTierGateError,
@@ -39,6 +40,12 @@ MODULE_PATH = (
 )
 
 ANON_ID_RE = re.compile(r"^anon_[0-9a-f]{64}$")
+
+
+def _build(**kwargs: object) -> MarkerlessPublicationProjectionV1:
+    return build_publication_projection(
+        PublicationProjectionRequest(**kwargs)  # type: ignore[arg-type]
+    )
 
 
 def _baseline_kwargs() -> dict[str, object]:
@@ -79,7 +86,7 @@ def _baseline_kwargs() -> dict[str, object]:
 
 def test_ac01_wp3_tier_and_adr0041_badge_gate() -> None:
     """Only verified WP-3 streams (4..8 cams, >=164 Hz) and observed/derived badges pass."""
-    proj = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    proj = _build(**_baseline_kwargs())  # type: ignore[arg-type]
     assert isinstance(proj, MarkerlessPublicationProjectionV1)
     assert proj.schema_id == SCHEMA_ID
     assert tuple(ch.provenance_badge for ch in proj.channels) == ("observed", "derived")
@@ -87,27 +94,27 @@ def test_ac01_wp3_tier_and_adr0041_badge_gate() -> None:
     bad_tier = _baseline_kwargs()
     bad_tier["tier"] = "wp2_l4_monocular_seed"
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**bad_tier)  # type: ignore[arg-type]
+        _build(**bad_tier)  # type: ignore[arg-type]
 
     unverified = _baseline_kwargs()
     unverified["calibration_verified"] = False
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**unverified)  # type: ignore[arg-type]
+        _build(**unverified)  # type: ignore[arg-type]
 
     too_few_cams = _baseline_kwargs()
     too_few_cams["camera_count"] = 3
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**too_few_cams)  # type: ignore[arg-type]
+        _build(**too_few_cams)  # type: ignore[arg-type]
 
     too_many_cams = _baseline_kwargs()
     too_many_cams["camera_count"] = 9
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**too_many_cams)  # type: ignore[arg-type]
+        _build(**too_many_cams)  # type: ignore[arg-type]
 
     sub_fps = _baseline_kwargs()
     sub_fps["fps_hz"] = 120.0
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**sub_fps)  # type: ignore[arg-type]
+        _build(**sub_fps)  # type: ignore[arg-type]
 
     bad_badge = _baseline_kwargs()
     bad_badge["channels"] = [
@@ -119,7 +126,7 @@ def test_ac01_wp3_tier_and_adr0041_badge_gate() -> None:
         }
     ]
     with pytest.raises(PublicationTierGateError):
-        build_publication_projection(**bad_badge)  # type: ignore[arg-type]
+        _build(**bad_badge)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -140,17 +147,17 @@ def test_ac02_banned_mesh_and_dataset_tokens_rejected(
     by_model = _baseline_kwargs()
     by_model["source_model_id"] = token_value
     with pytest.raises(PublicationProvenanceError, match=expected_match):
-        build_publication_projection(**by_model)  # type: ignore[arg-type]
+        _build(**by_model)  # type: ignore[arg-type]
 
     by_metadata = _baseline_kwargs()
     by_metadata["metadata"] = {"training_datasets": [token_value]}
     with pytest.raises(PublicationProvenanceError, match=expected_match):
-        build_publication_projection(**by_metadata)  # type: ignore[arg-type]
+        _build(**by_metadata)  # type: ignore[arg-type]
 
 
 def test_ac03_pii_raw_media_local_path_and_credential_rejection() -> None:
     """Subject identity is pseudonymized and PII/media/path/secret inputs are rejected."""
-    proj = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    proj = _build(**_baseline_kwargs())  # type: ignore[arg-type]
     assert ANON_ID_RE.fullmatch(proj.subject_anon_id) is not None
     assert "subj-001" not in proj.to_canonical_json()
 
@@ -169,7 +176,7 @@ def test_ac03_pii_raw_media_local_path_and_credential_rejection() -> None:
         kwargs = _baseline_kwargs()
         kwargs["metadata"] = extra
         with pytest.raises(PublicationSanitizationError):
-            build_publication_projection(**kwargs)  # type: ignore[arg-type]
+            _build(**kwargs)  # type: ignore[arg-type]
 
 
 def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
@@ -189,7 +196,7 @@ def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
             "values": vals,
         }
     ]
-    proj = build_publication_projection(**kwargs)  # type: ignore[arg-type]
+    proj = _build(**kwargs)  # type: ignore[arg-type]
     np.testing.assert_allclose(
         proj.timestamps_s, (0.0, 0.005, 0.01), atol=1e-12, rtol=0.0
     )
@@ -200,17 +207,17 @@ def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
     non_monotonic = _baseline_kwargs()
     non_monotonic["timestamps_s"] = np.array([0.0, 0.01, 0.01], dtype=np.float64)
     with pytest.raises(PublicationTrajectoryError):
-        build_publication_projection(**non_monotonic)  # type: ignore[arg-type]
+        _build(**non_monotonic)  # type: ignore[arg-type]
 
     bad_frame = _baseline_kwargs()
     bad_frame["canonical_frame_id"] = "y_up_rh"
     with pytest.raises(PublicationTrajectoryError):
-        build_publication_projection(**bad_frame)  # type: ignore[arg-type]
+        _build(**bad_frame)  # type: ignore[arg-type]
 
     bad_units = _baseline_kwargs()
     bad_units["units"] = "deg"
     with pytest.raises(PublicationTrajectoryError):
-        build_publication_projection(**bad_units)  # type: ignore[arg-type]
+        _build(**bad_units)  # type: ignore[arg-type]
 
     bad_shape = _baseline_kwargs()
     bad_shape["channels"] = [
@@ -222,13 +229,13 @@ def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
         }
     ]
     with pytest.raises(PublicationTrajectoryError):
-        build_publication_projection(**bad_shape)  # type: ignore[arg-type]
+        _build(**bad_shape)  # type: ignore[arg-type]
 
 
 def test_ac05_canonical_rfc8259_digest_and_tamper_detection() -> None:
     """Identical inputs yield deterministic SHA-256; tampering breaks verification."""
-    p1 = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
-    p2 = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    p1 = _build(**_baseline_kwargs())  # type: ignore[arg-type]
+    p2 = _build(**_baseline_kwargs())  # type: ignore[arg-type]
     assert p1.projection_sha256 == p2.projection_sha256
     assert len(p1.projection_sha256) == 64
     assert p1.projection_sha256 != EMPTY_SHA256
@@ -246,7 +253,7 @@ def test_ac06_precoercion_bool_nan_inf_and_ast_hygiene() -> None:
     bool_fps = _baseline_kwargs()
     bool_fps["fps_hz"] = True
     with pytest.raises(PublicationContractError):
-        build_publication_projection(**bool_fps)  # type: ignore[arg-type]
+        _build(**bool_fps)  # type: ignore[arg-type]
 
     bool_arr = _baseline_kwargs()
     bool_arr["channels"] = [
@@ -258,12 +265,12 @@ def test_ac06_precoercion_bool_nan_inf_and_ast_hygiene() -> None:
         }
     ]
     with pytest.raises(PublicationContractError):
-        build_publication_projection(**bool_arr)  # type: ignore[arg-type]
+        _build(**bool_arr)  # type: ignore[arg-type]
 
     nan_ts = _baseline_kwargs()
     nan_ts["timestamps_s"] = np.array([0.0, np.nan, 0.01], dtype=np.float64)
     with pytest.raises(PublicationContractError):
-        build_publication_projection(**nan_ts)  # type: ignore[arg-type]
+        _build(**nan_ts)  # type: ignore[arg-type]
 
     inf_vals = _baseline_kwargs()
     inf_vals["channels"] = [
@@ -275,7 +282,7 @@ def test_ac06_precoercion_bool_nan_inf_and_ast_hygiene() -> None:
         }
     ]
     with pytest.raises(PublicationContractError):
-        build_publication_projection(**inf_vals)  # type: ignore[arg-type]
+        _build(**inf_vals)  # type: ignore[arg-type]
 
     tree = ast.parse(MODULE_PATH.read_text(encoding="utf-8"))
     asserts = [node for node in ast.walk(tree) if isinstance(node, ast.Assert)]
@@ -288,3 +295,73 @@ def test_ac06_precoercion_bool_nan_inf_and_ast_hygiene() -> None:
     ]
     assert asserts == []
     assert prints == []
+
+
+def test_cr_regression_oversized_int_and_ragged_arrays_raise_contract_errors() -> None:
+    """Oversized integers and ragged arrays must raise PublicationContractError."""
+    big_fps = _baseline_kwargs()
+    big_fps["fps_hz"] = 10**400
+    with pytest.raises(PublicationTierGateError):
+        _build(**big_fps)
+
+    ragged_ts = _baseline_kwargs()
+    ragged_ts["timestamps_s"] = [[10.0, 10.005], [10.01]]
+    with pytest.raises(PublicationTrajectoryError):
+        _build(**ragged_ts)
+
+    ragged_vals = _baseline_kwargs()
+    ragged_vals["channels"] = [
+        {
+            "name": "ragged_channel",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": [[0.1, 0.2], [0.3]],
+        }
+    ]
+    with pytest.raises(PublicationTrajectoryError):
+        _build(**ragged_vals)
+
+    big_val = _baseline_kwargs()
+    big_val["channels"] = [
+        {
+            "name": "huge_int_channel",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": [[10**400], [1], [2]],
+        }
+    ]
+    with pytest.raises(PublicationTrajectoryError):
+        _build(**big_val)
+
+
+def test_cr_regression_forged_sealed_projection_fails_closed() -> None:
+    """Forged/non-string/malformed fields must raise PublicationContractError or return False."""
+    proj = _build(**_baseline_kwargs())
+
+    with pytest.raises(PublicationSanitizationError):
+        validate_publication_projection(
+            dataclasses.replace(proj, subject_anon_id=None)  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(PublicationProvenanceError):
+        validate_publication_projection(
+            dataclasses.replace(proj, source_model_id=None)  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(PublicationProvenanceError):
+        validate_publication_projection(
+            dataclasses.replace(proj, backend_id=None)  # type: ignore[arg-type]
+        )
+
+    bad_channel_proj = dataclasses.replace(
+        proj,
+        channels=(("x",),),  # type: ignore[arg-type]
+    )
+    assert verify_publication_projection_digest(bad_channel_proj) is False
+    with pytest.raises(PublicationTrajectoryError):
+        validate_publication_projection(bad_channel_proj)
+
+    with pytest.raises(PublicationContractError):
+        build_publication_projection(None)  # type: ignore[arg-type]
+
+    assert verify_publication_projection_digest(None) is False  # type: ignore[arg-type]
