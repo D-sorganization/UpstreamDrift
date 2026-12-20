@@ -313,6 +313,52 @@ def test_revised_spec_without_explicit_backend_is_not_deprecated(
     assert gmv.resolve_backend(revised, "body_visual_backend") == "skinned_cc0"
 
 
+def test_deprecated_parts_fails_closed_like_resolve_backend() -> None:
+    """Audit 3033 residual: ``deprecated_parts`` is the single source both
+    entry points read, so an unknown backend or handedness must fail closed
+    there too instead of being silently dropped (``resolve_backend`` already
+    raises); a spec the resolver rejects must not look clean to the lookup."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+
+    with pytest.raises(ValueError, match="bogus"):
+        gmv.deprecated_parts({"subject": {"hand_visual_backend": "bogus"}})
+    with pytest.raises(ValueError, match="bogus"):
+        gmv.deprecated_parts({"body_visual_backend": "bogus"})
+    with pytest.raises(ValueError, match="handedness"):
+        gmv.deprecated_parts({"subject": {"handedness": "bogus"}})
+    with pytest.raises(ValueError, match="handedness"):
+        gmv.deprecated_parts({"handedness": "bogus"})
+    with pytest.raises(ValueError, match="bogus"):
+        gmv.warn_if_deprecated(
+            {"subject": {"hand_visual_backend": "bogus"}}, "hand_visual_backend"
+        )
+
+
+def test_null_subject_backend_does_not_shadow_a_flat_declaration() -> None:
+    """Audit 3033 residual: ``None`` means 'not declared' (the resolver's own
+    ``_declared_backend`` contract), so a null in ``subject`` must not shadow
+    a flat current backend and silently downgrade the spec to capsule."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+
+    spec = {
+        "subject": {"hand_visual_backend": None, "handedness": None},
+        "hand_visual_backend": "skinned_human",
+        "handedness": "left",
+    }
+    gmv.reset_deprecation_warnings()
+    assert gmv.resolve_backend(spec, "hand_visual_backend") == "skinned_human"
+    assert {part.field for part in gmv.deprecated_parts(spec)} == {
+        "body_visual_backend"
+    }
+    # A null subject handedness falls through to the flat value, so an
+    # invalid flat handedness behind it still fails closed.
+    with pytest.raises(ValueError, match="handedness"):
+        gmv.resolve_backend(
+            {"subject": {"handedness": None}, "handedness": "bogus"},
+            "hand_visual_backend",
+        )
+
+
 def test_left_handed_compile_roundtrips_through_params_from_spec() -> None:
     """WP-1 blocking 2: the left-handed compile branch is exercised and
     ``params_from_spec(compile_full_body_spec(p)) == p`` for handedness=left."""

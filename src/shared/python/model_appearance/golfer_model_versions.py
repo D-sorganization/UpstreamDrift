@@ -158,10 +158,20 @@ def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
 
     Postcondition: empty for a spec on the current model, including one that
     declares its backends at the top level instead of under ``subject``.
+
+    Raises:
+        TypeError: ``spec``, its ``subject`` block or its ``spec_revision``
+            block is present but not a mapping (fail-closed).
+        ValueError: a declared backend or handedness is unknown
+            (fail-closed, exactly as :func:`resolve_backend`).
     """
     subject, flat = _spec_mapping(spec)
+    _validate_declared_handedness(subject, flat)
     resolved: dict[str, str] = {}
     for field in _FIELDS:
+        declared = _declared_backend(subject, flat, field)
+        if declared is not None:
+            _known(field, declared)
         resolved[field] = _resolved_backend_value(spec, subject, flat, field)
     return tuple(
         item for item in deprecated_values() if resolved[item.field] == item.value
@@ -181,7 +191,10 @@ def _warn_once(field: str, value: str, replacement: str, allowed: str) -> None:
 
 
 def warn_if_deprecated(spec: Mapping[str, Any], field: str) -> None:
-    """Log (once per value and process) if ``spec``'s ``field`` is deprecated."""
+    """Log (once per value and process) if ``spec``'s ``field`` is deprecated.
+
+    Raises the same ``TypeError``/``ValueError`` as :func:`deprecated_parts`.
+    """
     for item in deprecated_parts(spec):
         if item.field == field:
             _warn_once(item.field, item.value, item.replacement, item.still_allowed_for)
@@ -221,8 +234,22 @@ def _spec_mapping(
 def _declared_value(
     subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
 ) -> Any:
-    """The value ``field`` the spec declares, ``subject`` winning over the top level."""
-    return subject.get(field, flat.get(field))
+    """The value ``field`` the spec declares, ``subject`` winning over the top level.
+
+    A ``None`` in ``subject`` declares nothing (see :func:`_declared_backend`),
+    so it falls through to the top level instead of shadowing a flat value.
+    """
+    value = subject.get(field)
+    return flat.get(field) if value is None else value
+
+
+def _validate_declared_handedness(
+    subject: Mapping[str, Any], flat: Mapping[str, Any]
+) -> None:
+    """Raise ``ValueError`` for a declared handedness that is not right/left."""
+    handedness = _declared_value(subject, flat, "handedness")
+    if handedness is not None and handedness not in ("right", "left"):
+        raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
 
 
 def _declared_backend(
@@ -286,9 +313,7 @@ def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
     if field not in _FIELDS:
         raise ValueError(f"unknown golfer model field {field!r}")
     subject, flat = _spec_mapping(spec)
-    handedness = _declared_value(subject, flat, "handedness")
-    if handedness is not None and handedness not in ("right", "left"):
-        raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
+    _validate_declared_handedness(subject, flat)
     explicit = _declared_backend(subject, flat, field)
     if explicit is not None:
         value = _known(field, explicit)
