@@ -31,23 +31,30 @@ _LIMITS = (
 
 
 def _contains_bool(value: object) -> bool:
-    if isinstance(value, (bool, np.bool_)):
-        return True
-    if isinstance(value, np.ndarray):
-        if value.dtype.kind == "b":
+    # Iterative so deeply nested malformed input cannot exhaust the call
+    # stack here; the shape check in _array rejects it instead.
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (bool, np.bool_)):
             return True
-        return bool(
-            value.dtype.kind == "O" and any(_contains_bool(v) for v in value.flat)
-        )
-    if isinstance(value, (list, tuple)):
-        return any(_contains_bool(v) for v in value)
+        if isinstance(current, np.ndarray):
+            if current.dtype.kind == "b":
+                return True
+            if current.dtype.kind == "O":
+                stack.extend(current.flat)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
     return False
 
 
 def _array(value: object, name: str, shape: tuple[int, ...]) -> np.ndarray:
     if _contains_bool(value):
         raise ValueError(f"{name} must be real numeric with shape {shape}")
-    array = np.asarray(value)
+    try:
+        array = np.asarray(value)
+    except (RecursionError, OverflowError, ValueError) as exc:
+        raise ValueError(f"{name} must be real numeric with shape {shape}") from exc
     if array.dtype.kind not in "iuf" or array.shape != shape:
         raise ValueError(f"{name} must be real numeric with shape {shape}")
     array = array.astype(np.float64)
@@ -136,6 +143,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         KeyError,
         AttributeError,
         EOFError,
+        OverflowError,
+        RecursionError,
         zipfile.BadZipFile,
     ) as exc:
         parser.exit(2, f"Invalid kinematic audit input: {exc}\n")
