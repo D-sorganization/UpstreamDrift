@@ -460,15 +460,27 @@ def _seal_sha256(payload: dict[str, Any]) -> str:
     return digest
 
 
-def build_stage2_initial_guess(
+@dataclass(frozen=True, slots=True)
+class _Stage2Inputs:
+    """Validated actuation inputs shared by the Stage-2 seed construction."""
+
+    mesh_intervals: int
+    cumulative_iterations: int
+    cumulative_wall_clock_s: float
+    moment_arm_gain_n: np.ndarray
+    actuated_rows: slice
+    spatial_root: bool
+
+
+def _resolve_stage2_inputs(
     *,
     stage1: Stage1ConvergedTrajectory,
     policy: MeshContinuationPolicy,
     target_mesh_intervals: int,
     moment_arm_matrix_m: np.ndarray,
     max_isometric_force_n: np.ndarray,
-) -> Stage2HandoffBundle:
-    """Build a canonical, sealed Stage-2 muscle-driven initial-guess bundle."""
+) -> _Stage2Inputs:
+    """Validate the handoff inputs and derive the actuation gain matrix."""
     _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
     _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
     tn = _int(target_mesh_intervals, "target_mesh_intervals")
@@ -495,21 +507,45 @@ def build_stage2_initial_guess(
         )
     act_slice = slice(6, r_m.shape[0]) if spatial else slice(0, r_m.shape[0])
     j_act = r_m.shape[0] - 6 if spatial else r_m.shape[0]
-    gain_pre = r_m * f_m[np.newaxis, :]
+    gain = r_m * f_m[np.newaxis, :]
     _req(
-        bool(np.all(np.isfinite(gain_pre)))
+        bool(np.all(np.isfinite(gain)))
         and int(np.linalg.matrix_rank(r_m[act_slice, :])) >= j_act
-        and int(np.linalg.matrix_rank(gain_pre[act_slice, :])) >= j_act,
+        and int(np.linalg.matrix_rank(gain[act_slice, :])) >= j_act,
         "moment_arm_matrix_m is rank-deficient on actuated joints",
     )
+    return _Stage2Inputs(
+        mesh_intervals=tn,
+        cumulative_iterations=it,
+        cumulative_wall_clock_s=wl,
+        moment_arm_gain_n=gain,
+        actuated_rows=act_slice,
+        spatial_root=spatial,
+    )
 
+
+@dataclass(frozen=True, slots=True)
+class _Stage2Seed:
+    """Resampled Stage-1 seed trajectories expressed in the z-up contract frame."""
+
+    time_s: np.ndarray
+    q_rad: np.ndarray
+    u_rad_s: np.ndarray
+    tau_nm: np.ndarray
+    barbell_pos_z_up_m: np.ndarray
+
+
+def _resample_stage2_seed(
+    stage1: Stage1ConvergedTrajectory, *, spatial_root: bool, mesh_intervals: int
+) -> _Stage2Seed:
+    """Resample the Stage-1 trajectories onto the Stage-2 mesh and z-up frame."""
     t0, t1 = float(stage1.time_s[0]), float(stage1.time_s[-1])
-    td = np.linspace(t0, t1, tn + 1, dtype=np.float64)
+    td = np.linspace(t0, t1, mesh_intervals + 1, dtype=np.float64)
     td.setflags(write=False)
     src = (stage1.q_rad, stage1.u_rad_s, stage1.tau_nm, stage1.barbell_pos_m)
     qs, us, taus, bar_r = (_resample_f64(stage1.time_s, x, td) for x in src)
     bar_z = convert_kinematics_y_up_to_z_up(bar_r, source_frame=stage1.source_frame)
-    if spatial and stage1.source_frame == "y_up_rh":
+    if spatial_root and stage1.source_frame == "y_up_rh":
         rotated: list[np.ndarray] = []
         for arr0 in (qs, us, taus):
             arr = np.array(arr0, dtype=np.float64, copy=True)
@@ -518,46 +554,91 @@ def build_stage2_initial_guess(
             arr.setflags(write=False)
             rotated.append(arr)
         qs, us, taus = rotated
+    return _Stage2Seed(
+        time_s=td,
+        q_rad=qs,
+        u_rad_s=us,
+        tau_nm=taus,
+        barbell_pos_z_up_m=bar_z,
+    )
 
-    gain = gain_pre
-    a_raw = taus @ np.linalg.pinv(gain).T
-    act = np.clip(a_raw, policy.min_activation, 1.0).astype(np.float64)
-    exc = np.array(act, dtype=np.float64, copy=True)
-    # Torque the clipped muscles cannot produce is carried by the reserve, never dropped.
-    res = np.asarray(taus - act @ gain.T, dtype=np.float64)
-    if spatial:
+
+def _check_stage2_reserve_caps(
+    reserve: np.ndarray,
+    *,
+    spatial_root: bool,
+    actuated_rows: slice,
+    policy: MeshContinuationPolicy,
+) -> None:
+    """Fail closed when the Stage-1 residual torque exceeds the Stage-2 caps."""
+    if spatial_root:
         _dbc(
             require,
-            float(np.max(np.abs(res[:, :3]))) <= policy.stage2_max_residual_force_n
-            and float(np.max(np.abs(res[:, 3:6])))
+            float(np.max(np.abs(reserve[:, :3]))) <= policy.stage2_max_residual_force_n
+            and float(np.max(np.abs(reserve[:, 3:6])))
             <= policy.stage2_max_residual_moment_nm,
             "stage2 root reserve exceeds policy cap",
             StageHandoffConvergenceError,
         )
     _dbc(
         require,
-        float(np.max(np.abs(res[:, act_slice])))
+        float(np.max(np.abs(reserve[:, actuated_rows])))
         <= policy.stage2_max_residual_moment_nm,
         "stage2 actuated reserve exceeds policy cap",
         StageHandoffConvergenceError,
     )
+
+
+def build_stage2_initial_guess(
+    *,
+    stage1: Stage1ConvergedTrajectory,
+    policy: MeshContinuationPolicy,
+    target_mesh_intervals: int,
+    moment_arm_matrix_m: np.ndarray,
+    max_isometric_force_n: np.ndarray,
+) -> Stage2HandoffBundle:
+    """Build a canonical, sealed Stage-2 muscle-driven initial-guess bundle."""
+    inp = _resolve_stage2_inputs(
+        stage1=stage1,
+        policy=policy,
+        target_mesh_intervals=target_mesh_intervals,
+        moment_arm_matrix_m=moment_arm_matrix_m,
+        max_isometric_force_n=max_isometric_force_n,
+    )
+    seed = _resample_stage2_seed(
+        stage1,
+        spatial_root=inp.spatial_root,
+        mesh_intervals=inp.mesh_intervals,
+    )
+    gain = inp.moment_arm_gain_n
+    a_raw = seed.tau_nm @ np.linalg.pinv(gain).T
+    act = np.clip(a_raw, policy.min_activation, 1.0).astype(np.float64)
+    exc = np.array(act, dtype=np.float64, copy=True)
+    # Torque the clipped muscles cannot produce is carried by the reserve, never dropped.
+    res = np.asarray(seed.tau_nm - act @ gain.T, dtype=np.float64)
+    _check_stage2_reserve_caps(
+        res,
+        spatial_root=inp.spatial_root,
+        actuated_rows=inp.actuated_rows,
+        policy=policy,
+    )
     _ens(
-        bool(np.allclose(act @ gain.T + res, taus, rtol=1e-11, atol=1e-9)),
+        bool(np.allclose(act @ gain.T + res, seed.tau_nm, rtol=1e-11, atol=1e-9)),
         "Stage-2 torque decomposition closure failed",
     )
     for arr in (act, exc, res):
         arr.setflags(write=False)
     kw: dict[str, Any] = {
-        "mesh_intervals": tn,
-        "time_s": td,
-        "q_seed_rad": qs,
-        "u_seed_rad_s": us,
+        "mesh_intervals": inp.mesh_intervals,
+        "time_s": seed.time_s,
+        "q_seed_rad": seed.q_rad,
+        "u_seed_rad_s": seed.u_rad_s,
         "excitation_seed": exc,
         "activation_seed": act,
         "reserve_torque_seed_nm": res,
-        "barbell_pos_z_up_m": bar_z,
-        "cumulative_iterations": it,
-        "cumulative_wall_clock_s": wl,
+        "barbell_pos_z_up_m": seed.barbell_pos_z_up_m,
+        "cumulative_iterations": inp.cumulative_iterations,
+        "cumulative_wall_clock_s": inp.cumulative_wall_clock_s,
         "frame_id": "z_up_rh",
         "units": "SI",
         "manuscript_label": "exploratory",

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -292,3 +295,24 @@ def test_tv11_ragged_moment_arm_matrix_rejected_as_contract_error() -> None:
             moment_arm_matrix_m=cast(Any, [[0.05], [0.05, 0.1]]),
             max_isometric_force_n=np.array([1000.0], dtype=np.float64),
         )
+
+
+def test_tv12_handoff_module_stays_within_function_lines_budget() -> None:
+    """Every function in the handoff module fits the checked-in line budget."""
+    repo_root = Path(__file__).resolve().parents[3]
+    config = json.loads(
+        (repo_root / "scripts/config/architecture_budget.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    budget = int(config["max_function_lines"])
+    module = repo_root / "src/shared/python/lifting/predictive_continuation_contract.py"
+    tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+    over_budget = [
+        f"{node.name} ({node.end_lineno - node.lineno + 1} > {budget})"
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.end_lineno is not None
+        and node.end_lineno - node.lineno + 1 > budget
+    ]
+    assert over_budget == []
