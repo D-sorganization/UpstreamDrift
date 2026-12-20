@@ -18,7 +18,8 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 pytest.importorskip("cv2")
 
-from PyQt6.QtCore import QSettings  # noqa: E402
+from PyQt6.QtCore import QCoreApplication, QEvent, QSettings  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.tools.capture_rig import simple_panel  # noqa: E402
@@ -116,3 +117,72 @@ def test_step3_pass_continues_without_preview_only(rig: CaptureRigWidget) -> Non
     simple.calibrate_step.continue_button.click()
     assert simple.current_step() is Step.RECORD
     assert simple.preview_only is False
+
+
+def _process_pending_deletes() -> None:
+    for _ in range(5):
+        QApplication.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _label_count(widget: object) -> int:
+    return len(widget.findChildren(QLabel))
+
+
+def test_step2_repeated_visits_do_not_leak_or_overlap_labels(
+    rig: CaptureRigWidget,
+) -> None:
+    simple = rig.mode_shell.simple
+    step2 = simple.assign_step
+    step2.set_cameras(["cam_a", "cam_b"])
+    step2.set_role("cam_a", "DTL")
+    step2.set_auto_exposure("cam_a", True)
+    _process_pending_deletes()
+    expected = _label_count(step2)
+    # +1 is the duplicate-angle warning label; one view label per camera.
+    assert expected == 3
+
+    # go_to(Step.ASSIGN) rebuilds via set_cameras(chips.states()) on
+    # every visit; the rig here has no live cameras, so rebuild directly.
+    step2.set_cameras(["cam_a", "cam_b"])
+    step2.set_cameras(["cam_a", "cam_b"])
+    _process_pending_deletes()
+
+    assert _label_count(step2) == expected
+    by_id = {a.camera_id: a for a in step2.assignments()}
+    assert by_id["cam_a"].role == "DTL"
+    assert by_id["cam_a"].auto_exposure is True
+
+
+def test_step3_fail_verdict_never_advances_or_clears_preview_only(
+    rig: CaptureRigWidget,
+) -> None:
+    simple = rig.mode_shell.simple
+    assert simple.preview_only is True
+    with pytest.raises((ValueError, AssertionError)):
+        simple._on_continue_preview(CalibrationVerdict.FAIL)
+    assert simple.preview_only is True  # unchanged: handler rejected FAIL
+    assert simple.current_step() is not Step.RECORD
+
+
+def test_step3_evidence_degrading_after_pass_restores_preview_only(
+    rig: CaptureRigWidget,
+) -> None:
+    simple = rig.mode_shell.simple
+    simple.set_calibration_evidence(
+        CalibrationEvidence(is_preview=False, passed=True, reprojection_error_px=0.4)
+    )
+    simple.calibrate_step.continue_button.click()
+    assert simple.preview_only is False
+
+    simple.set_calibration_evidence(CalibrationEvidence(is_preview=True, passed=True))
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.preview_only is True
+
+    simple.set_calibration_evidence(
+        CalibrationEvidence(is_preview=False, passed=True, reprojection_error_px=0.4)
+    )
+    assert simple.preview_only is False
+    simple.set_calibration_evidence(CalibrationEvidence(is_preview=False, passed=False))
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.FAIL
+    assert simple.preview_only is True

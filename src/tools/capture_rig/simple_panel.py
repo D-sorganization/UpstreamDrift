@@ -15,6 +15,7 @@ installs Record / Review; ``go_to`` / ``current_step`` navigate;
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from enum import Enum, IntEnum
 from typing import Any
 
@@ -52,6 +53,7 @@ from .simple_steps import (
     load_simple_steps_settings,
     resolve_calibration_verdict,
     verdict_label,
+    verdict_may_report_pass,
 )
 
 
@@ -237,6 +239,7 @@ class AssignStep(QWidget):
         self._order: list[str] = []
         self._roles: dict[str, QComboBox] = {}
         self._auto: dict[str, QCheckBox] = {}
+        self._row_widgets: list[QWidget] = []
         self._rows_box = QVBoxLayout()
         self.warning = QLabel()
         self.warning.setWordWrap(True)
@@ -254,15 +257,23 @@ class AssignStep(QWidget):
             a.camera_id: (a.role, bool(a.auto_exposure)) for a in self.assignments()
         }
         self._order = list(views)
-        for combo in self._roles.values():
-            combo.deleteLater()
-        for check in self._auto.values():
-            check.deleteLater()
+        # Each row lives in a container widget (like CameraChips._add):
+        # deleting the container deletes its label/combo/check children,
+        # so repeated visits cannot leak QLabel children onto this step.
+        for old_combo in self._roles.values():
+            with suppress(TypeError):
+                old_combo.currentIndexChanged.disconnect()
+        for old_check in self._auto.values():
+            with suppress(TypeError):
+                old_check.toggled.disconnect()
+        for row_widget in self._row_widgets:
+            self._rows_box.removeWidget(row_widget)
+            row_widget.deleteLater()
+        self._row_widgets = []
         self._roles, self._auto = {}, {}
-        while self._rows_box.count():
-            self._rows_box.takeAt(0)
         for view in self._order:
-            row = QHBoxLayout()
+            cell = QWidget()
+            row = QHBoxLayout(cell)
             combo = QComboBox()
             combo.addItem(self._settings.unavailable_text, "")
             for role_key, label in self._settings.role_items():
@@ -270,16 +281,21 @@ class AssignStep(QWidget):
             combo.currentIndexChanged.connect(lambda _i: self._refresh_warning())
             check = QCheckBox(self._settings.auto_exposure_label)
             check.toggled.connect(lambda _on: self._refresh_warning())
+            self._roles[view] = combo
+            self._auto[view] = check
             if view in previous:
                 role, auto = previous[view]
+                combo.blockSignals(True)
+                check.blockSignals(True)
                 self._select(combo, role or "")
                 check.setChecked(auto)
+                combo.blockSignals(False)
+                check.blockSignals(False)
             row.addWidget(QLabel(view))
             row.addWidget(combo)
             row.addWidget(check)
-            self._rows_box.addLayout(row)
-            self._roles[view] = combo
-            self._auto[view] = check
+            self._rows_box.addWidget(cell)
+            self._row_widgets.append(cell)
         self._refresh_warning()
 
     @staticmethod
@@ -471,6 +487,7 @@ class SimplePanel(QWidget):
         require(step is not None, "Step 3 is unavailable (settings failed to load)")
         assert step is not None  # require() already raised otherwise
         step.set_evidence(evidence)
+        self.preview_only = not verdict_may_report_pass(step.verdict())
 
     def _on_continue_preview(self, verdict: object) -> None:
         """Advance from Step 3 to Record, stamping uncalibrated takes preview-only."""
@@ -479,7 +496,13 @@ class SimplePanel(QWidget):
             "Step 3 continue needs a calibration verdict",
             verdict,
         )
-        self.preview_only = verdict is CalibrationVerdict.PREVIEW_ONLY
+        require(
+            verdict is not CalibrationVerdict.FAIL,
+            "cannot continue past a failed calibration",
+            verdict,
+        )
+        assert isinstance(verdict, CalibrationVerdict)  # require() already raised
+        self.preview_only = not verdict_may_report_pass(verdict)
         self.go_to(Step.RECORD)
 
     def go_to(self, step: Step) -> None:
