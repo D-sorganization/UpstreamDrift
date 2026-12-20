@@ -30,7 +30,18 @@ _HELD: tuple[str, ...] = (
     "driver-head-460cc.obj",
 )
 _HELD_STEM: str = "driver-head-460cc"
-_VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
+# URDF full-extent arity per MJCF primitive family. ``cylinder``/``capsule``
+# additionally accept an MJCF ``fromto`` axis, in which case ``size`` carries
+# only the radius and the half-length is measured from the two endpoints.
+_URDF_EXTENT_ARITY: dict[str, int] = {
+    "box": 3,
+    "cylinder": 2,
+    "capsule": 2,
+    "sphere": 1,
+    "ellipsoid": 3,
+}
+_VALID_GEOM_KINDS: tuple[str, ...] = tuple(_URDF_EXTENT_ARITY)
+_FROMTO_AXIS_KINDS: tuple[str, ...] = ("cylinder", "capsule")
 _VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
 
 

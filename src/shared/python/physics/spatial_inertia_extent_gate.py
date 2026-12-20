@@ -12,8 +12,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ._spatial_gate_contracts import (
+    _FROMTO_AXIS_KINDS,
     _SI_INERTIA_CEILING_KGM2,
     _SMALLEST_NORMAL_M,
+    _URDF_EXTENT_ARITY,
     _VALID_EXTENT_STATUSES,
     _VALID_GEOM_KINDS,
     EMPTY_SHA256,
@@ -172,6 +174,22 @@ def validate_spatial_inertia(
     )
 
 
+def _urdf_to_mjcf_half_extents(
+    geom_kind: str, urdf_extents: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return the MJCF half-extents implied by URDF full extents.
+
+    Box and ellipsoid carry full extents in URDF and half extents in MJCF; a
+    sphere radius is already the MJCF size (``r -> r``); a cylinder/capsule
+    carries ``(r, L)`` and becomes ``(r, L/2)``.
+    """
+    if geom_kind in ("box", "ellipsoid"):
+        return 0.5 * urdf_extents
+    if geom_kind == "sphere":
+        return urdf_extents.copy()
+    return np.array([urdf_extents[0], 0.5 * urdf_extents[1]], dtype=np.float64)
+
+
 def verify_urdf_mjcf_extent_parity(
     geom_kind: str,
     urdf_extents_m: object,
@@ -179,14 +197,22 @@ def verify_urdf_mjcf_extent_parity(
     *,
     asset_relpath: str,
     allow_held_skip: bool = True,
+    mjcf_fromto_m: object = None,
 ) -> ExtentParityAudit:
     """Verify URDF full-extent to MJCF half-extent parity and #16387 boundary.
 
-    Precondition: both extent arrays are validated (real, finite, positive,
-    correctly shaped) on every code path, including the held-asset early
-    return; half-extent parity error is checked against both relative ``TOL``
-    per component and absolute ``TOL = 1e-12`` m (matching the
-    ``ExtentParityAudit`` receipt contract).
+    Supported primitives: ``box`` (3 full extents -> 3 half extents),
+    ``ellipsoid`` (3 full diameters -> 3 semi-axes), ``sphere`` (radius ->
+    radius), and ``cylinder``/``capsule`` (``(r, L)`` -> ``(r, L/2)``). A
+    cylinder/capsule may instead fix its axis with an MJCF ``fromto``
+    six-vector; MuJoCo then ignores the stored half-length, so ``mjcf_size_m``
+    carries only the radius and the half-length is measured from the endpoints.
+
+    Precondition: both extent arrays (and ``mjcf_fromto_m`` when given) are
+    validated as real, finite, positive, and correctly shaped on every code
+    path, including the held-asset early return; half-extent parity error is
+    checked against both relative ``TOL`` per component and absolute
+    ``TOL = 1e-12`` m (matching the ``ExtentParityAudit`` receipt contract).
     """
     _validate_asset_relpath(asset_relpath)
     _req(
@@ -194,30 +220,50 @@ def verify_urdf_mjcf_extent_parity(
         f"bad kind: {geom_kind!r}",
     )
     _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
+    _req(
+        mjcf_fromto_m is None or geom_kind in _FROMTO_AXIS_KINDS,
+        f"mjcf_fromto_m is only valid for {_FROMTO_AXIS_KINDS}, got {geom_kind!r}",
+    )
     held = _is_held_16387(asset_relpath)
     # Holds win over hygiene so a held asset spelled through a drive letter or
     # an alias still raises HeldAssetBoundaryError instead of a generic refusal.
     if not held:
         _validate_repo_relative_asset_path(asset_relpath)
-    shape = (3,) if geom_kind == "box" else (2,)
+    shape = (_URDF_EXTENT_ARITY[geom_kind],)
     urdf = _real_array("urdf_extents_m", urdf_extents_m, shape)
-    mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
+    axis_half_length: float | None = None
+    if mjcf_fromto_m is None:
+        mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
+    else:
+        mjcf = _real_array("mjcf_size_m", mjcf_size_m, (1,))
+        fromto = _real_array("mjcf_fromto_m", mjcf_fromto_m, (6,))
+        with np.errstate(all="ignore"):
+            span = _frobenius_norm(fromto[3:] - fromto[:3])
+        _req(
+            math.isfinite(span) and span > 0.0,
+            "mjcf_fromto_m must span a non-zero axis length",
+            val=span,
+        )
+        axis_half_length = 0.5 * span
     _req(bool(np.all(urdf > 0.0)) and bool(np.all(mjcf > 0.0)), "extents <= 0")
     if held:
         msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
         _req(allow_held_skip, msg, HeldAssetBoundaryError)
         return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
     with np.errstate(all="ignore"):
-        exp = (
-            0.5 * urdf
-            if geom_kind == "box"
-            else np.array([urdf[0], 0.5 * urdf[1]], dtype=np.float64)
-        )
+        exp = _urdf_to_mjcf_half_extents(geom_kind, urdf)
         _req(
             bool(np.all(urdf >= _SMALLEST_NORMAL_M)) and bool(np.all(exp > 0.0)),
             "extents must be at least the smallest normal float64 extent",
         )
-        abs_diff = np.abs(mjcf - exp)
+        # A ``fromto`` axis replaces the stored half-length with the measured
+        # span, so compare the radius and the measured half-length in turn.
+        measured = (
+            mjcf
+            if axis_half_length is None
+            else np.array([mjcf[0], axis_half_length], dtype=np.float64)
+        )
+        abs_diff = np.abs(measured - exp)
         err = float(np.max(abs_diff))
         rel_err = float(np.max(abs_diff / exp))
     msg = (

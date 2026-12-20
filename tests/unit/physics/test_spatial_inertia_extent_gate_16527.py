@@ -527,7 +527,7 @@ def test_review_held_asset_verified_forgery_refused_in_builder_and_verifier() ->
     "bad_extent",
     [
         ExtentParityAudit("models/golfer.xml", "box", cast(Any, "BOGUS"), 0.0),
-        ExtentParityAudit("models/golfer.xml", "sphere", "VERIFIED", 0.0),
+        ExtentParityAudit("models/golfer.xml", "mesh", "VERIFIED", 0.0),
         ExtentParityAudit("", "box", "VERIFIED", 0.0),
         ExtentParityAudit("   ", "box", "VERIFIED", 0.0),
         ExtentParityAudit("models/golfer.xml", "box", "SKIPPED_STANDING_HOLD", 0.0),
@@ -697,7 +697,7 @@ def test_review_held_path_whitespace_and_control_chars_refused(bad_path: str) ->
 def test_review_skipped_hold_validates_geom_kind_and_sibling_held_spellings() -> None:
     """Non-blocking: SKIPPED_STANDING_HOLD validates geom_kind; .obj/underscore are held."""
     bad_skip = ExtentParityAudit(
-        "models/driver-head-460cc.xml", "sphere", "SKIPPED_STANDING_HOLD", 0.0
+        "models/driver-head-460cc.xml", "mesh", "SKIPPED_STANDING_HOLD", 0.0
     )
     with pytest.raises(SpatialGateContractError):
         build_spatial_rigor_receipt(
@@ -1714,4 +1714,143 @@ def test_review_receipt_containers_must_be_tuples_not_lists() -> None:
     _check(
         verify_spatial_receipt_digest(forged_moments) is False,
         "List-moments forged receipt verified True",
+    )
+
+
+def test_p2_sphere_radius_maps_one_to_one() -> None:
+    """P2: a URDF sphere radius is already the MJCF size (r -> r), not halved."""
+    audit = verify_urdf_mjcf_extent_parity(
+        "sphere",
+        np.array([0.05], dtype=np.float64),
+        np.array([0.05], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(audit.status == "VERIFIED", f"sphere parity refused: {audit.status}")
+    _check(
+        audit.max_abs_err_m == 0.0,
+        f"sphere radius parity error {audit.max_abs_err_m}",
+    )
+
+
+def test_p2_sphere_diameter_leak_is_refused() -> None:
+    """P2: a sphere diameter leaked into MJCF size must fail loud."""
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "sphere",
+            np.array([0.05], dtype=np.float64),
+            np.array([0.10], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+        )
+
+
+def test_p2_ellipsoid_semi_axes_half_extent_parity() -> None:
+    """P2: URDF full diameters (2a, 2b, 2c) map to MJCF semi-axes (a, b, c)."""
+    audit = verify_urdf_mjcf_extent_parity(
+        "ellipsoid",
+        np.array([0.20, 0.10, 0.30], dtype=np.float64),
+        np.array([0.10, 0.05, 0.15], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(audit.status == "VERIFIED", f"ellipsoid parity refused: {audit.status}")
+
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "ellipsoid",
+            np.array([0.20, 0.10, 0.30], dtype=np.float64),
+            np.array([0.20, 0.10, 0.30], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+        )
+
+
+def test_p2_fromto_axis_half_length_and_radius_parity() -> None:
+    """P2: an MJCF ``fromto`` axis carries only the radius; its span is the length."""
+    audit = verify_urdf_mjcf_extent_parity(
+        "capsule",
+        np.array([0.04, 0.50], dtype=np.float64),
+        np.array([0.04], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+        mjcf_fromto_m=np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.5], dtype=np.float64),
+    )
+    _check(audit.status == "VERIFIED", f"fromto capsule refused: {audit.status}")
+
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "capsule",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+            mjcf_fromto_m=np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.4], dtype=np.float64),
+        )
+
+
+def test_p2_fromto_requires_axis_capable_kind_shape_and_span() -> None:
+    """P2: fromto is a precondition only for cylinder/capsule, shape (6,), span > 0."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([0.4, 0.2, 0.6], dtype=np.float64),
+            np.array([0.2, 0.1, 0.3], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+            mjcf_fromto_m=np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.5], dtype=np.float64),
+        )
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "cylinder",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+            mjcf_fromto_m=np.array([0.0, 0.0, 0.0], dtype=np.float64),
+        )
+    with pytest.raises(SpatialGateContractError):
+        # A zero-length axis names no capsule at all.
+        verify_urdf_mjcf_extent_parity(
+            "cylinder",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+            mjcf_fromto_m=np.array([0.1, 0.0, 0.0, 0.1, 0.0, 0.0], dtype=np.float64),
+        )
+
+
+def test_p2_fromto_validated_on_held_early_return_path() -> None:
+    """P2: preconditions hold on every code path, including the held skip."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "capsule",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04], dtype=np.float64),
+            asset_relpath="assets/club_heads/driver-head-460cc.xml",
+            mjcf_fromto_m=np.array(
+                [0.0, 0.0, float("nan"), 0.0, 0.0, 0.5], dtype=np.float64
+            ),
+        )
+    held = verify_urdf_mjcf_extent_parity(
+        "sphere",
+        np.array([0.05], dtype=np.float64),
+        np.array([0.05], dtype=np.float64),
+        asset_relpath="assets/club_heads/driver-head-460cc.xml",
+    )
+    _check(
+        held.status == "SKIPPED_STANDING_HOLD",
+        f"Expected SKIPPED_STANDING_HOLD for a held sphere, got {held.status}",
+    )
+
+
+def test_p2_receipt_accepts_sphere_and_ellipsoid_extent_kinds() -> None:
+    """P2: the sealed receipt contract accepts the newly supported kinds."""
+    sphere = verify_urdf_mjcf_extent_parity(
+        "sphere",
+        np.array([0.05], dtype=np.float64),
+        np.array([0.05], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    receipt = build_spatial_rigor_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(sphere,),
+        rotational_ke_samples_j=(1.0,),
+    )
+    _check(receipt.epic_ready_to_close is True, "sphere receipt not ready to close")
+    _check(
+        verify_spatial_receipt_digest(receipt) is True,
+        "sphere receipt failed digest verification",
     )
