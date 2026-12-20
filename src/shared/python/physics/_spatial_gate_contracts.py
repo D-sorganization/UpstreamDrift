@@ -71,6 +71,11 @@ def _req(
         raise exc(msg, val)
 
 
+def _is_masked_value(val: object) -> bool:
+    """True for a MaskedArray or the masked-constant singleton."""
+    return isinstance(val, np.ma.MaskedArray) or val is np.ma.masked
+
+
 def _nz(v: float) -> float:
     return 0.0 if v == 0.0 else float(v)
 
@@ -105,6 +110,10 @@ def _real_float(name: str, val: object) -> float:
     ``_real_array``).
     """
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    _req(
+        not _is_masked_value(val),
+        f"{name} must not be masked",
+    )
     if isinstance(val, (int, np.integer)):
         ival = int(val)
         _req(
@@ -131,21 +140,21 @@ def _real_float(name: str, val: object) -> float:
     return num
 
 
-def _contains_bool_element(
+def _contains_bool_or_masked_element(
     val: object,
     _active: set[int] | None = None,
     _depth: int = 0,
 ) -> bool:
-    """Return True if val or any nested sequence element is a bool.
+    """Return True if val or any nested sequence element is a bool or masked.
 
-    ``np.asarray`` silently promotes ``True`` to ``1.0`` inside a numeric
-    sequence, so bools must be refused by walking the raw input *before*
-    any array coercion runs. numpy coerces any integer-indexable object, not
-    only lists and tuples, so the walk follows the same surface; self
-    references and over-deep nesting fail closed instead of raising
-    ``RecursionError``.
+    ``np.asarray`` silently promotes ``True`` to ``1.0`` and drops a
+    ``MaskedArray``'s mask inside a numeric sequence, so both must be
+    refused by walking the raw input *before* any array coercion runs.
+    numpy coerces any integer-indexable object, not only lists and tuples,
+    so the walk follows the same surface; self references and over-deep
+    nesting fail closed instead of raising ``RecursionError``.
     """
-    if isinstance(val, (bool, np.bool_)):
+    if isinstance(val, (bool, np.bool_)) or _is_masked_value(val):
         return True
     _req(
         _depth <= _MAX_CONTAINER_DEPTH,
@@ -182,7 +191,8 @@ def _contains_bool_element(
     active.add(key)
     try:
         return any(
-            _contains_bool_element(item, active, _depth + 1) for item in children
+            _contains_bool_or_masked_element(item, active, _depth + 1)
+            for item in children
         )
     finally:
         active.discard(key)
@@ -194,12 +204,15 @@ def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.fl
     # data, so masked input is refused instead of being unmasked.
     _req(not isinstance(val, np.ma.MaskedArray), f"{name} must not be masked")
     _req(
-        not _contains_bool_element(val),
-        f"{name} must not contain bool elements",
+        not _contains_bool_or_masked_element(val),
+        f"{name} must not contain bool or masked elements",
         val=val,
     )
     try:
-        raw = np.asarray(val)
+        # asanyarray (unlike asarray) preserves a MaskedArray handed back by
+        # a hostile __array__, so the mask check below can refuse it instead
+        # of silently unmasking the hidden data.
+        raw = np.asanyarray(val)
     except SpatialGateContractError:
         raise
     except Exception as exc:

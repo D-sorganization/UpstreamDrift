@@ -1608,6 +1608,51 @@ def test_review_masked_arrays_refused_not_unmasked() -> None:
         )
 
 
+class _MaskedArrayProvider:
+    """Object whose __array__ hands back a MaskedArray (mask must not be dropped)."""
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> Any:
+        masked = np.ma.masked_array(
+            np.eye(3, dtype=np.float64), mask=np.eye(3, dtype=bool)
+        )
+        return masked
+
+
+def test_review_nested_masked_inputs_refused_not_unmasked() -> None:
+    """Masked data nested in containers or via __array__ must fail closed."""
+    masked_row = np.ma.masked_array(
+        [1.0, 0.0, 0.0], mask=[True, False, False], dtype=np.float64
+    )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "link",
+            1.0,
+            cast(Any, [masked_row, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "link",
+            1.0,
+            cast(
+                Any,
+                np.array([masked_row, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=object),
+            ),
+        )
+    masked_scalar = np.ma.masked_array([1.0], mask=[True])[0]
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(
+            cast(Any, [masked_scalar, 0.0, 0.95]), [1.0, 0.0, 0.0, 0.0]
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("link", 1.0, cast(Any, _MaskedArrayProvider()))
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64),
+            np.eye(3, dtype=np.float64),
+            cast(Any, [masked_scalar, 0.0, 0.0]),
+        )
+
+
 def test_review_degenerate_asset_paths_are_not_file_assets() -> None:
     """Directory spellings ('.', './', trailing slash) cannot seal a VERIFIED audit."""
     for degenerate in (".", "./", "models/", "models/."):
