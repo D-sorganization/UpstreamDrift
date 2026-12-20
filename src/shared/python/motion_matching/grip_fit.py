@@ -324,10 +324,12 @@ class ExcessObjective:
         self._neutral_q = rotmat_to_quaternion(self.neutral_rotation[np.newaxis, :, :])
 
     def angles_deg(self, rotation: Array) -> Array:
+        """Decomposed (pronation, cock, flexion) in degrees for ``rotation``."""
         turned: Array = np.asarray(self.relative @ rotation)
         return np.degrees(wrist_angles(turned, self.wrist_base))
 
     def neutral_deviation_deg(self, rotation: Array) -> float:
+        """Geodesic SO(3) distance in degrees from ``rotation`` to neutral."""
         r = _finite_array(rotation, "rotation")
         if r.shape != (3, 3):
             raise ValueError("rotation must be a finite 3x3 matrix")
@@ -337,6 +339,7 @@ class ExcessObjective:
         return float(np.degrees(angle_rad))
 
     def cost(self, rotation: Array) -> float:
+        """RMS range excess plus the optional geodesic neutral prior."""
         ex = excess_deg(self.angles_deg(rotation), self.ranges) * self.weights
         rom_cost = float(np.sqrt(np.mean(ex**2)))
         if self.neutral_prior_weight_deg2 == 0.0:
@@ -361,6 +364,7 @@ class GripFit:
     neutral_prior_weight_deg2: float = 0.0
 
     def as_document(self) -> dict[str, object]:
+        """JSON-ready receipt dict, including prior weight and deviations."""
         return {
             "rotation_deg": [round(v, 3) for v in self.rotation_deg],
             "cost_before_rms_excess_deg": round(self.cost_before, 3),
@@ -397,6 +401,29 @@ class GripFit:
         }
 
 
+def _fit_objective(
+    relative: Array,
+    wrist_base: Array,
+    ranges_deg: Sequence[Sequence[float]],
+    weights: Sequence[float] | None,
+    neutral_prior_weight_deg2: float,
+    side: str | Sequence[float] | Array,
+) -> ExcessObjective:
+    """Objective for a fit/verifier call: ``side`` names a hand ("L"/"R")
+    or carries an explicit 3-angle neutral target."""
+    side_key = side if isinstance(side, str) else "L"
+    neutral_deg = None if isinstance(side, str) else side
+    return ExcessObjective(
+        relative,
+        wrist_base,
+        ranges_deg,
+        weights,
+        neutral_prior_weight_deg2=neutral_prior_weight_deg2,
+        neutral_rotation_deg=neutral_deg,
+        side=side_key,
+    )
+
+
 def fit_grip_rotation(
     relative: Array,
     wrist_base: Array,
@@ -420,16 +447,8 @@ def fit_grip_rotation(
     A grid over extrinsic x-y-z angles seeds a Nelder-Mead refinement.
     Postcondition: ``cost_after <= cost_before`` (the identity is in the grid).
     """
-    side_key = side if isinstance(side, str) else "L"
-    neutral_deg = None if isinstance(side, str) else side
-    objective = ExcessObjective(
-        relative,
-        wrist_base,
-        ranges_deg,
-        weights,
-        neutral_prior_weight_deg2=neutral_prior_weight_deg2,
-        neutral_rotation_deg=neutral_deg,
-        side=side_key,
+    objective = _fit_objective(
+        relative, wrist_base, ranges_deg, weights, neutral_prior_weight_deg2, side
     )
     r = objective.ranges
     grid_half = _positive_finite_float(grid_half_deg, "grid_half_deg")
@@ -545,74 +564,13 @@ def _require_close(field: str, recorded: float, recomputed: float, atol: float) 
         )
 
 
-def verify_grip_fit_document(
+def _verify_receipt_angles(
+    objective: ExcessObjective,
     document: Mapping[str, object],
-    relative: Array,
-    wrist_base: Array,
-    ranges_deg: Sequence[Sequence[float]],
-    *,
-    weights: Sequence[float] | None = None,
-    neutral_prior_weight_deg2: float = 0.0,
-    side: str | Sequence[float] | Array = "L",
+    before: Array,
+    after: Array,
 ) -> None:
-    """Recompute every receipt metric from the recorded rotation and compare.
-
-    The recorded ``rotation_deg`` is replayed through an
-    :class:`ExcessObjective` built from the raw inputs (with the caller's
-    prior weight/side, which must match the weight recorded in the
-    document); costs, per-coordinate excess, angle ranges and neutral
-    deviations are recomputed independently of the stored numbers.
-    ``ValueError`` on a missing/non-numeric field or any mismatch beyond
-    receipt rounding (relative tolerance 1e-6, absolute 0.15 deg for
-    degree fields), so a forged receipt is rejected rather than trusted.
-    Extra document keys (e.g. a per-run report merged alongside) are
-    ignored.
-    """
-    if not isinstance(document, Mapping):
-        raise ValueError("document must be a mapping receipt")
-    missing = [key for key in _RECEIPT_KEYS if key not in document]
-    if missing:
-        raise ValueError(f"receipt is missing required keys: {missing}")
-    side_key = side if isinstance(side, str) else "L"
-    neutral_deg = None if isinstance(side, str) else side
-    objective = ExcessObjective(
-        relative,
-        wrist_base,
-        ranges_deg,
-        weights,
-        neutral_prior_weight_deg2=neutral_prior_weight_deg2,
-        neutral_rotation_deg=neutral_deg,
-        side=side_key,
-    )
-    recorded_weight = _receipt_float(document, "neutral_prior_weight_deg2")
-    _require_close(
-        "neutral_prior_weight_deg2",
-        recorded_weight,
-        objective.neutral_prior_weight_deg2,
-        atol=1e-12,
-    )
-    rotation_doc = _finite_array(document["rotation_deg"], "receipt['rotation_deg']")
-    if rotation_doc.shape != (3,):
-        raise ValueError("receipt['rotation_deg'] must be three finite angles")
-    rotation = grip_rotation(rotation_doc)
-    identity = np.eye(3)
-    before = objective.angles_deg(identity)
-    after = objective.angles_deg(rotation)
-    _require_close(
-        "cost_before_rms_excess_deg",
-        _receipt_float(document, "cost_before_rms_excess_deg"),
-        objective.cost(identity),
-        atol=_RECEIPT_ATOL_DEG,
-    )
-    cost_after = objective.cost(rotation)
-    _require_close(
-        "cost_after_rms_excess_deg",
-        _receipt_float(document, "cost_after_rms_excess_deg"),
-        cost_after,
-        atol=_RECEIPT_ATOL_DEG,
-    )
-    if cost_after > objective.cost(identity) + _RECEIPT_ATOL_DEG:
-        raise ValueError("recomputed cost_after exceeds cost_before")
+    """Recompute per-coordinate excess and angle ranges for the receipt."""
     for key, angles in (
         ("max_excess_before_deg", before),
         ("max_excess_after_deg", after),
@@ -644,6 +602,69 @@ def verify_grip_fit_document(
                 float(angles[:, index].max()),
                 atol=_RECEIPT_ATOL_DEG,
             )
+
+
+def verify_grip_fit_document(
+    document: Mapping[str, object],
+    relative: Array,
+    wrist_base: Array,
+    ranges_deg: Sequence[Sequence[float]],
+    *,
+    weights: Sequence[float] | None = None,
+    neutral_prior_weight_deg2: float = 0.0,
+    side: str | Sequence[float] | Array = "L",
+) -> None:
+    """Recompute every receipt metric from the recorded rotation and compare.
+
+    The recorded ``rotation_deg`` is replayed through an
+    :class:`ExcessObjective` built from the raw inputs (with the caller's
+    prior weight/side, which must match the weight recorded in the
+    document); costs, per-coordinate excess, angle ranges and neutral
+    deviations are recomputed independently of the stored numbers.
+    ``ValueError`` on a missing/non-numeric field or any mismatch beyond
+    receipt rounding (relative tolerance 1e-6, absolute 0.15 deg for
+    degree fields), so a forged receipt is rejected rather than trusted.
+    Extra document keys (e.g. a per-run report merged alongside) are
+    ignored.
+    """
+    if not isinstance(document, Mapping):
+        raise ValueError("document must be a mapping receipt")
+    missing = [key for key in _RECEIPT_KEYS if key not in document]
+    if missing:
+        raise ValueError(f"receipt is missing required keys: {missing}")
+    objective = _fit_objective(
+        relative, wrist_base, ranges_deg, weights, neutral_prior_weight_deg2, side
+    )
+    recorded_weight = _receipt_float(document, "neutral_prior_weight_deg2")
+    _require_close(
+        "neutral_prior_weight_deg2",
+        recorded_weight,
+        objective.neutral_prior_weight_deg2,
+        atol=1e-12,
+    )
+    rotation_doc = _finite_array(document["rotation_deg"], "receipt['rotation_deg']")
+    if rotation_doc.shape != (3,):
+        raise ValueError("receipt['rotation_deg'] must be three finite angles")
+    rotation = grip_rotation(rotation_doc)
+    identity = np.eye(3)
+    before = objective.angles_deg(identity)
+    after = objective.angles_deg(rotation)
+    _require_close(
+        "cost_before_rms_excess_deg",
+        _receipt_float(document, "cost_before_rms_excess_deg"),
+        objective.cost(identity),
+        atol=_RECEIPT_ATOL_DEG,
+    )
+    cost_after = objective.cost(rotation)
+    _require_close(
+        "cost_after_rms_excess_deg",
+        _receipt_float(document, "cost_after_rms_excess_deg"),
+        cost_after,
+        atol=_RECEIPT_ATOL_DEG,
+    )
+    if cost_after > objective.cost(identity) + _RECEIPT_ATOL_DEG:
+        raise ValueError("recomputed cost_after exceeds cost_before")
+    _verify_receipt_angles(objective, document, before, after)
     _require_close(
         "neutral_deviation_before_deg",
         _receipt_float(document, "neutral_deviation_before_deg"),
