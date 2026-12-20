@@ -167,12 +167,19 @@ def _is_page_loc(loc: str) -> bool:
     for match in matches:
         # A decimal page token ("p. 4.5" / "p. 4,5") is not an integer
         # printed page; the regex captures only its integer head, so reject
-        # a digit immediately following a '.' or ',' at the match end. Page
+        # a digit immediately following a numeric-token continuation
+        # ('.', ',', '_', ':', '/', or a scientific 'e'/'E') at the match end. Page
         # digits must be ASCII: ``\d``/``int()`` also accept non-ASCII
         # decimal digits, which never appear in a printed locator.
-        tail = loc[match.end() : match.end() + 2]
-        if len(tail) == 2 and tail[0] in ".," and tail[1].isdigit():
-            return False
+        rest = loc[match.end() :]
+        if rest:
+            head, nxt = rest[0], rest[1] if len(rest) > 1 else ""
+            if head in ".,_:/" and nxt.isdigit():
+                return False
+            if head in "eE" and (
+                nxt.isdigit() or (nxt in "+-" and len(rest) > 2 and rest[2].isdigit())
+            ):
+                return False
         start_s, end_s = match.groups()
         if not start_s.isascii() or (end_s is not None and not end_s.isascii()):
             return False
@@ -558,7 +565,8 @@ def _check_optional_block_meta(
             pages_match is not None
             and pages == pages.strip()
             and all(
-                len(num) <= 20 and 1 <= int(num) <= _MAX_SAFE_INT for num in page_nums
+                num.isascii() and len(num) <= 20 and 1 <= int(num) <= _MAX_SAFE_INT
+                for num in page_nums
             )
             and (len(page_nums) < 2 or int(page_nums[0]) <= int(page_nums[1]))
         )

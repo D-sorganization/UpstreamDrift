@@ -1294,3 +1294,46 @@ def test_forged_report_non_integer_page_locator_fails_closed(locator: str) -> No
     )
     with pytest.raises(ProvenanceValidationError, match="lim2012"):
         is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "Table 1, p. 4_5",
+        "Table 1, p. 4e5",
+        "Table 1, p. 4/5",
+        "Table 1, p. 4:5",
+        "Table 1, pp. 4-5_6",
+        "Table 1, pp. 4-5/6",
+    ],
+)
+def test_json_locator_numeric_token_continuation_fails_closed(
+    locator: str, tmp_path: Path
+) -> None:
+    block = _json_block(locator=locator)
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "locator", ["Table 1, p. 4_5", "Table 1, p. 4e5", "Table 1, pp. 4-5/6"]
+)
+def test_forged_report_numeric_token_continuation_fails_closed(locator: str) -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        locator,
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize("pages", ["\u0664-\u0665", "\u0664"])
+def test_json_pages_non_ascii_digits_fail_closed(pages: str, tmp_path: Path) -> None:
+    block = _json_block(pages=pages)
+    with pytest.raises(ProvenanceValidationError, match="pages"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
