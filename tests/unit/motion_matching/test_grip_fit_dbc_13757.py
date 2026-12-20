@@ -288,6 +288,112 @@ def test_verify_grip_fit_document_rejects_wrong_prior_weight_used_at_fit() -> No
         )
 
 
+# ---------------------------------------------------------------------------
+# Review 6429967439 regressions: complex prior weight, huge ints, reflection base
+# ---------------------------------------------------------------------------
+
+HUGE_INT = 10**400
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [np.complex128(1 + 2j), np.complex128(1 + 0j), 1 + 0j, np.bool_(True)],
+)
+def test_prior_weight_rejects_complex_and_bool(bad_value: object) -> None:
+    with pytest.raises(ValueError):
+        module.ExcessObjective(
+            _stack(2),
+            BASE,
+            RANGES,
+            neutral_prior_weight_deg2=bad_value,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        module.fit_grip_rotation(
+            _stack(2),
+            BASE,
+            RANGES,
+            grid_step_deg=45.0,
+            neutral_prior_weight_deg2=bad_value,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"grid_half_deg": HUGE_INT},
+        {"grid_step_deg": HUGE_INT},
+        {"neutral_prior_weight_deg2": HUGE_INT},
+    ],
+)
+def test_fit_rejects_huge_int_without_overflow(kwargs: dict) -> None:
+    call_kwargs: dict = {"grid_step_deg": 45.0}
+    call_kwargs.update(kwargs)
+    with pytest.raises(ValueError):
+        module.fit_grip_rotation(_stack(3), BASE, RANGES, **call_kwargs)  # type: ignore[arg-type]
+
+
+def test_excess_objective_rejects_huge_prior_weight() -> None:
+    with pytest.raises(ValueError):
+        module.ExcessObjective(
+            _stack(2),
+            BASE,
+            RANGES,
+            neutral_prior_weight_deg2=HUGE_INT,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "cost_before_rms_excess_deg",
+        "cost_after_rms_excess_deg",
+        "neutral_prior_weight_deg2",
+        "neutral_deviation_before_deg",
+        "neutral_deviation_after_deg",
+    ],
+)
+def test_verify_rejects_huge_int_receipt_fields(key: str) -> None:
+    doc = _fit_with_prior().as_document()
+    doc[key] = HUGE_INT
+    with pytest.raises(ValueError):
+        module.verify_grip_fit_document(
+            doc,
+            _stack(12),
+            BASE,
+            RANGES,
+            neutral_prior_weight_deg2=0.01,
+            side="R",
+        )
+
+
+def test_verify_rejects_huge_int_per_angle_receipt() -> None:
+    doc = _fit_with_prior().as_document()
+    doc["max_excess_after_deg"] = dict.fromkeys(module.ANGLE_NAMES, HUGE_INT)  # type: ignore[assignment]
+    with pytest.raises(ValueError):
+        module.verify_grip_fit_document(
+            doc,
+            _stack(12),
+            BASE,
+            RANGES,
+            neutral_prior_weight_deg2=0.01,
+            side="R",
+        )
+
+
+def test_reflection_wrist_base_rejected_at_construction() -> None:
+    reflection = BASE.copy()
+    reflection[:, 0] = -reflection[:, 0]
+    assert np.allclose(reflection @ reflection.T, np.eye(3))
+    assert np.allclose(reflection.T @ np.array([0.0, 0.0, 1.0]), module.WRIST_BASE_AXIS)
+    assert np.linalg.det(reflection) == pytest.approx(-1.0)
+    with pytest.raises(ValueError):
+        module.ExcessObjective(_stack(2), reflection, RANGES)
+    with pytest.raises(ValueError):
+        module.wrist_angles(_stack(2), reflection)
+    with pytest.raises(ValueError):
+        module.wrist_rotation(np.zeros((2, 3)), reflection)
+
+
 def test_valid_inputs_still_accepted() -> None:
     # Integer ranges/weights and int euler angles remain valid numeric input.
     objective = module.ExcessObjective(

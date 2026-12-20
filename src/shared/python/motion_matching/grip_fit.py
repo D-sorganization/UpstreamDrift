@@ -86,7 +86,10 @@ def _numeric_array(value: object, name: str) -> Array:
         raise ValueError(f"{name} must be a numeric array") from exc
     if raw.dtype.kind not in "fiu":
         raise ValueError(f"{name} must be a numeric array, got dtype {raw.dtype}")
-    return np.asarray(raw, dtype=float)
+    try:
+        return np.asarray(raw, dtype=float)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a numeric array") from exc
 
 
 def _finite_array(value: object, name: str) -> Array:
@@ -106,14 +109,25 @@ def _require_rotations(m: Array, name: str) -> None:
         raise ValueError(f"{name} must be proper rotations (determinant +1)")
 
 
+def _checked_float(
+    value: int | float | np.integer | np.floating, message: str
+) -> float:
+    """``float(value)`` with overflow mapped to ``ValueError(message)``."""
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise ValueError(message) from exc
+
+
 def _positive_finite_float(value: object, name: str) -> float:
+    message = f"{name} must be a finite positive float, got {value!r}"
     if isinstance(value, bool) or not isinstance(
         value, (int, float, np.integer, np.floating)
     ):
-        raise ValueError(f"{name} must be a finite positive float, got {value!r}")
-    result = float(value)
+        raise ValueError(message)
+    result = _checked_float(value, message)
     if not np.isfinite(result) or result <= 0.0:
-        raise ValueError(f"{name} must be a finite positive float, got {value!r}")
+        raise ValueError(message)
     return result
 
 
@@ -139,6 +153,8 @@ def _base(wrist_base: Array) -> Array:
     b = _finite_array(wrist_base, "wrist_base")
     if b.shape != (3, 3) or not np.allclose(b @ b.T, np.eye(3), atol=1e-9):
         raise ValueError("wrist_base must be a 3x3 rotation")
+    if not np.allclose(np.linalg.det(b), 1.0, atol=1e-9):
+        raise ValueError("wrist_base must be a proper rotation (determinant +1)")
     if not np.allclose(b.T @ np.array([0.0, 0.0, 1.0]), WRIST_BASE_AXIS, atol=1e-9):
         raise ValueError("wrist_base must carry the forearm axis to -y")
     return b
@@ -256,15 +272,16 @@ def excess_deg(
 
 
 def _prior_weight(value: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
-        raise ValueError(
-            f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
-        )
-    w = float(value)
+    message = (
+        f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
+    )
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(message)
+    w = _checked_float(value, message)
     if not np.isfinite(w) or w < 0.0:
-        raise ValueError(
-            f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
-        )
+        raise ValueError(message)
     return w
 
 
@@ -520,13 +537,14 @@ _RECEIPT_ATOL_DEG = 0.15
 
 def _receipt_float(document: Mapping[str, object], key: str) -> float:
     value = document[key]
+    message = f"receipt[{key!r}] must be a finite number, got {value!r}"
     if isinstance(value, bool) or not isinstance(
         value, (int, float, np.integer, np.floating)
     ):
-        raise ValueError(f"receipt[{key!r}] must be a finite number, got {value!r}")
-    result = float(value)
+        raise ValueError(message)
+    result = _checked_float(value, message)
     if not np.isfinite(result):
-        raise ValueError(f"receipt[{key!r}] must be a finite number, got {value!r}")
+        raise ValueError(message)
     return result
 
 
