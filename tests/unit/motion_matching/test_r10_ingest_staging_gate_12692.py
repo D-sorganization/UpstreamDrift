@@ -597,3 +597,30 @@ def test_p0_write_rejects_symlink_destination(tmp_path: Path) -> None:
     with pytest.raises(g.R10StagingPathError):
         g.write_r10_staging_manifest(m, dest, staging_root=root)
     assert target.read_text(encoding="utf-8") == "keep-me"
+
+
+@pytest.mark.parametrize(
+    "lossy",
+    ([2**53 + 1, 2, 2, 2, 2], [np.uint64(2**64 - 1)] * 5),
+)
+def test_lossy_int_tile_vector_raises_the_contract_error(lossy: object) -> None:
+    bad = _with_panel0(tile_pixel_stds=lossy)
+    with pytest.raises(g.R10StagingContractError):
+        _build(bad, _bundle("canonical_7iron"))
+
+
+def test_exact_int_tile_vector_is_accepted() -> None:
+    ok = _with_panel0(tile_pixel_stds=[2**53, 2, 2, 2, 2])
+    m = _build(ok, _bundle("canonical_7iron"))
+    assert g.verify_r10_staging_manifest_digest(m) is True
+
+
+def test_lossy_int_scalar_raises_the_contract_error() -> None:
+    with pytest.raises(g.R10StagingContractError):
+        g._f64_scalar(2**53 + 1, "x")
+    assert g._f64_scalar(2**53, "x") == float(2**53)
+
+
+def test_staging_path_rejects_dot_segment() -> None:
+    with pytest.raises(g.R10StagingPathError):
+        g._staging_path("staging/r10/./bundles/x.npz", "p")

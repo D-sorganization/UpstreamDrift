@@ -129,6 +129,8 @@ def _f64_scalar(v: Any, name: str) -> float:
         raise R10StagingContractError(f"{name} out of float range") from exc
     if not math.isfinite(out):
         raise R10StagingContractError(f"{name} not finite", v)
+    if isinstance(v, (int, np.integer)) and int(out) != int(v):
+        raise R10StagingContractError(f"{name} not exactly representable in float64", v)
     return 0.0 if out == 0.0 else out
 
 
@@ -163,7 +165,13 @@ def _f64_vec(arr: Any, name: str, n: int) -> np.ndarray:
         or not bool(np.all(np.isfinite(raw)))
     ):
         raise R10StagingContractError(f"{name} invalid array")
+    if np.issubdtype(raw.dtype, np.integer) and any(
+        int(float(x)) != int(x) for x in raw.flat
+    ):
+        raise R10StagingContractError(f"{name} not exactly representable in float64")
     out = np.array(raw, dtype=np.float64, copy=True)
+    if not bool(np.all(np.isfinite(out))):
+        raise R10StagingContractError(f"{name} invalid array")
     out[out == 0.0] = 0.0
     out.setflags(write=False)
     return out
@@ -181,6 +189,7 @@ def _staging_path(p: Any, name: str) -> str:
     low = p.lower()
     if (
         "\\" in p
+        or "." in p.split("/")
         or ".." in p.split("/")
         or (len(p) >= 2 and p[1] == ":")
         or low.startswith(_PRIV_PRE)
