@@ -539,3 +539,31 @@ def test_roster_refuses_mapping_whose_lookup_raises_raw_error() -> None:
     clips = _ExplodingMap({slot.golfer_slug: _make_replay_clip(nq=slot.expected_nq)})
     with pytest.raises(RosterReplayReadinessError):
         evaluate_roster_replay_readiness([slot], clips, require_full_roster=False)
+
+
+def test_trailing_newline_cannot_smuggle_slug_or_sha() -> None:
+    slot = _make_slot(0)
+    with pytest.raises(RosterReplayReadinessError, match="slug"):
+        evaluate_golfer_replay_compatibility(
+            _with(slot, golfer_slug=f"{slot.golfer_slug}\n"), _make_replay_clip(nq=52)
+        )
+    with pytest.raises(RosterReplayReadinessError, match="sha256"):
+        evaluate_golfer_replay_compatibility(
+            _with(slot, physics_sha256_before=f"{SHA_PHYS}\n"),
+            _make_replay_clip(nq=52),
+        )
+
+
+def test_hostile_sequence_array_raises_contract_error_not_runtime() -> None:
+    slot = _make_slot(0)
+
+    class _ExplodingSequence(AbcSequence):
+        def __getitem__(self, index: Any) -> Any:
+            raise RuntimeError("boom")
+
+        def __len__(self) -> int:
+            return 30
+
+    clip = _make_clip({"lead_grip_error_m": _ExplodingSequence()})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)

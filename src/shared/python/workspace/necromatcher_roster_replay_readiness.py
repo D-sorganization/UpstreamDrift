@@ -51,11 +51,11 @@ _CLIP_STR_FIELDS: tuple[str, ...] = (
 _ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+_SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 # Repo-relative POSIX grammar: no drive/root prefix, no backslash, no scheme,
 # no `~`/`$`/`%`/NUL, and no `.`/`..` segments.
-_REL_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+_REL_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\Z")
 _LOCAL_ROOT_SEGMENTS: frozenset[str] = frozenset({"users", "home"})
 _REAL_KINDS: frozenset[str] = frozenset({"f", "i", "u"})
 
@@ -227,16 +227,23 @@ def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
         and not isinstance(arr, (str, bytes, bytearray)),
         f"{name} must be a numeric array or sequence",
     )
-    _req(not _has_bool(arr), f"{name} must not contain bool elements")
+    # A hostile container whose iteration raises must surface as a contract
+    # error, never a raw container exception.
+    try:
+        has_bool = _has_bool(arr)
+        is_masked = np.ma.isMaskedArray(arr)
+    except Exception as exc:
+        raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
+    _req(not has_bool, f"{name} must not contain bool elements")
     # A masked array would silently drop its mask on float64 coercion,
     # sealing missing entries as measured values.
     _req(
-        not np.ma.isMaskedArray(arr),
+        not is_masked,
         f"{name} must not be a masked array",
     )
     try:
         raw = np.asarray(arr)
-    except (TypeError, ValueError, OverflowError) as exc:
+    except Exception as exc:
         raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
     _req(not np.ma.isMaskedArray(raw), f"{name} must not be a masked array")
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
