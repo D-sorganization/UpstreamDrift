@@ -859,3 +859,10 @@ def test_ac01_rejects_angle_whose_ulp_exceeds_applied_atol(field: str) -> None:
             bounds=bounds,
             seed=1,
         )
+
+
+def test_ledger_reuses_shared_mps_to_mph_constant() -> None:
+    """The ledger must reuse the canonical conversion, not a local copy."""
+    from src.shared.python.impact_parameters.extract import MPS_TO_MPH
+
+    assert tdl._MPS_TO_MPH is MPS_TO_MPH

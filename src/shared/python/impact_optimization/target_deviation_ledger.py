@@ -54,11 +54,11 @@ from src.shared.python.impact_optimization.trust_region_acceptance import (
     box_bound_bindings,
     trust_region_binding,
 )
+from src.shared.python.impact_parameters.extract import MPS_TO_MPH as _MPS_TO_MPH
 
 MAX_BOUND_ATOL_NM: float = 1e-6
 _CANONICAL_ANGLE_TOL: ImpactTolerance = ImpactTolerance()
 _MAX_SPEED_ATOL_MPS: float = 0.5
-_MPS_TO_MPH: float = 2.2369362920544
 
 
 @dataclass(slots=True)
