@@ -29,7 +29,7 @@ EMPTY_SHA256: Final[str] = (
 )
 SyncLabel = Literal["anchored_2tap", "anchored_1tap_offset_only", "unanchored"]
 _MAC_RE = re.compile(
-    r"(?:[0-9A-Fa-f]{2}[:.\- ,_/]){5}[0-9A-Fa-f]{2}"
+    r"(?:[0-9A-Fa-f]{2}[:.\- ,_/;|~\s]){5}[0-9A-Fa-f]{2}"
     r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}"
     r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
@@ -67,10 +67,16 @@ _BAD_K_PARTS = (
     "deviceid",
     "hwid",
     "hardwareid",
+    "serno",
+    "imsi",
+    "iccid",
+    "meid",
 )
 _HW_ID_STEMS = frozenset(
     {
         "adapter",
+        "advertising",
+        "android",
         "bd",
         "bluetooth",
         "bt",
@@ -93,7 +99,22 @@ _HW_ID_STEMS = frozenset(
         "wlan",
     }
 )
-_HW_ID_SUFFIXES = frozenset({"addr", "address", "guid", "id", "uid"})
+_HW_ID_SUFFIXES = frozenset({"addr", "address", "guid", "id", "uid", "uuid"})
+_IDENTIFIER_TOKENS = frozenset(
+    {
+        "aaid",
+        "adid",
+        "esn",
+        "gaid",
+        "iccid",
+        "idfa",
+        "idfv",
+        "imsi",
+        "meid",
+        "msn",
+        "sn",
+    }
+)
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
@@ -189,6 +210,8 @@ def _bad_key(key: str) -> bool:
     if "macaddr" in flat or flat.endswith("mac") or flat == "mac":
         return True
     tokens = set(key.split("_"))
+    if tokens & _IDENTIFIER_TOKENS:
+        return True
     if tokens & _HW_ID_STEMS and tokens & _HW_ID_SUFFIXES:
         return True
     if any(
