@@ -94,6 +94,31 @@ def test_requires_exact_joint_order(bad: list[str]) -> None:
         audit_bundle(bundle, limits)
 
 
+@pytest.mark.parametrize("bad", [[1.0, True, 0.5], [1.0, "1", 0.5], [1.0, None, 0.5]])
+def test_rejects_mixed_type_limit_vectors(bad: Any) -> None:
+    bundle, limits = inputs()
+    limits["position_error_limit_rad"] = bad
+    with pytest.raises(ValueError):
+        audit_bundle(bundle, limits)
+
+
+def test_cli_corrupt_bundle_manifest_exits_2_not_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle, limits = inputs()
+    save_solution_bundle(bundle, tmp_path / "bundle")
+    manifest = tmp_path / "bundle" / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["joint_order"] = 5
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    limits_path = tmp_path / "limits.json"
+    limits_path.write_text(json.dumps(limits), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path / "bundle"), str(limits_path)])
+    assert exc.value.code == 2
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize("bad", [-1, np.inf, True, "1", [1]])
 def test_rejects_invalid_tracking_limits(bad: Any) -> None:
     bundle, limits = inputs()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,23 @@ _LIMITS = (
 )
 
 
+def _contains_bool(value: object) -> bool:
+    if isinstance(value, (bool, np.bool_)):
+        return True
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind == "b":
+            return True
+        return bool(
+            value.dtype.kind == "O" and any(_contains_bool(v) for v in value.flat)
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_bool(v) for v in value)
+    return False
+
+
 def _array(value: object, name: str, shape: tuple[int, ...]) -> np.ndarray:
+    if _contains_bool(value):
+        raise ValueError(f"{name} must be real numeric with shape {shape}")
     array = np.asarray(value)
     if array.dtype.kind not in "iuf" or array.shape != shape:
         raise ValueError(f"{name} must be real numeric with shape {shape}")
@@ -112,7 +129,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         bundle = load_solution_bundle(args.bundle)
         limits = json.loads(args.limits.read_text(encoding="utf-8"))
         report = audit_bundle(bundle, limits)
-    except (ValueError, OSError) as exc:
+    except (
+        ValueError,
+        OSError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        EOFError,
+        zipfile.BadZipFile,
+    ) as exc:
         parser.exit(2, f"Invalid kinematic audit input: {exc}\n")
     print(json.dumps(report, allow_nan=False, sort_keys=True))
     return 0 if report["sampled_feasible"] else 1
