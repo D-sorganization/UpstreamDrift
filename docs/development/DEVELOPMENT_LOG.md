@@ -1091,6 +1091,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 ### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
 
 - **State:** shipped
+- **Shipped:** 2026-12-11
 - **Owner:** unassigned
 - **Issue:** #15765
 - **Branch:** merged via #16385
@@ -1196,6 +1197,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 ### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
 
 - **State:** shipped
+- **Shipped:** 2026-12-07
 - **Owner:** unassigned
 - **Issue:** #15494
 - **Branch:** merged via #15592
