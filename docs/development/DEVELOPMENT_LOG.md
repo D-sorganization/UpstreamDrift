@@ -155,7 +155,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #16112
 - **Branch:** feat/16112-procedural-grip
 - **PR:** #16646, #16697
-- **Paths:** src/shared/python/grip_contact/contact_acceptance.py,src/shared/python/grip_contact/__init__.py,tests/unit/grip_contact/test_contact_acceptance.py
+- **Paths:** src/shared/python/grip_contact/contact_acceptance.py,src/shared/python/grip_contact/**init**.py,tests/unit/grip_contact/test_contact_acceptance.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`4529507d`; collated from changes/16112-lead-hand-diagonal-curl.md)
 - **Summary:** Add the amplitude-thresholded settled-hold chatter gate for unilateral grip contact
@@ -519,7 +519,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #16534
 - **Branch:** fix/16534-defer-optional-imports
 - **PR:** #16558
-- **Paths:** src/engines/loaders.py,src/shared/python/engine_core/base_physics_engine.py,src/shared/python/analysis/affine_drift_coupling.py,src/shared/python/motion_pipeline/sources/deeplabcut_adapter.py,src/shared/python/motion_matching/diagnostics/__init__.py,src/shared/python/motion_matching/loaders/_align.py,tests/unit/test_deferred_optional_imports.py
+- **Paths:** src/engines/loaders.py,src/shared/python/engine_core/base_physics_engine.py,src/shared/python/analysis/affine_drift_coupling.py,src/shared/python/motion_pipeline/sources/deeplabcut_adapter.py,src/shared/python/motion_matching/diagnostics/**init**.py,src/shared/python/motion_matching/loaders/\_align.py,tests/unit/test_deferred_optional_imports.py
 - **Started:** 2026-12-13
 - **Last verified:** 2026-12-13 (`a21e4eb6`; collated from changes/16534-defer-optional-h5py-video-analysis-impor.md)
 - **Summary:** Defer optional h5py/video/analysis imports so engine loaders import without the HDF5 stack, and only advise installing MuJoCo when mujoco itself is missing
@@ -551,7 +551,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** fix trajopt_drake qd= to qdot= and forbid extra fields on JointStateFrame
 - **Next step:** CI and independent review; do not self-arm
 
-### DL-#16491 · Sync Removal of Retired Claude-3-* Defaults to Claude-Sonnet-4-5 Catalogue
+### DL-#16491 · Sync Removal of Retired Claude-3-\* Defaults to Claude-Sonnet-4-5 Catalogue
 
 - **State:** in_review
 - **Owner:** unassigned
@@ -561,7 +561,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Paths:** see #16507
 - **Started:** 2026-12-13
 - **Last verified:** 2026-12-13 (`73745c43`; collated from changes/16491-sync-removal-of-retired-claude-3-default.md)
-- **Summary:** Sync removal of retired claude-3-* defaults to claude-sonnet-4-5 catalogue
+- **Summary:** Sync removal of retired claude-3-\* defaults to claude-sonnet-4-5 catalogue
 - **Next step:** CI and merge queue review
 
 ### DL-#16465 · Deterministic 1280X640 Social Preview PNG Generator From Checked-In LaTeX/Mathtext Source
@@ -719,292 +719,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-08 (`8c5e61a8`; collated from changes/16376-bump-pyo3-to-0-29-and-numpy-to-0-29-to-c.md)
 - **Summary:** Upgrade quick-xml 0.36 to 0.41 in upstream-urdf and drop its two RustSec waivers (Group 1 of 3)
 - **Next step:** Review the PyO3 0.29 doc-comment refresh and merge.
-
-### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16384
-- **Branch:** claude/ud-ai-memory-link-guard
-- **PR:** #16384
-- **Paths:** see #16384
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`80248160`; collated from changes/16384-refuse-linked-or-non-regular-ai-memory-p.md)
-- **Summary:** Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0)
-- **Next step:** Independent exact-head review, then arm through the merge queue.
-
-### DL-#16370 · PR-Tier Dependency Audit Now Reads the OSV Feed and Blocks Unwaived High/Critical Advisories
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16370
-- **Branch:** fix/pr-tier-security-audit-osv-severity-16370
-- **PR:** #16375
-- **Paths:** see #16375
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`e1a8fbdf`; collated from changes/16370-pr-tier-dependency-audit-now-reads-the-o.md)
-- **Summary:** PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories
-- **Next step:** Independent exact-head review by a non-Qwen provider, then arm.
-
-### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15765
-- **Branch:** fix/ci-honesty-15765-ds
-- **PR:** #16385, #16404, #16421, #16505, #16409
-- **Paths:** see #16385
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
-- **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
-- **Next step:** Merge the PR after CI.
-
-### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15141
-- **Branch:** cursor/grip-hand-render-mesh-fix-8498
-- **PR:** #15142
-- **Paths:** see #15142
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`698cb4c7`; collated from changes/15141-signed-triangle-penetration-repair.md)
-- **Summary:** Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.
-- **Next step:** Independent exact-head review, protected CI, and human visual disposition of the grip-hand appearance.
-
-### DL-#16378 · Divergence Inventory Main-Tier Gate
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16378
-- **Branch:** fix/ci-divergence-inventory-main-gate-16378
-- **PR:** #16379
-- **Paths:** .github/workflows/divergence-inventory-artifact.yml,tests/unit/scripts/test_post_merge_divergence_inventory.py,.github/WORKFLOWS.md,docs/shared_tools/README.md
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`0741ab40`; collated from changes/16378-gate-the-committed-v2-divergence-invento.md)
-- **Summary:** Gate the committed v2 divergence inventory on main: the post-merge publication workflow now runs the committed-state check (base plus overlays) as a blocking step, so a shared path landed without a shard fails the same push instead of surfacing only in a manual audit (RM #3193 Phase 0).
-- **Next step:** Independent exact-head review; arm only after the Divergence Inventory Artifact run is green.
-
-### DL-#16371 · Phase 0 Dependency-Advisory Hardening
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16371
-- **Branch:** lane/phase0-security-rm3193
-- **PR:** #16374
-- **Paths:** see #16374
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`6f8ee9a4`; collated from changes/16371-bumped-rusqlite-to-0-43-with-the-minimal.md)
-- **Summary:** Bumped rusqlite to 0.43 with the minimal bundled feature in ai_backend and upstream-codemap, which clears RUSTSEC-2026-0459 and removes the unused bundled-full attack surface. Added a blocking cargo audit job to ci-standard that is aggregated into the required quality-gate and is not conditioned on Rust files changing. That job found 12 pre-existing RustSec vulnerabilities across the 395-crate workspace that the rusqlite bump does not touch, so they are recorded as a dated, issue-tracked waiver baseline validated by a new checker that shares the pip-audit waiver rules; the gate stays green on the known baseline and still fails on any new advisory, any expired waiver, and any waiver for an advisory no longer reported, with clearing the baseline tracked in #16376. Switched every pip-audit invocation to the OSV advisory source, which surfaced mako 1.3.12 as the one real finding on both locks, and raised the Mako floor and lock pins to the patched 1.4.2 release. Extended the workflow silent-failure guard to cover cargo audit.
-- **Next step:** Independent exact-head review by another provider, then arm via automerge_guard.
-
-### DL-#16369 · Unit-Test-Gate Installs the Upstream-Physics Rust Wheel Built Once
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16369
-- **Branch:** chore/unit-gate-rust-wheel-once-16369
-- **PR:** #16372
-- **Paths:** .github/workflows/ci-standard.yml,tests/ci/test_unit_gate_rust_kernel.py,tests/ci/test_ci_infrastructure.py,docs/development/feedback_controls/CI_RUST_STATE_TURNOVER.md
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`0ff9c7d4`; collated from changes/16369-the-3-leg-unit-test-gate-matrix-each-ins.md)
-- **Summary:** The 3-leg unit-test-gate matrix each installed a Rust toolchain and ran its own maturin --release build of rust_core/upstream-physics, recompiling byte-identical output three times per run inside the legs' setup budget. A new unit-gate-rust-wheel job now builds that one crate once and publishes it as an artifact; each leg downloads it, installs it into its own unit-gate venv and still runs the fail-closed import probe before pytest (#9411 preserved). The builder resolves the same runner expression and Python 3.11 as the legs, because the wheel is a cp311 manylinux binary with no abi3 fallback.
-- **Next step:** Independent exact-head review of the PR for #16369, then arm via automerge_guard.py.
-
-### DL-#16349 · Label the Anthropometrics URDF Export Metadata-Only and Guard Dynamics Consumption
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16349
-- **Branch:** qwen/16349-urdf-metadata-only-guard
-- **PR:** #16360
-- **Paths:** see #16360
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`536360b2`; collated from changes/16349-label-the-anthropometrics-urdf-export-me.md)
-- **Summary:** Label the anthropometrics URDF export metadata-only and guard dynamics consumption
-- **Next step:** Independent exact-head review by a non-Qwen provider, then arm
-
-### DL-#16356 · Shadow-Module Ledger Waivers Are Now Owned and Time-Boxed
-
-- **State:** in_review
-- **Owner:** @D-sorganization/core-maintainers
-- **Issue:** #16356
-- **Branch:** chore/16356-shadow-waiver-owner-expiry
-- **PR:** #16359
-- **Paths:** docs/shared_tools/README.md
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`8ab8a4fb`; collated from changes/16356-shadow-waiver-owner-expiry.md)
-- **Summary:** scripts/config/shadow_modules.yaml now names a CODEOWNERS-backed owner for every shadow waiver, and tests/unit/repo_hygiene/test_no_shadow_of_tools_shared.py fails closed when a waiver is unowned, when its owner is not listed in .github/CODEOWNERS, or when its sunset_date sits more than 90 days out, so renewing a shadow waiver costs the same deliberate review as granting one (Repository_Management#3193 Phase 0).
-- **Next step:** Independent exact-head review, then arm through the merge queue.
-
-### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15493
-- **Branch:** codex/15493-spline-guard
-- **PR:** #15616, #16836
-- **Paths:** see #15616
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-20 (`19aae50c`; collated from changes/15493-slice-3-sensitivity-audit-decompose-a-re.md)
-- **Summary:** Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew.
-- **Next step:** Independent review of the unarmed PR; controller integration and total applied-torque feasibility remain separate.
-
-### DL-#15245 · Relabel Cross-Engine Helper Tests, Retire Dead Forward-Sim Harness, Align CI Claims
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15245
-- **Branch:** cursor/cross-engine-helper-relabel-15245-2d97
-- **PR:** #15585
-- **Paths:** see #15585
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`e6dfee27`; collated from changes/15245-cross-engine-helper-relabel.md)
-- **Summary:** Relabel cross-engine helper tests, retire dead forward-sim harness, align CI claims
-- **Next step:** Independent exact-head review of the repaired head, then arm through the merge queue.
-
-### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15494
-- **Branch:** feat/15494-rank-sensitivity
-- **PR:** #15592, #15609
-- **Paths:** see #15592
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`7e133c94`; collated from changes/15494-audit-declared-joint-rom-affine-coupled.md)
-- **Summary:** Add sampled rank and tolerance sensitivity research audit with synthetic controls
-- **Next step:** Review the unarmed PR; recorded baseline qualification remains open.
-
-### DL-#15249 · Scope Fleet Agent Hooks to Changed Paths so Untouched Main Lint Drift Cannot Drop Verdicts
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15249
-- **Branch:** qwen/15249-agent-hook-change-scope
-- **PR:** #16337
-- **Paths:** see #16337
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`e742aca6`; collated from changes/15249-agent-hook-change-scope.md)
-- **Summary:** Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts
-- **Next step:** Merge the PR once an independent exact-head review passes.
-
-### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered _Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16311
-- **Branch:** qwen/16311-myoconverter-final-xml
-- **PR:** #16323
-- **Paths:** see #16323
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`96aa601b`; collated from changes/16311-myoconverter-output-selection-now-prefer.md)
-- **Summary:** MyoConverter output selection now prefers the highest numbered _cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML.
-- **Next step:** Independent non-Qwen exact-head review of the PR head.
-
-### DL-#16310 · MuscleDrivenEnv Now Implements the Gymnasium API: Reset Returns Observation Plus Info and Accepts a Seed, Step Returns the Five-Value Terminated/Truncated Form, and Both Spaces Are Declared, so Gymnasium Check_Env Accepts It.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16310
-- **Branch:** qwen/16310-gymnasium-step
-- **PR:** #16324
-- **Paths:** see #16324
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`f4c16eb1`; collated from changes/16310-muscledrivenenv-now-implements-the-gymna.md)
-- **Summary:** MuscleDrivenEnv now implements the Gymnasium API: reset returns observation plus info and accepts a seed, step returns the five-value terminated/truncated form, and both spaces are declared, so gymnasium check_env accepts it.
-- **Next step:** Independent non-Qwen exact-head review of the PR head.
-
-### DL-#16309 · AGENTS.md Loader Now Refuses a Link That Resolves Outside Repo_Root, Closing an Arbitrary-Host-File Read Into Every AI System Prompt
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16309
-- **Branch:** qwen/16309-agents-md-symlink-guard
-- **PR:** #16322
-- **Paths:** see #16322
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`5419e1c1`; collated from changes/16309-agents-md-loader-now-refuses-a-link-that.md)
-- **Summary:** AGENTS.md loader now refuses a link that resolves outside repo_root, closing an arbitrary-host-file read into every AI system prompt
-- **Next step:** Independent non-Qwen exact-head review; memory_manager.load_agents_md has the same defect but is Tools-owned
-
-### DL-#15383 · Count Every Native Body Skin Layer in the Showpiece Lighting Metric
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15383
-- **Branch:** fix/15383-native-skinned-body-pixels
-- **PR:** #16299
-- **Paths:** see #16299
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`19ee896a`; collated from changes/15383-count-every-native-body-skin-layer-in-th.md)
-- **Summary:** Count every native body skin layer in the showpiece lighting metric
-- **Next step:** Merge the PR. Visual lighting qualification stays on #15448.
-
-### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #14727
-- **Branch:** grok/14727-show-generator-face
-- **PR:** #16307, #16661, #16708
-- **Paths:** see #16307
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-20 (`81a2cc6d`; collated from changes/14727-state-the-clubface-of-the-rendered-show.md)
-- **Summary:** Keep the SHOW reference generator's observed address face when no legal tee holds the ball.
-- **Next step:** independent exact-head review
-
-### DL-#16118 · Publish the V2 Divergence Inventory After Merge Instead of Requiring Feature PRs to Commit It.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16118
-- **Branch:** cursor/16118-post-merge-divergence-inventory
-- **PR:** #16303
-- **Paths:** see #16303
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`a4efc623`; collated from changes/16118-publish-the-v2-divergence-inventory-afte.md)
-- **Summary:** Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it.
-- **Next step:** Merge the pull request.
-
-### DL-#15766 · Replace the Bot CI Trigger Broad Token With a Least-Privilege GitHub App Token.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #15766
-- **Branch:** fix/15766-bot-ci-app-token
-- **PR:** #16290
-- **Paths:** see #16290
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`6384214e`; collated from changes/15766-replace-the-bot-ci-trigger-broad-token-w.md)
-- **Summary:** Replace the Bot CI Trigger broad token with a least-privilege GitHub App token.
-- **Next step:** Merge the pull request.
-
-### DL-#16014 · Add Gated H2 Radius-Lock Matched-Phase Perturbation Sweep With WP-2 Qualification Gate and Model_Scenario Provenance.
-
-- **State:** in_review
-- **Owner:** unassigned
-- **Issue:** #16014
-- **Branch:** ag/16014-cf-cp-perturbation
-- **PR:** #16031
-- **Paths:** see #16031
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`966204e3`; collated from changes/16014-cf-cp-perturbation.md)
-- **Summary:** Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance.
-- **Next step:** Independent exact-head review by a provider other than the author and d-sorgcodexagent, then merge.
-
-### DL-#16271 · Deleted QtAgg Canvas Idle Draw
-
-- **State:** in_review
-- **Owner:** cursor-agent
-- **Issue:** #16271
-- **Branch:** cursor-agent/16271-canvas-sigsegv
-- **PR:** #16272
-- **Paths:** tests/helpers/headless_gui_teardown.py
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`c74500d4`; collated from changes/16271-defuse-deleted-qtagg-canvases-so-an-idle.md)
-- **Summary:** Defuse deleted QtAgg canvases so an idle draw cannot SIGSEGV unit-test-gate shard 3.
-- **Next step:** Merge after unit-test-gate shard 3 is green.
 
 ### DL-#11161 — Capture Registry, Capture Export and Swing Comparison (Owner Swing vs Tour Average)
 
@@ -1231,10 +945,13 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Next step:** Refresh receipts on the fleet native host opensim-10003 venv; merge PR closing #10342.
 - **Evidence:** docs/development/matched_swing_program/evidence/nightly/opensim_receipt.json; docs/development/matched_swing_program/evidence/nightly/myosuite_receipt.json; tests/docs/test_native_lane_freshness.py.
 
+## Parked
+
 ### DL-#9162 · Local Branch Triage
 
 - **PR:** not recorded in source
-- **State:** in_progress
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-10-11; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** claude
 - **Issue:** #9162 (rollout Repository_Management#1460; no-seed bootstrap #9161)
 - **Branch:** conductor/issue-9162
@@ -1247,7 +964,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 ### DL-#9410 · Adversarial Product Review Remediation Epic
 
 - **PR:** not recorded in source
-- **State:** in_progress
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-09-16; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** claude
 - **Issue:** #9410 (program Repository_Management#1505; children #8820–#8943, #8360, #8641, #8843, #8846, #8853, #8861–#8870, #8874–#8876, #8894)
 - **Branch:** conductor/issue-9410
@@ -1259,7 +977,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ### DL-#10602 · Club-Only Motion Matching Plan
 
-- **State:** in_review
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-10-11; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** codex
 - **Issue:** #10602
 - **Branch:** `agy/ud-10602-real-matrix`
@@ -1273,7 +992,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ### DL-#10363 · Matched Swing Continuation Review & Drake G1 Retraction
 
-- **State:** in_review
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-09-25; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** claude-deskcomputer-20260925-ud
 - **Issue:** #10363
 - **Branch:** agy/ud-10363-drake-retraction
@@ -1287,7 +1007,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ### DL-#10362 · Tools Dependency Gate for Matched Swing Program
 
-- **State:** in_progress
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-09-17; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** local
 - **Issue:** #10362 (epic #10363)
 - **Branch:** feat/ms95-tools-dependency-gate-10362
@@ -1302,7 +1023,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 ### DL-#9967 · Native Simscape Tour Matching
 
 - **PR:** not recorded in source
-- **State:** in_progress
+- **State:** parked
+- **Parked:** 2026-12-20 — Stale since 2026-10-11; no merged PR recorded. Parked to meet the 75-entry WIP ceiling on collate PR #16951; resume by returning to in_progress.
 - **Owner:** codex (turnover review; execution ownership by next lease)
 - **Issue:** #9967 (parent #9921)
 - **Branch:** feat/9967-native-simscape-pinocchio
@@ -1313,6 +1035,292 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Next step:** Follow COMPLETION_HANDOFF_20260916.md: restore clean-runtime native providers, coordinate #10260 finite-weld derivative qualification, produce articulated feasibility evidence, fit0.90 s and deliver repeatable reports. Run102 remains rejected; no new compute launched by this review.
 
 ## Shipped (Last 90 Days)
+
+### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16384
+- **Branch:** merged via #16384
+- **PR:** #16384
+- **Paths:** see #16384
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`80248160`; collated from changes/16384-refuse-linked-or-non-regular-ai-memory-p.md)
+- **Summary:** Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0)
+- **Next step:** Shipped in PR #16384.
+
+### DL-#16370 · PR-Tier Dependency Audit Now Reads the OSV Feed and Blocks Unwaived High/Critical Advisories
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16370
+- **Branch:** merged via #16375
+- **PR:** #16375
+- **Paths:** see #16375
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`e1a8fbdf`; collated from changes/16370-pr-tier-dependency-audit-now-reads-the-o.md)
+- **Summary:** PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories
+- **Next step:** Shipped in PR #16375.
+
+### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15765
+- **Branch:** merged via #16385
+- **PR:** #16385, #16404, #16421, #16505, #16409
+- **Paths:** see #16385
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
+- **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
+- **Next step:** Shipped in PR #16385.
+
+### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15141
+- **Branch:** merged via #15142
+- **PR:** #15142
+- **Paths:** see #15142
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`698cb4c7`; collated from changes/15141-signed-triangle-penetration-repair.md)
+- **Summary:** Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.
+- **Next step:** Shipped in PR #15142.
+
+### DL-#16378 · Divergence Inventory Main-Tier Gate
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16378
+- **Branch:** merged via #16379
+- **PR:** #16379
+- **Paths:** .github/workflows/divergence-inventory-artifact.yml,tests/unit/scripts/test_post_merge_divergence_inventory.py,.github/WORKFLOWS.md,docs/shared_tools/README.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`0741ab40`; collated from changes/16378-gate-the-committed-v2-divergence-invento.md)
+- **Summary:** Gate the committed v2 divergence inventory on main: the post-merge publication workflow now runs the committed-state check (base plus overlays) as a blocking step, so a shared path landed without a shard fails the same push instead of surfacing only in a manual audit (RM #3193 Phase 0).
+- **Next step:** Shipped in PR #16379.
+
+### DL-#16371 · Phase 0 Dependency-Advisory Hardening
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16371
+- **Branch:** merged via #16374
+- **PR:** #16374
+- **Paths:** see #16374
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`6f8ee9a4`; collated from changes/16371-bumped-rusqlite-to-0-43-with-the-minimal.md)
+- **Summary:** Bumped rusqlite to 0.43 with the minimal bundled feature in ai_backend and upstream-codemap, which clears RUSTSEC-2026-0459 and removes the unused bundled-full attack surface. Added a blocking cargo audit job to ci-standard that is aggregated into the required quality-gate and is not conditioned on Rust files changing. That job found 12 pre-existing RustSec vulnerabilities across the 395-crate workspace that the rusqlite bump does not touch, so they are recorded as a dated, issue-tracked waiver baseline validated by a new checker that shares the pip-audit waiver rules; the gate stays green on the known baseline and still fails on any new advisory, any expired waiver, and any waiver for an advisory no longer reported, with clearing the baseline tracked in #16376. Switched every pip-audit invocation to the OSV advisory source, which surfaced mako 1.3.12 as the one real finding on both locks, and raised the Mako floor and lock pins to the patched 1.4.2 release. Extended the workflow silent-failure guard to cover cargo audit.
+- **Next step:** Shipped in PR #16374.
+
+### DL-#16369 · Unit-Test-Gate Installs the Upstream-Physics Rust Wheel Built Once
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16369
+- **Branch:** merged via #16372
+- **PR:** #16372
+- **Paths:** .github/workflows/ci-standard.yml,tests/ci/test_unit_gate_rust_kernel.py,tests/ci/test_ci_infrastructure.py,docs/development/feedback_controls/CI_RUST_STATE_TURNOVER.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`0ff9c7d4`; collated from changes/16369-the-3-leg-unit-test-gate-matrix-each-ins.md)
+- **Summary:** The 3-leg unit-test-gate matrix each installed a Rust toolchain and ran its own maturin --release build of rust_core/upstream-physics, recompiling byte-identical output three times per run inside the legs' setup budget. A new unit-gate-rust-wheel job now builds that one crate once and publishes it as an artifact; each leg downloads it, installs it into its own unit-gate venv and still runs the fail-closed import probe before pytest (#9411 preserved). The builder resolves the same runner expression and Python 3.11 as the legs, because the wheel is a cp311 manylinux binary with no abi3 fallback.
+- **Next step:** Shipped in PR #16372.
+
+### DL-#16349 · Label the Anthropometrics URDF Export Metadata-Only and Guard Dynamics Consumption
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16349
+- **Branch:** merged via #16360
+- **PR:** #16360
+- **Paths:** see #16360
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`536360b2`; collated from changes/16349-label-the-anthropometrics-urdf-export-me.md)
+- **Summary:** Label the anthropometrics URDF export metadata-only and guard dynamics consumption
+- **Next step:** Shipped in PR #16360.
+
+### DL-#16356 · Shadow-Module Ledger Waivers Are Now Owned and Time-Boxed
+
+- **State:** shipped
+- **Owner:** @D-sorganization/core-maintainers
+- **Issue:** #16356
+- **Branch:** merged via #16359
+- **PR:** #16359
+- **Paths:** docs/shared_tools/README.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`8ab8a4fb`; collated from changes/16356-shadow-waiver-owner-expiry.md)
+- **Summary:** scripts/config/shadow_modules.yaml now names a CODEOWNERS-backed owner for every shadow waiver, and tests/unit/repo_hygiene/test_no_shadow_of_tools_shared.py fails closed when a waiver is unowned, when its owner is not listed in .github/CODEOWNERS, or when its sunset_date sits more than 90 days out, so renewing a shadow waiver costs the same deliberate review as granting one (Repository_Management#3193 Phase 0).
+- **Next step:** Shipped in PR #16359.
+
+### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15493
+- **Branch:** merged via #15616
+- **PR:** #15616, #16836
+- **Paths:** see #15616
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-20 (`19aae50c`; collated from changes/15493-slice-3-sensitivity-audit-decompose-a-re.md)
+- **Summary:** Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew.
+- **Next step:** Shipped in PR #15616.
+
+### DL-#15245 · Relabel Cross-Engine Helper Tests, Retire Dead Forward-Sim Harness, Align CI Claims
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15245
+- **Branch:** merged via #15585
+- **PR:** #15585
+- **Paths:** see #15585
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`e6dfee27`; collated from changes/15245-cross-engine-helper-relabel.md)
+- **Summary:** Relabel cross-engine helper tests, retire dead forward-sim harness, align CI claims
+- **Next step:** Shipped in PR #15585.
+
+### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15494
+- **Branch:** merged via #15592
+- **PR:** #15592, #15609
+- **Paths:** see #15592
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`7e133c94`; collated from changes/15494-audit-declared-joint-rom-affine-coupled.md)
+- **Summary:** Add sampled rank and tolerance sensitivity research audit with synthetic controls
+- **Next step:** Shipped in PR #15592.
+
+### DL-#15249 · Scope Fleet Agent Hooks to Changed Paths so Untouched Main Lint Drift Cannot Drop Verdicts
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15249
+- **Branch:** merged via #16337
+- **PR:** #16337
+- **Paths:** see #16337
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`e742aca6`; collated from changes/15249-agent-hook-change-scope.md)
+- **Summary:** Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts
+- **Next step:** Shipped in PR #16337.
+
+### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered \_Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16311
+- **Branch:** merged via #16323
+- **PR:** #16323
+- **Paths:** see #16323
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`96aa601b`; collated from changes/16311-myoconverter-output-selection-now-prefer.md)
+- **Summary:** MyoConverter output selection now prefers the highest numbered \_cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML.
+- **Next step:** Shipped in PR #16323.
+
+### DL-#16310 · MuscleDrivenEnv Now Implements the Gymnasium API: Reset Returns Observation Plus Info and Accepts a Seed, Step Returns the Five-Value Terminated/Truncated Form, and Both Spaces Are Declared, so Gymnasium Check_Env Accepts It.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16310
+- **Branch:** merged via #16324
+- **PR:** #16324
+- **Paths:** see #16324
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`f4c16eb1`; collated from changes/16310-muscledrivenenv-now-implements-the-gymna.md)
+- **Summary:** MuscleDrivenEnv now implements the Gymnasium API: reset returns observation plus info and accepts a seed, step returns the five-value terminated/truncated form, and both spaces are declared, so gymnasium check_env accepts it.
+- **Next step:** Shipped in PR #16324.
+
+### DL-#16309 · AGENTS.md Loader Now Refuses a Link That Resolves Outside Repo_Root, Closing an Arbitrary-Host-File Read Into Every AI System Prompt
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16309
+- **Branch:** merged via #16322
+- **PR:** #16322
+- **Paths:** see #16322
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`5419e1c1`; collated from changes/16309-agents-md-loader-now-refuses-a-link-that.md)
+- **Summary:** AGENTS.md loader now refuses a link that resolves outside repo_root, closing an arbitrary-host-file read into every AI system prompt
+- **Next step:** Shipped in PR #16322.
+
+### DL-#15383 · Count Every Native Body Skin Layer in the Showpiece Lighting Metric
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15383
+- **Branch:** merged via #16299
+- **PR:** #16299
+- **Paths:** see #16299
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`19ee896a`; collated from changes/15383-count-every-native-body-skin-layer-in-th.md)
+- **Summary:** Count every native body skin layer in the showpiece lighting metric
+- **Next step:** Shipped in PR #16299.
+
+### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #14727
+- **Branch:** merged via #16307
+- **PR:** #16307, #16661, #16708
+- **Paths:** see #16307
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-20 (`81a2cc6d`; collated from changes/14727-state-the-clubface-of-the-rendered-show.md)
+- **Summary:** Keep the SHOW reference generator's observed address face when no legal tee holds the ball.
+- **Next step:** Shipped in PR #16307.
+
+### DL-#16118 · Publish the V2 Divergence Inventory After Merge Instead of Requiring Feature PRs to Commit It.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16118
+- **Branch:** merged via #16303
+- **PR:** #16303
+- **Paths:** see #16303
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`a4efc623`; collated from changes/16118-publish-the-v2-divergence-inventory-afte.md)
+- **Summary:** Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it.
+- **Next step:** Shipped in PR #16303.
+
+### DL-#15766 · Replace the Bot CI Trigger Broad Token With a Least-Privilege GitHub App Token.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15766
+- **Branch:** merged via #16290
+- **PR:** #16290
+- **Paths:** see #16290
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`6384214e`; collated from changes/15766-replace-the-bot-ci-trigger-broad-token-w.md)
+- **Summary:** Replace the Bot CI Trigger broad token with a least-privilege GitHub App token.
+- **Next step:** Shipped in PR #16290.
+
+### DL-#16014 · Add Gated H2 Radius-Lock Matched-Phase Perturbation Sweep With WP-2 Qualification Gate and Model_Scenario Provenance.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16014
+- **Branch:** merged via #16031
+- **PR:** #16031
+- **Paths:** see #16031
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`966204e3`; collated from changes/16014-cf-cp-perturbation.md)
+- **Summary:** Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance.
+- **Next step:** Shipped in PR #16031.
+
+### DL-#16271 · Deleted QtAgg Canvas Idle Draw
+
+- **State:** shipped
+- **Owner:** cursor-agent
+- **Issue:** #16271
+- **Branch:** merged via #16272
+- **PR:** #16272
+- **Paths:** tests/helpers/headless_gui_teardown.py
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`c74500d4`; collated from changes/16271-defuse-deleted-qtagg-canvases-so-an-idle.md)
+- **Summary:** Defuse deleted QtAgg canvases so an idle draw cannot SIGSEGV unit-test-gate shard 3.
+- **Next step:** Shipped in PR #16272.
 
 ### DL-#16929 · Fix(Model-Generation): Far COM Is Not Stable on Degenerate Support (FC-020); Mark TestStaticStability Unit and Cast Mock Links for Mypy
 
@@ -1587,7 +1595,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Add the fail-closed cross-run rollup gate for MuJoCo verification Runs 1-5 over #16739 Two-Schema receipts
 - **Next step:** Shipped in PR #16825.
 
-### DL-#16730 · Canonical Capsule Size[1] Is a Half-Length; the URDF Exporter Now Writes 2 * Size[1] as the Length of Its Substitute URDF Cylinder, While MJCF Passes the Size Through Unchanged. the Convention Is Documented on Geometry and in the Canonical YAML Header and Pinned Against the Spec's Limb Offsets and Inertias.
+### DL-#16730 · Canonical Capsule Size[1] Is a Half-Length; the URDF Exporter Now Writes 2 \* Size[1] as the Length of Its Substitute URDF Cylinder, While MJCF Passes the Size Through Unchanged. the Convention Is Documented on Geometry and in the Canonical YAML Header and Pinned Against the Spec's Limb Offsets and Inertias.
 
 - **State:** shipped
 - **Owner:** unassigned
@@ -1597,7 +1605,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Paths:** see #16733
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`7e0d3487`; collated from changes/16730-urdf-capsule-cylinder-length-doubled.md)
-- **Summary:** Canonical capsule size[1] is a half-length; the URDF exporter now writes 2 * size[1] as the length of its substitute URDF cylinder, while MJCF passes the size through unchanged. The convention is documented on Geometry and in the canonical YAML header and pinned against the spec's limb offsets and inertias.
+- **Summary:** Canonical capsule size[1] is a half-length; the URDF exporter now writes 2 \* size[1] as the length of its substitute URDF cylinder, while MJCF passes the size through unchanged. The convention is documented on Geometry and in the canonical YAML header and pinned against the spec's limb offsets and inertias.
 - **Next step:** Shipped in PR #16733.
 
 ### DL-#16729 · DriftControlDecomposer Zeroes Actuator Torque for the Drift Path Instead of Commanding Ctrl=0
@@ -2010,7 +2018,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #15008
 - **Branch:** gemini/induced-accel-gravity-audit-15008
 - **PR:** #16901
-- **Paths:** src/shared/python/physics/induced_accel_gravity_audit.py src/shared/python/physics/__init__.py tests/unit/physics/test_induced_accel_gravity_audit_15008.py
+- **Paths:** src/shared/python/physics/induced_accel_gravity_audit.py src/shared/python/physics/**init**.py tests/unit/physics/test_induced_accel_gravity_audit_15008.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`f2634621`; collated from changes/15008-induced-acceleration-gravity-sign-and-2.md)
 - **Summary:** Induced-acceleration gravity-sign and 2-link pendulum audit gate (Slice 2)
@@ -2023,7 +2031,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #14918
 - **Branch:** qwen-ud-14918-stage1-anchor-replay
 - **PR:** #16744
-- **Paths:** src/shared/python/motion_matching/anchor_contract.py,src/shared/python/motion_matching/independent_replay.py,src/shared/python/motion_matching/__init__.py,tests/motion_matching/test_stage1_anchor_gate_and_replay_14918.py
+- **Paths:** src/shared/python/motion_matching/anchor_contract.py,src/shared/python/motion_matching/independent_replay.py,src/shared/python/motion_matching/**init**.py,tests/motion_matching/test_stage1_anchor_gate_and_replay_14918.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`b7c38724`; collated from changes/14918-stage-1-slice-1-14918-immutable-evidence.md)
 - **Summary:** Stage 1 Slice 1 (#14918): immutable evidence-gated AdmittedAnchor contract (q, v, a, tau, lambda) preserving the acceptance.py G1/G2/G3 horizon locks, plus a deterministic open-loop RK4 independent replay verifier that fails closed on feedback leakage, state resets, bool/non-finite coercion, manifold breaks, q-only fits, solver stagnation and gate downgrades. Refs epic #14918; closing slices for S1-2/S1-4 remain open.
