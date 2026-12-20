@@ -67,7 +67,9 @@ _JSON_FENCE_RE = re.compile(
 _PAGES_RE = re.compile(r"^(?:pp?\.?\s*)?(\d+)(?:\s*-\s*(\d+))?$", re.IGNORECASE)
 _MAX_SAFE_INT = 2**53
 _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
-_PAGE_NUM_RE = re.compile(r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)(?:\s*-\s*(\d+))?")
+_PAGE_NUM_RE = re.compile(
+    r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)(?:\s*[-\u2010-\u2014]\s*(\d+))?"
+)
 _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
@@ -155,7 +157,8 @@ def _is_page_loc(loc: str) -> bool:
         return False
     # A bibliographic "p. 0" is not page-level evidence (audit P1-3), and
     # neither is a page number outside the exact float64 range, a reversed
-    # range ("pp. 300-10"), or a range ending at zero ("pp. 4-0"). Digit
+    # range ("pp. 300-10", also with en/em dashes), or a range ending at
+    # zero ("pp. 4-0"). Digit
     # length is checked before int() so absurd tokens fail closed here
     # instead of tripping the interpreter's int-conversion limit.
     matches = _PAGE_NUM_RE.findall(loc)

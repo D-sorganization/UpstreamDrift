@@ -1152,6 +1152,11 @@ def test_json_secondary_unverified_rows_require_finite_numbers(
         "Table 1, pp. 4-0",
         # Reversed page range cannot be a real page locator.
         "Table 1, pp. 300-10",
+        # En/em-dash ranges: only the start number was captured before, so
+        # a reversed range or a range ending at zero read as page evidence.
+        "Table 1, pp. 300\u201310",
+        "Table 1, pp. 300\u201410",
+        "Table 1, pp. 4\u20130",
         # Page number beyond the exact float64 integer range.
         "Table 1, p. 99999999999999999999999",
     ],
@@ -1172,6 +1177,12 @@ def test_json_locator_absurd_digit_page_fails_closed(tmp_path: Path) -> None:
 
 def test_json_locator_forward_page_range_is_accepted(tmp_path: Path) -> None:
     block = _json_block(locator="Table 1, pages 1867-1874 (PMC HTML)")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+    assert report.blocks[0].has_page_level_locator is True
+
+
+def test_json_locator_forward_en_dash_page_range_is_accepted(tmp_path: Path) -> None:
+    block = _json_block(locator="Table 1, pages 1867\u20131874 (PMC HTML)")
     report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
     assert report.blocks[0].has_page_level_locator is True
 
@@ -1201,7 +1212,13 @@ def test_forged_report_oversized_numeric_row_count_fails_closed(
 
 @pytest.mark.parametrize(
     "locator",
-    ["Table 1, pp. 4-0", "Table 1, pp. 300-10", "Table 1, p. 99999999999999999999999"],
+    [
+        "Table 1, pp. 4-0",
+        "Table 1, pp. 300-10",
+        "Table 1, pp. 300\u201310",
+        "Table 1, pp. 4\u20140",
+        "Table 1, p. 99999999999999999999999",
+    ],
 )
 def test_forged_report_bad_page_locator_fails_closed(locator: str) -> None:
     block = CitationBlockProvenance(
