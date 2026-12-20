@@ -581,3 +581,44 @@ def test_tv33_outcome_rejects_non_bool_brick_inputs_present(bad: object) -> None
     o = next(x for x in _eval(_cohort()).outcomes if x.swing_id == "canonical_driver")
     with pytest.raises(ProvenanceRetentionError):
         replace(o, brick_inputs_present=cast(Any, bad))
+
+
+def test_tv34_resealed_brick_and_status_flip_with_retained_numbers_is_refused() -> None:
+    """Flipping the sealed brick operand too must not launder a status flip.
+
+    A swing whose Brick run inputs are absent cannot carry a regenerated
+    measurement in this record, so a re-sealed outcome that retains
+    ``regenerated_fd_mm``/deltas while claiming ``brick_inputs_present=False``
+    and ``not_reproduced`` is internally inconsistent and must not verify.
+    The evaluation path must refuse the same combination.
+    """
+    legit = _eval(_cohort())
+    o = next(x for x in legit.outcomes if x.swing_id == "canonical_driver")
+    down = replace(
+        o,
+        brick_inputs_present=False,
+        reproduction_status="not_reproduced",
+        recoverability="unrecoverable",
+        owner_refit_decision="pending_owner_ruling",
+    )
+    forged = _reseal(
+        replace(
+            legit,
+            outcomes=tuple(
+                down if x.swing_id == o.swing_id else x for x in legit.outcomes
+            ),
+            reproduced_count=2,
+            unrecoverable_count=2,
+            owner_closure_gated=True,
+        )
+    )
+    assert verify_ledger_digest(forged) is False
+
+    g = "brick_run_inputs_deleted_prior_to_datastore_ingest"
+    entry = _e(
+        "canonical_driver", 82.0, 82.06, False, "not_reproduced", "unrecoverable", g
+    )
+    with pytest.raises(ProvenanceRetentionError, match="regenerated without"):
+        _eval(
+            tuple(entry if x.swing_id == "canonical_driver" else x for x in _cohort())
+        )

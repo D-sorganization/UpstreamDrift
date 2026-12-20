@@ -534,6 +534,10 @@ def _eval_entry(
         not (e.claimed_status == "not_reproduced" and repro),
         f"underclaimed: {e.swing_id}",
     )
+    _req(
+        e.brick_inputs_present or reg is None,
+        f"regenerated without brick inputs: {e.swing_id}",
+    )
     derived = "recoverable" if repro else "unrecoverable"
     _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
     if not repro:
@@ -661,6 +665,10 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
         if not _rel_close(d_mm, recomputed_mm, _DELTA_REL_TOL, operand_scale):
             return False
     if not isinstance(outcome.brick_inputs_present, bool):
+        return False
+    if not outcome.brick_inputs_present and (
+        regenerated is not None or d_mm is not None or d_m is not None
+    ):
         return False
     if (outcome.reproduction_status == "reproduced") != _reproduced(
         outcome.brick_inputs_present, d_mm, tol_mm
