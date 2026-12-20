@@ -14,11 +14,24 @@ instead of honoured.  Pure stdlib; no engine imports.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Mapping, Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum
-from typing import AbstractSet, Mapping, Sequence
+from types import MappingProxyType
 
 DEFAULT_RTOL = 1e-9
+
+
+class DispositionLedgerError(Exception):
+    """Base contract error for the disposition ledger."""
+
+
+class LedgerTypeError(DispositionLedgerError, TypeError):
+    """Container/scalar type mismatch or bool passed as numeric input."""
+
+
+class LedgerValueError(DispositionLedgerError, ValueError):
+    """Blank string, non-finite/overflow, out-of-domain, or duplicate input."""
 
 
 class ClaimedStatus(Enum):
@@ -31,22 +44,54 @@ class ClaimedStatus(Enum):
 
 def _require_finite_non_bool(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    number = float(value)
+        raise LedgerTypeError(
+            f"{name} must be a real number, got {type(value).__name__}"
+        )
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise LedgerValueError(f"{name} must be finite, got overflow") from exc
     if not math.isfinite(number):
-        raise ValueError(f"{name} must be finite, got {number}")
-    return number
+        raise LedgerValueError(f"{name} must be finite, got {number}")
+    return 0.0 if number == 0.0 else number
 
 
 def _require_non_empty_str(value: object, name: str) -> str:
     if not isinstance(value, str):
-        raise TypeError(f"{name} must be a str, got {type(value).__name__}")
-    if not value:
-        raise ValueError(f"{name} must be non-empty")
+        raise LedgerTypeError(f"{name} must be a str, got {type(value).__name__}")
+    if not value.strip():
+        raise LedgerValueError(f"{name} must be non-empty")
     return value
 
 
-@dataclass(frozen=True)
+def _require_str_tuple(
+    value: object, name: str, *, unique: bool = False
+) -> tuple[str, ...]:
+    if isinstance(value, str) or not isinstance(value, tuple):
+        raise LedgerTypeError(f"{name} must be a tuple of str")
+    for item in value:
+        _require_non_empty_str(item, f"{name} entry")
+    if unique and len(set(value)) != len(value):
+        raise LedgerValueError(f"{name} must not contain duplicates")
+    return value
+
+
+def _require_str_set(value: object, name: str) -> AbstractSet[str]:
+    if isinstance(value, (str, bytes, bytearray, Mapping)) or not isinstance(
+        value, AbstractSet
+    ):
+        raise LedgerTypeError(
+            f"{name} must be a set of str, got {type(value).__name__}"
+        )
+    try:
+        for item in value:
+            _require_non_empty_str(item, f"{name} entry")
+    except RecursionError as exc:
+        raise LedgerValueError(f"{name} must not be recursive") from exc
+    return value
+
+
+@dataclass(frozen=True, slots=True)
 class DispositionRecord:
     """One claim about a named contract, with its closure residual.
 
@@ -74,29 +119,26 @@ class DispositionRecord:
         _require_non_empty_str(self.claim_id, "claim_id")
         _require_non_empty_str(self.contract_path, "contract_path")
         if not isinstance(self.claimed_status, ClaimedStatus):
-            raise TypeError(
+            raise LedgerTypeError(
                 "claimed_status must be a ClaimedStatus, "
                 f"got {type(self.claimed_status).__name__}"
             )
-        if isinstance(self.evidence_refs, str) or not isinstance(
-            self.evidence_refs, tuple
-        ):
-            raise TypeError("evidence_refs must be a tuple of str")
-        for ref in self.evidence_refs:
-            _require_non_empty_str(ref, "evidence_refs entry")
+        _require_str_tuple(self.evidence_refs, "evidence_refs")
         if not isinstance(self.residual_gap, str):
-            raise TypeError(
+            raise LedgerTypeError(
                 f"residual_gap must be a str, got {type(self.residual_gap).__name__}"
             )
         residual = _require_finite_non_bool(self.closure_residual, "closure_residual")
         if residual < 0.0:
-            raise ValueError(f"closure_residual must be >= 0, got {residual}")
+            raise LedgerValueError(f"closure_residual must be >= 0, got {residual}")
         scale = _require_finite_non_bool(self.closure_scale, "closure_scale")
         if scale <= 0.0:
-            raise ValueError(f"closure_scale must be > 0, got {scale}")
+            raise LedgerValueError(f"closure_scale must be > 0, got {scale}")
+        object.__setattr__(self, "closure_residual", residual)
+        object.__setattr__(self, "closure_scale", scale)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VerifiedDisposition:
     """Verdict recomputed by :func:`verify_disposition` for one record."""
 
@@ -104,8 +146,18 @@ class VerifiedDisposition:
     verdict: ClaimedStatus
     reasons: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        _require_non_empty_str(self.claim_id, "claim_id")
+        if not isinstance(self.verdict, ClaimedStatus):
+            raise LedgerTypeError(
+                f"verdict must be a ClaimedStatus, got {type(self.verdict).__name__}"
+            )
+        _require_str_tuple(self.reasons, "reasons", unique=True)
+        if self.verdict is ClaimedStatus.VERIFIED and self.reasons:
+            raise LedgerValueError("VERIFIED verdict must have no reasons")
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class LedgerReport:
     """Recomputed verdicts for a whole ledger, plus forged-claim ids."""
 
@@ -113,12 +165,94 @@ class LedgerReport:
     counts: Mapping[ClaimedStatus, int]
     forged_claim_ids: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        if isinstance(self.verdicts, str) or not isinstance(self.verdicts, tuple):
+            raise LedgerTypeError("verdicts must be a tuple of VerifiedDisposition")
+        for verdict in self.verdicts:
+            if not isinstance(verdict, VerifiedDisposition):
+                raise LedgerTypeError(
+                    "verdicts must be VerifiedDisposition, "
+                    f"got {type(verdict).__name__}"
+                )
+        claim_ids = [v.claim_id for v in self.verdicts]
+        if len(set(claim_ids)) != len(claim_ids):
+            raise LedgerValueError("verdicts must not contain duplicate claim_id")
+        if isinstance(self.counts, (str, bytes, bytearray)) or not isinstance(
+            self.counts, Mapping
+        ):
+            raise LedgerTypeError(
+                f"counts must be a Mapping, got {type(self.counts).__name__}"
+            )
+        for key in self.counts:
+            if not isinstance(key, ClaimedStatus):
+                raise LedgerTypeError(
+                    f"counts keys must be ClaimedStatus, got {type(key).__name__}"
+                )
+        if set(self.counts) != set(ClaimedStatus):
+            raise LedgerValueError("counts must have exactly one key per ClaimedStatus")
+        copied: dict[ClaimedStatus, int] = {}
+        for status in ClaimedStatus:
+            value = self.counts[status]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise LedgerTypeError(
+                    f"counts[{status.name}] must be an int, got {type(value).__name__}"
+                )
+            if value < 0:
+                raise LedgerValueError(
+                    f"counts[{status.name}] must be >= 0, got {value}"
+                )
+            copied[status] = value
+        tally: dict[ClaimedStatus, int] = dict.fromkeys(ClaimedStatus, 0)
+        for verdict in self.verdicts:
+            tally[verdict.verdict] += 1
+        if copied != tally:
+            raise LedgerValueError("counts must match verdict tallies")
+        _require_str_tuple(self.forged_claim_ids, "forged_claim_ids", unique=True)
+        by_id = {v.claim_id: v for v in self.verdicts}
+        for forged_id in self.forged_claim_ids:
+            found = by_id.get(forged_id)
+            if found is None:
+                raise LedgerValueError(
+                    f"forged_claim_ids contains unknown id {forged_id!r}"
+                )
+            if found.verdict is ClaimedStatus.VERIFIED:
+                raise LedgerValueError(f"forged_claim_ids id {forged_id!r} is VERIFIED")
+        object.__setattr__(self, "counts", MappingProxyType(copied))
+
 
 def _validate_rtol(rtol: object) -> float:
     value = _require_finite_non_bool(rtol, "rtol")
     if not 0.0 < value < 1.0:
-        raise ValueError(f"rtol must be in (0, 1), got {value}")
+        raise LedgerValueError(f"rtol must be in (0, 1), got {value}")
     return value
+
+
+def _verify_disposition_checked(
+    record: DispositionRecord,
+    available_evidence: AbstractSet[str],
+    available_contracts: AbstractSet[str],
+    tolerance: float,
+) -> VerifiedDisposition:
+    if record.contract_path not in available_contracts:
+        return VerifiedDisposition(
+            record.claim_id, ClaimedStatus.GAP, ("contract_missing",)
+        )
+    if record.claimed_status is not ClaimedStatus.VERIFIED:
+        return VerifiedDisposition(record.claim_id, record.claimed_status, ())
+    reasons: list[str] = []
+    if not record.evidence_refs or any(
+        ref not in available_evidence for ref in record.evidence_refs
+    ):
+        reasons.append("evidence_missing")
+    if record.closure_residual > tolerance * record.closure_scale:
+        reasons.append("residual_exceeds_rtol")
+    if reasons:
+        return VerifiedDisposition(
+            record.claim_id,
+            ClaimedStatus.SOURCE_PRESENT_UNVERIFIED,
+            tuple(reasons),
+        )
+    return VerifiedDisposition(record.claim_id, ClaimedStatus.VERIFIED, ())
 
 
 def verify_disposition(
@@ -143,34 +277,17 @@ def verify_disposition(
         ValueError: If ``rtol`` is non-finite or outside ``(0, 1)``.
     """
     if not isinstance(record, DispositionRecord):
-        raise TypeError(
+        raise LedgerTypeError(
             f"record must be a DispositionRecord, got {type(record).__name__}"
         )
+    evidence = _require_str_set(available_evidence, "available_evidence")
+    contracts = _require_str_set(available_contracts, "available_contracts")
     tolerance = _validate_rtol(rtol)
-    if record.contract_path not in available_contracts:
-        return VerifiedDisposition(
-            record.claim_id, ClaimedStatus.GAP, ("contract_missing",)
-        )
-    if record.claimed_status is not ClaimedStatus.VERIFIED:
-        return VerifiedDisposition(record.claim_id, record.claimed_status, ())
-    reasons: list[str] = []
-    if not record.evidence_refs or any(
-        ref not in available_evidence for ref in record.evidence_refs
-    ):
-        reasons.append("evidence_missing")
-    if record.closure_residual > tolerance * record.closure_scale:
-        reasons.append("residual_exceeds_rtol")
-    if reasons:
-        return VerifiedDisposition(
-            record.claim_id,
-            ClaimedStatus.SOURCE_PRESENT_UNVERIFIED,
-            tuple(reasons),
-        )
-    return VerifiedDisposition(record.claim_id, ClaimedStatus.VERIFIED, ())
+    return _verify_disposition_checked(record, evidence, contracts, tolerance)
 
 
 def verify_ledger(
-    records: Sequence[DispositionRecord],
+    records: Iterable[DispositionRecord],
     *,
     available_evidence: AbstractSet[str],
     available_contracts: AbstractSet[str],
@@ -181,22 +298,38 @@ def verify_ledger(
     A claim is forged when it asserts ``VERIFIED`` but the recomputed verdict
     is anything else.
     """
+    evidence = _require_str_set(available_evidence, "available_evidence")
+    contracts = _require_str_set(available_contracts, "available_contracts")
     tolerance = _validate_rtol(rtol)
-    verdicts = tuple(
-        verify_disposition(
-            record,
-            available_evidence=available_evidence,
-            available_contracts=available_contracts,
-            rtol=tolerance,
+    if isinstance(records, (str, bytes, bytearray, Mapping)) or not isinstance(
+        records, Iterable
+    ):
+        raise LedgerTypeError(
+            f"records must be an iterable of DispositionRecord, got {type(records).__name__}"
         )
-        for record in records
+    try:
+        records_tuple = tuple(records)
+    except RecursionError as exc:
+        raise LedgerValueError("records must not be recursive") from exc
+    seen: set[str] = set()
+    for rec in records_tuple:
+        if not isinstance(rec, DispositionRecord):
+            raise LedgerTypeError(
+                f"records entries must be DispositionRecord, got {type(rec).__name__}"
+            )
+        if rec.claim_id in seen:
+            raise LedgerValueError(f"duplicate claim_id: {rec.claim_id}")
+        seen.add(rec.claim_id)
+    verdicts = tuple(
+        _verify_disposition_checked(rec, evidence, contracts, tolerance)
+        for rec in records_tuple
     )
     counts: dict[ClaimedStatus, int] = dict.fromkeys(ClaimedStatus, 0)
     for verdict in verdicts:
         counts[verdict.verdict] += 1
     forged = tuple(
         record.claim_id
-        for record, verdict in zip(records, verdicts, strict=True)
+        for record, verdict in zip(records_tuple, verdicts, strict=True)
         if record.claimed_status is ClaimedStatus.VERIFIED
         and verdict.verdict is not ClaimedStatus.VERIFIED
     )

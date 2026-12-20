@@ -8,11 +8,20 @@ tolerance) is downgraded rather than honoured.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterator, Set as AbstractSet
+from types import MappingProxyType
+
 import pytest
 
 from src.shared.python.loop_nullspace.stage2_disposition_ledger import (
     ClaimedStatus,
+    DispositionLedgerError,
     DispositionRecord,
+    LedgerReport,
+    LedgerTypeError,
+    LedgerValueError,
+    VerifiedDisposition,
     default_stage2_ledger,
     verify_disposition,
     verify_ledger,
@@ -175,3 +184,227 @@ def test_verifier_rejects_invalid_rtol(bad_rtol: object) -> None:
             available_contracts={CONTRACT},
             rtol=bad_rtol,  # type: ignore[arg-type]
         )
+
+
+class _RecursiveSet(AbstractSet[str]):
+    def __contains__(self, x: object) -> bool:
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        yield from self
+
+    def __len__(self) -> int:
+        return 1
+
+
+def test_p0_2_exact_str_substring_repro_fails_closed() -> None:
+    rec = DispositionRecord("C1", "py", ClaimedStatus.VERIFIED, ("a",), "", 0.0, 1.0)
+    with pytest.raises(LedgerTypeError):
+        verify_disposition(
+            rec,
+            available_evidence="tests/alpha.py",  # type: ignore[arg-type]
+            available_contracts="src/foo.py",  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_inv",
+    [
+        CONTRACT,
+        b"src/foo.py",
+        bytearray(b"a"),
+        {CONTRACT: 1},
+        [CONTRACT],
+        (CONTRACT,),
+        None,
+        7,
+    ],
+)
+def test_p0_2_rejects_non_set_inventories_including_early_return_paths(
+    bad_inv: object,
+) -> None:
+    gap_rec = _record(claimed_status=ClaimedStatus.GAP)
+    with pytest.raises(LedgerTypeError):
+        verify_disposition(
+            gap_rec,
+            available_evidence=bad_inv,  # type: ignore[arg-type]
+            available_contracts={CONTRACT},
+        )
+    with pytest.raises(LedgerTypeError):
+        verify_disposition(
+            _record(),
+            available_evidence={EVIDENCE},
+            available_contracts=bad_inv,  # type: ignore[arg-type]
+        )
+    with pytest.raises(LedgerTypeError):
+        verify_ledger(
+            (gap_rec,),
+            available_evidence=bad_inv,  # type: ignore[arg-type]
+            available_contracts={CONTRACT},
+        )
+
+
+def test_p0_2_rejects_bad_set_members_and_recursive_containers() -> None:
+    with pytest.raises(LedgerTypeError):
+        verify_disposition(
+            _record(),
+            available_evidence={123},  # type: ignore[arg-type]
+            available_contracts={CONTRACT},
+        )
+    with pytest.raises(LedgerValueError):
+        verify_disposition(
+            _record(), available_evidence={"   "}, available_contracts={CONTRACT}
+        )
+    with pytest.raises(LedgerValueError):
+        verify_disposition(
+            _record(),
+            available_evidence=_RecursiveSet(),
+            available_contracts={CONTRACT},
+        )
+
+
+def test_p1_1_ledger_report_counts_is_immutable_mapping_proxy() -> None:
+    report = verify_ledger(
+        (_record(),), available_evidence={EVIDENCE}, available_contracts={CONTRACT}
+    )
+    assert isinstance(report.counts, MappingProxyType)
+    with pytest.raises(TypeError):
+        report.counts[ClaimedStatus.VERIFIED] = 999  # type: ignore[index]
+    raw_counts = {
+        ClaimedStatus.VERIFIED: 1,
+        ClaimedStatus.SOURCE_PRESENT_UNVERIFIED: 0,
+        ClaimedStatus.GAP: 0,
+    }
+    direct = LedgerReport(
+        verdicts=report.verdicts, counts=raw_counts, forged_claim_ids=()
+    )
+    raw_counts[ClaimedStatus.VERIFIED] = 77
+    assert direct.counts[ClaimedStatus.VERIFIED] == 1
+
+
+def test_p1_2_verify_ledger_handles_generators_and_rejects_duplicate_claim_ids() -> (
+    None
+):
+    gen = (
+        r for r in (_record(claim_id="C-1"), _record(claim_id="C-2", evidence_refs=()))
+    )
+    report = verify_ledger(
+        gen, available_evidence={EVIDENCE}, available_contracts={CONTRACT}
+    )
+    assert report.forged_claim_ids == ("C-2",)
+    assert report.counts[ClaimedStatus.VERIFIED] == 1
+    with pytest.raises(LedgerValueError, match="duplicate"):
+        verify_ledger(
+            (_record(claim_id="DUP"), _record(claim_id="DUP")),
+            available_evidence={EVIDENCE},
+            available_contracts={CONTRACT},
+        )
+    for bad_records in ("not-records", {CONTRACT: _record()}):
+        with pytest.raises(LedgerTypeError):
+            verify_ledger(
+                bad_records,  # type: ignore[arg-type]
+                available_evidence={EVIDENCE},
+                available_contracts={CONTRACT},
+            )
+
+
+def test_p1_3_dto_post_init_invariants() -> None:
+    with pytest.raises(LedgerValueError):
+        VerifiedDisposition("", ClaimedStatus.GAP, ("contract_missing",))
+    with pytest.raises(LedgerValueError):
+        VerifiedDisposition("   ", ClaimedStatus.GAP, ("contract_missing",))
+    with pytest.raises(LedgerTypeError):
+        VerifiedDisposition("C-1", "VERIFIED", ())  # type: ignore[arg-type]
+    with pytest.raises(LedgerTypeError):
+        VerifiedDisposition("C-1", ClaimedStatus.GAP, "contract_missing")  # type: ignore[arg-type]
+    with pytest.raises(LedgerValueError):
+        VerifiedDisposition("C-1", ClaimedStatus.VERIFIED, ("evidence_missing",))
+    with pytest.raises(LedgerValueError):
+        VerifiedDisposition("C-1", ClaimedStatus.GAP, ("dup", "dup"))
+    ok_v = VerifiedDisposition("C-1", ClaimedStatus.VERIFIED, ())
+    zero_counts = dict.fromkeys(ClaimedStatus, 0)
+    with pytest.raises(LedgerValueError):
+        LedgerReport(verdicts=(ok_v,), counts=zero_counts, forged_claim_ids=())
+    with pytest.raises(LedgerValueError):
+        LedgerReport(
+            verdicts=(ok_v,),
+            counts={**zero_counts, ClaimedStatus.GAP: 1},
+            forged_claim_ids=(),
+        )
+    with pytest.raises(LedgerTypeError):
+        LedgerReport(
+            verdicts=(ok_v,),
+            counts={**zero_counts, ClaimedStatus.VERIFIED: True},
+            forged_claim_ids=(),
+        )
+    with pytest.raises(LedgerValueError):
+        LedgerReport(
+            verdicts=(ok_v,),
+            counts={**zero_counts, ClaimedStatus.VERIFIED: 1},
+            forged_claim_ids=("C-1",),
+        )
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_p1_4_rejects_empty_and_whitespace_strings(blank: str) -> None:
+    with pytest.raises(LedgerValueError):
+        _record(claim_id=blank)
+    with pytest.raises(LedgerValueError):
+        _record(contract_path=blank)
+    with pytest.raises(LedgerValueError):
+        _record(evidence_refs=(blank,))
+
+
+@pytest.mark.parametrize(
+    "bad_num",
+    [10**400, -(10**400), float("nan"), float("inf"), float("-inf")],
+)
+def test_p1_4_non_finite_and_overflow_raise_ledger_value_error(
+    bad_num: float | int,
+) -> None:
+    with pytest.raises(LedgerValueError):
+        _record(closure_residual=bad_num)
+    with pytest.raises(LedgerValueError):
+        _record(closure_scale=bad_num)
+    with pytest.raises(LedgerValueError):
+        verify_disposition(
+            _record(),
+            available_evidence={EVIDENCE},
+            available_contracts={CONTRACT},
+            rtol=bad_num,
+        )
+
+
+def test_numeric_boundaries_bool_vs_int_and_canonical_floats() -> None:
+    rec = _record(closure_residual=-0.0, closure_scale=2)
+    assert math.copysign(1.0, rec.closure_residual) == 1.0
+    assert type(rec.closure_scale) is float
+    assert (
+        verify_disposition(
+            _record(closure_residual=1e-9, closure_scale=1.0),
+            available_evidence={EVIDENCE},
+            available_contracts={CONTRACT},
+            rtol=1e-9,
+        ).verdict
+        is ClaimedStatus.VERIFIED
+    )
+    for bad_type in (True, False, 1 + 0j, "0.0", None):
+        with pytest.raises(LedgerTypeError):
+            _record(closure_residual=bad_type)
+        with pytest.raises(LedgerTypeError):
+            verify_disposition(
+                _record(),
+                available_evidence={EVIDENCE},
+                available_contracts={CONTRACT},
+                rtol=bad_type,  # type: ignore[arg-type]
+            )
+    for bad_rtol in (0.0, 1.0, -1e-9, 1.5):
+        with pytest.raises(LedgerValueError):
+            verify_disposition(
+                _record(),
+                available_evidence={EVIDENCE},
+                available_contracts={CONTRACT},
+                rtol=bad_rtol,
+            )
+    assert issubclass(LedgerTypeError, (DispositionLedgerError, TypeError))
+    assert issubclass(LedgerValueError, (DispositionLedgerError, ValueError))
