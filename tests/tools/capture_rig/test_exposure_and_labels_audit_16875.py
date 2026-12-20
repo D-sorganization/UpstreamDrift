@@ -130,3 +130,12 @@ def test_p0_1_nonfinite_quotient_rejects_inconsistent_tick_count() -> None:
 def test_p2_2_camera_exposure_spec_rejects_inverted_exposure_bounds() -> None:
     with pytest.raises(ExposureContractError):
         CameraExposureSpec("cam0", 60.0, 5000.0, 1000.0, 10.0, 0.0, 12.0, 0.5)
+
+
+def test_slider_spec_rejects_step_below_float_resolution_at_offset() -> None:
+    # AC-03 tick bijection: at a 1e16 offset the float spacing is 2.0, so a
+    # 1.0 step is absorbed - tick 1 maps to the same value as tick 0 and
+    # value_to_tick(tick_to_value(1)) returns 0. Such a spec must fail closed
+    # at construction instead of silently collapsing distinct ticks.
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec("us", 1e16, 1e16 + 100.0, 1.0, 100)

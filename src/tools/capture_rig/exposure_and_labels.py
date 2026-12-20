@@ -148,6 +148,27 @@ class BindCachedSliderSpec:
                 f"tick_count {self.tick_count} inconsistent with "
                 f"(max_value - min_value) / step_value = {expected}"
             )
+        # Bijection guard: when the step is comparable to the float spacing
+        # at the range offset, ``min_value + tick * step_value`` can absorb
+        # a tick (e.g. step 1.0 at a 1e16 offset, where spacing is 2.0), so
+        # distinct ticks collapse onto one value and the tick round-trip
+        # breaks. Verify every tick exactly in that regime; a step more
+        # than 8x the spacing keeps each value's rounding error below
+        # step/16, which cannot collapse or mis-round a tick.
+        resolution = math.ulp(
+            max(abs(float(self.min_value)), abs(float(self.max_value)))
+        )
+        if float(self.step_value) <= 8.0 * resolution:
+            previous: float | None = None
+            for tick in range(expected + 1):
+                value = self.tick_to_value(tick)
+                if value == previous or self.value_to_tick(value) != tick:
+                    raise ExposureContractError(
+                        f"slider step {self.step_value!r} is below float "
+                        f"resolution at offset {self.min_value!r}; ticks "
+                        f"are not bijective at tick {tick}"
+                    )
+                previous = value
 
     def tick_to_value(self, tick: int) -> float:
         """Return the physical value for ``tick``, clamped to ``max_value``."""
