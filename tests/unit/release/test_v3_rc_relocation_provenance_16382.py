@@ -237,3 +237,78 @@ def test_audit_rejects_bool_max_scan_bytes_pre_coercion(tmp_path: Path) -> None:
     with pytest.raises(RelocationProvenanceError) as exc_info:
         audit_extracted_rc_bundle(bundle, max_scan_bytes=True)
     assert exc_info.value.code == "INVALID_SCAN_BUDGET"
+
+
+@pytest.mark.parametrize(
+    ("rel_file", "payload", "encoding"),
+    [
+        ("launch_upstream_drift.bat", r"SET SRC=C:\repo\.git\config", "utf-16-le"),
+        ("setup_cache.bat", r"SET SHARE=\\buildsrv\cache\wheelhouse", "utf-8"),
+        ("ci_env.cfg", "export TMP_BUILD=/opt/ci_runner/work", "utf-8"),
+        ("win_paths.cmd", "set CFG=C:\\Program Files\\Acme\\run", "utf-8"),
+        ("user_env.ps1", "set X=%LOCALAPPDATA%\\Acme\\cache", "utf-8"),
+    ],
+)
+def test_dev_path_leakage_catches_utf16_backslash_git_unc_and_host_roots(
+    tmp_path: Path, rel_file: str, payload: str, encoding: str
+) -> None:
+    """Audit 3000 P1-1: BOM/NUL-aware decoding plus UNC, .git\\, /opt/, Program Files."""
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    target = bundle / rel_file
+    if encoding == "utf-8":
+        target.write_text(payload, encoding="utf-8")
+    else:
+        target.write_bytes(payload.encode(encoding))
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_zero_dev_path_leakage(bundle)
+    assert exc_info.value.code == "DEV_PATH_LEAK"
+
+
+def test_dev_path_leakage_fails_closed_on_undecodable_text(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "truncated_script.ps1").write_bytes(b"\xff\xfe\x41")
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_zero_dev_path_leakage(bundle)
+    assert exc_info.value.code == "DEV_PATH_LEAK"
+
+
+def test_launcher_relocatability_rejects_comment_spoofed_dp0(tmp_path: Path) -> None:
+    """Audit 3000 P1-2: REM-commented %~dp0 must not anchor a hardcoded interpreter."""
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "launch_upstream_drift.bat").write_text(
+        "REM %~dp0\r\nC:\\Python312\\python.exe app.py\r\n", encoding="utf-8"
+    )
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_launcher_relocatability(bundle)
+    assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"
+
+
+def test_launcher_relocatability_rejects_commented_file_anchor_and_pythonhome(
+    tmp_path: Path,
+) -> None:
+    """Audit 3000 P1-2: ``# __file__`` in a comment is not a live AST anchor."""
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "launch_upstream_drift.py").write_text(
+        "# __file__\nimport os\nos.environ['PYTHONHOME'] = '/opt/py'\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_launcher_relocatability(bundle)
+    assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"
+
+
+def test_launcher_relocatability_rejects_lowercase_pythonpath_and_abs_sys_path(
+    tmp_path: Path,
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "launch_upstream_drift.py").write_text(
+        "from pathlib import Path\n"
+        "ROOT = Path(__file__).resolve().parent\n"
+        "import sys\n"
+        "sys.path.insert(0, '/opt/hardcoded/site-packages')\n"
+        "os.environ['pythonpath'] = 'x'\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_launcher_relocatability(bundle)
+    assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"

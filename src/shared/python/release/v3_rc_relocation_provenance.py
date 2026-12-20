@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import base64
+import codecs
 import csv
 import hashlib
 import json
@@ -19,7 +21,19 @@ import yaml
 from yaml.nodes import MappingNode, Node
 
 _TEXT_SUFFIXES = frozenset(
-    {".bat", ".cmd", ".ps1", ".py", ".pth", ".json", ".yaml", ".yml", ".cfg", ".ini"}
+    {
+        ".bat",
+        ".cmd",
+        ".ps1",
+        ".reg",
+        ".py",
+        ".pth",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".cfg",
+        ".ini",
+    }
 )
 _NATIVE_BIN_SUFFIXES = frozenset({".dll", ".pyd", ".exe", ".so", ".dylib"})
 _HELD_C3_NAMES = frozenset(
@@ -31,12 +45,16 @@ _HELD_C3_TOKENS = (
     "club_swing_dataset",
     ".matlabdrivetag",
 )
-# Drive-rooted Users/ and runner a/ dirs with any separator: one or two backslashes
-# (raw or JSON-escaped) or forward slashes, plus unexpanded %USERPROFILE%.
+# Build-host fingerprints with any separator: drive-rooted Users/, runner a/,
+# Windows/Program Files/ProgramData roots (one or two backslashes, raw or
+# JSON-escaped, or forward slashes), env-var redirections, POSIX runner roots,
+# generic UNC shares, file:// URIs and .git dirs under either separator.
 _SEP = r"(?:\\{1,2}|/)"
 _HOST_PATH_RE = re.compile(
-    rf"(?i)(?:[a-z]:{_SEP}(?:Users|a){_SEP}|%USERPROFILE%|/home/|/Users/"
-    r"|\\\\\?\\|file:///|\.git/)"
+    rf"(?i)(?:[a-z]:{_SEP}(?:Users|a|Windows|Program Files|ProgramData){_SEP}"
+    r"|%USERPROFILE%|%LOCALAPPDATA%|%APPDATA%"
+    r"|/home/|/Users/|/opt/|/tmp/|/var/|/private/|~/|\$HOME"
+    r"|\\\\[A-Za-z0-9$._-]+\\|\\\\\?\\|file://|\.git[\\/])"
 )
 _ABS_OR_DRIVE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]{2}|/)")
 _WIN_FORBIDDEN_CHARS = frozenset(':<>"|?*')
@@ -261,6 +279,32 @@ def _check_pth_entries(root: Path, pth_file: Path, content: str, *, code: str) -
         )
 
 
+def _decode_strict_text(raw: bytes, *, name: str, code: str) -> str:
+    """Decode text fail-closed, honouring BOMs and NUL-interleaved UTF-16/32."""
+    try:
+        if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+            return raw.decode("utf-32")
+        if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return raw.decode("utf-16")
+        if raw.startswith(codecs.BOM_UTF8):
+            return raw.decode("utf-8-sig")
+        head = raw[:4096]
+        if head and head.count(0) * 4 >= len(head):
+            for encoding in ("utf-16-le", "utf-16-be"):
+                try:
+                    return raw.decode(encoding)
+                except UnicodeDecodeError:
+                    continue
+            raise RelocationProvenanceError(
+                code, f"undecodable NUL-interleaved text: {name}"
+            )
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RelocationProvenanceError(
+            code, f"undecodable text: {name}: {exc}"
+        ) from exc
+
+
 def verify_zero_dev_path_leakage(
     bundle_root: Path, *, max_scan_bytes: int = 8_388_608
 ) -> int:
@@ -286,13 +330,70 @@ def verify_zero_dev_path_leakage(
         _check(
             total_bytes <= budget, "INVALID_SCAN_BUDGET", "scan byte budget exceeded"
         )
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _decode_strict_text(path.read_bytes(), name=path.name, code=_LEAK)
         _check(_HOST_PATH_RE.search(text) is None, _LEAK, f"host path in {path.name}")
         if path.suffix.lower() == ".pth":
             _check_pth_entries(root, path, text, code=_LEAK)
         scanned += 1
     _check(scanned >= 1, _LEAK, "no scannable text files found")
     return scanned
+
+
+def _strip_bat_comments(text: str) -> str:
+    """Drop REM/:: comment lines so spoofed tokens in comments anchor nothing."""
+    return "\n".join(
+        line
+        for line in text.splitlines()
+        if not re.match(r"(?i)^\s*(?:@\s*)?(?:rem\b|::)", line)
+    )
+
+
+def _has_absolute_sys_path_insert(tree: ast.AST) -> bool:
+    """True when the AST inserts or appends a hardcoded absolute sys.path entry."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in ("insert", "append"):
+            continue
+        value = node.func.value
+        if not (
+            isinstance(value, ast.Attribute)
+            and value.attr == "path"
+            and isinstance(value.value, ast.Name)
+            and value.value.id == "sys"
+        ):
+            continue
+        args = node.args[1:] if node.func.attr == "insert" else node.args
+        for arg in args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if _ABS_OR_DRIVE_RE.match(arg.value):
+                    return True
+    return False
+
+
+def _require_live_file_anchor(py_text: str) -> None:
+    """Require a live ``__file__`` AST Name and reject env/sys.path mutations."""
+    try:
+        tree = ast.parse(py_text)
+    except SyntaxError as exc:
+        raise RelocationProvenanceError(
+            _LAUNCHER, f"unparsable launcher: {exc}"
+        ) from exc
+    has_anchor = any(
+        isinstance(node, ast.Name) and node.id == "__file__" for node in ast.walk(tree)
+    )
+    _check(has_anchor, _LAUNCHER, "launcher must reference __file__ in live AST")
+    lowered = py_text.lower()
+    _check(
+        "pythonhome" not in lowered and "pythonpath" not in lowered,
+        _LAUNCHER,
+        "PYTHONHOME/PYTHONPATH mutation in launcher",
+    )
+    _check(
+        not _has_absolute_sys_path_insert(tree),
+        _LAUNCHER,
+        "hardcoded absolute sys.path insertion in launcher",
+    )
 
 
 def verify_launcher_relocatability(bundle_root: Path) -> None:
@@ -303,23 +404,28 @@ def verify_launcher_relocatability(bundle_root: Path) -> None:
         root / "launch_upstream_drift.py",
     )
     _check(bat_path.is_file() and py_path.is_file(), _LAUNCHER, "missing launcher")
-    bat_text = bat_path.read_text(encoding="utf-8", errors="replace").lower()
-    _check("%~dp0" in bat_text and "pythonpath" not in bat_text, _LAUNCHER, "bad .bat")
-    py_text = py_path.read_text(encoding="utf-8", errors="replace")
-    _check("__file__" in py_text and "PYTHONPATH" not in py_text, _LAUNCHER, "bad .py")
+    bat_text = _decode_strict_text(
+        bat_path.read_bytes(), name=bat_path.name, code=_LAUNCHER
+    ).lower()
+    active_bat = _strip_bat_comments(bat_text)
+    _check(
+        "%~dp0" in active_bat and "pythonpath" not in active_bat,
+        _LAUNCHER,
+        "bad .bat",
+    )
+    py_text = _decode_strict_text(
+        py_path.read_bytes(), name=py_path.name, code=_LAUNCHER
+    )
+    _require_live_file_anchor(py_text)
     all_files = _iter_bundle_files(root)
     for cfg in [p for p in all_files if p.name == "pyvenv.cfg"]:
-        has_home = bool(
-            re.search(
-                r"(?im)^\s*home\s*=", cfg.read_text(encoding="utf-8", errors="replace")
-            )
-        )
+        cfg_text = _decode_strict_text(cfg.read_bytes(), name=cfg.name, code=_LAUNCHER)
+        has_home = bool(re.search(r"(?im)^\s*home\s*=", cfg_text))
         _check(not has_home, _LAUNCHER, f"pyvenv.cfg home= in {cfg.name}")
     site_pkgs = _find_site_packages(root)
     for pth in [p for p in all_files if p.parent == site_pkgs and p.suffix == ".pth"]:
-        _check_pth_entries(
-            root, pth, pth.read_text(encoding="utf-8", errors="replace"), code=_LAUNCHER
-        )
+        pth_text = _decode_strict_text(pth.read_bytes(), name=pth.name, code=_LAUNCHER)
+        _check_pth_entries(root, pth, pth_text, code=_LAUNCHER)
 
 
 def _match_anchor(dist_name: str, anchors: Sequence[str]) -> str | None:
