@@ -78,7 +78,11 @@ def test_pr_body_lint_is_a_report_only_pull_request_target_caller() -> None:
     enforce = job["with"]["enforce_closes"]
     _require(type(enforce) is bool and enforce is False, "enforce_closes must be false")
     _require(
-        "checkout" not in WORKFLOW.read_text(encoding="utf-8").lower(),
+        "steps" not in job,
+        "a reusable-call job cannot run steps, so it cannot check out PR code",
+    )
+    _require(
+        "actions/checkout" not in WORKFLOW.read_text(encoding="utf-8").lower(),
         "caller must not check out PR code",
     )
 
@@ -154,6 +158,32 @@ def test_enforcement_stays_off_while_pinned_validator_lacks_the_parser() -> None
     enforce = _load_workflow()["jobs"]["lint"]["with"]["enforce_closes"]
     if checkout["parser_present_at_ref"] is False:
         _require(enforce is False, "cannot enforce: validator ref lacks the parser")
+
+
+def test_caller_documents_the_recorded_validator_checkout_state() -> None:
+    """The caller comment must match what the pinned reusable can do.
+
+    Review 6431147207 (finding 1) read the old comment as "the reusable
+    exempts chore:/docs:/ci:/meta: today". At this pin the reusable still
+    checks out a validator ref that predates the parser, so the step emits
+    only a report-only skip; the comment has to say so until RM bumps it.
+    """
+    checkout = _load_contract()["validator_checkout"]
+    text = WORKFLOW.read_text(encoding="utf-8")
+    _require(
+        checkout["ref_in_reusable_at_pin"][:8] in text,
+        "caller must name the stale validator ref it is describing",
+    )
+    if checkout["parser_present_at_ref"]:
+        _require(
+            "skips" not in text.lower(),
+            "drop the validator skip note once the pin carries the parser",
+        )
+    else:
+        _require(
+            "skips" in text.lower(),
+            "caller must state that the closes-link step skips at this pin",
+        )
 
 
 def test_contract_fixture_replays_against_pinned_parser(

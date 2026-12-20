@@ -3,10 +3,16 @@ name: PR Body Lint
 # Report-only caller for the fleet reusable PR body linter (RM #2427).
 # pull_request_target runs the trusted default-branch workflow copy and must
 # not check out or execute PR head code in this file.
-# Closes-link check (#16925): enabled report-only via enforce_closes below.
-# The reusable exempts chore:/docs:/ci:/meta: (and other non-feat/fix) titles
-# and no-ops on merge_group; this caller never triggers on merge_group.
-# Flipping enforce_closes to true is a separate owner-gated step.
+# Closes-link check (#16925): requested report-only via enforce_closes below.
+# At this pin the reusable still checks its validator source out at 385c85bc,
+# which predates shared_scripts/pr_closes_check.py, so the step skips with a
+# warning and evaluates no title. The recorded parser contract and the
+# remediation live in tests/fixtures/ci/pr_closes_check_contract.json
+# (`validator_checkout`); bumping that ref is a Repository_Management change.
+# The reusable exempts chore:/docs:/ci:/meta: and no-ops on merge_group once
+# the parser is reachable; this caller never triggers on merge_group.
+# Flipping enforce_closes to true stays a separate owner-gated step, and the
+# caller must re-pin and drop this skip note when RM lands the bump.
 
 on:
   pull_request_target:
