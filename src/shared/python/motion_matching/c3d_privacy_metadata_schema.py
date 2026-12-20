@@ -13,7 +13,7 @@ import math
 import os
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, cast
@@ -443,26 +443,75 @@ class SanitizedC3DMetadataV1:
         return normalize_anthropometry(self.height_m, self.mass_kg, self.baseline_id)
 
 
+@dataclass(frozen=True, slots=True)
+class C3DMetadataRequest:
+    """All inputs for one sanitization (keeps the public function <= 8 params)."""
+
+    raw_subject_token: object
+    capture_cohort: object
+    baseline_id: object
+    height_m: object
+    mass_kg: object
+    frame_rate_hz: object
+    marker_labels: object
+    required_markers: object
+    anon_salt: object
+    trial_id: object = None
+    trial_tag: object = None
+    raw_c3d_headers: object = None
+    frame_id: object = "z_up_rh"
+    units: object = "SI"
+    env: Mapping[str, str] | None = None
+    repo_root: Path | None = None
+
+
+_REQUEST_FIELDS = frozenset(C3DMetadataRequest.__dataclass_fields__)
+
+
+def _resolve_request(
+    request: C3DMetadataRequest | None, overrides: dict[str, object]
+) -> C3DMetadataRequest:
+    unknown = set(overrides) - _REQUEST_FIELDS
+    if unknown:
+        raise C3DMetadataTypeError(
+            f"unknown metadata fields: {sorted(unknown)}", unknown
+        )
+    try:
+        if request is None:
+            return C3DMetadataRequest(**overrides)  # type: ignore[arg-type]
+        return replace(request, **overrides) if overrides else request  # type: ignore[arg-type]
+    except TypeError as exc:
+        raise C3DMetadataTypeError(str(exc), overrides) from exc
+
+
 def sanitize_and_normalize_c3d_metadata(
-    *,
-    raw_subject_token: object,
-    capture_cohort: object,
-    baseline_id: object,
-    height_m: object,
-    mass_kg: object,
-    frame_rate_hz: object,
-    marker_labels: object,
-    required_markers: object,
-    anon_salt: object,
-    trial_id: object = None,
-    trial_tag: object = None,
-    raw_c3d_headers: object = None,
-    frame_id: object = "z_up_rh",
-    units: object = "SI",
-    env: Mapping[str, str] | None = None,
-    repo_root: Path | None = None,
+    request: C3DMetadataRequest | None = None, **overrides: object
 ) -> SanitizedC3DMetadataV1:
-    """Validate, strip PII, hash subject, and normalize anthropometry."""
+    """Validate, strip PII, hash subject, and normalize anthropometry.
+
+    Accepts either a ``C3DMetadataRequest`` or the same fields as keywords.
+    """
+    return _sanitize_request(_resolve_request(request, overrides))
+
+
+def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
+    """Validate one resolved request and build the sealed record."""
+    raw_subject_token = request.raw_subject_token
+    capture_cohort = request.capture_cohort
+    baseline_id = request.baseline_id
+    height_m = request.height_m
+    mass_kg = request.mass_kg
+    frame_rate_hz = request.frame_rate_hz
+    marker_labels = request.marker_labels
+    required_markers = request.required_markers
+    anon_salt = request.anon_salt
+    trial_id = request.trial_id
+    trial_tag = request.trial_tag
+    raw_c3d_headers = request.raw_c3d_headers
+    frame_id = request.frame_id
+    units = request.units
+    env = request.env
+    repo_root = request.repo_root
     if not isinstance(anon_salt, str):
         raise C3DMetadataTypeError("anon_salt must be a string", anon_salt)
     if len(anon_salt.strip()) < 16:
