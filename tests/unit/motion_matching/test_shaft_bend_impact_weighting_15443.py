@@ -28,6 +28,7 @@ from src.shared.python.contracts import (
 from src.shared.python.motion_matching.club_models import DRIVER
 from src.shared.python.motion_matching.club_shaft_chain import build_shaft_chain
 from src.shared.python.motion_matching.shaft_bend_fit import (
+    BendFit,
     ChainGeometry,
     ImpactWeighting,
     fit_shaft_bend,
@@ -35,6 +36,7 @@ from src.shared.python.motion_matching.shaft_bend_fit import (
     load_bend_settings,
     load_impact_weighting,
     marker_positions,
+    observability,
     shape_basis,
 )
 
@@ -399,3 +401,85 @@ def test_tiny_half_width_does_not_overflow(contract_level: None) -> None:
         weights = impact_frame_weights(FRAMES, CONTACT, SAMPLE_RATE_HZ, tiny)
     assert weights[CONTACT] == pytest.approx(4.0)
     assert np.all((weights >= 1.0) & (weights <= 4.0))
+
+
+NOISE_SIGMA_M = 1e-3  # 1 mm optical marker noise (audit F-05 envelope)
+NOISY_SEEDS = (15443, 0, 1)
+CLEAR_OF_CONTACT = 10  # frames on either side of the contact frame
+
+
+def _noisy_markers(geometry: ChainGeometry, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Kicked markers with 1 mm Gaussian noise on every marker coordinate."""
+    rng = np.random.default_rng(seed)
+    markers, truth = _kicked_markers(geometry)
+    return markers + rng.normal(0.0, NOISE_SIGMA_M, size=markers.shape), truth
+
+
+def _tip_slope_error_deg(fit: BendFit, truth: np.ndarray, frame: int) -> float:
+    """Absolute error of one frame's combined club-x tip slope, in degrees."""
+    fitted = np.degrees(fit.bend[frame, :, 0].sum())
+    return abs(fitted - np.degrees(truth[frame, :, 0].sum()))
+
+
+@pytest.mark.parametrize("seed", NOISY_SEEDS)
+def test_noise_keeps_the_weighted_contact_slope_in_envelope(
+    geometry: ChainGeometry, seed: int
+) -> None:
+    """F-05: 1 mm marker noise must not blow up the weighted contact slope.
+
+    One 1 mm head-marker spike moves the tip slope about 0.7 deg, so the
+    weighted contact slope has to stay inside that envelope and still beat
+    the unweighted fit there.
+    """
+    markers, truth = _noisy_markers(geometry, seed)
+    settings = load_bend_settings()
+    weights = impact_frame_weights(
+        FRAMES, CONTACT, SAMPLE_RATE_HZ, load_impact_weighting()
+    )
+    plain = fit_shaft_bend(geometry, markers, OFFSETS, settings)
+    weighted = fit_shaft_bend(geometry, markers, OFFSETS, settings, (), weights)
+    assert plain.success
+    assert weighted.success
+    assert np.all(np.isfinite(weighted.bend))
+    weighted_error = _tip_slope_error_deg(weighted, truth, CONTACT)
+    assert weighted_error < 1.0
+    assert weighted_error < _tip_slope_error_deg(plain, truth, CONTACT)
+    assert weighted.rms_m[CONTACT] < plain.rms_m[CONTACT]
+
+
+def test_weighting_leaves_off_contact_residuals_unchanged(
+    geometry: ChainGeometry,
+) -> None:
+    """F-05: contact weighting must not degrade the off-contact residuals."""
+    markers, _ = _noisy_markers(geometry, NOISY_SEEDS[0])
+    settings = load_bend_settings()
+    weights = impact_frame_weights(
+        FRAMES, CONTACT, SAMPLE_RATE_HZ, load_impact_weighting()
+    )
+    plain = fit_shaft_bend(geometry, markers, OFFSETS, settings)
+    weighted = fit_shaft_bend(geometry, markers, OFFSETS, settings, (), weights)
+    off_contact = np.abs(np.arange(FRAMES) - CONTACT) > CLEAR_OF_CONTACT
+    np.testing.assert_allclose(
+        weighted.rms_m[off_contact], plain.rms_m[off_contact], rtol=0.05, atol=0.0
+    )
+    assert np.all(np.isfinite(weighted.marker_rms_m))
+
+
+def test_two_shapes_per_plane_stay_identifiable_under_weighting(
+    geometry: ChainGeometry,
+) -> None:
+    """F-05: two beam shapes per plane need four observable coordinates."""
+    two_shape = dataclasses.replace(load_bend_settings(), shapes_per_plane=2)
+    report = observability(geometry, OFFSETS, two_shape)
+    assert report.strong_rank >= 2 * two_shape.shapes_per_plane
+    markers, truth = _noisy_markers(geometry, NOISY_SEEDS[0])
+    weights = impact_frame_weights(
+        FRAMES, CONTACT, SAMPLE_RATE_HZ, load_impact_weighting()
+    )
+    fit = fit_shaft_bend(geometry, markers, OFFSETS, two_shape, (), weights)
+    assert fit.success
+    assert np.all(np.isfinite(fit.bend))
+    assert _tip_slope_error_deg(fit, truth, CONTACT) < 1.0
+    totals = fit.amplitudes.reshape(FRAMES, 2, two_shape.shapes_per_plane).sum(axis=2)
+    bound = math.radians(two_shape.max_tip_slope_deg)
+    assert np.abs(totals).max() <= bound * (1.0 + 1e-9)
