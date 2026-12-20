@@ -153,20 +153,81 @@ def deprecated_values() -> tuple[DeprecatedValue, ...]:
     return _registry().deprecated
 
 
+@dataclass(frozen=True)
+class ResolvedGolferBackends:
+    """The hand and body backends a spec resolves to (defaults included)."""
+
+    hand_visual_backend: str
+    body_visual_backend: str
+
+
+def _subject(spec: Mapping[str, Any]) -> Mapping[str, Any]:
+    if not isinstance(spec, Mapping):
+        raise TypeError(f"spec must be a mapping, got {type(spec).__name__}")
+    subject = spec.get("subject", {})
+    if not isinstance(subject, Mapping):
+        raise ValueError("spec['subject'] must be a mapping")
+    return subject
+
+
+def resolve_golfer_backend(spec: Mapping[str, Any], field: str) -> str:
+    """One backend ``spec`` selects for ``field`` (the registry default if absent).
+
+    Raises:
+        ValueError: ``field`` is not a selector, or the selected value is not
+            one of the values the registry knows for it.
+    """
+    if field not in _FIELDS:
+        raise ValueError(f"unknown golfer backend field {field!r}")
+    allowed, default = _FIELDS[field]
+    value = _subject(spec).get(field, default)
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(
+            f"unknown {field} {value!r} in a golfer spec; known: {list(allowed)}"
+        )
+    return value
+
+
+def resolve_golfer_backends(spec: Mapping[str, Any]) -> ResolvedGolferBackends:
+    """Both backends ``spec`` resolves to. ``ValueError`` for an unknown one."""
+    return ResolvedGolferBackends(
+        hand_visual_backend=resolve_golfer_backend(spec, "hand_visual_backend"),
+        body_visual_backend=resolve_golfer_backend(spec, "body_visual_backend"),
+    )
+
+
 def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
     """Deprecated values ``spec`` resolves to (a missing selector's default too).
 
     Postcondition: empty for a spec on the current model.
+    Raises:
+        ValueError: ``spec`` selects a backend the registry does not know.
     """
-    subject = spec.get("subject", {})
-    subject = subject if isinstance(subject, Mapping) else {}
-    resolved = {
-        field: str(subject.get(field, default))
-        for field, (_, default) in _FIELDS.items()
-    }
+    resolved = resolve_golfer_backends(spec)
     return tuple(
-        item for item in deprecated_values() if resolved[item.field] == item.value
+        item
+        for item in deprecated_values()
+        if getattr(resolved, item.field) == item.value
     )
+
+
+def require_current_golfer_model(
+    spec: Mapping[str, Any],
+) -> ResolvedGolferBackends:
+    """The backends ``spec`` resolves to, rejecting any deprecated part.
+
+    Raises:
+        ValueError: a selector is unknown, or resolves to a deprecated
+            backend (the message names each replacement).
+    """
+    parts = deprecated_parts(spec)
+    if parts:
+        detail = "; ".join(
+            f"{item.field} {item.value!r} is deprecated; use {item.replacement!r}"
+            for item in parts
+        )
+        raise ValueError(f"spec is not on the current golfer model: {detail}")
+    return resolve_golfer_backends(spec)
 
 
 @cache

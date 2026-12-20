@@ -109,6 +109,57 @@ def test_registry_rejects_an_unknown_current_backend(tmp_path) -> None:
         gmv.load_golfer_model_versions(bad)
 
 
+def test_resolver_defaults_a_spec_without_backends_to_the_deprecated_parts() -> None:
+    resolved = gmv.resolve_golfer_backends(SPEC)
+    assert resolved.hand_visual_backend == "capsule"
+    assert resolved.body_visual_backend == LOFT_BACKEND
+
+
+def test_resolver_reads_the_current_backends() -> None:
+    resolved = gmv.resolve_golfer_backends(_current_spec())
+    assert resolved.hand_visual_backend == "skinned_human"
+    assert resolved.body_visual_backend == SKINNED_BACKEND
+
+
+def test_resolver_rejects_an_unknown_backend_instead_of_ignoring_it() -> None:
+    spec = _current_spec()
+    spec["subject"]["hand_visual_backend"] = "mittens"
+    with pytest.raises(ValueError, match="mittens"):
+        gmv.resolve_golfer_backends(spec)
+    with pytest.raises(ValueError, match="mittens"):
+        gmv.deprecated_parts(spec)
+
+
+@pytest.mark.parametrize("field", ("hand_visual_backend", "body_visual_backend"))
+def test_resolver_rejects_a_non_string_backend(field: str) -> None:
+    spec = _current_spec()
+    spec["subject"][field] = None
+    with pytest.raises(ValueError, match=field):
+        gmv.resolve_golfer_backends(spec)
+
+
+def test_strict_guard_rejects_deprecated_parts_and_names_replacements() -> None:
+    with pytest.raises(ValueError, match="capsule.*skinned_human"):
+        gmv.require_current_golfer_model(SPEC)
+
+
+def test_strict_guard_accepts_and_returns_the_current_model() -> None:
+    resolved = gmv.require_current_golfer_model(_current_spec())
+    assert resolved.hand_visual_backend == "skinned_human"
+    assert resolved.body_visual_backend == SKINNED_BACKEND
+
+
+def test_consumers_resolve_through_the_same_unknown_backend_error() -> None:
+    spec = _current_spec()
+    spec["subject"]["body_visual_backend"] = "mittens"
+    with pytest.raises(ValueError, match="mittens"):
+        body_skin_enabled(spec)
+    spec["subject"]["body_visual_backend"] = SKINNED_BACKEND
+    spec["subject"]["hand_visual_backend"] = "mittens"
+    with pytest.raises(ValueError, match="mittens"):
+        resolved_hand_spec(spec)
+
+
 def test_agent_docs_point_at_the_registry() -> None:
     agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
     assert "src/config/golfer_model_versions.json" in agents
