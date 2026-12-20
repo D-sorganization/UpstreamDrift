@@ -81,6 +81,21 @@ def require_support_points(support_points: object) -> np.ndarray:
     )
 
 
+def _require_polygon_vertices(polygon: object) -> list[tuple[float, float]]:
+    """Return polygon vertices as finite (x, y) pairs, failing closed."""
+    if (
+        polygon is None
+        or isinstance(polygon, (str, bytes))
+        or not isinstance(polygon, Iterable)
+    ):
+        raise ValueError("polygon must be a finite number vector")
+    vertices: list[tuple[float, float]] = []
+    for vertex in polygon:
+        arr = require_finite_vector(vertex, "polygon vertex", size=2)
+        vertices.append((float(arr[0]), float(arr[1])))
+    return vertices
+
+
 def hull_polygon(
     points: np.ndarray,
 ) -> list[tuple[float, float]] | None:
@@ -116,13 +131,15 @@ def degenerate_stability(com_xy: np.ndarray, points: np.ndarray) -> tuple[bool, 
     Stable only when the COM projection lies on it; the margin is
     zero there and the negative distance to it elsewhere.
     """
-    if len(points) == 0:
+    com_xy_arr = require_finite_vector(com_xy, "com_xy", size=2)
+    validated_points = require_support_points(points)
+    if len(validated_points) == 0:
         return False, float("-inf")
-    distinct = np.unique(points, axis=0)
+    distinct = np.unique(validated_points, axis=0)
     # Scale coordinates by their largest magnitude so dot/norm on
     # 1e200-scale supports cannot overflow; the decision is made in
-    # scaled units and only the reported margin is rescaled.
-    com_xy_arr = np.asarray(com_xy, dtype=float)
+    # scaled units and only the reported margin is rescaled. Inputs are
+    # finite by now, so Python max() cannot absorb a NaN into the scale.
     coord_scale = float(np.max(np.abs(distinct))) if distinct.size else 0.0
     coord_scale = max(coord_scale, float(np.max(np.abs(com_xy_arr))))
     if coord_scale == 0.0:
@@ -142,6 +159,8 @@ def degenerate_stability(com_xy: np.ndarray, points: np.ndarray) -> tuple[bool, 
         _, first, second = max(pairs, key=lambda pair: pair[0])
         segment = [tuple(first.tolist()), tuple(second.tolist())]
     scaled_distance = float(distance_to_polygon_edge(scaled_com, segment))
+    if not math.isfinite(scaled_distance):
+        return False, float("-inf")
     scaled_segment_length = (
         math.hypot(segment[0][0] - segment[1][0], segment[0][1] - segment[1][1])
         if len(segment) == 2
@@ -164,16 +183,19 @@ def point_in_polygon(
     """Check if a 2D point is inside a polygon using ray casting."""
     if point is None:
         raise ValueError("point must be provided")
+    point_arr = require_finite_vector(point, "point", size=2)
+    vertices = _require_polygon_vertices(polygon)
+    if len(vertices) < 3:
+        return False
     # Scale by the largest magnitude first so the ray-cast products
     # cannot overflow on 1e200-scale coordinates (scale-invariant).
-    raw = [(float(point[0]), float(point[1]))] + [
-        (float(px), float(py)) for px, py in polygon
-    ]
+    # Validated finite inputs keep Python max() from absorbing a NaN.
+    raw = [(float(point_arr[0]), float(point_arr[1]))] + vertices
     scale = max(max(abs(v) for v in pair) for pair in raw)
     if scale == 0.0 or not math.isfinite(scale):
         return False
-    x, y = float(point[0]) / scale, float(point[1]) / scale
-    scaled = [(px / scale, py / scale) for px, py in polygon]
+    x, y = float(point_arr[0]) / scale, float(point_arr[1]) / scale
+    scaled = [(px / scale, py / scale) for px, py in vertices]
     n = len(scaled)
     inside = False
 
@@ -196,12 +218,14 @@ def distance_to_polygon_edge(
     """Compute minimum distance from point to polygon edge."""
     if point is None:
         raise ValueError("point must be provided")
-    if not polygon:
+    point_arr = require_finite_vector(point, "point", size=2)
+    poly = _require_polygon_vertices(polygon)
+    if not poly:
         return float("inf")
     # Scale by the largest magnitude first so dot products cannot
     # overflow on 1e200-scale coordinates; rescale only the result.
-    pt = (float(point[0]), float(point[1]))
-    poly = [(float(px), float(py)) for px, py in polygon]
+    # Validated finite inputs keep Python max()/min() from absorbing a NaN.
+    pt = (float(point_arr[0]), float(point_arr[1]))
     scale = max(max(abs(v) for v in pt), *(max(abs(v) for v in pair) for pair in poly))
     if scale == 0.0:
         return 0.0

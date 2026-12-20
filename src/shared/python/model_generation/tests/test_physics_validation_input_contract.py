@@ -6,6 +6,11 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from src.shared.python.model_generation.core._support_geometry import (
+    degenerate_stability,
+    distance_to_polygon_edge,
+    point_in_polygon,
+)
 from src.shared.python.model_generation.core.physics_validation import PhysicsValidator
 from src.shared.python.model_generation.core.types import Inertia, Link
 from src.shared.python.model_generation.tests.test_physics_validation import (
@@ -137,3 +142,65 @@ class TestInertiaInputContract:
 
         assert result.total_mass == pytest.approx(2.0, rel=1e-12)
         assert math.isfinite(result.total_mass)
+
+
+class TestSupportGeometryFailsClosed:
+    """Audit 3065 P0s: NaN/bool/inf/wrong-type geometry input never passes."""
+
+    @pytest.mark.parametrize(
+        "com",
+        [
+            [float("nan"), 0.0],
+            [float("inf"), 0.0],
+            [float("-inf"), 0.0],
+            [True, 0.0],
+            ["0.0", 0.0],
+            [None, 0.0],
+            [0.0],
+        ],
+    )
+    @pytest.mark.parametrize(
+        "points",
+        [np.array([[1.0, 0.0]]), np.array([[0.0, 0.0]])],
+    )
+    def test_degenerate_stability_rejects_bad_com(
+        self, com: object, points: np.ndarray
+    ) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            degenerate_stability(cast(Any, com), points)
+
+    @pytest.mark.parametrize("bad", _BAD_SCALARS)
+    def test_degenerate_stability_rejects_bad_support_point(self, bad: object) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            degenerate_stability(
+                np.array([0.0, 0.0]), cast(Any, np.array([[bad, 0.0]], dtype=object))
+            )
+
+    @pytest.mark.parametrize("bad", _BAD_SCALARS)
+    def test_polygon_helpers_reject_bad_vertex(self, bad: object) -> None:
+        bad_poly = [(0.0, 0.0), (2.0, 0.0), (2.0, cast(Any, bad))]
+        with pytest.raises(ValueError, match="finite"):
+            distance_to_polygon_edge(np.array([1.0, 0.5]), cast(Any, bad_poly))
+        with pytest.raises(ValueError, match="finite"):
+            point_in_polygon(np.array([0.2, 0.2]), cast(Any, bad_poly))
+
+    @pytest.mark.parametrize("bad", _BAD_SCALARS)
+    def test_polygon_helpers_reject_bad_point(self, bad: object) -> None:
+        poly = [(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)]
+        point = cast(Any, np.array([bad, 0.5], dtype=object))
+        with pytest.raises(ValueError, match="finite"):
+            distance_to_polygon_edge(point, poly)
+        with pytest.raises(ValueError, match="finite"):
+            point_in_polygon(point, poly)
+
+    def test_valid_geometry_still_works(self) -> None:
+        poly = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
+        assert point_in_polygon(np.array([0.2, 0.2]), poly)
+        assert not point_in_polygon(np.array([3.0, 3.0]), poly)
+        assert distance_to_polygon_edge(np.array([1.0, 0.5]), poly) == pytest.approx(
+            0.5
+        )
+        stable, margin = degenerate_stability(
+            np.array([0.5, 0.0]), np.array([[0.0, 0.0], [1.0, 0.0]])
+        )
+        assert stable and margin == 0.0
