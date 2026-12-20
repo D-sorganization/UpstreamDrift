@@ -114,7 +114,7 @@ def test_tv01_retention_guard_blocks_until_datastore_and_receipt_verified() -> N
         {"provenance_complete_verified": False},
         {"datastore_record_sha256": EMPTY_SHA256},
     ):
-        with pytest.raises(DeletionBlockedError):
+        with pytest.raises(ProvenanceRetentionError):
             authorize_run_input_deletion(replace(req, **bad), provenance_validator=ok)
 
 
@@ -399,17 +399,16 @@ def test_tv24_verify_ledger_digest_rejects_cyclic_outcomes_payload() -> None:
 def test_tv25_deletion_request_to_dict_rejects_cyclic_payload() -> None:
     circ: list[object] = []
     circ.append(circ)
-    req = DeletionAuthorizationRequestV1(
-        cast(Any, circ),
-        "runs/2026-10-11/canonical_driver/manifest.json",
-        True,
-        True,
-        _sha("ds"),
-        _sha("rcpt"),
-        "2026-12-17T05:00:00Z",
-    )
     with pytest.raises(ProvenanceRetentionError):
-        req.to_dict()
+        DeletionAuthorizationRequestV1(
+            cast(Any, circ),
+            "runs/2026-10-11/canonical_driver/manifest.json",
+            True,
+            True,
+            _sha("ds"),
+            _sha("rcpt"),
+            "2026-12-17T05:00:00Z",
+        )
 
 
 @pytest.mark.parametrize(
@@ -418,17 +417,16 @@ def test_tv25_deletion_request_to_dict_rejects_cyclic_payload() -> None:
     ids=["space_separator", "basic_format"],
 )
 def test_tv26_non_rfc3339_timestamps_are_rejected(bad_ts: str) -> None:
-    req = DeletionAuthorizationRequestV1(
-        "canonical_driver",
-        "runs/2026-10-11/canonical_driver/manifest.json",
-        True,
-        True,
-        _sha("ds"),
-        _sha("rcpt"),
-        bad_ts,
-    )
-    with pytest.raises(DeletionBlockedError):
-        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(True))
+    with pytest.raises(ProvenanceRetentionError):
+        DeletionAuthorizationRequestV1(
+            "canonical_driver",
+            "runs/2026-10-11/canonical_driver/manifest.json",
+            True,
+            True,
+            _sha("ds"),
+            _sha("rcpt"),
+            bad_ts,
+        )
     with pytest.raises(ProvenanceRetentionError):
         evaluate_2026_10_11_cohort_record(
             _cohort(),

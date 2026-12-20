@@ -129,6 +129,71 @@ def test_p1_1_outcome_and_permit_dtos_fail_closed_in_post_init(bad_num: object) 
         )
 
 
+def _request(**overrides: object) -> DeletionAuthorizationRequestV1:
+    fields: dict[str, object] = {
+        "swing_id": "canonical_driver",
+        "run_input_relpath": "runs/2026-10-11/canonical_driver/manifest.json",
+        "datastore_ingested": True,
+        "provenance_complete_verified": True,
+        "datastore_record_sha256": _sha("ds"),
+        "provenance_receipt_sha256": _sha("rcpt"),
+        "verified_at_utc": "2026-12-17T05:00:00Z",
+    }
+    fields.update(overrides)
+    return DeletionAuthorizationRequestV1(**fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"swing_id": ""},
+        {"run_input_relpath": "/Users/leak/x.mp4"},
+        {"run_input_relpath": "runs/../escape.json"},
+        {"datastore_record_sha256": EMPTY_SHA256},
+        {"provenance_receipt_sha256": EMPTY_SHA256},
+        {"verified_at_utc": "not-a-timestamp"},
+    ],
+    ids=[
+        "empty_swing",
+        "leak_path",
+        "dotdot_path",
+        "empty_ds_sha",
+        "empty_rcpt_sha",
+        "bad_ts",
+    ],
+)
+def test_p1_1_request_dto_rejects_each_bad_field_in_post_init(
+    override: dict[str, object],
+) -> None:
+    with pytest.raises((ProvenanceRetentionError, ValueError)):
+        _request(**override)
+
+
+def test_p0_2_explicit_repo_root_ignores_cwd_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd_dir = tmp_path / "cwd"
+    root_dir = tmp_path / "root"
+    rel = "provenance/2026-10-11/rec.json"
+    raw = json.dumps(
+        {
+            "swing_id": "canonical_driver",
+            "commit": "ceffab6c07",
+            "command": "python3 -m motion_matching.fit canonical_driver",
+            "inputs_sha256": _sha("inputs"),
+            "artifacts": [{"sha256": _sha("artifact")}],
+        }
+    ).encode("utf-8")
+    (cwd_dir / rel).parent.mkdir(parents=True)
+    (cwd_dir / rel).write_bytes(raw)
+    root_dir.mkdir()
+    monkeypatch.chdir(cwd_dir)
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(
+            rel, hashlib.sha256(raw).hexdigest(), repo_root=root_dir
+        )
+
+
 def test_relative_si_parity_scales_with_delta_magnitude() -> None:
     # 5e-15 m exceeds a bare 1e-15 m absolute bound, but is only ~6e-14
     # relative to the 0.0864 m delta, so a relative check must accept it.

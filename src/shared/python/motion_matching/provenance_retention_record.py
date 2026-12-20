@@ -244,6 +244,13 @@ class DeletionAuthorizationRequestV1:
     verified_at_utc: str
 
     def __post_init__(self) -> None:
+        s = object.__setattr__
+        s(self, "swing_id", _txt(self.swing_id, "swing_id"))
+        s(
+            self,
+            "run_input_relpath",
+            _txt(self.run_input_relpath, "relpath", rel=True),
+        )
         _req(
             isinstance(self.datastore_ingested, bool),
             "datastore_ingested: bool",
@@ -251,6 +258,20 @@ class DeletionAuthorizationRequestV1:
         _req(
             isinstance(self.provenance_complete_verified, bool),
             "provenance_complete_verified: bool",
+        )
+        s(
+            self,
+            "datastore_record_sha256",
+            _sha(self.datastore_record_sha256, "datastore_record_sha256"),
+        )
+        s(
+            self,
+            "provenance_receipt_sha256",
+            _sha(self.provenance_receipt_sha256, "provenance_receipt_sha256"),
+        )
+        _req(
+            _utc_format_ok(self.verified_at_utc),
+            "verified_at_utc: RFC-3339 UTC",
         )
 
     def to_dict(self) -> dict[str, object]:
