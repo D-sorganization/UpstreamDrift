@@ -712,3 +712,57 @@ def test_audit_rejects_zero_padded_hex_and_unary_bool_tuples(
 ) -> None:
     with pytest.raises(ValueError):
         maa.audit_viewer_no_local_constants(snippet)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "v = get_viewer()\n",
+        "def init():\n    return MeshCat()\n",
+        "cfg = build(plain=True)\n",
+    ],
+)
+def test_audit_accepts_zero_positional_arg_calls(snippet: str) -> None:
+    maa.audit_viewer_no_local_constants(snippet)
+
+
+def test_audit_rejects_int_keyword_base16_hex() -> None:
+    with pytest.raises(ERR):
+        maa.audit_viewer_no_local_constants("PARSED = int('c89678', base=16)\n")
+
+
+def test_parity_rejects_forged_cc0_collision_enabled() -> None:
+    drake, pinocchio = _descriptor_pair()
+    forged_slot = replace(drake.cc0_slots["head"])
+    object.__setattr__(forged_slot, "collision_enabled", True)
+    forged_drake = replace(drake)
+    forged_pinocchio = replace(pinocchio)
+    object.__setattr__(
+        forged_drake,
+        "cc0_slots",
+        {**dict(drake.cc0_slots), "head": forged_slot},
+    )
+    object.__setattr__(
+        forged_pinocchio,
+        "cc0_slots",
+        {**dict(pinocchio.cc0_slots), "head": forged_slot},
+    )
+    with pytest.raises(ERR, match="collision"):
+        maa.verify_drake_pinocchio_parity(forged_drake, forged_pinocchio)
+
+
+@pytest.mark.parametrize("even_byte", [0, 2, 128, 254])
+def test_even_half_lsb_srgb_round_trips_canonically(even_byte: int) -> None:
+    srgb = ((even_byte + 0.5) / 255.0,) * 3
+    expected_hex = (even_byte << 16) | (even_byte << 8) | even_byte
+    wrong_hex = ((even_byte + 1) << 16) | ((even_byte + 1) << 8) | (even_byte + 1)
+    assert maa.srgb_to_meshcat_hex(srgb) == expected_hex
+
+    spec = copy.deepcopy(_shared_spec())
+    spec["colors_srgb"]["shirt"] = _v(*srgb)
+    desc = maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+    assert desc.segments["torso"].color_hex == expected_hex
+
+    seg = desc.segments["torso"]
+    with pytest.raises(ERR):
+        replace(seg, linear_rgb=maa.srgb_to_linear_rgb(srgb), color_hex=wrong_hex)

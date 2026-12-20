@@ -167,12 +167,10 @@ class MeshCatSceneDescriptor:
             )
         segs = dict(self.segments)
         for key, seg in segs.items():
-            if not isinstance(seg, MeshCatSegmentVisual) or seg.segment_name != key:
-                raise MeshCatAppearanceContractError(f"Segment {key!r} invalid")
+            _validate_built_segment(viewer, key, seg)
         slots = dict(self.cc0_slots)
         for key, slot in slots.items():
-            if not isinstance(slot, MeshCatCC0Slot) or slot.slot_name != key:
-                raise MeshCatAppearanceContractError(f"CC0 slot {key!r} invalid")
+            _validate_built_cc0_slot(viewer, key, slot)
         object.__setattr__(self, "segments", MappingProxyType(segs))
         object.__setattr__(self, "cc0_slots", MappingProxyType(slots))
         _require_token_color_binding(viewer, segs, slots)
@@ -307,10 +305,13 @@ def _validate_linear_rgb_matches_hex(
     hex_bytes = ((color_hex >> 16) & 0xFF, (color_hex >> 8) & 0xFF, color_hex & 0xFF)
     for lin, byte_val in zip(arr, hex_bytes, strict=True):
         # Canonical forward round-trip (round-half-even, as in
-        # srgb_to_meshcat_hex); the 1e-7 nudge absorbs float round-trip
-        # error at exact half-LSB ties without admitting 1-LSB drift.
+        # srgb_to_meshcat_hex): snap within float round-trip noise (1e-11)
+        # of a half-integer so both even and odd half-LSB ties match round().
         srgb_255 = _linear_to_srgb_channel(float(lin)) * 255.0
-        if int(round(srgb_255 + 1e-7)) != byte_val:
+        nearest_half = round(srgb_255 * 2.0) / 2.0
+        if abs(srgb_255 - nearest_half) <= 1e-11:
+            srgb_255 = nearest_half
+        if int(round(srgb_255)) != byte_val:
             raise MeshCatAppearanceContractError(
                 f"{name}.linear_rgb inconsistent with color_hex"
             )
@@ -499,6 +500,8 @@ def _validate_built_cc0_slot(viewer: str, name: str, slot: Any) -> None:
     spdx = _require_str(slot.license_spdx, f"{viewer}.{name}.license_spdx")
     if s_name != name or spdx != "CC0-1.0":
         raise MeshCatAppearanceContractError(f"{viewer}: cc0 slot {name!r} invalid")
+    if slot.collision_enabled is not False:
+        raise MeshCatAppearanceContractError(f"CC0 {name!r} collision enabled")
     _validate_cc0_relpath(slot.mesh_relpath, name)
     try:
         _validate_cc0_origin(slot.origin_m, name)
@@ -637,7 +640,7 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 re.fullmatch(r"#?[0-9a-fA-F]{6}", part) for part in parts
             ) or _HEX_STR.match("".join(parts)):
                 raise MeshCatAppearanceContractError("Hex forbidden in f-string")
-        elif isinstance(node, ast.Call):
+        elif isinstance(node, ast.Call) and node.args:
             func_name = (
                 node.func.id
                 if isinstance(node.func, ast.Name)
@@ -645,25 +648,32 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 if isinstance(node.func, ast.Attribute)
                 else ""
             )
+            first_arg = node.args[0]
             hex_arg = (
-                isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, (str, bytes))
+                isinstance(first_arg, ast.Constant)
+                and isinstance(first_arg.value, (str, bytes))
                 and bool(
                     re.fullmatch(
                         r"[0-9a-fA-F]{6}([0-9a-fA-F]{2})?",
-                        node.args[0].value.decode("ascii", "ignore")
-                        if isinstance(node.args[0].value, bytes)
-                        else node.args[0].value.replace("_", ""),
+                        first_arg.value.decode("ascii", "ignore")
+                        if isinstance(first_arg.value, bytes)
+                        else first_arg.value.replace("_", ""),
                     )
                 )
             )
-            if func_name == "fromhex" and node.args and hex_arg:
+            if func_name == "fromhex" and hex_arg:
                 raise MeshCatAppearanceContractError("Hex forbidden in fromhex call")
-            if (
-                func_name == "int"
-                and len(node.args) >= 2
+            is_base16 = (
+                len(node.args) >= 2
                 and isinstance(node.args[1], ast.Constant)
+                and type(node.args[1].value) is int
                 and node.args[1].value == 16
-                and hex_arg
-            ):
+            ) or any(
+                kw.arg == "base"
+                and isinstance(kw.value, ast.Constant)
+                and type(kw.value.value) is int
+                and kw.value.value == 16
+                for kw in node.keywords
+            )
+            if func_name == "int" and is_base16 and hex_arg:
                 raise MeshCatAppearanceContractError("Hex forbidden in int(..., 16)")
