@@ -185,6 +185,14 @@ class MeshContinuationPolicy:
         _req(f2 <= f1 and m2 <= m1, "residual caps")
 
 
+def _require_valid_policy(policy: object) -> None:
+    """Admit only a policy whose bounds were established by ``__post_init__``."""
+    _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
+    # ``isinstance`` proves nothing about the bounds: a subclass may override
+    # ``__post_init__`` and skip them, so the invariants are re-established here.
+    MeshContinuationPolicy.__post_init__(cast(MeshContinuationPolicy, policy))
+
+
 @dataclass(frozen=True, slots=True)
 class MeshRungReceipt:
     """Solver receipt for a single continuation mesh rung."""
@@ -421,9 +429,8 @@ def validate_continuation_ledger(
 ) -> tuple[int, float]:
     """Validate continuation rung receipts against budget and convergence gates."""
     _bgt, _cvg = ContinuationBudgetExceededError, StageHandoffConvergenceError
-    # Every bound below is read off ``policy``; only a MeshContinuationPolicy has
-    # had those bounds checked by __post_init__, so reject a stand-in first.
-    _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
+    # Every bound below is read off ``policy``; only a validated policy is admitted.
+    _require_valid_policy(policy)
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
     for idx, rung in enumerate(rungs):
         _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
@@ -492,7 +499,7 @@ def _resolve_stage2_inputs(
 ) -> _Stage2Inputs:
     """Validate the handoff inputs and derive the actuation gain matrix."""
     _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
-    _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
+    _require_valid_policy(policy)
     tn = _int(target_mesh_intervals, "target_mesh_intervals")
     _req(tn in policy.mesh_intervals and tn >= stage1.rungs[-1].mesh_intervals, "tn")
     it, wl = validate_continuation_ledger(stage1.rungs, policy=policy)

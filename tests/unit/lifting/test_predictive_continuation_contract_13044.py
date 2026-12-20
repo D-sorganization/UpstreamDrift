@@ -382,3 +382,31 @@ def test_tv15_spoofed_policy_cannot_widen_the_budget_or_convergence_gates() -> N
     # admits a run that the spoofed bounds would have waved through.
     with pytest.raises(ContinuationBudgetExceededError):
         validate_continuation_ledger(absurd, policy=_valid_policy())
+
+
+def test_tv16_subclass_that_skips_post_init_cannot_widen_the_gates() -> None:
+    """`isinstance` is not proof of validation: re-establish the bounds at the gate."""
+
+    class UnvalidatedPolicy(MeshContinuationPolicy):
+        def __post_init__(self) -> None:
+            """Skip the inherited bound establishment on purpose."""
+
+    absurd = (MeshRungReceipt(51, True, "Optimal", 10**6, 0.9, 5000.0, 900.0, 1e6),)
+    spoof = UnvalidatedPolicy(
+        mesh_intervals=(15, 51),
+        max_total_iterations=10**9,
+        max_total_wall_clock_s=1e9,
+        max_constraint_violation=1.0,
+        stage1_max_residual_force_n=1e9,
+        stage1_max_residual_moment_nm=1e9,
+    )
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger(absurd, policy=spoof)
+
+    # Control: a subclass that keeps the inherited bounds stays usable.
+    honest = UnvalidatedPolicy(mesh_intervals=(15, 31, 51))
+    rungs = (
+        MeshRungReceipt(15, True, "Optimal", 40, 1e-6, 1.0, 1.0, 1.0),
+        MeshRungReceipt(51, True, "Optimal", 50, 1e-6, 1.0, 1.0, 1.0),
+    )
+    assert validate_continuation_ledger(rungs, policy=honest) == (90, 2.0)
