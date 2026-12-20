@@ -347,8 +347,17 @@ def evaluate_golfer_replay_compatibility(
     slot: GolferPeriodSlotV1, clip: KinematicReplayClipV1
 ) -> SlotReplayVerdictV1:
     """Verify kinematic replay compatibility and physics/honesty invariants."""
-    _validate_slot(slot)
-    return _evaluate_clip_for_valid_slot(slot, clip)
+    try:
+        _validate_slot(slot)
+        return _evaluate_clip_for_valid_slot(slot, clip)
+    except RosterReplayReadinessError:
+        raise
+    except Exception as exc:
+        # A hostile field (e.g. a str subclass whose __hash__/__eq__/strip
+        # raises) must surface as a contract error, never a raw escape.
+        raise RosterReplayReadinessError(
+            "slot and clip fields must be plain readable values"
+        ) from exc
 
 
 def _evaluate_clip_for_valid_slot(
@@ -432,6 +441,27 @@ def evaluate_roster_replay_readiness(
     require_full_roster: bool = True,
 ) -> RosterReplayReadinessReceiptV1:
     """Evaluate readiness across a single-slot probe or full 19-golfer Wave A/B/C roster."""
+    try:
+        return _evaluate_roster_replay_readiness_impl(
+            slots, clips_by_slug, require_full_roster=require_full_roster
+        )
+    except RosterReplayReadinessError:
+        raise
+    except Exception as exc:
+        # A hostile field or container (e.g. a str subclass whose
+        # __hash__/__eq__/strip raises) must surface as a contract
+        # error, never a raw escape.
+        raise RosterReplayReadinessError(
+            "slots and clips_by_slug must be plain readable values"
+        ) from exc
+
+
+def _evaluate_roster_replay_readiness_impl(
+    slots: Sequence[GolferPeriodSlotV1],
+    clips_by_slug: Mapping[str, KinematicReplayClipV1],
+    *,
+    require_full_roster: bool = True,
+) -> RosterReplayReadinessReceiptV1:
     _req(isinstance(require_full_roster, bool), "require_full_roster must be bool")
     _req(
         isinstance(slots, Sequence) and not isinstance(slots, (str, bytes, bytearray)),

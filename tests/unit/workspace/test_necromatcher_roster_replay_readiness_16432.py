@@ -596,3 +596,47 @@ def test_audit_p0_2_refuses_unbounded_time_end() -> None:
     shifted = dataclasses.replace(base, times_s=np.linspace(0.0, 2.0e6, 30))
     with pytest.raises(RosterReplayReadinessError, match="times_s"):
         evaluate_golfer_replay_compatibility(slot, shifted)
+
+
+class _EvilHashStr(str):
+    def __hash__(self) -> int:
+        raise RuntimeError("hash boom")
+
+
+class _EvilStripStr(str):
+    def strip(self, *args: object, **kwargs: object) -> str:
+        raise RuntimeError("strip boom")
+
+
+class _EvilEqStr(str):
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("eq boom")
+
+    def __hash__(self) -> int:
+        return str.__hash__(self)
+
+
+def test_hostile_str_subclass_fields_raise_contract_error_not_raw() -> None:
+    slot, clip, raises = _make_slot(0), _make_replay_clip(nq=52), pytest.raises
+    rep, ev = dataclasses.replace, evaluate_golfer_replay_compatibility
+    with raises(RosterReplayReadinessError):
+        ev(rep(slot, wave_id=_EvilHashStr("wave_a")), clip)
+    with raises(RosterReplayReadinessError):
+        ev(rep(slot, handedness=_EvilHashStr("right_handed")), clip)
+    with raises(RosterReplayReadinessError):
+        ev(
+            rep(slot, manifest_rel_path=_EvilStripStr(slot.manifest_rel_path)),
+            clip,
+        )
+    with raises(RosterReplayReadinessError):
+        ev(rep(_make_slot(18), uncertainty_note=_EvilStripStr("a note")), clip)
+    with raises(RosterReplayReadinessError):
+        ev(rep(slot, handedness=_EvilEqStr("right_handed")), clip)
+    with raises(RosterReplayReadinessError):
+        ev(slot, rep(clip, frame_id=_EvilEqStr("z_up_rh")))
+    with raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(
+            [rep(slot, golfer_slug=_EvilHashStr(slot.golfer_slug))],
+            {slot.golfer_slug: clip},
+            require_full_roster=False,
+        )
