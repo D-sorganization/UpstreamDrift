@@ -21,8 +21,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
-from typing import Sequence
 
 import numpy as np
 
@@ -44,17 +44,49 @@ DEFAULT_COSINE_SPREAD = 1e-5
 DEFAULT_LANDMARK_RMS_SPREAD = 1e-6
 SFACE_ARTIFACT_ID = "opencv_zoo_sface"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def _clean_token(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    if not value or value != value.strip():
+        raise ValueError(f"{name} must be non-empty without surrounding whitespace")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError(f"{name} must not contain control characters")
+    return value
+
+
+def _real_number(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a real number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
 
 
 def template_digest(template: object) -> str:
     """SHA-256 of a finite alignment template, sensitive to shape and values.
 
-    Precondition: a non-empty finite numeric array. Postcondition: 64 lowercase
-    hex; the shape is hashed with the float64 C-order bytes, so a flattened or
-    perturbed template gets a different digest.
+    Precondition: a non-empty (N, 2) non-bool real coordinate matrix.
+    Postcondition: 64 lowercase hex; shape is hashed with canonical
+    little-endian float64 C-order bytes and -0.0 is normalised to +0.0.
     """
-    array = np.ascontiguousarray(np.asarray(template, dtype=np.float64))
-    if array.size == 0 or not np.isfinite(array).all():
+    if isinstance(template, (str, bytes, bool)) or template is None:
+        raise TypeError("alignment template must be a 2-D numeric array")
+    try:
+        raw = np.asarray(template)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(
+            "alignment template must be a rectangular numeric array"
+        ) from exc
+    if raw.dtype == object or raw.dtype.kind not in "iuf":
+        raise TypeError("alignment template must be a non-bool real numeric array")
+    if raw.ndim != 2 or raw.shape[0] < 1 or raw.shape[1] != 2:
+        raise ValueError("alignment template must have shape (N, 2) with N >= 1")
+    array = np.ascontiguousarray(raw.astype("<f8")) + 0.0
+    if not np.isfinite(array).all():
         raise ValueError("alignment template must be a non-empty finite array")
     digest = hashlib.sha256(repr(array.shape).encode("ascii"))
     digest.update(array.tobytes())
@@ -64,7 +96,43 @@ def template_digest(template: object) -> str:
 def _sha(value: object, name: str) -> str:
     if not isinstance(value, str) or not _SHA256.match(value):
         raise ValueError(f"{name} must be 64 lowercase hex")
+    if value == _EMPTY_SHA256:
+        raise ValueError(f"{name} must not be the empty-content SHA-256")
     return value
+
+
+def _validate_pin(pin: object) -> DeterminismPin:
+    if not isinstance(pin, DeterminismPin):
+        raise TypeError("pin must be a DeterminismPin")
+    _sha(pin.sface_onnx_sha256, "sface_onnx_sha256")
+    _sha(pin.alignment_template_sha256, "alignment_template_sha256")
+    _clean_token(pin.opencv_build, "opencv_build")
+    count = pin.thread_count
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise TypeError("thread_count must be an int")
+    if count < 1:
+        raise ValueError("thread_count must be positive")
+    return pin
+
+
+def _validate_score(score: object) -> LikenessScore:
+    if not isinstance(score, LikenessScore):
+        raise TypeError("score must be a LikenessScore")
+    cosine = _real_number(score.sface_cosine, "sface_cosine")
+    if not -1.0 <= cosine <= 1.0:
+        raise ValueError("sface_cosine must be in [-1, 1]")
+    rms = score.view_landmark_rms
+    if not isinstance(rms, tuple):
+        raise TypeError("view_landmark_rms must be a tuple")
+    if not rms:
+        raise ValueError("view_landmark_rms must be non-empty")
+    for item in rms:
+        value = _real_number(item, "view_landmark_rms entry")
+        if value < 0.0:
+            raise ValueError("view_landmark_rms entries must be >= 0")
+    if not isinstance(score.passed, bool) or type(score.passed) is not bool:
+        raise TypeError("score.passed must be a bool")
+    return score
 
 
 @dataclass(frozen=True)
@@ -81,18 +149,12 @@ class DeterminismPin:
     thread_count: int
 
     def __post_init__(self) -> None:
-        _sha(self.sface_onnx_sha256, "sface_onnx_sha256")
-        _sha(self.alignment_template_sha256, "alignment_template_sha256")
-        if not isinstance(self.opencv_build, str) or not self.opencv_build.strip():
-            raise ValueError("opencv_build must be a non-empty string")
-        count = self.thread_count
-        if isinstance(count, bool) or not isinstance(count, int):
-            raise TypeError("thread_count must be an int")
-        if count < 1:
-            raise ValueError("thread_count must be positive")
+        _validate_pin(self)
 
     def mismatches(self, other: DeterminismPin) -> tuple[str, ...]:
         """Names of the pin fields that differ from ``other``, in field order."""
+        _validate_pin(other)
+        _validate_pin(self)
         return tuple(
             f.name
             for f in fields(self)
@@ -107,8 +169,19 @@ def pin_from_manifest(
     template: object = SFACE_ALIGNMENT_TEMPLATE,
 ) -> DeterminismPin:
     """A pin whose SFace hash comes from the validated provenance manifest."""
-    artifacts = {a.artifact_id: a for a in load_provenance().artifacts}
-    sha = artifacts[SFACE_ARTIFACT_ID].sha256
+    try:
+        artifacts: dict[str, str | None] = {
+            entry.artifact_id: entry.sha256 for entry in load_provenance().artifacts
+        }
+    except (TypeError, AttributeError, KeyError) as exc:
+        raise ValueError(
+            f"provenance manifest is missing artifact {SFACE_ARTIFACT_ID!r}"
+        ) from exc
+    if SFACE_ARTIFACT_ID not in artifacts:
+        raise ValueError(
+            f"provenance manifest is missing artifact {SFACE_ARTIFACT_ID!r}"
+        )
+    sha = artifacts[SFACE_ARTIFACT_ID]
     if sha is None:
         raise ValueError("provenance manifest has no SFace sha256 pin")
     return DeterminismPin(sha, opencv_build, template_digest(template), thread_count)
@@ -123,12 +196,9 @@ class HostRun:
     score: LikenessScore
 
     def __post_init__(self) -> None:
-        if not isinstance(self.host, str) or not self.host.strip():
-            raise ValueError("host must be a non-empty string")
-        if not isinstance(self.pin, DeterminismPin):
-            raise TypeError("pin must be a DeterminismPin")
-        if not isinstance(self.score, LikenessScore):
-            raise TypeError("score must be a LikenessScore")
+        _clean_token(self.host, "host")
+        _validate_pin(self.pin)
+        _validate_score(self.score)
 
 
 @dataclass(frozen=True)
@@ -141,6 +211,34 @@ class DeterminismReport:
     cosine_spread: float
     landmark_rms_spread: float
     passed: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.hosts, tuple) or len(self.hosts) < 2:
+            raise ValueError("hosts must be a tuple of at least two hosts")
+        for host in self.hosts:
+            _clean_token(host, "host")
+        if len(set(self.hosts)) != len(self.hosts):
+            raise ValueError("hosts must be distinct")
+        if not isinstance(self.pin_mismatches, tuple):
+            raise TypeError("pin_mismatches must be a tuple")
+        known = {f.name for f in fields(DeterminismPin)}
+        if any(not isinstance(m, str) or m not in known for m in self.pin_mismatches):
+            raise ValueError("pin_mismatches must name DeterminismPin fields")
+        if len(set(self.pin_mismatches)) != len(self.pin_mismatches):
+            raise ValueError("pin_mismatches must not repeat a field")
+        if type(self.verdicts_agree) is not bool or type(self.passed) is not bool:
+            raise TypeError("verdicts_agree and passed must be bool")
+        for name, spread in (
+            ("cosine_spread", self.cosine_spread),
+            ("landmark_rms_spread", self.landmark_rms_spread),
+        ):
+            value = _real_number(spread, name)
+            if value < 0.0:
+                raise ValueError(f"{name} must be >= 0")
+        if self.passed and (self.pin_mismatches or not self.verdicts_agree):
+            raise ValueError(
+                "passed report requires matching pins and agreeing verdicts"
+            )
 
 
 def _tolerance(value: object, name: str) -> float:
@@ -168,21 +266,33 @@ def compare_host_runs(
     """
     cosine_tol = _tolerance(cosine_spread, "cosine_spread")
     rms_tol = _tolerance(landmark_rms_spread, "landmark_rms_spread")
-    if len(runs) < 2:
+    if isinstance(runs, (str, bytes)) or not isinstance(runs, Sequence):
+        raise TypeError("runs must be a sequence of HostRun")
+    items = tuple(runs)
+    if len(items) < 2:
         raise ValueError("determinism needs runs from at least two hosts")
-    hosts = tuple(run.host for run in runs)
+    for run in items:
+        if not isinstance(run, HostRun):
+            raise TypeError("runs must be a sequence of HostRun")
+        _clean_token(run.host, "host")
+        _validate_pin(run.pin)
+        _validate_score(run.score)
+    hosts = tuple(run.host for run in items)
     if len(set(hosts)) != len(hosts):
         raise ValueError("each run must come from a distinct host")
-    views = {len(run.score.view_landmark_rms) for run in runs}
+    views = {len(run.score.view_landmark_rms) for run in items}
     if len(views) != 1:
         raise ValueError("every run must score the same held-out views")
-    reference = runs[0].pin
-    mismatched = {name for run in runs[1:] for name in reference.mismatches(run.pin)}
+    reference = items[0].pin
+    mismatched = {name for run in items[1:] for name in reference.mismatches(run.pin)}
     order = tuple(f.name for f in fields(DeterminismPin) if f.name in mismatched)
-    cosines = np.array([run.score.sface_cosine for run in runs])
-    rms = np.array([run.score.view_landmark_rms for run in runs])
-    cosine_gap = float(cosines.max() - cosines.min())
-    rms_gap = float((rms.max(axis=0) - rms.min(axis=0)).max())
-    agree = len({run.score.passed for run in runs}) == 1
+    cosines = [float(run.score.sface_cosine) for run in items]
+    cosine_gap = max(cosines) - min(cosines)
+    view_count = views.pop()
+    rms_gap = 0.0
+    for index in range(view_count):
+        column = [float(run.score.view_landmark_rms[index]) for run in items]
+        rms_gap = max(rms_gap, max(column) - min(column))
+    agree = len({run.score.passed for run in items}) == 1
     passed = not order and agree and cosine_gap <= cosine_tol and rms_gap <= rms_tol
     return DeterminismReport(hosts, order, agree, cosine_gap, rms_gap, passed)
