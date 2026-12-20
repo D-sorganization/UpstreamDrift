@@ -55,7 +55,10 @@ def _scalar(value: Any, name: str, *, positive: bool = False) -> float:
         value, (int, float, np.integer, np.floating)
     ):
         raise AddressRefitSettingsError(f"{name} must be a number, got {value!r}")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise AddressRefitSettingsError(f"{name} is out of range: {value!r}") from exc
     if not math.isfinite(out) or (positive and out <= 0.0):
         raise AddressRefitSettingsError(f"{name} is out of range: {value!r}")
     return out

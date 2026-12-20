@@ -16,6 +16,7 @@ from src.shared.python.motion_matching.address_posture_refit_15277 import (
     AddressRefitState,
     FootPose,
     RigSettings,
+    SegmentSettings,
     SolverSettings,
     parse_address_refit_settings,
     project_address_posture_refit,
@@ -357,3 +358,20 @@ def test_audit_scalar_bool_rejected_in_settings() -> None:
         )
     settings: AddressRefitSettings = parse_address_refit_settings(_payload())
     assert settings.solver.max_iterations == 200
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400)])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("segments", "lumbar", "target_rad"),
+        ("segments", "thoracic", "weight"),
+        ("solver", "damping"),
+        ("rig", "so3_tol"),
+    ],
+)
+def test_audit_scalar_huge_int_rejected_typed(path: tuple[str, ...], huge: int) -> None:
+    with pytest.raises(AddressRefitSettingsError):
+        parse_address_refit_settings(_edited({path: huge}))
+    with pytest.raises(AddressRefitSettingsError):
+        SegmentSettings(huge, -0.1, 0.1, -0.5, 0.8, 1.0, 1.0)
