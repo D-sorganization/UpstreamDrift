@@ -1273,3 +1273,108 @@ def test_audit3028_pose_dto_canonicalizes_signed_zero_and_double_cover() -> None
         half_turn.quat_wxyz == (0.0, 1.0, 0.0, 0.0),
         f"q_w == 0 tie-break not canonicalized: {half_turn.quat_wxyz}",
     )
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "assets/box.xml:evil",
+        "assets/box.xml::$DATA",
+        "assets/box.xml.",
+        "assets/dir./box.xml",
+        "assets/box.xml /x.xml",
+    ],
+    ids=[
+        "ads-stream",
+        "ads-data",
+        "trailing-dot-file",
+        "trailing-dot-dir",
+        "trailing-space",
+    ],
+)
+def test_audit3028b_windows_alias_paths_fail_closed(bad_path: str) -> None:
+    """P1-3 residue: ADS/trailing-dot/space aliases name a different stream
+    or spelling than the recorded path, so VERIFIED must refuse them in the
+    public API and at the receipt layer."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [0.2, 0.2, 0.2],
+            [0.1, 0.1, 0.1],
+            asset_relpath=bad_path,
+        )
+    inertia = (SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),)
+    forged = (ExtentParityAudit(bad_path, "box", "VERIFIED", 0.0),)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=inertia,
+            extent_audits=forged,
+            rotational_ke_samples_j=(0.0,),
+        )
+    draft = SpatialRigorReceiptV1(
+        "spatial_rigor_receipt_v1",
+        FRAME_ID,
+        UNITS,
+        inertia,
+        forged,
+        (0.0,),
+        (),
+        True,
+        "",
+    )
+    sealed = replace(
+        draft,
+        receipt_sha256=hashlib.sha256(
+            draft.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Sealed forged receipt verified True for {bad_path!r}",
+    )
+
+
+def test_audit3028b_non_string_kind_status_and_frame_refused() -> None:
+    """Size-1 ndarrays equal their string element, so tuple membership alone
+    accepts them; kind/status/frame must be ``str`` before membership."""
+    inertia = (SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),)
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            cast(Any, np.array(["box"])),
+            [0.2, 0.2, 0.2],
+            [0.1, 0.1, 0.1],
+            asset_relpath="assets/box.xml",
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "link",
+            1.0,
+            np.eye(3) * 0.01,
+            inertia_frame=cast(Any, np.array(["com"])),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=inertia,
+            extent_audits=(
+                ExtentParityAudit(
+                    "assets/box.xml",
+                    cast(Any, np.array(["box"])),
+                    "VERIFIED",
+                    0.0,
+                ),
+            ),
+            rotational_ke_samples_j=(0.0,),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=inertia,
+            extent_audits=(
+                ExtentParityAudit(
+                    "assets/box.xml",
+                    "box",
+                    cast(Any, np.array(["VERIFIED"])),
+                    0.0,
+                ),
+            ),
+            rotational_ke_samples_j=(0.0,),
+        )

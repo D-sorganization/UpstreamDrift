@@ -223,9 +223,11 @@ def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
 def _validate_repo_relative_asset_path(asset_relpath: str) -> None:
     """Refuse paths whose Windows resolution escapes the repository.
 
-    Parent segments, absolute POSIX paths, drive letters, UNC shares and 8.3
-    short-name aliases all let a caller name an asset that is not the file the
-    receipt records, so they are contract violations rather than holds.
+    Parent segments, absolute POSIX paths, drive letters, UNC shares, 8.3
+    short-name aliases, NTFS alternate data streams (``file:stream``) and
+    trailing-dot/space component spellings all let a caller name an asset
+    that is not the file the receipt records, so they are contract
+    violations rather than holds.
     """
     raw = asset_relpath.strip().replace("\\", "/")
     _req(not raw.startswith("/"), "asset_relpath must be repo-relative", val=raw)
@@ -238,6 +240,17 @@ def _validate_repo_relative_asset_path(asset_relpath: str) -> None:
         val=raw,
     )
     for part in parts:
+        _req(
+            ":" not in part,
+            "asset_relpath must not use an NTFS alternate data stream",
+            val=raw,
+        )
+        if part not in (".", ".."):
+            _req(
+                part == part.rstrip(". "),
+                "asset_relpath must not end a component with a dot or space",
+                val=raw,
+            )
         stem = part.partition(".")[0]
         if "~" in stem and stem.rpartition("~")[2].isdigit():
             raise SpatialGateContractError(
@@ -419,7 +432,7 @@ def validate_spatial_inertia(
     """
     _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
     _req(
-        inertia_frame in ("com", "link_origin"),
+        isinstance(inertia_frame, str) and inertia_frame in ("com", "link_origin"),
         f"bad inertia_frame {inertia_frame!r}",
     )
     mass = _real_float("mass_kg", mass_kg)
@@ -473,7 +486,10 @@ def verify_urdf_mjcf_extent_parity(
     ``ExtentParityAudit`` receipt contract).
     """
     _validate_asset_relpath(asset_relpath)
-    _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
+    _req(
+        isinstance(geom_kind, str) and geom_kind in _VALID_GEOM_KINDS,
+        f"bad kind: {geom_kind!r}",
+    )
     _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
     held = _is_held_16387(asset_relpath)
     # Holds win over hygiene so a held asset spelled through a drive letter or
@@ -637,11 +653,11 @@ def _check_extent_audit(audit: ExtentParityAudit) -> None:
     """Re-check an extent audit's path, kind, status, hold boundary, and error."""
     _validate_asset_relpath(audit.asset_relpath, "receipt: ")
     _req(
-        audit.geom_kind in _VALID_GEOM_KINDS,
+        isinstance(audit.geom_kind, str) and audit.geom_kind in _VALID_GEOM_KINDS,
         f"receipt: bad geom_kind {audit.geom_kind!r}",
     )
     _req(
-        audit.status in _VALID_EXTENT_STATUSES,
+        isinstance(audit.status, str) and audit.status in _VALID_EXTENT_STATUSES,
         f"receipt: bad extent status {audit.status!r}",
     )
     err = _real_float("max_abs_err_m", audit.max_abs_err_m)
