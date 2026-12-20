@@ -21,7 +21,7 @@ from __future__ import annotations  # noqa: E402, F404
 
 import logging  # noqa: E402
 import math  # noqa: E402
-from collections.abc import Iterable  # noqa: E402
+from collections.abc import Iterable, Mapping  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from typing import TYPE_CHECKING, Any, cast  # noqa: E402
 
@@ -50,6 +50,9 @@ _DEGENERATE_SUPPORT_ATOL_M = 1e-9
 
 # Unique entries of the symmetric 3x3 inertia tensor, in validation order.
 _INERTIA_COMPONENTS = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+
+# Overridden upper-triangle attributes, for asymmetric-input detection.
+_ASYMMETRIC_INERTIA_PAIRS = (("ixy", "iyx"), ("ixz", "izx"), ("iyz", "izy"))
 
 
 @dataclass
@@ -122,7 +125,9 @@ class PhysicsValidator:
             gravity: Gravity vector [m/s²] (default: [0, 0, -GRAVITY_M_S2])
         """
         self.gravity = (
-            gravity if gravity is not None else np.array([0.0, 0.0, -GRAVITY_M_S2])
+            self._require_finite_vector(gravity, "gravity", size=3)
+            if gravity is not None
+            else np.array([0.0, 0.0, -GRAVITY_M_S2])
         )
         self._validator = Validator()
 
@@ -169,6 +174,26 @@ class PhysicsValidator:
             result.errors.append(
                 f"Inertia tensor is not symmetric for {component or 'unknown'}"
             )
+
+        # The built tensor is symmetric by construction; only explicit
+        # lower-triangle attributes on the input can break symmetry.
+        scale = float(np.max(np.abs(tensor))) if tensor.size else 0.0
+        for upper, lower in _ASYMMETRIC_INERTIA_PAIRS:
+            if hasattr(inertia, lower):
+                lower_value = self._require_finite_number(
+                    getattr(inertia, lower), lower
+                )
+                upper_value = self._require_finite_number(
+                    getattr(inertia, upper, None), upper
+                )
+                pair_scale = max(scale, abs(lower_value), abs(upper_value))
+                tolerance = TRIANGLE_INEQUALITY_RTOL * pair_scale
+                if abs(upper_value - lower_value) > tolerance:
+                    result.is_symmetric = False
+                    result.is_valid = False
+                    result.errors.append(
+                        f"Inertia tensor is not symmetric for {component or 'unknown'}"
+                    )
 
         eigenvalues = self._populate_eigenvalues(result, tensor)
         if eigenvalues is None:
@@ -267,7 +292,7 @@ class PhysicsValidator:
             raise ValueError(f"{name} must be a finite number") from None
         if not math.isfinite(number):
             raise ValueError(f"{name} must be a finite number")
-        return number
+        return 0.0 if number == 0.0 else number
 
     @classmethod
     def _require_finite_vector(
@@ -332,6 +357,44 @@ class PhysicsValidator:
         )
         return mass, pos
 
+    @staticmethod
+    def _coerce_links(links: object) -> list:
+        """Return the link list for a link iterable or a model with ``.links``.
+
+        Raises:
+            ValueError: If links (or a model's ``.links``) is None, a
+                string/bytes/mapping, or otherwise not iterable.
+        """
+        candidate = links.links if hasattr(links, "links") else links  # type: ignore[attr-defined]
+        if (
+            candidate is None
+            or isinstance(candidate, (str, bytes, Mapping))
+            or not isinstance(candidate, Iterable)
+        ):
+            raise ValueError("links must be provided as an iterable of links")
+        return list(candidate)
+
+    @staticmethod
+    def _coerce_support_link_names(
+        support_link_names: object,
+    ) -> list[str] | None:
+        """Return support link names as a list, rejecting wrong types.
+
+        Raises:
+            ValueError: If names are a string/bytes/mapping, not iterable,
+                or contain a non-string entry.
+        """
+        if support_link_names is None:
+            return None
+        if isinstance(support_link_names, (str, bytes, Mapping)) or not isinstance(
+            support_link_names, Iterable
+        ):
+            raise ValueError("support_link_names must be an iterable of link names")
+        names = list(support_link_names)
+        if any(not isinstance(name, str) for name in names):
+            raise ValueError("support_link_names must be an iterable of link names")
+        return names
+
     @classmethod
     def _compute_center_of_mass(
         cls,
@@ -346,8 +409,12 @@ class PhysicsValidator:
             Tuple of (com_array, total_mass) or None if no mass found.
             Raises ValueError when the total mass or COM is not finite.
         """
-        inertials = (getattr(link, "inertial", None) for link in links)
-        entries = [cls._inertial_mass_and_position(i) for i in inertials if i]
+        inertials = (
+            getattr(link, "inertial", None) for link in cls._coerce_links(links)
+        )
+        entries = [
+            cls._inertial_mass_and_position(i) for i in inertials if i is not None
+        ]
         total_mass = sum(mass for mass, _ in entries)
         if not math.isfinite(total_mass):
             raise ValueError("total mass overflows float64")
@@ -362,8 +429,9 @@ class PhysicsValidator:
             raise ValueError("center of mass is not finite (float64 overflow)")
         return com, float(total_mass)
 
-    @staticmethod
+    @classmethod
     def _find_support_polygon(
+        cls,
         links: list[Link],
         support_link_names: list[str] | None,
     ) -> tuple[list[tuple[float, float]], list[str] | None]:
@@ -374,28 +442,36 @@ class PhysicsValidator:
         """
         if links is None:
             raise ValueError("links must be provided")
-        if support_link_names is None:
-            link_z_positions = []
-            for link in links:
-                if hasattr(link, "inertial") and link.inertial:
-                    z = link.inertial.origin.z
-                    link_z_positions.append((link.name, z))
+        links = cls._coerce_links(links)
+        support_link_names = cls._coerce_support_link_names(support_link_names)
 
-            if link_z_positions:
-                min_z = min(z for _, z in link_z_positions)
-                support_link_names = [
-                    name for name, z in link_z_positions if abs(z - min_z) < 0.1
-                ]
-
-        support_points: list[tuple[float, float]] = []
+        # Validate every inertial origin through the shared rule so a bad
+        # coordinate raises a typed ValueError instead of leaking TypeError
+        # or being silently dropped by a NaN comparison.
+        positioned_links: list[tuple[str, np.ndarray]] = []
         for link in links:
-            if (
-                link.name in (support_link_names or [])
-                and hasattr(link, "inertial")
-                and link.inertial
-            ):
-                origin = link.inertial.origin
-                support_points.append((origin.x, origin.y))
+            inertial = getattr(link, "inertial", None)
+            if inertial is None:
+                continue
+            _mass, pos = cls._inertial_mass_and_position(inertial)
+            name = getattr(link, "name", None)
+            if not isinstance(name, str):
+                raise ValueError("link must have a name")
+            positioned_links.append((name, pos))
+
+        if support_link_names is None and positioned_links:
+            min_z = min(float(pos[2]) for _name, pos in positioned_links)
+            support_link_names = [
+                name
+                for name, pos in positioned_links
+                if abs(float(pos[2]) - min_z) < 0.1
+            ]
+
+        support_points: list[tuple[float, float]] = [
+            (float(pos[0]), float(pos[1]))
+            for name, pos in positioned_links
+            if name in (support_link_names or [])
+        ]
 
         return support_points, support_link_names
 
@@ -439,27 +515,42 @@ class PhysicsValidator:
         if len(points) == 0:
             return False, float("-inf")
         distinct = np.unique(points, axis=0)
-        if len(distinct) == 1:
-            segment = [tuple(distinct[0].tolist())]
+        # Scale coordinates by their largest magnitude so dot/norm on
+        # 1e200-scale supports cannot overflow; the decision is made in
+        # scaled units and only the reported margin is rescaled.
+        com_xy_arr = np.asarray(com_xy, dtype=float)
+        coord_scale = float(np.max(np.abs(distinct))) if distinct.size else 0.0
+        coord_scale = max(coord_scale, float(np.max(np.abs(com_xy_arr))))
+        if coord_scale == 0.0:
+            return True, 0.0
+        if not math.isfinite(coord_scale):
+            return False, float("-inf")
+        scaled_points = distinct / coord_scale
+        scaled_com = com_xy_arr / coord_scale
+        if len(scaled_points) == 1:
+            segment = [tuple(scaled_points[0].tolist())]
         else:
             pairs = [
-                (float(np.linalg.norm(a - b)), a, b)
-                for i, a in enumerate(distinct)
-                for b in distinct[i + 1 :]
+                (math.hypot(float(a[0] - b[0]), float(a[1] - b[1])), a, b)
+                for i, a in enumerate(scaled_points)
+                for b in scaled_points[i + 1 :]
             ]
             _, first, second = max(pairs, key=lambda pair: pair[0])
             segment = [tuple(first.tolist()), tuple(second.tolist())]
-        distance = float(self._distance_to_polygon_edge(com_xy, segment))
-        segment_length = (
-            float(np.linalg.norm(np.asarray(segment[0]) - np.asarray(segment[1])))
+        scaled_distance = float(self._distance_to_polygon_edge(scaled_com, segment))
+        scaled_segment_length = (
+            math.hypot(segment[0][0] - segment[1][0], segment[0][1] - segment[1][1])
             if len(segment) == 2
             else 0.0
         )
-        scale = max(segment_length, distance)
-        slack = _DEGENERATE_SUPPORT_ATOL_M + _DEGENERATE_SUPPORT_RTOL * scale
-        if distance <= slack:
+        scaled_scale = max(scaled_segment_length, scaled_distance)
+        scaled_slack = (
+            _DEGENERATE_SUPPORT_ATOL_M / coord_scale
+            + _DEGENERATE_SUPPORT_RTOL * scaled_scale
+        )
+        if scaled_distance <= scaled_slack:
             return True, 0.0
-        return False, -distance
+        return False, -(scaled_distance * coord_scale)
 
     def _evaluate_stability(
         self,
@@ -526,7 +617,14 @@ class PhysicsValidator:
         """
         if links is None:
             raise ValueError("links must be provided")
-        links = list(links)
+        links = self._coerce_links(links)
+        # Validate support names even for an empty model (fail closed).
+        self._coerce_support_link_names(support_link_names)
+        if not links:
+            return StabilityResult(
+                is_stable=False,
+                center_of_mass=(0.0, 0.0, 0.0),
+            )
         return self._stability_from_com(
             links, self._compute_center_of_mass(links), support_link_names
         )
@@ -577,29 +675,41 @@ class PhysicsValidator:
         """
         if links is None:
             raise ValueError("links must be provided")
+        links = self._coerce_links(links)
         result = CollisionCheckResult(has_self_intersection=False)
         collision_spheres = []
 
         # Extract bounding spheres for each collision geometry
         for link in links:
             collision = getattr(link, "collision", None)
-            if collision:
+            if collision is not None:
                 center, radius = self._collision_sphere(collision)
-                collision_spheres.append((link.name, center, radius))
+                name = getattr(link, "name", None)
+                if not isinstance(name, str):
+                    raise ValueError("link must have a name")
+                collision_spheres.append((name, center, radius))
 
         # Check pairwise distances
         for i, (name1, center1, radius1) in enumerate(collision_spheres):
             for _j, (name2, center2, radius2) in enumerate(collision_spheres[i + 1 :]):
-                distance = np.linalg.norm(center1 - center2)
-                min_separation = distance - radius1 - radius2
+                with np.errstate(over="ignore", invalid="ignore"):
+                    distance = float(np.linalg.norm(center1 - center2))
+                    min_separation = float(distance - radius1 - radius2)
+                if not math.isfinite(min_separation):
+                    raise ValueError(
+                        "collision geometry overflow: non-finite separation"
+                    )
 
-                result.min_separation = min(result.min_separation, min_separation)
+                result.min_separation = min(
+                    result.min_separation, float(min_separation)
+                )
 
                 if min_separation < 0:
                     result.has_self_intersection = True
                     result.penetration_pairs.append((name1, name2))
-                    # Approximate contact point
-                    contact = (center1 + center2) / 2
+                    # Approximate contact point (overflow-safe midpoint form)
+                    with np.errstate(over="ignore", invalid="ignore"):
+                        contact = center1 + (center2 - center1) / 2
                     result.contact_points.append(tuple(contact.tolist()))
 
         return result
@@ -620,9 +730,13 @@ class PhysicsValidator:
             extents = cls._require_finite_vector(geom.size, "collision size")
             if extents.size == 0:
                 raise ValueError("collision size must have finite components")
+            if np.any(extents < 0.0):
+                raise ValueError("collision size must be non-negative")
             radius = float(extents.max()) / 2
         else:
             radius = 0.1  # Default
+        if radius < 0.0:
+            raise ValueError("collision radius must be non-negative")
         return center, radius
 
     def _check_link_inertia(
@@ -639,7 +753,12 @@ class PhysicsValidator:
             return
         tensor = self._build_inertia_tensor(inertial)
         if mass == 0.0:
-            if np.any(tensor != 0.0):
+            lower_nonzero = any(
+                hasattr(inertial, lower)
+                and self._require_finite_number(getattr(inertial, lower), lower) != 0.0
+                for _upper, lower in _ASYMMETRIC_INERTIA_PAIRS
+            )
+            if lower_nonzero or np.any(tensor != 0.0):
                 result.is_valid = False
                 result.errors.append(
                     f"Link {name} is massless but has non-zero inertia"
@@ -679,13 +798,17 @@ class PhysicsValidator:
         """
         if links is None:
             raise ValueError("links must be provided")
-        links = list(links)  # materialize once: generators are read repeatedly
+        links = self._coerce_links(
+            links
+        )  # materialize once: generators read repeatedly
         result = PhysicsValidationResult(is_valid=True)
 
         for link in links:
             inertial = getattr(link, "inertial", None)
-            if inertial:
-                self._check_link_inertia(result, link.name, inertial)
+            if inertial is not None:
+                self._check_link_inertia(
+                    result, getattr(link, "name", "unknown"), inertial
+                )
 
         com_result = self._compute_center_of_mass(links)
         if com_result is not None:
@@ -727,14 +850,23 @@ class PhysicsValidator:
         """Check if a 2D point is inside a polygon using ray casting."""
         if point is None:
             raise ValueError("point must be provided")
-        x, y = point
-        n = len(polygon)
+        # Scale by the largest magnitude first so the ray-cast products
+        # cannot overflow on 1e200-scale coordinates (scale-invariant).
+        raw = [(float(point[0]), float(point[1]))] + [
+            (float(px), float(py)) for px, py in polygon
+        ]
+        scale = max(max(abs(v) for v in pair) for pair in raw)
+        if scale == 0.0 or not math.isfinite(scale):
+            return False
+        x, y = float(point[0]) / scale, float(point[1]) / scale
+        scaled = [(px / scale, py / scale) for px, py in polygon]
+        n = len(scaled)
         inside = False
 
         j = n - 1
         for i in range(n):
-            xi, yi = polygon[i]
-            xj, yj = polygon[j]
+            xi, yi = scaled[i]
+            xj, yj = scaled[j]
 
             if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
                 inside = not inside
@@ -750,31 +882,46 @@ class PhysicsValidator:
         """Compute minimum distance from point to polygon edge."""
         if point is None:
             raise ValueError("point must be provided")
+        if not polygon:
+            return float("inf")
+        # Scale by the largest magnitude first so dot products cannot
+        # overflow on 1e200-scale coordinates; rescale only the result.
+        pt = (float(point[0]), float(point[1]))
+        poly = [(float(px), float(py)) for px, py in polygon]
+        scale = max(
+            max(abs(v) for v in pt), *(max(abs(v) for v in pair) for pair in poly)
+        )
+        if scale == 0.0:
+            return 0.0
+        if not math.isfinite(scale):
+            return float("inf")
+        pt = (pt[0] / scale, pt[1] / scale)
+        poly = [(px / scale, py / scale) for px, py in poly]
         min_dist = float("inf")
-        n = len(polygon)
+        n = len(poly)
 
         for i in range(n):
-            p1 = np.array(polygon[i])
-            p2 = np.array(polygon[(i + 1) % n])
+            p1 = poly[i]
+            p2 = poly[(i + 1) % n]
 
-            # Distance to line segment
-            v = p2 - p1
-            w = point - p1
-            c1 = np.dot(w, v)
-            c2 = np.dot(v, v)
+            # Distance to line segment (scaled units, overflow-safe)
+            vx, vy = p2[0] - p1[0], p2[1] - p1[1]
+            wx, wy = pt[0] - p1[0], pt[1] - p1[1]
+            c1 = wx * vx + wy * vy
+            c2 = vx * vx + vy * vy
 
             if c2 == 0 or c1 <= 0:
-                dist = np.linalg.norm(point - p1)
+                dist = math.hypot(pt[0] - p1[0], pt[1] - p1[1])
             elif c2 <= c1:
-                dist = np.linalg.norm(point - p2)
+                dist = math.hypot(pt[0] - p2[0], pt[1] - p2[1])
             else:
                 b = c1 / c2
-                pb = p1 + b * v
-                dist = np.linalg.norm(point - pb)
+                pb = (p1[0] + b * vx, p1[1] + b * vy)
+                dist = math.hypot(pt[0] - pb[0], pt[1] - pb[1])
 
-            min_dist = float(min(min_dist, dist))
+            min_dist = float(min(min_dist, float(dist)))
 
-        return min_dist
+        return float(min_dist * scale)
 
 
 __all__ = [

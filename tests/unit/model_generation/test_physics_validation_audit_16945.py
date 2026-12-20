@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -163,3 +164,124 @@ def test_validate_physics_accepts_generator() -> None:
     assert result.center_of_mass == (2.0, 0.0, 0.0)
     assert result.stability is not None
     assert result.stability.center_of_mass == result.center_of_mass
+
+
+# --- 03:13Z exact-head REQUEST_CHANGES (B1-B4) regressions ---
+
+
+@pytest.mark.parametrize("bad", ["ab", b"ab", {"a": 1}, 5])
+def test_wrong_type_links_fail_closed(bad: object) -> None:
+    with pytest.raises(ValueError, match="links must"):
+        V.validate_physics(
+            cast(Any, bad), check_stability=False, check_collisions=False
+        )
+    with pytest.raises(ValueError, match="links must"):
+        V.check_static_stability(cast(Any, bad))
+    with pytest.raises(ValueError, match="links must"):
+        V.check_collision_geometry(cast(Any, bad))
+
+
+def test_model_with_none_links_fails_closed() -> None:
+    with pytest.raises(ValueError, match="links must"):
+        V.validate_physics(cast(Any, SimpleNamespace(links=None)))
+
+
+@pytest.mark.parametrize("names", ["base", b"base", {"base": 1}, 5, [1], [None]])
+def test_wrong_type_support_names_fail_closed(names: object) -> None:
+    links = [SimpleNamespace(name="base", inertial=MockInertial())]
+    with pytest.raises(ValueError, match="support_link_names must"):
+        V.check_static_stability(cast(Any, links), cast(Any, names))
+
+
+@pytest.mark.parametrize(
+    "gravity", ["down", [0.0, 0.0], [0.0, 0.0, math.nan], [0.0, 0.0, True]]
+)
+def test_bad_gravity_fails_closed(gravity: object) -> None:
+    with pytest.raises(ValueError, match="gravity"):
+        PhysicsValidator(gravity=cast(Any, gravity))
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1e-6, 1.0, 1e12])
+def test_lower_triangle_asymmetry_rejected(scale: float) -> None:
+    inertia = SimpleNamespace(
+        ixx=1.0 * scale,
+        iyy=1.5 * scale,
+        izz=2.0 * scale,
+        ixy=0.0,
+        ixz=0.0,
+        iyz=0.0,
+        iyx=1.0 * scale,
+    )
+    result = V.validate_inertia_tensor(cast(Any, inertia))
+    assert not result.is_symmetric
+    assert not result.is_valid
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_nearly_symmetric_lower_triangle_accepted(scale: float) -> None:
+    inertia = SimpleNamespace(
+        ixx=1.0 * scale,
+        iyy=1.5 * scale,
+        izz=2.0 * scale,
+        ixy=0.1 * scale,
+        ixz=0.0,
+        iyz=0.0,
+        iyx=0.1 * scale * (1.0 + 1e-12),
+    )
+    result = V.validate_inertia_tensor(cast(Any, inertia))
+    assert result.is_symmetric
+    assert result.is_valid
+
+
+def _collision_link(name: str, geom: Any, x: float = 0.0) -> Any:
+    return SimpleNamespace(
+        name=name,
+        collision=SimpleNamespace(geometry=geom, origin=MockOrigin(x=x)),
+    )
+
+
+@pytest.mark.parametrize(
+    "geom",
+    [SimpleNamespace(radius=-10.0), _Box((-5.0, -5.0, -5.0)), _Box((0.1, -0.2, 0.1))],
+)
+def test_negative_collision_extent_fails_closed(geom: Any) -> None:
+    links = [
+        _collision_link("a", geom),
+        _collision_link("b", SimpleNamespace(radius=0.1)),
+    ]
+    with pytest.raises(ValueError, match="non-negative"):
+        V.check_collision_geometry(cast(Any, links))
+
+
+def test_collision_separation_overflow_fails_closed() -> None:
+    links = [
+        _collision_link("a", SimpleNamespace(radius=0.1), x=-1e308),
+        _collision_link("b", SimpleNamespace(radius=0.1), x=1e308),
+    ]
+    with pytest.raises(ValueError, match="overflow|non-finite"):
+        V.check_collision_geometry(cast(Any, links))
+
+
+def test_degenerate_stability_huge_coordinates() -> None:
+    # Overflow previously made segment_length=inf, so slack=inf blessed
+    # every COM. Scaled, an offset beyond rtol*extent (1e190 > 2e188)
+    # is unstable, an on-segment COM is stable, and distances stay exact.
+    points = np.array([[-1e200, 0.0], [1e200, 0.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        is_stable, margin = V._degenerate_stability(np.array([0.0, 1e190]), points)
+        on_segment, _ = V._degenerate_stability(np.array([0.0, 0.0]), points)
+        dist = V._distance_to_polygon_edge(
+            np.array([0.0, 1e100]), [(-1e200, 0.0), (1e200, 0.0)]
+        )
+    assert not is_stable
+    assert margin == pytest.approx(-1e190, rel=1e-12)
+    assert on_segment
+    assert dist == pytest.approx(1e100, rel=1e-12)
+
+
+def test_huge_moments_no_runtime_warnings() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = V.validate_physics(_links(_at(1e200, 1e200), _at(1e200, -1e200)))
+    assert result.center_of_mass == (0.0, 0.0, 0.0)
