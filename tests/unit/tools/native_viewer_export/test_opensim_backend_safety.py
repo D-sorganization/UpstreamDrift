@@ -18,7 +18,9 @@ def test_worker_command_goes_through_xvfb_run_with_its_own_screen() -> None:
     assert cmd[-1].endswith("opensim_worker")
 
 
-@pytest.mark.parametrize("display", ["", ":0", ":0.0"])
+@pytest.mark.parametrize(
+    "display", ["", ":0", ":0.0", ":0.1", "localhost:0", "remote:99"]
+)
 def test_worker_refuses_the_real_display(
     monkeypatch: pytest.MonkeyPatch, display: str
 ) -> None:

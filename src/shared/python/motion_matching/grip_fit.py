@@ -22,7 +22,7 @@ coordinates and only the hand's resting orientation on them changes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
 from typing import Literal, TypeAlias
@@ -58,20 +58,103 @@ WRIST_BASE_AXIS = np.array([0.0, -1.0, 0.0])
 _EULER: Literal["YXZ"] = "YXZ"
 ANGLE_NAMES = ("pronation", "cock", "flexion")
 
+#: Relative tolerance for the SO(3) membership check on input rotations.
+_ROTATION_RTOL = 1e-6
+_ROTATION_ATOL = 1e-6
+
+
+def _numeric_array(value: object, name: str) -> Array:
+    """``value`` as a float array, rejecting bool/str/complex/object input.
+
+    ``np.asarray(..., dtype=float)`` silently coerces booleans, numeric
+    strings and ``None``-free object arrays, so the dtype kind is checked
+    before conversion: only real integer/float data is numeric input here.
+    """
+    if isinstance(value, (list, tuple)):
+        # np.asarray promotes [True, 0.0] to float64, hiding the bool; an
+        # object view keeps per-element types so bool/str/None are caught.
+        leaves = np.asarray(value, dtype=object).flat
+        if any(
+            isinstance(leaf, bool)
+            or not isinstance(leaf, (int, float, np.integer, np.floating))
+            for leaf in leaves
+        ):
+            raise ValueError(f"{name} must be a numeric array")
+    try:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a numeric array") from exc
+    if raw.dtype.kind not in "fiu":
+        raise ValueError(f"{name} must be a numeric array, got dtype {raw.dtype}")
+    try:
+        return np.asarray(raw, dtype=float)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a numeric array") from exc
+
+
+def _finite_array(value: object, name: str) -> Array:
+    """Numeric array with every entry finite (no NaN/inf)."""
+    arr = _numeric_array(value, name)
+    if not np.isfinite(arr).all():
+        raise ValueError(f"{name} must be finite (no NaN or inf)")
+    return arr
+
+
+def _require_rotations(m: Array, name: str) -> None:
+    """Require each trailing 3x3 matrix to be a proper rotation."""
+    gram = m @ np.swapaxes(m, -1, -2)
+    if not np.allclose(gram, np.eye(3), rtol=_ROTATION_RTOL, atol=_ROTATION_ATOL):
+        raise ValueError(f"{name} must be rotations (orthonormal)")
+    if not np.allclose(np.linalg.det(m), 1.0, rtol=_ROTATION_RTOL, atol=_ROTATION_ATOL):
+        raise ValueError(f"{name} must be proper rotations (determinant +1)")
+
+
+def _checked_float(
+    value: int | float | np.integer | np.floating, message: str
+) -> float:
+    """``float(value)`` with overflow mapped to ``ValueError(message)``."""
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise ValueError(message) from exc
+
+
+def _positive_finite_float(value: object, name: str) -> float:
+    message = f"{name} must be a finite positive float, got {value!r}"
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(message)
+    result = _checked_float(value, message)
+    if not np.isfinite(result) or result <= 0.0:
+        raise ValueError(message)
+    return result
+
+
+def _validated_ranges(ranges_deg: object, name: str = "ranges_deg") -> Array:
+    """(coordinates, 2) finite range array with low < high per coordinate."""
+    r = _finite_array(ranges_deg, name)
+    if r.ndim != 2 or r.shape[1] != 2 or r.shape[0] == 0:
+        raise ValueError(f"{name} must be (coordinates, 2) with low < high")
+    if (r[:, 0] >= r[:, 1]).any():
+        raise ValueError(f"{name} must be (coordinates, 2) with low < high")
+    return r
+
 
 def _matrices(relative: Array) -> Array:
-    m = np.asarray(relative, dtype=float)
+    m = _finite_array(relative, "relative rotations")
     if m.ndim != 3 or m.shape[1:] != (3, 3) or m.shape[0] == 0:
         raise ValueError("relative must be a non-empty stack of 3x3 rotations")
-    if not np.isfinite(m).all():
-        raise ValueError("relative rotations must be finite")
+    _require_rotations(m, "relative rotations")
     return m
 
 
 def _base(wrist_base: Array) -> Array:
-    b = np.asarray(wrist_base, dtype=float)
+    b = _finite_array(wrist_base, "wrist_base")
     if b.shape != (3, 3) or not np.allclose(b @ b.T, np.eye(3), atol=1e-9):
         raise ValueError("wrist_base must be a 3x3 rotation")
+    if not np.allclose(np.linalg.det(b), 1.0, atol=1e-9):
+        raise ValueError("wrist_base must be a proper rotation (determinant +1)")
     if not np.allclose(b.T @ np.array([0.0, 0.0, 1.0]), WRIST_BASE_AXIS, atol=1e-9):
         raise ValueError("wrist_base must carry the forearm axis to -y")
     return b
@@ -79,8 +162,8 @@ def _base(wrist_base: Array) -> Array:
 
 def grip_rotation(euler_deg: Sequence[float] | Array) -> Array:
     """Constant follower-side rotation from extrinsic x-y-z angles in degrees."""
-    e = np.asarray(euler_deg, dtype=float)
-    if e.shape != (3,) or not np.isfinite(e).all():
+    e = _finite_array(euler_deg, "euler_deg")
+    if e.shape != (3,):
         raise ValueError("euler_deg must be three finite angles")
     return np.asarray(Rotation.from_euler("xyz", e, degrees=True).as_matrix())
 
@@ -127,14 +210,19 @@ def weighted_frames(
     ``impact_frame`` when the window is active, or ``address_frames`` beyond
     the stack.
     """
-    m = np.asarray(stack, dtype=float)
+    m = _finite_array(stack, "stack")
     n_window = _count(window_frames, "window_frames")
     w_window = _count(window_weight, "window_weight")
     n_address = _count(address_frames, "address_frames")
     w_address = _count(address_weight, "address_weight")
     parts = [m]
     if n_window * w_window > 0:
-        if impact_frame is None or not n_window <= impact_frame <= len(m):
+        if (
+            impact_frame is None
+            or isinstance(impact_frame, bool)
+            or not isinstance(impact_frame, (int, np.integer))
+            or not n_window <= impact_frame <= len(m)
+        ):
             raise ValueError(
                 f"impact_frame must satisfy window_frames ({n_window}) <= "
                 f"impact_frame <= {len(m)}, got {impact_frame!r}"
@@ -163,7 +251,7 @@ def wrist_angles(relative: Array, wrist_base: Array) -> Array:
 
 def wrist_rotation(angles: Array, wrist_base: Array) -> Array:
     """Inverse of :func:`wrist_angles`: relative rotations from angles (rad)."""
-    a = np.asarray(angles, dtype=float)
+    a = _finite_array(angles, "angles")
     if a.ndim != 2 or a.shape[1] != 3:
         raise ValueError("angles must be (frames, 3)")
     b = _base(wrist_base)
@@ -176,23 +264,24 @@ def excess_deg(
     angles_deg: Array, ranges_deg: Sequence[Sequence[float]] | Array
 ) -> Array:
     """Degrees beyond each coordinate's (low, high) range, zero inside."""
-    a = np.asarray(angles_deg, dtype=float)
-    r = np.asarray(ranges_deg, dtype=float)
-    if a.ndim != 2 or r.shape != (a.shape[1], 2) or (r[:, 0] >= r[:, 1]).any():
+    a = _finite_array(angles_deg, "angles_deg")
+    r = _validated_ranges(ranges_deg)
+    if a.ndim != 2 or r.shape != (a.shape[1], 2):
         raise ValueError("ranges must be (coordinates, 2) with low < high")
     return np.maximum(0.0, np.maximum(r[:, 0] - a, a - r[:, 1]))
 
 
 def _prior_weight(value: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
-        raise ValueError(
-            f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
-        )
-    w = float(value)
+    message = (
+        f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
+    )
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(message)
+    w = _checked_float(value, message)
     if not np.isfinite(w) or w < 0.0:
-        raise ValueError(
-            f"neutral_prior_weight_deg2 must be a finite non-negative float, got {value!r}"
-        )
+        raise ValueError(message)
     return w
 
 
@@ -205,8 +294,8 @@ def _resolve_neutral_euler(
         )
     if neutral_rotation_deg is None:
         return _DEFAULT_NEUTRAL_EULER_BY_SIDE_DEG[side]
-    e = np.asarray(neutral_rotation_deg, dtype=float)
-    if e.shape != (3,) or not np.isfinite(e).all():
+    e = _finite_array(neutral_rotation_deg, "neutral_rotation_deg")
+    if e.shape != (3,):
         raise ValueError("neutral_rotation_deg must be three finite angles")
     return (float(e[0]), float(e[1]), float(e[2]))
 
@@ -235,13 +324,15 @@ class ExcessObjective:
     ) -> None:
         self.relative = _matrices(relative)
         self.wrist_base = _base(wrist_base)
-        self.ranges = np.asarray(ranges_deg, dtype=float)
-        self.weights = np.ones(3) if weights is None else np.asarray(weights, float)
-        if (
-            self.weights.shape != (3,)
-            or not np.isfinite(self.weights).all()
-            or (self.weights < 0).any()
-        ):
+        self.ranges = _validated_ranges(ranges_deg)
+        if self.ranges.shape != (3, 2):
+            raise ValueError(
+                "ranges_deg must be (3, 2) for the three wrist coordinates"
+            )
+        self.weights = (
+            np.ones(3) if weights is None else _finite_array(weights, "weights")
+        )
+        if self.weights.shape != (3,) or (self.weights < 0).any():
             raise ValueError("weights must be three non-negative numbers")
         self.neutral_prior_weight_deg2 = _prior_weight(neutral_prior_weight_deg2)
         self.side = side
@@ -250,18 +341,22 @@ class ExcessObjective:
         self._neutral_q = rotmat_to_quaternion(self.neutral_rotation[np.newaxis, :, :])
 
     def angles_deg(self, rotation: Array) -> Array:
+        """Decomposed (pronation, cock, flexion) in degrees for ``rotation``."""
         turned: Array = np.asarray(self.relative @ rotation)
         return np.degrees(wrist_angles(turned, self.wrist_base))
 
     def neutral_deviation_deg(self, rotation: Array) -> float:
-        r = np.asarray(rotation, dtype=float)
-        if r.shape != (3, 3) or not np.isfinite(r).all():
+        """Geodesic SO(3) distance in degrees from ``rotation`` to neutral."""
+        r = _finite_array(rotation, "rotation")
+        if r.shape != (3, 3):
             raise ValueError("rotation must be a finite 3x3 matrix")
+        _require_rotations(r, "rotation")
         q = rotmat_to_quaternion(r[np.newaxis, :, :])
         angle_rad = float(quaternion_geodesic_angles(q, self._neutral_q)[0])
         return float(np.degrees(angle_rad))
 
     def cost(self, rotation: Array) -> float:
+        """RMS range excess plus the optional geodesic neutral prior."""
         ex = excess_deg(self.angles_deg(rotation), self.ranges) * self.weights
         rom_cost = float(np.sqrt(np.mean(ex**2)))
         if self.neutral_prior_weight_deg2 == 0.0:
@@ -286,6 +381,7 @@ class GripFit:
     neutral_prior_weight_deg2: float = 0.0
 
     def as_document(self) -> dict[str, object]:
+        """JSON-ready receipt dict, including prior weight and deviations."""
         return {
             "rotation_deg": [round(v, 3) for v in self.rotation_deg],
             "cost_before_rms_excess_deg": round(self.cost_before, 3),
@@ -304,6 +400,13 @@ class GripFit:
                     strict=True,
                 )
             ),
+            "neutral_prior_weight_deg2": float(self.neutral_prior_weight_deg2),
+            "neutral_deviation_before_deg": round(
+                float(self.neutral_deviation_before_deg), 3
+            ),
+            "neutral_deviation_after_deg": round(
+                float(self.neutral_deviation_after_deg), 3
+            ),
             "angle_range_before_deg": {
                 n: [round(float(v), 1) for v in (c.min(), c.max())]
                 for n, c in zip(ANGLE_NAMES, self.angles_before_deg.T, strict=True)
@@ -313,6 +416,29 @@ class GripFit:
                 for n, c in zip(ANGLE_NAMES, self.angles_after_deg.T, strict=True)
             },
         }
+
+
+def _fit_objective(
+    relative: Array,
+    wrist_base: Array,
+    ranges_deg: Sequence[Sequence[float]],
+    weights: Sequence[float] | None,
+    neutral_prior_weight_deg2: float,
+    side: str | Sequence[float] | Array,
+) -> ExcessObjective:
+    """Objective for a fit/verifier call: ``side`` names a hand ("L"/"R")
+    or carries an explicit 3-angle neutral target."""
+    side_key = side if isinstance(side, str) else "L"
+    neutral_deg = None if isinstance(side, str) else side
+    return ExcessObjective(
+        relative,
+        wrist_base,
+        ranges_deg,
+        weights,
+        neutral_prior_weight_deg2=neutral_prior_weight_deg2,
+        neutral_rotation_deg=neutral_deg,
+        side=side_key,
+    )
 
 
 def fit_grip_rotation(
@@ -338,20 +464,12 @@ def fit_grip_rotation(
     A grid over extrinsic x-y-z angles seeds a Nelder-Mead refinement.
     Postcondition: ``cost_after <= cost_before`` (the identity is in the grid).
     """
-    side_key = side if isinstance(side, str) else "L"
-    neutral_deg = None if isinstance(side, str) else side
-    objective = ExcessObjective(
-        relative,
-        wrist_base,
-        ranges_deg,
-        weights,
-        neutral_prior_weight_deg2=neutral_prior_weight_deg2,
-        neutral_rotation_deg=neutral_deg,
-        side=side_key,
+    objective = _fit_objective(
+        relative, wrist_base, ranges_deg, weights, neutral_prior_weight_deg2, side
     )
     r = objective.ranges
-    if grid_half_deg <= 0 or grid_step_deg <= 0:
-        raise ValueError("grid extent and step must be positive")
+    grid_half = _positive_finite_float(grid_half_deg, "grid_half_deg")
+    grid_step = _positive_finite_float(grid_step_deg, "grid_step_deg")
 
     def angles_for(euler_deg: Array) -> Array:
         return objective.angles_deg(grip_rotation(euler_deg))
@@ -359,7 +477,7 @@ def fit_grip_rotation(
     def cost(euler_deg: Array) -> float:
         return objective.cost(grip_rotation(euler_deg))
 
-    ticks = np.arange(-grid_half_deg, grid_half_deg + 1e-9, grid_step_deg)
+    ticks = np.arange(-grid_half, grid_half + 1e-9, grid_step)
     ticks = np.union1d(ticks, [0.0])
     best: Array = np.zeros(3, dtype=float)
     best_cost = cost(best)
@@ -394,4 +512,186 @@ def fit_grip_rotation(
             grip_rotation(best)
         ),
         neutral_prior_weight_deg2=objective.neutral_prior_weight_deg2,
+    )
+
+
+#: Keys a grip-fit receipt document must carry (``GripFit.as_document``).
+_RECEIPT_KEYS = (
+    "rotation_deg",
+    "cost_before_rms_excess_deg",
+    "cost_after_rms_excess_deg",
+    "max_excess_before_deg",
+    "max_excess_after_deg",
+    "neutral_prior_weight_deg2",
+    "neutral_deviation_before_deg",
+    "neutral_deviation_after_deg",
+    "angle_range_before_deg",
+    "angle_range_after_deg",
+)
+
+#: Absolute allowance (degrees) for receipt rounding: excess/angle-range
+#: fields are rounded to 0.1 deg and the recorded rotation to 0.001 deg,
+#: whose propagation through the angle decomposition stays well below this.
+_RECEIPT_ATOL_DEG = 0.15
+
+
+def _receipt_float(document: Mapping[str, object], key: str) -> float:
+    value = document[key]
+    message = f"receipt[{key!r}] must be a finite number, got {value!r}"
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(message)
+    result = _checked_float(value, message)
+    if not np.isfinite(result):
+        raise ValueError(message)
+    return result
+
+
+def _receipt_per_angle(document: Mapping[str, object], key: str) -> dict[str, float]:
+    value = document[key]
+    if not isinstance(value, Mapping) or set(value) != set(ANGLE_NAMES):
+        raise ValueError(f"receipt[{key!r}] must map each of {ANGLE_NAMES} to a number")
+    return {name: _receipt_float(value, name) for name in ANGLE_NAMES}
+
+
+def _receipt_angle_ranges(
+    document: Mapping[str, object], key: str
+) -> dict[str, tuple[float, float]]:
+    value = document[key]
+    if not isinstance(value, Mapping) or set(value) != set(ANGLE_NAMES):
+        raise ValueError(
+            f"receipt[{key!r}] must map each of {ANGLE_NAMES} to [min, max]"
+        )
+    ranges: dict[str, tuple[float, float]] = {}
+    for name in ANGLE_NAMES:
+        bounds = value[name]
+        if isinstance(bounds, (bool, str, Mapping)):
+            raise ValueError(f"receipt[{key!r}][{name!r}] must be a [min, max] pair")
+        lo = _finite_array(bounds, f"receipt[{key!r}][{name!r}]")
+        if lo.shape != (2,):
+            raise ValueError(f"receipt[{key!r}][{name!r}] must be a [min, max] pair")
+        ranges[name] = (float(lo[0]), float(lo[1]))
+    return ranges
+
+
+def _require_close(field: str, recorded: float, recomputed: float, atol: float) -> None:
+    if not np.isclose(recorded, recomputed, rtol=1e-6, atol=atol):
+        raise ValueError(
+            f"receipt[{field!r}]={recorded} does not match recomputed {recomputed}"
+        )
+
+
+def _verify_receipt_angles(
+    objective: ExcessObjective,
+    document: Mapping[str, object],
+    before: Array,
+    after: Array,
+) -> None:
+    """Recompute per-coordinate excess and angle ranges for the receipt."""
+    for key, angles in (
+        ("max_excess_before_deg", before),
+        ("max_excess_after_deg", after),
+    ):
+        recorded = _receipt_per_angle(document, key)
+        recomputed = excess_deg(angles, objective.ranges).max(axis=0)
+        for index, name in enumerate(ANGLE_NAMES):
+            _require_close(
+                f"{key}.{name}",
+                recorded[name],
+                float(recomputed[index]),
+                atol=_RECEIPT_ATOL_DEG,
+            )
+    for key, angles in (
+        ("angle_range_before_deg", before),
+        ("angle_range_after_deg", after),
+    ):
+        recorded_ranges = _receipt_angle_ranges(document, key)
+        for index, name in enumerate(ANGLE_NAMES):
+            _require_close(
+                f"{key}.{name}.min",
+                recorded_ranges[name][0],
+                float(angles[:, index].min()),
+                atol=_RECEIPT_ATOL_DEG,
+            )
+            _require_close(
+                f"{key}.{name}.max",
+                recorded_ranges[name][1],
+                float(angles[:, index].max()),
+                atol=_RECEIPT_ATOL_DEG,
+            )
+
+
+def verify_grip_fit_document(
+    document: Mapping[str, object],
+    relative: Array,
+    wrist_base: Array,
+    ranges_deg: Sequence[Sequence[float]],
+    *,
+    weights: Sequence[float] | None = None,
+    neutral_prior_weight_deg2: float = 0.0,
+    side: str | Sequence[float] | Array = "L",
+) -> None:
+    """Recompute every receipt metric from the recorded rotation and compare.
+
+    The recorded ``rotation_deg`` is replayed through an
+    :class:`ExcessObjective` built from the raw inputs (with the caller's
+    prior weight/side, which must match the weight recorded in the
+    document); costs, per-coordinate excess, angle ranges and neutral
+    deviations are recomputed independently of the stored numbers.
+    ``ValueError`` on a missing/non-numeric field or any mismatch beyond
+    receipt rounding (relative tolerance 1e-6, absolute 0.15 deg for
+    degree fields), so a forged receipt is rejected rather than trusted.
+    Extra document keys (e.g. a per-run report merged alongside) are
+    ignored.
+    """
+    if not isinstance(document, Mapping):
+        raise ValueError("document must be a mapping receipt")
+    missing = [key for key in _RECEIPT_KEYS if key not in document]
+    if missing:
+        raise ValueError(f"receipt is missing required keys: {missing}")
+    objective = _fit_objective(
+        relative, wrist_base, ranges_deg, weights, neutral_prior_weight_deg2, side
+    )
+    recorded_weight = _receipt_float(document, "neutral_prior_weight_deg2")
+    _require_close(
+        "neutral_prior_weight_deg2",
+        recorded_weight,
+        objective.neutral_prior_weight_deg2,
+        atol=1e-12,
+    )
+    rotation_doc = _finite_array(document["rotation_deg"], "receipt['rotation_deg']")
+    if rotation_doc.shape != (3,):
+        raise ValueError("receipt['rotation_deg'] must be three finite angles")
+    rotation = grip_rotation(rotation_doc)
+    identity = np.eye(3)
+    before = objective.angles_deg(identity)
+    after = objective.angles_deg(rotation)
+    _require_close(
+        "cost_before_rms_excess_deg",
+        _receipt_float(document, "cost_before_rms_excess_deg"),
+        objective.cost(identity),
+        atol=_RECEIPT_ATOL_DEG,
+    )
+    cost_after = objective.cost(rotation)
+    _require_close(
+        "cost_after_rms_excess_deg",
+        _receipt_float(document, "cost_after_rms_excess_deg"),
+        cost_after,
+        atol=_RECEIPT_ATOL_DEG,
+    )
+    if cost_after > objective.cost(identity) + _RECEIPT_ATOL_DEG:
+        raise ValueError("recomputed cost_after exceeds cost_before")
+    _verify_receipt_angles(objective, document, before, after)
+    _require_close(
+        "neutral_deviation_before_deg",
+        _receipt_float(document, "neutral_deviation_before_deg"),
+        objective.neutral_deviation_deg(identity),
+        atol=_RECEIPT_ATOL_DEG,
+    )
+    _require_close(
+        "neutral_deviation_after_deg",
+        _receipt_float(document, "neutral_deviation_after_deg"),
+        objective.neutral_deviation_deg(rotation),
+        atol=_RECEIPT_ATOL_DEG,
     )
