@@ -285,3 +285,23 @@ def test_huge_moments_no_runtime_warnings() -> None:
         warnings.simplefilter("error")
         result = V.validate_physics(_links(_at(1e200, 1e200), _at(1e200, -1e200)))
     assert result.center_of_mass == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    "inertial",
+    [
+        SimpleNamespace(mass=1.0, origin=MockOrigin(), iyx=math.nan),
+        SimpleNamespace(mass=0.0, origin=MockOrigin(), iyx=1.0),
+        SimpleNamespace(mass=1.0, origin=MockOrigin(), izx=math.inf),
+        SimpleNamespace(mass=0.0, origin=MockOrigin(), izy=-1.0),
+    ],
+)
+def test_lower_triangle_only_inertial_fails_closed(inertial: Any) -> None:
+    # A lone lower-triangle attribute is still a tensor attribute: all six
+    # upper components must then be validated instead of skipping the link.
+    with pytest.raises(ValueError, match="finite number"):
+        V.validate_physics(
+            cast(Any, [MockLink("ghost", inertial=inertial)]),
+            check_stability=False,
+            check_collisions=False,
+        )
