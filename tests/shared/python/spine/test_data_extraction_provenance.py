@@ -1143,3 +1143,75 @@ def test_json_secondary_unverified_rows_require_finite_numbers(
     )
     with pytest.raises(ProvenanceValidationError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        # Range end is page zero; only the start number was captured before.
+        "Table 1, pp. 4-0",
+        # Reversed page range cannot be a real page locator.
+        "Table 1, pp. 300-10",
+        # Page number beyond the exact float64 integer range.
+        "Table 1, p. 99999999999999999999999",
+    ],
+)
+def test_json_locator_bad_page_range_fails_closed(tmp_path: Path, locator: str) -> None:
+    block = _json_block(locator=locator)
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_locator_absurd_digit_page_fails_closed(tmp_path: Path) -> None:
+    # A page token longer than any int() conversion guard must fail closed
+    # with the provenance error, not crash with a bare ValueError.
+    block = _json_block(locator="Table 1, p. " + "9" * 5000)
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_locator_forward_page_range_is_accepted(tmp_path: Path) -> None:
+    block = _json_block(locator="Table 1, pages 1867-1874 (PMC HTML)")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+    assert report.blocks[0].has_page_level_locator is True
+
+
+def test_json_pages_reversed_range_fails_closed(tmp_path: Path) -> None:
+    block = _json_block(pages="300-10")
+    with pytest.raises(ProvenanceValidationError, match="pages"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize("count", [2**53 + 1, 10**30])
+def test_forged_report_oversized_numeric_row_count_fails_closed(
+    count: int,
+) -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        "Table I, p. 201",
+        ("N",),
+        True,
+        count,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="numeric_row_count"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    ["Table 1, pp. 4-0", "Table 1, pp. 300-10", "Table 1, p. 99999999999999999999999"],
+)
+def test_forged_report_bad_page_locator_fails_closed(locator: str) -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        locator,
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))

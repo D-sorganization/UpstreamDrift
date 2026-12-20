@@ -67,7 +67,7 @@ _JSON_FENCE_RE = re.compile(
 _PAGES_RE = re.compile(r"^(?:pp?\.?\s*)?(\d+)(?:\s*-\s*(\d+))?$", re.IGNORECASE)
 _MAX_SAFE_INT = 2**53
 _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
-_PAGE_NUM_RE = re.compile(r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)")
+_PAGE_NUM_RE = re.compile(r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)(?:\s*-\s*(\d+))?")
 _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
@@ -153,9 +153,24 @@ def _is_page_loc(loc: str) -> bool:
         _PAGE_RE.search(loc) and _ANCHOR_RE.search(loc)
     ):
         return False
-    # A bibliographic "p. 0" is not page-level evidence (audit P1-3).
-    pages = [int(num) for num in _PAGE_NUM_RE.findall(loc)]
-    return bool(pages) and all(page >= 1 for page in pages)
+    # A bibliographic "p. 0" is not page-level evidence (audit P1-3), and
+    # neither is a page number outside the exact float64 range, a reversed
+    # range ("pp. 300-10"), or a range ending at zero ("pp. 4-0"). Digit
+    # length is checked before int() so absurd tokens fail closed here
+    # instead of tripping the interpreter's int-conversion limit.
+    matches = _PAGE_NUM_RE.findall(loc)
+    if not matches:
+        return False
+    for start_s, end_s in matches:
+        if len(start_s) > 20 or (end_s and len(end_s) > 20):
+            return False
+        start = int(start_s)
+        end = int(end_s) if end_s else start
+        if not (
+            1 <= start <= _MAX_SAFE_INT and 1 <= end <= _MAX_SAFE_INT and start <= end
+        ):
+            return False
+    return True
 
 
 def _is_separator_cells(cells: list[str]) -> bool:
@@ -520,14 +535,18 @@ def _check_optional_block_meta(
     if "pages" in data:
         pages = data["pages"]
         pages_match = _PAGES_RE.match(pages) if isinstance(pages, str) else None
+        page_nums = (
+            [num for num in pages_match.groups() if num is not None]
+            if pages_match is not None
+            else []
+        )
         valid_pages = (
             pages_match is not None
             and pages == pages.strip()
             and all(
-                len(num) <= 20 and 1 <= int(num) <= _MAX_SAFE_INT
-                for num in pages_match.groups()
-                if num is not None
+                len(num) <= 20 and 1 <= int(num) <= _MAX_SAFE_INT for num in page_nums
             )
+            and (len(page_nums) < 2 or int(page_nums[0]) <= int(page_nums[1]))
         )
         _check(
             valid_pages,
@@ -783,7 +802,8 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
         f"{ck}: verified_from_primary must be bool",
     )
     _check(
-        type(block.numeric_row_count) is int and block.numeric_row_count >= 0,
+        type(block.numeric_row_count) is int
+        and 0 <= block.numeric_row_count <= _MAX_SAFE_INT,
         f"{ck}: numeric_row_count must be a non-negative int",
     )
     _check(
