@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -120,7 +121,7 @@ def test_p0_3_cyclic_containers_and_signed_zero_sha256_invariance() -> None:
     cyc: list[object] = []
     cyc.append(cyc)
     with pytest.raises(ContinuationContractError):
-        convert_kinematics_y_up_to_z_up(cyc)  # type: ignore[arg-type]
+        convert_kinematics_y_up_to_z_up(cast(Any, cyc))
 
     r_ok = np.array([[0.05, -0.04], [0.03, 0.06]])
     s_pos = _valid_stage1(tau_scale=0.0)
@@ -142,7 +143,7 @@ def test_relative_norm_scaling_bool_rejection_and_python_o_safety() -> None:
     with pytest.raises(ContinuationContractError):
         convert_kinematics_y_up_to_z_up(np.array([1.0e160, 0.0, 0.0]))
     with pytest.raises(ContinuationContractError):
-        convert_kinematics_y_up_to_z_up([True, 0.0, 1.0])  # type: ignore[arg-type]
+        convert_kinematics_y_up_to_z_up(cast(Any, [True, 0.0, 1.0]))
 
     code = (
         "import pytest\n"
@@ -161,3 +162,46 @@ def test_relative_norm_scaling_bool_rejection_and_python_o_safety() -> None:
         [sys.executable, "-O", "-c", code], check=False, cwd=root, env=env
     )
     assert res.returncode == 0
+
+
+_SUPPRESSION_RE = re.compile(r"#\s*type:\s*ignore")
+
+
+def test_p0_4_continuation_modules_carry_no_type_ignore_suppressions() -> None:
+    """Keep this PR free of suppressions, per review 6414448432's ``cast`` remedy.
+
+    ``scripts/ci/check_suppression_ratchet.py`` only fails *bare* directives and
+    only walks ``src/``, so a coded ``type: ignore[arg-type]`` in this test tree is
+    invisible to CI; this guard is the only thing that keeps the reviewed rule
+    from silently regressing on later commits of the same PR.
+    """
+    root = Path(__file__).resolve().parents[3]
+    tracked = (
+        Path(__file__),
+        Path(__file__).with_name("test_predictive_continuation_contract_13044.py"),
+        root
+        / "src"
+        / "shared"
+        / "python"
+        / "lifting"
+        / "predictive_continuation_contract.py",
+    )
+    offenders = [
+        f"{path.name}:{number}"
+        for path in tracked
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        )
+        if _SUPPRESSION_RE.search(line)
+    ]
+    assert offenders == []
+
+
+def test_p0_4_cast_is_used_not_suppressed_for_bad_argument_probes() -> None:
+    """The two deliberate wrong-type probes still fail closed after de-suppression."""
+    cyc: list[object] = []
+    cyc.append(cyc)
+    with pytest.raises(ContinuationContractError):
+        convert_kinematics_y_up_to_z_up(cast(Any, cyc))
+    with pytest.raises(ContinuationContractError):
+        convert_kinematics_y_up_to_z_up(cast(Any, [True, 0.0, 1.0]))
