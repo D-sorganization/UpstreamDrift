@@ -71,7 +71,11 @@ class ZvcfNullspaceResult:
 
 @dataclass(frozen=True, slots=True)
 class ZvcfSolverBenchmarkReport:
-    """Parity and operation-count report: reduced-k vs full-nu KKT QP."""
+    """Parity report: reduced-k vs full-nu KKT QP.
+
+    The ``*_kkt_linear_ops`` fields are a ``(nd + nc) ** 3`` cost-model proxy
+    summed over active-set iterations, not a measured operation count.
+    """
 
     dim_full: int
     dim_nullspace: int
@@ -103,8 +107,9 @@ def _f64(val: object, name: str, shape: tuple[int, ...] | None = None) -> np.nda
 def _spd(mat: np.ndarray, name: str) -> None:
     if mat.ndim != 2 or mat.shape[0] == 0 or mat.shape[0] != mat.shape[1]:
         raise _Err(f"{name} must be nonempty square")
-    if float(np.max(np.abs(mat - mat.T))) > 1e-12:
-        raise _Err(f"{name} must be symmetric within 1e-12")
+    scale = float(np.max(np.abs(mat))) if mat.size else 0.0
+    if float(np.max(np.abs(mat - mat.T))) > 1e-12 * scale:
+        raise _Err(f"{name} must be symmetric within 1e-12 relative to its norm")
     sym = 0.5 * (mat + mat.T)
     try:
         np.linalg.cholesky(sym)
@@ -118,7 +123,13 @@ def compute_zvcf_nullspace_basis(
     *, m_mat: np.ndarray, b_mat: np.ndarray, j_c: np.ndarray, rcond: float = 1e-11
 ) -> ZvcfNullspaceBasis:
     """Compute ``A = H B`` via KKT projector and its orthonormal SVD null basis."""
-    if isinstance(rcond, (bool, np.bool_)) or not np.isfinite(rcond) or rcond <= 0.0:
+    if isinstance(rcond, (bool, np.bool_, str, bytes, np.ndarray)):
+        raise _Err("rcond must be a positive finite float")
+    try:
+        rcond_f = float(rcond)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _Err("rcond must be a positive finite float") from exc
+    if not np.isfinite(rcond_f) or rcond_f <= 0.0:
         raise _Err("rcond must be a positive finite float")
     m = _f64(m_mat, "m_mat")
     _spd(m, "m_mat")
@@ -131,7 +142,7 @@ def compute_zvcf_nullspace_basis(
         raise _Err(f"j_c must have shape (m<={nv}, {nv})")
     a_op = constraint_operators(m, j)[0] @ b
     _, s, vt = np.linalg.svd(a_op, full_matrices=True)
-    rank = int(np.sum(s > float(rcond) * max(1.0, float(s[0]) if s.size else 0.0)))
+    rank = int(np.sum(s > rcond_f * max(1.0, float(s[0]) if s.size else 0.0)))
     n_mat = vt[rank:].T.copy() if rank < nu else np.zeros((nu, 0))
     for arr in (a_op, n_mat, s):
         arr.flags.writeable = False
@@ -180,7 +191,12 @@ def _box_qp(
         nc = a_c.shape[0]
         kkt = np.block([[q, a_c.T], [a_c, np.zeros((nc, nc))]])
         rhs = np.concatenate([-(q @ x + g), np.zeros(nc)])
-        sol, *_ = np.linalg.lstsq(kkt, rhs, rcond=None)
+        if kkt.shape[0] and np.linalg.matrix_rank(kkt) < kkt.shape[0]:
+            raise ZvcfSolverConvergenceError("KKT system is rank deficient")
+        try:
+            sol = np.linalg.solve(kkt, rhs) if kkt.shape[0] else np.zeros(0)
+        except np.linalg.LinAlgError as exc:
+            raise ZvcfSolverConvergenceError("KKT system is singular") from exc
         ops += int((nd + nc) ** 3)
         d, mu = sol[:nd], sol[nd + neq :]
         if float(np.max(np.abs(d))) <= 1e-11:

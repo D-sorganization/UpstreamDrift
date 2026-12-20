@@ -179,3 +179,38 @@ def test_t9_box_optimum_matches_an_independent_scipy_reference() -> None:
     assert ref.success and res.is_box_active
     assert np.max(np.abs(res.tau_opt - ref.x)) <= 1e-6
     assert res.objective_value <= float(ref.fun) + 1e-9
+
+
+def test_t10_spd_symmetry_tolerance_is_relative_to_matrix_scale() -> None:
+    # Scale 1e9 with a 1e-4 asymmetry is relatively symmetric (<1e-12 relative).
+    big = 1e9 * np.eye(4)
+    big[0, 1] += 1e-4
+    res = optimize_zvcf_nullspace(_prob(weight_mat=big))
+    assert np.max(np.abs(res.tau_opt - _a([1.6, 0.8, 1.6, 0.8]))) <= 1e-9
+    # Scale 1e-9 with a 5e-13 asymmetry is relatively asymmetric (~5e-4).
+    tiny = 1e-9 * np.eye(4)
+    tiny[0, 1] += 5e-13
+    with pytest.raises(ZvcfNullspaceContractError):
+        optimize_zvcf_nullspace(_prob(weight_mat=tiny))
+
+
+def test_t11_box_qp_fails_closed_on_rank_deficient_kkt_system() -> None:
+    # Duplicate equality rows make the KKT matrix singular; a least-squares
+    # step would silently paper over the degenerate working set.
+    a_eq = _a([[1.0, 0.0], [1.0, 0.0]])
+    with pytest.raises(ZvcfSolverConvergenceError):
+        zno._box_qp(
+            np.eye(2),
+            np.zeros(2),
+            a_eq,
+            np.zeros((0, 2)),
+            np.full(2, -5.0),
+            np.full(2, 5.0),
+            _a([3.0, 0.0]),
+        )
+
+
+def test_t12_rcond_rejects_wrong_types_bool_nan_and_inf() -> None:
+    for bad in (True, np.bool_(True), float("nan"), float("inf"), "1e-11", None):
+        with pytest.raises(ZvcfNullspaceContractError):
+            compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J, rcond=bad)  # type: ignore[arg-type]
