@@ -153,15 +153,39 @@ SEGMENT_DEFINITIONS: MappingProxyType[
 def _validate_scale_inputs(
     capture: TourCapture, nominal: Mapping[str, float], evaluation_frames: int
 ) -> None:
+    if isinstance(capture, bool) or not isinstance(capture, TourCapture):
+        raise ValueError(f"capture must be a TourCapture; got {type(capture).__name__}")
+    if isinstance(evaluation_frames, bool) or not isinstance(
+        evaluation_frames, (int, np.integer)
+    ):
+        raise ValueError(
+            "evaluation_frames must be a positive int; "
+            f"got {type(evaluation_frames).__name__}"
+        )
+    if evaluation_frames < 1:
+        raise ValueError(f"evaluation_frames must be >= 1; got {evaluation_frames}")
+    if not isinstance(nominal, Mapping):
+        raise ValueError(
+            f"nominal_lengths_m must be a Mapping; got {type(nominal).__name__}"
+        )
     if capture.frames < evaluation_frames:
         raise ValueError(
             f"Capture must have at least {evaluation_frames} frames to evaluate the rigid assumption; "
             f"got {capture.frames} frames"
         )
     for seg, length in nominal.items():
-        if not np.isfinite(length) or length <= 0:
+        if not isinstance(seg, str) or not seg:
             raise ValueError(
-                f"Nominal length for {seg} must be a positive finite float; got {length}"
+                f"Nominal length keys must be non-empty strings; got {seg!r}"
+            )
+        if (
+            isinstance(length, bool)
+            or not isinstance(length, (int, float, np.integer, np.floating))
+            or not math.isfinite(float(length))
+            or float(length) <= 0
+        ):
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
             )
 
 
@@ -234,6 +258,11 @@ def estimate_segment_scales(
     evaluation_frames: int = 20,
 ) -> SegmentScaleResult:
     """Estimate segment lengths, scaling factors, and rigid residuals from capture markers."""
+    if nominal_lengths_m is not None and not isinstance(nominal_lengths_m, Mapping):
+        raise ValueError(
+            "nominal_lengths_m must be a Mapping or None; "
+            f"got {type(nominal_lengths_m).__name__}"
+        )
     nominal = dict(
         DEFAULT_NOMINAL_LENGTHS_M if nominal_lengths_m is None else nominal_lengths_m
     )

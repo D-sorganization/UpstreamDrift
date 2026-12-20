@@ -58,10 +58,7 @@ def test_verify_rejects_forged_plausible_flag(nominal: dict[str, float]) -> None
     metrics = _metrics(1.46, nominal)
     seg = metrics.segments["humerus_r"].model_copy(update={"plausible": True})
     forged = metrics.model_copy(
-        update={
-            **metrics.model_dump(),
-            "segments": {**metrics.segments, "humerus_r": seg},
-        }
+        update={"segments": {**metrics.segments, "humerus_r": seg}}
     )
     with pytest.raises(ValueError, match="humerus_r"):
         verify_scaling_check_metrics(forged)
@@ -71,10 +68,7 @@ def test_verify_rejects_forged_scale_factor(nominal: dict[str, float]) -> None:
     metrics = _metrics(1.0, nominal)
     seg = metrics.segments["tibia_r"].model_copy(update={"scale_factor": 9.9})
     forged = metrics.model_copy(
-        update={
-            **metrics.model_dump(),
-            "segments": {**metrics.segments, "tibia_r": seg},
-        }
+        update={"segments": {**metrics.segments, "tibia_r": seg}}
     )
     with pytest.raises(ValueError, match="tibia_r"):
         verify_scaling_check_metrics(forged)
@@ -84,10 +78,7 @@ def test_verify_rejects_forged_reasons(nominal: dict[str, float]) -> None:
     metrics = _metrics(1.46, nominal)
     seg = metrics.segments["humerus_r"].model_copy(update={"reasons": []})
     forged = metrics.model_copy(
-        update={
-            **metrics.model_dump(),
-            "segments": {**metrics.segments, "humerus_r": seg},
-        }
+        update={"segments": {**metrics.segments, "humerus_r": seg}}
     )
     with pytest.raises(ValueError, match="humerus_r"):
         verify_scaling_check_metrics(forged)

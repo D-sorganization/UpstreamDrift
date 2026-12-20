@@ -14,11 +14,20 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 import hashlib
 import json
+import math
+import numbers
 from pathlib import Path
 import re
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from src.engines.physics_engines.opensim.python.tour_matching.scale import (
     estimate_segment_scales,
@@ -45,6 +54,19 @@ SCALE_FACTOR_MAX = 1.15
 RIGID_RESIDUAL_MAX_M = 0.010
 
 
+def _require_real_number(value: object, field: str) -> object:
+    """Reject bool/str/complex/non-numeric and non-finite values (DbC)."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{field} must be a finite real number; got {value!r}")
+    if not math.isfinite(float(value)):
+        raise ValueError(f"{field} must be a finite real number; got {value!r}")
+    return value
+
+
+# Relative tolerance for recomputed scale factors in the verifier.
+SCALE_FACTOR_REL_TOL: Final = 1e-6
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -55,6 +77,26 @@ class ScalingBounds(_Strict):
     scale_factor_min: float
     scale_factor_max: float
     rigid_residual_max_m: float
+
+    @field_validator(
+        "scale_factor_min", "scale_factor_max", "rigid_residual_max_m", mode="before"
+    )
+    @classmethod
+    def _finite(cls, value: object, info: ValidationInfo) -> object:
+        return _require_real_number(value, getattr(info, "field_name", "bounds"))
+
+    @model_validator(mode="after")
+    def _ordered(self) -> ScalingBounds:
+        if not 0 < self.scale_factor_min <= self.scale_factor_max:
+            raise ValueError(
+                "scale_factor bounds must satisfy 0 < scale_factor_min <= scale_factor_max; "
+                f"got [{self.scale_factor_min}, {self.scale_factor_max}]"
+            )
+        if self.rigid_residual_max_m < 0:
+            raise ValueError(
+                f"rigid_residual_max_m must be >= 0; got {self.rigid_residual_max_m}"
+            )
+        return self
 
 
 class SegmentCheck(_Strict):
@@ -67,6 +109,38 @@ class SegmentCheck(_Strict):
     provenance: str
     plausible: bool
     reasons: list[str]
+
+    @field_validator(
+        "scale_factor",
+        "measured_length_m",
+        "nominal_length_m",
+        "rigid_residual_m",
+        mode="before",
+    )
+    @classmethod
+    def _finite(cls, value: object, info: ValidationInfo) -> object:
+        return _require_real_number(value, getattr(info, "field_name", "segment"))
+
+    @field_validator("scale_factor", mode="after")
+    @classmethod
+    def _scale_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(f"scale_factor must be > 0; got {value}")
+        return value
+
+    @field_validator("provenance", mode="before")
+    @classmethod
+    def _provenance_nonempty(cls, value: object) -> object:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"provenance must be a non-empty string; got {value!r}")
+        return value
+
+    @field_validator("plausible", mode="before")
+    @classmethod
+    def _plausible_bool(cls, value: object) -> object:
+        if not isinstance(value, bool):
+            raise ValueError(f"plausible must be a bool; got {value!r}")
+        return value
 
 
 class ScalingCheckMetrics(_Strict):
@@ -122,8 +196,12 @@ def run_scaling_check(
 
     Postcondition: ``verdict == "pass"`` exactly when ``failed_segments`` is empty.
     """
-    if not re.fullmatch(SHA256_PATTERN, capture_sha256):
+    if not isinstance(capture_sha256, str) or not re.fullmatch(
+        SHA256_PATTERN, capture_sha256
+    ):
         raise ValueError("capture_sha256 must be a 64-char lowercase hex digest")
+    if not isinstance(bounds, ScalingBounds):
+        raise ValueError(f"bounds must be a ScalingBounds; got {type(bounds).__name__}")
     result = estimate_segment_scales(capture, nominal_lengths_m=nominal_lengths_m)
     segments = {}
     for name, scale in result.scale_factors.items():
@@ -150,6 +228,61 @@ def run_scaling_check(
     )
 
 
+def verify_scaling_check_metrics(metrics: ScalingCheckMetrics) -> ScalingCheckMetrics:
+    """Recompute every derived field of a scaling-check record; reject forgeries.
+
+    Recomputes (relative tolerance ``SCALE_FACTOR_REL_TOL``) scale factors from
+    measured/nominal lengths, per-segment reasons and plausibility from the
+    recorded bounds, and ``failed_segments``/``verdict`` from those. Raises
+    ``ValueError`` naming the mismatched field on any disagreement, so a
+    hand-edited ``verdict: pass`` cannot launder a failed gate.
+
+    Postcondition: returns ``metrics`` unchanged only if it is self-consistent.
+    """
+    if not isinstance(metrics, ScalingCheckMetrics):
+        raise ValueError(
+            f"metrics must be a ScalingCheckMetrics; got {type(metrics).__name__}"
+        )
+    if not metrics.segments:
+        raise ValueError("segments must be non-empty")
+    for name, seg in metrics.segments.items():
+        expected_scale = seg.measured_length_m / seg.nominal_length_m
+        if not math.isclose(
+            seg.scale_factor, expected_scale, rel_tol=SCALE_FACTOR_REL_TOL, abs_tol=0.0
+        ):
+            raise ValueError(
+                f"{name}: scale_factor {seg.scale_factor!r} does not match "
+                f"measured/nominal {expected_scale!r}"
+            )
+        expected_reasons = _reasons(
+            seg.scale_factor, seg.rigid_residual_m, metrics.bounds
+        )
+        if list(seg.reasons) != expected_reasons:
+            raise ValueError(
+                f"{name}: reasons {list(seg.reasons)!r} do not match recomputed "
+                f"{expected_reasons!r}"
+            )
+        if seg.plausible != (not expected_reasons):
+            raise ValueError(
+                f"{name}: plausible {seg.plausible!r} contradicts recomputed "
+                f"reasons {expected_reasons!r}"
+            )
+    expected_failed = sorted(
+        name for name, seg in metrics.segments.items() if not seg.plausible
+    )
+    if list(metrics.failed_segments) != expected_failed:
+        raise ValueError(
+            f"failed_segments {list(metrics.failed_segments)!r} do not match "
+            f"recomputed {expected_failed!r}"
+        )
+    expected_verdict = "fail" if expected_failed else "pass"
+    if metrics.verdict != expected_verdict:
+        raise ValueError(
+            f"verdict {metrics.verdict!r} does not match recomputed {expected_verdict!r}"
+        )
+    return metrics
+
+
 def _nominal_revision(metrics: ScalingCheckMetrics) -> str:
     nominal = {name: s.nominal_length_m for name, s in metrics.segments.items()}
     payload = json.dumps(nominal, sort_keys=True).encode("utf-8")
@@ -169,6 +302,7 @@ def write_scaling_check(
         RunManifestError: if ``ud_commit`` or ``created_at`` is invalid; nothing
             is left half-written because the manifest is validated first.
     """
+    verify_scaling_check_metrics(metrics)
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics_text = json.dumps(metrics.model_dump(mode="json"), indent=2) + "\n"
     manifest = {
@@ -195,6 +329,6 @@ def write_scaling_check(
     validate_run_manifest(manifest)
     metrics_path = out_dir / METRICS_NAME
     manifest_path = out_dir / MANIFEST_NAME
-    metrics_path.write_text(metrics_text, encoding="utf-8")
+    metrics_path.write_text(metrics_text, encoding="utf-8", newline="\n")
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return metrics_path, manifest_path
