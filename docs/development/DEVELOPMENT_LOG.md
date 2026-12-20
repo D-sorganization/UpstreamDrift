@@ -155,7 +155,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #16112
 - **Branch:** feat/16112-procedural-grip
 - **PR:** #16646, #16697
-- **Paths:** src/shared/python/grip_contact/contact_acceptance.py,src/shared/python/grip_contact/**init**.py,tests/unit/grip_contact/test_contact_acceptance.py
+- **Paths:** src/shared/python/grip_contact/contact_acceptance.py,src/shared/python/grip_contact/__init__.py,tests/unit/grip_contact/test_contact_acceptance.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`4529507d`; collated from changes/16112-lead-hand-diagonal-curl.md)
 - **Summary:** Add the amplitude-thresholded settled-hold chatter gate for unilateral grip contact
@@ -519,7 +519,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #16534
 - **Branch:** fix/16534-defer-optional-imports
 - **PR:** #16558
-- **Paths:** src/engines/loaders.py,src/shared/python/engine_core/base_physics_engine.py,src/shared/python/analysis/affine_drift_coupling.py,src/shared/python/motion_pipeline/sources/deeplabcut_adapter.py,src/shared/python/motion_matching/diagnostics/**init**.py,src/shared/python/motion_matching/loaders/\_align.py,tests/unit/test_deferred_optional_imports.py
+- **Paths:** src/engines/loaders.py,src/shared/python/engine_core/base_physics_engine.py,src/shared/python/analysis/affine_drift_coupling.py,src/shared/python/motion_pipeline/sources/deeplabcut_adapter.py,src/shared/python/motion_matching/diagnostics/__init__.py,src/shared/python/motion_matching/loaders/_align.py,tests/unit/test_deferred_optional_imports.py
 - **Started:** 2026-12-13
 - **Last verified:** 2026-12-13 (`a21e4eb6`; collated from changes/16534-defer-optional-h5py-video-analysis-impor.md)
 - **Summary:** Defer optional h5py/video/analysis imports so engine loaders import without the HDF5 stack, and only advise installing MuJoCo when mujoco itself is missing
@@ -551,7 +551,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** fix trajopt_drake qd= to qdot= and forbid extra fields on JointStateFrame
 - **Next step:** CI and independent review; do not self-arm
 
-### DL-#16491 · Sync Removal of Retired Claude-3-\* Defaults to Claude-Sonnet-4-5 Catalogue
+### DL-#16491 · Sync Removal of Retired Claude-3-* Defaults to Claude-Sonnet-4-5 Catalogue
 
 - **State:** in_review
 - **Owner:** unassigned
@@ -561,7 +561,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Paths:** see #16507
 - **Started:** 2026-12-13
 - **Last verified:** 2026-12-13 (`73745c43`; collated from changes/16491-sync-removal-of-retired-claude-3-default.md)
-- **Summary:** Sync removal of retired claude-3-\* defaults to claude-sonnet-4-5 catalogue
+- **Summary:** Sync removal of retired claude-3-* defaults to claude-sonnet-4-5 catalogue
 - **Next step:** CI and merge queue review
 
 ### DL-#16465 · Deterministic 1280X640 Social Preview PNG Generator From Checked-In LaTeX/Mathtext Source
@@ -945,6 +945,32 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Next step:** Refresh receipts on the fleet native host opensim-10003 venv; merge PR closing #10342.
 - **Evidence:** docs/development/matched_swing_program/evidence/nightly/opensim_receipt.json; docs/development/matched_swing_program/evidence/nightly/myosuite_receipt.json; tests/docs/test_native_lane_freshness.py.
 
+### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15493
+- **Branch:** codex/15493-spline-guard
+- **PR:** #15616, #16836
+- **Paths:** see #15616
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-20 (`19aae50c`; collated from changes/15493-slice-3-sensitivity-audit-decompose-a-re.md)
+- **Summary:** Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew.
+- **Next step:** Independent review of the unarmed PR; controller integration and total applied-torque feasibility remain separate.
+
+### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #14727
+- **Branch:** grok/14727-show-generator-face
+- **PR:** #16307, #16661, #16708
+- **Paths:** see #16307
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-20 (`81a2cc6d`; collated from changes/14727-state-the-clubface-of-the-rendered-show.md)
+- **Summary:** Keep the SHOW reference generator's observed address face when no legal tee holds the ball.
+- **Next step:** independent exact-head review
+
 ## Parked
 
 ### DL-#9162 · Local Branch Triage
@@ -1153,18 +1179,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** scripts/config/shadow_modules.yaml now names a CODEOWNERS-backed owner for every shadow waiver, and tests/unit/repo_hygiene/test_no_shadow_of_tools_shared.py fails closed when a waiver is unowned, when its owner is not listed in .github/CODEOWNERS, or when its sunset_date sits more than 90 days out, so renewing a shadow waiver costs the same deliberate review as granting one (Repository_Management#3193 Phase 0).
 - **Next step:** Shipped in PR #16359.
 
-### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15493
-- **Branch:** merged via #15616
-- **PR:** #15616, #16836
-- **Paths:** see #15616
-- **Started:** 2026-12-07
-- **Last verified:** 2026-12-20 (`19aae50c`; collated from changes/15493-slice-3-sensitivity-audit-decompose-a-re.md)
-- **Summary:** Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew.
-- **Next step:** Shipped in PR #15616.
 
 ### DL-#15245 · Relabel Cross-Engine Helper Tests, Retire Dead Forward-Sim Harness, Align CI Claims
 
@@ -1205,7 +1219,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts
 - **Next step:** Shipped in PR #16337.
 
-### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered \_Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
+### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered _Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
 
 - **State:** shipped
 - **Owner:** unassigned
@@ -1215,7 +1229,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Paths:** see #16323
 - **Started:** 2026-12-06
 - **Last verified:** 2026-12-06 (`96aa601b`; collated from changes/16311-myoconverter-output-selection-now-prefer.md)
-- **Summary:** MyoConverter output selection now prefers the highest numbered \_cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML.
+- **Summary:** MyoConverter output selection now prefers the highest numbered _cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML.
 - **Next step:** Shipped in PR #16323.
 
 ### DL-#16310 · MuscleDrivenEnv Now Implements the Gymnasium API: Reset Returns Observation Plus Info and Accepts a Seed, Step Returns the Five-Value Terminated/Truncated Form, and Both Spaces Are Declared, so Gymnasium Check_Env Accepts It.
@@ -1257,18 +1271,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Count every native body skin layer in the showpiece lighting metric
 - **Next step:** Shipped in PR #16299.
 
-### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14727
-- **Branch:** merged via #16307
-- **PR:** #16307, #16661, #16708
-- **Paths:** see #16307
-- **Started:** 2026-12-06
-- **Last verified:** 2026-12-20 (`81a2cc6d`; collated from changes/14727-state-the-clubface-of-the-rendered-show.md)
-- **Summary:** Keep the SHOW reference generator's observed address face when no legal tee holds the ball.
-- **Next step:** Shipped in PR #16307.
 
 ### DL-#16118 · Publish the V2 Divergence Inventory After Merge Instead of Requiring Feature PRs to Commit It.
 
@@ -1595,7 +1597,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Add the fail-closed cross-run rollup gate for MuJoCo verification Runs 1-5 over #16739 Two-Schema receipts
 - **Next step:** Shipped in PR #16825.
 
-### DL-#16730 · Canonical Capsule Size[1] Is a Half-Length; the URDF Exporter Now Writes 2 \* Size[1] as the Length of Its Substitute URDF Cylinder, While MJCF Passes the Size Through Unchanged. the Convention Is Documented on Geometry and in the Canonical YAML Header and Pinned Against the Spec's Limb Offsets and Inertias.
+### DL-#16730 · Canonical Capsule Size[1] Is a Half-Length; the URDF Exporter Now Writes 2 * Size[1] as the Length of Its Substitute URDF Cylinder, While MJCF Passes the Size Through Unchanged. the Convention Is Documented on Geometry and in the Canonical YAML Header and Pinned Against the Spec's Limb Offsets and Inertias.
 
 - **State:** shipped
 - **Owner:** unassigned
@@ -1605,7 +1607,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Paths:** see #16733
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`7e0d3487`; collated from changes/16730-urdf-capsule-cylinder-length-doubled.md)
-- **Summary:** Canonical capsule size[1] is a half-length; the URDF exporter now writes 2 \* size[1] as the length of its substitute URDF cylinder, while MJCF passes the size through unchanged. The convention is documented on Geometry and in the canonical YAML header and pinned against the spec's limb offsets and inertias.
+- **Summary:** Canonical capsule size[1] is a half-length; the URDF exporter now writes 2 * size[1] as the length of its substitute URDF cylinder, while MJCF passes the size through unchanged. The convention is documented on Geometry and in the canonical YAML header and pinned against the spec's limb offsets and inertias.
 - **Next step:** Shipped in PR #16733.
 
 ### DL-#16729 · DriftControlDecomposer Zeroes Actuator Torque for the Drift Path Instead of Commanding Ctrl=0
@@ -2018,7 +2020,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #15008
 - **Branch:** gemini/induced-accel-gravity-audit-15008
 - **PR:** #16901
-- **Paths:** src/shared/python/physics/induced_accel_gravity_audit.py src/shared/python/physics/**init**.py tests/unit/physics/test_induced_accel_gravity_audit_15008.py
+- **Paths:** src/shared/python/physics/induced_accel_gravity_audit.py src/shared/python/physics/__init__.py tests/unit/physics/test_induced_accel_gravity_audit_15008.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`f2634621`; collated from changes/15008-induced-acceleration-gravity-sign-and-2.md)
 - **Summary:** Induced-acceleration gravity-sign and 2-link pendulum audit gate (Slice 2)
@@ -2031,7 +2033,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Issue:** #14918
 - **Branch:** qwen-ud-14918-stage1-anchor-replay
 - **PR:** #16744
-- **Paths:** src/shared/python/motion_matching/anchor_contract.py,src/shared/python/motion_matching/independent_replay.py,src/shared/python/motion_matching/**init**.py,tests/motion_matching/test_stage1_anchor_gate_and_replay_14918.py
+- **Paths:** src/shared/python/motion_matching/anchor_contract.py,src/shared/python/motion_matching/independent_replay.py,src/shared/python/motion_matching/__init__.py,tests/motion_matching/test_stage1_anchor_gate_and_replay_14918.py
 - **Started:** 2026-12-20
 - **Last verified:** 2026-12-20 (`b7c38724`; collated from changes/14918-stage-1-slice-1-14918-immutable-evidence.md)
 - **Summary:** Stage 1 Slice 1 (#14918): immutable evidence-gated AdmittedAnchor contract (q, v, a, tau, lambda) preserving the acceptance.py G1/G2/G3 horizon locks, plus a deterministic open-loop RK4 independent replay verifier that fails closed on feedback leakage, state resets, bool/non-finite coercion, manifold breaks, q-only fits, solver stagnation and gate downgrades. Refs epic #14918; closing slices for S1-2/S1-4 remain open.
