@@ -172,8 +172,8 @@ def condition_sample_covariance(
     """Condition ``(M, n)`` samples or an ``(n, n)`` covariance to PSD + kappa.
 
     DBC-12726-C-PRE-02/03 chain: hygiene scan, frame/geometry gates, symmetry
-    check, eigenvalue clipping, trace-preserving shrinkage
-    ``(1-a) S + a tr(S)/n I``, condition-number ceiling; ``sigma`` is read-only.
+    check, eigenvalue clipping, shrinkage ``(1-a) S + a tr(S)/n I`` and a
+    condition-number ceiling; ``trace_var`` is the PSD pre-shrinkage trace.
     """
     if frame_id != "z_up_rh" or units != "SI":
         raise SwingEnsembleAlignmentError(f"frame/units must be z_up_rh/SI, got {frame_id}/{units}")
@@ -217,9 +217,8 @@ def partition_conditioned_ucm(
 
     Cutoff ``max(abs_tol, rel_tol * sigma_max)`` sets the effective rank and
     fallback mode: ZERO_RANK_FALLBACK (r=0), FULL_RANK_ZERO_NULLITY (r=n),
-    NOMINAL_REDUNDANT (r=m<n) or RANK_DEFICIENT_TRUNCATED.  POST-01 invariants
-    (projector symmetry/idempotency/orthogonality/unity, trace closure,
-    per-DOF conservation) are enforced; ``delta_v`` is None on empty pools.
+    NOMINAL_REDUNDANT (r=m<n) or RANK_DEFICIENT_TRUNCATED.  POST-01 projector
+    algebra, trace closure and per-DOF conservation are enforced.
     """
     if not isinstance(conditioned_cov, ConditionedCovarianceResult):
         raise CyclicOrInvalidInputError("conditioned_cov must be a ConditionedCovarianceResult")
