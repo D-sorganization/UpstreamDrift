@@ -62,8 +62,9 @@ _JSON_BLOCK_KEYS: frozenset[str] = frozenset(
     }
 )
 _JSON_FENCE_RE = re.compile(
-    r"(?i)(?:```|~~~)[ \t]*json[^\S\r\n]*\r?\n(.*?)(?:```|~~~)", re.DOTALL
+    r"(?i)(?:```|~~~)[ \t]*json[^\r\n]*\r?\n(.*?)(?:```|~~~|\Z)", re.DOTALL
 )
+_PAGES_RE = re.compile(r"^(?:pp?\.?\s*)?(\d+)(?:\s*-\s*(\d+))?$", re.IGNORECASE)
 _MAX_SAFE_INT = 2**53
 _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
 _PAGE_NUM_RE = re.compile(r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)")
@@ -383,7 +384,9 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
         raw_u = meta.get("units", "")
         units = tuple(t.strip() for t in raw_u.split(",") if t.strip())
         _check(
-            bool(units) and all(t in CANONICAL_SPINE_UNITS for t in units),
+            bool(units)
+            and len(set(units)) == len(units)
+            and all(t in CANONICAL_SPINE_UNITS for t in units),
             f"{key}: units {raw_u!r}",
         )
         flag = meta.get("verified_from_primary", "")
@@ -516,14 +519,28 @@ def _check_optional_block_meta(
         )
     if "pages" in data:
         pages = data["pages"]
+        pages_match = _PAGES_RE.match(pages) if isinstance(pages, str) else None
+        valid_pages = (
+            pages_match is not None
+            and pages == pages.strip()
+            and all(
+                len(num) <= 20 and 1 <= int(num) <= _MAX_SAFE_INT
+                for num in pages_match.groups()
+                if num is not None
+            )
+        )
         _check(
-            isinstance(pages, str) and bool(pages.strip()) and pages == pages.strip(),
-            f"{key}: pages must be a non-empty unpadded string",
+            valid_pages,
+            f"{key}: pages must be a page number or range (e.g. '197-211')",
         )
     if "page_leaf" in data and data["page_leaf"] is not None:
         leaf = data["page_leaf"]
         valid_leaf = (type(leaf) is int and 1 <= leaf <= _MAX_SAFE_INT) or (
-            isinstance(leaf, str) and bool(leaf.strip()) and leaf == leaf.strip()
+            isinstance(leaf, str)
+            and len(leaf) <= 20
+            and leaf.isascii()
+            and leaf.isdigit()
+            and 1 <= int(leaf) <= _MAX_SAFE_INT
         )
         _check(valid_leaf, f"{key}: page_leaf must be a positive int, str, or null")
     if "sign_convention" in data:
@@ -599,8 +616,8 @@ def _audit_one_json_block(
     sid, key = _block_identity(data)
     loc = data.get("locator", "")
     _check(
-        isinstance(loc, str) and bool(loc.strip()),
-        f"{key}: locator must be non-empty str",
+        isinstance(loc, str) and bool(loc.strip()) and loc == loc.strip(),
+        f"{key}: locator must be a non-empty unpadded str",
     )
     doi = _block_doi(data, key, sid, dois)
     verified = data.get("verified_from_primary")
@@ -622,6 +639,12 @@ def _audit_one_json_block(
             f"{key}: unverified block carries rows without a secondary citation",
             post=True,
         )
+        if rows:
+            _check(
+                not _contains_null(rows),
+                f"{key}: secondary rows must not contain nulls",
+                post=True,
+            )
         _check(
             _owner_action_names(owner_items, sid),
             f"{key}: missing Owner Action",
@@ -743,13 +766,16 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
     source_id = ck.split(":", 1)[0].strip()
     _check(_is_valid_doi(block.doi, source_id), f"{ck}: DOI {block.doi!r}")
     _check(
-        isinstance(block.locator, str) and bool(block.locator.strip()),
-        f"{ck}: locator must be a non-empty string",
+        isinstance(block.locator, str)
+        and bool(block.locator.strip())
+        and block.locator == block.locator.strip(),
+        f"{ck}: locator must be a non-empty unpadded string",
     )
     _check(
         type(block.units) is tuple
         and bool(block.units)
-        and all(type(u) is str and u in CANONICAL_SPINE_UNITS for u in block.units),
+        and all(type(u) is str and u in CANONICAL_SPINE_UNITS for u in block.units)
+        and len(set(block.units)) == len(block.units),
         f"{ck}: units {block.units!r}",
     )
     _check(

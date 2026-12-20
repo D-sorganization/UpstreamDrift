@@ -917,6 +917,12 @@ def test_json_owner_action_requires_matching_year_for_source_id(
         {"sign_convention": {"compression": 0}},
         {"sign_convention": {"compression": 1.0}},
         {"sign_convention": {"": 1}},
+        {"pages": "banana"},
+        {"pages": "0"},
+        {"pages": "pp. 0-4"},
+        {"page_leaf": "0"},
+        {"page_leaf": "banana"},
+        {"page_leaf": "-1"},
         {"pages": " 197-211"},
         {"pages": "197-211 "},
         {"page_leaf": " 207"},
@@ -1040,4 +1046,100 @@ def test_json_inline_doi_whitespace_padded_fails_closed(
     # DOI is not the Source Index DOI and must fail closed, not be stripped.
     block = _json_block(doi=padded_doi)
     with pytest.raises(ProvenanceValidationError, match="DOI"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "fence",
+    ["```json5", "```json title=x", "```JSON5", "~~~json5"],
+)
+def test_json_fence_variants_are_not_silently_skipped(
+    tmp_path: Path, fence: str
+) -> None:
+    # A bad citation block behind a json-ish fence variant must be audited
+    # (and refused), never silently skipped because the fence info string
+    # is not exactly ``json``.
+    good = _json_block()
+    bad = _json_block(source_id="pearcy1984", locator="unknown")
+    joined = f"```json\n{good}\n```\n\n{fence}\n{bad}\n```"
+    doc = tmp_path / "data_extraction.md"
+    doc.write_text(JSON_DOC_TEMPLATE.replace("{blocks}", joined), encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="pearcy1984"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_unclosed_fence_block_is_not_silently_skipped(tmp_path: Path) -> None:
+    good = _json_block()
+    bad = _json_block(source_id="pearcy1984", locator="unknown")
+    joined = f"```json\n{good}\n```\n\n```json\n{bad}\n"
+    doc = tmp_path / "data_extraction.md"
+    doc.write_text(JSON_DOC_TEMPLATE.replace("{blocks}", joined), encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="block 2"):
+        audit_repo_data_extraction(doc)
+
+
+@pytest.mark.parametrize(
+    "padded_locator",
+    [
+        " Table I, p. 207 (full text)",
+        "Table I, p. 207 (full text) ",
+        "\tTable I, p. 207",
+    ],
+)
+def test_json_whitespace_padded_locator_fails_closed(
+    tmp_path: Path, padded_locator: str
+) -> None:
+    # Exact-token rule (same as unit/identity): a padded locator must fail
+    # closed, not be silently stripped into a page-level locator.
+    block = _json_block(locator=padded_locator)
+    with pytest.raises(ProvenanceValidationError, match="locator"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_forged_report_whitespace_padded_locator_fails_closed() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        " Table I, p. 201 ",
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="locator"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+def test_markdown_duplicate_units_fail_closed() -> None:
+    dup = VALID_FIXTURE_MD.replace("- **units:** N, Nm", "- **units:** N, N")
+    with pytest.raises(ProvenanceValidationError, match="units"):
+        parse_and_validate_data_extraction(dup)
+
+
+def test_forged_report_duplicate_units_fail_closed() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        "Table I, p. 201",
+        ("N", "N"),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="units"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize("rows", [[{"v": None}], [{"quantity": "x", "v": None}]])
+def test_json_secondary_unverified_rows_require_finite_numbers(
+    tmp_path: Path, rows: list[object]
+) -> None:
+    # Secondary-citation rows may be definitional (live Sugaya C1 carries no
+    # numbers), but a null leaf is never a cited value and must fail closed.
+    block = _json_block(
+        verified_from_primary=False,
+        access_channel="secondary",
+        rows=rows,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
