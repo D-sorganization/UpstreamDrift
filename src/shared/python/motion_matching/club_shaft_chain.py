@@ -88,6 +88,23 @@ from src.shared.python.motion_matching.club_models import (
     _rod_inertia,
     club_solids,
 )
+from src.shared.python.motion_matching.club_shaft_receipt import (  # noqa: F401
+    CHAIN_ENGINES,
+    EMPTY_SHA256,
+    RECEIPT_COORDINATE_ATOL_RAD,
+    RECEIPT_COORDINATE_FRAME,
+    RECEIPT_DEFLECTION_ATOL_M,
+    RECEIPT_DEFLECTION_REL_TOL,
+    RECEIPT_MAX_COORDINATE_RAD,
+    RECEIPT_MAX_SCALE_M,
+    RECEIPT_MIN_SCALE_M,
+    RECEIPT_REFERENCE_ENGINE,
+    RECEIPT_SCHEMA,
+    RECEIPT_SHAFT_SPEC_SHA256,
+    RECEIPT_UNITS,
+    seal_chain_receipt,
+    verify_chain_receipt,
+)
 
 SHAFT_MODELS: tuple[str, ...] = ("rigid", "chain")
 DEFAULT_SHAFT_MODEL = "rigid"
@@ -103,12 +120,9 @@ TORQUE_RATING_TEST_N_M = 1.3558179483314004
 TORQUE_RATING_RANGE_DEG = (1.0, 12.0)
 #: Gauss-Legendre points per smooth piece of the compliance integrals.
 LUMPING_QUADRATURE_POINTS = 8
-#: Engines whose spec adapters apply the chain's joint springs and pass the
-#: chain parity gate (MuJoCo #12686; OpenSim, MyoSuite, Drake and Pinocchio
-#: #12691).
-CHAIN_ENGINES: frozenset[str] = frozenset(
-    {"mujoco", "opensim", "myosuite", "drake", "pinocchio"}
-)
+#: Chain-supporting engine registry: defined in ``club_shaft_receipt``
+#: (single registry for spec support and the parity receipt, #16962 split)
+#: and re-exported through this module's import block.
 PROFILE_STATUS = "default_not_measured"
 DEFAULT_FLEX = "Stiff"
 #: Links of the default chain: the smallest N whose static tip deflection and
@@ -909,132 +923,10 @@ def clamped_shaft_document(
     }
 
 
-# --- R11 receipt verifier (#12691) --------------------------------------------
+# --- R11 receipt verifier (#12691, hardened #16962) ----------------------
 #
-# The committed receipt records per-engine differences, but a recorded
-# verdict is not evidence: ``verify_chain_receipt`` recomputes pass/fail
-# from the raw values, under both the evidence gate's absolute bound and a
-# relative bound against the peak deflection, and refuses malformed input.
-# The absolute bound is the pre-existing gate bound (1e-8 m); it is not
-# loosened. Recorded coordinate errors reach 5.6e-6 rad (Drake/Pinocchio,
-# whole impact window); the coordinate bound keeps an order of magnitude
-# over that without approaching the forged-record scale.
-
-#: Absolute deflection-difference bound, metres (pre-existing gate bound).
-RECEIPT_DEFLECTION_ATOL_M = 1e-8
-#: Deflection difference relative to the peak clubhead deflection.
-RECEIPT_DEFLECTION_REL_TOL = 1e-7
-#: Whole-window coordinate-error bound, radians (evidence gate only; the
-#: replay parity tolerance stays in ``test_flex_shaft_parity.py``).
-RECEIPT_COORDINATE_ATOL_RAD = 1e-4
-RECEIPT_REFERENCE_ENGINE = "mujoco"
-
-
-def _receipt_number(value: object, field: str) -> float:
-    """One receipt field as a finite float (DbC: bool/NaN/inf/wrong-type out)."""
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError(
-            f"r11_chain_receipt.{field} must be a number, got {type(value).__name__}"
-        )
-    try:
-        number = float(value)
-    except OverflowError as exc:
-        raise ValueError(f"r11_chain_receipt.{field} overflows a float") from exc
-    if not math.isfinite(number):
-        raise ValueError(f"r11_chain_receipt.{field} must be finite, got {number!r}")
-    return number
-
-
-def _receipt_nonnegative(value: object, field: str) -> float:
-    number = _receipt_number(value, field)
-    if number < 0.0:
-        raise ValueError(f"r11_chain_receipt.{field} must be >= 0, got {number!r}")
-    return number
-
-
-def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
-    """Recompute the R11 (#12691) impact-window verdict from raw values.
-
-    Preconditions (``ValueError`` otherwise): ``receipt`` is a mapping with
-    an ``impact_window`` mapping whose ``engines`` cover exactly
-    :data:`CHAIN_ENGINES`, a positive finite ``max_clubhead_deflection_m``
-    scale, finite non-negative per-engine deflection differences and
-    coordinate errors, a zero MuJoCo self-difference, and a ``refusal``
-    string naming Simscape and no chain engine. Any recorded verdict or
-    claimed pass in the receipt is ignored.
-
-    Postcondition: ``pass`` is ``True`` only when every engine is within
-    both deflection bounds (absolute and relative to the peak deflection)
-    and the coordinate bound; each engine entry reports the recomputed
-    relative difference and its own within-tolerance flag.
-    """
-    if not isinstance(receipt, Mapping):
-        raise ValueError("receipt must be a mapping (r11_chain_receipt)")
-    window = receipt.get("impact_window")
-    if not isinstance(window, Mapping):
-        raise ValueError("r11_chain_receipt.impact_window must be a mapping")
-    engines = window.get("engines")
-    if not isinstance(engines, Mapping):
-        raise ValueError("r11_chain_receipt.impact_window.engines must be a mapping")
-    if set(engines) != set(CHAIN_ENGINES):
-        raise ValueError(
-            "r11_chain_receipt engines must cover exactly CHAIN_ENGINES; "
-            f"missing {sorted(set(CHAIN_ENGINES) - set(engines))}, "
-            f"unexpected {sorted(set(engines) - set(CHAIN_ENGINES))}"
-        )
-    refusal = receipt.get("refusal")
-    if not isinstance(refusal, str):
-        raise ValueError("r11_chain_receipt.refusal must be a string")
-    lowered = refusal.lower()
-    if "simscape" not in lowered or any(name in lowered for name in CHAIN_ENGINES):
-        raise ValueError(
-            "r11_chain_receipt.refusal must name simscape and no chain engine"
-        )
-    scale = _receipt_number(
-        window.get("max_clubhead_deflection_m"),
-        "impact_window.max_clubhead_deflection_m",
-    )
-    if scale <= 0.0:
-        raise ValueError(
-            "r11_chain_receipt.impact_window.max_clubhead_deflection_m "
-            f"must be > 0, got {scale!r}"
-        )
-    verdict_engines: dict[str, Any] = {}
-    all_within = True
-    for name in sorted(CHAIN_ENGINES):
-        entry = engines[name]
-        if not isinstance(entry, Mapping):
-            raise ValueError(
-                f"r11_chain_receipt.impact_window.engines.{name} must be a mapping"
-            )
-        difference = _receipt_nonnegative(
-            entry.get("max_deflection_difference_vs_mujoco_m"),
-            f"impact_window.engines.{name}.max_deflection_difference_vs_mujoco_m",
-        )
-        coordinate = _receipt_nonnegative(
-            entry.get("max_coordinate_error_vs_reference_rad"),
-            f"impact_window.engines.{name}.max_coordinate_error_vs_reference_rad",
-        )
-        if name == RECEIPT_REFERENCE_ENGINE and difference != 0.0:
-            raise ValueError(
-                "r11_chain_receipt mujoco self-difference must be exactly 0.0"
-            )
-        relative = difference / scale
-        within = (
-            difference <= RECEIPT_DEFLECTION_ATOL_M
-            and relative <= RECEIPT_DEFLECTION_REL_TOL
-            and coordinate <= RECEIPT_COORDINATE_ATOL_RAD
-        )
-        all_within = all_within and within
-        verdict_engines[name] = {
-            "deflection_difference_m": difference,
-            "relative_difference": relative,
-            "coordinate_error_rad": coordinate,
-            "within_tolerance": within,
-        }
-    return {
-        "pass": all_within,
-        "scale_m": scale,
-        "reference_engine": RECEIPT_REFERENCE_ENGINE,
-        "engines": verdict_engines,
-    }
+# The recomputing verifier, its constants and the RFC-8259 seal live in
+# ``club_shaft_receipt`` (1200-line file budget, CLAUDE.md); the import
+# block at the top of this module re-exports them, so
+# ``club_shaft_chain.verify_chain_receipt`` and
+# ``club_shaft_chain.CHAIN_ENGINES`` stay the canonical import paths.
