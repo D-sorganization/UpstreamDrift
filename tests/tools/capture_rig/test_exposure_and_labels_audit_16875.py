@@ -47,6 +47,38 @@ def test_p1_2_rebind_invalidates_and_syncs_hardware_state() -> None:
     assert calls == [("cam0", True, 200.0, 0.0)]
 
 
+def test_p1_2_identical_rebind_resyncs_known_hardware_state() -> None:
+    # P1-2 sub-defect 1: an identical-spec re-bind must not trust the cache
+    # blindly - once a write has reached the driver, re-binding has to re-emit
+    # that state so a camera that drifted while the cache was held is re-synced.
+    calls: list[tuple[str, bool, float, float]] = []
+    ctrl = BindCachedExposureController(
+        lambda cam, auto, exp, gain: calls.append((cam, auto, exp, gain))
+    )
+    spec = CameraExposureSpec("cam0", 60.0, 100.0, 10000.0, 10.0, 0.0, 12.0, 0.5)
+    ctrl.bind_camera(spec)
+    ctrl.set_auto_exposure("cam0", False)
+    ctrl.set_exposure_us("cam0", 500.0)
+    written = len(calls)
+    ctrl.bind_camera(spec)
+    assert len(calls) == written + 1, "identical re-bind must re-sync hardware"
+    assert calls[-1] == ("cam0", False, 500.0, 0.0)
+
+
+def test_p1_2_identical_rebind_before_first_write_stays_silent() -> None:
+    # The bind-cache AC pins that a fresh camera's first (identical) re-bind
+    # cannot spam hardware: the driver state is unknown, so there is nothing
+    # to re-sync and the deduplication contract holds.
+    calls: list[tuple[str, bool, float, float]] = []
+    ctrl = BindCachedExposureController(
+        lambda cam, auto, exp, gain: calls.append((cam, auto, exp, gain))
+    )
+    spec = CameraExposureSpec("cam0", 60.0, 100.0, 10000.0, 10.0, 0.0, 12.0, 0.5)
+    ctrl.bind_camera(spec)
+    ctrl.bind_camera(spec)
+    assert calls == []
+
+
 def test_p1_3_format_exposure_units_rejects_invalid_types_and_subnormal() -> None:
     for bad in (
         True,

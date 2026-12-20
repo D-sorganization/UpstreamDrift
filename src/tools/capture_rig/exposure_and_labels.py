@@ -298,6 +298,14 @@ class BindCachedExposureController:
         if not isinstance(spec, CameraExposureSpec):
             raise ExposureContractError("spec must be CameraExposureSpec")
         if self._specs.get(spec.camera_id) == spec:
+            if spec.camera_id in self._applied:
+                # The driver's live state is known, so an identical re-bind
+                # re-emits it: the cache alone must not stand in for hardware
+                # that may have drifted (or reconnected) since the last write.
+                st = self._states[spec.camera_id]
+                self._apply_fn(
+                    spec.camera_id, st.auto_exposure, st.exposure_us, st.gain_db
+                )
             return self._bindings[spec.camera_id]
         eff_max = compute_effective_max_exposure_us(
             spec.hw_max_exposure_us, spec.fps_hz, max_duty_cycle=spec.max_duty_cycle
