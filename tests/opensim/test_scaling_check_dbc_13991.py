@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Callable
+
 import pytest
 
 from src.engines.physics_engines.opensim.python.tour_matching.scale import (
@@ -9,6 +12,7 @@ from src.engines.physics_engines.opensim.python.tour_matching.scale import (
 )
 from src.engines.physics_engines.opensim.python.tour_matching.scaling_check import (
     ScalingBounds,
+    ScalingCheckMetrics,
     SegmentCheck,
     run_scaling_check,
     verify_scaling_check_metrics,
@@ -19,6 +23,16 @@ from tests.opensim.test_segment_scale import _synthetic_capture
 pytestmark = pytest.mark.unit
 
 CAPTURE_SHA = "a" * 64
+
+# A Python int beyond the float range: float(value) raises OverflowError.
+OVERFLOWING_INT = 10**400
+SEGMENT_FLOATS = (
+    "scale_factor",
+    "measured_length_m",
+    "nominal_length_m",
+    "rigid_residual_m",
+)
+BOUNDS_FLOATS = ("scale_factor_min", "scale_factor_max", "rigid_residual_max_m")
 
 
 @pytest.fixture(scope="module")
@@ -212,3 +226,130 @@ def test_estimate_rejects_bad_evaluation_frames(bad_frames) -> None:
 def test_estimate_rejects_non_capture(bad_capture) -> None:
     with pytest.raises(ValueError, match="TourCapture"):
         estimate_segment_scales(bad_capture)  # type: ignore[arg-type]
+
+
+# --- B1: overflowing integers surface as ValueError, never OverflowError -----
+
+
+@pytest.mark.parametrize("field", BOUNDS_FLOATS)
+def test_bounds_reject_overflowing_int(field: str) -> None:
+    kwargs: dict[str, object] = {
+        "scale_factor_min": 0.85,
+        "scale_factor_max": 1.15,
+        "rigid_residual_max_m": 0.01,
+    }
+    kwargs[field] = OVERFLOWING_INT
+    with pytest.raises(ValueError, match="finite real number"):
+        ScalingBounds(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", SEGMENT_FLOATS)
+def test_segment_check_rejects_overflowing_int(field: str) -> None:
+    kwargs: dict[str, object] = {
+        "scale_factor": 1.0,
+        "measured_length_m": 0.3,
+        "nominal_length_m": 0.3,
+        "rigid_residual_m": 0.0,
+        "provenance": "synthetic",
+        "plausible": True,
+        "reasons": [],
+    }
+    kwargs[field] = OVERFLOWING_INT
+    with pytest.raises(ValueError, match="finite real number"):
+        SegmentCheck(**kwargs)  # type: ignore[arg-type]
+
+
+_JSON_FIELDS: tuple[tuple[str, ...], ...] = (
+    ("bounds", "scale_factor_max"),
+    ("bounds", "rigid_residual_max_m"),
+    *((("segments", "tibia_r", field)) for field in SEGMENT_FLOATS),
+)
+
+
+@pytest.mark.parametrize("path", _JSON_FIELDS, ids=lambda path: "-".join(path))
+def test_model_validate_json_rejects_overflowing_int(
+    path: tuple[str, ...], nominal: dict[str, float]
+) -> None:
+    payload = _metrics(1.0, nominal).model_dump(mode="json")
+    target = payload
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = OVERFLOWING_INT
+    with pytest.raises(ValueError, match="finite real number"):
+        ScalingCheckMetrics.model_validate_json(json.dumps(payload))
+
+
+def test_estimate_rejects_overflowing_nominal_length() -> None:
+    with pytest.raises(ValueError, match="positive finite"):
+        estimate_segment_scales(
+            _synthetic_capture(), nominal_lengths_m={"tibia_r": OVERFLOWING_INT}
+        )
+
+
+# --- B2: verifier re-validates forged post-construction records --------------
+
+
+def _set_segment(metrics: ScalingCheckMetrics, field: str, value: object) -> None:
+    object.__setattr__(metrics.segments["tibia_r"], field, value)
+
+
+def _set_bounds(metrics: ScalingCheckMetrics, field: str, value: object) -> None:
+    object.__setattr__(metrics.bounds, field, value)
+
+
+_FORGERIES: list[tuple[str, Callable[[ScalingCheckMetrics], None]]] = [
+    ("residual-nan", lambda m: _set_segment(m, "rigid_residual_m", float("nan"))),
+    ("residual-inf", lambda m: _set_segment(m, "rigid_residual_m", float("inf"))),
+    ("residual-str", lambda m: _set_segment(m, "rigid_residual_m", "0.0")),
+    ("scale-factor-nan", lambda m: _set_segment(m, "scale_factor", float("nan"))),
+    (
+        "measured-length-inf",
+        lambda m: _set_segment(m, "measured_length_m", float("inf")),
+    ),
+    (
+        "measured-length-overflow-int",
+        lambda m: _set_segment(m, "measured_length_m", OVERFLOWING_INT),
+    ),
+    ("nominal-length-zero", lambda m: _set_segment(m, "nominal_length_m", 0.0)),
+    ("reasons-none", lambda m: _set_segment(m, "reasons", None)),
+    (
+        "bounds-residual-max-inf",
+        lambda m: _set_bounds(m, "rigid_residual_max_m", float("inf")),
+    ),
+    (
+        "bounds-scale-max-nan",
+        lambda m: _set_bounds(m, "scale_factor_max", float("nan")),
+    ),
+    ("bounds-scale-min-zero", lambda m: _set_bounds(m, "scale_factor_min", 0.0)),
+    ("metrics-bounds-str", lambda m: object.__setattr__(m, "bounds", "wide")),
+    (
+        "metrics-failed-segments-none",
+        lambda m: object.__setattr__(m, "failed_segments", None),
+    ),
+    ("metrics-segments-none", lambda m: object.__setattr__(m, "segments", None)),
+]
+
+_FORGE_IDS = [name for name, _ in _FORGERIES]
+_FORGE_FUNCS = [forge for _, forge in _FORGERIES]
+
+
+@pytest.mark.parametrize("forge", _FORGE_FUNCS, ids=_FORGE_IDS)
+def test_verify_rejects_post_construction_forgery(
+    forge: Callable[[ScalingCheckMetrics], None], nominal: dict[str, float]
+) -> None:
+    metrics = _metrics(1.0, nominal)
+    forge(metrics)
+    with pytest.raises(ValueError):
+        verify_scaling_check_metrics(metrics)
+
+
+@pytest.mark.parametrize("forge", _FORGE_FUNCS, ids=_FORGE_IDS)
+def test_write_refuses_post_construction_forgery(
+    forge: Callable[[ScalingCheckMetrics], None], nominal: dict[str, float], tmp_path
+) -> None:
+    metrics = _metrics(1.0, nominal)
+    forge(metrics)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError):
+        write_scaling_check(metrics, out, ud_commit="1" * 40)
+    assert not out.exists()

@@ -28,6 +28,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticSerializationError
 
 from src.engines.physics_engines.opensim.python.tour_matching.scale import (
     estimate_segment_scales,
@@ -58,7 +59,14 @@ def _require_real_number(value: object, field: str) -> object:
     """Reject bool/str/complex/non-numeric and non-finite values (DbC)."""
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValueError(f"{field} must be a finite real number; got {value!r}")
-    if not math.isfinite(float(value)):
+    try:
+        finite = math.isfinite(float(value))
+    except OverflowError:
+        # ints beyond the float range overflow float(); keep the ValueError contract.
+        raise ValueError(
+            f"{field} must be a finite real number; got {value!r}"
+        ) from None
+    if not finite:
         raise ValueError(f"{field} must be a finite real number; got {value!r}")
     return value
 
@@ -221,20 +229,38 @@ def run_scaling_check(
         schema_version=SCALING_CHECK_VERSION,
         acceptance_reference=ACCEPTANCE_REFERENCE,
         capture_sha256=capture_sha256,
-        bounds=bounds,
+        bounds=bounds.model_copy(),
         segments=segments,
         verdict="fail" if failed else "pass",
         failed_segments=failed,
     )
 
 
+def _revalidate(metrics: ScalingCheckMetrics) -> ScalingCheckMetrics:
+    """Re-run pydantic validation over a record; forge/corruption fails closed."""
+    try:
+        return ScalingCheckMetrics.model_validate(metrics.model_dump(warnings=False))
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        PydanticSerializationError,
+    ) as exc:
+        raise ValueError(
+            f"metrics record fails re-validation as a ScalingCheckMetrics: {exc}"
+        ) from exc
+
+
 def verify_scaling_check_metrics(metrics: ScalingCheckMetrics) -> ScalingCheckMetrics:
     """Recompute every derived field of a scaling-check record; reject forgeries.
 
-    Recomputes (relative tolerance ``SCALE_FACTOR_REL_TOL``) scale factors from
-    measured/nominal lengths, per-segment reasons and plausibility from the
-    recorded bounds, and ``failed_segments``/``verdict`` from those. Raises
-    ``ValueError`` naming the mismatched field on any disagreement, so a
+    Re-validates the record (so ``object.__setattr__`` forgeries with NaN/inf,
+    zero/negative lengths, wrong types or a mutated ``DEFAULT_BOUNDS`` fail
+    closed), then recomputes (relative tolerance ``SCALE_FACTOR_REL_TOL``) scale
+    factors from measured/nominal lengths, per-segment reasons and plausibility
+    from the recorded bounds, and ``failed_segments``/``verdict`` from those.
+    Raises ``ValueError`` naming the mismatched field on any disagreement, so a
     hand-edited ``verdict: pass`` cannot launder a failed gate.
 
     Postcondition: returns ``metrics`` unchanged only if it is self-consistent.
@@ -243,6 +269,7 @@ def verify_scaling_check_metrics(metrics: ScalingCheckMetrics) -> ScalingCheckMe
         raise ValueError(
             f"metrics must be a ScalingCheckMetrics; got {type(metrics).__name__}"
         )
+    metrics = _revalidate(metrics)
     if not metrics.segments:
         raise ValueError("segments must be non-empty")
     for name, seg in metrics.segments.items():

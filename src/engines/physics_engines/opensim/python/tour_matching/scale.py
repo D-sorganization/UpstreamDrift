@@ -178,12 +178,20 @@ def _validate_scale_inputs(
             raise ValueError(
                 f"Nominal length keys must be non-empty strings; got {seg!r}"
             )
-        if (
-            isinstance(length, bool)
-            or not isinstance(length, (int, float, np.integer, np.floating))
-            or not math.isfinite(float(length))
-            or float(length) <= 0
+        if isinstance(length, bool) or not isinstance(
+            length, (int, float, np.integer, np.floating)
         ):
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
+            )
+        try:
+            numeric = float(length)
+        except OverflowError:
+            # ints beyond the float range overflow float(); keep the ValueError contract.
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
+            ) from None
+        if not math.isfinite(numeric) or numeric <= 0:
             raise ValueError(
                 f"Nominal length for {seg} must be a positive finite float; got {length!r}"
             )
