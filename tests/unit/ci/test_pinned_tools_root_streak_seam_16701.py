@@ -10,6 +10,8 @@ import pytest
 
 from scripts.ci import pinned_tools_root_streak_seam_16701 as seam
 
+pytestmark = pytest.mark.unit
+
 SEAM_PATH = (
     Path(__file__).resolve().parents[3]
     / "scripts"
