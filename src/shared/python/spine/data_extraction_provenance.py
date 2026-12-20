@@ -165,13 +165,17 @@ def _is_page_loc(loc: str) -> bool:
     if not matches:
         return False
     for match in matches:
-        # A decimal page token ("p. 4.5") is not an integer printed page;
-        # the regex captures only its integer head, so reject a digit
-        # immediately following a '.' at the end of the match.
+        # A decimal page token ("p. 4.5" / "p. 4,5") is not an integer
+        # printed page; the regex captures only its integer head, so reject
+        # a digit immediately following a '.' or ',' at the match end. Page
+        # digits must be ASCII: ``\d``/``int()`` also accept non-ASCII
+        # decimal digits, which never appear in a printed locator.
         tail = loc[match.end() : match.end() + 2]
-        if len(tail) == 2 and tail[0] == "." and tail[1].isdigit():
+        if len(tail) == 2 and tail[0] in ".," and tail[1].isdigit():
             return False
         start_s, end_s = match.groups()
+        if not start_s.isascii() or (end_s is not None and not end_s.isascii()):
+            return False
         if len(start_s) > 20 or (end_s and len(end_s) > 20):
             return False
         start = int(start_s)
