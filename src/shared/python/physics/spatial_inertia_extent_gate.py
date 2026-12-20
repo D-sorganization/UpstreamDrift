@@ -658,6 +658,7 @@ def _check_extent_audit(audit: ExtentParityAudit) -> None:
             HeldAssetBoundaryError,
             audit.asset_relpath,
         )
+        _validate_repo_relative_asset_path(audit.asset_relpath)
         _req(
             err <= TOL,
             f"receipt: parity error {err} exceeds tolerance for {audit.asset_relpath}",

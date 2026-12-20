@@ -1195,6 +1195,50 @@ def test_audit3028_unsafe_asset_paths_fail_closed(bad_path: str) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "../assets/box.xml",
+        "C:/repo/assets/box.xml",
+        "\\\\server\\share\\box.xml",
+        "/abs/assets/box.xml",
+        "assets/DRIVER~1.XML",
+    ],
+    ids=["parent", "drive", "unc", "absolute", "short-name"],
+)
+def test_audit3028_receipt_refuses_unsafe_verified_paths(bad_path: str) -> None:
+    """P1-3 at the receipt layer: forged VERIFIED audits must not seal ready."""
+    inertia = (SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),)
+    forged = (ExtentParityAudit(bad_path, "box", "VERIFIED", 0.0),)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=inertia,
+            extent_audits=forged,
+            rotational_ke_samples_j=(0.0,),
+        )
+    draft = SpatialRigorReceiptV1(
+        "spatial_rigor_receipt_v1",
+        FRAME_ID,
+        UNITS,
+        inertia,
+        forged,
+        (0.0,),
+        (),
+        True,
+        "",
+    )
+    sealed = replace(
+        draft,
+        receipt_sha256=hashlib.sha256(
+            draft.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Sealed forged receipt verified True for {bad_path!r}",
+    )
+
+
 def test_audit3028_held_stem_survives_parent_segments() -> None:
     """P1-3: a path that opens the held file through .. must still be held."""
     with pytest.raises(HeldAssetBoundaryError):
