@@ -544,7 +544,9 @@ def _block_units(data: dict[str, Any], key: str) -> tuple[str, ...]:
     raw_unit = data.get("unit")
     _check(raw_unit is not None, f"{key}: unit must not be null")
     _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
-    utok = str(raw_unit).strip()
+    # Exact match only: a whitespace-padded token is not canonical and
+    # must fail closed rather than be silently stripped into one.
+    utok = str(raw_unit)
     _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
     return (utok,)
 

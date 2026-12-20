@@ -295,6 +295,15 @@ def test_json_unknown_unit_fails_closed_instead_of_coercion(tmp_path: Path) -> N
         audit_repo_data_extraction(_write_json_doc(tmp_path, coerced))
 
 
+@pytest.mark.parametrize("unit", ["N ", " N", "N\n", "\tNm"])
+def test_json_whitespace_padded_unit_fails_closed_instead_of_stripping(
+    tmp_path: Path, unit: str
+) -> None:
+    padded = _json_block(unit=unit)
+    with pytest.raises(ProvenanceValidationError, match="unit"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, padded))
+
+
 def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> None:
     empty = _json_block(rows=[])
     with pytest.raises(ProvenanceValidationError, match="lim2012"):
