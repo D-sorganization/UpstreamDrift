@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0.0",
+  "labels": {
+    "mode": {"jargon_term": "Mode", "plain_label": "Capture Workflow", "tooltip": "Choose guided Simple setup or full Advanced camera controls."},
+    "views": {"jargon_term": "Views", "plain_label": "Camera Angles", "tooltip": "Select which synchronized camera angles appear in the live preview."},
+    "gain": {"jargon_term": "Gain", "plain_label": "Sensor Brightness (dB)", "tooltip": "Amplifies sensor brightness in decibels (dB); higher dB adds image noise."},
+    "auto_exposure": {"jargon_term": "Auto-exposure", "plain_label": "Auto Shutter Speed", "tooltip": "Automatically adjusts shutter time (ms / us); turn off for fixed manual shutter."},
+    "proxies": {"jargon_term": "Proxies", "plain_label": "Preview Clips", "tooltip": "Lightweight lower-resolution video copies used for fast scrubbing and review."},
+    "ingest": {"jargon_term": "Ingest", "plain_label": "Import & Sync", "tooltip": "Copy recorded camera files into the session folder and align timestamps."},
+    "plan": {"jargon_term": "Plan", "plain_label": "Session Setup", "tooltip": "Define the camera count, frame rate, and calibration targets before recording."},
+    "reconstruct": {"jargon_term": "Reconstruct", "plain_label": "Build 3D Motion", "tooltip": "Triangulate 2D camera detections into 3D body and club trajectories."},
+    "kinetics": {"jargon_term": "Kinetics", "plain_label": "Forces & Torques", "tooltip": "Compute joint moments, ground reaction forces, and energy transfer metrics."},
+    "provenance": {"jargon_term": "Provenance", "plain_label": "Audit Trail", "tooltip": "Record software versions, calibration hashes, and settings used for this take."}
+  }
+}
