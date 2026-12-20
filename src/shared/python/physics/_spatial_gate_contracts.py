@@ -168,7 +168,11 @@ def _contains_bool_element(
         seq_val = cast(Any, val)
         try:
             children = [seq_val[i] for i in range(len(seq_val))]
-        except (TypeError, KeyError, IndexError):
+        except SpatialGateContractError:
+            raise
+        except Exception:
+            # A hostile sequence protocol may raise anything; fall through so
+            # the np.asarray coercion below fails closed as a contract error.
             return False
     else:
         return False
@@ -186,6 +190,9 @@ def _contains_bool_element(
 
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
+    # np.asarray silently drops a MaskedArray's mask and exposes the hidden
+    # data, so masked input is refused instead of being unmasked.
+    _req(not isinstance(val, np.ma.MaskedArray), f"{name} must not be masked")
     _req(
         not _contains_bool_element(val),
         f"{name} must not contain bool elements",
@@ -193,12 +200,16 @@ def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.fl
     )
     try:
         raw = np.asarray(val)
-    except (TypeError, ValueError) as exc:
-        # Ragged input raises before any dtype/shape guard can run, so it must be
-        # re-raised as the contract error instead of leaking a bare ValueError.
+    except SpatialGateContractError:
+        raise
+    except Exception as exc:
+        # Ragged input raises before any dtype/shape guard can run, and hostile
+        # __array__ implementations may raise anything, so every coercion
+        # failure is re-raised as the contract error, never leaked raw.
         raise SpatialGateContractError(
             f"{name} is not a homogeneous array", val
         ) from exc
+    _req(not isinstance(raw, np.ma.MaskedArray), f"{name} must not be masked")
     _req(raw.dtype not in (np.bool_, object), f"{name} bad dtype {raw.dtype}")
     is_real = np.issubdtype(raw.dtype, np.number) and not np.issubdtype(
         raw.dtype, np.complexfloating
@@ -262,6 +273,13 @@ def _validate_repo_relative_asset_path(asset_relpath: str) -> None:
     _req(
         ".." not in parts,
         "asset_relpath must not contain parent segments",
+        val=raw,
+    )
+    # A directory spelling (".", "./", "models/", "models/.") names no file
+    # asset, so it cannot seal a VERIFIED parity audit.
+    _req(
+        parts[-1] not in ("", ".", ".."),
+        "asset_relpath must name a file asset",
         val=raw,
     )
     for part in parts:

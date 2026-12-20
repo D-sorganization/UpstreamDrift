@@ -335,7 +335,7 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
     mass = _real_float("mass_kg", audit.mass_kg)
     moments = audit.principal_moments_kgm2
     _req(
-        isinstance(moments, (tuple, list)) and len(moments) == 3,
+        isinstance(moments, tuple) and len(moments) == 3,
         f"receipt: bad principal moments for {name}",
     )
     vals = tuple(_real_float("principal_moment", m) for m in moments)
@@ -433,8 +433,8 @@ def _validated_receipt_contents(
         ("active_holds", active_holds),
     ):
         _req(
-            isinstance(seq, (tuple, list)),
-            f"{label} must be a sequence of audits or samples",
+            isinstance(seq, tuple),
+            f"{label} must be a tuple of audits or samples",
             val=type(seq).__name__,
         )
     inertia_items = tuple(cast(Any, inertia_audits))

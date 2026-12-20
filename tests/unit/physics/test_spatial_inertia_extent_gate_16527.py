@@ -1559,3 +1559,114 @@ def test_scalar_real_float_refuses_lossy_int_and_float16() -> None:
                 extent_audits=extent,
                 rotational_ke_samples_j=(cast(Any, bad_ke),),
             )
+
+
+class _HostileLenGetItem:
+    """Wrong-type object whose sequence protocol raises a bare RuntimeError."""
+
+    def __len__(self) -> int:
+        raise RuntimeError("hostile __len__")
+
+    def __getitem__(self, index: int) -> float:
+        raise RuntimeError("hostile __getitem__")
+
+
+class _HostileArray:
+    """Wrong-type object whose __array__ raises a bare RuntimeError."""
+
+    def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        raise RuntimeError("hostile __array__")
+
+
+def test_review_hostile_sequence_objects_fail_closed_as_contract() -> None:
+    """Hostile __len__/__getitem__/__array__ must not leak raw errors from any entrypoint."""
+    eye = np.eye(3, dtype=np.float64)
+    for hostile in (_HostileLenGetItem(), _HostileArray()):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia("link", 1.0, cast(Any, hostile))
+        with pytest.raises(SpatialGateContractError):
+            compute_rotated_rotational_ke_j(cast(Any, hostile), eye, [1.0, 0.0, 0.0])
+        with pytest.raises(SpatialGateContractError):
+            validate_floating_base_pose(cast(Any, hostile), [1.0, 0.0, 0.0, 0.0])
+
+
+def test_review_masked_arrays_refused_not_unmasked() -> None:
+    """Masked entries must never be silently replaced by their underlying data."""
+    masked_eye = np.ma.masked_array(
+        np.eye(3, dtype=np.float64), mask=np.eye(3, dtype=bool)
+    )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("link", 1.0, cast(Any, masked_eye))
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64), cast(Any, masked_eye), [1.0, 0.0, 0.0]
+        )
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(
+            cast(Any, np.ma.masked_array([0.0, 0.0, 1.0], mask=[True, False, False])),
+            [1.0, 0.0, 0.0, 0.0],
+        )
+
+
+def test_review_degenerate_asset_paths_are_not_file_assets() -> None:
+    """Directory spellings ('.', './', trailing slash) cannot seal a VERIFIED audit."""
+    for degenerate in (".", "./", "models/", "models/."):
+        with pytest.raises(SpatialGateContractError):
+            verify_urdf_mjcf_extent_parity(
+                "box",
+                [1.0, 1.0, 1.0],
+                [0.5, 0.5, 0.5],
+                asset_relpath=degenerate,
+            )
+
+
+def test_review_receipt_containers_must_be_tuples_not_lists() -> None:
+    """Declared tuple-typed receipt fields must refuse list spellings in builder and verifier."""
+    inertia = (SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),)
+    extent = (ExtentParityAudit("assets/box.xml", "box", "VERIFIED", 0.0),)
+    honest = build_spatial_rigor_receipt(
+        inertia_audits=inertia,
+        extent_audits=extent,
+        rotational_ke_samples_j=(0.0,),
+    )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=cast(Any, list(inertia)),
+            extent_audits=extent,
+            rotational_ke_samples_j=(0.0,),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=inertia,
+            extent_audits=extent,
+            rotational_ke_samples_j=cast(Any, [0.0]),
+        )
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(
+                SpatialInertiaAudit(
+                    "link", 1.0, cast(Any, [0.1, 0.1, 0.15]), 0.05, True
+                ),
+            ),
+            extent_audits=extent,
+            rotational_ke_samples_j=(0.0,),
+        )
+    forged = replace(
+        honest,
+        inertia_audits=cast(Any, list(inertia)),
+        rotational_ke_samples_j=cast(Any, [0.0]),
+    )
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "List-container forged receipt verified True",
+    )
+    forged_moments = replace(
+        honest,
+        inertia_audits=(
+            SpatialInertiaAudit("link", 1.0, cast(Any, [0.1, 0.1, 0.15]), 0.05, True),
+        ),
+    )
+    _check(
+        verify_spatial_receipt_digest(forged_moments) is False,
+        "List-moments forged receipt verified True",
+    )
