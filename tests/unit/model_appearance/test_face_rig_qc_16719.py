@@ -11,6 +11,8 @@ from src.shared.python.model_appearance.face_rig_qc import (
 )
 from src.shared.python.model_appearance.head_identity import HeadIdentity
 
+pytestmark = pytest.mark.unit
+
 # A six-vertex canonical head strip (head lengths): chin/jaw low at large x,
 # scalp high, neck at the origin side. x forward, y left, z up.
 BIND = np.array(
