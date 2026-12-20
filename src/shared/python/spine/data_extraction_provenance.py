@@ -289,10 +289,11 @@ def _rows_in_numeric_count(
     if not isinstance(name, str) or not name.strip():
         return 0
     _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
+    _check(name == name.strip(), f"{key}: rows_in {name!r} is not an exact path")
     if base_dir is None:
         raise ProvenanceValidationError(f"{key}: rows_in {name!r} cannot be verified")
     root = base_dir.resolve()
-    rel = Path(name.strip())
+    rel = Path(name)
     target = (root / rel).resolve()
     _check(
         not rel.is_absolute() and target.is_relative_to(root),
@@ -516,13 +517,13 @@ def _check_optional_block_meta(
     if "pages" in data:
         pages = data["pages"]
         _check(
-            isinstance(pages, str) and bool(pages.strip()),
-            f"{key}: pages must be a non-empty string",
+            isinstance(pages, str) and bool(pages.strip()) and pages == pages.strip(),
+            f"{key}: pages must be a non-empty unpadded string",
         )
     if "page_leaf" in data and data["page_leaf"] is not None:
         leaf = data["page_leaf"]
         valid_leaf = (type(leaf) is int and 1 <= leaf <= _MAX_SAFE_INT) or (
-            isinstance(leaf, str) and bool(leaf.strip())
+            isinstance(leaf, str) and bool(leaf.strip()) and leaf == leaf.strip()
         )
         _check(valid_leaf, f"{key}: page_leaf must be a positive int, str, or null")
     if "sign_convention" in data:
@@ -533,6 +534,7 @@ def _check_optional_block_meta(
             and all(
                 isinstance(k, str)
                 and bool(k.strip())
+                and k == k.strip()
                 and type(v) is int
                 and v in (-1, 1)
                 for k, v in sc.items()

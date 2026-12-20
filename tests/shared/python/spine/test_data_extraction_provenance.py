@@ -917,6 +917,12 @@ def test_json_owner_action_requires_matching_year_for_source_id(
         {"sign_convention": {"compression": 0}},
         {"sign_convention": {"compression": 1.0}},
         {"sign_convention": {"": 1}},
+        {"pages": " 197-211"},
+        {"pages": "197-211 "},
+        {"page_leaf": " 207"},
+        {"page_leaf": "leaf207 "},
+        {"sign_convention": {" compression": -1}},
+        {"sign_convention": {"compression ": -1}},
     ],
 )
 def test_json_optional_meta_fields_fail_closed(
@@ -946,6 +952,21 @@ def test_json_optional_meta_nulls_and_valid_values(tmp_path: Path) -> None:
     valid_with_int_leaf = _json_block(pages="197-211", page_leaf=207)
     report2 = audit_repo_data_extraction(_write_json_doc(tmp_path, valid_with_int_leaf))
     assert len(report2.blocks) == 1
+
+
+@pytest.mark.parametrize(
+    "padded_name", [" lim_extraction.md", "lim_extraction.md ", "\tlim_extraction.md"]
+)
+def test_json_rows_in_whitespace_padded_name_fails_closed(
+    tmp_path: Path, padded_name: str
+) -> None:
+    sibling = tmp_path / "lim_extraction.md"
+    sibling.write_text(
+        "# Lim 2012\n\n| a | b |\n| --- | --- |\n| x | 1.5 |\n", encoding="utf-8"
+    )
+    block = _json_block(rows=[], rows_in=padded_name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
 def test_json_missing_rows_key_fails_closed(tmp_path: Path) -> None:
