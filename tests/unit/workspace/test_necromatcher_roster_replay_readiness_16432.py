@@ -500,6 +500,15 @@ def test_audit_p2_1_roster_validates_each_slot_exactly_once(
     assert calls == [slot.golfer_slug]
 
 
+def test_audit_p0_1_masked_array_cannot_seal_missing_grip_entries() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    masked_grip = np.ma.masked_array(np.full(30, 0.004), mask=[True] + [False] * 29)
+    clip = dataclasses.replace(base, lead_grip_error_m=masked_grip)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
 def test_audit_p0_2_refuses_time_origin_below_bounded_epoch() -> None:
     slot = _make_slot(0)
     base = _make_replay_clip(nq=slot.expected_nq)

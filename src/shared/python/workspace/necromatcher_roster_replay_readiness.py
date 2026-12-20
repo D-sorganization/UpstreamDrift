@@ -228,10 +228,17 @@ def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
         f"{name} must be a numeric array or sequence",
     )
     _req(not _has_bool(arr), f"{name} must not contain bool elements")
+    # A masked array would silently drop its mask on float64 coercion,
+    # sealing missing entries as measured values.
+    _req(
+        not np.ma.isMaskedArray(arr),
+        f"{name} must not be a masked array",
+    )
     try:
         raw = np.asarray(arr)
     except (TypeError, ValueError, OverflowError) as exc:
         raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
+    _req(not np.ma.isMaskedArray(raw), f"{name} must not be a masked array")
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
     if raw.dtype.kind == "O":
         _req(
