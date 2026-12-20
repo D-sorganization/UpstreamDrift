@@ -364,3 +364,15 @@ def test_verifier_returns_false_never_raises_on_array_typed_fields() -> None:
             vr(r(rec, **fields)) is False,  # type: ignore[arg-type]
             f"Array-typed receipt field must fail closed: {fields}",
         )
+
+
+def test_evaluate_rejects_array_typed_frame_id_with_contract_error() -> None:
+    """Array-typed trace frame_id must fail closed, not leak bool/JSON errors."""
+    anc = _base_trace("mujoco")
+    rep = _base_trace("pinocchio")
+    for bad_frame in (
+        np.array(["z_up_rh"]),
+        np.array(["z_up_rh", "extra"]),
+    ):
+        with pytest.raises(g.CrossEngineContextMismatchError):
+            ev(r(anc, frame_id=bad_frame), rep)  # type: ignore[arg-type]

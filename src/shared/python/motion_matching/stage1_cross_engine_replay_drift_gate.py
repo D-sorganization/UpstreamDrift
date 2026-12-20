@@ -372,7 +372,11 @@ def _validate_trace(
         ):
             raise CrossEngineContractError(f"{lbl}.q quaternion slice not unit norm")
     g_ref = np.asarray(CANONICAL_GRAVITY_M_S2)
-    if tr.frame_id != "z_up_rh" or not _within_scaled(g_v, g_ref):
+    if (
+        not isinstance(tr.frame_id, str)
+        or tr.frame_id != "z_up_rh"
+        or not _within_scaled(g_v, g_ref)
+    ):
         raise CrossEngineContextMismatchError(f"{lbl} frame or gravity non-canonical")
     _req_sha(tr.model_sha256, "model_sha256")
     _req_sha(tr.capture_sha256, "capture_sha256")
