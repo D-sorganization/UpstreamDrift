@@ -165,6 +165,7 @@ def _f64_vec(arr: Any, name: str, n: int) -> np.ndarray:
         or not bool(np.all(np.isfinite(raw)))
     ):
         raise R10StagingContractError(f"{name} invalid array")
+    # Exact round-trip: int(float(x)) == x iff x is representable in float64.
     if np.issubdtype(raw.dtype, np.integer) and any(
         int(float(x)) != int(x) for x in raw.flat
     ):
@@ -479,7 +480,10 @@ def build_r10_staging_manifest(
     )
 
 
-def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
+def _manifest_invariants_hold(
+    manifest: R10StagingIngestManifestV1,
+    expected_driver_head_sha256: object = None,
+) -> bool:
     """Re-check the staging-only invariants a forged, resealed body can flip."""
     if manifest.schema_version != SCHEMA_VERSION:
         return False
@@ -496,6 +500,14 @@ def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
         return False
     if pinned == EMPTY_SHA256:
         return False
+    if expected_driver_head_sha256 is not None:
+        if (
+            not isinstance(expected_driver_head_sha256, str)
+            or not _SHA_RE.match(expected_driver_head_sha256)
+            or expected_driver_head_sha256 == EMPTY_SHA256
+            or not hmac.compare_digest(expected_driver_head_sha256, pinned)
+        ):
+            return False
     clubs = manifest.clubs
     if not isinstance(clubs, Mapping):
         return False
@@ -509,7 +521,11 @@ def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
     return True
 
 
-def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
+def verify_r10_staging_manifest_digest(
+    manifest: R10StagingIngestManifestV1,
+    *,
+    expected_driver_head_sha256: str | None = None,
+) -> bool:
     """Verify the manifest SHA-256 seal and the staging-only invariants.
 
     The seal is an unkeyed digest, so a payload can be resealed after editing;
@@ -517,6 +533,11 @@ def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> 
     sealed body. Returns ``False`` for a malformed seal, an unserialisable
     payload, or any invariant the body no longer satisfies; raises
     ``R10StagingContractError`` only when ``manifest`` is not a manifest.
+
+    ``expected_driver_head_sha256`` optionally pins the held driver head: a
+    resealed body that swaps both the pinned field and the driver clubhead
+    digest is self-consistent without it, so callers that must prove the
+    held head is unchanged should supply the expected digest.
     """
     if not isinstance(manifest, R10StagingIngestManifestV1):
         raise R10StagingContractError("manifest must be R10StagingIngestManifestV1")
@@ -531,18 +552,25 @@ def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> 
         return False
     if not hmac.compare_digest(digest, seal):
         return False
-    return _manifest_invariants_hold(manifest)
+    return _manifest_invariants_hold(manifest, expected_driver_head_sha256)
 
 
 def write_r10_staging_manifest(
-    manifest: R10StagingIngestManifestV1, output_path: Path, *, staging_root: Path
+    manifest: R10StagingIngestManifestV1,
+    output_path: Path,
+    *,
+    staging_root: Path,
+    expected_driver_head_sha256: str | None = None,
 ) -> Path:
     """Atomically write a verified R10 staging manifest under ``staging_root``.
 
     ``output_path`` must resolve inside ``staging_root``; a destination outside
     it raises ``R10StagingPathError`` before any directory is created.
+    ``expected_driver_head_sha256`` is forwarded to the verifier.
     """
-    if not verify_r10_staging_manifest_digest(manifest):
+    if not verify_r10_staging_manifest_digest(
+        manifest, expected_driver_head_sha256=expected_driver_head_sha256
+    ):
         raise R10StagingContractError("invalid manifest digest")
     if not isinstance(output_path, Path):
         raise R10StagingPathError("output_path must be pathlib.Path", output_path)

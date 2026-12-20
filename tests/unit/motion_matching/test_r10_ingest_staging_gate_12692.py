@@ -624,3 +624,97 @@ def test_lossy_int_scalar_raises_the_contract_error() -> None:
 def test_staging_path_rejects_dot_segment() -> None:
     with pytest.raises(g.R10StagingPathError):
         g._staging_path("staging/r10/./bundles/x.npz", "p")
+
+
+def _resealed_pinned_swap() -> g.R10StagingIngestManifestV1:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    forged = _reseal(
+        m,
+        pinned_driver_head_sha256="f" * 64,
+        clubs={
+            **m.clubs,
+            "canonical_driver": {
+                **m.clubs["canonical_driver"],
+                "clubhead_asset_sha256": "f" * 64,
+            },
+        },
+    )
+    return forged
+
+
+def test_verify_expected_driver_head_rejects_resealed_pinned_swap(
+    tmp_path: Path,
+) -> None:
+    forged = _resealed_pinned_swap()
+    # Self-consistent reseal passes without an expected pin (documented
+    # limitation); an expected pin proves the #12692 held head is unchanged.
+    assert g.verify_r10_staging_manifest_digest(forged) is True
+    assert (
+        g.verify_r10_staging_manifest_digest(
+            forged, expected_driver_head_sha256=PINNED_SHA
+        )
+        is False
+    )
+    assert (
+        g.verify_r10_staging_manifest_digest(
+            forged, expected_driver_head_sha256="f" * 64
+        )
+        is True
+    )
+    with pytest.raises(g.R10StagingContractError):
+        g.write_r10_staging_manifest(
+            forged,
+            tmp_path / "staging" / "MANIFEST.json",
+            staging_root=tmp_path / "staging",
+            expected_driver_head_sha256=PINNED_SHA,
+        )
+    written = g.write_r10_staging_manifest(
+        forged,
+        tmp_path / "staging" / "MANIFEST.json",
+        staging_root=tmp_path / "staging",
+        expected_driver_head_sha256="f" * 64,
+    )
+    assert written.is_file()
+
+
+@pytest.mark.parametrize(
+    "bad_expected",
+    [
+        True,
+        5,
+        1.5,
+        float("nan"),
+        float("inf"),
+        ["1" * 64],
+        g.EMPTY_SHA256,
+        "1" * 63,
+        "1" * 65,
+        "G" * 64,
+        "1" * 64 + "\n",
+        "",
+    ],
+)
+def test_verify_expected_driver_head_rejects_malformed_values(
+    bad_expected: object,
+) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    assert (
+        g.verify_r10_staging_manifest_digest(
+            m, expected_driver_head_sha256=cast(Any, bad_expected)
+        )
+        is False
+    )
+
+
+def test_verify_expected_driver_head_accepts_matching_pin() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    assert (
+        g.verify_r10_staging_manifest_digest(m, expected_driver_head_sha256=PINNED_SHA)
+        is True
+    )
+    assert (
+        g.verify_r10_staging_manifest_digest(
+            m, expected_driver_head_sha256=g.EMPTY_SHA256
+        )
+        is False
+    )
