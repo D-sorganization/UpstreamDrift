@@ -956,3 +956,67 @@ def test_json_missing_rows_key_fails_closed(tmp_path: Path) -> None:
     )
     with pytest.raises(ProvenanceValidationError, match="rows"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, missing_rows))
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "lim2012:",
+        ":t1",
+        "lim2012:t1:extra",
+        "lim2012::t1",
+        " lim2012:t1",
+        "lim2012:t1 ",
+        "lim2012: t1",
+        "lim2012 :t1",
+    ],
+)
+def test_forged_report_malformed_citation_key_fails_closed(bad_key: str) -> None:
+    # A JSON-path citation_key is exactly ``source_id:table_id`` with both
+    # segments non-empty and unpadded; a forged record using any other shape
+    # must not count toward the mandatory-source verdict.
+    block = CitationBlockProvenance(
+        bad_key, "10.1234/a", "Table 1, p. 1", ("N",), True, 1, True
+    )
+    with pytest.raises(ProvenanceValidationError, match="citation_key"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"table_id": ":"},
+        {"table_id": "T1:extra"},
+        {"table_id": " T1"},
+        {"table_id": "T1 "},
+        {"source_id": " lim2012"},
+        {"source_id": "lim2012 "},
+        {"source_id": "lim:2012"},
+    ],
+)
+def test_json_block_identity_tokens_fail_closed(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    # Identity tokens are exact identifiers: padding or an embedded
+    # separator must not be silently stripped/coerced into a valid key.
+    block = _json_block(**overrides)
+    with pytest.raises(ProvenanceValidationError, match="source_id|table_id"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "padded_doi",
+    [
+        " 10.1080/14763141.2012.670662",
+        "10.1080/14763141.2012.670662 ",
+        "10.1080/14763141.2012.670662\n",
+    ],
+)
+def test_json_inline_doi_whitespace_padded_fails_closed(
+    tmp_path: Path, padded_doi: str
+) -> None:
+    # Exact-token rule (same as the canonical-unit gate): a padded inline
+    # DOI is not the Source Index DOI and must fail closed, not be stripped.
+    block = _json_block(doi=padded_doi)
+    with pytest.raises(ProvenanceValidationError, match="DOI"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))

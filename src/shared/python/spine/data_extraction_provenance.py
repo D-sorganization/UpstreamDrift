@@ -469,6 +469,16 @@ def _block_identity(data: dict[str, Any]) -> tuple[str, str]:
     _check(isinstance(tid_raw, str), "table_id must be a string")
     _check(bool(sid_raw.strip()), "source_id must be non-empty")
     _check(bool(tid_raw.strip()), "table_id must be non-empty")
+    # Exact-token rule: identity segments are never silently stripped or
+    # split on an embedded separator into a different citation_key.
+    _check(
+        sid_raw == sid_raw.strip() and ":" not in sid_raw,
+        "source_id must be an exact unpadded token without ':'",
+    )
+    _check(
+        tid_raw == tid_raw.strip() and ":" not in tid_raw,
+        "table_id must be an exact unpadded token without ':'",
+    )
     key = f"{sid_raw}:{tid_raw}"
     unknown_keys = sorted(set(data) - _JSON_BLOCK_KEYS)
     _check(not unknown_keys, f"{key}: unknown JSON key(s) {unknown_keys!r}")
@@ -482,7 +492,7 @@ def _block_doi(data: dict[str, Any], key: str, sid: str, dois: dict[str, str]) -
     if "doi" in data:
         inline_doi = data["doi"]
         _check(
-            isinstance(inline_doi, str) and inline_doi.strip() == doi,
+            isinstance(inline_doi, str) and inline_doi == doi,
             f"{key}: inline DOI {inline_doi!r} does not match Source Index {doi!r}",
         )
     return doi
@@ -717,6 +727,15 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
     _check(isinstance(block, CitationBlockProvenance), "bad report block type")
     ck = block.citation_key
     _check(isinstance(ck, str) and bool(ck.strip()), f"{ck!r}: empty citation_key")
+    # Recompute the key shape: a colon-bearing key is exactly
+    # ``source_id:table_id`` (one colon, both segments non-empty/unpadded);
+    # a colon-free Markdown key is a single unpadded segment.
+    key_segments = ck.split(":")
+    _check(
+        len(key_segments) <= 2
+        and all(seg and seg == seg.strip() for seg in key_segments),
+        f"{ck!r}: malformed citation_key",
+    )
     _check(ck not in seen_keys, f"{ck!r}: duplicate citation block")
     seen_keys.add(ck)
     source_id = ck.split(":", 1)[0].strip()
