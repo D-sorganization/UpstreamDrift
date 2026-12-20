@@ -1232,3 +1232,31 @@ def test_forged_report_bad_page_locator_fails_closed(locator: str) -> None:
     )
     with pytest.raises(ProvenanceValidationError, match="lim2012"):
         is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "Table 1, p. 4.5",
+        "Table 1, page 4.5",
+        "Table 1, pp. 4-5.5",
+    ],
+)
+def test_json_locator_decimal_page_fails_closed(locator: str, tmp_path: Path) -> None:
+    block = _json_block(locator=locator)
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_forged_report_decimal_page_locator_fails_closed() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        "Table 1, p. 4.5",
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))

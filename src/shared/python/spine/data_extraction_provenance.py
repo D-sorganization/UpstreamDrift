@@ -161,10 +161,17 @@ def _is_page_loc(loc: str) -> bool:
     # zero ("pp. 4-0"). Digit
     # length is checked before int() so absurd tokens fail closed here
     # instead of tripping the interpreter's int-conversion limit.
-    matches = _PAGE_NUM_RE.findall(loc)
+    matches = list(_PAGE_NUM_RE.finditer(loc))
     if not matches:
         return False
-    for start_s, end_s in matches:
+    for match in matches:
+        # A decimal page token ("p. 4.5") is not an integer printed page;
+        # the regex captures only its integer head, so reject a digit
+        # immediately following a '.' at the end of the match.
+        tail = loc[match.end() : match.end() + 2]
+        if len(tail) == 2 and tail[0] == "." and tail[1].isdigit():
+            return False
+        start_s, end_s = match.groups()
         if len(start_s) > 20 or (end_s and len(end_s) > 20):
             return False
         start = int(start_s)
