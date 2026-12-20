@@ -440,6 +440,7 @@ class SanitizedC3DMetadataV1:
         return text
 
     def normalized_anthropometry(self) -> NormalizedAnthropometryV1:
+        """Return baseline scales and 16-segment masses for this record."""
         return normalize_anthropometry(self.height_m, self.mass_kg, self.baseline_id)
 
 
