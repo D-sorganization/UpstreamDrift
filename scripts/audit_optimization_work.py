@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,37 +68,51 @@ def audit_joint_work(
             raise ValueError("derived power must be finite")
         left, right = power[:-1], power[1:]
         positive_left, positive_right = np.maximum(left, 0), np.maximum(right, 0)
-        area = (positive_left / 2 + positive_right / 2) * dt
+        negative_left, negative_right = np.maximum(-left, 0), np.maximum(-right, 0)
         crossing = ((left < 0) & (right > 0)) | ((left > 0) & (right < 0))
-        # Fraction of each crossing interval on the positive side. Scaling
-        # avoids overflow when adding large opposite-sign endpoint magnitudes.
+        # Fraction of each crossing interval on each side. Scaling avoids
+        # overflow when adding large opposite-sign endpoint magnitudes.
+        # Accumulating the negative side directly keeps it <= 0 exactly;
+        # signed - positive can round to a positive value beside large
+        # positive work.
         scale = np.maximum(np.abs(left), np.abs(right))
         scale = np.where(scale == 0, 1, scale)
-        fraction = (positive_left / scale + positive_right / scale) / (
-            np.abs(left) / scale + np.abs(right) / scale
+        denominator = np.abs(left) / scale + np.abs(right) / scale
+        positive_area = (positive_left / 2 + positive_right / 2) * dt
+        positive_fraction = (positive_left / scale + positive_right / scale) / (
+            denominator
         )
-        area = np.where(crossing, area * fraction, area)
-        positive = np.sum(area, axis=0)
+        positive_area = np.where(
+            crossing, positive_area * positive_fraction, positive_area
+        )
+        negative_area = (negative_left / 2 + negative_right / 2) * dt
+        negative_fraction = (negative_left / scale + negative_right / scale) / (
+            denominator
+        )
+        negative_area = np.where(
+            crossing, negative_area * negative_fraction, negative_area
+        )
+        positive = np.sum(positive_area, axis=0)
+        negative = -np.sum(negative_area, axis=0)
         signed = np.sum((left / 2 + right / 2) * dt, axis=0)
-        negative = signed - positive
         total = np.sum(positive)
     if not all(np.all(np.isfinite(v)) for v in (positive, signed, negative, total)):
         raise ValueError("integrated work must be finite")
     return JointWorkAudit(signed, positive, negative)
 
 
-def main() -> None:
-    """Load an integrity-checked Solution Bundle and emit a strict JSON audit."""
+def main(argv: Sequence[str] | None = None) -> int:
+    """Emit a strict JSON audit; return 0, or exit 2 on invalid input."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
-    args = parser.parse_args()
-    bundle = load_solution_bundle(args.bundle)
-    arrays = bundle.arrays
-    audit = audit_joint_work(
-        arrays["time"], arrays["tau_applied"], arrays["qd_rollout"]
-    )
-    print(
-        json.dumps(
+    args = parser.parse_args(argv)
+    try:
+        bundle = load_solution_bundle(args.bundle)
+        arrays = bundle.arrays
+        audit = audit_joint_work(
+            arrays["time"], arrays["tau_applied"], arrays["qd_rollout"]
+        )
+        output = json.dumps(
             {
                 "solution_id": bundle.solution_id,
                 "joint_order": bundle.joint_order,
@@ -111,8 +126,11 @@ def main() -> None:
             },
             allow_nan=False,
         )
-    )
+    except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+        parser.error(str(exc))
+    print(output)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
