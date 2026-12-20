@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 import numpy as np
 
@@ -17,6 +18,11 @@ ISB_Y_UP_TO_Z_UP_SO3: Final[np.ndarray] = np.array(
     [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64
 )
 ISB_Y_UP_TO_Z_UP_SO3.setflags(write=False)
+
+MAX_ISOMETRIC_FORCE_CEILING_N: Final[float] = 5.0e4
+MAX_MOMENT_ARM_ABS_M: Final[float] = 1.0
+MAX_KINEMATIC_COORD_ABS: Final[float] = 1.0e150
+_MAX_CONTAINER_DEPTH: Final[int] = 8
 
 
 class ContinuationContractError(ContractViolationError, ValueError):
@@ -72,29 +78,59 @@ def _f64(val: Any, name: str) -> float:
         _req(False, f"{name} overflow")
         raise
     _req(math.isfinite(out), f"{name} not finite")
-    return out
+    return 0.0 if out == 0.0 else out
+
+
+def _check_leaf(x: Any, name: str) -> None:
+    _req(not isinstance(x, (bool, np.bool_, str, bytes)), f"{name}: bad leaf")
+    _req(
+        isinstance(x, (int, float, np.number))
+        and not isinstance(x, (complex, np.complexfloating)),
+        f"{name}: non-real scalar rejected",
+    )
+
+
+def _check_container(val: Any, name: str) -> None:
+    """Pre-coercion cycle/depth/leaf scan; np.asarray must never see a cycle."""
+    stack: list[tuple[Any, int, frozenset[int]]] = [(val, 0, frozenset())]
+    while stack:
+        node, depth, active = stack.pop()
+        if isinstance(node, (list, tuple)):
+            _req(
+                id(node) not in active and depth <= _MAX_CONTAINER_DEPTH,
+                f"{name}: cyclic or excessively nested container",
+            )
+            nxt = active | {id(node)}
+            stack.extend((item, depth + 1, nxt) for item in node)
+        elif isinstance(node, np.ndarray):
+            _req(node.dtype != np.bool_, f"{name}: bool dtype")
+            if node.dtype == object:
+                for item in cast(list[Any], list(node.flat)):
+                    _check_leaf(item, name)
+            else:
+                ok = np.issubdtype(node.dtype, np.number)
+                _req(
+                    ok and not np.issubdtype(node.dtype, np.complexfloating),
+                    f"{name}: real",
+                )
+        else:
+            _check_leaf(node, name)
 
 
 def _f64_arr(
     val: Any, name: str, ndim: int | None = None, shape: tuple[int, ...] | None = None
 ) -> np.ndarray:
     _req(val is not None, f"{name} is None")
+    _check_container(val, name)
     try:
-        raw = np.asarray(val)
-    except (TypeError, ValueError):
-        _req(False, f"{name} ragged or not array-like")
+        arr = np.array(val, dtype=np.float64, copy=True)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        _req(False, f"{name}: ragged or float64 coercion failed ({exc})")
         raise
-    _req(raw.dtype != np.bool_, f"{name} bool dtype")
-    if raw.dtype == object:
-        for item in raw.flat:
-            _f64(item, name)
-    else:
-        ok = np.issubdtype(raw.dtype, np.number)
-        _req(ok and not np.issubdtype(raw.dtype, np.complexfloating), f"{name} real")
-    arr = np.array(raw, dtype=np.float64, copy=True)
     _req(bool(np.all(np.isfinite(arr))), f"{name} not finite")
     _req(ndim is None or arr.ndim == ndim, f"{name} ndim")
     _req(shape is None or arr.shape == shape, f"{name} shape")
+    arr = np.where(arr == 0.0, 0.0, arr)
     arr.setflags(write=False)
     return arr
 
@@ -185,6 +221,9 @@ class Stage1ConvergedTrajectory:
     barbell_pos_m: np.ndarray
     source_frame: Literal["y_up_rh", "z_up_rh"]
     rungs: tuple[MeshRungReceipt, ...]
+    coordinate_semantics: Literal[
+        "z_up_native", "intrinsic_joints_only", "spatial_root_6dof_prefix"
+    ] = "z_up_native"
 
     def __post_init__(self) -> None:
         _req(isinstance(self.rungs, Sequence) and len(self.rungs) >= 1, "rungs")
@@ -197,6 +236,19 @@ class Stage1ConvergedTrajectory:
         _req(t.shape[0] == rt[-1].mesh_intervals + 1, "time_s != N1+1")
         q = _f64_arr(self.q_rad, "q_rad", ndim=2)
         _req(q.shape[0] == t.shape[0] and q.shape[1] >= 1, "bad q_rad")
+        _req(
+            self.coordinate_semantics
+            in ("z_up_native", "intrinsic_joints_only", "spatial_root_6dof_prefix")
+            and not (
+                self.source_frame == "y_up_rh"
+                and self.coordinate_semantics == "z_up_native"
+            ),
+            "y_up_rh requires intrinsic_joints_only/spatial_root_6dof_prefix",
+        )
+        _req(
+            self.coordinate_semantics != "spatial_root_6dof_prefix" or q.shape[1] >= 7,
+            "spatial_root_6dof_prefix requires >= 7 columns",
+        )
         n_n, n_j = q.shape
         _set(self, "time_s", t)
         _set(self, "q_rad", q)
@@ -238,7 +290,12 @@ class Stage2HandoffBundle:
         for nm in ("u_seed_rad_s", "reserve_torque_seed_nm"):
             _set(self, nm, _f64_arr(getattr(self, nm), nm, shape=q.shape))
         a = _f64_arr(self.activation_seed, "activation_seed", ndim=2)
-        _req(a.shape[0] == n + 1 and bool(np.all((a >= 0.0) & (a <= 1.0))), "act")
+        _req(
+            a.shape[0] == n + 1
+            and a.shape[1] >= 1
+            and bool(np.all((a >= 0.0) & (a <= 1.0))),
+            "act",
+        )
         _set(self, "activation_seed", a)
         e = _f64_arr(self.excitation_seed, "excitation_seed", shape=a.shape)
         _req(bool(np.all((e >= 0.0) & (e <= 1.0))), "excitation_seed bounds")
@@ -262,14 +319,43 @@ _SEAL_SKIP: Final = frozenset(
 )
 
 
+def _canonicalize_json_tree(obj: Any, active: frozenset[int] = frozenset()) -> Any:
+    if isinstance(obj, dict):
+        _req(id(obj) not in active, "cyclic payload")
+        nxt = active | {id(obj)}
+        return {str(k): _canonicalize_json_tree(v, nxt) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        _req(id(obj) not in active, "cyclic payload")
+        nxt = active | {id(obj)}
+        return [_canonicalize_json_tree(v, nxt) for v in obj]
+    if isinstance(obj, np.ndarray):
+        _req(
+            obj.dtype != np.bool_
+            and np.issubdtype(obj.dtype, np.number)
+            and not np.issubdtype(obj.dtype, np.complexfloating),
+            "non-real array in payload",
+        )
+        _req(bool(np.all(np.isfinite(obj))), "non-finite array in payload")
+        return np.where(obj == 0.0, 0.0, obj).tolist()
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        v = float(obj)
+        _req(math.isfinite(v), "non-finite float in payload")
+        return 0.0 if v == 0.0 else v
+    _req(isinstance(obj, str) or obj is None, f"unserialisable payload: {type(obj)}")
+    return obj
+
+
 def _seal_payload(src: Any) -> dict[str, Any]:
     """RFC-8259 payload of every sealed bundle field (``src``: bundle or kwargs)."""
     get = src.get if isinstance(src, dict) else lambda k: getattr(src, k)
     out: dict[str, Any] = {}
     for f in fields(Stage2HandoffBundle):
         if f.name not in _SEAL_SKIP:
-            v = get(f.name)
-            out[f.name] = v.tolist() if isinstance(v, np.ndarray) else v
+            out[f.name] = _canonicalize_json_tree(get(f.name))
     return out
 
 
@@ -278,11 +364,19 @@ def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
     _req(isinstance(bundle, Stage2HandoffBundle), "not a Stage2HandoffBundle")
     try:
         digest = _seal_sha256(_seal_payload(bundle))
-    except (TypeError, ValueError, OverflowError):
+    except (
+        ContinuationContractError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+    ):
         # A tampered field that is non-finite or not JSON-serialisable cannot
         # match the seal written at construction: report a mismatch.
         return False
-    return isinstance(bundle.handoff_sha256, str) and bundle.handoff_sha256 == digest
+    return isinstance(bundle.handoff_sha256, str) and hmac.compare_digest(
+        bundle.handoff_sha256, digest
+    )
 
 
 def convert_kinematics_y_up_to_z_up(
@@ -292,6 +386,10 @@ def convert_kinematics_y_up_to_z_up(
     _req(source_frame in ("y_up_rh", "z_up_rh"), "bad source_frame")
     arr = _f64_arr(vectors, "vectors")
     _req(arr.ndim in (1, 2) and arr.shape[-1] == 3 and arr.size > 0, "shape")
+    _req(
+        float(np.max(np.abs(arr))) <= MAX_KINEMATIC_COORD_ABS,
+        "kinematic coordinate magnitude exceeds overflow-safe bound",
+    )
     if source_frame == "z_up_rh":
         out = np.array(arr, dtype=np.float64, copy=True)
     else:
@@ -300,7 +398,14 @@ def convert_kinematics_y_up_to_z_up(
     out.setflags(write=False)
     _ens(out.shape == arr.shape and not out.flags.writeable, "bad output")
     nrm = np.linalg.norm
-    _ens(float(np.max(np.abs(nrm(out, axis=-1) - nrm(arr, axis=-1)))) <= 1e-14, "nrm")
+    orig_norm = nrm(arr, axis=-1)
+    rot_norm = nrm(out, axis=-1)
+    _ens(
+        not bool(
+            np.any(np.abs(rot_norm - orig_norm) > 1e-13 * np.maximum(1.0, orig_norm))
+        ),
+        "SO(3) rotation violated Euclidean norm preservation",
+    )
     return out
 
 
@@ -371,8 +476,32 @@ def build_stage2_initial_guess(
     it, wl = validate_continuation_ledger(stage1.rungs, policy=policy)
     r_m = _f64_arr(moment_arm_matrix_m, "moment_arm_matrix_m", ndim=2)
     _req(r_m.shape[0] == stage1.q_rad.shape[1] and r_m.shape[1] >= 1, "bad R_m")
-    f_m = _f64_arr(max_isometric_force_n, "f_max", shape=(r_m.shape[1],))
-    _req(bool(np.all(f_m > 0.0)), "max_isometric_force_n <= 0")
+    _req(
+        float(np.max(np.abs(r_m))) <= MAX_MOMENT_ARM_ABS_M,
+        "moment_arm_matrix_m exceeds 1 m ceiling",
+    )
+    f_m = _f64_arr(
+        max_isometric_force_n, "max_isometric_force_n", shape=(r_m.shape[1],)
+    )
+    _req(
+        bool(np.all((f_m > 0.0) & (f_m <= MAX_ISOMETRIC_FORCE_CEILING_N))),
+        "max_isometric_force_n outside (0, 5e4] N",
+    )
+    spatial = stage1.coordinate_semantics == "spatial_root_6dof_prefix"
+    if spatial:
+        _req(
+            bool(np.all(r_m[:6, :] == 0.0)),
+            "spatial root rows of moment_arm_matrix_m must be zero",
+        )
+    act_slice = slice(6, r_m.shape[0]) if spatial else slice(0, r_m.shape[0])
+    j_act = r_m.shape[0] - 6 if spatial else r_m.shape[0]
+    gain_pre = r_m * f_m[np.newaxis, :]
+    _req(
+        bool(np.all(np.isfinite(gain_pre)))
+        and int(np.linalg.matrix_rank(r_m[act_slice, :])) >= j_act
+        and int(np.linalg.matrix_rank(gain_pre[act_slice, :])) >= j_act,
+        "moment_arm_matrix_m is rank-deficient on actuated joints",
+    )
 
     t0, t1 = float(stage1.time_s[0]), float(stage1.time_s[-1])
     td = np.linspace(t0, t1, tn + 1, dtype=np.float64)
@@ -380,14 +509,42 @@ def build_stage2_initial_guess(
     src = (stage1.q_rad, stage1.u_rad_s, stage1.tau_nm, stage1.barbell_pos_m)
     qs, us, taus, bar_r = (_resample_f64(stage1.time_s, x, td) for x in src)
     bar_z = convert_kinematics_y_up_to_z_up(bar_r, source_frame=stage1.source_frame)
+    if spatial and stage1.source_frame == "y_up_rh":
+        rotated: list[np.ndarray] = []
+        for arr0 in (qs, us, taus):
+            arr = np.array(arr0, dtype=np.float64, copy=True)
+            arr[:, 0:3] = convert_kinematics_y_up_to_z_up(arr[:, 0:3])
+            arr[:, 3:6] = convert_kinematics_y_up_to_z_up(arr[:, 3:6])
+            arr.setflags(write=False)
+            rotated.append(arr)
+        qs, us, taus = rotated
 
-    gain = r_m @ np.diag(f_m)
+    gain = gain_pre
     a_raw = taus @ np.linalg.pinv(gain).T
     act = np.clip(a_raw, policy.min_activation, 1.0).astype(np.float64)
     exc = np.array(act, dtype=np.float64, copy=True)
     # Torque the clipped muscles cannot produce is carried by the reserve, never dropped.
     res = np.asarray(taus - act @ gain.T, dtype=np.float64)
-    _ens(bool(np.allclose(act @ gain.T + res, taus, rtol=0.0, atol=1e-9)), "tau split")
+    if spatial:
+        _dbc(
+            require,
+            float(np.max(np.abs(res[:, :3]))) <= policy.stage2_max_residual_force_n
+            and float(np.max(np.abs(res[:, 3:6])))
+            <= policy.stage2_max_residual_moment_nm,
+            "stage2 root reserve exceeds policy cap",
+            StageHandoffConvergenceError,
+        )
+    _dbc(
+        require,
+        float(np.max(np.abs(res[:, act_slice])))
+        <= policy.stage2_max_residual_moment_nm,
+        "stage2 actuated reserve exceeds policy cap",
+        StageHandoffConvergenceError,
+    )
+    _ens(
+        bool(np.allclose(act @ gain.T + res, taus, rtol=1e-11, atol=1e-9)),
+        "Stage-2 torque decomposition closure failed",
+    )
     for arr in (act, exc, res):
         arr.setflags(write=False)
     kw: dict[str, Any] = {

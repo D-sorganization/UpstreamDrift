@@ -96,7 +96,7 @@ def test_tv04_analytic_stage1_torque_to_stage2_muscle_handoff() -> None:
     t1 = np.linspace(0.0, 1.5, 32, dtype=np.float64)
     q1 = np.column_stack([0.4 * t1**2, -0.2 * t1**2])
     u1 = np.column_stack([0.8 * t1, -0.4 * t1])
-    tau1 = np.tile(np.array([100.0, -20.0], dtype=np.float64), (32, 1))
+    tau1 = np.tile(np.array([100.0, -14.0], dtype=np.float64), (32, 1))
     bar_y_up = np.column_stack([np.zeros(32), 0.22 + 0.30 * t1, np.zeros(32)])
     stage1 = Stage1ConvergedTrajectory(
         time_s=t1,
@@ -105,6 +105,7 @@ def test_tv04_analytic_stage1_torque_to_stage2_muscle_handoff() -> None:
         tau_nm=tau1,
         barbell_pos_m=bar_y_up,
         source_frame="y_up_rh",
+        coordinate_semantics="intrinsic_joints_only",
         rungs=rungs,
     )
     moment_arm_m = np.array([[0.05, 0.0], [0.0, 0.04]], dtype=np.float64)
@@ -124,14 +125,15 @@ def test_tv04_analytic_stage1_torque_to_stage2_muscle_handoff() -> None:
     assert bundle.activation_seed.shape == (52, 2)
     np.testing.assert_allclose(bundle.activation_seed[:, 0], 0.50, rtol=0.0, atol=1e-12)
     np.testing.assert_allclose(bundle.activation_seed[:, 1], 0.01, rtol=0.0, atol=1e-12)
-    # Joint 2 needs -20 N*m, which a single pulling muscle cannot produce: the clipped
-    # 0.01 activation yields +1 N*m, so the reserve must carry the -21 N*m remainder.
+    # Joint 2 needs -14 N*m, which a single pulling muscle cannot produce: the clipped
+    # 0.01 activation yields +1 N*m, so the reserve carries the -15 N*m remainder,
+    # exactly at (not over) the Stage-2 reserve cap.
     np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 0], 0.0, atol=1e-9)
-    np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 1], -21.0, atol=1e-9)
+    np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 1], -15.0, atol=1e-9)
     muscle_nm = bundle.activation_seed @ (moment_arm_m * f_iso_max_n).T
     np.testing.assert_allclose(
         muscle_nm + bundle.reserve_torque_seed_nm,
-        np.tile([100.0, -20.0], (52, 1)),
+        np.tile([100.0, -14.0], (52, 1)),
         atol=1e-9,
     )
     assert len(bundle.handoff_sha256) == 64
@@ -152,7 +154,7 @@ def test_tv05_pre_coercion_bool_nan_inf_rejected_under_python_o() -> None:
 def _single_joint_bundle(tau_nm: float) -> Stage2HandoffBundle:
     rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
     t1 = np.linspace(0.0, 1.0, 16, dtype=np.float64)
-    zeros = np.zeros((16, 1), dtype=np.float64)
+    zeros: np.ndarray = np.zeros((16, 1), dtype=np.float64)
     stage1 = Stage1ConvergedTrajectory(
         time_s=t1,
         q_rad=zeros,
@@ -160,6 +162,7 @@ def _single_joint_bundle(tau_nm: float) -> Stage2HandoffBundle:
         tau_nm=np.full((16, 1), tau_nm, dtype=np.float64),
         barbell_pos_m=np.zeros((16, 3), dtype=np.float64),
         source_frame="y_up_rh",
+        coordinate_semantics="intrinsic_joints_only",
         rungs=rungs,
     )
     return build_stage2_initial_guess(
@@ -252,7 +255,7 @@ _RAGGED = [[0.0]] * 15 + [[0.0, 1.0]]
 def test_tv11_ragged_array_rejected_as_contract_error(field: str) -> None:
     """A ragged list must raise the contract error, never numpy's raw ValueError."""
     rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
-    zeros = np.zeros((16, 1), dtype=np.float64)
+    zeros: np.ndarray = np.zeros((16, 1), dtype=np.float64)
     kwargs: dict[str, Any] = {
         "time_s": np.linspace(0.0, 1.0, 16, dtype=np.float64),
         "q_rad": zeros,
@@ -260,6 +263,7 @@ def test_tv11_ragged_array_rejected_as_contract_error(field: str) -> None:
         "tau_nm": zeros,
         "barbell_pos_m": np.zeros((16, 3), dtype=np.float64),
         "source_frame": "y_up_rh",
+        "coordinate_semantics": "intrinsic_joints_only",
         "rungs": rungs,
     }
     kwargs[field] = _RAGGED
@@ -269,7 +273,7 @@ def test_tv11_ragged_array_rejected_as_contract_error(field: str) -> None:
 
 def test_tv11_ragged_moment_arm_matrix_rejected_as_contract_error() -> None:
     rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
-    zeros = np.zeros((16, 1), dtype=np.float64)
+    zeros: np.ndarray = np.zeros((16, 1), dtype=np.float64)
     traj = Stage1ConvergedTrajectory(
         time_s=np.linspace(0.0, 1.0, 16, dtype=np.float64),
         q_rad=zeros,
@@ -277,6 +281,7 @@ def test_tv11_ragged_moment_arm_matrix_rejected_as_contract_error() -> None:
         tau_nm=zeros,
         barbell_pos_m=np.zeros((16, 3), dtype=np.float64),
         source_frame="y_up_rh",
+        coordinate_semantics="intrinsic_joints_only",
         rungs=rungs,
     )
     with pytest.raises(ContinuationContractError, match="ragged"):
