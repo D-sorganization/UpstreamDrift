@@ -316,3 +316,54 @@ def test_p2_1_baseline_tol_cannot_widen_canonical_0p1mm_ceiling() -> None:
             repro_tol_mm=0.1,
             provenance_validator=lambda _p, _d: True,
         )
+
+
+def _valid_outcomes() -> tuple[SwingCohortOutcomeV1, ...]:
+    specs = (
+        ("mujoco_hip_zero_twist_driver", 73.6),
+        ("canonical_driver", 82.0),
+        ("hip_zero_twist_7iron", 82.8),
+        ("drake_own_fit_driver", 86.4),
+    )
+    return tuple(
+        SwingCohortOutcomeV1(
+            sid,
+            base,
+            base,
+            0.0,
+            0.0,
+            "reproduced",
+            "recoverable",
+            "not_required",
+        )
+        for sid, base in specs
+    )
+
+
+def test_p3_resealed_unhashable_swing_id_returns_false_not_raw_typeerror() -> None:
+    import copy
+
+    bad = copy.copy(_valid_outcomes()[0])
+    object.__setattr__(bad, "swing_id", ["x"])
+    forged = _seal(
+        CohortRetentionLedgerV1(
+            schema_version="swing-provenance-retention-ledger/1",
+            commit_sha="ceffab6c07",
+            repro_tol_mm=0.1,
+            repro_tol_m=1.0e-4,
+            outcomes=(bad, *_valid_outcomes()[1:]),
+            reproduced_count=4,
+            unrecoverable_count=0,
+            owner_closure_gated=False,
+            evaluated_at_utc="2026-12-19T00:00:00Z",
+            ledger_sha256="0" * 64,
+        )
+    )
+    assert verify_ledger_digest(forged) is False
+
+
+def test_p3_bare_ledger_without_fields_raises_contract_error() -> None:
+    bare = CohortRetentionLedgerV1.__new__(CohortRetentionLedgerV1)
+    object.__setattr__(bare, "ledger_sha256", "a" * 64)
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(bare)

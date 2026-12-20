@@ -714,15 +714,18 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
         isinstance(ledger, CohortRetentionLedgerV1),
         "ledger must be CohortRetentionLedgerV1",
     )
-    sealed = _sha(ledger.ledger_sha256, "ledger_sha256")
+    sealed = _sha(getattr(ledger, "ledger_sha256", None), "ledger_sha256")
     try:
         payload = asdict(ledger)
         payload.pop("ledger_sha256", None)
         digest = _canon_sha(payload)
-    except (TypeError, ValueError, RecursionError) as err:
+    except (AttributeError, TypeError, ValueError, RecursionError) as err:
         raise ProvenanceRetentionError(
             f"ledger payload not canonically serializable: {err}"
         ) from err
     if not hmac.compare_digest(digest, sealed):
         return False
-    return _ledger_semantics_ok(ledger)
+    try:
+        return _ledger_semantics_ok(ledger)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
