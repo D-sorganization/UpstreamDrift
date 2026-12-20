@@ -567,3 +567,32 @@ def test_hostile_sequence_array_raises_contract_error_not_runtime() -> None:
     clip = _make_clip({"lead_grip_error_m": _ExplodingSequence()})
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_audit_p0_1_nested_bool_ndarray_in_list_cannot_bypass_bool_guard() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    times = [np.array(False), *np.asarray(base.times_s, dtype=float)[1:].tolist()]
+    clip = _make_clip({"times_s": times})
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_audit_p0_1_nested_masked_array_in_qpos_list_is_refused() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    rows: list[Any] = list(base.qpos)
+    mask = np.zeros(base.qpos.shape[1], dtype=bool)
+    mask[10] = True
+    rows[0] = np.ma.array(base.qpos[0], mask=mask)
+    clip = _make_clip({"qpos": rows})
+    with pytest.raises(RosterReplayReadinessError, match="masked"):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_audit_p0_2_refuses_unbounded_time_end() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    shifted = dataclasses.replace(base, times_s=np.linspace(0.0, 2.0e6, 30))
+    with pytest.raises(RosterReplayReadinessError, match="times_s"):
+        evaluate_golfer_replay_compatibility(slot, shifted)

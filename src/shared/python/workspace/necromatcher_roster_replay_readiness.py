@@ -184,22 +184,31 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
     return 0.0 if f == 0.0 else f
 
 
-def _has_bool(obj: object) -> bool:
-    """Return True when a container (at any depth) holds a bool element.
+def _container_flags(obj: object) -> tuple[bool, bool]:
+    """Return ``(has_bool, has_masked)`` for a container at any depth.
 
-    Every non-string container is walked, including object-dtype ndarrays and
-    any ``Sequence``/``Set`` view, so a ``deque``, a custom sequence or an object
-    array cannot smuggle ``False``/``True`` past the ``float64`` coercion.
-    Containers already walked are skipped, so a self-referencing list (which
-    NumPy rejects as a non-array) terminates here instead of looping forever.
+    Every non-string container is walked, including object-dtype ndarrays,
+    bool-dtype ndarrays nested in a list, masked arrays nested in a list of
+    rows, and any ``Sequence``/``Set`` view, so none of them can smuggle
+    ``False``/``True`` or sealed missing entries past the ``float64``
+    coercion. Containers already walked are skipped, so a self-referencing
+    list (which NumPy rejects as a non-array) terminates here instead of
+    looping forever.
     """
+    has_bool = False
+    has_masked = False
     stack: list[object] = [obj]
     seen: set[int] = set()
     while stack:
         cur = stack.pop()
         if isinstance(cur, (bool, np.bool_)):
-            return True
-        if isinstance(cur, np.ndarray):
+            has_bool = True
+        elif isinstance(cur, np.ndarray):
+            if np.ma.isMaskedArray(cur):
+                has_masked = True
+            if cur.dtype == np.bool_:
+                has_bool = True
+                continue
             if cur.dtype != object or id(cur) in seen:
                 continue
             seen.add(id(cur))
@@ -211,7 +220,14 @@ def _has_bool(obj: object) -> bool:
                 continue
             seen.add(id(cur))
             stack.extend(cur)
-    return False
+        if has_bool and has_masked:
+            break
+    return has_bool, has_masked
+
+
+def _has_bool(obj: object) -> bool:
+    """Return True when a container (at any depth) holds a bool element."""
+    return _container_flags(obj)[0]
 
 
 def _is_real_number(val: object) -> bool:
@@ -230,8 +246,7 @@ def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
     # A hostile container whose iteration raises must surface as a contract
     # error, never a raw container exception.
     try:
-        has_bool = _has_bool(arr)
-        is_masked = np.ma.isMaskedArray(arr)
+        has_bool, is_masked = _container_flags(arr)
     except Exception as exc:
         raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
     _req(not has_bool, f"{name} must not contain bool elements")
@@ -362,7 +377,11 @@ def _evaluate_clip_for_valid_slot(
         span = float(ts[-1]) - float(ts[0])
     mono = bool(np.all(np.isfinite(steps)) and np.all(steps > 0.0))
     _req_c(
-        mono and abs(float(ts[0])) <= 1.0e6 and math.isfinite(span) and span >= 1.20,
+        mono
+        and abs(float(ts[0])) <= 1.0e6
+        and abs(float(ts[-1])) <= 1.0e6
+        and math.isfinite(span)
+        and span >= 1.20,
         "times_s must be monotonic, bounded, and >= 1.20 s",
     )
     jmin = _req_arr(clip.jnt_min_rad, "jnt_min_rad", 1)
