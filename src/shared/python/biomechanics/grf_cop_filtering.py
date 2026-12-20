@@ -41,10 +41,10 @@ _RAW_FALLBACK_MODE = "raw_fallback"
 def _finite_nonneg(value: float, name: str) -> float:
     """Validate that ``value`` is a finite, non-negative real number (never bool/str)."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
-        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+        raise GrfCopContractError(f"{name} must be finite and >= 0, got {value!r}")
     result = float(value)
     if not math.isfinite(result) or result < 0.0:
-        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+        raise GrfCopContractError(f"{name} must be finite and >= 0, got {value!r}")
     return result
 
 
@@ -53,9 +53,9 @@ def _validate_times(times_s: ArrayLike) -> Array:
     _check(times_s, "times_s")
     t = np.asarray(times_s, dtype=np.float64)
     if t.ndim != 1 or t.size == 0 or not np.all(np.isfinite(t)):
-        raise ValueError("times_s must be non-empty finite 1D")
+        raise GrfCopContractError("times_s must be non-empty finite 1D")
     if t.size > 1 and np.any(np.diff(t) <= 0.0):
-        raise ValueError("times_s must be strictly increasing")
+        raise GrfCopContractError("times_s must be strictly increasing")
     return t
 
 
@@ -64,7 +64,7 @@ def _as_1d_finite(values: ArrayLike, n: int, name: str) -> Array:
     _check(values, name)
     arr = np.asarray(values, dtype=np.float64)
     if arr.shape != (n,) or not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite with shape ({n},)")
+        raise GrfCopContractError(f"{name} must be finite with shape ({n},)")
     return arr
 
 
@@ -93,7 +93,7 @@ class GrfHysteresisConfig:
         if self.release_threshold_n is not None:
             _finite_nonneg(self.release_threshold_n, "release_threshold_n")
         if self.release_n <= 0.0 or self.engage_n < self.release_n:
-            raise ValueError("engage_n must be >= release_n > 0")
+            raise GrfCopContractError("engage_n must be >= release_n > 0")
 
     def _threshold(self, explicit: float | None, floor: float, frac: float, name: str) -> float:
         """Resolve an effective threshold [N] from explicit override or BW scaling."""
@@ -207,7 +207,7 @@ def compute_raw_fz_hysteresis(
 ) -> HysteresisGateResult:
     """Compute raw-Fz hysteresis state, gate alpha, and broken CoP segment IDs."""
     if initial_in_contact is not None and not isinstance(initial_in_contact, (bool, np.bool_)):
-        raise ValueError(f"initial_in_contact must be bool or None, got {initial_in_contact!r}")
+        raise GrfCopContractError(f"initial_in_contact must be bool or None, got {initial_in_contact!r}")
     t = _validate_times(times_s)
     fz = _as_1d_finite(raw_fz_n, t.size, "raw_fz_n")
     filt_fz = fz if filtered_fz_n is None else _as_1d_finite(filtered_fz_n, t.size, "filtered_fz_n")
@@ -458,7 +458,7 @@ def process_grf_cop_stream(
         return _process_raw_wrench_stream(times_s, fs_hz=fs_hz, config=config or GrfHysteresisConfig(), cutoff_hz=cutoff_hz, origin=origin, ground_z=ground_z)
     t = _validate_times(times_s)
     if len(contacts_by_frame) != t.size:
-        raise ValueError("contacts_by_frame length must match times_s")
+        raise GrfCopContractError("contacts_by_frame length must match times_s")
     cfg = config or GrfHysteresisConfig()
     rel, orig_arr = cfg.release_n, np.asarray(origin, dtype=np.float64)
 
