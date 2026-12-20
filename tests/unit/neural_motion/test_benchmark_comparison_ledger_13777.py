@@ -16,6 +16,7 @@ from src.shared.python.neural_motion.benchmark_comparison_ledger import (
     ClubBenchmarkSubmissionV1,
     evaluate_lbfgs60_comparison_ledger,
     hash_stub_knot_proposal,
+    verify_benchmark_ledger_against_submissions,
     verify_benchmark_ledger_digest,
 )
 
@@ -310,3 +311,53 @@ def test_tv18_integer_knots_beyond_float64_precision_are_rejected() -> None:
         hash_stub_knot_proposal(np.array([0.0, 1.0]), np.array([[0], [-(2**60)]]))
     exact = np.array([0, 2**53], dtype=np.uint64)
     assert len(hash_stub_knot_proposal(exact, q)) == 64
+
+
+def test_tv19_ledger_verifies_against_its_own_submissions() -> None:
+    drv, irn = _pair()
+    ledger = evaluate_lbfgs60_comparison_ledger((drv, irn))
+    assert verify_benchmark_ledger_against_submissions(ledger, (drv, irn)) is True
+    # Order of the submission sequence does not change the recomputed verdict.
+    assert verify_benchmark_ledger_against_submissions(ledger, (irn, drv)) is True
+
+
+def test_tv20_forged_flag_cleared_ledger_fails_against_submissions() -> None:
+    drv, irn = _pair()
+    unverified = replace(drv, native_replay_verified=False)
+    rejected = evaluate_lbfgs60_comparison_ledger((unverified, irn))
+    assert rejected.rows[0].rejection_reasons == ("native_replay_unverified",)
+    # A forger who drops the flag reason, unpromotes nothing else, and reseals
+    # passes the seal-only verifier's flag-order check only if the row is
+    # otherwise consistent; recomputing from submissions must still refuse it.
+    cleared_row = replace(
+        rejected.rows[0], club_r05_promoted=True, rejection_reasons=()
+    )
+    forged = _reseal(
+        rejected,
+        rows=(cleared_row, rejected.rows[1]),
+        batch_r05_promoted=True,
+        batch_status="promoted_r05_paired",
+    )
+    assert (
+        verify_benchmark_ledger_against_submissions(forged, (unverified, irn)) is False
+    )
+
+
+def test_tv21_submission_mismatch_or_invalid_submissions_fail_closed() -> None:
+    drv, irn = _pair()
+    ledger = evaluate_lbfgs60_comparison_ledger((drv, irn))
+    better_warm = replace(drv, warm_native_rmse_m=0.0100)
+    assert (
+        verify_benchmark_ledger_against_submissions(ledger, (better_warm, irn)) is False
+    )
+    assert verify_benchmark_ledger_against_submissions(ledger, (drv,)) is False
+    assert verify_benchmark_ledger_against_submissions(ledger, None) is False  # type: ignore[arg-type]
+    nan_sub = replace(drv, warm_wall_time_s=float("nan"))
+    assert verify_benchmark_ledger_against_submissions(ledger, (nan_sub, irn)) is False
+    bool_sub = replace(drv, warm_native_rmse_m=cast(Any, True))
+    assert verify_benchmark_ledger_against_submissions(ledger, (bool_sub, irn)) is False
+
+
+def test_tv22_non_ledger_raises_contract_error() -> None:
+    with pytest.raises(BenchmarkLedgerContractError):
+        verify_benchmark_ledger_against_submissions(cast(Any, {"rows": []}), _pair())
