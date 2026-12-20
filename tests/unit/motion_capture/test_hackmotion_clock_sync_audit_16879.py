@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -318,3 +320,78 @@ def test_zero_jitter_terms_are_rejected_at_fit_and_seal() -> None:
     )
     with pytest.raises(hcs.ClockSyncContractError):
         _seal(forged)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ["start_tap"],
+        {"start_tap": 1},
+        bytearray(b"start_tap"),
+        {"start_tap"},
+        (1, 2),
+        1,
+        None,
+        b"start_tap",
+        1.0,
+    ],
+    ids=lambda v: type(v).__name__ if not isinstance(v, str) else v,
+)
+def test_fit_rejects_any_non_string_prompt_kind_with_a_contract_error(
+    kind: Any,
+) -> None:
+    """``prompt_kind`` must never leak a TypeError out of the fitting entry point.
+
+    ``_KINDS`` is a frozenset, so ``x in _KINDS`` raises TypeError for an
+    unhashable value instead of reporting the contract violation the module
+    promises for every other wrong-typed input.
+    """
+    with pytest.raises(hcs.ClockSyncContractError):
+        hcs.fit_wrist_tap_clock_sync(
+            (_tap(0, kind, 10 * _G, 1 * _G), _tap(1, "end_tap", 110 * _G, 101 * _G))
+        )
+
+
+def test_unhashable_prompt_kind_also_fails_closed_through_the_manifest() -> None:
+    """The same wrong type must not seal a bundle manifest either."""
+    bad_kind: Any = ["start_tap"]
+    with pytest.raises(hcs.ClockSyncContractError):
+        hcs.fit_wrist_tap_clock_sync(
+            (_tap(0, bad_kind, 10 * _G, 1 * _G),), session_span_s=10.0
+        )
+
+
+def test_monolith_register_rows_descend_by_loc_and_match_this_modules_size() -> None:
+    """The generated register must stay sorted and must not report a stale size.
+
+    ``scripts/gen_monolith_register.py --check`` compares only the file *set*, so
+    a row can keep a stale LOC (and sit out of order) while CI stays green.
+    Other rows carry pre-existing drift from ``main``; only the row this change
+    owns is asserted here.
+    """
+    root = Path(__file__).resolve().parents[3]
+    text = (root / "docs/development/monolith_refactor_register.md").read_text(
+        encoding="utf-8"
+    )
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("|") and "`" in line:
+            rows.append((int(line.split("|")[1].strip()), line.split("`")[1]))
+    assert rows, "register table must list the oversized files"
+    ups = [
+        (rows[i - 1], rows[i])
+        for i in range(1, len(rows))
+        if rows[i][0] > rows[i - 1][0]
+    ]
+    assert not ups, (
+        "monolith register is not sorted by descending LOC, so it no longer matches "
+        f"a `gen_monolith_register.py --write` render: {ups}"
+    )
+    rel = "src/motion_capture/hackmotion_clock_sync.py"
+    listed = [loc for loc, path in rows if path == rel]
+    live = sum(1 for _ in (root / rel).open(encoding="utf-8"))
+    assert listed == [live], (
+        f"register row {listed} does not match the live {live} LOC; move the row to "
+        "its descending position with the current count"
+    )

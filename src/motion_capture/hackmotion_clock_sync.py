@@ -409,7 +409,11 @@ def _validate_clock_sync_inputs(
         _guard(isinstance(t, WristTapAnchorV1), "bad tap entry", t)
         b = isinstance(t.tap_index, (bool, np.bool_))
         _guard(not b and isinstance(t.tap_index, int) and t.tap_index >= 0, "bad idx")
-        _guard(t.prompt_kind in _KINDS, "invalid prompt_kind", t.prompt_kind)
+        _guard(
+            isinstance(t.prompt_kind, str) and t.prompt_kind in _KINDS,
+            "invalid prompt_kind",
+            t.prompt_kind,
+        )
         _pos_int(t.tap_rx_host_ns, f"taps[{i}].rx")
         _pos_int(t.tap_sensor_ns, f"taps[{i}].s")
     indices = [t.tap_index for t in taps]
