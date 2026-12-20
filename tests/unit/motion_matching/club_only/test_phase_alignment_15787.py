@@ -182,6 +182,46 @@ def test_verifier_passes_genuine_negative_time_sample() -> None:
     assert result.passed is True
 
 
+def test_record_layer_refuses_slope_min_below_canonical_alone() -> None:
+    forged = phase_alignment_to_record(_valid_map())
+    forged["slope_min"] = 1.0e-4
+    with pytest.raises(ValueError, match="slope_min"):
+        phase_alignment_from_record(forged)
+    forged["samples"] = [{"t_s": 0.4, "phi": 0.2}]
+    forged["passed"] = True
+    assert verify_phase_alignment_record(forged).passed is False
+
+
+def test_record_layer_refuses_slope_max_above_canonical_alone() -> None:
+    forged = phase_alignment_to_record(_valid_map())
+    forged["slope_max"] = 500.0
+    with pytest.raises(ValueError, match="slope_max"):
+        phase_alignment_from_record(forged)
+
+
+def test_verifier_rejects_forged_slow_segment_via_lowered_slope_min() -> None:
+    forged_slow = {
+        "t_address_s": 0.0,
+        "t_top_s": 100.0,
+        "t_impact_s": 100.5,
+        "t_finish_s": 101.0,
+        "phi_top": 0.4,
+        "phi_impact": 0.75,
+        "slope_min": 1.0e-4,
+        "slope_max": 5.0,
+        "samples": [{"t_s": 50.0, "phi": 0.2}],
+        "passed": True,
+    }
+    assert verify_phase_alignment_record(forged_slow).passed is False
+
+
+def test_record_round_trip_tighter_valid_slope_bounds() -> None:
+    strict = CanonicalPhaseAlignmentMap(
+        0.0, 0.8, 1.1, 1.8, phi_top=0.4, phi_impact=0.75, slope_min=0.25, slope_max=4.0
+    )
+    assert phase_alignment_from_record(phase_alignment_to_record(strict)) == strict
+
+
 def test_record_layer_refuses_self_declared_slope_envelope() -> None:
     forged = phase_alignment_to_record(_valid_map())
     forged["slope_min"] = 1.0e-4

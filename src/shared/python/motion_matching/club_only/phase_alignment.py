@@ -91,13 +91,13 @@ def phase_alignment_from_record(record: Mapping[str, Any]) -> PhaseAlignmentMap:
         slope_min=_checked_float(
             "slope_min",
             record.get("slope_min", CANONICAL_SLOPE_MIN),
-            minimum=0.0,
-            maximum=CANONICAL_SLOPE_MIN,
+            minimum=CANONICAL_SLOPE_MIN,
+            maximum=CANONICAL_SLOPE_MAX,
         ),
         slope_max=_checked_float(
             "slope_max",
             record.get("slope_max", CANONICAL_SLOPE_MAX),
-            minimum=0.0,
+            minimum=CANONICAL_SLOPE_MIN,
             maximum=CANONICAL_SLOPE_MAX,
         ),
     )
