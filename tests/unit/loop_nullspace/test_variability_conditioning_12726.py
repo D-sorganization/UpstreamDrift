@@ -134,3 +134,72 @@ def test_cyclic_inputs_fail_closed_without_recursion_error() -> None:
     obj_arr[0, 0] = obj_arr
     with pytest.raises(CyclicOrInvalidInputError):
         condition_sample_covariance(obj_arr)
+
+
+def test_clean_numeric_plain_inputs_keep_documented_shape() -> None:
+    from src.shared.python.loop_nullspace.variability_conditioning import _clean_numeric
+
+    assert _clean_numeric([[1.0, 2.0], [3.0, 4.0]], "list2d").shape == (2, 2)
+    assert _clean_numeric(((1.0, 2.0), (3.0, 4.0)), "tuple2d").shape == (2, 2)
+    assert _clean_numeric([1.0, 2.0, 3.0], "list1d").shape == (3,)
+    assert _clean_numeric(3.0, "s").shape == ()
+    obj = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=object)
+    out = _clean_numeric(obj, "obj2d")
+    assert out.shape == (2, 2) and out.dtype == np.float64
+    np.testing.assert_array_equal(out, [[1.0, 2.0], [3.0, 4.0]])
+
+
+def test_plain_python_and_object_inputs_match_float64_fast_path() -> None:
+    rng = np.random.default_rng(12726)
+    samples = rng.normal(0.0, 0.4, size=(24, 4))
+    ref = condition_sample_covariance(samples)
+    samples_list = samples.tolist()
+    snapshot = [row[:] for row in samples_list]
+    samples_obj = samples.astype(object)
+    for variant in (samples_list, tuple(tuple(r) for r in samples_list), samples_obj):
+        res = condition_sample_covariance(variant)
+        assert res.sigma.shape == (4, 4) and not res.sigma.flags.writeable
+        np.testing.assert_allclose(res.sigma, ref.sigma, rtol=0.0, atol=1e-15)
+    assert samples_list == snapshot
+    assert samples_obj.dtype == object and samples_obj.shape == (24, 4)
+
+    cov_list = [[0.2, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.3]]
+    cov_res = condition_sample_covariance(cov_list, is_covariance=True)
+    assert cov_res.sigma.shape == (3, 3)
+
+    j_list = [[1.0, -1.0, 0.5, 0.0], [0.0, 1.0, 2.0, -1.0]]
+    part = partition_conditioned_ucm(j_list, ref)
+    part_ref = partition_conditioned_ucm(np.array(j_list, dtype=np.float64), ref)
+    assert part.fallback_mode == part_ref.fallback_mode == "NOMINAL_REDUNDANT"
+    assert part.p_ucm.shape == (4, 4) and not part.p_ucm.flags.writeable
+    np.testing.assert_allclose(part.p_ucm, part_ref.p_ucm, rtol=0.0, atol=1e-15)
+    assert j_list == [[1.0, -1.0, 0.5, 0.0], [0.0, 1.0, 2.0, -1.0]]
+
+
+def test_multiswing_plain_python_batches_tnc_and_phase_weights() -> None:
+    rng = np.random.default_rng(97)
+    b1 = rng.normal(-0.3, 0.2, size=(5, 4, 3))
+    b2 = rng.normal(0.4, 0.3, size=(7, 4, 3))
+    tnc = [
+        [-0.40, -0.10, -0.25, -0.75],
+        [-0.20, 0.05, -0.15, -0.30],
+        [-0.50, -0.05, -0.35, -0.90],
+        [-0.30, -0.10, -0.20, -0.60],
+    ]
+    weights = [1.0, 2.0, 3.0, 4.0]
+    ref = aggregate_multiswing_variability(
+        [b1, b2], np.array(tnc), phase_weights=np.array(weights), phase_index=3
+    )
+    b1_list, b2_list = b1.tolist(), b2.tolist()
+    got = aggregate_multiswing_variability(
+        [b1_list, tuple(b2_list)], tnc, phase_weights=tuple(weights), phase_index=3
+    )
+    assert got.n_swings == 12 and got.n_phases == 4 and got.n_dof == 3
+    assert got.pooled_cov.shape == (3, 3) and not got.pooled_cov.flags.writeable
+    np.testing.assert_allclose(got.pooled_cov, ref.pooled_cov, rtol=0.0, atol=1e-15)
+    assert abs(got.tnc_delta_r - ref.tnc_delta_r) <= 1e-15
+    got_list_w = aggregate_multiswing_variability(
+        [b1, b2], tnc, phase_weights=weights, phase_index=3
+    )
+    assert abs(got_list_w.tnc_tolerance - ref.tnc_tolerance) <= 1e-15
+    assert weights == [1.0, 2.0, 3.0, 4.0] and b1_list == b1.tolist()

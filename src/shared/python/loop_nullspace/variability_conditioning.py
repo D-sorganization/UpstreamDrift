@@ -139,7 +139,7 @@ def _clean_numeric(value: Any, label: str) -> np.ndarray:
         for kid in reversed(kids):
             stack.append((kid, depth + 1, anc, branch))
     try:
-        return np.asarray(root, dtype=np.float64)
+        return np.asarray(root[0], dtype=np.float64)
     except (TypeError, ValueError) as exc:
         raise CyclicOrInvalidInputError(f"{label}: ragged or non-numeric structure") from exc
 
