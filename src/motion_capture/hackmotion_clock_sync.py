@@ -68,6 +68,32 @@ _BAD_K_PARTS = (
     "hwid",
     "hardwareid",
 )
+_HW_ID_STEMS = frozenset(
+    {
+        "adapter",
+        "bd",
+        "bluetooth",
+        "bt",
+        "ble",
+        "device",
+        "eth",
+        "ethernet",
+        "factory",
+        "hardware",
+        "hw",
+        "ieee",
+        "lan",
+        "mac",
+        "nic",
+        "peripheral",
+        "physical",
+        "usb",
+        "wifi",
+        "wireless",
+        "wlan",
+    }
+)
+_HW_ID_SUFFIXES = frozenset({"addr", "address", "guid", "id", "uid"})
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
@@ -161,6 +187,14 @@ def _bad_key(key: str) -> bool:
     if any(part in flat for part in _BAD_K_PARTS):
         return True
     if "macaddr" in flat or flat.endswith("mac") or flat == "mac":
+        return True
+    tokens = set(key.split("_"))
+    if tokens & _HW_ID_STEMS and tokens & _HW_ID_SUFFIXES:
+        return True
+    if any(
+        flat.startswith(stem) and flat[len(stem) :] in _HW_ID_SUFFIXES
+        for stem in _HW_ID_STEMS
+    ):
         return True
     return (
         flat.startswith("raw")
