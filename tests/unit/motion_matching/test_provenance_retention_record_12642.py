@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
 import json
 import math
@@ -502,3 +502,82 @@ def test_tv31_shared_numeric_coercion_normalizes_negative_zero() -> None:
         _pos(-0.0, "x")
     with pytest.raises(ProvenanceRetentionError):
         _nonneg(float("nan"), "x")
+
+
+def _reseal(ledger: CohortRetentionLedgerV1) -> CohortRetentionLedgerV1:
+    """Re-seal a forged ledger with the module's own canonical digest."""
+    payload = asdict(ledger)
+    payload.pop("ledger_sha256", None)
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return replace(
+        ledger, ledger_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    )
+
+
+def test_tv32_resealed_status_flip_with_retained_numbers_is_refused() -> None:
+    """The sealed outcome must keep the reproduction-input operand (audit 2944).
+
+    ``verify_ledger_digest`` re-derives the status from the sealed payload, so a
+    re-sealed per-swing flip that keeps ``recorded_fd_mm``/``regenerated_fd_mm``
+    untouched cannot pass the tamper-evident gate in either direction.
+    """
+    legit = _eval(_cohort())
+    assert verify_ledger_digest(legit) is True
+
+    o = next(x for x in legit.outcomes if x.swing_id == "canonical_driver")
+    assert o.abs_fd_delta_mm is not None and o.abs_fd_delta_mm <= REPRO_TOL_CEILING_MM
+    # reproduced -> not_reproduced, numbers retained.
+    down = replace(
+        o,
+        reproduction_status="not_reproduced",
+        recoverability="unrecoverable",
+        owner_refit_decision="pending_owner_ruling",
+    )
+    forged = _reseal(
+        replace(
+            legit,
+            outcomes=tuple(
+                down if x.swing_id == o.swing_id else x for x in legit.outcomes
+            ),
+            reproduced_count=2,
+            unrecoverable_count=2,
+            owner_closure_gated=True,
+        )
+    )
+    assert verify_ledger_digest(forged) is False
+
+    # not_reproduced -> reproduced, numbers retained on the missing-input swing.
+    hip = next(
+        x for x in legit.outcomes if x.swing_id == "mujoco_hip_zero_twist_driver"
+    )
+    assert hip.regenerated_fd_mm is None
+    up = replace(
+        hip,
+        regenerated_fd_mm=hip.recorded_fd_mm,
+        abs_fd_delta_mm=0.0,
+        abs_fd_delta_m=0.0,
+        reproduction_status="reproduced",
+        recoverability="recoverable",
+        owner_refit_decision="not_required",
+    )
+    mirror = _reseal(
+        replace(
+            legit,
+            outcomes=(up, *legit.outcomes[1:]),
+            reproduced_count=4,
+            unrecoverable_count=0,
+            owner_closure_gated=False,
+        )
+    )
+    assert verify_ledger_digest(mirror) is False
+
+    # The sealed operand itself is derivation input, not a free label.
+    assert o.brick_inputs_present is True
+    assert hip.brick_inputs_present is False
+
+
+@pytest.mark.parametrize("bad", [1, 0, "True", np.bool_(True), None])
+def test_tv33_outcome_rejects_non_bool_brick_inputs_present(bad: object) -> None:
+    o = next(x for x in _eval(_cohort()).outcomes if x.swing_id == "canonical_driver")
+    with pytest.raises(ProvenanceRetentionError):
+        replace(o, brick_inputs_present=cast(Any, bad))

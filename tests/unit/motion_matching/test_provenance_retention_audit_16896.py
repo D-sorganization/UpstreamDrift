@@ -107,6 +107,7 @@ def test_p1_1_outcome_and_permit_dtos_fail_closed_in_post_init(bad_num: object) 
             regenerated_fd_mm=82.0,
             abs_fd_delta_mm=0.0,
             abs_fd_delta_m=0.0,
+            brick_inputs_present=True,
             reproduction_status="reproduced",
             recoverability="recoverable",
             owner_refit_decision="not_required",
@@ -203,6 +204,7 @@ def test_relative_si_parity_scales_with_delta_magnitude() -> None:
         regenerated_fd_mm=168.4,
         abs_fd_delta_mm=86.4,
         abs_fd_delta_m=0.0864 + 5e-15,
+        brick_inputs_present=True,
         reproduction_status="not_reproduced",
         recoverability="unrecoverable",
         owner_refit_decision="pending_owner_ruling",
@@ -224,6 +226,7 @@ def test_relative_delta_recompute_scales_with_operand_norm() -> None:
             regenerated_fd_mm=reg,
             abs_fd_delta_mm=delta_mm,
             abs_fd_delta_m=None if delta_mm is None else delta_mm * 1e-3,
+            brick_inputs_present=reg is not None,
             reproduction_status=status,  # type: ignore[arg-type]
             recoverability="recoverable" if status == "reproduced" else "unrecoverable",
             owner_refit_decision=(
@@ -236,7 +239,7 @@ def test_relative_delta_recompute_scales_with_operand_norm() -> None:
     forged_delta = 0.06 + 5e-12
     ledger = _seal(
         CohortRetentionLedgerV1(
-            schema_version="swing-provenance-retention-ledger/1",
+            schema_version="swing-provenance-retention-ledger/2",
             commit_sha="ceffab6c07",
             repro_tol_mm=0.1,
             repro_tol_m=1e-4,
@@ -332,6 +335,7 @@ def _valid_outcomes() -> tuple[SwingCohortOutcomeV1, ...]:
             base,
             0.0,
             0.0,
+            True,
             "reproduced",
             "recoverable",
             "not_required",
@@ -347,7 +351,7 @@ def test_p3_resealed_unhashable_swing_id_returns_false_not_raw_typeerror() -> No
     object.__setattr__(bad, "swing_id", ["x"])
     forged = _seal(
         CohortRetentionLedgerV1(
-            schema_version="swing-provenance-retention-ledger/1",
+            schema_version="swing-provenance-retention-ledger/2",
             commit_sha="ceffab6c07",
             repro_tol_mm=0.1,
             repro_tol_m=1.0e-4,

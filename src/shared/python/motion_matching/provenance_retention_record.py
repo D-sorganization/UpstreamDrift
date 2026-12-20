@@ -95,6 +95,11 @@ def _baseline_ok(recorded_mm: float, base_mm: float) -> bool:
     return _rel_close(recorded_mm, base_mm, _BASELINE_REL_TOL, scale)
 
 
+def _reproduced(brick_inputs_present: bool, d_mm: float | None, tol_mm: float) -> bool:
+    """The reproduction rule, shared by evaluation and digest verification."""
+    return brick_inputs_present and d_mm is not None and d_mm <= tol_mm
+
+
 def _finite(
     raw: object,
     name: str,
@@ -347,13 +352,19 @@ EntriesV1 = list[SwingRegenerationEntryV1] | tuple[SwingRegenerationEntryV1, ...
 
 @dataclass(frozen=True, slots=True)
 class SwingCohortOutcomeV1:
-    """Evaluated outcome for one swing in the 2026-10-11 cohort."""
+    """Evaluated outcome for one swing in the 2026-10-11 cohort.
+
+    ``brick_inputs_present`` is the third operand of the reproduction rule, so
+    the sealed status stays re-derivable from the sealed payload: a re-sealed
+    status flip that keeps the numbers cannot pass :func:`verify_ledger_digest`.
+    """
 
     swing_id: str
     recorded_fd_mm: float
     regenerated_fd_mm: float | None
     abs_fd_delta_mm: float | None
     abs_fd_delta_m: float | None
+    brick_inputs_present: bool
     reproduction_status: Literal["reproduced", "not_reproduced"]
     recoverability: Literal["recoverable", "unrecoverable"]
     owner_refit_decision: Literal["not_required", "pending_owner_ruling"]
@@ -381,6 +392,7 @@ class SwingCohortOutcomeV1:
         )
         s(self, "abs_fd_delta_mm", d_mm)
         s(self, "abs_fd_delta_m", d_m)
+        _req(isinstance(self.brick_inputs_present, bool), "brick_inputs_present: bool")
         _req(
             self.reproduction_status in ("reproduced", "not_reproduced"),
             "reproduction_status",
@@ -407,7 +419,7 @@ class SwingCohortOutcomeV1:
 class CohortRetentionLedgerV1:
     """Tamper-evident ledger for the 2026-10-11 4-swing cohort."""
 
-    schema_version: Literal["swing-provenance-retention-ledger/1"]
+    schema_version: Literal["swing-provenance-retention-ledger/2"]
     commit_sha: str
     repro_tol_mm: float
     repro_tol_m: float
@@ -516,7 +528,7 @@ def _eval_entry(
     base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
     d_mm = None if reg is None else _nz(abs(reg - base_mm))
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
-    repro = e.brick_inputs_present and d_mm is not None and d_mm <= tol_mm
+    repro = _reproduced(e.brick_inputs_present, d_mm, tol_mm)
     _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
     _req(
         not (e.claimed_status == "not_reproduced" and repro),
@@ -532,6 +544,7 @@ def _eval_entry(
             reg,
             d_mm,
             d_m,
+            e.brick_inputs_present,
             "not_reproduced",
             "unrecoverable",
             "pending_owner_ruling",
@@ -544,6 +557,7 @@ def _eval_entry(
         reg,
         d_mm,
         d_m,
+        e.brick_inputs_present,
         "reproduced",
         "recoverable",
         "not_required",
@@ -578,7 +592,7 @@ def evaluate_2026_10_11_cohort_record(
     repro_n = sum(1 for o in outcomes if o.reproduction_status == "reproduced")
     unrec_n = sum(1 for o in outcomes if o.recoverability == "unrecoverable")
     ledger = CohortRetentionLedgerV1(
-        "swing-provenance-retention-ledger/1",
+        "swing-provenance-retention-ledger/2",
         CANONICAL_COMMIT_SHA,
         tol_mm,
         tol_m,
@@ -646,6 +660,12 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
         operand_scale = max(abs(base_mm), abs(regenerated), abs(d_mm))
         if not _rel_close(d_mm, recomputed_mm, _DELTA_REL_TOL, operand_scale):
             return False
+    if not isinstance(outcome.brick_inputs_present, bool):
+        return False
+    if (outcome.reproduction_status == "reproduced") != _reproduced(
+        outcome.brick_inputs_present, d_mm, tol_mm
+    ):
+        return False
     if outcome.reproduction_status == "reproduced":
         return (
             outcome.recoverability == "recoverable"
@@ -662,7 +682,7 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
 
 
 def _ledger_semantics_ok(ledger: CohortRetentionLedgerV1) -> bool:
-    if ledger.schema_version != "swing-provenance-retention-ledger/1":
+    if ledger.schema_version != "swing-provenance-retention-ledger/2":
         return False
     if ledger.commit_sha != CANONICAL_COMMIT_SHA:
         return False
