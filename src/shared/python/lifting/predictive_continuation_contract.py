@@ -421,6 +421,9 @@ def validate_continuation_ledger(
 ) -> tuple[int, float]:
     """Validate continuation rung receipts against budget and convergence gates."""
     _bgt, _cvg = ContinuationBudgetExceededError, StageHandoffConvergenceError
+    # Every bound below is read off ``policy``; only a MeshContinuationPolicy has
+    # had those bounds checked by __post_init__, so reject a stand-in first.
+    _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
     for idx, rung in enumerate(rungs):
         _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")

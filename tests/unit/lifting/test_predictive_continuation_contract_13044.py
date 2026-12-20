@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import types
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -330,3 +331,54 @@ def test_tv12_handoff_module_stays_within_function_lines_budget() -> None:
         and node.end_lineno - node.lineno + 1 > budget
     ]
     assert over_budget == []
+
+
+@pytest.mark.parametrize(
+    "bad_policy",
+    [
+        None,
+        42,
+        True,
+        "policy",
+        {},
+        [(15, 31, 51)],
+        types.SimpleNamespace(mesh_intervals=5),
+    ],
+    ids=("none", "int", "bool", "str", "dict", "list", "duck_missing_fields"),
+)
+def test_tv15_ledger_rejects_a_non_policy_as_a_typed_contract_error(
+    bad_policy: object,
+) -> None:
+    """AC-02 must not leak AttributeError/TypeError from its public policy slot."""
+    rungs = (
+        MeshRungReceipt(15, True, "Optimal", 40, 1e-6, 1.0, 1.0, 1.0),
+        MeshRungReceipt(51, True, "Optimal", 50, 1e-6, 1.0, 1.0, 1.0),
+    )
+    with pytest.raises(ContinuationContractError, match="policy"):
+        validate_continuation_ledger(rungs, policy=cast(Any, bad_policy))
+
+
+def test_tv15_spoofed_policy_cannot_widen_the_budget_or_convergence_gates() -> None:
+    """An unvalidated stand-in policy is rejected before any of its bounds is read."""
+    rungs = (
+        MeshRungReceipt(15, True, "Optimal", 400, 1e-6, 12.0, 5.0, 700.0),
+        MeshRungReceipt(51, True, "Optimal", 900, 1e-6, 10.0, 4.0, 300.0),
+    )
+    assert validate_continuation_ledger(rungs, policy=_valid_policy()) == (1300, 1000.0)
+
+    # Same attribute names, none of the MeshContinuationPolicy bounds.
+    spoof = types.SimpleNamespace(
+        mesh_intervals=(15, 51, 9_999_999),
+        max_total_iterations=10**9,
+        max_total_wall_clock_s=1e9,
+        max_constraint_violation=1e9,
+        stage1_max_residual_force_n=1e9,
+        stage1_max_residual_moment_nm=1e9,
+    )
+    absurd = (MeshRungReceipt(51, True, "Optimal", 10**6, 0.9, 5000.0, 900.0, 1e6),)
+    with pytest.raises(ContinuationContractError, match="policy"):
+        validate_continuation_ledger(absurd, policy=cast(Any, spoof))
+    # The guard is a type gate, not a blanket rejection: the real policy still
+    # admits a run that the spoofed bounds would have waved through.
+    with pytest.raises(ContinuationBudgetExceededError):
+        validate_continuation_ledger(absurd, policy=_valid_policy())
