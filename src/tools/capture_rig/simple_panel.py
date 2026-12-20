@@ -265,7 +265,7 @@ class AssignStep(QWidget):
             row = QHBoxLayout()
             combo = QComboBox()
             combo.addItem(self._settings.unavailable_text, "")
-            for role_key, label in self._settings.roles.items():
+            for role_key, label in self._settings.role_items():
                 combo.addItem(label, role_key)
             combo.currentIndexChanged.connect(lambda _i: self._refresh_warning())
             check = QCheckBox(self._settings.auto_exposure_label)
