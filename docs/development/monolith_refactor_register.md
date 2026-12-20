@@ -155,13 +155,13 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 948 | `src/shared/python/signal_toolkit/signal_processing.py` |
 | 947 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab_optimized/visualization/SkeletonPlotter.m` |
 | 944 | `src/shared/python/engine_core/cross_engine_validator.py` |
+| 944 | `src/motion_capture/hackmotion_clock_sync.py` |
 | 943 | `src/bunkershot3d/solvers/shot.py` |
 | 943 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_match_export.m` |
 | 942 | `src/shared/python/estimation/dime_dynamics_window.py` |
 | 939 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py` |
 | 938 | `src/robotics/control/whole_body/wbc_controller.py` |
 | 936 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
-| 935 | `src/motion_capture/hackmotion_clock_sync.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
 | 924 | `src/research/differentiable/engine.py` |

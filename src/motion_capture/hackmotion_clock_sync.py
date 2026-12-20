@@ -402,6 +402,7 @@ def _validate_clock_sync_inputs(
         (pj, sj),
     )
     ud = _fin_f(config.assumed_unanchored_drift_ppm, "ud")
+    _guard(ud > 0.0, "ud must be positive for drift_growth_s", ud)
     mt = _fin_f(config.max_uncertainty_threshold_s, "mt")
     _guard(0.0 < mt <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S, "thresh > 0.015", mt)
     sp = _fin_f(session_span_s, "session_span_s")
@@ -685,6 +686,14 @@ def _check_uncertainty_and_threshold(
     _guard(
         m.sync_label == "anchored_1tap_offset_only" or dg == 0.0,
         "drift_growth_s must be zero for anchored_2tap",
+        dg,
+    )
+    # The 15 ms gate is only honest for a 1-tap fit while the uncompensated
+    # drift-growth term is still inside uncertainty_s. Zeroing it at seal time
+    # turns a session that fails the gate into a verified pass.
+    _guard(
+        m.sync_label != "anchored_1tap_offset_only" or dg > 0.0,
+        "drift_growth_s must be positive for anchored_1tap_offset_only",
         dg,
     )
     exp_unc = (

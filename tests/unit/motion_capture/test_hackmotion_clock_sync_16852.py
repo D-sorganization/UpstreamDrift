@@ -618,3 +618,79 @@ def test_builder_rejects_forged_drift_not_bound_to_end_anchor() -> None:
         )
         is False
     )
+
+
+def _one_tap_model(span_s: float) -> hcs.ClockSyncModelV1:
+    return _fit(
+        (_t(0, "start_tap", 20 * _G, 4 * _G),),
+        session_span_s=span_s,
+        config=_c(0.003, 0.004, assumed_unanchored_drift_ppm=_f(100.0)),
+    )
+
+
+def test_builder_rejects_forged_zero_drift_growth_on_one_tap_seal() -> None:
+    # A 1-tap fit has no second anchor, so its uncertainty must keep carrying
+    # the uncompensated drift-growth term; dropping it manufactures a 15 ms
+    # pass out of a session that honestly fails the gate.
+    honest = _one_tap_model(200.0)
+    assert honest.drift_growth_s == _ap(0.02, rel=1e-12)
+    assert honest.uncertainty_s == _ap(math.hypot(0.003, 0.004, 0.02), rel=1e-12)
+    assert honest.meets_15ms_threshold is False
+    forged = dataclasses.replace(
+        honest,
+        drift_growth_s=0.0,
+        uncertainty_s=math.hypot(0.003, 0.004, 0.0),
+        meets_15ms_threshold=True,
+    )
+    with pytest.raises(hcs.ClockSyncContractError, match="drift_growth_s"):
+        _seal(forged)
+    sealed = _seal(honest)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged)
+        )
+        is False
+    )
+    assert _seal(_one_tap_model(60.0)).clock_sync.drift_growth_s > 0.0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0.0,
+        -0.0,
+        -1.0,
+        float("nan"),
+        float("inf"),
+        True,
+        np.bool_(True),
+        "0.0",
+        np.float64(0.0),
+    ],
+)
+def test_builder_rejects_non_positive_sealed_drift_growth(value: Any) -> None:
+    honest = _one_tap_model(60.0)
+    dg = honest.drift_growth_s
+    assert honest.meets_15ms_threshold is True
+    assert dg is not None and dg > 0.0
+    forged = dataclasses.replace(honest, drift_growth_s=value)
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)
+    sealed = _seal(honest)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged)
+        )
+        is False
+    )
+
+
+def test_fit_rejects_non_positive_assumed_unanchored_drift() -> None:
+    bad_ud = (0.0, -1.0, float("nan"), float("inf"), True, np.bool_(True), "100.0")
+    for value in bad_ud:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _fit(
+                (_t(0, "start_tap", 20 * _G, 4 * _G),),
+                session_span_s=60.0,
+                config=_c(0.003, 0.004, assumed_unanchored_drift_ppm=value),
+            )
