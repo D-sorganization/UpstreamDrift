@@ -20,6 +20,7 @@ SCHEMA_VERSION: str = "necromatcher-roster-replay-readiness/1"
 ALLOWED_WAVES: frozenset[str] = frozenset({"wave_a", "wave_b", "wave_c"})
 # Issue #16432 roster split: Wave A = 7 Legends, Wave B = 8 Classic Tour Icons,
 # Wave C = 4 Modern Tour. Enforced for a full (19-slot) roster only.
+FULL_ROSTER_SIZE: int = 19
 EXPECTED_WAVE_COUNTS: dict[str, int] = {"wave_a": 7, "wave_b": 8, "wave_c": 4}
 ALLOWED_NQ: frozenset[int] = frozenset({44, 52})
 # ADR 0041: an unknown provenance value or badge is refused, never passed through.
@@ -484,8 +485,8 @@ def _evaluate_roster_replay_readiness_impl(
     )
     _req(len(slot_list) > 0, "slots must not be empty")
     _req(
-        not require_full_roster or len(slot_list) == 19,
-        f"need 19, got {len(slot_list)}",
+        not require_full_roster or len(slot_list) == FULL_ROSTER_SIZE,
+        f"need {FULL_ROSTER_SIZE}, got {len(slot_list)}",
     )
     seen: set[str] = set()
     waves: dict[str, int] = {"wave_a": 0, "wave_b": 0, "wave_c": 0}
@@ -502,8 +503,12 @@ def _evaluate_roster_replay_readiness_impl(
         not require_full_roster or set(clips_snapshot) == seen,
         "clips_by_slug must match the roster exactly when require_full_roster",
     )
+    # AC-01's 7/8/4 split is a property of the 19-golfer roster itself, not of
+    # ``require_full_roster``: that flag exists to allow single-slot probes, so
+    # keying the split on it let a real 19-slot roster with a wrong split be
+    # sealed ``ready`` simply by passing False (review 6396877779 blocker 3).
     _req(
-        not require_full_roster or waves == EXPECTED_WAVE_COUNTS,
+        len(slot_list) != FULL_ROSTER_SIZE or waves == EXPECTED_WAVE_COUNTS,
         f"bad wave split: {waves} != {EXPECTED_WAVE_COUNTS}",
     )
     rows = [(v.golfer_slug, v.wave_id, v.clip_id, v.compatible) for v in verdicts]

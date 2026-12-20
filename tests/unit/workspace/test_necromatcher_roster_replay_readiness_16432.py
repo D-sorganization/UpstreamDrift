@@ -640,3 +640,45 @@ def test_hostile_str_subclass_fields_raise_contract_error_not_raw() -> None:
             {slot.golfer_slug: clip},
             require_full_roster=False,
         )
+
+
+def _reslotted(
+    slots: tuple[GolferPeriodSlotV1, ...], split: list[str]
+) -> tuple[GolferPeriodSlotV1, ...]:
+    return tuple(
+        dataclasses.replace(s, wave_id=w) for s, w in zip(slots, split, strict=True)
+    )
+
+
+def test_ac01_wave_split_is_a_property_of_the_roster_not_the_flag() -> None:
+    """A 19-slot roster must satisfy the #16432 7/8/4 split even when not required.
+
+    ``require_full_roster=False`` exists for single-slot probes; it must not be a
+    switch that hides an actual 19-golfer roster carrying a wrong split, which is
+    the fail-open reported in review 6396877779 blocker 3.
+    """
+    base = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in base}
+    for split in (
+        ["wave_a"] * 19,
+        ["wave_a"] * 6 + ["wave_b"] * 8 + ["wave_c"] * 5,
+        ["wave_a"] * 7 + ["wave_b"] * 8 + ["wave_c"] * 3 + ["wave_a"],
+    ):
+        with pytest.raises(RosterReplayReadinessError, match="wave split"):
+            evaluate_roster_replay_readiness(
+                _reslotted(base, split), clips, require_full_roster=False
+            )
+    honest = _reslotted(base, ["wave_a"] * 7 + ["wave_b"] * 8 + ["wave_c"] * 4)
+    receipt = evaluate_roster_replay_readiness(honest, clips, require_full_roster=False)
+    assert receipt.ready is True and receipt.golfer_count == 19
+    assert receipt.wave_counts == {"wave_a": 7, "wave_b": 8, "wave_c": 4}
+
+
+def test_ac01_partial_roster_probe_still_skips_the_wave_split() -> None:
+    slot = _make_slot(0)
+    clip = _make_replay_clip(nq=slot.expected_nq)
+    receipt = evaluate_roster_replay_readiness(
+        [slot], {slot.golfer_slug: clip}, require_full_roster=False
+    )
+    assert receipt.ready is True and receipt.golfer_count == 1
+    assert receipt.wave_counts == {"wave_a": 1, "wave_b": 0, "wave_c": 0}
