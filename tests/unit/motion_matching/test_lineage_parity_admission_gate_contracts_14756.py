@@ -173,6 +173,15 @@ def test_terminal_residual_alone_and_whole_horizon_alone() -> None:
     assert _reasons(_sub("mujoco"), _sub("drake", p=small)) == set()
 
 
+def test_q_rms_and_q_inf_ceilings_are_isolated() -> None:
+    divergent = {"TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350"}
+    uniform = np.full((10, 2), 2.5e-3)  # rms 2.5e-3 > 2e-3, max 2.5e-3 <= 5e-3
+    assert _reasons(_sub("mujoco"), _sub("drake", q=uniform)) == divergent
+    spike = np.zeros((10, 2))
+    spike[3, 0] = 6.0e-3  # max 6e-3 > 5e-3, rms 1.34e-3 <= 2e-3
+    assert _reasons(_sub("mujoco"), _sub("drake", q=spike)) == divergent
+
+
 @pytest.mark.parametrize(
     "tau, expected",
     [
