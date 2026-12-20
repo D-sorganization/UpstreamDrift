@@ -165,8 +165,10 @@ def test_excess_deg_rejects_non_finite_angles() -> None:
     ],
 )
 def test_fit_rejects_bad_grid_and_prior(kwargs: dict) -> None:
+    call_kwargs: dict = {"grid_step_deg": 45.0}
+    call_kwargs.update(kwargs)
     with pytest.raises(ValueError):
-        module.fit_grip_rotation(_stack(3), BASE, RANGES, grid_step_deg=45.0, **kwargs)  # type: ignore[arg-type]
+        module.fit_grip_rotation(_stack(3), BASE, RANGES, **call_kwargs)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
