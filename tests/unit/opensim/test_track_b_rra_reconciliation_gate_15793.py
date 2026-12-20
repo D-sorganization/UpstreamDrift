@@ -883,3 +883,29 @@ def test_integer_arrays_beyond_exact_float64_range_are_rejected(
 ) -> None:
     with pytest.raises(RraNumericContractError, match="imprecise|exact float64 range"):
         gate_common.real_f64_copy("masses", value, RraNumericContractError)
+
+
+@pytest.mark.parametrize(
+    ("offset_row", "force_row"),
+    [
+        # inf - inf inside np.cross -> NaN residual (would otherwise bypass > check)
+        ([1e200, 1e200, 0.0], [1e200, 1e200, 0.0]),
+        # +inf inside np.cross -> inf scale (inf > inf is False)
+        ([1e200, 0.0, 0.0], [0.0, 1e200, 0.0]),
+    ],
+)
+def test_wrench_transport_overflow_fails_closed(
+    offset_row: list[float], force_row: list[float]
+) -> None:
+    offset = np.zeros((N_NODES, 3), dtype=np.float64)
+    offset[0] = offset_row
+    force = np.zeros((N_NODES, 3), dtype=np.float64)
+    force[0] = force_row
+    with pytest.raises(RraNumericContractError, match="wrench transport"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_com_offset_m=offset,
+            pelvis_origin_moments_nm=np.zeros((N_NODES, 3), dtype=np.float64),
+            pelvis_residual_force_n=force,
+            pelvis_residual_moment_nm=np.zeros((N_NODES, 3), dtype=np.float64),
+        )

@@ -460,9 +460,19 @@ def _transport_arrays(
     rows = force.shape[0]
     offset_arr = _f64_array("pelvis_com_offset_m", offset, shape=(rows, 3))
     origin_arr = _f64_array("pelvis_origin_moments_nm", origin, shape=(rows, 3))
-    expected = origin_arr - np.cross(offset_arr, force)
-    residual = float(np.max(np.abs(expected - moment)))
-    scale = max(float(np.max(np.abs(expected))), float(np.max(np.abs(moment))), 1.0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        expected = origin_arr - np.cross(offset_arr, force)
+        residual = float(np.max(np.abs(expected - moment)))
+        scale = max(float(np.max(np.abs(expected))), float(np.max(np.abs(moment))), 1.0)
+    if (
+        not np.isfinite(expected).all()
+        or not math.isfinite(residual)
+        or not math.isfinite(scale)
+    ):
+        raise RraNumericContractError(
+            "wrench transport M_origin - r x F overflowed float64 for "
+            "moment_reference_point 'pelvis_com'"
+        )
     if residual > _WRENCH_TRANSPORT_RTOL * scale:
         raise RraNumericContractError(
             "pelvis_residual_moment_nm does not equal M_origin - r x F (wrench "
