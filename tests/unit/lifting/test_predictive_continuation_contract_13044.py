@@ -297,6 +297,20 @@ def test_tv11_ragged_moment_arm_matrix_rejected_as_contract_error() -> None:
         )
 
 
+def test_tv13_mesh_intervals_have_an_upper_bound() -> None:
+    """Absurd rung sizes fail closed at the policy, receipt, and bundle gates."""
+    with pytest.raises(ContinuationContractError, match="mesh_intervals"):
+        MeshContinuationPolicy(mesh_intervals=(15, 10**400))
+    with pytest.raises(ContinuationContractError, match="mesh_intervals"):
+        MeshContinuationPolicy(mesh_intervals=(15, 10_001))
+    assert MeshContinuationPolicy(mesh_intervals=(15, 10_000)).mesh_intervals == (
+        15,
+        10_000,
+    )
+    with pytest.raises(ContinuationContractError, match="mesh_intervals"):
+        MeshRungReceipt(10**400, True, "Optimal", 10, 1e-6, 1.0, 1.0, 1.0)
+
+
 def test_tv12_handoff_module_stays_within_function_lines_budget() -> None:
     """Every function in the handoff module fits the checked-in line budget."""
     repo_root = Path(__file__).resolve().parents[3]

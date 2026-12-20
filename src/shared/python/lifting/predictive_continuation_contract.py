@@ -14,6 +14,8 @@ import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
 
+# Cyclic right-handed basis permutation (x, y, z) -> (z, x, y): det = +1, so
+# handedness is preserved and y-up gravity [0, -g, 0] maps to -z in z-up.
 ISB_Y_UP_TO_Z_UP_SO3: Final[np.ndarray] = np.array(
     [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64
 )
@@ -22,6 +24,8 @@ ISB_Y_UP_TO_Z_UP_SO3.setflags(write=False)
 MAX_ISOMETRIC_FORCE_CEILING_N: Final[float] = 5.0e4
 MAX_MOMENT_ARM_ABS_M: Final[float] = 1.0
 MAX_KINEMATIC_COORD_ABS: Final[float] = 1.0e150
+# Upper bound on any single mesh rung; floors (15/51) are policy-specific.
+MAX_MESH_INTERVALS: Final[int] = 10_000
 _MAX_CONTAINER_DEPTH: Final[int] = 8
 
 
@@ -165,6 +169,7 @@ class MeshContinuationPolicy:
         _req(isinstance(m, Sequence) and not isinstance(m, (str, bytes)), "seq")
         s = tuple(_int(x, "mesh_intervals") for x in m)
         _req(len(s) >= 2 and s[0] >= 15 and s[-1] >= 51, "bad schedule")
+        _req(s[-1] <= MAX_MESH_INTERVALS, "mesh_intervals above max")
         _req(all(s[k] < s[k + 1] for k in range(len(s) - 1)), "non-inc")
         _set(self, "mesh_intervals", s)
         n_it = _int(self.max_total_iterations, "max_total_iterations")
@@ -196,6 +201,7 @@ class MeshRungReceipt:
     def __post_init__(self) -> None:
         m_n = _int(self.mesh_intervals, "mesh_intervals")
         _req(m_n >= 15, "mesh_intervals >= 15")
+        _req(m_n <= MAX_MESH_INTERVALS, "mesh_intervals above max")
         _set(self, "mesh_intervals", m_n)
         _req(isinstance(self.converged, (bool, np.bool_)), "converged bool")
         _set(self, "converged", bool(self.converged))
@@ -280,6 +286,7 @@ class Stage2HandoffBundle:
     def __post_init__(self) -> None:
         n = _int(self.mesh_intervals, "mesh_intervals")
         _req(n >= 15, "mesh_intervals >= 15")
+        _req(n <= MAX_MESH_INTERVALS, "mesh_intervals above max")
         _set(self, "mesh_intervals", n)
         t = _f64_arr(self.time_s, "time_s", ndim=1)
         _req(t.shape[0] == n + 1 and bool(np.all(np.diff(t) > 0.0)), "bad time_s")
