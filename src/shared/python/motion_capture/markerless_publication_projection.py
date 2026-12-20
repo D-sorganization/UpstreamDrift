@@ -15,6 +15,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Final, Literal, cast
 
@@ -182,6 +183,23 @@ def _normalize_float(val: float) -> float:
     return 0.0 if val == 0.0 else float(val)
 
 
+def _is_negative_zero(val: float) -> bool:
+    return val == 0.0 and math.copysign(1.0, val) < 0.0
+
+
+def _strict_sealed_float(value: object, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError(f"{label} must be a non-boolean real number")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{label} must be finite")
+    if _is_negative_zero(out):
+        raise ValueError(f"{label} must not contain -0.0")
+    return out
+
+
 def _require_not_bool(
     value: object,
     label: str,
@@ -293,7 +311,11 @@ def _scan_value_recursive(value: object, path: str) -> None:
             f"raw byte payload forbidden at {path}",
             condition_type="pre-condition",
         )
-    if isinstance(value, Sequence):
+    if isinstance(value, np.ndarray):
+        for idx, item in enumerate(value.flat):
+            _scan_value_recursive(item, f"{path}[{idx}]")
+        return
+    if isinstance(value, (Sequence, AbstractSet)):
         for idx, item in enumerate(value):
             _scan_value_recursive(item, f"{path}[{idx}]")
 
@@ -385,7 +407,7 @@ def _validate_channel(
         f"channels[{idx}] must be a mapping",
         PublicationTrajectoryError,
     )
-    for raw_key in raw:
+    for raw_key, item in raw.items():
         key_str = str(raw_key)
         _require_always(
             key_str.lower() not in FORBIDDEN_KEYS,
@@ -393,6 +415,10 @@ def _validate_channel(
             PublicationSanitizationError,
             key_str,
         )
+        _scan_forbidden_paths(key_str, f"channels[{idx}].{key_str}")
+        _scan_banned_tokens(key_str, f"channels[{idx}].{key_str}")
+        if key_str not in {"name", "provenance_badge", "unit", "values"}:
+            _scan_value_recursive(item, f"channels[{idx}].{key_str}")
     name = _validate_nonempty_str(
         raw.get("name"), f"channels[{idx}].name", PublicationTrajectoryError
     )
@@ -415,6 +441,7 @@ def _validate_channel(
         raw.get("unit"), f"channels[{idx}].unit", PublicationTrajectoryError
     )
     _scan_forbidden_paths(unit, f"channels[{idx}].unit")
+    _scan_banned_tokens(unit, f"channels[{idx}].unit")
 
     arr = _coerce_real_array(
         raw.get("values"),
@@ -445,28 +472,58 @@ def _pseudonymize_subject(subject_raw_id: str, salt: str) -> str:
     return f"anon_{digest}"
 
 
+def _serialize_sealed_channel(ch: object, idx: int) -> dict[str, object]:
+    if not isinstance(ch, ProjectionChannelV1):
+        raise TypeError(f"channels[{idx}] must be a ProjectionChannelV1")
+    if not isinstance(ch.values, Sequence) or isinstance(
+        ch.values, (str, bytes, bytearray)
+    ):
+        raise TypeError(f"channels[{idx}].values must be a 2D sequence")
+    serialized_rows: list[list[float]] = []
+    for row_idx, row in enumerate(ch.values):
+        if not isinstance(row, Sequence) or isinstance(row, (str, bytes, bytearray)):
+            raise TypeError(f"channels[{idx}].values[{row_idx}] must be a sequence")
+        serialized_rows.append(
+            [_strict_sealed_float(v, f"channels[{idx}].values") for v in row]
+        )
+    return {
+        "name": ch.name,
+        "provenance_badge": ch.provenance_badge,
+        "unit": ch.unit,
+        "values": serialized_rows,
+    }
+
+
 def _payload_without_digest(
     proj: MarkerlessPublicationProjectionV1,
 ) -> dict[str, object]:
+    if isinstance(proj.camera_count, (bool, np.bool_)) or not isinstance(
+        proj.camera_count, (int, np.integer)
+    ):
+        raise TypeError("camera_count must be a non-boolean integer")
+    if not isinstance(proj.timestamps_s, Sequence) or isinstance(
+        proj.timestamps_s, (str, bytes, bytearray)
+    ):
+        raise TypeError("timestamps_s must be a sequence")
+    if not isinstance(proj.channels, Sequence) or isinstance(
+        proj.channels, (str, bytes, bytearray)
+    ):
+        raise TypeError("channels must be a sequence")
     return {
         "schema_id": proj.schema_id,
         "tier": proj.tier,
         "canonical_frame_id": proj.canonical_frame_id,
         "units": proj.units,
         "subject_anon_id": proj.subject_anon_id,
-        "camera_count": proj.camera_count,
-        "fps_hz": _normalize_float(proj.fps_hz),
+        "camera_count": int(proj.camera_count),
+        "fps_hz": _strict_sealed_float(proj.fps_hz, "fps_hz"),
         "source_model_id": proj.source_model_id,
         "backend_id": proj.backend_id,
-        "timestamps_s": [_normalize_float(t) for t in proj.timestamps_s],
+        "timestamps_s": [
+            _strict_sealed_float(t, "timestamps_s") for t in proj.timestamps_s
+        ],
         "channels": [
-            {
-                "name": ch.name,
-                "provenance_badge": ch.provenance_badge,
-                "unit": ch.unit,
-                "values": [[_normalize_float(v) for v in row] for row in ch.values],
-            }
-            for ch in proj.channels
+            _serialize_sealed_channel(ch, idx) for idx, ch in enumerate(proj.channels)
         ],
     }
 
@@ -561,7 +618,34 @@ def _validate_provenance_and_metadata(
     return model_id, backend
 
 
-def _validate_sealed_channels(channels: object) -> None:
+def _validate_sealed_timestamps(timestamps_s: object) -> int:
+    _require_always(
+        isinstance(timestamps_s, Sequence)
+        and not isinstance(timestamps_s, (str, bytes, bytearray)),
+        "timestamps_s must be a sequence",
+        PublicationTrajectoryError,
+    )
+    arr = _coerce_real_array(timestamps_s, "timestamps_s", PublicationTrajectoryError)
+    _require_always(
+        arr.ndim == 1 and arr.shape[0] >= 2 and arr[0] == 0.0,
+        "timestamps_s must be 1D with length >= 2 and start at 0.0",
+        PublicationTrajectoryError,
+        arr.shape,
+    )
+    _require_always(
+        not any(_is_negative_zero(float(x)) for x in arr),
+        "timestamps_s must not contain -0.0",
+        PublicationTrajectoryError,
+    )
+    _require_always(
+        bool(np.all(np.diff(arr) > 0.0)),
+        "timestamps_s must be strictly increasing (dt > 0)",
+        PublicationTrajectoryError,
+    )
+    return int(arr.shape[0])
+
+
+def _validate_sealed_channels(channels: object, expected_len: int) -> None:
     _require_always(
         isinstance(channels, Sequence)
         and not isinstance(channels, (str, bytes, bytearray))
@@ -588,8 +672,30 @@ def _validate_sealed_channels(channels: object) -> None:
         )
         _scan_forbidden_paths(name, f"channels[{idx}].name")
         _scan_banned_tokens(name, f"channels[{idx}].name")
-        _validate_nonempty_str(
+        unit = _validate_nonempty_str(
             ch_typed.unit, f"channels[{idx}].unit", PublicationTrajectoryError
+        )
+        _scan_forbidden_paths(unit, f"channels[{idx}].unit")
+        _scan_banned_tokens(unit, f"channels[{idx}].unit")
+        _require_always(
+            isinstance(ch_typed.values, Sequence)
+            and not isinstance(ch_typed.values, (str, bytes, bytearray)),
+            f"channels[{idx}].values must be a 2D sequence",
+            PublicationTrajectoryError,
+        )
+        arr = _coerce_real_array(
+            ch_typed.values, f"channels[{idx}].values", PublicationTrajectoryError
+        )
+        _require_always(
+            arr.ndim == 2 and arr.shape[0] == expected_len and arr.shape[1] >= 1,
+            f"channels[{idx}].values must be 2D ({expected_len}, D) with D >= 1",
+            PublicationTrajectoryError,
+            arr.shape,
+        )
+        _require_always(
+            not any(_is_negative_zero(float(v)) for v in arr.flat),
+            f"channels[{idx}].values must not contain -0.0",
+            PublicationTrajectoryError,
         )
 
 
@@ -630,15 +736,8 @@ def validate_publication_projection(proj: MarkerlessPublicationProjectionV1) -> 
         anon_id,
     )
     _validate_provenance_and_metadata(proj.source_model_id, proj.backend_id)
-    _require_always(
-        isinstance(proj.timestamps_s, Sequence)
-        and not isinstance(proj.timestamps_s, (str, bytes, bytearray))
-        and len(proj.timestamps_s) >= 2
-        and proj.timestamps_s[0] == 0.0,
-        "timestamps_s must have length >= 2 and start at 0.0",
-        PublicationTrajectoryError,
-    )
-    _validate_sealed_channels(proj.channels)
+    expected_len = _validate_sealed_timestamps(proj.timestamps_s)
+    _validate_sealed_channels(proj.channels, expected_len)
     try:
         canonical_json = proj.to_canonical_json()
     except (AttributeError, OverflowError, TypeError, ValueError) as exc:

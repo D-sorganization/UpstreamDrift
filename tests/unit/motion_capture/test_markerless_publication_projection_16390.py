@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from src.shared.python.motion_capture.markerless_publication_projection import (
     SCHEMA_ID,
     WP3_TIER_ID,
     MarkerlessPublicationProjectionV1,
+    ProjectionChannelV1,
     PublicationContractError,
     PublicationProjectionRequest,
     PublicationProvenanceError,
@@ -197,8 +200,9 @@ def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
         }
     ]
     proj = _build(**kwargs)  # type: ignore[arg-type]
+    scale_tol = float(np.max(np.abs(ts))) * 1e-14
     np.testing.assert_allclose(
-        proj.timestamps_s, (0.0, 0.005, 0.01), atol=1e-12, rtol=0.0
+        proj.timestamps_s, (0.0, 0.005, 0.01), rtol=1e-12, atol=scale_tol
     )
     assert ts.tobytes() == ts_orig
     assert vals.tobytes() == vals_orig
@@ -365,3 +369,175 @@ def test_cr_regression_forged_sealed_projection_fails_closed() -> None:
         build_publication_projection(None)  # type: ignore[arg-type]
 
     assert verify_publication_projection_digest(None) is False  # type: ignore[arg-type]
+
+
+def _forge_with_recomputed_digest(
+    proj: MarkerlessPublicationProjectionV1,
+    **overrides: object,
+) -> MarkerlessPublicationProjectionV1:
+    """Create a forged projection whose SHA-256 matches its raw payload fields."""
+    forged = dataclasses.replace(proj, **overrides)  # type: ignore[arg-type]
+    payload = {
+        "schema_id": forged.schema_id,
+        "tier": forged.tier,
+        "canonical_frame_id": forged.canonical_frame_id,
+        "units": forged.units,
+        "subject_anon_id": forged.subject_anon_id,
+        "camera_count": forged.camera_count,
+        "fps_hz": float(forged.fps_hz),
+        "source_model_id": forged.source_model_id,
+        "backend_id": forged.backend_id,
+        "timestamps_s": [float(t) for t in forged.timestamps_s],
+        "channels": [
+            {
+                "name": ch.name,
+                "provenance_badge": ch.provenance_badge,
+                "unit": ch.unit,
+                "values": [[float(v) for v in row] for row in ch.values],
+            }
+            for ch in forged.channels
+        ],
+    }
+    raw_json = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+    return dataclasses.replace(forged, projection_sha256=digest)
+
+
+def test_forged_sealed_timestamps_with_recomputed_digest_rejected() -> None:
+    """Gate validator must reject forged timestamps even when digest is recomputed."""
+    proj = _build(**_baseline_kwargs())
+
+    for bad_ts in (
+        (0.0, 0.0, 0.01),
+        (0.0, -0.005, 0.01),
+        (False, 0.005, 0.01),
+        (0.0, True, 2.0),
+        (-0.0, 0.005, 0.01),
+    ):
+        forged = _forge_with_recomputed_digest(proj, timestamps_s=bad_ts)
+        with pytest.raises(PublicationTrajectoryError):
+            validate_publication_projection(forged)
+
+    bool_sub = dataclasses.replace(
+        proj,
+        timestamps_s=(False, 0.005, 0.01),  # type: ignore[arg-type]
+    )
+    assert verify_publication_projection_digest(bool_sub) is False
+
+    neg_zero_sub = dataclasses.replace(proj, timestamps_s=(-0.0, 0.005, 0.01))
+    assert verify_publication_projection_digest(neg_zero_sub) is False
+
+
+def test_forged_sealed_channels_with_recomputed_digest_rejected() -> None:
+    """Gate validator must reject forged channel values/units even with valid digest."""
+    proj = _build(**_baseline_kwargs())
+    base_ch = proj.channels[0]
+
+    bad_value_cases = (
+        (),
+        ((0.1, 0.2, 0.9), (0.11, 0.21, 0.91)),
+        ((), (), ()),
+        ((0.1, 0.2), (0.3,), (0.4, 0.5)),
+        ((False, 0.2, 0.9), (0.11, 0.21, 0.91), (0.12, 0.22, 0.92)),
+        ((-0.0, 0.2, 0.9), (0.11, 0.21, 0.91), (0.12, 0.22, 0.92)),
+    )
+    for bad_vals in bad_value_cases:
+        forged_ch = dataclasses.replace(
+            base_ch,
+            values=bad_vals,  # type: ignore[arg-type]
+        )
+        forged = _forge_with_recomputed_digest(proj, channels=(forged_ch,))
+        with pytest.raises(PublicationTrajectoryError):
+            validate_publication_projection(forged)
+
+    bool_ch = dataclasses.replace(
+        proj.channels[1],
+        values=((False, 0.1), (0.05, 0.12), (0.10, 0.14)),  # type: ignore[arg-type]
+    )
+    bool_tampered = dataclasses.replace(proj, channels=(proj.channels[0], bool_ch))
+    assert verify_publication_projection_digest(bool_tampered) is False
+
+    banned_unit_ch = ProjectionChannelV1(
+        name="pelvis_marker",
+        provenance_badge="observed",
+        unit="smpl_m",
+        values=base_ch.values,
+    )
+    forged_banned_unit = _forge_with_recomputed_digest(proj, channels=(banned_unit_ch,))
+    with pytest.raises(PublicationProvenanceError):
+        validate_publication_projection(forged_banned_unit)
+
+    path_unit_ch = ProjectionChannelV1(
+        name="pelvis_marker",
+        provenance_badge="observed",
+        unit="/Users/coach/m",
+        values=base_ch.values,
+    )
+    forged_path_unit = _forge_with_recomputed_digest(proj, channels=(path_unit_ch,))
+    with pytest.raises(PublicationSanitizationError):
+        validate_publication_projection(forged_path_unit)
+
+
+def test_recursive_sanitization_covers_sets_ndarrays_and_channel_metadata() -> None:
+    """Recursive sanitization must scan sets, frozensets, ndarrays, and channel extras."""
+    for meta, exc_type in (
+        ({"datasets": {"amass"}}, PublicationProvenanceError),
+        ({"datasets": frozenset({"Human3.6M"})}, PublicationProvenanceError),
+        ({"paths": {"/Users/coach/clip.mp4"}}, PublicationSanitizationError),
+        ({"raw": {b"raw-jpeg"}}, PublicationSanitizationError),
+        ({"arr": np.array(["smplx"])}, PublicationProvenanceError),
+    ):
+        kwargs = _baseline_kwargs()
+        kwargs["metadata"] = meta
+        with pytest.raises(exc_type):
+            _build(**kwargs)
+
+    banned_unit = _baseline_kwargs()
+    banned_unit["channels"] = [
+        {
+            "name": "pelvis_marker",
+            "provenance_badge": "observed",
+            "unit": "smpl_m",
+            "values": np.zeros((3, 3), dtype=np.float64),
+        }
+    ]
+    with pytest.raises(PublicationProvenanceError):
+        _build(**banned_unit)
+
+    extra_path = _baseline_kwargs()
+    extra_path["channels"] = [
+        {
+            "name": "pelvis_marker",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": np.zeros((3, 3), dtype=np.float64),
+            "clip_source": "/Users/coach/clip.mp4",
+        }
+    ]
+    with pytest.raises(PublicationSanitizationError):
+        _build(**extra_path)
+
+
+def test_validation_edge_cases_bool_nan_inf_range_and_wrong_types() -> None:
+    """Standard validation edge cases: bool, NaN, inf, out-of-range, wrong types."""
+    for field, bad_val, exc_type in (
+        ("camera_count", True, PublicationTierGateError),
+        ("camera_count", np.bool_(True), PublicationTierGateError),
+        ("camera_count", 6.0, PublicationTierGateError),
+        ("camera_count", "6", PublicationTierGateError),
+        ("calibration_verified", 1, PublicationTierGateError),
+        ("calibration_verified", "true", PublicationTierGateError),
+        ("fps_hz", np.bool_(True), PublicationTierGateError),
+        ("fps_hz", float("nan"), PublicationTierGateError),
+        ("fps_hz", float("inf"), PublicationTierGateError),
+        ("fps_hz", float("-inf"), PublicationTierGateError),
+        ("fps_hz", "200.0", PublicationTierGateError),
+        ("timestamps_s", [False, 0.01], PublicationTrajectoryError),
+        ("timestamps_s", "0,1", PublicationTrajectoryError),
+    ):
+        kwargs = _baseline_kwargs()
+        kwargs[field] = bad_val
+        with pytest.raises(exc_type):
+            _build(**kwargs)
