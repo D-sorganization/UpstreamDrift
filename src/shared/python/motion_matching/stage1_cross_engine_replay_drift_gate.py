@@ -553,6 +553,8 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
     """
     if not isinstance(receipt, CrossEngineDriftReceiptV1):
         return False
+    if not isinstance(receipt.schema_id, str) or not isinstance(receipt.frame_id, str):
+        return False
     if receipt.schema_id != SCHEMA_ID or receipt.frame_id != "z_up_rh":
         return False
     anchor_id = _norm_id(receipt.anchor_engine_id)
@@ -598,7 +600,12 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
         tuple(float(getattr(receipt, f)) for f in _METRIC_FIELDS),
         tuple(getattr(limits, f) for f in _BUDGET_FIELDS),
     )
-    if receipt.rejection_reasons != expected_reasons:
+    reasons = receipt.rejection_reasons
+    if not isinstance(reasons, tuple) or not all(
+        isinstance(reason, str) for reason in reasons
+    ):
+        return False
+    if reasons != expected_reasons:
         return False
     if receipt.admitted is not (not expected_reasons):
         return False

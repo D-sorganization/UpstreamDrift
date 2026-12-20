@@ -345,3 +345,22 @@ def test_verifier_returns_false_for_a_huge_int_applied_budget() -> None:
     rec = ev(anc, r(anc, engine_id="pinocchio"))
     bud = (_HUGE_INT,) + tuple(rec.applied_budgets[1:])
     _req(vr(r(rec, applied_budgets=bud)) is False, "huge int applied budget")
+
+
+def test_verifier_returns_false_never_raises_on_array_typed_fields() -> None:
+    """Array-typed receipt fields must fail closed, not raise from ``__eq__``."""
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    _req(vr(rec), "Valid receipt must verify")
+    for fields in (
+        {"rejection_reasons": np.array([], dtype=object)},
+        {"rejection_reasons": np.array(["Q_DRIFT_EXCEEDED"])},
+        {"rejection_reasons": np.array(["Q_DRIFT_EXCEEDED", "V_DRIFT_EXCEEDED"])},
+        {"rejection_reasons": ["Q_DRIFT_EXCEEDED"]},
+        {"schema_id": np.array([g.SCHEMA_ID, "extra"])},
+        {"frame_id": np.array(["z_up_rh", "extra"])},
+    ):
+        _req(
+            vr(r(rec, **fields)) is False,  # type: ignore[arg-type]
+            f"Array-typed receipt field must fail closed: {fields}",
+        )
