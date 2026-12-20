@@ -182,17 +182,25 @@ def _normalize_float(val: float) -> float:
     return 0.0 if val == 0.0 else float(val)
 
 
-def _validate_strict_int(
+def _require_not_bool(
     value: object,
     label: str,
     exc_type: type[PublicationContractError],
-) -> int:
+) -> None:
     _require_always(
         not isinstance(value, (bool, np.bool_)),
         f"{label} must not be boolean",
         exc_type,
         value,
     )
+
+
+def _validate_strict_int(
+    value: object,
+    label: str,
+    exc_type: type[PublicationContractError],
+) -> int:
+    _require_not_bool(value, label, exc_type)
     _require_always(
         isinstance(value, (int, np.integer)),
         f"{label} must be an integer",
@@ -207,12 +215,7 @@ def _validate_scalar_real(
     label: str,
     exc_type: type[PublicationContractError],
 ) -> float:
-    _require_always(
-        not isinstance(value, (bool, np.bool_)),
-        f"{label} must not be boolean",
-        exc_type,
-        value,
-    )
+    _require_not_bool(value, label, exc_type)
     _require_always(
         isinstance(value, (int, float, np.integer, np.floating)),
         f"{label} must be a real number",
