@@ -380,6 +380,19 @@ def _coerce_real_array(
     return out
 
 
+def _require_2d_channel_shape(
+    arr: np.ndarray,
+    idx: int,
+    expected_len: int,
+) -> None:
+    _require_always(
+        arr.ndim == 2 and arr.shape[0] == expected_len and arr.shape[1] >= 1,
+        f"channels[{idx}].values must be 2D ({expected_len}, D) with D >= 1",
+        PublicationTrajectoryError,
+        arr.shape,
+    )
+
+
 def _validate_timestamps(raw: Sequence[float] | np.ndarray) -> tuple[float, ...]:
     arr = _coerce_real_array(raw, "timestamps_s", PublicationTrajectoryError)
     _require_always(
@@ -448,12 +461,7 @@ def _validate_channel(
         f"channels[{idx}].values",
         PublicationTrajectoryError,
     )
-    _require_always(
-        arr.ndim == 2 and arr.shape[0] == expected_len and arr.shape[1] >= 1,
-        f"channels[{idx}].values must be 2D ({expected_len}, D) with D >= 1",
-        PublicationTrajectoryError,
-        arr.shape,
-    )
+    _require_2d_channel_shape(arr, idx, expected_len)
     rows = tuple(tuple(_normalize_float(float(v)) for v in row) for row in arr)
     return ProjectionChannelV1(
         name=name,
@@ -686,12 +694,7 @@ def _validate_sealed_channels(channels: object, expected_len: int) -> None:
         arr = _coerce_real_array(
             ch_typed.values, f"channels[{idx}].values", PublicationTrajectoryError
         )
-        _require_always(
-            arr.ndim == 2 and arr.shape[0] == expected_len and arr.shape[1] >= 1,
-            f"channels[{idx}].values must be 2D ({expected_len}, D) with D >= 1",
-            PublicationTrajectoryError,
-            arr.shape,
-        )
+        _require_2d_channel_shape(arr, idx, expected_len)
         _require_always(
             not any(_is_negative_zero(float(v)) for v in arr.flat),
             f"channels[{idx}].values must not contain -0.0",
