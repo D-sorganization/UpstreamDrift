@@ -113,12 +113,12 @@ def real_f64_copy(name: str, value: object, error: type[Exception]) -> Array:
     raw = np.asarray(value)
     if raw.dtype.kind not in "iuf":
         raise error(f"{name} must be real numeric, got {raw.dtype}")
-    if (
-        raw.dtype.kind in "iu"
-        and raw.size
-        and int(np.max(np.abs(raw))) > _MAX_EXACT_INT
-    ):
-        raise error(f"{name} contains integers beyond exact float64 range")
+    if raw.dtype.kind in "iu" and raw.size:
+        # Signed min/max: ``np.abs(np.int64(-2**63))`` overflows back to
+        # ``-2**63`` and would read as exactly representable.
+        low, high = int(raw.min()), int(raw.max())
+        if low < -_MAX_EXACT_INT or high > _MAX_EXACT_INT:
+            raise error(f"{name} contains integers beyond exact float64 range")
     out = np.array(raw, dtype=np.float64, copy=True)
     if not np.isfinite(out).all():
         raise error(f"{name} contains NaN or inf")

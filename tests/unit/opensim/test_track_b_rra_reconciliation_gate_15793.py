@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from pathlib import Path
 from typing import Any, cast
 
@@ -609,10 +610,9 @@ def test_verify_type_checks_its_arguments(receipt: object, settings: object) -> 
 @pytest.mark.parametrize(
     ("field", "make"),
     [
-        (
-            "pre_rra_masses_kg",
-            lambda base: np.concatenate(([1e-320], base[1:])),
-        ),
+        # A subnormal pre-RRA mass is now rejected at construction by the
+        # physiological mass domain (see the audit 3018 section below), so the
+        # overflowing-metric checks cover the residual and COM inputs.
         ("pelvis_residual_force_n", lambda base: np.full_like(base, 1.5e308)),
         ("pelvis_residual_moment_nm", lambda base: np.full_like(base, 1.5e308)),
         ("com_shift_m", lambda base: np.full_like(base, 1.5e308)),
@@ -707,8 +707,25 @@ def test_row_norm_rms_handles_large_and_tiny_finite_vectors() -> None:
     assert peak == pytest.approx(np.sqrt(3.0) * 1e160, rel=1e-12)
 
 
+def _transported_payload() -> RraPayloadV1:
+    """A payload whose pelvis-COM moment is the origin wrench really transported."""
+    offset = np.zeros((N_NODES, 3), dtype=np.float64)
+    offset[:, 0] = 0.1
+    force = np.zeros((N_NODES, 3), dtype=np.float64)
+    force[:, 2] = 10.0
+    origin_moment = np.zeros((N_NODES, 3), dtype=np.float64)
+    # M_com = M_origin - r x F = [0, 1, 0] for r = [0.1, 0, 0] m, F = [0, 0, 10] N.
+    return _make_payload(
+        moment_reference_point="pelvis_com",
+        pelvis_com_offset_m=offset,
+        pelvis_origin_moments_nm=origin_moment,
+        pelvis_residual_force_n=force,
+        pelvis_residual_moment_nm=origin_moment - np.cross(offset, force),
+    )
+
+
 def test_moment_reference_point_is_bound_into_receipt() -> None:
-    payload = _make_payload(moment_reference_point="pelvis_com")
+    payload = _transported_payload()
     receipt = evaluate_track_b_rra_gate(payload)
     assert receipt.moment_reference_point == "pelvis_com"
     verify_rra_receipt(receipt, settings=DEFAULTS)
@@ -735,3 +752,134 @@ def test_genuine_tiny_residual_receipt_still_verifies() -> None:
         _make_payload(pelvis_residual_force_n=tiny, pelvis_residual_moment_nm=tiny)
     )
     verify_rra_receipt(receipt, settings=DEFAULTS)
+
+
+# ---------------------------------------------------------------------------
+# Audit 3018: physiological mass domain, wrench transport, acceptance tier
+# and canonical receipt floats
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        # ulp(2**57) == 32 kg: an 8 kg total-mass breach (192 -> 200 kg) vanishes
+        # in raw float64 addition while the per-segment delta stays under 5 %.
+        ("pre_rra_masses_kg", np.array([float(2**57), 192.0, 9.3, 9.3])),
+        ("post_rra_masses_kg", np.array([float(2**57), 200.0, 9.3, 9.3])),
+        # 1e-25 kg of change on a 1e300 kg body underflows the relative delta.
+        ("pre_rra_masses_kg", np.array([1.0e300, 1.0e-25, 9.3, 9.3])),
+        ("pre_rra_masses_kg", np.array([1.0e-5, 26.5, 9.3, 9.3])),
+        ("pre_rra_masses_kg", np.array([1.0e-320, 26.5, 9.3, 9.3])),
+    ],
+)
+def test_segment_masses_outside_the_physiological_domain_are_rejected(
+    field: str, value: np.ndarray
+) -> None:
+    with pytest.raises(RraNumericContractError, match=field):
+        _make_payload(**{field: value})
+
+
+def test_mass_domain_bounds_are_documented() -> None:
+    doc = (ROOT / rra.CALCULATION_REFERENCE).read_text(encoding="utf-8")
+    assert "1e-4" in doc
+    assert "1e3" in doc
+
+
+def test_pelvis_com_reference_requires_the_offset_and_origin_wrench() -> None:
+    with pytest.raises(RraNumericContractError, match="pelvis_com_offset_m"):
+        _make_payload(moment_reference_point="pelvis_com")
+    with pytest.raises(RraNumericContractError, match="pelvis_origin_moments_nm"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_com_offset_m=np.zeros((N_NODES, 3)),
+        )
+    with pytest.raises(RraNumericContractError, match="pelvis_com_offset_m"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_origin_moments_nm=np.zeros((N_NODES, 3)),
+        )
+
+
+def test_transport_fields_are_rejected_for_an_origin_reference() -> None:
+    with pytest.raises(RraNumericContractError, match="pelvis_com"):
+        _make_payload(pelvis_com_offset_m=np.zeros((N_NODES, 3)))
+
+
+def test_transport_arrays_are_shape_and_finiteness_checked() -> None:
+    with pytest.raises(RraNumericContractError, match="pelvis_com_offset_m"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_com_offset_m=np.zeros((N_NODES - 1, 3)),
+            pelvis_origin_moments_nm=np.zeros((N_NODES, 3)),
+        )
+    with pytest.raises(RraNumericContractError, match="pelvis_origin_moments_nm"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_com_offset_m=np.zeros((N_NODES, 3)),
+            pelvis_origin_moments_nm=np.full((N_NODES, 3), np.nan),
+        )
+
+
+def test_mislabeled_pelvis_com_moment_fails_the_wrench_transport_check() -> None:
+    """The audit's counterexample: a 24 N*m transport error labelled pelvis_com."""
+    offset = np.zeros((N_NODES, 3), dtype=np.float64)
+    offset[:, 2] = 0.12
+    force = np.zeros((N_NODES, 3), dtype=np.float64)
+    force[:, 0] = 200.0
+    moments_at_origin = np.zeros((N_NODES, 3), dtype=np.float64)
+    moments_at_origin[:, 1] = 2.0
+    with pytest.raises(RraNumericContractError, match="wrench"):
+        _make_payload(
+            moment_reference_point="pelvis_com",
+            pelvis_com_offset_m=offset,
+            pelvis_origin_moments_nm=moments_at_origin,
+            pelvis_residual_force_n=force,
+            pelvis_residual_moment_nm=moments_at_origin,
+        )
+
+
+def test_consistent_pelvis_com_transport_is_accepted_and_verifies() -> None:
+    payload = _transported_payload()
+    receipt = evaluate_track_b_rra_gate(payload)
+    assert receipt.passed is True
+    assert receipt.pelvis_moment_peak_nm == pytest.approx(1.0, abs=1e-12)
+    verify_rra_receipt(receipt, settings=DEFAULTS)
+    stored = payload.pelvis_com_offset_m
+    assert stored is not None
+    assert stored.flags.writeable is False
+
+
+def test_provisional_receipt_is_not_a5_acceptance_evidence() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    assert receipt.is_a5_acceptance_evidence is False
+    verify_rra_receipt(receipt, settings=DEFAULTS)
+    with pytest.raises(RraGateError, match="provisional"):
+        verify_rra_receipt(receipt, settings=DEFAULTS, require_calibrated_bounds=True)
+
+
+@pytest.mark.parametrize(
+    "field", ["max_com_shift_m", "pelvis_force_rms_n", "pelvis_moment_rms_nm"]
+)
+def test_receipt_metric_floats_are_canonical_builtin_floats(field: str) -> None:
+    base = evaluate_track_b_rra_gate(_make_payload())
+    forged = _resealed(base, **{field: np.float64(-0.0)})
+    value = getattr(forged, field)
+    assert type(value) is float
+    assert math.copysign(1.0, value) == 1.0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.array([np.iinfo(np.int64).min]),
+        np.array([2**53 + 1, 0]),
+        np.array([-(2**53) - 1, 0]),
+        np.array([2**64 - 1], dtype=np.uint64),
+    ],
+)
+def test_integer_arrays_beyond_exact_float64_range_are_rejected(
+    value: np.ndarray,
+) -> None:
+    with pytest.raises(RraNumericContractError, match="imprecise|exact float64 range"):
+        gate_common.real_f64_copy("masses", value, RraNumericContractError)

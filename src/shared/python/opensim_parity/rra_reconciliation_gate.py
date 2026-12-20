@@ -51,10 +51,17 @@ __all__ = [
 
 CALCULATION_REFERENCE = "docs/development/opensim_parity/rra_reconciliation_gate.md"
 BOUNDS_STATUSES = ("provisional",)
+_PROVISIONAL_BOUNDS_STATUSES = ("provisional",)
 # Well-formed placeholder replaced by the real digest once every field is known.
 _UNSEALED_DIGEST = "0" * 64
 _MAX_RELATIVE_DELTA = 1.0  # a relative mass change is a fraction of the mass
 _MIN_NODES = 2  # an RMS over residual nodes needs at least two samples
+# Physiological segment-mass domain, in kg. It also keeps float64 addition exact
+# enough that an 8 kg total-mass breach cannot vanish in a huge pre-RRA sum.
+_MIN_SEGMENT_MASS_KG = 1e-4
+_MAX_SEGMENT_MASS_KG = 1e3
+# Relative slack on the rigid-body wrench transport M_com = M_origin - r x F.
+_WRENCH_TRANSPORT_RTOL = 1e-9
 MOMENT_REFERENCE_POINTS = ("pelvis_origin", "pelvis_com")
 _RELATIVE_FIELDS = ("max_segment_mass_rel_delta", "max_total_mass_rel_delta")
 _LIMIT_FIELDS = (
@@ -207,6 +214,22 @@ def _f64_array(
     return out
 
 
+def _segment_masses(name: str, value: object, n_segments: int) -> Array:
+    """Float64 copy of one segment-mass row inside the physiological domain.
+
+    The domain is a precondition, not a warning: outside it, float64 addition
+    can absorb a total-mass breach (ulp(2**57) = 32 kg), so the metric would
+    silently disagree with the masses it summarises.
+    """
+    out = _f64_array(name, value, shape=(n_segments,), strictly_positive=True)
+    if (out < _MIN_SEGMENT_MASS_KG).any() or (out > _MAX_SEGMENT_MASS_KG).any():
+        raise RraNumericContractError(
+            f"{name} must lie within [{_MIN_SEGMENT_MASS_KG}, "
+            f"{_MAX_SEGMENT_MASS_KG}] kg per segment"
+        )
+    return out
+
+
 @dataclass(frozen=True)
 class RraPayloadV1:
     """Precomputed Track B RRA mass adjustments and pelvis residual loads.
@@ -214,7 +237,11 @@ class RraPayloadV1:
     Validated on construction: identity strings are non-blank and unpadded,
     ``model_sha256`` is a lowercase hex SHA-256, ``converged`` is a ``bool``,
     ``segment_names`` is a non-empty tuple of unique names, and every array
-    is real, finite and of matching shape. Caller arrays are never mutated.
+    is real, finite and of matching shape. Segment masses must lie in
+    ``[1e-4, 1e3]`` kg. A ``pelvis_com`` moment requires
+    ``pelvis_com_offset_m`` and ``pelvis_origin_moments_nm`` and must satisfy
+    ``M_com = M_origin - r x F``; both stay ``None`` for ``pelvis_origin``.
+    Caller arrays are never mutated.
     """
 
     track_id: str
@@ -229,6 +256,8 @@ class RraPayloadV1:
     pelvis_residual_force_n: Array
     pelvis_residual_moment_nm: Array
     moment_reference_point: str = "pelvis_origin"
+    pelvis_com_offset_m: Array | None = None
+    pelvis_origin_moments_nm: Array | None = None
 
     def __post_init__(self) -> None:
         _identity_fields(self, RraNumericContractError)
@@ -254,6 +283,12 @@ class RraPayloadV1:
         ):
             arr.flags.writeable = False
             object.__setattr__(self, name, arr)
+        for transport_name, transport_arr in _transport_arrays(
+            self, arrays[3], arrays[4]
+        ).items():
+            if transport_arr is not None:
+                transport_arr.flags.writeable = False
+            object.__setattr__(self, transport_name, transport_arr)
 
 
 @dataclass(frozen=True)
@@ -318,6 +353,9 @@ class RraGateReceiptV1:
             value = getattr(self, name)
             if not isinstance(value, float) or not value >= 0.0 or value == math.inf:
                 raise RraGateError(f"{name} must be a finite float >= 0: {value!r}")
+            # ``float()`` drops a np.float64 subclass and ``+ 0.0`` folds -0.0
+            # to +0.0, so memory and receipt_sha256 always agree.
+            object.__setattr__(self, name, float(value) + 0.0)
         for name in ("n_segments", "n_nodes"):
             if _is_bool(getattr(self, name)) or type(getattr(self, name)) is not int:
                 raise RraGateError(f"{name} must be an int")
@@ -334,6 +372,11 @@ class RraGateReceiptV1:
             require_sha256(name, getattr(self, name), RraGateError)
         if self.n_segments != len(self.segment_names):
             raise RraGateError("n_segments must equal len(segment_names)")
+
+    @property
+    def is_a5_acceptance_evidence(self) -> bool:
+        """Whether this receipt may close A5: never while its bounds are provisional."""
+        return self.bounds_status not in _PROVISIONAL_BOUNDS_STATUSES
 
 
 def _exceeds(value: float, bound: float) -> bool:
@@ -368,18 +411,8 @@ def _check_receipt_metric_relations(receipt: RraGateReceiptV1) -> None:
 
 def _extract_arrays(payload: RraPayloadV1) -> tuple[Array, Array, Array, Array, Array]:
     n_seg = len(payload.segment_names)
-    pre = _f64_array(
-        "pre_rra_masses_kg",
-        payload.pre_rra_masses_kg,
-        shape=(n_seg,),
-        strictly_positive=True,
-    )
-    post = _f64_array(
-        "post_rra_masses_kg",
-        payload.post_rra_masses_kg,
-        shape=(n_seg,),
-        strictly_positive=True,
-    )
+    pre = _segment_masses("pre_rra_masses_kg", payload.pre_rra_masses_kg, n_seg)
+    post = _segment_masses("post_rra_masses_kg", payload.post_rra_masses_kg, n_seg)
     com = _f64_array("com_shift_m", payload.com_shift_m, shape=(n_seg, 3))
     force = _f64_array(
         "pelvis_residual_force_n", payload.pelvis_residual_force_n, shape=(None, 3)
@@ -394,6 +427,49 @@ def _extract_arrays(payload: RraPayloadV1) -> tuple[Array, Array, Array, Array, 
         shape=(force.shape[0], 3),
     )
     return pre, post, com, force, moment
+
+
+def _transport_arrays(
+    payload: RraPayloadV1, force: Array, moment: Array
+) -> dict[str, Array | None]:
+    """Validate the optional pelvis-COM transport pair against ``M_com = M_O - r x F``.
+
+    A ``pelvis_com`` label is only a claim: without the offset and the origin
+    wrench a mislabelled export hides ``r x F`` inside the moment limit, so the
+    pair is required for that label and forbidden for ``pelvis_origin``.
+    """
+    offset = payload.pelvis_com_offset_m
+    origin = payload.pelvis_origin_moments_nm
+    if payload.moment_reference_point != "pelvis_com":
+        if offset is not None or origin is not None:
+            raise RraNumericContractError(
+                "pelvis_com_offset_m and pelvis_origin_moments_nm describe a "
+                "pelvis_com wrench and are rejected for moment_reference_point "
+                f"{payload.moment_reference_point!r}"
+            )
+        return {"pelvis_com_offset_m": None, "pelvis_origin_moments_nm": None}
+    if offset is None or origin is None:
+        missing = (
+            "pelvis_com_offset_m" if offset is None else "pelvis_origin_moments_nm"
+        )
+        raise RraNumericContractError(
+            "moment_reference_point 'pelvis_com' requires both pelvis_com_offset_m "
+            f"and pelvis_origin_moments_nm to prove the transported wrench; {missing} "
+            "is missing"
+        )
+    rows = force.shape[0]
+    offset_arr = _f64_array("pelvis_com_offset_m", offset, shape=(rows, 3))
+    origin_arr = _f64_array("pelvis_origin_moments_nm", origin, shape=(rows, 3))
+    expected = origin_arr - np.cross(offset_arr, force)
+    residual = float(np.max(np.abs(expected - moment)))
+    scale = max(float(np.max(np.abs(expected))), float(np.max(np.abs(moment))), 1.0)
+    if residual > _WRENCH_TRANSPORT_RTOL * scale:
+        raise RraNumericContractError(
+            "pelvis_residual_moment_nm does not equal M_origin - r x F (wrench "
+            f"transport) for moment_reference_point 'pelvis_com': max residual "
+            f"{residual:.12g} N*m"
+        )
+    return {"pelvis_com_offset_m": offset_arr, "pelvis_origin_moments_nm": origin_arr}
 
 
 _MASS_INPUTS = "pre_rra_masses_kg and post_rra_masses_kg"
@@ -416,7 +492,10 @@ def _compute_rra_metrics(
 ) -> dict[str, float]:
     """Gate metrics; raises if a finite but extreme input overflows float64."""
     with np.errstate(over="ignore", invalid="ignore"):
-        pre_total, post_total = float(np.sum(pre)), float(np.sum(post))
+        # Exactly rounded totals: inside the physiological mass domain plain
+        # summation is already exact enough, and fsum keeps it so at the edges.
+        pre_total = math.fsum(map(float, pre))
+        post_total = math.fsum(map(float, post))
         total_abs_delta = abs(post_total - pre_total)
         metrics = {
             "max_segment_mass_rel_delta": float(np.max(np.abs(post - pre) / pre)),
@@ -550,6 +629,7 @@ def verify_rra_receipt(
     receipt: RraGateReceiptV1,
     *,
     settings: RraReconciliationSettings | None = None,
+    require_calibrated_bounds: bool = False,
 ) -> None:
     """Re-check a receipt against its own digest and the given settings.
 
@@ -558,8 +638,9 @@ def verify_rra_receipt(
         RraGateError: If ``receipt`` is not an :class:`RraGateReceiptV1`, was
             made with other settings or another track or frame, has fewer
             nodes than ``settings.min_nodes``, its ``receipt_sha256`` does not
-            match its fields, or its verdict does not follow from its metrics
-            under ``settings``.
+            match its fields, its verdict does not follow from its metrics
+            under ``settings``, or ``require_calibrated_bounds`` is set on a
+            receipt whose bounds are still provisional.
     """
     cfg = RraReconciliationSettings() if settings is None else settings
     if not isinstance(cfg, RraReconciliationSettings):
@@ -573,6 +654,10 @@ def verify_rra_receipt(
     for name in ("track_id", "coordinate_frame", "bounds_status"):
         if getattr(receipt, name) != getattr(cfg, name):
             raise RraGateError(f"receipt {name} does not match the settings")
+    if require_calibrated_bounds and not receipt.is_a5_acceptance_evidence:
+        raise RraGateError(
+            "receipt bounds are provisional and cannot be A5 acceptance evidence"
+        )
     if receipt.n_nodes < cfg.min_nodes:
         raise RraGateError(
             f"receipt n_nodes={receipt.n_nodes} is below min_nodes={cfg.min_nodes}"
