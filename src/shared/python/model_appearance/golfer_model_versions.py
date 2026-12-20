@@ -193,14 +193,37 @@ def reset_deprecation_warnings() -> None:
     _warn_once.cache_clear()
 
 
+def _required_mapping(spec: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """The mapping ``spec[key]`` declares, or empty when it declares none.
+
+    Raises:
+        TypeError: ``key`` is present but is not a mapping (fail-closed;
+            a malformed block must not be silently read as an absent one).
+    """
+    if key not in spec:
+        return {}
+    value = spec[key]
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{key} must be a mapping, got {type(value).__name__}")
+    return value
+
+
 def _spec_mapping(
     spec: Mapping[str, Any],
 ) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     """The ``subject`` block and ``spec`` itself, each a mapping or empty."""
     if not isinstance(spec, Mapping):
         raise TypeError(f"spec must be a mapping, got {type(spec).__name__}")
-    subject = spec.get("subject")
-    return (subject if isinstance(subject, Mapping) else {}), spec
+    subject = _required_mapping(spec, "subject")
+    _required_mapping(spec, "spec_revision")
+    return subject, spec
+
+
+def _declared_value(
+    subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
+) -> Any:
+    """The value ``field`` the spec declares, ``subject`` winning over the top level."""
+    return subject.get(field, flat.get(field))
 
 
 def _declared_backend(
@@ -212,18 +235,18 @@ def _declared_backend(
     Both the deprecation lookup and the draw-time resolver read through here so a
     spec cannot be current to one and deprecated to the other (#16672 review).
     """
-    value = subject.get(field, flat.get(field))
+    value = _declared_value(subject, flat, field)
     return None if value is None else str(value)
 
 
 def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
     """Whether ``spec`` carries the current model's wrist revision."""
     current = _registry().current.spec_revision_configuration
-    revision = spec.get("spec_revision")
+    revision = _required_mapping(spec, "spec_revision")
     return (
         spec.get("spec_revision_configuration") == current
         or subject.get("spec_revision_configuration") == current
-        or (isinstance(revision, Mapping) and revision.get("configuration") == current)
+        or revision.get("configuration") == current
     )
 
 
@@ -237,12 +260,14 @@ def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
     logs its deprecation once per process.
 
     Raises:
+        TypeError: ``spec``, its ``subject`` block or its ``spec_revision``
+            block is present but not a mapping (fail-closed).
         ValueError: an unknown field, handedness or backend (fail-closed).
     """
     if field not in _FIELDS:
         raise ValueError(f"unknown golfer model field {field!r}")
     subject, flat = _spec_mapping(spec)
-    handedness = flat.get("handedness", subject.get("handedness"))
+    handedness = _declared_value(subject, flat, "handedness")
     if handedness is not None and handedness not in ("right", "left"):
         raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
     _, default = _FIELDS[field]

@@ -233,6 +233,57 @@ def test_the_subject_block_outranks_a_flat_backend() -> None:
     }
 
 
+def test_subject_handedness_outranks_and_is_not_masked_by_a_flat_one() -> None:
+    """P0-1 (audit 3033): ``subject`` wins over the top level for handedness,
+    exactly as it does for a backend, so an invalid ``subject.handedness``
+    fails closed instead of being masked by a valid flat value."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+
+    # Invalid subject handedness must not be masked by a valid flat one.
+    with pytest.raises(ValueError, match="handedness"):
+        gmv.resolve_backend(
+            {"subject": {"handedness": "bogus"}, "handedness": "right"},
+            "hand_visual_backend",
+        )
+    # The valid subject value wins over an invalid flat duplicate.
+    assert (
+        gmv.resolve_backend(
+            {"subject": {"handedness": "left"}, "handedness": "bogus"},
+            "hand_visual_backend",
+        )
+        == "capsule"
+    )
+    # An invalid flat handedness with no subject declaration still fails.
+    with pytest.raises(ValueError, match="handedness"):
+        gmv.resolve_backend({"handedness": "bogus"}, "hand_visual_backend")
+
+
+@pytest.mark.parametrize("bad_subject", ["left", 42, ["left"], None])
+def test_non_mapping_subject_fails_closed(bad_subject: object) -> None:
+    """P0-2 (audit 3033): a non mapping ``subject`` is not silently coerced
+    to an empty block on either the resolver or the deprecation lookup."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+
+    spec = {"subject": bad_subject}
+    with pytest.raises(TypeError, match="subject must be a mapping"):
+        gmv.resolve_backend(spec, "hand_visual_backend")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="subject must be a mapping"):
+        gmv.deprecated_parts(spec)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_revision", ["skinned_hand_wrists", 42, ["x"], None])
+def test_non_mapping_spec_revision_fails_closed(bad_revision: object) -> None:
+    """P0-2 (audit 3033): a non mapping ``spec_revision`` is not silently
+    ignored as 'unrevised' on either entry point."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+
+    spec = {"spec_revision": bad_revision}
+    with pytest.raises(TypeError, match="spec_revision must be a mapping"):
+        gmv.resolve_backend(spec, "hand_visual_backend")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="spec_revision must be a mapping"):
+        gmv.deprecated_parts(spec)  # type: ignore[arg-type]
+
+
 def test_golfer_reference_specs_current_driver_and_iron7_beside_legacy() -> None:
     """DBC-15648-04: current-model driver and 7-iron reference specs exist
     (via the overlay reader) beside their preserved legacy parents."""
