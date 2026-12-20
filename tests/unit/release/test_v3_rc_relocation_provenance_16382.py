@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -312,3 +313,48 @@ def test_launcher_relocatability_rejects_lowercase_pythonpath_and_abs_sys_path(
     with pytest.raises(RelocationProvenanceError) as exc_info:
         verify_launcher_relocatability(bundle)
     assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"
+
+
+def test_record_rows_above_site_packages_are_out_of_scope(tmp_path: Path) -> None:
+    """A real installer RECORD lists script entry points above site-packages.
+
+    ``pip`` and ``setuptools`` record their ``Scripts/*.exe`` launchers relative
+    to the dist-info directory (``../../Scripts/pip.exe``), which is outside the
+    "native binaries under site-packages" contract this verifier enforces. Such a
+    row must not reject a faithful bundle on its own; the script executable it
+    names stays enforced through ``RELEASE_MANIFEST.json``.
+    """
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    site_pkgs = bundle / "python" / "Lib" / "site-packages"
+    scripts = bundle / "python" / "Scripts"
+    scripts.mkdir()
+    pip_exe = b"MZ\x90\x00PIP_LAUNCHER_EXE"
+    (scripts / "pip.exe").write_bytes(pip_exe)
+    pip_dist = site_pkgs / "pip-24.0.dist-info"
+    pip_dist.mkdir()
+    (pip_dist / "RECORD").write_text(
+        f"../../Scripts/pip.exe,{_pep376_sha256(pip_exe)},{len(pip_exe)}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RelocationProvenanceError) as exc_manifest:
+        verify_native_binary_provenance(bundle)
+    assert exc_manifest.value.code == "UNTRACKED_NATIVE_BINARY"
+
+    (bundle / "RELEASE_MANIFEST.json").write_text(
+        json.dumps(
+            {
+                "native_binaries": [
+                    {
+                        "path": "python/Scripts/pip.exe",
+                        "sha256_pep376": _pep376_sha256(pip_exe),
+                        "size_bytes": len(pip_exe),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    count, anchors = verify_native_binary_provenance(bundle)
+    assert count == 5
+    assert anchors == frozenset({"mujoco", "PyQt6"})

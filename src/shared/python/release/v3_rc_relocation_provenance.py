@@ -539,6 +539,27 @@ def _runtime_manifest_provenance(
         provenance[folded] = (rel_posix, digest, size)
 
 
+def _record_row_under_site_packages(rel_posix: str) -> bool:
+    """True when a RECORD row stays inside site-packages after ``..`` folding.
+
+    Installer-written RECORDs list script entry points above site-packages
+    (``../../Scripts/pip.exe``), which are outside this verifier's
+    "native binaries under site-packages" contract. Such a row names a file the
+    runtime manifest has to account for; it must not reject a faithful bundle.
+    """
+    if _ABS_OR_DRIVE_RE.match(rel_posix):
+        return False
+    depth = 0
+    for part in PurePosixPath(rel_posix).parts:
+        if part == "..":
+            depth -= 1
+        elif part != ".":
+            depth += 1
+        if depth < 0:
+            return False
+    return True
+
+
 def _collect_record_provenance(
     all_files: Sequence[Path],
     site_pkgs: Path,
@@ -576,13 +597,6 @@ def _collect_record_provenance(
                 rel_posix = row[0].replace("\\", "/")
                 if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
                     continue
-                bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
-                folded = bundle_rel.casefold()
-                _check(
-                    folded not in provenance,
-                    "DUPLICATE_RECORD_ENTRY",
-                    f"duplicate RECORD entry: {bundle_rel}",
-                )
                 _check(len(row) >= 3, "INVALID_RECORD_DIGEST", rel_posix)
                 _check(
                     bool(_PEP376_SHA256_RE.fullmatch(row[1])),
@@ -590,6 +604,15 @@ def _collect_record_provenance(
                     f"bad digest for {rel_posix}: {row[1]!r}",
                 )
                 size = _normalize_size(row[2], cap=cap)
+                if not _record_row_under_site_packages(rel_posix):
+                    continue
+                bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
+                folded = bundle_rel.casefold()
+                _check(
+                    folded not in provenance,
+                    "DUPLICATE_RECORD_ENTRY",
+                    f"duplicate RECORD entry: {bundle_rel}",
+                )
                 target = _resolve_inside_bundle(site_pkgs, rel_posix, code=_BIN)
                 _check(target.is_file(), _BIN, f"missing binary: {rel_posix}")
                 provenance[folded] = (bundle_rel, row[1], size)
