@@ -6,6 +6,7 @@ import ast
 import math
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,8 @@ from src.engines.physics_engines.opensim.batch_stepping_gate import (
     PodStepReceiptError,
     PodStepReceiptV1,
     evaluate_batch_stepping_gate,
+    validate_fixed_step_schedule,
+    validate_pod_step_receipt,
     verify_batch_stepping_receipt_digest,
 )
 
@@ -198,3 +201,38 @@ def test_ac06_ast_no_assert_print_and_zero_opensim_import() -> None:
         check=False,
     )
     _ok(proc.returncode == 0, f"python -O import failed: {proc.stderr}")
+
+
+def test_ac03_overflow_int_raises_numeric_error() -> None:
+    """AC-03: Huge ints (e.g. 10**400) raise BatchSteppingNumericError, not OverflowError."""
+    huge = 10**400
+    tbl = _valid_table()
+    pod = _valid_pod()
+
+    with pytest.raises(BatchSteppingNumericError):
+        evaluate_batch_stepping_gate(dt_s=huge, table=tbl, pod_receipt=pod)
+
+    with pytest.raises(BatchSteppingNumericError):
+        evaluate_batch_stepping_gate(
+            dt_s=0.002, table=tbl, pod_receipt=pod, jitter_atol_s=huge
+        )
+
+    with pytest.raises(BatchSteppingNumericError):
+        validate_fixed_step_schedule(tbl.time_s, huge)
+
+    huge_pod = replace(pod, dt_s=huge)
+    with pytest.raises(BatchSteppingNumericError):
+        validate_pod_step_receipt(huge_pod, expected_step_count=3, expected_dt_s=0.002)
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_ac05_tampered_non_finite_receipt_returns_false(bad_value: float) -> None:
+    """AC-05: Verifier fails closed with False on non-finite tampered fields."""
+    receipt = evaluate_batch_stepping_gate(
+        dt_s=0.002, table=_valid_table(), pod_receipt=_valid_pod()
+    )
+    tampered = replace(receipt, dt_s=bad_value)
+    _ok(
+        verify_batch_stepping_receipt_digest(tampered) is False,
+        f"Expected False for tampered dt_s={bad_value!r}",
+    )

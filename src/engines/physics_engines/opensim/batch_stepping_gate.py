@@ -127,7 +127,10 @@ def _require_finite_f64(raw: object, name: str) -> float:
         raise BatchSteppingNumericError(
             f"{name} must be a real finite number, got {type(raw).__name__}"
         )
-    value = float(raw)
+    try:
+        value = float(raw)
+    except OverflowError as exc:
+        raise BatchSteppingNumericError(f"{name} overflows float64 conversion") from exc
     if not math.isfinite(value):
         raise BatchSteppingNumericError(f"{name} must be finite, got {value!r}")
     return _canonical_zero(value)
@@ -459,7 +462,10 @@ def verify_batch_stepping_receipt_digest(
     """
     if not isinstance(receipt.receipt_sha256, str) or len(receipt.receipt_sha256) != 64:
         return False
-    expected = _seal_rfc8259_sha256(_receipt_payload(receipt))
+    try:
+        expected = _seal_rfc8259_sha256(_receipt_payload(receipt))
+    except (TypeError, ValueError):
+        return False
     return hmac.compare_digest(expected, receipt.receipt_sha256)
 
 
