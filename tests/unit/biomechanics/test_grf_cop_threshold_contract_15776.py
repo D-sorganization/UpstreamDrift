@@ -13,6 +13,8 @@ from src.shared.python.biomechanics.grf_cop_threshold_contract import (
     filter_wrench_and_mask_cop,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def test_zero_phase_lag_chatter_attenuation_and_impulse_conservation() -> None:
     fs_hz = 240.0
