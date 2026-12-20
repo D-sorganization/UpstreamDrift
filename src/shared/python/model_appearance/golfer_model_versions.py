@@ -161,9 +161,8 @@ def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
     """
     subject, flat = _spec_mapping(spec)
     resolved: dict[str, str] = {}
-    for field, (_, default) in _FIELDS.items():
-        declared = _declared_backend(subject, flat, field)
-        resolved[field] = default if declared is None else declared
+    for field in _FIELDS:
+        resolved[field] = _resolved_backend_value(spec, subject, flat, field)
     return tuple(
         item for item in deprecated_values() if resolved[item.field] == item.value
     )
@@ -250,6 +249,26 @@ def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
     )
 
 
+def _resolved_backend_value(
+    spec: Mapping[str, Any],
+    subject: Mapping[str, Any],
+    flat: Mapping[str, Any],
+    field: str,
+) -> str:
+    """Backend ``field`` resolves to: explicit, else current when revised, else default.
+
+    Single source for both :func:`resolve_backend` and :func:`deprecated_parts`
+    so a revised spec (no explicit keys) cannot resolve skinned while still
+    being reported deprecated for the capsule/loft defaults.
+    """
+    declared = _declared_backend(subject, flat, field)
+    if declared is not None:
+        return declared
+    if _is_revised(spec, subject):
+        return str(getattr(_registry().current, field))
+    return _FIELDS[field][1]
+
+
 def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
     """The ``field`` backend a spec resolves to (#15648 draw-time fallback).
 
@@ -270,13 +289,10 @@ def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
     handedness = _declared_value(subject, flat, "handedness")
     if handedness is not None and handedness not in ("right", "left"):
         raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
-    _, default = _FIELDS[field]
     explicit = _declared_backend(subject, flat, field)
     if explicit is not None:
         value = _known(field, explicit)
-        warn_if_deprecated(spec, field)
-        return value
-    if _is_revised(spec, subject):
-        return str(getattr(_registry().current, field))
+    else:
+        value = _resolved_backend_value(spec, subject, flat, field)
     warn_if_deprecated(spec, field)
-    return default
+    return value

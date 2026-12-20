@@ -28,10 +28,7 @@ from src.shared.python.hand_size import (
     resolve_hand_length_m,
     validate_hand_length_m,
 )
-from src.shared.python.model_appearance.golfer_model_versions import (
-    resolve_backend,
-    warn_if_deprecated,
-)
+from src.shared.python.model_appearance.golfer_model_versions import resolve_backend
 from src.shared.python.model_appearance.grip_pose import (
     DEFAULT_GRIP_POSE,
     GripPose,
@@ -179,7 +176,7 @@ def resolved_hand_spec(spec_document: Mapping[str, Any]) -> ResolvedHandSpec:
         axis = wrist_follower_dorsal_axis(spec_document, hand, pose)
         if axis is not None:
             dorsal_axes[hand] = (float(axis[0]), float(axis[1]), float(axis[2]))
-    warn_if_deprecated(spec_document, "hand_visual_backend")
+    # resolve_hand_visual_backend logs any deprecation itself.
     return ResolvedHandSpec(
         pose=pose,
         hand_length_m=length,

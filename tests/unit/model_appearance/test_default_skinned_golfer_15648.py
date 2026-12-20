@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import sys
 import warnings
 from pathlib import Path
 
@@ -158,16 +159,16 @@ def test_draw_time_fallback_keeps_capsule_for_unrevised_specs_and_logs_deprecati
         "assert any('loft' in m.lower() and 'deprecat' in m.lower() for m in all_msgs), all_msgs\n"
     )
     proc = subprocess.run(
-        ["python", "-c", probe],
+        [sys.executable, "-c", probe],
         cwd=str(REPO_ROOT),
         env={
+            **__import__("os").environ,
             "PYTHONPATH": str(REPO_ROOT / "src"),
-            "PATH": __import__("os").environ.get("PATH", ""),
         },
         capture_output=True,
         text=True,
         check=False,
-        timeout=300,
+        timeout=60,
     )
     assert proc.returncode == 0, f"Draw-time fallback probe failed:\n{proc.stderr}"
 
@@ -282,6 +283,52 @@ def test_non_mapping_spec_revision_fails_closed(bad_revision: object) -> None:
         gmv.resolve_backend(spec, "hand_visual_backend")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="spec_revision must be a mapping"):
         gmv.deprecated_parts(spec)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "revised",
+    [
+        {"spec_revision": {"configuration": "skinned_hand_wrists"}},
+        {"spec_revision_configuration": "skinned_hand_wrists"},
+        {"subject": {"spec_revision_configuration": "skinned_hand_wrists"}},
+    ],
+)
+def test_revised_spec_without_explicit_backend_is_not_deprecated(
+    revised: dict, caplog
+) -> None:
+    """Audit 3033 follow-up / WP-1 blocking 1: a revised spec resolves to the
+    current backends, so ``deprecated_parts`` must be empty and
+    ``resolved_hand_spec`` must stay silent (no false capsule warning)."""
+    from src.shared.python.model_appearance import golfer_model_versions as gmv
+    from src.shared.python.model_appearance import hand_spec
+
+    gmv.reset_deprecation_warnings()
+    assert gmv.deprecated_parts(revised) == ()
+    with caplog.at_level(logging.WARNING):
+        resolved = hand_spec.resolved_hand_spec(revised)
+    assert resolved.visual_backend == "skinned_human"
+    assert "deprecated" not in caplog.text
+    # Consistency invariant: resolver and deprecation lookup agree.
+    assert gmv.resolve_backend(revised, "hand_visual_backend") == "skinned_human"
+    assert gmv.resolve_backend(revised, "body_visual_backend") == "skinned_cc0"
+
+
+def test_left_handed_compile_roundtrips_through_params_from_spec() -> None:
+    """WP-1 blocking 2: the left-handed compile branch is exercised and
+    ``params_from_spec(compile_full_body_spec(p)) == p`` for handedness=left."""
+    from src.shared.python.humanoid_character_builder.spec_params import (
+        SpecCharacterParameters,
+        compile_full_body_spec,
+        params_from_spec,
+    )
+
+    params = SpecCharacterParameters(handedness="left")
+    document = compile_full_body_spec(params)
+    assert "handedness_mirror" in document
+    assert document["subject"]["handedness"] == "left"
+    assert document["subject"]["hand_visual_backend"] == "skinned_human"
+    assert document["subject"]["body_visual_backend"] == "skinned_cc0"
+    assert params_from_spec(document) == params
 
 
 def test_golfer_reference_specs_current_driver_and_iron7_beside_legacy() -> None:
