@@ -517,3 +517,25 @@ def test_audit_p0_2_refuses_time_origin_below_bounded_epoch() -> None:
     )
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, shifted)
+
+
+def test_audit_p0_2_refuses_time_origin_above_bounded_epoch() -> None:
+    slot = _make_slot(0)
+    base = _make_replay_clip(nq=slot.expected_nq)
+    shifted = dataclasses.replace(
+        base, times_s=np.asarray(base.times_s, dtype=float) + 2.0e6
+    )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, shifted)
+
+
+def test_roster_refuses_mapping_whose_lookup_raises_raw_error() -> None:
+    slot = _make_slot(0)
+
+    class _ExplodingMap(dict):
+        def __getitem__(self, key: object) -> object:
+            raise RuntimeError("boom")
+
+    clips = _ExplodingMap({slot.golfer_slug: _make_replay_clip(nq=slot.expected_nq)})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness([slot], clips, require_full_roster=False)

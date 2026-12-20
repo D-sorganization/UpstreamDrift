@@ -355,7 +355,7 @@ def _evaluate_clip_for_valid_slot(
         span = float(ts[-1]) - float(ts[0])
     mono = bool(np.all(np.isfinite(steps)) and np.all(steps > 0.0))
     _req_c(
-        mono and float(ts[0]) >= -1.0e6 and math.isfinite(span) and span >= 1.20,
+        mono and abs(float(ts[0])) <= 1.0e6 and math.isfinite(span) and span >= 1.20,
         "times_s must be monotonic, bounded, and >= 1.20 s",
     )
     jmin = _req_arr(clip.jnt_min_rad, "jnt_min_rad", 1)
@@ -412,25 +412,38 @@ def evaluate_roster_replay_readiness(
         "slots must be a sequence",
     )
     _req(isinstance(clips_by_slug, Mapping), "clips_by_slug must be a Mapping")
+    # Snapshot both inputs at the boundary: a hostile container whose
+    # iteration or lookup raises must surface as a contract error, and the
+    # verdict must be computed from one stable view of the roster.
+    try:
+        slot_list = list(slots)
+        clips_snapshot = {k: clips_by_slug[k] for k in clips_by_slug}
+    except Exception as exc:
+        raise RosterReplayReadinessError(
+            "slots and clips_by_slug must be readable containers"
+        ) from exc
     _req(
-        all(isinstance(k, str) and bool(k) for k in clips_by_slug),
+        all(isinstance(k, str) and bool(k) for k in clips_snapshot),
         "clips_by_slug keys must be non-empty str",
     )
-    _req(len(slots) > 0, "slots must not be empty")
-    _req(not require_full_roster or len(slots) == 19, f"need 19, got {len(slots)}")
+    _req(len(slot_list) > 0, "slots must not be empty")
+    _req(
+        not require_full_roster or len(slot_list) == 19,
+        f"need 19, got {len(slot_list)}",
+    )
     seen: set[str] = set()
     waves: dict[str, int] = {"wave_a": 0, "wave_b": 0, "wave_c": 0}
     verdicts: list[SlotReplayVerdictV1] = []
-    for s in slots:
+    for s in slot_list:
         _validate_slot(s)
         _req(s.golfer_slug not in seen, f"duplicate golfer_slug: {s.golfer_slug}")
         seen.add(s.golfer_slug)
-        _req_c(s.golfer_slug in clips_by_slug, f"missing clip for {s.golfer_slug}")
-        v = _evaluate_clip_for_valid_slot(s, clips_by_slug[s.golfer_slug])
+        _req_c(s.golfer_slug in clips_snapshot, f"missing clip for {s.golfer_slug}")
+        v = _evaluate_clip_for_valid_slot(s, clips_snapshot[s.golfer_slug])
         verdicts.append(v)
         waves[s.wave_id] += 1
     _req(
-        not require_full_roster or set(clips_by_slug) == seen,
+        not require_full_roster or set(clips_snapshot) == seen,
         "clips_by_slug must match the roster exactly when require_full_roster",
     )
     _req(
