@@ -155,5 +155,27 @@
       },
       "bundle_sha256_brick": "58312dcfb324d252393d5f917d94f145fe83efed0829216cb2f6bb6e51955d4d"
     }
-  }
+  },
+  "coordinate_frame": "z_up_rh",
+  "units": "SI",
+  "shaft_spec": {
+    "butt_diameter_m": 0.0152,
+    "cpm_clamp_m": 0.127,
+    "damping_ratio": 0.02,
+    "dt_s": 0.001,
+    "flex": "Stiff",
+    "flex_cpm": 258.0,
+    "lumping_rule": "midpoint",
+    "n_links": 4,
+    "poisson_ratio": 0.3,
+    "profile_status": "default_not_measured",
+    "span_m": 0.8909999999999999,
+    "stiffness_scale": 1.0,
+    "tip_diameter_m": 0.0084,
+    "torsion": false,
+    "youngs_modulus_pa": 80881639943.17058
+  },
+  "shaft_spec_sha256": "d66586d8b73db6d5f5b8ce260d75b32a94005ed9f6cdebdba6f98c0a6aa1d519",
+  "provenance_note": "Provenance fields and the receipt_sha256 seal (sha256 over the RFC-8259 canonical JSON, sorted keys, of every other field) were added by #16962 to seal this document against stale-shaft and tampered copies; the run numbers are unchanged from the committed R11 record (code_commit above). shaft_spec is the canonical R11 chain model (club_shaft_chain.RECEIPT_SHAFT_SPEC_SHA256); regenerate block, digest and seal together with the receipt when the calibration changes.",
+  "receipt_sha256": "4d2405ff6f931fd8d58b0c19c62ab38f93e5377db006a7af01608b864d0c1a66"
 }
