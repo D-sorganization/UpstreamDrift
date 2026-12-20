@@ -156,14 +156,23 @@ def deprecated_values() -> tuple[DeprecatedValue, ...]:
 def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
     """Deprecated values ``spec`` resolves to (a missing selector's default too).
 
-    Postcondition: empty for a spec on the current model.
+    Postcondition: empty for a spec on the current model, including one that
+    declares its backends at the top level instead of under ``subject``.
+
+    Raises:
+        TypeError: ``spec``, its ``subject`` block or its ``spec_revision``
+            block is present but not a mapping (fail-closed).
+        ValueError: a declared backend or handedness is unknown
+            (fail-closed, exactly as :func:`resolve_backend`).
     """
-    subject = spec.get("subject", {})
-    subject = subject if isinstance(subject, Mapping) else {}
-    resolved = {
-        field: str(subject.get(field, default))
-        for field, (_, default) in _FIELDS.items()
-    }
+    subject, flat = _spec_mapping(spec)
+    _validate_declared_handedness(subject, flat)
+    resolved: dict[str, str] = {}
+    for field in _FIELDS:
+        declared = _declared_backend(subject, flat, field)
+        if declared is not None:
+            _known(field, declared)
+        resolved[field] = _resolved_backend_value(spec, subject, flat, field)
     return tuple(
         item for item in deprecated_values() if resolved[item.field] == item.value
     )
@@ -182,7 +191,10 @@ def _warn_once(field: str, value: str, replacement: str, allowed: str) -> None:
 
 
 def warn_if_deprecated(spec: Mapping[str, Any], field: str) -> None:
-    """Log (once per value and process) if ``spec``'s ``field`` is deprecated."""
+    """Log (once per value and process) if ``spec``'s ``field`` is deprecated.
+
+    Raises the same ``TypeError``/``ValueError`` as :func:`deprecated_parts`.
+    """
     for item in deprecated_parts(spec):
         if item.field == field:
             _warn_once(item.field, item.value, item.replacement, item.still_allowed_for)
@@ -191,3 +203,121 @@ def warn_if_deprecated(spec: Mapping[str, Any], field: str) -> None:
 def reset_deprecation_warnings() -> None:
     """Forget which deprecations were logged (tests, long-lived hosts)."""
     _warn_once.cache_clear()
+
+
+def _required_mapping(spec: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """The mapping ``spec[key]`` declares, or empty when it declares none.
+
+    Raises:
+        TypeError: ``key`` is present but is not a mapping (fail-closed;
+            a malformed block must not be silently read as an absent one).
+    """
+    if key not in spec:
+        return {}
+    value = spec[key]
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{key} must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _spec_mapping(
+    spec: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """The ``subject`` block and ``spec`` itself, each a mapping or empty."""
+    if not isinstance(spec, Mapping):
+        raise TypeError(f"spec must be a mapping, got {type(spec).__name__}")
+    subject = _required_mapping(spec, "subject")
+    _required_mapping(spec, "spec_revision")
+    return subject, spec
+
+
+def _declared_value(
+    subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
+) -> Any:
+    """The value ``field`` the spec declares, ``subject`` winning over the top level.
+
+    A ``None`` in ``subject`` declares nothing (see :func:`_declared_backend`),
+    so it falls through to the top level instead of shadowing a flat value.
+    """
+    value = subject.get(field)
+    return flat.get(field) if value is None else value
+
+
+def _validate_declared_handedness(
+    subject: Mapping[str, Any], flat: Mapping[str, Any]
+) -> None:
+    """Raise ``ValueError`` for a declared handedness that is not right/left."""
+    handedness = _declared_value(subject, flat, "handedness")
+    if handedness is not None and handedness not in ("right", "left"):
+        raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
+
+
+def _declared_backend(
+    subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
+) -> str | None:
+    """The backend ``field`` the spec declares, ``subject`` winning over the top level.
+
+    ``None`` when the spec declares none, leaving the caller to pick its fallback.
+    Both the deprecation lookup and the draw-time resolver read through here so a
+    spec cannot be current to one and deprecated to the other (#16672 review).
+    """
+    value = _declared_value(subject, flat, field)
+    return None if value is None else str(value)
+
+
+def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
+    """Whether ``spec`` carries the current model's wrist revision."""
+    current = _registry().current.spec_revision_configuration
+    revision = _required_mapping(spec, "spec_revision")
+    return (
+        spec.get("spec_revision_configuration") == current
+        or subject.get("spec_revision_configuration") == current
+        or revision.get("configuration") == current
+    )
+
+
+def _resolved_backend_value(
+    spec: Mapping[str, Any],
+    subject: Mapping[str, Any],
+    flat: Mapping[str, Any],
+    field: str,
+) -> str:
+    """Backend ``field`` resolves to: explicit, else current when revised, else default.
+
+    Single source for both :func:`resolve_backend` and :func:`deprecated_parts`
+    so a revised spec (no explicit keys) cannot resolve skinned while still
+    being reported deprecated for the capsule/loft defaults.
+    """
+    declared = _declared_backend(subject, flat, field)
+    if declared is not None:
+        return declared
+    if _is_revised(spec, subject):
+        return str(getattr(_registry().current, field))
+    return _FIELDS[field][1]
+
+
+def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
+    """The ``field`` backend a spec resolves to (#15648 draw-time fallback).
+
+    Preconditions: ``field`` is a known selector; a declared handedness is
+    ``"right"`` or ``"left"``; a declared backend is a known value.
+    Postconditions: an explicit backend wins; a revised spec gets the
+    current backend; an unrevised spec gets the deprecated default and
+    logs its deprecation once per process.
+
+    Raises:
+        TypeError: ``spec``, its ``subject`` block or its ``spec_revision``
+            block is present but not a mapping (fail-closed).
+        ValueError: an unknown field, handedness or backend (fail-closed).
+    """
+    if field not in _FIELDS:
+        raise ValueError(f"unknown golfer model field {field!r}")
+    subject, flat = _spec_mapping(spec)
+    _validate_declared_handedness(subject, flat)
+    explicit = _declared_backend(subject, flat, field)
+    if explicit is not None:
+        value = _known(field, explicit)
+    else:
+        value = _resolved_backend_value(spec, subject, flat, field)
+    warn_if_deprecated(spec, field)
+    return value

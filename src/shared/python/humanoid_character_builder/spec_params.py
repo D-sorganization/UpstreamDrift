@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.core.handedness import subject_handedness, validate_handedness
 from src.shared.python.humanoid_character_builder.core.body_parameters import (
     BodyParameters,
 )
@@ -71,8 +72,11 @@ class SpecCharacterParameters:
     shoulder_scale: float = 1.0
     club: str = "driver"
     grip_roll_deg: float = 0.0
+    #: ``"right"`` (default) or the mirrored left-handed golfer (#15652).
+    handedness: str = "right"
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "handedness", validate_handedness(self.handedness))
         for name, (low, high) in PARAMETER_RANGES.items():
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int | float):
@@ -136,7 +140,18 @@ def compile_full_body_spec(
         grip_roll_deg=params.grip_roll_deg,
         match_subject_mass=True,
     )
-    return built.document
+    if params.handedness == "right":
+        return built.document
+    # A left-handed golfer is the sagittal mirror of the current model
+    # (#15648, #15652); the right-handed compile keeps its raw document.
+    from src.shared.python.motion_matching.execution.spec_revisions import (
+        with_current_golfer_model,
+    )
+
+    document, _receipt_subject = with_current_golfer_model(
+        built.document, built.subject, handedness=params.handedness
+    )
+    return document
 
 
 def serialize_spec(document: Mapping[str, Any]) -> str:
@@ -160,6 +175,7 @@ def params_from_spec(document: Mapping[str, Any]) -> SpecCharacterParameters:
             shoulder_scale=subject["shoulder_scale"],
             grip_roll_deg=subject["grip_roll_deg"],
             club=club_name or "driver",
+            handedness=subject_handedness(document),
         )
     except KeyError as exc:
         raise ValueError(f"subject block missing {exc}") from exc
