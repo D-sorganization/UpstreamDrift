@@ -124,18 +124,25 @@ def test_resolver_reads_the_current_backends() -> None:
 def test_resolver_rejects_an_unknown_backend_instead_of_ignoring_it() -> None:
     spec = _current_spec()
     spec["subject"]["hand_visual_backend"] = "mittens"
-    with pytest.raises(ValueError, match="mittens"):
+    with pytest.raises(ValueError, match=r"mittens.*spec\['subject'\]"):
         gmv.resolve_golfer_backends(spec)
-    with pytest.raises(ValueError, match="mittens"):
+    with pytest.raises(ValueError, match=r"spec\['subject'\]"):
         gmv.deprecated_parts(spec)
 
 
 @pytest.mark.parametrize("field", ("hand_visual_backend", "body_visual_backend"))
-def test_resolver_rejects_a_non_string_backend(field: str) -> None:
+@pytest.mark.parametrize("bad", [None, True, 7, ["skinned_human"]])
+def test_resolver_rejects_a_non_string_backend(field: str, bad: object) -> None:
     spec = _current_spec()
-    spec["subject"][field] = None
+    spec["subject"][field] = bad
     with pytest.raises(ValueError, match=field):
         gmv.resolve_golfer_backends(spec)
+
+
+@pytest.mark.parametrize("bad_field", [True, 7, ["hand_visual_backend"]])
+def test_resolver_rejects_a_non_string_field(bad_field: object) -> None:
+    with pytest.raises(ValueError, match="unknown golfer backend field"):
+        gmv.resolve_golfer_backend(_current_spec(), bad_field)  # type: ignore[arg-type]
 
 
 def test_strict_guard_rejects_deprecated_parts_and_names_replacements() -> None:

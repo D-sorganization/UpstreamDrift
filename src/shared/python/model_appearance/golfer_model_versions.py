@@ -177,7 +177,7 @@ def resolve_golfer_backend(spec: Mapping[str, Any], field: str) -> str:
         ValueError: ``field`` is not a selector, or the selected value is not
             one of the values the registry knows for it.
     """
-    if field not in _FIELDS:
+    if not isinstance(field, str) or field not in _FIELDS:
         raise ValueError(f"unknown golfer backend field {field!r}")
     allowed, default = _FIELDS[field]
     value = _subject(spec).get(field, default)
