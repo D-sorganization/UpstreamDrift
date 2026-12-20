@@ -5,19 +5,31 @@ from __future__ import annotations
 import base64
 import csv
 import hashlib
+import json
+import math
+import os
 import re
-from collections.abc import Sequence
+import stat
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import yaml
+from yaml.nodes import MappingNode, Node
 
 _TEXT_SUFFIXES = frozenset(
     {".bat", ".cmd", ".ps1", ".py", ".pth", ".json", ".yaml", ".yml", ".cfg", ".ini"}
 )
-_NATIVE_SUFFIXES = frozenset({".dll", ".pyd"})
+_NATIVE_BIN_SUFFIXES = frozenset({".dll", ".pyd", ".exe", ".so", ".dylib"})
 _HELD_C3_NAMES = frozenset(
     {"driver-head-460cc.xml", "capsuled-hand", "club_swing_dataset"}
+)
+_HELD_C3_TOKENS = (
+    "driver-head-460cc",
+    "capsuled-hand",
+    "club_swing_dataset",
+    ".matlabdrivetag",
 )
 # Drive-rooted Users/ and runner a/ dirs with any separator: one or two backslashes
 # (raw or JSON-escaped) or forward slashes, plus unexpanded %USERPROFILE%.
@@ -27,6 +39,20 @@ _HOST_PATH_RE = re.compile(
     r"|\\\\\?\\|file:///|\.git/)"
 )
 _ABS_OR_DRIVE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]{2}|/)")
+_WIN_FORBIDDEN_CHARS = frozenset(':<>"|?*')
+_WIN_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+_PEP376_SHA256_RE = re.compile(r"^sha256=[A-Za-z0-9_-]{43}$")
+_ASCII_SIZE_RE = re.compile(r"^[0-9]{1,12}$")
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_HASH_CHUNK_BYTES = 65_536
+_DEFAULT_MAX_BINARY_BYTES = 268_435_456
+_DEFAULT_MAX_YAML_BYTES = 1_048_576
+_MAX_RECORD_BYTES = 8_388_608
+_YAML_NODE_BUDGET = 10_000
 _LEAK = "DEV_PATH_LEAK"
 _LAUNCHER = "NON_RELOCATABLE_LAUNCHER"
 _BIN = "MISSING_NATIVE_BINARY"
@@ -58,46 +84,165 @@ def _check(cond: bool, code: str, msg: str) -> None:
 
 
 def _require_bundle_dir(bundle_root: Path) -> Path:
-    ok = isinstance(bundle_root, Path) and bundle_root.is_dir()
-    _check(ok, "INVALID_BUNDLE_ROOT", f"{bundle_root!r}")
+    _check(isinstance(bundle_root, Path), "INVALID_BUNDLE_ROOT", f"{bundle_root!r}")
+    _check(
+        not os.path.islink(bundle_root),
+        "SYMLINK_FORBIDDEN",
+        f"Symlink root forbidden: {bundle_root}",
+    )
+    _check(bundle_root.is_dir(), "INVALID_BUNDLE_ROOT", f"{bundle_root!r}")
     return bundle_root.resolve()
 
 
 def _require_non_bool_int(
-    name: str, val: object, *, low: int, high: int, code: str
+    name: str,
+    val: object,
+    *,
+    low: int = 1,
+    high: int | None = None,
+    code: str = "INVALID_INT_BOUND",
+    min_value: int | None = None,
 ) -> int:
-    ok = isinstance(val, int) and not isinstance(val, bool) and low <= val <= high
-    _check(ok, code, f"{name} must be in [{low}, {high}], got {val!r}")
-    assert isinstance(val, int)
+    effective_low = min_value if min_value is not None else low
+    ok = (
+        isinstance(val, int)
+        and not isinstance(val, bool)
+        and val >= effective_low
+        and (high is None or val <= high)
+    )
+    upper = f", {high}" if high is not None else ""
+    _check(
+        ok,
+        code,
+        f"{name} must be a non-bool int in [{effective_low}{upper}], got {val!r}",
+    )
+    if not isinstance(val, int):
+        raise RelocationProvenanceError(code, f"{name} must be int, got {val!r}")
     return val
 
 
-def _resolve_inside_bundle(root: Path, rel_path: Path | str, *, code: str) -> Path:
-    raw = str(rel_path).strip()
+def _resolve_inside_bundle(
+    root: Path, rel_path: Path | str, *, code: str = "PATH_ESCAPE"
+) -> Path:
     _check(
-        bool(raw) and not _ABS_OR_DRIVE_RE.match(raw), code, f"non-relative: {raw!r}"
+        isinstance(rel_path, (str, Path)), code, f"path must be str/Path: {rel_path!r}"
     )
-    target = (root / raw.replace("\\", "/")).resolve()
-    _check(target == root or root in target.parents, code, f"escapes root: {raw!r}")
-    return target
+    raw = str(rel_path)
+    _check(
+        bool(raw.strip())
+        and raw.strip() == raw
+        and not _ABS_OR_DRIVE_RE.match(raw)
+        and all(ord(ch) >= 32 for ch in raw)
+        and not any(ch in _WIN_FORBIDDEN_CHARS for ch in raw),
+        code,
+        f"non-relative or forbidden path: {raw!r}",
+    )
+    parts = raw.replace("\\", "/").split("/")
+    for seg in parts:
+        _check(
+            seg not in ("", ".", "..")
+            and not seg.endswith((".", " "))
+            and seg.split(".", 1)[0].upper() not in _WIN_RESERVED_STEMS,
+            code,
+            f"forbidden path segment {seg!r} in {raw!r}",
+        )
+    _check(
+        not os.path.islink(root), "SYMLINK_FORBIDDEN", f"Symlink root forbidden: {root}"
+    )
+    root_resolved = root.resolve()
+    cur = root_resolved
+    for part in parts:
+        cur = cur / part
+        _check(
+            not os.path.islink(cur),
+            "SYMLINK_FORBIDDEN",
+            f"Symlink forbidden in bundle: {cur}",
+        )
+    _check(cur.resolve().is_relative_to(root_resolved), code, f"escapes root: {raw!r}")
+    return cur
 
 
-def _pep376_sha256_file(path: Path) -> tuple[str, int]:
-    data = path.read_bytes()
-    b64 = (
-        base64.urlsafe_b64encode(hashlib.sha256(data).digest())
-        .decode("ascii")
-        .rstrip("=")
+def _iter_bundle_entries(bundle_root: Path) -> list[Path]:
+    _check(
+        isinstance(bundle_root, Path),
+        "INVALID_BUNDLE_ROOT",
+        f"{bundle_root!r}",
     )
-    return f"sha256={b64}", len(data)
+    _check(
+        not os.path.islink(bundle_root),
+        "SYMLINK_FORBIDDEN",
+        f"Symlink root forbidden: {bundle_root}",
+    )
+    _check(bundle_root.is_dir(), "MISSING_BUNDLE_ROOT", f"{bundle_root!r}")
+    entries: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(
+        bundle_root, topdown=True, followlinks=False
+    ):
+        dirnames.sort()
+        filenames.sort()
+        for name in dirnames + filenames:
+            cand = Path(dirpath) / name
+            _check(
+                not os.path.islink(cand),
+                "SYMLINK_FORBIDDEN",
+                f"Symlink forbidden in bundle: {cand}",
+            )
+            entries.append(cand)
+    entries.sort(key=lambda p: p.as_posix())
+    return entries
+
+
+def _iter_bundle_files(bundle_root: Path) -> list[Path]:
+    return [p for p in _iter_bundle_entries(bundle_root) if p.is_file()]
+
+
+def _pep376_sha256_file(
+    path: Path, *, max_binary_bytes: int = _DEFAULT_MAX_BINARY_BYTES
+) -> tuple[str, int]:
+    cap = _require_non_bool_int("max_binary_bytes", max_binary_bytes)
+    st = os.lstat(path)
+    _check(
+        not stat.S_ISLNK(st.st_mode),
+        "SYMLINK_FORBIDDEN",
+        f"Symlink forbidden: {path}",
+    )
+    _check(
+        stat.S_ISREG(st.st_mode), "NON_REGULAR_BINARY", f"not a regular file: {path}"
+    )
+    _check(
+        st.st_size <= cap,
+        "BINARY_SIZE_EXCEEDED",
+        f"{path} size {st.st_size} exceeds cap {cap}",
+    )
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(_HASH_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            _check(
+                total <= cap,
+                "BINARY_SIZE_EXCEEDED",
+                f"{path} read exceeds cap {cap}",
+            )
+            digest.update(chunk)
+    _check(
+        total == st.st_size,
+        "BINARY_SIZE_MISMATCH",
+        f"{path} read {total} != lstat {st.st_size}",
+    )
+    b64 = base64.urlsafe_b64encode(digest.digest()).rstrip(b"=").decode("ascii")
+    return f"sha256={b64}", total
 
 
 def _find_site_packages(root: Path) -> Path:
     preferred = root / "python" / "Lib" / "site-packages"
-    if preferred.is_dir():
+    if preferred.is_dir() and not os.path.islink(preferred):
         return preferred
-    for candidate in sorted(root.rglob("site-packages")):
-        if candidate.is_dir():
+    for candidate in _iter_bundle_entries(root):
+        if candidate.name == "site-packages" and candidate.is_dir():
             return candidate
     raise RelocationProvenanceError("MISSING_SITE_PACKAGES", "site-packages not found")
 
@@ -129,7 +274,7 @@ def verify_zero_dev_path_leakage(
         code="INVALID_SCAN_BUDGET",
     )
     scanned, total_bytes = 0, 0
-    for path in sorted(root.rglob("*")):
+    for path in _iter_bundle_entries(root):
         if path.is_dir():
             _check(path.name != ".git", _LEAK, f"forbidden .git dir: {path.name}")
             continue
@@ -162,14 +307,16 @@ def verify_launcher_relocatability(bundle_root: Path) -> None:
     _check("%~dp0" in bat_text and "pythonpath" not in bat_text, _LAUNCHER, "bad .bat")
     py_text = py_path.read_text(encoding="utf-8", errors="replace")
     _check("__file__" in py_text and "PYTHONPATH" not in py_text, _LAUNCHER, "bad .py")
-    for cfg in root.rglob("pyvenv.cfg"):
+    all_files = _iter_bundle_files(root)
+    for cfg in [p for p in all_files if p.name == "pyvenv.cfg"]:
         has_home = bool(
             re.search(
                 r"(?im)^\s*home\s*=", cfg.read_text(encoding="utf-8", errors="replace")
             )
         )
         _check(not has_home, _LAUNCHER, f"pyvenv.cfg home= in {cfg.name}")
-    for pth in _find_site_packages(root).glob("*.pth"):
+    site_pkgs = _find_site_packages(root)
+    for pth in [p for p in all_files if p.parent == site_pkgs and p.suffix == ".pth"]:
         _check_pth_entries(
             root, pth, pth.read_text(encoding="utf-8", errors="replace"), code=_LAUNCHER
         )
@@ -184,11 +331,118 @@ def _match_anchor(dist_name: str, anchors: Sequence[str]) -> str | None:
     return None
 
 
+def _strict_json_loads(text: str) -> object:
+    def _reject_constant(value: str) -> object:
+        raise ValueError(f"non-finite JSON constant: {value}")
+
+    def _object_no_dup(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        out: dict[str, object] = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"duplicate JSON key: {key!r}")
+            out[key] = value
+        return out
+
+    return json.loads(
+        text, parse_constant=_reject_constant, object_pairs_hook=_object_no_dup
+    )
+
+
+def _normalize_digest(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise RelocationProvenanceError(
+            "INVALID_RECORD_DIGEST", f"digest not str: {raw!r}"
+        )
+    if _HEX64_RE.fullmatch(raw):
+        b64 = base64.urlsafe_b64encode(bytes.fromhex(raw)).rstrip(b"=").decode("ascii")
+        return f"sha256={b64}"
+    _check(
+        bool(_PEP376_SHA256_RE.fullmatch(raw)),
+        "INVALID_RECORD_DIGEST",
+        f"bad digest: {raw!r}",
+    )
+    return raw
+
+
+def _normalize_size(raw: object, *, cap: int) -> int:
+    if isinstance(raw, bool):
+        raise RelocationProvenanceError(
+            "INVALID_RECORD_SIZE", f"size must not be bool: {raw!r}"
+        )
+    if isinstance(raw, int):
+        size = raw
+    elif isinstance(raw, str) and _ASCII_SIZE_RE.fullmatch(raw):
+        size = int(raw)
+    else:
+        raise RelocationProvenanceError("INVALID_RECORD_SIZE", f"bad size: {raw!r}")
+    _check(0 <= size <= cap, "INVALID_RECORD_SIZE", f"size out of range: {raw!r}")
+    return size
+
+
+def _runtime_manifest_provenance(
+    root: Path,
+    runtime_manifest_rel: str,
+    *,
+    cap: int,
+    provenance: dict[str, tuple[str, str, int]],
+) -> None:
+    manifest_path = root / runtime_manifest_rel
+    if not manifest_path.is_file():
+        return
+    try:
+        data = _strict_json_loads(manifest_path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RelocationProvenanceError("INVALID_RUNTIME_MANIFEST", str(exc)) from exc
+    if not isinstance(data, Mapping):
+        raise RelocationProvenanceError(
+            "INVALID_RUNTIME_MANIFEST", "manifest must be object"
+        )
+    entries = data.get("native_binaries")
+    if entries is None:
+        entries = data.get("files")
+    if not isinstance(entries, list):
+        raise RelocationProvenanceError(
+            "INVALID_RUNTIME_MANIFEST", "native_binaries/files must be a list"
+        )
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise RelocationProvenanceError(
+                "INVALID_RUNTIME_MANIFEST", f"entry must be object: {entry!r}"
+            )
+        rel_raw = entry.get("path")
+        if not isinstance(rel_raw, str) or not rel_raw.strip():
+            raise RelocationProvenanceError(
+                "INVALID_RUNTIME_MANIFEST", f"entry path missing: {entry!r}"
+            )
+        rel_posix = rel_raw.replace("\\", "/")
+        if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
+            continue
+        _resolve_inside_bundle(root, rel_posix, code="INVALID_RUNTIME_MANIFEST")
+        digest_raw = (
+            entry.get("sha256_pep376") or entry.get("sha256") or entry.get("digest")
+        )
+        digest = _normalize_digest(digest_raw)
+        size_raw = entry.get("size_bytes", entry.get("size"))
+        size = _normalize_size(size_raw, cap=cap)
+        folded = rel_posix.casefold()
+        _check(
+            folded not in provenance,
+            "DUPLICATE_RECORD_ENTRY",
+            f"duplicate native entry: {rel_posix}",
+        )
+        provenance[folded] = (rel_posix, digest, size)
+
+
 def verify_native_binary_provenance(
-    bundle_root: Path, *, required_anchors: Sequence[str] = ("mujoco", "PyQt6")
+    bundle_root: Path,
+    *,
+    required_anchors: Sequence[str] = ("mujoco", "PyQt6"),
+    max_binary_bytes: int = _DEFAULT_MAX_BINARY_BYTES,
+    runtime_manifest_rel: str = "RELEASE_MANIFEST.json",
 ) -> tuple[int, frozenset[str]]:
-    """Verify bijective .dll/.pyd coverage and PEP 376 SHA-256 parity against RECORD."""
+    """Verify bijective native-binary coverage and PEP 376 SHA-256 parity."""
     root = _require_bundle_dir(bundle_root)
+    cap = _require_non_bool_int("max_binary_bytes", max_binary_bytes)
     valid_anchors = (
         not isinstance(required_anchors, (str, bytes))
         and bool(required_anchors)
@@ -198,56 +452,190 @@ def verify_native_binary_provenance(
     )
     _check(valid_anchors, "INVALID_ANCHORS", "required_anchors must be non-empty ASCII")
     site_pkgs = _find_site_packages(root)
-    recorded: set[str] = set()
-    anchor_counts: dict[str, int] = dict.fromkeys(required_anchors, 0)
-    matched_anchors: set[str] = set()
+    all_files = _iter_bundle_files(root)
+    provenance: dict[str, tuple[str, str, int]] = {}
+    anchor_by_folded: dict[str, str | None] = {}
+    sp_rel = site_pkgs.relative_to(root).as_posix()
 
-    for record_file in sorted(site_pkgs.glob("*.dist-info/RECORD")):
-        dist_dir_name = record_file.parent.name
-        dist_stripped = dist_dir_name.removesuffix(".dist-info")
-        dist_name = dist_stripped.split("-", 1)[0]
+    record_files = [
+        p
+        for p in all_files
+        if p.name == "RECORD"
+        and p.parent.name.endswith(".dist-info")
+        and p.is_relative_to(site_pkgs)
+    ]
+    for record_file in record_files:
+        _check(
+            os.lstat(record_file).st_size <= _MAX_RECORD_BYTES,
+            "RECORD_TOO_LARGE",
+            f"RECORD too large: {record_file}",
+        )
+        dist_name = record_file.parent.name.removesuffix(".dist-info").split("-", 1)[0]
         anchor = _match_anchor(dist_name, required_anchors)
         with record_file.open("r", encoding="utf-8", newline="") as handle:
             for row in csv.reader(handle):
-                if len(row) < 3 or Path(row[0]).suffix.lower() not in _NATIVE_SUFFIXES:
+                if not row or not row[0].strip():
                     continue
                 rel_posix = row[0].replace("\\", "/")
+                if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
+                    continue
+                bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
+                folded = bundle_rel.casefold()
+                _check(
+                    folded not in provenance,
+                    "DUPLICATE_RECORD_ENTRY",
+                    f"duplicate RECORD entry: {bundle_rel}",
+                )
+                _check(len(row) >= 3, "INVALID_RECORD_DIGEST", rel_posix)
+                _check(
+                    bool(_PEP376_SHA256_RE.fullmatch(row[1])),
+                    "INVALID_RECORD_DIGEST",
+                    f"bad digest for {rel_posix}: {row[1]!r}",
+                )
+                size = _normalize_size(row[2], cap=cap)
                 target = _resolve_inside_bundle(site_pkgs, rel_posix, code=_BIN)
                 _check(target.is_file(), _BIN, f"missing binary: {rel_posix}")
-                _check(row[2].isdigit(), _HASH, f"bad size: {rel_posix}")
-                digest, size = _pep376_sha256_file(target)
-                _check(size == int(row[2]) and digest == row[1], _HASH, rel_posix)
-                recorded.add(rel_posix)
-                if anchor is not None:
-                    matched_anchors.add(anchor)
-                    anchor_counts[anchor] += 1
+                provenance[folded] = (bundle_rel, row[1], size)
+                anchor_by_folded[folded] = anchor
 
-    for disk_bin in sorted(site_pkgs.rglob("*")):
-        if disk_bin.is_file() and disk_bin.suffix.lower() in _NATIVE_SUFFIXES:
-            rel_posix = disk_bin.relative_to(site_pkgs).as_posix()
-            _check(rel_posix in recorded, "UNTRACKED_NATIVE_BINARY", rel_posix)
+    outside_bins = [
+        p
+        for p in all_files
+        if p.suffix.lower() in _NATIVE_BIN_SUFFIXES and not p.is_relative_to(site_pkgs)
+    ]
+    if outside_bins:
+        _runtime_manifest_provenance(
+            root, runtime_manifest_rel, cap=cap, provenance=provenance
+        )
 
+    anchor_counts: dict[str, int] = dict.fromkeys(required_anchors, 0)
+    matched_anchors: set[str] = set()
+    disk_folded: set[str] = set()
+    for disk_bin in [p for p in all_files if p.suffix.lower() in _NATIVE_BIN_SUFFIXES]:
+        exact_rel = disk_bin.relative_to(root).as_posix()
+        folded = exact_rel.casefold()
+        disk_folded.add(folded)
+        _check(
+            folded in provenance,
+            "UNTRACKED_NATIVE_BINARY",
+            f"Unverified binary: {exact_rel}",
+        )
+        rec_exact, exp_digest, exp_size = provenance[folded]
+        _check(
+            exact_rel == rec_exact,
+            "CASE_MISMATCH_RECORD_ENTRY",
+            f"Disk {exact_rel!r} != recorded {rec_exact!r}",
+        )
+        digest, size = _pep376_sha256_file(disk_bin, max_binary_bytes=cap)
+        _check(digest == exp_digest, _HASH, exact_rel)
+        _check(size == exp_size, "BINARY_SIZE_MISMATCH", exact_rel)
+        anchor = anchor_by_folded.get(folded)
+        if anchor is not None:
+            matched_anchors.add(anchor)
+            anchor_counts[anchor] += 1
+
+    for folded, (rec_exact, _digest, _size) in provenance.items():
+        _check(
+            folded in disk_folded,
+            "MISSING_RECORDED_BINARY",
+            f"recorded binary missing on disk: {rec_exact}",
+        )
     for anchor in required_anchors:
         _check(anchor in matched_anchors and anchor_counts[anchor] >= 1, _BIN, anchor)
-    return len(recorded), frozenset(matched_anchors)
+    return len(provenance), frozenset(matched_anchors)
+
+
+class _StrictYamlLoader(yaml.SafeLoader):
+    """SafeLoader with node/construction budgets and duplicate-key rejection."""
+
+    def __init__(self, stream: str) -> None:
+        self._node_count = 0
+        self._construct_count = 0
+        super().__init__(stream)
+
+    def compose_node(self, parent: Node | None, index: int) -> Node | None:
+        self._node_count += 1
+        if self._node_count > _YAML_NODE_BUDGET:
+            raise yaml.YAMLError("YAML node budget exceeded")
+        return super().compose_node(parent, index)
+
+    def construct_object(self, node: Node, deep: bool = False) -> Any:
+        self._construct_count += 1
+        if self._construct_count > _YAML_NODE_BUDGET:
+            raise yaml.YAMLError("YAML construction budget exceeded")
+        return super().construct_object(node, deep=deep)
+
+    def construct_mapping(
+        self, node: MappingNode, deep: bool = False
+    ) -> dict[Any, Any]:
+        seen: set[object] = set()
+        for key_node, _value_node in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if isinstance(key, bool):
+                raise yaml.YAMLError(f"Duplicate or bool key forbidden: {key!r}")
+            try:
+                hash(key)
+            except TypeError as exc:
+                raise yaml.YAMLError(f"Unhashable key: {key!r}") from exc
+            if key in seen:
+                raise yaml.YAMLError(f"Duplicate key: {key!r}")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _load_strict_yaml(manifest_path: Path, *, max_yaml_bytes: int) -> object:
+    cap = _require_non_bool_int("max_yaml_bytes", max_yaml_bytes)
+    st = os.lstat(manifest_path)
+    _check(
+        not stat.S_ISLNK(st.st_mode),
+        "SYMLINK_FORBIDDEN",
+        f"Symlink forbidden: {manifest_path}",
+    )
+    _check(
+        stat.S_ISREG(st.st_mode),
+        "INVALID_MANIFEST_YAML",
+        f"not a regular file: {manifest_path}",
+    )
+    _check(
+        st.st_size <= cap,
+        "MANIFEST_TOO_LARGE",
+        f"manifest size {st.st_size} exceeds cap {cap}",
+    )
+    raw = manifest_path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
+    try:
+        data = yaml.load(text, Loader=_StrictYamlLoader)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
+    stack: list[object] = [data]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+            raise RelocationProvenanceError(
+                "NON_FINITE_YAML_SCALAR", f"non-finite YAML scalar: {value!r}"
+            )
+        if isinstance(value, Mapping):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            stack.extend(value)
+    return data
 
 
 def _file_asset_path(item: object) -> str | None:
     """Return the plain relative file path an entry names, or None to skip it.
 
-    The shipped ``models.yaml`` is a launcher registry, not a pure asset list:
-    entries may omit ``path`` (shortcut forwards), use ``tools://`` URIs,
-    declare an external ``provider``/``source_root`` sibling checkout, point
-    at ``virtual/`` placeholders or bare sibling directories
-    (``MuJoCo_Models``), or be ``hidden:`` legacy aliases.  Only entries that
-    syntactically name a plain relative file must exist inside the bundle;
-    the held-C3 disk scan below stays fail-closed regardless.
+    Only entries that syntactically name a plain relative file must exist
+    inside the bundle; ``held:``/``hidden:`` entries, ``tools://`` URIs,
+    ``virtual/`` placeholders and bare directories are skipped here. The
+    held-C3 disk scan in ``verify_bundled_model_assets`` stays fail-closed.
     """
     if not isinstance(item, dict):
         return None
     if item.get("held") is True or item.get("hidden") is True:
-        return None
-    if "provider" in item or "source_root" in item:
         return None
     raw = item.get("path")
     if not isinstance(raw, str) or not raw.strip():
@@ -260,19 +648,85 @@ def _file_asset_path(item: object) -> str | None:
     return posix
 
 
-def verify_bundled_model_assets(bundle_root: Path) -> int:
+def _check_held_absent(root: Path, item: Mapping) -> None:
+    raw = item.get("path")
+    if not isinstance(raw, str) or not raw.strip() or "://" in raw:
+        return
+    try:
+        target = _resolve_inside_bundle(root, raw.strip(), code=_ASSET)
+    except RelocationProvenanceError:
+        return
+    _check(not target.exists(), "HELD_ASSET_PRESENT", f"held asset present: {raw!r}")
+
+
+def verify_bundled_model_assets(
+    bundle_root: Path, *, max_yaml_bytes: int = _DEFAULT_MAX_YAML_BYTES
+) -> int:
     """Verify models.yaml plain-file assets exist inside bundle_root; zero held C3 files."""
     root = _require_bundle_dir(bundle_root)
-    for entry in root.rglob("*"):
-        _check(entry.name not in _HELD_C3_NAMES, "HELD_ASSET_PRESENT", entry.name)
+    for entry in _iter_bundle_entries(root):
+        if entry.name in _HELD_C3_NAMES:
+            raise RelocationProvenanceError(
+                "HELD_ASSET_PRESENT", f"held asset present: {entry.name}"
+            )
+        rel_posix = entry.relative_to(root).as_posix()
+        segments = rel_posix.casefold().split("/")
+        if any(tok in seg for seg in segments for tok in _HELD_C3_TOKENS):
+            raise RelocationProvenanceError(
+                "HELD_C3_ASSET_FORBIDDEN", f"Held C3 asset leaked: {rel_posix}"
+            )
     models_yaml = root / "src" / "config" / "models.yaml"
     _check(models_yaml.is_file(), _ASSET, "missing src/config/models.yaml")
-    data = yaml.safe_load(models_yaml.read_text(encoding="utf-8"))
-    models = data.get("models") if isinstance(data, dict) else None
-    if not isinstance(models, list):
-        raise RelocationProvenanceError(_ASSET, "models.yaml must define models list")
+    data = _load_strict_yaml(models_yaml, max_yaml_bytes=max_yaml_bytes)
+    models = data.get("models") if isinstance(data, Mapping) else None
+    if not isinstance(models, list) or len(models) == 0:
+        raise RelocationProvenanceError(
+            "INVALID_MANIFEST_SCHEMA",
+            "models.yaml must define a non-empty models list",
+        )
     verified = 0
     for item in models:
+        _check(
+            isinstance(item, Mapping),
+            "INVALID_MODEL_PROVENANCE",
+            f"model entry must be a mapping: {item!r}",
+        )
+        item_id = item.get("id")
+        _check(
+            isinstance(item_id, str) and bool(item_id.strip()),
+            "INVALID_MODEL_PROVENANCE",
+            f"model entry id missing: {item!r}",
+        )
+        if "held" in item:
+            _check(
+                isinstance(item["held"], bool),
+                "INVALID_MODEL_PROVENANCE",
+                f"held must be bool for {item_id}",
+            )
+        if item.get("held") is True:
+            _check_held_absent(root, item)
+            continue
+        if item.get("hidden") is True:
+            continue
+        has_external = False
+        if "provider" in item:
+            provider = item["provider"]
+            _check(
+                isinstance(provider, str) and bool(provider.strip()),
+                "INVALID_MODEL_PROVENANCE",
+                f"provider must be non-empty str for {item_id}: {provider!r}",
+            )
+            has_external = True
+        if "source_root" in item:
+            source_root = item["source_root"]
+            _check(
+                isinstance(source_root, str) and bool(source_root.strip()),
+                "INVALID_MODEL_PROVENANCE",
+                f"source_root must be non-empty str for {item_id}: {source_root!r}",
+            )
+            has_external = True
+        if has_external:
+            continue
         asset_rel = _file_asset_path(item)
         if asset_rel is None:
             continue
