@@ -1,4 +1,11 @@
-"""Lineage-bound cross-engine parity and #10350 negative-control admission gate."""
+"""Lineage-bound cross-engine parity and #10350 negative-control admission gate.
+
+Rejections are deliberately split in two: ``LineageAdmissionContractError`` (a
+``ValueError``) for a violated numeric, lineage or context invariant, and a
+plain ``TypeError`` for a wrong argument *type* at a boundary. A caller that
+wants every rejection must catch both, e.g.
+``except (TypeError, LineageAdmissionContractError)``.
+"""
 
 from __future__ import annotations
 
@@ -7,8 +14,10 @@ import hmac
 import json
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 import numpy as np
 
@@ -17,6 +26,30 @@ from src.shared.python.contracts import ContractViolationError
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SHA_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 CANDIDATE_ENGINES = frozenset({"drake", "pinocchio", "opensim", "myosuite", "simscape"})
+
+# Single source of truth for the non-widening ceilings. Lookups are keyed by
+# policy field name, so adding or reordering a field can never silently shift a
+# ceiling onto a different metric.
+CANONICAL_CEILINGS: Final[Mapping[str, float]] = MappingProxyType(
+    {
+        "max_q_pairwise_rms_rad": 2.0e-3,
+        "max_q_pairwise_inf_rad": 5.0e-3,
+        "max_pos_pairwise_rms_m": 1.0e-4,
+        "max_terminal_pos_rms_m": 1.5e-4,
+        "max_torque_rel_err": 1.0e-3,
+        "max_target_rmse_diff_rad": 1.0e-4,
+        "max_timestamp_skew_s": 1.0e-12,
+    }
+)
+
+# Maps each receipt metric onto the policy ceiling that bounds it.
+_RECEIPT_METRIC_CEILINGS: Final[tuple[tuple[str, str], ...]] = (
+    ("q_pairwise_rms_rad", "max_q_pairwise_rms_rad"),
+    ("q_pairwise_max_rad", "max_q_pairwise_inf_rad"),
+    ("pos_pairwise_rms_m", "max_pos_pairwise_rms_m"),
+    ("terminal_pos_rms_m", "max_terminal_pos_rms_m"),
+    ("max_torque_rel_err", "max_torque_rel_err"),
+)
 
 
 class LineageAdmissionContractError(ContractViolationError, ValueError):
@@ -161,17 +194,17 @@ class BoundedTorqueSummaryV1:
 class AdmissionPolicyV1:
     """Non-widening admission policy thresholds."""
 
-    max_q_pairwise_rms_rad: float = 2.0e-3
-    max_q_pairwise_inf_rad: float = 5.0e-3
-    max_pos_pairwise_rms_m: float = 1.0e-4
-    max_terminal_pos_rms_m: float = 1.5e-4
-    max_torque_rel_err: float = 1.0e-3
-    max_target_rmse_diff_rad: float = 1.0e-4
-    max_timestamp_skew_s: float = 1.0e-12
+    max_q_pairwise_rms_rad: float = CANONICAL_CEILINGS["max_q_pairwise_rms_rad"]
+    max_q_pairwise_inf_rad: float = CANONICAL_CEILINGS["max_q_pairwise_inf_rad"]
+    max_pos_pairwise_rms_m: float = CANONICAL_CEILINGS["max_pos_pairwise_rms_m"]
+    max_terminal_pos_rms_m: float = CANONICAL_CEILINGS["max_terminal_pos_rms_m"]
+    max_torque_rel_err: float = CANONICAL_CEILINGS["max_torque_rel_err"]
+    max_target_rmse_diff_rad: float = CANONICAL_CEILINGS["max_target_rmse_diff_rad"]
+    max_timestamp_skew_s: float = CANONICAL_CEILINGS["max_timestamp_skew_s"]
 
     def __post_init__(self) -> None:
-        ceilings = (2e-3, 5e-3, 1e-4, 1.5e-4, 1e-3, 1e-4, 1e-12)
-        for k, ceil in zip(self.__dataclass_fields__, ceilings, strict=True):
+        for k in self.__dataclass_fields__:
+            ceil = CANONICAL_CEILINGS[k]
             v = _req_num(getattr(self, k), k, pos=True)
             if v > ceil:
                 raise AdmissionToleranceWideningError(f"{k} > {ceil}", v)
@@ -294,13 +327,25 @@ def _check_quat_slices(slices: Any, width: int) -> None:
             )
     last = 0
     for sl in sorted(slices, key=lambda x: x[0]):
-        ok = True
-        if not ok or not (last <= sl[0] and sl[1] - sl[0] == 4 and sl[1] <= width):
+        if not (last <= sl[0] and sl[1] - sl[0] == 4 and sl[1] <= width):
             raise LineageAdmissionContextError(
                 f"quat slice must be a disjoint in-range 4-wide (start, stop) within {width}",
                 sl,
             )
         last = sl[1]
+
+
+def _receipt_metrics(r: LineageParityAdmissionReceiptV1) -> tuple[float, ...]:
+    """Bounded metrics of a receipt, in ``_RECEIPT_METRIC_CEILINGS`` order."""
+    return tuple(getattr(r, field) for field, _ in _RECEIPT_METRIC_CEILINGS)
+
+
+def _over_canonical_ceiling(r: LineageParityAdmissionReceiptV1) -> bool:
+    """True when a receipt carries a metric above its canonical ceiling."""
+    return any(
+        getattr(r, field) > CANONICAL_CEILINGS[ceiling]
+        for field, ceiling in _RECEIPT_METRIC_CEILINGS
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,19 +408,11 @@ class LineageParityAdmissionReceiptV1:
             "chain_index",
             _req_num(self.chain_index, "chain_index", is_int=True, min_v=1),
         )
-        if self.admitted:
-            ceilings = (2.0e-3, 5.0e-3, 1.0e-4, 1.5e-4, 1.0e-3)
-            metrics = (
-                self.q_pairwise_rms_rad,
-                self.q_pairwise_max_rad,
-                self.pos_pairwise_rms_m,
-                self.terminal_pos_rms_m,
-                self.max_torque_rel_err,
+        if self.admitted and _over_canonical_ceiling(self):
+            raise LineageAdmissionContractError(
+                "admitted receipt metrics exceed canonical ceilings",
+                _receipt_metrics(self),
             )
-            if any(v > c for v, c in zip(metrics, ceilings, strict=True)):
-                raise LineageAdmissionContractError(
-                    "admitted receipt metrics exceed canonical ceilings", metrics
-                )
         _req_sha(self.chain_tip_sha256, "chain_tip_sha256")
         _req_sha(self.torque_receipt_sha256, "torque_receipt_sha256")
         _req_sha(self.model_sha256, "model_sha256")
@@ -400,17 +437,8 @@ def verify_admission_receipt_sha256(receipt: LineageParityAdmissionReceiptV1) ->
     if not isinstance(receipt, LineageParityAdmissionReceiptV1):
         return False
     try:
-        if receipt.admitted:
-            ceilings = (2.0e-3, 5.0e-3, 1.0e-4, 1.5e-4, 1.0e-3)
-            metrics = (
-                receipt.q_pairwise_rms_rad,
-                receipt.q_pairwise_max_rad,
-                receipt.pos_pairwise_rms_m,
-                receipt.terminal_pos_rms_m,
-                receipt.max_torque_rel_err,
-            )
-            if any(v > c for v, c in zip(metrics, ceilings, strict=True)):
-                return False
+        if receipt.admitted and _over_canonical_ceiling(receipt):
+            return False
         _req_sha(receipt.receipt_sha256, "receipt_sha256")
         _req_sha(receipt.model_sha256, "model_sha256")
         _req_sha(receipt.source_capture_sha256, "source_capture_sha256")
