@@ -546,6 +546,9 @@ def _record_row_under_site_packages(rel_posix: str) -> bool:
     (``../../Scripts/pip.exe``), which are outside this verifier's
     "native binaries under site-packages" contract. Such a row names a file the
     runtime manifest has to account for; it must not reject a faithful bundle.
+    Out-of-scope rows are therefore discarded before their hash/size columns are
+    parsed: PEP 376 permits empty fields there, and the row carries no provenance
+    duty once it is skipped.
     """
     if _ABS_OR_DRIVE_RE.match(rel_posix):
         return False
@@ -597,6 +600,8 @@ def _collect_record_provenance(
                 rel_posix = row[0].replace("\\", "/")
                 if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
                     continue
+                if not _record_row_under_site_packages(rel_posix):
+                    continue
                 _check(len(row) >= 3, "INVALID_RECORD_DIGEST", rel_posix)
                 _check(
                     bool(_PEP376_SHA256_RE.fullmatch(row[1])),
@@ -604,8 +609,6 @@ def _collect_record_provenance(
                     f"bad digest for {rel_posix}: {row[1]!r}",
                 )
                 size = _normalize_size(row[2], cap=cap)
-                if not _record_row_under_site_packages(rel_posix):
-                    continue
                 bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
                 folded = bundle_rel.casefold()
                 _check(

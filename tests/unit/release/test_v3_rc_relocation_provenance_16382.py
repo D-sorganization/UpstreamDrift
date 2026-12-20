@@ -358,3 +358,48 @@ def test_record_rows_above_site_packages_are_out_of_scope(tmp_path: Path) -> Non
     count, anchors = verify_native_binary_provenance(bundle)
     assert count == 5
     assert anchors == frozenset({"mujoco", "PyQt6"})
+
+
+def test_out_of_scope_record_rows_skip_before_digest_validation(
+    tmp_path: Path,
+) -> None:
+    """PEP 376 allows empty hash/size for installer-generated files.
+
+    A row naming a path above ``site-packages`` is already out of this verifier's
+    provenance contract, so its digest/size columns must not be parsed at all:
+    rejecting ``../../Scripts/pip.exe,,`` fails a faithful bundle on a row the
+    check discards anyway, while the script executable itself stays enforced from
+    the disk side through ``RELEASE_MANIFEST.json``.
+    """
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    site_pkgs = bundle / "python" / "Lib" / "site-packages"
+    scripts = bundle / "python" / "Scripts"
+    scripts.mkdir()
+    pip_exe = b"MZ\x90\x00PIP_LAUNCHER_EXE"
+    (scripts / "pip.exe").write_bytes(pip_exe)
+    pip_dist = site_pkgs / "pip-24.0.dist-info"
+    pip_dist.mkdir()
+    (pip_dist / "RECORD").write_text(
+        "../../Scripts/pip.exe,,\n"
+        "../../Scripts/pip.exe\n"
+        "../../Scripts/pip-script.py,sha256=short,12\n",
+        encoding="utf-8",
+    )
+    (bundle / "RELEASE_MANIFEST.json").write_text(
+        json.dumps(
+            {
+                "native_binaries": [
+                    {
+                        "path": "python/Scripts/pip.exe",
+                        "sha256_pep376": _pep376_sha256(pip_exe),
+                        "size_bytes": len(pip_exe),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    count, anchors = verify_native_binary_provenance(bundle)
+    assert count == 5
+    assert anchors == frozenset({"mujoco", "PyQt6"})
