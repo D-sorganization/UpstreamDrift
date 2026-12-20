@@ -1,0 +1,290 @@
+"""Offline, mock-free TDD tests for WP-3 markerless publication projection (#16390)."""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_capture.markerless_publication_projection import (
+    CANONICAL_FRAME_ID,
+    CANONICAL_UNITS,
+    EMPTY_SHA256,
+    SCHEMA_ID,
+    WP3_TIER_ID,
+    MarkerlessPublicationProjectionV1,
+    PublicationContractError,
+    PublicationProvenanceError,
+    PublicationSanitizationError,
+    PublicationTierGateError,
+    PublicationTrajectoryError,
+    build_publication_projection,
+    validate_publication_projection,
+    verify_publication_projection_digest,
+)
+
+pytestmark = pytest.mark.unit
+
+MODULE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "src"
+    / "shared"
+    / "python"
+    / "motion_capture"
+    / "markerless_publication_projection.py"
+)
+
+ANON_ID_RE = re.compile(r"^anon_[0-9a-f]{64}$")
+
+
+def _baseline_kwargs() -> dict[str, object]:
+    return {
+        "tier": WP3_TIER_ID,
+        "calibration_verified": True,
+        "camera_count": 6,
+        "fps_hz": 200.0,
+        "subject_raw_id": "subj-001",
+        "salt": "ud-16390-salt",
+        "source_model_id": "rtmpose-wholebody-coco-clean",
+        "backend_id": "opencap-core-mujoco-ik",
+        "timestamps_s": np.array([10.0, 10.005, 10.010], dtype=np.float64),
+        "channels": [
+            {
+                "name": "pelvis_marker",
+                "provenance_badge": "observed",
+                "unit": "m",
+                "values": np.array(
+                    [[0.1, 0.2, 0.9], [0.11, 0.21, 0.91], [0.12, 0.22, 0.92]],
+                    dtype=np.float64,
+                ),
+            },
+            {
+                "name": "trunk_angles",
+                "provenance_badge": "derived",
+                "unit": "rad",
+                "values": np.array(
+                    [[0.0, 0.1], [0.05, 0.12], [0.10, 0.14]],
+                    dtype=np.float64,
+                ),
+            },
+        ],
+        "canonical_frame_id": CANONICAL_FRAME_ID,
+        "units": CANONICAL_UNITS,
+    }
+
+
+def test_ac01_wp3_tier_and_adr0041_badge_gate() -> None:
+    """Only verified WP-3 streams (4..8 cams, >=164 Hz) and observed/derived badges pass."""
+    proj = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    assert isinstance(proj, MarkerlessPublicationProjectionV1)
+    assert proj.schema_id == SCHEMA_ID
+    assert tuple(ch.provenance_badge for ch in proj.channels) == ("observed", "derived")
+
+    bad_tier = _baseline_kwargs()
+    bad_tier["tier"] = "wp2_l4_monocular_seed"
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**bad_tier)  # type: ignore[arg-type]
+
+    unverified = _baseline_kwargs()
+    unverified["calibration_verified"] = False
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**unverified)  # type: ignore[arg-type]
+
+    too_few_cams = _baseline_kwargs()
+    too_few_cams["camera_count"] = 3
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**too_few_cams)  # type: ignore[arg-type]
+
+    too_many_cams = _baseline_kwargs()
+    too_many_cams["camera_count"] = 9
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**too_many_cams)  # type: ignore[arg-type]
+
+    sub_fps = _baseline_kwargs()
+    sub_fps["fps_hz"] = 120.0
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**sub_fps)  # type: ignore[arg-type]
+
+    bad_badge = _baseline_kwargs()
+    bad_badge["channels"] = [
+        {
+            "name": "preview_pose",
+            "provenance_badge": "model_scenario",
+            "unit": "m",
+            "values": np.zeros((3, 3), dtype=np.float64),
+        }
+    ]
+    with pytest.raises(PublicationTierGateError):
+        build_publication_projection(**bad_badge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("token_value", "expected_match"),
+    [
+        ("SMPL-X_fit", "smpl"),
+        ("wham_v1", "wham"),
+        ("zju3dv/GVHMR", "gvhmr"),
+        ("amass_clean", "amass"),
+        ("Human3.6M_subset", "human3.6m"),
+    ],
+)
+def test_ac02_banned_mesh_and_dataset_tokens_rejected(
+    token_value: str,
+    expected_match: str,
+) -> None:
+    """Banned non-commercial mesh/dataset tokens fail closed in model or metadata."""
+    by_model = _baseline_kwargs()
+    by_model["source_model_id"] = token_value
+    with pytest.raises(PublicationProvenanceError, match=expected_match):
+        build_publication_projection(**by_model)  # type: ignore[arg-type]
+
+    by_metadata = _baseline_kwargs()
+    by_metadata["metadata"] = {"training_datasets": [token_value]}
+    with pytest.raises(PublicationProvenanceError, match=expected_match):
+        build_publication_projection(**by_metadata)  # type: ignore[arg-type]
+
+
+def test_ac03_pii_raw_media_local_path_and_credential_rejection() -> None:
+    """Subject identity is pseudonymized and PII/media/path/secret inputs are rejected."""
+    proj = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    assert ANON_ID_RE.fullmatch(proj.subject_anon_id) is not None
+    assert "subj-001" not in proj.to_canonical_json()
+
+    forbidden_payloads = [
+        {"subject_name": "Jane Doe"},
+        {"video_frames": [1]},
+        {"px": [[1.0, 2.0]]},
+        {"api_key": "sk-live"},
+        {"clip_uri": "/Users/coach/swing.mp4"},
+        {"linux_path": "/home/user/swing.mp4"},
+        {"win_path": "C:\\mocap\\a.mp4"},
+        {"uri": "file:///tmp/swing.mp4"},
+        {"epoch_s": 1700000000.0},
+    ]
+    for extra in forbidden_payloads:
+        kwargs = _baseline_kwargs()
+        kwargs["metadata"] = extra
+        with pytest.raises(PublicationSanitizationError):
+            build_publication_projection(**kwargs)  # type: ignore[arg-type]
+
+
+def test_ac04_relative_timebase_and_finite_si_trajectories() -> None:
+    """Relative swing clock starts at 0.0, -0.0 normalizes, and caller arrays stay untouched."""
+    ts = np.array([12.5, 12.505, 12.510], dtype=np.float64)
+    vals = np.array([[-0.0, 0.25], [0.10, 0.30], [0.20, 0.35]], dtype=np.float64)
+    ts_orig = ts.tobytes()
+    vals_orig = vals.tobytes()
+
+    kwargs = _baseline_kwargs()
+    kwargs["timestamps_s"] = ts
+    kwargs["channels"] = [
+        {
+            "name": "trunk_angles",
+            "provenance_badge": "derived",
+            "unit": "rad",
+            "values": vals,
+        }
+    ]
+    proj = build_publication_projection(**kwargs)  # type: ignore[arg-type]
+    np.testing.assert_allclose(
+        proj.timestamps_s, (0.0, 0.005, 0.01), atol=1e-12, rtol=0.0
+    )
+    assert ts.tobytes() == ts_orig
+    assert vals.tobytes() == vals_orig
+    assert "-0.0" not in proj.to_canonical_json()
+
+    non_monotonic = _baseline_kwargs()
+    non_monotonic["timestamps_s"] = np.array([0.0, 0.01, 0.01], dtype=np.float64)
+    with pytest.raises(PublicationTrajectoryError):
+        build_publication_projection(**non_monotonic)  # type: ignore[arg-type]
+
+    bad_frame = _baseline_kwargs()
+    bad_frame["canonical_frame_id"] = "y_up_rh"
+    with pytest.raises(PublicationTrajectoryError):
+        build_publication_projection(**bad_frame)  # type: ignore[arg-type]
+
+    bad_units = _baseline_kwargs()
+    bad_units["units"] = "deg"
+    with pytest.raises(PublicationTrajectoryError):
+        build_publication_projection(**bad_units)  # type: ignore[arg-type]
+
+    bad_shape = _baseline_kwargs()
+    bad_shape["channels"] = [
+        {
+            "name": "short_channel",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": np.zeros((2, 2), dtype=np.float64),
+        }
+    ]
+    with pytest.raises(PublicationTrajectoryError):
+        build_publication_projection(**bad_shape)  # type: ignore[arg-type]
+
+
+def test_ac05_canonical_rfc8259_digest_and_tamper_detection() -> None:
+    """Identical inputs yield deterministic SHA-256; tampering breaks verification."""
+    p1 = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    p2 = build_publication_projection(**_baseline_kwargs())  # type: ignore[arg-type]
+    assert p1.projection_sha256 == p2.projection_sha256
+    assert len(p1.projection_sha256) == 64
+    assert p1.projection_sha256 != EMPTY_SHA256
+    assert verify_publication_projection_digest(p1) is True
+    validate_publication_projection(p1)
+
+    tampered = dataclasses.replace(p1, fps_hz=240.0)
+    assert verify_publication_projection_digest(tampered) is False
+    with pytest.raises(PublicationContractError):
+        validate_publication_projection(tampered)
+
+
+def test_ac06_precoercion_bool_nan_inf_and_ast_hygiene() -> None:
+    """Pre-coercion rejects bool/NaN/Inf even under -O; module has zero assert/print."""
+    bool_fps = _baseline_kwargs()
+    bool_fps["fps_hz"] = True
+    with pytest.raises(PublicationContractError):
+        build_publication_projection(**bool_fps)  # type: ignore[arg-type]
+
+    bool_arr = _baseline_kwargs()
+    bool_arr["channels"] = [
+        {
+            "name": "bool_channel",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": np.array([[np.bool_(False)], [True], [False]]),
+        }
+    ]
+    with pytest.raises(PublicationContractError):
+        build_publication_projection(**bool_arr)  # type: ignore[arg-type]
+
+    nan_ts = _baseline_kwargs()
+    nan_ts["timestamps_s"] = np.array([0.0, np.nan, 0.01], dtype=np.float64)
+    with pytest.raises(PublicationContractError):
+        build_publication_projection(**nan_ts)  # type: ignore[arg-type]
+
+    inf_vals = _baseline_kwargs()
+    inf_vals["channels"] = [
+        {
+            "name": "inf_channel",
+            "provenance_badge": "observed",
+            "unit": "m",
+            "values": np.array([[0.0], [np.inf], [1.0]], dtype=np.float64),
+        }
+    ]
+    with pytest.raises(PublicationContractError):
+        build_publication_projection(**inf_vals)  # type: ignore[arg-type]
+
+    tree = ast.parse(MODULE_PATH.read_text(encoding="utf-8"))
+    asserts = [node for node in ast.walk(tree) if isinstance(node, ast.Assert)]
+    prints = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "print"
+    ]
+    assert asserts == []
+    assert prints == []

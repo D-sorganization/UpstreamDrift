@@ -1,0 +1,662 @@
+"""Sanitized WP-3 markerless mocap publication projection contract (Refs #16390).
+
+Builds and validates immutable ``markerless_mocap_publication_projection_v1``
+payloads for AffineDrift under ADR-0001 and ADR-0041. All contract checks run
+unconditionally so ``python -O`` preserves fail-closed parity with standard
+execution (``src.shared.python.contracts.require`` defaults to OFF when
+``__debug__`` is False).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Final, Literal, cast
+
+import numpy as np
+
+from src.shared.python.contracts import ContractViolationError
+
+SCHEMA_ID: Final[str] = "markerless_mocap_publication_projection_v1"
+CANONICAL_FRAME_ID: Final[str] = "z_up_rh"
+CANONICAL_UNITS: Final[str] = "SI"
+WP3_TIER_ID: Final[str] = "wp3_multiview_calibrated"
+MIN_CAMERA_COUNT: Final[int] = 4
+MAX_CAMERA_COUNT: Final[int] = 8
+MIN_WP3_FPS_HZ: Final[float] = 164.0
+EMPTY_SHA256: Final[str] = (
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
+ALLOWED_BADGES: Final[frozenset[str]] = frozenset({"observed", "derived"})
+BANNED_PROVENANCE_TOKENS: Final[tuple[str, ...]] = (
+    "smpl",
+    "smplx",
+    "smplh",
+    "amass",
+    "h36m",
+    "human3.6m",
+    "gvhmr",
+    "wham",
+)
+FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "video_frames",
+        "raw_video",
+        "image_path",
+        "px",
+        "uv",
+        "subject_name",
+        "email",
+        "dob",
+        "ip_address",
+        "gps",
+        "api_key",
+        "token",
+        "secret",
+        "password",
+        "epoch_s",
+        "iso8601",
+    }
+)
+FORBIDDEN_PATH_SUBSTRINGS: Final[tuple[str, ...]] = (
+    "/users/",
+    "/home/",
+    "c:\\",
+    "file://",
+)
+
+_ANON_ID_RE: Final[re.Pattern[str]] = re.compile(r"^anon_[0-9a-f]{64}$")
+_HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+
+BadgeLiteral = Literal["observed", "derived"]
+
+
+class PublicationContractError(ContractViolationError, ValueError):
+    """Base exception for publication projection contract violations."""
+
+    def __init__(
+        self,
+        message: str,
+        value: object = None,
+        *,
+        condition_type: str = "publication-contract",
+    ) -> None:
+        super().__init__(condition_type, message, value)
+
+
+class PublicationTierGateError(PublicationContractError):
+    """Raised when WP-3 tier, calibration, camera, FPS, or badge gates fail."""
+
+
+class PublicationProvenanceError(PublicationContractError):
+    """Raised when banned non-commercial mesh or dataset tokens appear."""
+
+
+class PublicationSanitizationError(PublicationContractError):
+    """Raised when PII, raw media, local paths, or credentials appear."""
+
+
+class PublicationTrajectoryError(PublicationContractError):
+    """Raised when frame, units, timebase, or trajectory shape invariants fail."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionChannelV1:
+    """Immutable sanitized trajectory channel for publication."""
+
+    name: str
+    provenance_badge: BadgeLiteral
+    unit: str
+    values: tuple[tuple[float, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MarkerlessPublicationProjectionV1:
+    """Immutable, digest-sealed WP-3 publication projection payload."""
+
+    schema_id: str
+    tier: str
+    canonical_frame_id: str
+    units: str
+    subject_anon_id: str
+    camera_count: int
+    fps_hz: float
+    source_model_id: str
+    backend_id: str
+    timestamps_s: tuple[float, ...]
+    channels: tuple[ProjectionChannelV1, ...]
+    projection_sha256: str
+
+    def to_canonical_json(self) -> str:
+        """Serialize the full sealed projection to deterministic RFC-8259 JSON."""
+        payload = _payload_without_digest(self)
+        payload["projection_sha256"] = self.projection_sha256
+        return _encode_canonical_json(payload)
+
+
+def _require_always(
+    condition: bool,
+    message: str,
+    exc_type: type[PublicationContractError],
+    value: object = None,
+) -> None:
+    if not condition:
+        raise exc_type(message, value=value, condition_type="pre-condition")
+
+
+def _ensure_always(
+    condition: bool,
+    message: str,
+    exc_type: type[PublicationContractError],
+    value: object = None,
+) -> None:
+    if not condition:
+        raise exc_type(message, value=value, condition_type="post-condition")
+
+
+def _normalize_float(val: float) -> float:
+    return 0.0 if val == 0.0 else float(val)
+
+
+def _validate_strict_int(
+    value: object,
+    label: str,
+    exc_type: type[PublicationContractError],
+) -> int:
+    _require_always(
+        not isinstance(value, (bool, np.bool_)),
+        f"{label} must not be boolean",
+        exc_type,
+        value,
+    )
+    _require_always(
+        isinstance(value, (int, np.integer)),
+        f"{label} must be an integer",
+        exc_type,
+        value,
+    )
+    return int(cast(int | np.integer, value))
+
+
+def _validate_scalar_real(
+    value: object,
+    label: str,
+    exc_type: type[PublicationContractError],
+) -> float:
+    _require_always(
+        not isinstance(value, (bool, np.bool_)),
+        f"{label} must not be boolean",
+        exc_type,
+        value,
+    )
+    _require_always(
+        isinstance(value, (int, float, np.integer, np.floating)),
+        f"{label} must be a real number",
+        exc_type,
+        value,
+    )
+    out = float(cast(int | float | np.integer | np.floating, value))
+    _require_always(math.isfinite(out), f"{label} must be finite", exc_type, value)
+    return _normalize_float(out)
+
+
+def _validate_nonempty_str(
+    value: object,
+    label: str,
+    exc_type: type[PublicationContractError],
+) -> str:
+    _require_always(
+        isinstance(value, str) and value.strip() != "",
+        f"{label} must be a non-empty string",
+        exc_type,
+        value,
+    )
+    return cast(str, value)
+
+
+def _scan_forbidden_paths(text: str, label: str) -> None:
+    lowered = text.lower()
+    for substr in FORBIDDEN_PATH_SUBSTRINGS:
+        _require_always(
+            substr not in lowered,
+            f"{label} contains forbidden local path/URI substring '{substr}'",
+            PublicationSanitizationError,
+            text,
+        )
+
+
+def _scan_banned_tokens(text: str, label: str) -> None:
+    lowered = text.lower()
+    for token in BANNED_PROVENANCE_TOKENS:
+        _require_always(
+            token not in lowered,
+            f"{label} contains banned provenance token '{token}'",
+            PublicationProvenanceError,
+            text,
+        )
+
+
+def _scan_value_recursive(value: object, path: str) -> None:
+    if isinstance(value, Mapping):
+        for raw_key, item in value.items():
+            key_str = str(raw_key)
+            _require_always(
+                key_str.lower() not in FORBIDDEN_KEYS,
+                f"forbidden key '{key_str}' at {path}",
+                PublicationSanitizationError,
+                key_str,
+            )
+            _scan_forbidden_paths(key_str, f"{path}.{key_str}")
+            _scan_banned_tokens(key_str, f"{path}.{key_str}")
+            _scan_value_recursive(item, f"{path}.{key_str}")
+        return
+    if isinstance(value, str):
+        _scan_forbidden_paths(value, path)
+        _scan_banned_tokens(value, path)
+        return
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raise PublicationSanitizationError(
+            f"raw byte payload forbidden at {path}",
+            condition_type="pre-condition",
+        )
+    if isinstance(value, Sequence):
+        for idx, item in enumerate(value):
+            _scan_value_recursive(item, f"{path}[{idx}]")
+
+
+def _contains_bool_element(obj: object) -> bool:
+    if isinstance(obj, (bool, np.bool_)):
+        return True
+    if isinstance(obj, np.ndarray):
+        if obj.dtype == np.bool_:
+            return True
+        if obj.dtype == np.object_:
+            return any(_contains_bool_element(x) for x in obj.flat)
+        return False
+    if isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):
+        return any(_contains_bool_element(x) for x in obj)
+    return False
+
+
+def _coerce_real_array(
+    raw: object,
+    label: str,
+    exc_type: type[PublicationContractError],
+) -> np.ndarray:
+    _require_always(
+        not isinstance(raw, (str, bytes, bytearray)),
+        f"{label} must be a numeric sequence or ndarray",
+        exc_type,
+        type(raw).__name__,
+    )
+    _require_always(
+        not _contains_bool_element(raw),
+        f"{label} must not contain boolean values",
+        exc_type,
+    )
+    arr = np.asarray(raw)
+    _require_always(
+        arr.dtype != np.object_
+        and np.issubdtype(arr.dtype, np.number)
+        and not np.issubdtype(arr.dtype, np.complexfloating),
+        f"{label} must have a real numeric dtype",
+        exc_type,
+        str(arr.dtype),
+    )
+    out = np.array(arr, dtype=np.float64, copy=True)
+    _require_always(
+        bool(np.all(np.isfinite(out))),
+        f"{label} must contain only finite values",
+        exc_type,
+    )
+    return out
+
+
+def _validate_timestamps(raw: Sequence[float] | np.ndarray) -> tuple[float, ...]:
+    arr = _coerce_real_array(raw, "timestamps_s", PublicationTrajectoryError)
+    _require_always(
+        arr.ndim == 1 and arr.shape[0] >= 2,
+        "timestamps_s must be 1D with length >= 2",
+        PublicationTrajectoryError,
+        arr.shape,
+    )
+    _require_always(
+        bool(np.all(np.diff(arr) > 0.0)),
+        "timestamps_s must be strictly increasing (dt > 0)",
+        PublicationTrajectoryError,
+    )
+    rel = arr - arr[0]
+    return tuple(_normalize_float(float(x)) for x in rel)
+
+
+def _validate_channel(
+    raw: Mapping[str, object],
+    expected_len: int,
+    idx: int,
+) -> ProjectionChannelV1:
+    _require_always(
+        isinstance(raw, Mapping),
+        f"channels[{idx}] must be a mapping",
+        PublicationTrajectoryError,
+    )
+    for raw_key in raw:
+        key_str = str(raw_key)
+        _require_always(
+            key_str.lower() not in FORBIDDEN_KEYS,
+            f"forbidden key '{key_str}' in channels[{idx}]",
+            PublicationSanitizationError,
+            key_str,
+        )
+    name = _validate_nonempty_str(
+        raw.get("name"), f"channels[{idx}].name", PublicationTrajectoryError
+    )
+    _scan_forbidden_paths(name, f"channels[{idx}].name")
+    _scan_banned_tokens(name, f"channels[{idx}].name")
+
+    badge = _validate_nonempty_str(
+        raw.get("provenance_badge"),
+        f"channels[{idx}].provenance_badge",
+        PublicationTierGateError,
+    )
+    _require_always(
+        badge in ALLOWED_BADGES,
+        f"channels[{idx}].provenance_badge must be in {sorted(ALLOWED_BADGES)}",
+        PublicationTierGateError,
+        badge,
+    )
+
+    unit = _validate_nonempty_str(
+        raw.get("unit"), f"channels[{idx}].unit", PublicationTrajectoryError
+    )
+    _scan_forbidden_paths(unit, f"channels[{idx}].unit")
+
+    arr = _coerce_real_array(
+        raw.get("values"),
+        f"channels[{idx}].values",
+        PublicationTrajectoryError,
+    )
+    _require_always(
+        arr.ndim == 2 and arr.shape[0] == expected_len and arr.shape[1] >= 1,
+        f"channels[{idx}].values must be 2D ({expected_len}, D) with D >= 1",
+        PublicationTrajectoryError,
+        arr.shape,
+    )
+    rows = tuple(tuple(_normalize_float(float(v)) for v in row) for row in arr)
+    return ProjectionChannelV1(
+        name=name,
+        provenance_badge=cast(BadgeLiteral, badge),
+        unit=unit,
+        values=rows,
+    )
+
+
+def _pseudonymize_subject(subject_raw_id: str, salt: str) -> str:
+    raw = _validate_nonempty_str(
+        subject_raw_id, "subject_raw_id", PublicationSanitizationError
+    )
+    salt_str = _validate_nonempty_str(salt, "salt", PublicationSanitizationError)
+    digest = hashlib.sha256(f"{salt_str}:{raw}".encode()).hexdigest()
+    return f"anon_{digest}"
+
+
+def _payload_without_digest(
+    proj: MarkerlessPublicationProjectionV1,
+) -> dict[str, object]:
+    return {
+        "schema_id": proj.schema_id,
+        "tier": proj.tier,
+        "canonical_frame_id": proj.canonical_frame_id,
+        "units": proj.units,
+        "subject_anon_id": proj.subject_anon_id,
+        "camera_count": proj.camera_count,
+        "fps_hz": _normalize_float(proj.fps_hz),
+        "source_model_id": proj.source_model_id,
+        "backend_id": proj.backend_id,
+        "timestamps_s": [_normalize_float(t) for t in proj.timestamps_s],
+        "channels": [
+            {
+                "name": ch.name,
+                "provenance_badge": ch.provenance_badge,
+                "unit": ch.unit,
+                "values": [[_normalize_float(v) for v in row] for row in ch.values],
+            }
+            for ch in proj.channels
+        ],
+    }
+
+
+def _encode_canonical_json(payload: dict[str, object]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _compute_digest(payload: dict[str, object]) -> str:
+    return hashlib.sha256(_encode_canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def verify_publication_projection_digest(
+    proj: MarkerlessPublicationProjectionV1,
+) -> bool:
+    """Verify the projection SHA-256 digest in constant time."""
+    if not isinstance(proj.projection_sha256, str):
+        return False
+    if _HEX64_RE.fullmatch(proj.projection_sha256) is None:
+        return False
+    if proj.projection_sha256 == EMPTY_SHA256:
+        return False
+    try:
+        expected = _compute_digest(_payload_without_digest(proj))
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(expected, proj.projection_sha256)
+
+
+def validate_publication_projection(proj: MarkerlessPublicationProjectionV1) -> None:
+    """Validate all WP-3, ADR-0001, ADR-0041, trajectory, and digest invariants."""
+    _require_always(
+        proj.schema_id == SCHEMA_ID,
+        f"schema_id must equal '{SCHEMA_ID}'",
+        PublicationContractError,
+        proj.schema_id,
+    )
+    _require_always(
+        proj.tier == WP3_TIER_ID,
+        f"tier must equal '{WP3_TIER_ID}'",
+        PublicationTierGateError,
+        proj.tier,
+    )
+    cam_count = _validate_strict_int(
+        proj.camera_count, "camera_count", PublicationTierGateError
+    )
+    _require_always(
+        MIN_CAMERA_COUNT <= cam_count <= MAX_CAMERA_COUNT,
+        f"camera_count must be in [{MIN_CAMERA_COUNT}, {MAX_CAMERA_COUNT}]",
+        PublicationTierGateError,
+        cam_count,
+    )
+    fps = _validate_scalar_real(proj.fps_hz, "fps_hz", PublicationTierGateError)
+    _require_always(
+        fps >= MIN_WP3_FPS_HZ,
+        f"fps_hz must be >= {MIN_WP3_FPS_HZ}",
+        PublicationTierGateError,
+        fps,
+    )
+    _require_always(
+        proj.canonical_frame_id == CANONICAL_FRAME_ID,
+        f"canonical_frame_id must equal '{CANONICAL_FRAME_ID}'",
+        PublicationTrajectoryError,
+        proj.canonical_frame_id,
+    )
+    _require_always(
+        proj.units == CANONICAL_UNITS,
+        f"units must equal '{CANONICAL_UNITS}'",
+        PublicationTrajectoryError,
+        proj.units,
+    )
+    _require_always(
+        _ANON_ID_RE.fullmatch(proj.subject_anon_id) is not None,
+        "subject_anon_id must match ^anon_[0-9a-f]{64}$",
+        PublicationSanitizationError,
+        proj.subject_anon_id,
+    )
+    _scan_forbidden_paths(proj.source_model_id, "source_model_id")
+    _scan_banned_tokens(proj.source_model_id, "source_model_id")
+    _scan_forbidden_paths(proj.backend_id, "backend_id")
+    _scan_banned_tokens(proj.backend_id, "backend_id")
+
+    _require_always(
+        len(proj.timestamps_s) >= 2 and proj.timestamps_s[0] == 0.0,
+        "timestamps_s must have length >= 2 and start at 0.0",
+        PublicationTrajectoryError,
+    )
+    _require_always(
+        len(proj.channels) >= 1,
+        "channels must be non-empty",
+        PublicationTrajectoryError,
+    )
+    for idx, ch in enumerate(proj.channels):
+        _require_always(
+            ch.provenance_badge in ALLOWED_BADGES,
+            f"channels[{idx}].provenance_badge invalid",
+            PublicationTierGateError,
+            ch.provenance_badge,
+        )
+        _scan_forbidden_paths(ch.name, f"channels[{idx}].name")
+        _scan_banned_tokens(ch.name, f"channels[{idx}].name")
+    _ensure_always(
+        "-0.0" not in proj.to_canonical_json(),
+        "canonical JSON must not contain '-0.0'",
+        PublicationContractError,
+    )
+    _ensure_always(
+        verify_publication_projection_digest(proj),
+        "projection_sha256 digest mismatch",
+        PublicationContractError,
+        proj.projection_sha256,
+    )
+
+
+def build_publication_projection(
+    *,
+    tier: str,
+    calibration_verified: bool,
+    camera_count: int,
+    fps_hz: float,
+    subject_raw_id: str,
+    salt: str,
+    source_model_id: str,
+    backend_id: str,
+    timestamps_s: Sequence[float] | np.ndarray,
+    channels: Sequence[Mapping[str, object]],
+    canonical_frame_id: str = CANONICAL_FRAME_ID,
+    units: str = CANONICAL_UNITS,
+    metadata: Mapping[str, object] | None = None,
+) -> MarkerlessPublicationProjectionV1:
+    """Build and seal a sanitized WP-3 markerless publication projection."""
+    _require_always(
+        tier == WP3_TIER_ID,
+        f"tier must equal '{WP3_TIER_ID}'",
+        PublicationTierGateError,
+        tier,
+    )
+    _require_always(
+        calibration_verified is True,
+        "calibration_verified must be True for WP-3 publication",
+        PublicationTierGateError,
+        calibration_verified,
+    )
+    cam_count = _validate_strict_int(
+        camera_count, "camera_count", PublicationTierGateError
+    )
+    _require_always(
+        MIN_CAMERA_COUNT <= cam_count <= MAX_CAMERA_COUNT,
+        f"camera_count must be in [{MIN_CAMERA_COUNT}, {MAX_CAMERA_COUNT}]",
+        PublicationTierGateError,
+        cam_count,
+    )
+    fps = _validate_scalar_real(fps_hz, "fps_hz", PublicationTierGateError)
+    _require_always(
+        fps >= MIN_WP3_FPS_HZ,
+        f"fps_hz must be >= {MIN_WP3_FPS_HZ}",
+        PublicationTierGateError,
+        fps,
+    )
+
+    model_id = _validate_nonempty_str(
+        source_model_id, "source_model_id", PublicationProvenanceError
+    )
+    backend = _validate_nonempty_str(
+        backend_id, "backend_id", PublicationProvenanceError
+    )
+    _scan_forbidden_paths(model_id, "source_model_id")
+    _scan_banned_tokens(model_id, "source_model_id")
+    _scan_forbidden_paths(backend, "backend_id")
+    _scan_banned_tokens(backend, "backend_id")
+    if metadata is not None:
+        _require_always(
+            isinstance(metadata, Mapping),
+            "metadata must be a mapping",
+            PublicationSanitizationError,
+        )
+        _scan_value_recursive(metadata, "metadata")
+
+    _require_always(
+        canonical_frame_id == CANONICAL_FRAME_ID,
+        f"canonical_frame_id must equal '{CANONICAL_FRAME_ID}'",
+        PublicationTrajectoryError,
+        canonical_frame_id,
+    )
+    _require_always(
+        units == CANONICAL_UNITS,
+        f"units must equal '{CANONICAL_UNITS}'",
+        PublicationTrajectoryError,
+        units,
+    )
+    norm_ts = _validate_timestamps(timestamps_s)
+    _require_always(
+        isinstance(channels, Sequence)
+        and not isinstance(channels, (str, bytes, bytearray))
+        and len(channels) >= 1,
+        "channels must be a non-empty sequence of mappings",
+        PublicationTrajectoryError,
+    )
+    validated_channels = tuple(
+        _validate_channel(ch, len(norm_ts), idx) for idx, ch in enumerate(channels)
+    )
+    anon_id = _pseudonymize_subject(subject_raw_id, salt)
+
+    draft = MarkerlessPublicationProjectionV1(
+        schema_id=SCHEMA_ID,
+        tier=tier,
+        canonical_frame_id=canonical_frame_id,
+        units=units,
+        subject_anon_id=anon_id,
+        camera_count=cam_count,
+        fps_hz=fps,
+        source_model_id=model_id,
+        backend_id=backend,
+        timestamps_s=norm_ts,
+        channels=validated_channels,
+        projection_sha256="",
+    )
+    digest = _compute_digest(_payload_without_digest(draft))
+    sealed = MarkerlessPublicationProjectionV1(
+        schema_id=draft.schema_id,
+        tier=draft.tier,
+        canonical_frame_id=draft.canonical_frame_id,
+        units=draft.units,
+        subject_anon_id=draft.subject_anon_id,
+        camera_count=draft.camera_count,
+        fps_hz=draft.fps_hz,
+        source_model_id=draft.source_model_id,
+        backend_id=draft.backend_id,
+        timestamps_s=draft.timestamps_s,
+        channels=draft.channels,
+        projection_sha256=digest,
+    )
+    validate_publication_projection(sealed)
+    return sealed
