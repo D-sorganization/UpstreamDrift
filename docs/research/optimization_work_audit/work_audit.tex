@@ -24,7 +24,7 @@ nonpositive it is zero. For opposite signs the exact positive triangle is
 \[
  A^+=\frac{h}{2}\frac{\max(a,b)^2}{|a|+|b|}.
 \]
-Sum intervals and report $W_j^-=W_j-W_j^+$ and $\sum_j W_j^+$.
+Accumulate the negative triangles directly (so $W_j^-\le 0$ exactly, immune to cancellation rounding beside large positive work; mathematically $W_j^-=W_j-W_j^+$), sum intervals per joint, and report $\sum_j W_j^+$.
 Thus positive work is accumulated before joint or temporal cancellation.
 \section{Acceptance and Limits}
 For $P=(2,-2)$ over two seconds, signed work is zero, positive work is

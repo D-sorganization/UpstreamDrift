@@ -13,6 +13,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -126,7 +127,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
             allow_nan=False,
         )
-    except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        KeyError,
+        EOFError,
+        BadZipFile,
+    ) as exc:
         parser.error(str(exc))
     print(output)
     return 0

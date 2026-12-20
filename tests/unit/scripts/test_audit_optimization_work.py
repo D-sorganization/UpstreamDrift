@@ -1,6 +1,7 @@
 """Analytic work fixtures for total applied joint torque (#15493)."""
 
 import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -142,6 +143,27 @@ def test_cli_invalid_bundle_exits_2_without_stdout(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "bad bundle" in captured.err
+
+
+@pytest.mark.parametrize(
+    "error",
+    [zipfile.BadZipFile("not a zip file"), EOFError("truncated npz member")],
+)
+def test_cli_corrupt_npz_errors_exit_2_without_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    from scripts import audit_optimization_work as cli
+
+    def load(path: Path) -> None:
+        raise error
+
+    monkeypatch.setattr(cli, "load_solution_bundle", load)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["bad-bundle"])
+    assert excinfo.value.code == 2
+    assert capsys.readouterr().out == ""
 
 
 def test_cli_roundtrips_through_real_solution_bundle(
