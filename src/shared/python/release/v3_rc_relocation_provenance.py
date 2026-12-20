@@ -433,44 +433,35 @@ def _runtime_manifest_provenance(
         provenance[folded] = (rel_posix, digest, size)
 
 
-def verify_native_binary_provenance(
-    bundle_root: Path,
-    *,
-    required_anchors: Sequence[str] = ("mujoco", "PyQt6"),
-    max_binary_bytes: int = _DEFAULT_MAX_BINARY_BYTES,
-    runtime_manifest_rel: str = "RELEASE_MANIFEST.json",
-) -> tuple[int, frozenset[str]]:
-    """Verify bijective native-binary coverage and PEP 376 SHA-256 parity."""
-    root = _require_bundle_dir(bundle_root)
-    cap = _require_non_bool_int("max_binary_bytes", max_binary_bytes)
-    valid_anchors = (
-        not isinstance(required_anchors, (str, bytes))
-        and bool(required_anchors)
-        and all(
-            isinstance(a, str) and a.isascii() and a.strip() for a in required_anchors
-        )
-    )
-    _check(valid_anchors, "INVALID_ANCHORS", "required_anchors must be non-empty ASCII")
-    site_pkgs = _find_site_packages(root)
-    all_files = _iter_bundle_files(root)
+def _collect_record_provenance(
+    all_files: Sequence[Path],
+    site_pkgs: Path,
+    sp_rel: str,
+    required_anchors: Sequence[str],
+    cap: int,
+) -> tuple[dict[str, tuple[str, str, int]], dict[str, str | None]]:
+    """Collect PEP 376 RECORD provenance for native binaries under site-packages."""
     provenance: dict[str, tuple[str, str, int]] = {}
     anchor_by_folded: dict[str, str | None] = {}
-    sp_rel = site_pkgs.relative_to(root).as_posix()
-
-    record_files = [
-        p
-        for p in all_files
-        if p.name == "RECORD"
-        and p.parent.name.endswith(".dist-info")
-        and p.is_relative_to(site_pkgs)
-    ]
+    record_files: list[Path] = []
+    for candidate in all_files:
+        parent_dir = candidate.parent
+        parent_name = parent_dir.name
+        if (
+            candidate.name == "RECORD"
+            and parent_name.endswith(".dist-info")
+            and candidate.is_relative_to(site_pkgs)
+        ):
+            record_files.append(candidate)
     for record_file in record_files:
         _check(
             os.lstat(record_file).st_size <= _MAX_RECORD_BYTES,
             "RECORD_TOO_LARGE",
             f"RECORD too large: {record_file}",
         )
-        dist_name = record_file.parent.name.removesuffix(".dist-info").split("-", 1)[0]
+        parent_dir = record_file.parent
+        parent_name = parent_dir.name
+        dist_name = parent_name.removesuffix(".dist-info").split("-", 1)[0]
         anchor = _match_anchor(dist_name, required_anchors)
         with record_file.open("r", encoding="utf-8", newline="") as handle:
             for row in csv.reader(handle):
@@ -497,6 +488,33 @@ def verify_native_binary_provenance(
                 _check(target.is_file(), _BIN, f"missing binary: {rel_posix}")
                 provenance[folded] = (bundle_rel, row[1], size)
                 anchor_by_folded[folded] = anchor
+    return provenance, anchor_by_folded
+
+
+def verify_native_binary_provenance(
+    bundle_root: Path,
+    *,
+    required_anchors: Sequence[str] = ("mujoco", "PyQt6"),
+    max_binary_bytes: int = _DEFAULT_MAX_BINARY_BYTES,
+    runtime_manifest_rel: str = "RELEASE_MANIFEST.json",
+) -> tuple[int, frozenset[str]]:
+    """Verify bijective native-binary coverage and PEP 376 SHA-256 parity."""
+    root = _require_bundle_dir(bundle_root)
+    cap = _require_non_bool_int("max_binary_bytes", max_binary_bytes)
+    valid_anchors = (
+        not isinstance(required_anchors, (str, bytes))
+        and bool(required_anchors)
+        and all(
+            isinstance(a, str) and a.isascii() and a.strip() for a in required_anchors
+        )
+    )
+    _check(valid_anchors, "INVALID_ANCHORS", "required_anchors must be non-empty ASCII")
+    site_pkgs = _find_site_packages(root)
+    all_files = _iter_bundle_files(root)
+    sp_rel = site_pkgs.relative_to(root).as_posix()
+    provenance, anchor_by_folded = _collect_record_provenance(
+        all_files, site_pkgs, sp_rel, required_anchors, cap
+    )
 
     outside_bins = [
         p
@@ -554,12 +572,14 @@ class _StrictYamlLoader(yaml.SafeLoader):
         super().__init__(stream)
 
     def compose_node(self, parent: Node | None, index: int) -> Node | None:
+        """Compose a node while enforcing the YAML node budget."""
         self._node_count += 1
         if self._node_count > _YAML_NODE_BUDGET:
             raise yaml.YAMLError("YAML node budget exceeded")
         return super().compose_node(parent, index)
 
     def construct_object(self, node: Node, deep: bool = False) -> Any:
+        """Construct an object while enforcing the YAML construction budget."""
         self._construct_count += 1
         if self._construct_count > _YAML_NODE_BUDGET:
             raise yaml.YAMLError("YAML construction budget exceeded")
@@ -568,6 +588,7 @@ class _StrictYamlLoader(yaml.SafeLoader):
     def construct_mapping(
         self, node: MappingNode, deep: bool = False
     ) -> dict[Any, Any]:
+        """Construct a mapping while rejecting duplicate and bool keys."""
         seen: set[object] = set()
         for key_node, _value_node in node.value:
             key = self.construct_object(key_node, deep=True)
