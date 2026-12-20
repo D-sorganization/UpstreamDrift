@@ -42,22 +42,59 @@ def require_sha256(name: str, value: object, error: type[Exception]) -> str:
 
 
 _MAX_EXACT_INT = 2**53
+_MAX_CONTAINER_DEPTH = 32
 
 
-def _contains_bool_or_imprecise_int(value: object) -> bool:
+class _ContainerCycleError(ValueError):
+    """A payload container is cyclic or nested past the depth cap (audit 3018 P0-1).
+
+    A ``ValueError`` so untyped callers still see a contract error; gates map it
+    to their own contract error type at the call site.
+    """
+
+
+def _enter_container(value: object, active: set[int], depth: int) -> None:
+    """Register ``value`` on the active path, or fail closed on cycle/depth breach."""
+    key = id(value)
+    if key in active:
+        raise _ContainerCycleError("container payload must be acyclic")
+    if depth > _MAX_CONTAINER_DEPTH:
+        raise _ContainerCycleError(
+            f"container payload nested deeper than {_MAX_CONTAINER_DEPTH} levels"
+        )
+    active.add(key)
+
+
+def _contains_bool_or_imprecise_int(
+    value: object,
+    _active: set[int] | None = None,
+    _depth: int = 0,
+) -> bool:
     """True if ``value`` holds a bool element or an int beyond exact float64 range.
 
     Scans Python sequences before ``np.asarray`` promotion, because a mixed
     sequence like ``[True, 26.5]`` promotes to float64 and would hide the bool.
+    Containers are tracked by identity on the active path, so a self-referential
+    list or object array raises instead of recursing forever, while a container
+    reused across sibling branches stays legal.
     """
     if isinstance(value, (bool, np.bool_)):
         return True
     if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
         return abs(int(value)) > _MAX_EXACT_INT
-    if isinstance(value, np.ndarray):
-        return any(_contains_bool_or_imprecise_int(item) for item in value.flat)
-    if isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
-        return any(_contains_bool_or_imprecise_int(item) for item in value)
+    active: set[int] = set() if _active is None else _active
+    if isinstance(value, (np.ndarray, Iterable)) and not isinstance(
+        value, (str, bytes)
+    ):
+        _enter_container(value, active, _depth)
+        try:
+            items = value.flat if isinstance(value, np.ndarray) else value
+            return any(
+                _contains_bool_or_imprecise_int(item, active, _depth + 1)
+                for item in items
+            )
+        finally:
+            active.discard(id(value))
     return False
 
 
@@ -67,7 +104,11 @@ def real_f64_copy(name: str, value: object, error: type[Exception]) -> Array:
     Booleans and integers beyond 2**53 are rejected before NumPy promotion,
     so they cannot silently become 1.0 or lose precision.
     """
-    if _contains_bool_or_imprecise_int(value):
+    try:
+        cyclic = _contains_bool_or_imprecise_int(value)
+    except _ContainerCycleError as exc:
+        raise error(f"{name} must be a real payload: {exc}") from None
+    if cyclic:
         raise error(f"{name} must be real numeric without bool or imprecise ints")
     raw = np.asarray(value)
     if raw.dtype.kind not in "iuf":
@@ -120,14 +161,30 @@ def limit_failures(checks: Iterable[tuple[str, float, float]]) -> tuple[str, ...
     )
 
 
-def _normalise(value: object) -> object:
-    """-0.0 -> +0.0, tuples -> lists, recursively through dicts and sequences."""
+def _normalise(
+    value: object,
+    _active: set[int] | None = None,
+    _depth: int = 0,
+) -> object:
+    """-0.0 -> +0.0, tuples -> lists, recursively through dicts and sequences.
+
+    Containers are tracked by identity on the active path: a self-referential
+    body raises ``_ContainerCycleError`` (a ``ValueError``) instead of exhausting
+    the interpreter stack, so the hash fails closed on a tampered payload.
+    """
     if isinstance(value, float):
         return value + 0.0
-    if isinstance(value, (tuple, list)):
-        return [_normalise(item) for item in value]
-    if isinstance(value, Mapping):
-        return {key: _normalise(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list, Mapping)):
+        active: set[int] = set() if _active is None else _active
+        _enter_container(value, active, _depth)
+        try:
+            if isinstance(value, (tuple, list)):
+                return [_normalise(item, active, _depth + 1) for item in value]
+            return {
+                key: _normalise(item, active, _depth + 1) for key, item in value.items()
+            }
+        finally:
+            active.discard(id(value))
     return value
 
 

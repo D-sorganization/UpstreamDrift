@@ -413,6 +413,40 @@ def test_gate_common_row_norm_metrics_and_limit_failures() -> None:
     assert reasons == ("a: 2 > 1.0",)
 
 
+def test_gate_common_rejects_a_cyclic_payload_with_the_caller_contract_error() -> None:
+    cyclic_list: list[Any] = [1.0]
+    cyclic_list.append(cyclic_list)
+    with pytest.raises(RraNumericContractError, match="acyclic"):
+        gate_common.real_f64_copy("metrics", cyclic_list, RraNumericContractError)
+    cyclic_dict: dict[str, object] = {}
+    cyclic_dict["self"] = cyclic_dict
+    with pytest.raises(RraNumericContractError):
+        gate_common.real_f64_copy("fields", cyclic_dict, RraNumericContractError)
+
+
+def test_gate_common_accepts_shared_acyclic_containers() -> None:
+    shared = [1.0, 2.0]
+    out = gate_common.real_f64_copy(
+        "metrics", [shared, shared], RraNumericContractError
+    )
+    assert out.tolist() == [[1.0, 2.0], [1.0, 2.0]]
+
+
+def test_gate_common_rejects_payload_nested_beyond_the_depth_cap() -> None:
+    deep: Any = 1.0
+    for _ in range(40):
+        deep = [deep]
+    with pytest.raises(RraNumericContractError, match="nested"):
+        gate_common.real_f64_copy("metrics", deep, RraNumericContractError)
+
+
+def test_gate_common_receipt_hash_rejects_a_cyclic_body() -> None:
+    body: dict[str, object] = {"swing_id": "swing"}
+    body["self"] = body
+    with pytest.raises(ValueError, match="acyclic"):
+        gate_common.receipt_sha256(body)
+
+
 # ---------------------------------------------------------------------------
 # Review 6381972380: self-consistent, re-verifiable receipts (defect A)
 # ---------------------------------------------------------------------------
