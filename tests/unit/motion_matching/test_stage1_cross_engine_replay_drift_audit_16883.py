@@ -286,3 +286,28 @@ def test_p1_4_rejects_masked_arrays() -> None:
             replace(anc, valid_marker_mask=m_masked),
             replace(anc, engine_id="pinocchio"),
         )
+
+
+def test_terminal_window_requires_two_valid_frames() -> None:
+    """Terminal RMS over a single frame is not an interval claim; fail closed."""
+    t_s = np.array([0.0, 0.2, 0.4, 0.6, 0.79, 1.0], dtype=np.float64)
+    anc = replace(
+        _trace("mujoco"),
+        timestamps_s=t_s,
+        q=np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (6, 1)),
+        v=np.zeros((6, 4)),
+        marker_pos_m=np.zeros((6, 1, 3)),
+        valid_marker_mask=np.ones((6, 1), dtype=np.bool_),
+        total_energy_j=np.full(6, 42.0),
+    )
+    with pytest.raises(CrossEngineContextMismatchError):
+        evaluate_cross_engine_replay_drift(anc, replace(anc, engine_id="pinocchio"))
+    # Two terminal frames on the clock, but only one carries a valid marker.
+    anc21 = _trace("mujoco")
+    mask = np.ones((21, 1), dtype=np.bool_)
+    mask[:-1, 0] = False
+    masked = replace(anc21, valid_marker_mask=mask)
+    with pytest.raises(CrossEngineContextMismatchError):
+        evaluate_cross_engine_replay_drift(
+            masked, replace(masked, engine_id="pinocchio")
+        )

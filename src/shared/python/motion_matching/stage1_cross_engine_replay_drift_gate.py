@@ -475,8 +475,10 @@ def evaluate_cross_engine_replay_drift(
         raise CrossEngineContextMismatchError("valid_marker_mask mismatch or all False")
     span = float(t_a[-1] - t_a[0])
     term_rows = t_a >= (t_a[0] + 0.80 * span - 1e-12 * span)
-    if not np.any(m_a[term_rows]):
-        raise CrossEngineContextMismatchError("No valid markers in terminal window")
+    if int(np.count_nonzero(np.any(m_a[term_rows], axis=1))) < 2:
+        raise CrossEngineContextMismatchError(
+            "Terminal window requires at least two valid frames"
+        )
     q_d, v_d, p_rms, t_rms, p_pk, e_d, qt_d, vt_d = _drift_metrics(
         (t_a, q_a, v_a, p_a, m_a, e_a),
         (t_r, q_r, v_r, p_r, m_r, e_r),
