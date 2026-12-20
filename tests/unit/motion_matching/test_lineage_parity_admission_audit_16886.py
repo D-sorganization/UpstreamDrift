@@ -66,8 +66,8 @@ def test_rejects_duck_typed_lineage_and_unbound_torque() -> None:
             q,
             np.zeros((4, 1, 3)),
             0.01,
-            fake,
-        )  # type: ignore[arg-type]
+            fake,  # type: ignore[arg-type]
+        )
     rec = _eval(_sub("mujoco", q), _sub("drake", q), tau=_tau(tip="b" * 64))
     assert rec.admitted is False
     unbound = g.BoundedTorqueSummaryV1(True, 4, 4, None, 1e-4, H_TAU)
@@ -81,11 +81,7 @@ def test_rejects_newline_smuggled_empty_sha256() -> None:
         with pytest.raises(g.LineageAdmissionContractError):
             g.BoundedTorqueSummaryV1(True, 4, 4, None, 0.0, bad)
         with pytest.raises(g.LineageAdmissionContractError):
-            _eval(
-                _sub("mujoco", np.zeros((4, 2))),
-                _sub("drake", np.zeros((4, 2))),
-                tau=_tau(),
-            ) if False else g.evaluate_lineage_parity_admission(
+            g.evaluate_lineage_parity_admission(
                 _sub("mujoco", np.zeros((4, 2))),
                 _sub("drake", np.zeros((4, 2))),
                 _tau(),
@@ -126,9 +122,11 @@ def test_verify_receipt_rejects_forged_over_ceiling_admitted() -> None:
             max_torque_rel_err=100.0,
         )
     assert (
-        g.verify_admission_receipt_sha256(SimpleNamespace(receipt_sha256="a" * 64))
+        g.verify_admission_receipt_sha256(
+            SimpleNamespace(receipt_sha256="a" * 64)  # type: ignore[arg-type]
+        )
         is False
-    )  # type: ignore[arg-type]
+    )
 
 
 def test_quat_unit_norm_and_geodesic_angle_gate() -> None:

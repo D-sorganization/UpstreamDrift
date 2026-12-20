@@ -21,7 +21,7 @@ def _anc(tip=H_TIP, idx=3, model=H1):  # type: ignore[no-untyped-def]
     return g.LineageChainAnchorV1(model, H1, H1, tip, idx)
 
 
-def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True):  # type: ignore[no-untyped-def]
+def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True, idx=3, eng="drake"):  # type: ignore[no-untyped-def]
     return g.BoundedTorqueSummaryV1(
         ok,
         tot,
@@ -30,8 +30,8 @@ def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True):  # type: ignore[no-untyped
         err,
         H_TAU,
         chain_tip_sha256=H_TIP,
-        chain_index=3,
-        engine_id="drake",
+        chain_index=idx,
+        engine_id=eng,
     )
 
 
@@ -241,3 +241,108 @@ def test_out_of_float_range_integers_raise_the_contract_error(
 ) -> None:
     with pytest.raises(g.LineageAdmissionContractError):
         build()
+
+
+def test_torque_receipt_from_another_engine_alone_is_stale() -> None:
+    assert _reasons(_sub("mujoco"), _sub("drake"), _tau(eng="pinocchio")) == STALE
+
+
+def test_torque_receipt_from_another_chain_index_alone_is_stale() -> None:
+    assert _reasons(_sub("mujoco"), _sub("drake"), _tau(idx=4)) == STALE
+
+
+def test_torque_summary_rejects_an_engine_outside_the_allowlist() -> None:
+    with pytest.raises(g.LineageAdmissionContextError):
+        _tau(eng="bogus")
+
+
+def test_max_skew_s_above_the_module_bound_is_rejected() -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        _sub("drake").compute_pairwise_metrics(_sub("mujoco"), max_skew_s=1.0e-9)
+
+
+@pytest.mark.parametrize(
+    "bad_q, bad_p",
+    [
+        (np.zeros((9, 2)), _Z3),
+        (_Z2, np.zeros((10, 3, 2))),
+        (_Z2, np.zeros((1, 3, 3))),
+    ],
+)
+def test_array_shape_is_bound_to_the_timestamp_axis(
+    bad_q: np.ndarray, bad_p: np.ndarray
+) -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        _sub("drake", q=bad_q, p=bad_p)
+
+
+def test_terminal_window_is_time_based_not_index_based() -> None:
+    # Row 7 (t=0.85 s) is inside the last 20 % of the horizon but outside the
+    # last 20 % of the sample count, so only a time-based window sees it.
+    t = np.array([0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.85, 0.95, 1.0])
+    p = np.zeros((10, 3, 3))
+    p[7] = 3.0e-4
+    divergent = {"TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350"}
+    assert _reasons(_sub("mujoco", t=t), _sub("drake", p=p, t=t)) == divergent
+
+
+def test_receipt_seal_is_a_pinned_canonical_digest() -> None:
+    rec = _receipt()
+    assert (
+        rec.receipt_sha256
+        == "b5decfda44ae71ec5284627a1c45f848d05daa14e7ca3f1a0f40091615fb2327"
+    )
+    neg_zero = _receipt(q_pairwise_rms_rad=np.float32(-0.0))
+    assert neg_zero.receipt_sha256 == rec.receipt_sha256
+
+
+def test_resealed_forgery_of_over_ceiling_metrics_fails_verification() -> None:
+    forged = _receipt()
+    object.__setattr__(forged, "q_pairwise_rms_rad", 0.5)
+    object.__setattr__(forged, "receipt_sha256", g._digest_receipt(forged))
+    assert g.verify_admission_receipt_sha256(forged) is False
+
+
+def test_each_policy_field_is_bounded_by_its_own_named_ceiling() -> None:
+    pol = g.AdmissionPolicyV1()
+    for name, ceiling in g.CANONICAL_CEILINGS.items():
+        assert getattr(pol, name) == ceiling
+        g.AdmissionPolicyV1(**{name: ceiling / 10.0})
+        with pytest.raises(g.AdmissionToleranceWideningError):
+            g.AdmissionPolicyV1(**{name: ceiling * 10.0})
+
+
+@pytest.mark.parametrize(
+    "field, ceiling",
+    [
+        ("q_pairwise_rms_rad", 2.0e-3),
+        ("q_pairwise_max_rad", 5.0e-3),
+        ("pos_pairwise_rms_m", 1.0e-4),
+        ("terminal_pos_rms_m", 1.5e-4),
+        ("max_torque_rel_err", 1.0e-3),
+    ],
+)
+def test_each_receipt_metric_is_bounded_by_its_own_named_ceiling(
+    field: str, ceiling: float
+) -> None:
+    assert g.CANONICAL_CEILINGS[dict(g._RECEIPT_METRIC_CEILINGS)[field]] == ceiling
+    assert _receipt(**{field: ceiling}).admitted is True
+    with pytest.raises(g.LineageAdmissionContractError):
+        _receipt(**{field: ceiling * 10.0})
+
+
+def test_canonical_ceiling_values_are_pinned_per_metric() -> None:
+    assert dict(g.CANONICAL_CEILINGS) == {
+        "max_q_pairwise_rms_rad": 2.0e-3,
+        "max_q_pairwise_inf_rad": 5.0e-3,
+        "max_pos_pairwise_rms_m": 1.0e-4,
+        "max_terminal_pos_rms_m": 1.5e-4,
+        "max_torque_rel_err": 1.0e-3,
+        "max_target_rmse_diff_rad": 1.0e-4,
+        "max_timestamp_skew_s": 1.0e-12,
+    }
+
+
+def test_canonical_ceilings_cannot_be_widened_by_a_caller() -> None:
+    with pytest.raises(TypeError):
+        g.CANONICAL_CEILINGS["max_q_pairwise_rms_rad"] = 1e9  # type: ignore[index]
