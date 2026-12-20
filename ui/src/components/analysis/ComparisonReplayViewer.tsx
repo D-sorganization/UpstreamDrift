@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 export interface ComparisonRunMeta {
   id: string;
@@ -253,6 +253,10 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
   // label must come from the click, not from comparing frame.tS to the event time.
   const [selectedEvent, setSelectedEvent] = useState<MarkerEvent | null>(null);
   const [showClaudePayload, setShowClaudePayload] = useState(false);
+  // Per-instance ids: two viewers on one page must not share a <title> id or a
+  // scrubber label target, which would silently bind the second one to the first.
+  const titleId = useId();
+  const scrubberId = useId();
 
   // Reset transient UI state whenever a new fixture arrives so frame/event
   // selection from the previous fixture cannot leak into the handoff payload.
@@ -362,11 +366,9 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
         viewBox="0 0 200 160"
         className="h-48 w-full rounded bg-canvas"
         role="img"
-        aria-labelledby="comparison-skeleton-svg-title"
+        aria-labelledby={titleId}
       >
-        <title id="comparison-skeleton-svg-title">
-          Ghosted 2D skeleton overlay comparing both runs
-        </title>
+        <title id={titleId}>Ghosted 2D skeleton overlay comparing both runs</title>
         <polyline
           fill="none"
           className="stroke-token-info"
@@ -383,11 +385,11 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
       </svg>
 
       <div className="flex items-center gap-3">
-        <label htmlFor="comparison-scrubber" className="text-xs">
+        <label htmlFor={scrubberId} className="text-xs">
           t = {frame.tS.toFixed(2)}s
         </label>
         <input
-          id="comparison-scrubber"
+          id={scrubberId}
           type="range"
           min={0}
           max={validFrames.length - 1}

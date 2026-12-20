@@ -592,6 +592,34 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.getByTestId('claude-handoff-payload').textContent).not.toContain('do-not-send');
   });
 
+  it('scopes DOM ids per instance so two viewers keep their own title and label', () => {
+    render(
+      <>
+        <ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />
+        <ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />
+      </>,
+    );
+
+    const svgs = screen.getAllByTestId('comparison-skeleton-svg');
+    expect(svgs).toHaveLength(2);
+    const labelIds = svgs.map((svg) => svg.getAttribute('aria-labelledby') ?? '');
+    expect(labelIds[0]).not.toBe('');
+    expect(labelIds[0]).not.toBe(labelIds[1]);
+    // Each accessible name must resolve to a <title> inside its own SVG, not
+    // the first viewer's title via a duplicated element id.
+    svgs.forEach((svg, i) => {
+      expect(svg.querySelector('title')?.id).toBe(labelIds[i]);
+    });
+
+    const sliders = screen.getAllByRole('slider') as HTMLInputElement[];
+    expect(sliders[0].id).not.toBe('');
+    expect(sliders[0].id).not.toBe(sliders[1].id);
+    sliders.forEach((slider) => {
+      const label = document.querySelector(`label[for="${slider.id}"]`);
+      expect(label?.textContent).toMatch(/^t = /);
+    });
+  });
+
   it('refuses skeleton coordinates that overflow the SVG projection', () => {
     for (const point of [
       [1e308, 0],
