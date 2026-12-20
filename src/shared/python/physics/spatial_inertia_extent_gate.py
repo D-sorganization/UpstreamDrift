@@ -19,6 +19,10 @@ EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
 FRAME_ID: str = "z_up_rh"
 UNITS: str = "SI"
 TOL: float = 1.0e-12
+_MAX_CONTAINER_DEPTH: int = 64
+# No real rig link approaches 1e12 kg*m^2; larger moments only arise from
+# non-finite or overflowed arithmetic and are refused rather than propagated.
+_SI_INERTIA_CEILING_KGM2: float = 1.0e12
 _HELD: tuple[str, ...] = (
     "driver-head-460cc.xml",
     "driver-head-460cc.stl",
@@ -102,24 +106,56 @@ def _real_float(name: str, val: object) -> float:
     return num
 
 
-def _contains_bool_element(val: object) -> bool:
-    """Return True if val or any nested list/tuple/ndarray element is a bool.
+def _contains_bool_element(
+    val: object,
+    _active: set[int] | None = None,
+    _depth: int = 0,
+) -> bool:
+    """Return True if val or any nested sequence element is a bool.
 
     ``np.asarray`` silently promotes ``True`` to ``1.0`` inside a numeric
     sequence, so bools must be refused by walking the raw input *before*
-    any array coercion runs.
+    any array coercion runs. numpy coerces any integer-indexable object, not
+    only lists and tuples, so the walk follows the same surface; self
+    references and over-deep nesting fail closed instead of raising
+    ``RecursionError``.
     """
     if isinstance(val, (bool, np.bool_)):
         return True
+    _req(
+        _depth <= _MAX_CONTAINER_DEPTH,
+        "input nests deeper than the contract allows",
+        val=val,
+    )
     if isinstance(val, np.ndarray):
         if val.dtype == np.bool_:
             return True
-        if val.dtype == object:
-            return any(_contains_bool_element(item) for item in val.flat)
+        if val.dtype != object:
+            return False
+        children: Any = val.flat
+    elif isinstance(val, (list, tuple, set, frozenset)):
+        children = val
+    elif (
+        hasattr(val, "__len__")
+        and hasattr(val, "__getitem__")
+        and not isinstance(val, (str, bytes, bytearray, dict))
+    ):
+        try:
+            children = [val[i] for i in range(len(val))]  # type: ignore[index]
+        except (TypeError, KeyError, IndexError):
+            return False
+    else:
         return False
-    if isinstance(val, (list, tuple)):
-        return any(_contains_bool_element(item) for item in val)
-    return False
+    active = set() if _active is None else _active
+    key = id(val)
+    _req(key not in active, "input contains a cyclic container", val=val)
+    active.add(key)
+    try:
+        return any(
+            _contains_bool_element(item, active, _depth + 1) for item in children
+        )
+    finally:
+        active.discard(key)
 
 
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
@@ -184,6 +220,32 @@ def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
     return asset_relpath
 
 
+def _validate_repo_relative_asset_path(asset_relpath: str) -> None:
+    """Refuse paths whose Windows resolution escapes the repository.
+
+    Parent segments, absolute POSIX paths, drive letters, UNC shares and 8.3
+    short-name aliases all let a caller name an asset that is not the file the
+    receipt records, so they are contract violations rather than holds.
+    """
+    raw = asset_relpath.strip().replace("\\", "/")
+    _req(not raw.startswith("/"), "asset_relpath must be repo-relative", val=raw)
+    drive = len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":"
+    _req(not drive, "asset_relpath must not carry a drive letter", val=raw)
+    parts = raw.split("/")
+    _req(
+        ".." not in parts,
+        "asset_relpath must not contain parent segments",
+        val=raw,
+    )
+    for part in parts:
+        stem = part.partition(".")[0]
+        if "~" in stem and stem.rpartition("~")[2].isdigit():
+            raise SpatialGateContractError(
+                "asset_relpath must not use a Windows 8.3 short-name alias",
+                part,
+            )
+
+
 def _windows_component(component: str) -> str:
     """Return the name Windows opens for one path component.
 
@@ -211,10 +273,12 @@ def _is_held_16387(asset_relpath: str) -> bool:
     if len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":":
         raw = raw[2:]
     norm = posixpath.normpath(raw)
-    parts = [_windows_component(part) for part in norm.split("/")]
+    # Check the raw segments as well: a trailing ``..`` collapses the held file
+    # out of the normalized path, yet opening the path still reads that file.
+    parts = [_windows_component(part) for part in (*raw.split("/"), *norm.split("/"))]
     if any(part.partition(".")[0] == _HELD_STEM for part in parts):
         return True
-    return any("/".join(parts).endswith(t) for t in _HELD)
+    return any("/".join(norm.split("/")).endswith(t) for t in _HELD)
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,12 +362,36 @@ def _realizable_principal_moments(
     A rigid body requires a positive-definite tensor (``lambda_1 > 0``) and the
     3D principal-moment triangle law ``lambda_1 + lambda_2 >= lambda_3``. Both
     are preconditions of any rotational-energy query, so every caller that uses
-    an inertia tensor for physics checks them here.
+    an inertia tensor for physics checks them here. Symmetrization halves each
+    product before summing so finite entries cannot overflow to ``inf``, and
+    the triangle margin is evaluated as ``l1 - (l3 - l2)`` so the law stays
+    meaningful for a near-lamina tensor.
     """
-    eig = np.linalg.eigvalsh(0.5 * (inertia + inertia.T))
+    try:
+        eig = np.linalg.eigvalsh(0.5 * inertia + 0.5 * inertia.T)
+    except np.linalg.LinAlgError as exc:
+        raise SpatialGateContractError(
+            f"{label} eigenvalues are not computable", label
+        ) from exc
     l1, l2, l3 = float(eig[0]), float(eig[1]), float(eig[2])
+    _req(
+        math.isfinite(l1) and math.isfinite(l2) and math.isfinite(l3),
+        f"{label} principal moments must be finite",
+        val=(l1, l2, l3),
+    )
+    _req(
+        l3 <= _SI_INERTIA_CEILING_KGM2,
+        f"{label} principal moment {l3} exceeds the SI ceiling "
+        f"{_SI_INERTIA_CEILING_KGM2}",
+        val=l3,
+    )
     _req(l1 > 0.0, f"{label} not SPD ({l1})", val=l1)
-    margin = float(l1 + l2 - l3)
+    margin = float(l1 - (l3 - l2))
+    _req(
+        math.isfinite(margin),
+        f"{label} triangle margin must be finite",
+        val=margin,
+    )
     msg = f"3D inertia triangle inequality violated for {label}: {margin}"
     # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
     # (thin-rod / lamina) boundary, so admit it within a purely relative bound.
@@ -312,17 +400,52 @@ def _realizable_principal_moments(
 
 
 def validate_spatial_inertia(
-    link_name: str, mass_kg: float, inertia_body_kgm2: object
+    link_name: str,
+    mass_kg: float,
+    inertia_body_kgm2: object,
+    *,
+    com_offset_m: object = None,
+    inertia_frame: Literal["com", "link_origin"] = "com",
 ) -> SpatialInertiaAudit:
     """Validate positive mass, symmetry, SPD, and 3D triangle inequality.
 
     Precondition: asymmetry is checked against ``TOL * ||I||_F`` and the
-    triangle margin bound scales purely as ``TOL * I3``.
+    triangle margin bound scales purely as ``TOL * I3``. A tensor measured at
+    the link origin (``inertia_frame="link_origin"``) must name its CoM offset
+    ``com_offset_m``; the Huygens-Steiner shift
+    ``I_CoM = I_O - m (||c||^2 I - c c^T)`` is then required to be realizable,
+    which is exactly the Schur-complement condition for the 6x6 spatial
+    inertia to be positive definite.
     """
     _req(isinstance(link_name, str) and bool(link_name.strip()), "bad link_name")
+    _req(
+        inertia_frame in ("com", "link_origin"),
+        f"bad inertia_frame {inertia_frame!r}",
+    )
     mass = _real_float("mass_kg", mass_kg)
     _req(mass > 0.0, f"mass_kg must be positive for {link_name}", val=mass)
     inertia = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
+    if inertia_frame == "link_origin":
+        _req(
+            com_offset_m is not None,
+            "com_offset_m is required when inertia_frame='link_origin'",
+        )
+        offset = _real_array("com_offset_m", com_offset_m, (3,))
+        shift = mass * (
+            float(offset @ offset) * np.eye(3, dtype=np.float64)
+            - np.outer(offset, offset)
+        )
+        inertia = inertia - shift
+        _req(
+            bool(np.all(np.isfinite(inertia))),
+            f"origin-referenced inertia for {link_name} overflows the CoM shift",
+            val=link_name,
+        )
+    else:
+        _req(
+            com_offset_m is None,
+            "com_offset_m is only valid when inertia_frame='link_origin'",
+        )
     asym, asym_tol = _scaled_asymmetry(inertia)
     _req(
         asym <= asym_tol,
@@ -352,11 +475,16 @@ def verify_urdf_mjcf_extent_parity(
     _validate_asset_relpath(asset_relpath)
     _req(geom_kind in _VALID_GEOM_KINDS, f"bad kind: {geom_kind!r}")
     _req(isinstance(allow_held_skip, bool), "allow_held_skip must be bool")
+    held = _is_held_16387(asset_relpath)
+    # Holds win over hygiene so a held asset spelled through a drive letter or
+    # an alias still raises HeldAssetBoundaryError instead of a generic refusal.
+    if not held:
+        _validate_repo_relative_asset_path(asset_relpath)
     shape = (3,) if geom_kind == "box" else (2,)
     urdf = _real_array("urdf_extents_m", urdf_extents_m, shape)
     mjcf = _real_array("mjcf_size_m", mjcf_size_m, shape)
     _req(bool(np.all(urdf > 0.0)) and bool(np.all(mjcf > 0.0)), "extents <= 0")
-    if _is_held_16387(asset_relpath):
+    if held:
         msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
         _req(allow_held_skip, msg, HeldAssetBoundaryError)
         return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
@@ -434,7 +562,10 @@ def validate_floating_base_pose(
     """Validate SE(3) floating-base position and scalar-first unit quaternion.
 
     Precondition: quaternion unit-norm error is checked against absolute
-    ``TOL = 1e-12``.
+    ``TOL = 1e-12``. The sealed DTO is canonical: signed zeros are stripped and
+    ``q`` and ``-q`` (the S^3 double cover of one rotation) collapse to the
+    ``q_w >= 0`` hemisphere, with a first-nonzero-positive tie-break when
+    ``q_w == 0``, so one pose has exactly one receipt digest.
     """
     _req(frame_id == FRAME_ID, f"frame_id must be {FRAME_ID!r}, got {frame_id!r}")
     _req(units == UNITS, f"units must be {UNITS!r}, got {units!r}")
@@ -443,8 +574,19 @@ def validate_floating_base_pose(
     qnorm = float(np.linalg.norm(quat))
     msg = f"quat_wxyz must be a unit quaternion on S^3 (norm={qnorm})"
     _req(abs(qnorm - 1.0) <= TOL, msg, QuaternionManifoldError, qnorm)
-    p = (float(pos[0]), float(pos[1]), float(pos[2]))
-    q = (float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3]))
+    p = (_nz(float(pos[0])), _nz(float(pos[1])), _nz(float(pos[2])))
+    q = (
+        _nz(float(quat[0])),
+        _nz(float(quat[1])),
+        _nz(float(quat[2])),
+        _nz(float(quat[3])),
+    )
+    negate = q[0] < 0.0
+    if q[0] == 0.0:
+        first = next((v for v in q if v != 0.0), 0.0)
+        negate = first < 0.0
+    if negate:
+        q = (_nz(-q[0]), _nz(-q[1]), _nz(-q[2]), _nz(-q[3]))
     return FloatingBasePoseAudit(p, q, qnorm, frame_id, units)
 
 

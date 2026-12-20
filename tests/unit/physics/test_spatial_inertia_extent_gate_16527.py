@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+from collections import deque
 from dataclasses import replace
 from typing import Any, cast
 
@@ -1074,4 +1076,156 @@ def test_audit2930_receipt_requires_ascending_moments_and_nonblank_holds() -> No
     _check(
         verify_spatial_receipt_digest(sealed) is False,
         "Receipt with unsorted principal moments verified True",
+    )
+
+
+# --- Audit 3028 (2026-12-20) live-head blockers -------------------------------
+
+
+def test_audit3028_cyclic_containers_fail_closed() -> None:
+    """P0-1: self-referential inputs must raise the contract error, not RecursionError."""
+    cyc: list[object] = []
+    cyc.append(cyc)
+    cyc_obj = np.empty((1,), dtype=object)
+    cyc_obj[0] = cyc_obj
+    for bad in (cyc, (cyc,), cyc_obj):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia("pelvis", 5.0, cast(Any, bad))
+
+
+def test_audit3028_non_list_sequences_cannot_hide_bool_elements() -> None:
+    """P0-1: deque/custom sequences are coerced by numpy and must be walked too."""
+    bool_deque = deque(
+        [deque([True, 0.0, 0.0]), deque([0.0, 1.0, 0.0]), deque([0.0, 0.0, 1.0])]
+    )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("pelvis", 5.0, cast(Any, bool_deque))
+
+    class BoolRows:
+        def __len__(self) -> int:
+            return 3
+
+        def __getitem__(self, index: int) -> object:
+            rows = [[True, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            return rows[index]
+
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("pelvis", 5.0, cast(Any, BoolRows()))
+    with pytest.raises(SpatialGateContractError):
+        validate_floating_base_pose(
+            cast(Any, deque([np.bool_(True), 0.0, 0.0])), [1.0, 0.0, 0.0, 0.0]
+        )
+
+
+def test_audit3028_overflowing_inertia_never_leaks_or_fails_open() -> None:
+    """P0-2: sym/floor and non-finite eigenvalues must raise, never pass as inf margin."""
+    extreme = np.diag(np.array([1.0e308, 1.0e308, 1.5e308], dtype=np.float64))
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("extreme_link", 1.0, extreme)
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(np.eye(3), extreme, [1.0, 0.0, 0.0])
+
+    coupled = 1.0e308 * np.array(
+        [[0.89, 0.50, 0.50], [0.50, 0.89, 0.50], [0.50, 0.50, 0.89]],
+        dtype=np.float64,
+    )
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("coupled", 1.0, coupled)
+
+
+def test_audit3028_origin_referenced_inertia_requires_realizable_com_shift() -> None:
+    """P0-3: link_origin tensors are checked through the Huygens-Steiner shift."""
+    offset = np.array([0.0, 0.0, 0.35], dtype=np.float64)
+    mass = 1.0
+    shift = mass * ((offset @ offset) * np.eye(3) - np.outer(offset, offset))
+    i_com = np.diag(np.array([0.2, 0.2, 0.1], dtype=np.float64))
+
+    bad_origin = np.diag(np.array([0.12, 0.12, 0.02], dtype=np.float64))
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "forearm",
+            mass,
+            bad_origin,
+            com_offset_m=offset,
+            inertia_frame="link_origin",
+        )
+
+    audit = validate_spatial_inertia(
+        "forearm",
+        mass,
+        i_com + shift,
+        com_offset_m=offset,
+        inertia_frame="link_origin",
+    )
+    _check(audit.passed, "Realizable origin-referenced inertia was refused")
+
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("forearm", mass, i_com, inertia_frame="link_origin")
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("forearm", mass, i_com, com_offset_m=offset)
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia(
+            "forearm",
+            mass,
+            i_com + shift,
+            com_offset_m=offset,
+            inertia_frame=cast(Any, "bogus"),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "../assets/box.xml",
+        "C:/repo/assets/box.xml",
+        "\\\\server\\share\\box.xml",
+        "/abs/assets/box.xml",
+        "assets/DRIVER~1.XML",
+    ],
+    ids=["parent", "drive", "unc", "absolute", "short-name"],
+)
+def test_audit3028_unsafe_asset_paths_fail_closed(bad_path: str) -> None:
+    """P1-3: parent traversal, absolute/drive/UNC and 8.3 aliases are refused."""
+    with pytest.raises(SpatialGateContractError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [0.2, 0.2, 0.2],
+            [0.1, 0.1, 0.1],
+            asset_relpath=bad_path,
+        )
+
+
+def test_audit3028_held_stem_survives_parent_segments() -> None:
+    """P1-3: a path that opens the held file through .. must still be held."""
+    with pytest.raises(HeldAssetBoundaryError):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [0.2, 0.2, 0.2],
+            [0.1, 0.1, 0.1],
+            asset_relpath="assets/club_heads/driver-head-460cc.xml/..",
+            allow_held_skip=False,
+        )
+
+
+def test_audit3028_pose_dto_canonicalizes_signed_zero_and_double_cover() -> None:
+    """P1-2: DTO fields are canonical (-0.0 stripped, q_w  hemisphere)."""
+    rec = validate_floating_base_pose(
+        np.array([-0.0, 0.0, 1.0]),
+        np.array([-1.0, -0.0, 0.0, 0.0]),
+    )
+    _check(
+        math.copysign(1.0, float(rec.position_m[0])) == 1.0,
+        f"position -0.0 not canonicalized: {rec.position_m}",
+    )
+    _check(
+        rec.quat_wxyz == (1.0, 0.0, 0.0, 0.0),
+        f"antipodal quaternion not canonicalized: {rec.quat_wxyz}",
+    )
+    half_turn = validate_floating_base_pose(
+        np.array([0.0, 0.0, 1.0]),
+        np.array([0.0, -1.0, -0.0, 0.0]),
+    )
+    _check(
+        half_turn.quat_wxyz == (0.0, 1.0, 0.0, 0.0),
+        f"q_w == 0 tie-break not canonicalized: {half_turn.quat_wxyz}",
     )
