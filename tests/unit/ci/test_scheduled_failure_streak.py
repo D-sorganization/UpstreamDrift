@@ -74,6 +74,34 @@ def test_single_scheduled_failure_is_below_the_alert_threshold() -> None:
     assert mod.scheduled_failure_streaks(runs, min_streak=2) == []
 
 
+def test_one_failure_in_each_of_two_workflows_does_not_alert() -> None:
+    """Streaks are per workflow; pooled single failures are not a streak."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=5),
+        _run("Other Lane", "failure", run_id=4),
+    )
+    assert mod.scheduled_failure_streaks(runs, min_streak=2) == []
+
+
+def test_action_required_is_neutral_between_failures() -> None:
+    """action_required neither extends nor resets a streak (review P3)."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=5),
+        _run("Weekly Lane", "action_required", run_id=4),
+        _run("Weekly Lane", "failure", run_id=3),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+def test_no_duplicate_streak_seam_module() -> None:
+    """The watcher above is the single streak implementation (#16701)."""
+    seam_path = _REPO_ROOT / "scripts" / "ci" / "pinned_tools_root_streak_seam_16701.py"
+    assert not seam_path.exists()
+
+
 def test_two_consecutive_scheduled_failures_alert_with_the_full_streak() -> None:
     mod = _load_module()
     runs = _payload(
