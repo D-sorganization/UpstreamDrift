@@ -396,6 +396,11 @@ def _validate_clock_sync_inputs(
     )
     pj = _fin_f(config.prompt_jitter_s, "pj")
     sj = _fin_f(config.sensor_peak_jitter_s, "sj")
+    _guard(
+        pj > 0.0 and sj > 0.0,
+        "jitter terms must be positive for uncertainty_s",
+        (pj, sj),
+    )
     ud = _fin_f(config.assumed_unanchored_drift_ppm, "ud")
     mt = _fin_f(config.max_uncertainty_threshold_s, "mt")
     _guard(0.0 < mt <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S, "thresh > 0.015", mt)
@@ -695,6 +700,7 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
         ok_un = (
             m.anchor_count == 0
             and not m.residuals_s
+            and isinstance(m.anchor_pairs_ns, tuple)
             and not m.anchor_pairs_ns
             and all(v is None for v in refs)
         )
@@ -727,6 +733,11 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     _check_anchor_binding(m, res_vals)
     pj = _fin_f(m.prompt_jitter_s, "prompt_jitter_s", json_num=True)
     sj = _fin_f(m.sensor_peak_jitter_s, "sensor_peak_jitter_s", json_num=True)
+    _guard(
+        pj > 0.0 and sj > 0.0,
+        "jitter terms must be positive for uncertainty_s",
+        (pj, sj),
+    )
     dg = _fin_f(m.drift_growth_s, "drift_growth_s", json_num=True)
     _guard(
         m.sync_label == "anchored_1tap_offset_only" or dg == 0.0,

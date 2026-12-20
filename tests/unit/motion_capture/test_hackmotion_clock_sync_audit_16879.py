@@ -285,3 +285,36 @@ def test_sanitizer_rejects_env_paths_eui64_hostnames_and_emails(value: str) -> N
     """Review 6429414671 NB-2: block env-var paths, link-local IPv6, hostnames, emails."""
     with pytest.raises(hcs.ManifestSanitizationError):
         hcs.sanitize_manifest_mapping({"note": value})
+
+
+@pytest.mark.parametrize("bad_pairs", [0, False, "", []])
+def test_unanchored_anchor_pairs_must_be_empty_tuple(bad_pairs: object) -> None:
+    """Unanchored models seal exactly ``()``, not any other falsy wrong type."""
+    model = hcs.fit_wrist_tap_clock_sync(())
+    forged = dataclasses.replace(model, anchor_pairs_ns=bad_pairs)  # type: ignore[arg-type]
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)
+
+
+def test_zero_jitter_terms_are_rejected_at_fit_and_seal() -> None:
+    """Review 6429414671 NB-3: zero jitter must not manufacture zero uncertainty."""
+    taps = (
+        _tap(0, "start_tap", 10 * _G, 1 * _G),
+        _tap(1, "end_tap", 110 * _G, 101 * _G),
+    )
+    with pytest.raises(hcs.ClockSyncContractError):
+        hcs.fit_wrist_tap_clock_sync(
+            taps,
+            config=hcs.ClockSyncConfigV1(prompt_jitter_s=0.0, sensor_peak_jitter_s=0.0),
+        )
+    good = hcs.fit_wrist_tap_clock_sync(taps)
+    assert good.rms_residual_s is not None
+    forged = dataclasses.replace(
+        good,
+        prompt_jitter_s=0.0,
+        sensor_peak_jitter_s=0.0,
+        uncertainty_s=math.hypot(good.rms_residual_s, 0.0, 0.0),
+        meets_15ms_threshold=True,
+    )
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)

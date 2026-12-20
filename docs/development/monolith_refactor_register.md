@@ -240,7 +240,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 822 | `src/engines/physics_engines/mujoco/python/grip_lab_adapter.py` |
 | 822 | `src/shared/python/gui_pkg/help_system.py` |
 | 822 | `src/tools/capture_rig/layout_editor.py` |
-| 913 | `src/motion_capture/hackmotion_clock_sync.py` |
+| 924 | `src/motion_capture/hackmotion_clock_sync.py` |
 | 820 | `src/shared/python/sidekick/process_calculators/syngas_water_calculator.py` |
 | 819 | `src/shared/python/model_generation/converters/simscape/simscape_converter.py` |
 | 815 | `src/engines/physics_engines/mujoco/python/native_full_body_replay.py` |
