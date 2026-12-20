@@ -3,6 +3,10 @@ name: PR Body Lint
 # Report-only caller for the fleet reusable PR body linter (RM #2427).
 # pull_request_target runs the trusted default-branch workflow copy and must
 # not check out or execute PR head code in this file.
+# Closes-link check (#16925): enabled report-only via enforce_closes below.
+# The reusable exempts chore:/docs:/ci:/meta: (and other non-feat/fix) titles
+# and no-ops on merge_group; this caller never triggers on merge_group.
+# Flipping enforce_closes to true is a separate owner-gated step.
 
 on:
   pull_request_target:
@@ -21,8 +25,9 @@ concurrency:
 
 jobs:
   lint:
-    uses: D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml@3b5e9f54febbd730bc2a650dc9193d26922ff49f
+    uses: D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml@4124237d25c8e16b8a92f1a6243400769b5337fe
     with:
       pr_number: ${{ github.event.pull_request.number }}
       repo_owner: ${{ github.event.repository.owner.login }}
       repo_name: ${{ github.event.repository.name }}
+      enforce_closes: false
