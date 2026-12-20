@@ -199,3 +199,89 @@ def test_stricter_configured_threshold_still_seals() -> None:
     forged = dataclasses.replace(strict, meets_15ms_threshold=True)
     with pytest.raises(hcs.ClockSyncContractError):
         _seal(forged)
+
+
+def test_multi_tap_interior_anchor_forgery_is_rejected() -> None:
+    """Review 6429414671: interior anchors must be sealed and OLS recomputed."""
+    taps = (
+        _tap(0, "start_tap", 10 * _G, 1 * _G),
+        _tap(1, "mid_tap", 60 * _G + 40_000_000, 51 * _G),
+        _tap(2, "end_tap", 110 * _G, 101 * _G),
+    )
+    m = hcs.fit_wrist_tap_clock_sync(taps)
+    assert m.meets_15ms_threshold is False
+    assert m.rms_residual_s is not None and m.rms_residual_s > 0.018
+    assert hcs.verify_bundle_manifest_digest(_seal(m)) is True
+
+    # Forge a straight line through the two endpoints with zero residuals.
+    rs, rx = taps[0].tap_sensor_ns, taps[0].tap_rx_host_ns
+    es, erx = taps[-1].tap_sensor_ns, taps[-1].tap_rx_host_ns
+    off = (rx - rs) * 1e-9
+    end_off = (erx - es) * 1e-9
+    dr = ((end_off - off) / ((es - rs) * 1e-9)) * 1e6
+    pj = m.prompt_jitter_s or 0.0
+    sj = m.sensor_peak_jitter_s or 0.0
+    forged = dataclasses.replace(
+        m,
+        offset_at_ref_s=off,
+        drift_ppm=dr,
+        residuals_s=(0.0, 0.0, 0.0),
+        rms_residual_s=0.0,
+        max_abs_residual_s=0.0,
+        uncertainty_s=math.hypot(0.0, pj, sj),
+        meets_15ms_threshold=True,
+    )
+    with pytest.raises(hcs.ClockSyncContractError):
+        _seal(forged)
+    sealed = _seal(m)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged)
+        )
+        is False
+    )
+
+
+def test_deeply_nested_metadata_fails_closed_without_recursion_error() -> None:
+    """Review 6429414671 NB-1: deep metadata raises ManifestSanitizationError, not RecursionError."""
+    node: dict[str, object] = {"leaf": "ok"}
+    for _ in range(3000):
+        node = {"nested": node}
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping(node)
+    model = hcs.fit_wrist_tap_clock_sync(_epoch_taps())
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.build_clock_sync_bundle_manifest(
+            session_id=_SID,
+            bundle_created_rx_host_ns=1_700_000_200 * _G,
+            clock_sync=model,
+            swings=(),
+            metadata=node,
+        )
+    sealed = hcs.build_clock_sync_bundle_manifest(
+        session_id=_SID,
+        bundle_created_rx_host_ns=1_700_000_200 * _G,
+        clock_sync=model,
+        swings=(),
+    )
+    assert (
+        hcs.verify_bundle_manifest_digest(dataclasses.replace(sealed, metadata=node))
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "$HOME/capture",
+        "${HOME}/capture",
+        "%APPDATA%\\hm\\x",
+        "fe80::1ff:fe23:4567:890a",
+        "host=laptop-01.local",
+        "contact=alice@example.com",
+    ],
+)
+def test_sanitizer_rejects_env_paths_eui64_hostnames_and_emails(value: str) -> None:
+    """Review 6429414671 NB-2: block env-var paths, link-local IPv6, hostnames, emails."""
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping({"note": value})

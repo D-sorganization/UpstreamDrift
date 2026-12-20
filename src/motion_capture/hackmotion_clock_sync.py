@@ -20,6 +20,8 @@ from src.shared.python.contracts import ContractViolationError, ensure, require
 
 SCHEMA_ID: Final[str] = "hackmotion_clock_sync_manifest/v1"
 MAX_SYNC_UNCERTAINTY_THRESHOLD_S: Final[float] = 0.015
+MAX_ABS_DRIFT_PPM: Final[float] = 500.0
+_MAX_SCAN_DEPTH: Final[int] = 64
 _CLOSURE_REL_TOL: Final[float] = 1e-11
 # Keeps a relative closure allowance 1500x under the 15 ms acceptance threshold
 # no matter how large the offsets (e.g. epoch-scale host clocks) grow.
@@ -39,6 +41,18 @@ _PATH_RE = re.compile(
     r"|(?:^|[^\w./\\-])(?:/(?=[^\s/])|~[\w.-]*[/\\]|\.\.(?:[/\\]|$))"
     r"|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$)"
     r"|(?:^|[\s'\"])[A-Za-z]:(?![/\\]{2})[^\s/\\])"
+)
+_ENV_PATH_RE = re.compile(
+    r"\$[A-Za-z_][A-Za-z0-9_]*[/\\]"
+    r"|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
+    r"|%[A-Za-z_][A-Za-z0-9_]*%[/\\]"
+)
+_IPV6_LL_RE = re.compile(r"\bfe80::[0-9A-Fa-f:]+(?:%\w+)?", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_HOSTNAME_RE = re.compile(
+    r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:local|lan|home|internal|corp|com|net|org|edu|gov|io|dev|app|ai)\b",
+    re.IGNORECASE,
 )
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -226,10 +240,21 @@ def _bad_key(key: str) -> bool:
     )
 
 
-def _scan(val: object, path: str, *, allow_manifest_root: bool = False) -> None:
+def _scan(
+    val: object, path: str, *, allow_manifest_root: bool = False, depth: int = 0
+) -> None:
     """Fail closed: only plain JSON scalars, lists, tuples and snake_case-keyed mappings."""
+    if depth > _MAX_SCAN_DEPTH:
+        raise ManifestSanitizationError(f"max nesting depth exceeded at {path}")
     if isinstance(val, str):
-        if _MAC_RE.search(val) or _PATH_RE.search(val):
+        if (
+            _MAC_RE.search(val)
+            or _PATH_RE.search(val)
+            or _ENV_PATH_RE.search(val)
+            or _IPV6_LL_RE.search(val)
+            or _EMAIL_RE.search(val)
+            or _HOSTNAME_RE.search(val)
+        ):
             raise ManifestSanitizationError(f"forbidden MAC/path at {path}")
     elif isinstance(val, Mapping):
         for k, v in val.items():
@@ -243,10 +268,10 @@ def _scan(val: object, path: str, *, allow_manifest_root: bool = False) -> None:
                 continue
             if _bad_key(k):
                 raise ManifestSanitizationError(f"forbidden key {k!r} at {path}")
-            _scan(v, f"{path}.{k}")
+            _scan(v, f"{path}.{k}", depth=depth + 1)
     elif isinstance(val, (list, tuple)):
         for i, item in enumerate(val):
-            _scan(item, f"{path}[{i}]")
+            _scan(item, f"{path}[{i}]", depth=depth + 1)
     elif isinstance(val, float):
         if not math.isfinite(val):
             raise ManifestSanitizationError(f"non-finite number at {path}")
@@ -267,7 +292,7 @@ class ClockSyncConfigV1:
     """Configuration for HackMotion 2-tap wrist clock-sync fitting."""
 
     min_anchor_span_ns: int = 5_000_000_000
-    max_abs_drift_ppm: float = 500.0
+    max_abs_drift_ppm: float = MAX_ABS_DRIFT_PPM
     prompt_jitter_s: float = 0.003
     sensor_peak_jitter_s: float = 0.004
     assumed_unanchored_drift_ppm: float = 100.0
@@ -306,6 +331,7 @@ class ClockSyncModelV1:
     end_rx_host_ns: int | None = None
     end_sensor_ns: int | None = None
     uncertainty_threshold_s: float | None = None
+    anchor_pairs_ns: tuple[tuple[int, int], ...] = ()
 
     def map_sensor_ns_to_host_offset_s(self, sensor_ns: int) -> float:
         """Map a sensor ns timestamp to its host clock offset in seconds."""
@@ -316,7 +342,7 @@ class ClockSyncModelV1:
         rs_i = _pos_int(rs, "ref_sensor_ns")
         off_f = _fin_f(off, "offset_at_ref_s", non_neg=False)
         dr_f = _fin_f(dr, "drift_ppm", non_neg=False)
-        _guard(abs(dr_f) <= 500.0, "drift_ppm out of bounds", dr_f)
+        _guard(abs(dr_f) <= MAX_ABS_DRIFT_PPM, "drift_ppm out of bounds", dr_f)
         dt = np.float64(_ns_diff_s(ns, rs_i, "dt"))
         m = _fin_f(
             float(np.float64(off_f) + np.float64(dr_f * 1e-6) * dt),
@@ -365,7 +391,9 @@ def _validate_clock_sync_inputs(
     )
     min_sp = _pos_int(config.min_anchor_span_ns, "min_anchor_span_ns")
     max_dr = _fin_f(config.max_abs_drift_ppm, "max_abs_drift_ppm")
-    _guard(min_sp >= 1_000_000_000 and 0.0 < max_dr <= 500.0, "bad span/drift")
+    _guard(
+        min_sp >= 1_000_000_000 and 0.0 < max_dr <= MAX_ABS_DRIFT_PPM, "bad span/drift"
+    )
     pj = _fin_f(config.prompt_jitter_s, "pj")
     sj = _fin_f(config.sensor_peak_jitter_s, "sj")
     ud = _fin_f(config.assumed_unanchored_drift_ppm, "ud")
@@ -404,27 +432,13 @@ def _validate_clock_sync_inputs(
     return min_sp, max_dr, pj, sj, ud, mt, sp
 
 
-def _fit_multi_tap_ols(
-    taps: Sequence[WristTapAnchorV1],
-    *,
-    min_sp: int,
-    max_dr: float,
-    pj: float,
-    sj: float,
-    mt: float,
-) -> ClockSyncModelV1:
-    """Fit >=2-tap OLS clock offset and drift model with residual postconditions."""
-    for p, c in zip(taps, taps[1:], strict=False):
-        _guard(c.tap_rx_host_ns > p.tap_rx_host_ns, "rx_ns not monotonic")
-        _guard(c.tap_sensor_ns > p.tap_sensor_ns, "sensor_ns not monotonic")
-    _guard(taps[-1].tap_rx_host_ns - taps[0].tap_rx_host_ns >= min_sp, "span < min")
-    rrx, rs = taps[0].tap_rx_host_ns, taps[0].tap_sensor_ns
-    dx = np.array(
-        [_ns_diff_s(t.tap_sensor_ns, rs, "dx") for t in taps], dtype=np.float64
-    )
-    dy = np.array(
-        [_ns_diff_s(t.tap_rx_host_ns, rrx, "dy") for t in taps], dtype=np.float64
-    )
+def _solve_ols_pairs(
+    pairs: Sequence[tuple[int, int]],
+) -> tuple[float, float, tuple[float, ...], float, float, float]:
+    """Compute OLS offset/drift/residuals from strictly monotonic (rx_ns, sensor_ns) pairs."""
+    rrx, rs = pairs[0]
+    dx = np.array([_ns_diff_s(s, rs, "dx") for _, s in pairs], dtype=np.float64)
+    dy = np.array([_ns_diff_s(rx, rrx, "dy") for rx, _ in pairs], dtype=np.float64)
     xm, ym = np.mean(dx), np.mean(dy)
     xc, yc = dx - xm, dy - ym
     denom = _fin_f(float(np.sum(xc * xc)), "ols_denom")
@@ -433,7 +447,6 @@ def _fit_multi_tap_ols(
     dr = _fin_f(
         float((beta - np.float64(1.0)) * np.float64(1e6)), "drift_ppm", non_neg=False
     )
-    _guard(abs(dr) <= max_dr, "drift_ppm > max_abs_drift_ppm", dr)
     raw_ra = dy - (ym + beta * xc)
     dy_scale = float(np.max(np.abs(dy)))
     _guard(
@@ -449,8 +462,28 @@ def _fit_multi_tap_ols(
     oz = _fin_f(
         float(np.float64(ref_off) + (ym - beta * xm)), "offset_at_ref_s", non_neg=False
     )
+    return oz, 0.0 if dr == 0.0 else dr, res, rms, mr, dy_scale
+
+
+def _fit_multi_tap_ols(
+    taps: Sequence[WristTapAnchorV1],
+    *,
+    min_sp: int,
+    max_dr: float,
+    pj: float,
+    sj: float,
+    mt: float,
+) -> ClockSyncModelV1:
+    """Fit >=2-tap OLS clock offset and drift model with residual postconditions."""
+    for p, c in zip(taps, taps[1:], strict=False):
+        _guard(c.tap_rx_host_ns > p.tap_rx_host_ns, "rx_ns not monotonic")
+        _guard(c.tap_sensor_ns > p.tap_sensor_ns, "sensor_ns not monotonic")
+    _guard(taps[-1].tap_rx_host_ns - taps[0].tap_rx_host_ns >= min_sp, "span < min")
+    pairs = tuple((t.tap_rx_host_ns, t.tap_sensor_ns) for t in taps)
+    rrx, rs = pairs[0]
+    oz, dz, res, rms, mr, dy_scale = _solve_ols_pairs(pairs)
+    _guard(abs(dz) <= max_dr, "drift_ppm > max_abs_drift_ppm", dz)
     unc = _fin_f(math.hypot(rms, pj, sj), "uncertainty_s")
-    dz = 0.0 if dr == 0.0 else dr
     m2 = ClockSyncModelV1(
         "anchored_2tap",
         len(taps),
@@ -470,6 +503,7 @@ def _fit_multi_tap_ols(
         end_rx_host_ns=taps[-1].tap_rx_host_ns,
         end_sensor_ns=taps[-1].tap_sensor_ns,
         uncertainty_threshold_s=mt,
+        anchor_pairs_ns=pairs,
     )
     for t, r in zip(taps, res, strict=True):
         mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
@@ -518,25 +552,35 @@ def fit_wrist_tap_clock_sync(
             sensor_peak_jitter_s=sj,
             drift_growth_s=(ud * 1e-6) * sp,
             uncertainty_threshold_s=mt,
+            anchor_pairs_ns=((t0.tap_rx_host_ns, t0.tap_sensor_ns),),
         )
     return _fit_multi_tap_ols(taps, min_sp=min_sp, max_dr=max_dr, pj=pj, sj=sj, mt=mt)
 
 
 def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
-    """Bind ``offset_at_ref_s`` to the sealed reference anchor pair.
-
-    1-tap: the offset equals ``ref_rx_host_ns - ref_sensor_ns`` exactly.
-    >=2-tap: the model maps the reference anchor back to its observed offset
-    within the fit's own post-condition tolerance, ``offset + residual[0]``.
-    """
+    """Bind offset, drift, and every residual to the sealed anchor pairs."""
     rx, rs = (
         _pos_int(m.ref_rx_host_ns, "ref_rx_host_ns"),
         _pos_int(m.ref_sensor_ns, "ref_sensor_ns"),
     )
     ref_off = _ns_diff_s(rx, rs, "ref_off")
     off = _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False, json_num=True)
+    raw_pairs = m.anchor_pairs_ns
+    _guard(isinstance(raw_pairs, tuple), "anchor_pairs_ns must be tuple", raw_pairs)
+    _guard(len(raw_pairs) == m.anchor_count, "anchor_pairs_ns count mismatch", m)
+    pairs: list[tuple[int, int]] = []
+    for i, item in enumerate(raw_pairs):
+        _guard(
+            isinstance(item, tuple) and len(item) == 2,
+            f"anchor_pairs_ns[{i}] must be 2-tuple",
+            item,
+        )
+        pairs.append(
+            (_pos_int(item[0], f"anchor[{i}].rx"), _pos_int(item[1], f"anchor[{i}].s"))
+        )
     if m.sync_label == "anchored_1tap_offset_only":
         _guard(off == ref_off, "offset_at_ref_s not bound to its anchor", off)
+        _guard(pairs == [(rx, rs)], "1-tap anchor_pairs_ns mismatch", pairs)
         _guard(
             m.end_rx_host_ns is None and m.end_sensor_ns is None,
             "1-tap model must not seal an end anchor",
@@ -552,6 +596,10 @@ def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
     erx = _pos_int(m.end_rx_host_ns, "end_rx_host_ns")
     es = _pos_int(m.end_sensor_ns, "end_sensor_ns")
     _guard(erx > rx and es > rs, "end anchor not after ref anchor", (erx, es))
+    _guard(pairs[0] == (rx, rs), "ref anchor pair mismatch", pairs[0])
+    _guard(pairs[-1] == (erx, es), "end anchor pair mismatch", pairs[-1])
+    for prev, cur in zip(pairs, pairs[1:], strict=False):
+        _guard(cur[0] > prev[0] and cur[1] > prev[1], "anchor pairs not monotonic", cur)
     drift = _fin_f(m.drift_ppm, "drift_ppm", non_neg=False, json_num=True)
     dx = _ns_diff_s(es, rs, "end_dx_s")
     mapped = float(np.float64(off) + np.float64(drift * 1e-6) * np.float64(dx))
@@ -563,6 +611,25 @@ def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
         "drift_ppm not bound to its end anchor",
         end_gap,
     )
+    exp_oz, exp_dr, exp_res, _, _, dy_scale = _solve_ols_pairs(pairs)
+    _guard(
+        abs(off - exp_oz) <= _closure_budget(exp_oz, off, time_base=dy_scale),
+        "offset_at_ref_s does not match OLS anchor fit",
+        off,
+    )
+    _guard(
+        abs(drift - exp_dr) <= 1e-9 * max(abs(drift), abs(exp_dr)),
+        "drift_ppm does not match OLS anchor fit",
+        drift,
+    )
+    eps_tol = 8.0 * float(np.finfo(np.float64).eps) * max(dy_scale, 1.0)
+    for i, (obs_r, exp_r) in enumerate(zip(res_vals, exp_res, strict=True)):
+        tol = max(1e-9 * max(abs(obs_r), abs(exp_r)), eps_tol)
+        _guard(
+            abs(obs_r - exp_r) <= tol,
+            f"residual[{i}] does not match OLS anchor fit",
+            obs_r,
+        )
 
 
 def _check_residual_stats(m: ClockSyncModelV1, res_vals: list[float]) -> float:
@@ -626,7 +693,10 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             *floats,
         )
         ok_un = (
-            m.anchor_count == 0 and not m.residuals_s and all(v is None for v in refs)
+            m.anchor_count == 0
+            and not m.residuals_s
+            and not m.anchor_pairs_ns
+            and all(v is None for v in refs)
         )
         _guard(ok_un and not m.meets_15ms_threshold, "inconsistent unanchored model", m)
         return m
@@ -651,7 +721,7 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             drift == 0.0 and res_vals == [0.0], "1-tap must have zero drift/residual", m
         )
     else:
-        _guard(abs(drift) <= 500.0, "drift_ppm out of bounds", drift)
+        _guard(abs(drift) <= MAX_ABS_DRIFT_PPM, "drift_ppm out of bounds", drift)
     unc = _fin_f(m.uncertainty_s, "uncertainty_s", json_num=True)
     rms = _check_residual_stats(m, res_vals)
     _check_anchor_binding(m, res_vals)
@@ -805,7 +875,7 @@ def build_clock_sync_bundle_manifest(
     sw_tup = _validate_swings(swings)
     _validate_swing_timeline(sw_tup, c_ns)
     pl, dig = _digest(sid, c_ns, clock_sync, sw_tup, meta)
-    _scan(pl, "$", allow_manifest_root=True)
+    _scan(pl, "$", allow_manifest_root=True, depth=-1)
     _guard(bool(_HEX64.fullmatch(dig)), "invalid manifest_sha256", post=True)
     return HackMotionBundleManifestV1(
         SCHEMA_ID, sid, c_ns, False, clock_sync, sw_tup, meta, dig
@@ -831,7 +901,7 @@ def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
         sw_tup = _validate_swings(manifest.swings)
         _validate_swing_timeline(sw_tup, c_ns)
         pl, dig = _digest(sid, c_ns, cs, sw_tup, manifest.metadata)
-        _scan(pl, "$", allow_manifest_root=True)
+        _scan(pl, "$", allow_manifest_root=True, depth=-1)
     except (
         ClockSyncContractError,
         ValueError,
