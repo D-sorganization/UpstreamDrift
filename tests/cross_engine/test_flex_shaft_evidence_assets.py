@@ -14,7 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from src.shared.python.motion_matching.club_shaft_chain import CHAIN_ENGINES
+from src.shared.python.motion_matching.club_shaft_chain import (
+    CHAIN_ENGINES,
+    verify_chain_receipt,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -48,6 +51,9 @@ def test_receipt_has_an_impact_window_entry_for_every_chain_engine(
 
 
 def test_each_engine_matches_the_mujoco_deflection(receipt: dict) -> None:
+    # Recomputed verdict (DbC + relative bound); recorded values alone are
+    # not trusted (#12691 forged-record gate, test_flex_shaft_receipt_verifier).
+    assert verify_chain_receipt(receipt)["pass"] is True
     engines = receipt["impact_window"]["engines"]
     assert engines[REFERENCE_ENGINE]["max_deflection_difference_vs_mujoco_m"] == 0.0
     for name, entry in engines.items():
