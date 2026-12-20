@@ -605,3 +605,101 @@ def test_scale_factor_precondition_holds_when_contracts_disabled(
         with pytest.raises(ValueError, match=reason):
             _require_scale_factors(bad)  # type: ignore[arg-type]
     _require_scale_factors({"humerus_r": 1.1})
+
+
+# --- P1: the pinning ceiling itself must be a valid ScalingBounds ----------
+# A NaN/inf window makes every ``<``/``>`` in the pin check False, so an
+# unvalidated ``expected_bounds`` silently disables the #13991 ceiling and a
+# self-consistent widened PASS record verifies (Gemini CR 6432187597).
+
+
+def _mutate_all(bounds: ScalingBounds, values: tuple[float, float, float]) -> None:
+    object.__setattr__(bounds, "scale_factor_min", values[0])
+    object.__setattr__(bounds, "scale_factor_max", values[1])
+    object.__setattr__(bounds, "rigid_residual_max_m", values[2])
+
+
+_BOUNDS_FORGERIES: list[tuple[str, Callable[[ScalingBounds], None]]] = [
+    ("nan-min", lambda b: object.__setattr__(b, "scale_factor_min", float("nan"))),
+    ("nan-max", lambda b: object.__setattr__(b, "scale_factor_max", float("nan"))),
+    (
+        "nan-residual",
+        lambda b: object.__setattr__(b, "rigid_residual_max_m", float("nan")),
+    ),
+    (
+        "infinite-window",
+        lambda b: _mutate_all(b, (float("-inf"), float("inf"), float("inf"))),
+    ),
+    ("inverted", lambda b: _mutate_all(b, (1.15, 0.85, 0.01))),
+    (
+        "overflow-int",
+        lambda b: object.__setattr__(b, "scale_factor_max", OVERFLOWING_INT),
+    ),
+]
+_BOUNDS_IDS = [name for name, _ in _BOUNDS_FORGERIES]
+
+
+@pytest.mark.parametrize("forge", [fn for _, fn in _BOUNDS_FORGERIES], ids=_BOUNDS_IDS)
+def test_verify_rejects_forged_expected_bounds(
+    forge: Callable[[ScalingBounds], None],
+    nominal: dict[str, float],
+    tmp_path,
+) -> None:
+    forged_bounds = ScalingBounds(
+        scale_factor_min=DEFAULT_BOUNDS.scale_factor_min,
+        scale_factor_max=DEFAULT_BOUNDS.scale_factor_max,
+        rigid_residual_max_m=DEFAULT_BOUNDS.rigid_residual_max_m,
+    )
+    forge(forged_bounds)
+    metrics = _metrics(1.0, nominal)
+    with pytest.raises(ValueError, match="expected_bounds"):
+        verify_scaling_check_metrics(metrics, expected_bounds=forged_bounds)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="expected_bounds"):
+        write_scaling_check(
+            metrics,
+            out,
+            ud_commit=UD_COMMIT,
+            expected_bounds=forged_bounds,
+        )
+    assert not out.exists()
+
+
+def test_mutated_default_bounds_cannot_disable_the_gate(
+    nominal: dict[str, float],
+) -> None:
+    """The reported bypass: the default argument aliases the module global."""
+    originals = (
+        DEFAULT_BOUNDS.scale_factor_min,
+        DEFAULT_BOUNDS.scale_factor_max,
+        DEFAULT_BOUNDS.rigid_residual_max_m,
+    )
+    widened = _widened(nominal)  # self-consistent PASS for its own wide bounds
+    try:
+        _mutate_all(DEFAULT_BOUNDS, (float("nan"), float("nan"), float("nan")))
+        with pytest.raises(ValueError, match="expected_bounds"):
+            verify_scaling_check_metrics(widened)
+        _mutate_all(DEFAULT_BOUNDS, (float("-inf"), float("inf"), float("inf")))
+        with pytest.raises(ValueError, match="expected_bounds"):
+            verify_scaling_check_metrics(widened)
+    finally:
+        _mutate_all(DEFAULT_BOUNDS, originals)
+    assert DEFAULT_BOUNDS.scale_factor_max == originals[1]
+
+
+def test_run_rejects_forged_bounds_before_recording(
+    nominal: dict[str, float],
+) -> None:
+    forged_bounds = ScalingBounds(
+        scale_factor_min=DEFAULT_BOUNDS.scale_factor_min,
+        scale_factor_max=DEFAULT_BOUNDS.scale_factor_max,
+        rigid_residual_max_m=DEFAULT_BOUNDS.rigid_residual_max_m,
+    )
+    object.__setattr__(forged_bounds, "rigid_residual_max_m", float("inf"))
+    with pytest.raises(ValueError, match="bounds"):
+        run_scaling_check(
+            _synthetic_capture(),
+            capture_sha256=CAPTURE_SHA,
+            nominal_lengths_m=nominal,
+            bounds=forged_bounds,
+        )

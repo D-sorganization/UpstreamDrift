@@ -174,7 +174,6 @@ def _validate_scale_inputs(
             f"Capture must have at least {evaluation_frames} frames to evaluate the rigid assumption; "
             f"got {capture.frames} frames"
         )
-    seen_keys: set[str] = set()
     for seg, length in nominal.items():
         if type(seg) is not str or not seg:
             raise ValueError(

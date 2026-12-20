@@ -18,7 +18,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
-from typing import Final, Literal
+from typing import Final, Literal, TypeVar
 
 import numpy as np
 from pydantic import (
@@ -43,6 +43,8 @@ from src.sim_run.manifest import (
     validate_run_manifest,
 )
 
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
 
 SCALING_CHECK_VERSION: Final = "1.0.0"
 ACCEPTANCE_REFERENCE: Final = "#13991"
@@ -290,6 +292,7 @@ def run_scaling_check(
     """
     _normalize_capture_sha256(capture_sha256)
     _require_exact_type(bounds, ScalingBounds, "bounds")
+    bounds = _revalidate(bounds, label="bounds")
     result = estimate_segment_scales(capture, nominal_lengths_m=nominal_lengths_m)
     segments = {}
     for name, scale in result.scale_factors.items():
@@ -309,21 +312,21 @@ def run_scaling_check(
         schema_version=SCALING_CHECK_VERSION,
         acceptance_reference=ACCEPTANCE_REFERENCE,
         capture_sha256=capture_sha256,
-        bounds=bounds.model_copy(),
+        bounds=bounds,
         segments=segments,
         verdict="fail" if failed else "pass",
         failed_segments=failed,
     )
 
 
-def _revalidate(metrics: ScalingCheckMetrics) -> ScalingCheckMetrics:
-    """Re-run pydantic validation over a record; forge/corruption fails closed.
+def _revalidate(record: _ModelT, *, label: str = "metrics record") -> _ModelT:
+    """Re-run pydantic validation over a frozen record; forge/corruption fails closed.
 
     ``RecursionError`` is caught because serialisation walks a forger's cyclic
     container before any validator runs; the contract raised here is ValueError.
     """
     try:
-        return ScalingCheckMetrics.model_validate(metrics.model_dump(warnings=False))
+        return type(record).model_validate(record.model_dump(warnings=False))
     except (
         ValueError,
         TypeError,
@@ -333,7 +336,7 @@ def _revalidate(metrics: ScalingCheckMetrics) -> ScalingCheckMetrics:
         PydanticSerializationError,
     ) as exc:
         raise ValueError(
-            f"metrics record fails re-validation as a ScalingCheckMetrics: {exc}"
+            f"{label} fails re-validation as a {type(record).__name__}: {exc}"
         ) from exc
 
 
@@ -385,24 +388,25 @@ def verify_scaling_check_metrics(
     """Recompute every derived field of a scaling-check record; reject forgeries.
 
     Rejects subclass spoofs and demands the exact record types, re-validates the
-    record (so ``object.__setattr__`` forgeries with NaN/inf, zero/negative
-    lengths, wrong types or a mutated ``DEFAULT_BOUNDS`` fail closed), pins the
-    recorded bounds against ``expected_bounds`` so a self-consistent widening
-    cannot mint its own ceiling, requires the canonical segment set, then
-    recomputes (relative tolerance ``SCALE_FACTOR_REL_TOL``) scale factors from
-    measured/nominal lengths, per-segment reasons and plausibility from the
-    recorded bounds, and ``failed_segments``/``verdict`` from those. Raises
-    ``ValueError`` naming the mismatched field on any disagreement, so a
-    hand-edited ``verdict: pass`` cannot launder a failed gate.
+    record *and* the pinning ceiling (so ``object.__setattr__`` forgeries with
+    NaN/inf, zero/negative lengths, wrong types or a mutated ``DEFAULT_BOUNDS``
+    fail closed), pins the recorded bounds against ``expected_bounds`` so a
+    self-consistent widening cannot mint its own ceiling, requires the canonical
+    segment set, then recomputes (relative tolerance ``SCALE_FACTOR_REL_TOL``)
+    scale factors from measured/nominal lengths, per-segment reasons and
+    plausibility from the recorded bounds, and ``failed_segments``/``verdict``
+    from those. Raises ``ValueError`` naming the mismatched field on any
+    disagreement, so a hand-edited ``verdict: pass`` cannot launder a failed gate.
 
-    Postcondition: returns ``metrics`` unchanged only if it is self-consistent
-    *and* no wider than ``expected_bounds``.
+    Postcondition: returns the re-validated copy of ``metrics`` only if it is
+    self-consistent *and* no wider than the re-validated ``expected_bounds``.
     """
     _require_exact_type(metrics, ScalingCheckMetrics, "metrics")
     _require_exact_type(expected_bounds, ScalingBounds, "expected_bounds")
     _require_exact_type(metrics.bounds, ScalingBounds, "bounds")
     _require_plain_str(metrics.capture_sha256, "capture_sha256")
     metrics = _revalidate(metrics)
+    expected_bounds = _revalidate(expected_bounds, label="expected_bounds")
     _require_pinned_bounds(metrics.bounds, expected_bounds)
     _require_canonical_segments(metrics)
     for name, seg in metrics.segments.items():
