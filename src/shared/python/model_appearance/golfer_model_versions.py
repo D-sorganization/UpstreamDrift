@@ -183,7 +183,7 @@ def resolve_golfer_backend(spec: Mapping[str, Any], field: str) -> str:
     value = _subject(spec).get(field, default)
     if not isinstance(value, str) or value not in allowed:
         raise ValueError(
-            f"unknown {field} {value!r} in a golfer spec; known: {list(allowed)}"
+            f"unknown {field} {value!r} in spec['subject']; known: {list(allowed)}"
         )
     return value
 
