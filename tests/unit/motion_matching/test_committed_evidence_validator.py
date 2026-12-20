@@ -81,24 +81,23 @@ def test_receipt_host_paths_flagged() -> None:
     # Synthetic forged record: host-absolute provenance anywhere in a
     # receipt is flagged, regardless of the committed receipts' state.
     data = {
-        "warm_start_source": "candidate:/home/dieterolson/fits/w030r/candidate.npz",
-        "attachments_source": "/home/dieterolson/ms31-crocoddyl/receipt.json",
+        "warm_start_source": "candidate:/home/owner/fits/w030r/candidate.npz",
+        "attachments_source": "/home/owner/ms31-crocoddyl/receipt.json",
     }
     issues = validate_receipt_paths(
         "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json", data
     )
     assert any(issue.rule == "host_absolute_provenance" for issue in issues)
-    # The committed driver-g1 receipts themselves are now repo-relative.
-    committed = (
-        REPO_ROOT / "evidence" / "matched" / "driver_g1_crocoddyl_rk45" / "receipt.json"
-    )
-    committed_data = json.loads(committed.read_text(encoding="utf-8"))
-    committed_issues = validate_receipt_paths(
-        committed.relative_to(REPO_ROOT).as_posix(), committed_data
-    )
-    assert not any(
-        issue.rule == "host_absolute_provenance" for issue in committed_issues
-    )
+    # Both committed driver-g1 receipts themselves are now repo-relative.
+    for name in ("driver_g1_crocoddyl_rk45", "driver_g1_crocoddyl_rk45_b100"):
+        committed = REPO_ROOT / "evidence" / "matched" / name / "receipt.json"
+        committed_data = json.loads(committed.read_text(encoding="utf-8"))
+        committed_issues = validate_receipt_paths(
+            committed.relative_to(REPO_ROOT).as_posix(), committed_data
+        )
+        assert not any(
+            issue.rule == "host_absolute_provenance" for issue in committed_issues
+        ), name
 
 
 def test_committed_scan_passes_with_waivers() -> None:

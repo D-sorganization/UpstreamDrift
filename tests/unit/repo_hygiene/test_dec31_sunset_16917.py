@@ -171,9 +171,11 @@ def test_forged_driver_receipt_recomputed_hash_and_host_path_fail() -> None:
     Recompute the SHA-256 the ledger pins for each driver-g1 receipt:
     the committed bytes must match, a copy with a reintroduced
     host-absolute path must (a) be flagged by the path validator and
-    (b) hash differently from the pinned digest.
+    (b) hash differently from the pinned digest. The forgery mutates
+    the committed bytes in place, so the digest change comes solely from
+    the rewritten ``warm_start_source`` and not from re-serialisation.
+    The repo-relative provenance must also resolve to committed files.
     """
-    import copy
     import hashlib
 
     from src.shared.python.motion_matching.evidence_validator import (
@@ -198,11 +200,22 @@ def test_forged_driver_receipt_recomputed_hash_and_host_path_fail() -> None:
     for rel, digest in pinned.items():
         raw = (_REPO_ROOT / rel).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == digest, rel
-        forged = copy.deepcopy(json.loads(raw))
-        forged["warm_start_source"] = "candidate:/home/dieterolson/fits/forged.npz"
+        data = json.loads(raw)
+        # Repo-relative provenance must point at committed files.
+        attachments = data["attachments_source"]
+        warm_start = data["warm_start_source"].removeprefix("candidate:")
+        for source in (attachments, warm_start):
+            assert not source.startswith("/"), (rel, source)
+            assert (_REPO_ROOT / source).is_file(), (rel, source)
+        # Forge by mutating the committed bytes directly.
+        original = json.dumps(data["warm_start_source"]).encode("utf-8")
+        assert raw.count(original) == 1, rel
+        forged_value = "candidate:/home/owner/fits/forged.npz"
+        forged_bytes = raw.replace(original, json.dumps(forged_value).encode("utf-8"))
+        forged = json.loads(forged_bytes)
+        assert forged["warm_start_source"] == forged_value, rel
         issues = validate_receipt_paths(rel, forged)
         assert any(i.rule == "host_absolute_provenance" for i in issues), rel
-        forged_bytes = json.dumps(forged, indent=2).encode("utf-8")
         assert hashlib.sha256(forged_bytes).hexdigest() != digest, rel
 
 
