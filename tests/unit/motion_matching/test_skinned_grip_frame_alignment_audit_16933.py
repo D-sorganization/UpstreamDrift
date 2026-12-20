@@ -345,3 +345,24 @@ def test_p2_2_report_rejects_non_finite_or_negative_metrics(
         _make_report(
             passed=False, failed_checks=("forearm_wrist_cut_gap",), **{field: value}
         )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"passed": False, "failed_checks": ("   ",)},
+        {"passed": False, "failed_checks": ("bogus_check",)},
+        {"passed": True, "face_ortho_error_deg": 45.0},
+        {"passed": True, "max_physics_delta": 1.0},
+        {
+            "passed": False,
+            "failed_checks": ("clubface_dorsal_orthogonality",),
+            "face_ortho_error_deg": 0.0,
+        },
+    ],
+)
+def test_p2_2_report_rejects_forged_verdict_metrics(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises((ValueError, GripFrameAlignmentError)):
+        _make_report(**overrides)

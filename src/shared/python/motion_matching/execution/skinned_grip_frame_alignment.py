@@ -23,6 +23,14 @@ _POLICY_WRIST_CUT_GAP_MAX_M = 0.010
 _POLICY_CUT_NORMAL_TILT_MAX_DEG = 15.0
 _POLICY_PHYSICS_ATOL_MAX = 1e-6
 
+# Metric backing each named check; visual_geom_isolation has no metric.
+_CHECK_METRIC_LABELS = {
+    "clubface_dorsal_orthogonality": "face_ortho_error_deg",
+    "forearm_wrist_cut_gap": "max_wrist_cut_gap_m",
+    "forearm_wrist_cut_normal": "max_cut_normal_tilt_deg",
+    "grip_contact_physics_invariance": "max_physics_delta",
+}
+
 # A skinned-hand visual geom must not be a capsule proxy for the deformable
 # hand, so its name may not advertise the retired capsule backend
 # (audit band2-2941 P2-1).
@@ -131,9 +139,13 @@ class GripFrameAlignmentReport:
                 f"failed_checks must be a tuple of str, got {type(checks).__name__}"
             )
         for idx, name in enumerate(checks):
-            if not isinstance(name, str) or not name:
+            if not isinstance(name, str) or not name.strip():
                 raise GripFrameAlignmentError(
                     f"failed_checks[{idx}] must be a non-empty str, got {name!r}"
+                )
+            if name not in _CHECK_METRIC_LABELS and name != "visual_geom_isolation":
+                raise GripFrameAlignmentError(
+                    f"failed_checks[{idx}] names an unknown check, got {name!r}"
                 )
         if len(set(checks)) != len(checks):
             raise GripFrameAlignmentError(
@@ -144,13 +156,39 @@ class GripFrameAlignmentReport:
                 "passed must be True exactly when failed_checks is empty, "
                 f"got passed={self.passed} with {checks!r}"
             )
-        for label in (
-            "face_ortho_error_deg",
-            "max_wrist_cut_gap_m",
-            "max_cut_normal_tilt_deg",
-            "max_physics_delta",
-        ):
-            _require_finite_float(getattr(self, label), label, min_val=0.0)
+        metrics = {
+            label: _require_finite_float(getattr(self, label), label, min_val=0.0)
+            for label in (
+                "face_ortho_error_deg",
+                "max_wrist_cut_gap_m",
+                "max_cut_normal_tilt_deg",
+                "max_physics_delta",
+            )
+        }
+        # Recompute the verdict's plausibility from the metrics: a pass needs
+        # every metric within the widest legal policy ceiling, and a named
+        # metric-backed failure needs its metric above zero.
+        ceilings = {
+            "face_ortho_error_deg": _POLICY_FACE_ORTHO_TOL_MAX_DEG,
+            "max_wrist_cut_gap_m": _POLICY_WRIST_CUT_GAP_MAX_M,
+            "max_cut_normal_tilt_deg": _POLICY_CUT_NORMAL_TILT_MAX_DEG,
+            "max_physics_delta": _POLICY_PHYSICS_ATOL_MAX,
+        }
+        if self.passed:
+            for label, ceiling in ceilings.items():
+                if metrics[label] > ceiling:
+                    raise GripFrameAlignmentError(
+                        f"passed report {label}={metrics[label]} exceeds the "
+                        f"widest legal policy ceiling {ceiling}"
+                    )
+        else:
+            for name in checks:
+                metric_label = _CHECK_METRIC_LABELS.get(name)
+                if metric_label is not None and metrics[metric_label] <= 0.0:
+                    raise GripFrameAlignmentError(
+                        f"failed check {name!r} requires {metric_label} > 0, "
+                        f"got {metrics[metric_label]}"
+                    )
 
 
 def _require_str(value: object, name: str) -> str:
