@@ -666,6 +666,47 @@ def _check_residual_stats(m: ClockSyncModelV1, res_vals: list[float]) -> float:
     return rms
 
 
+def _check_uncertainty_and_threshold(
+    m: ClockSyncModelV1, unc: float, rms: float
+) -> None:
+    """Recompute uncertainty_s from sealed jitter terms and check threshold flag."""
+    pj = _fin_f(m.prompt_jitter_s, "prompt_jitter_s", json_num=True)
+    sj = _fin_f(m.sensor_peak_jitter_s, "sensor_peak_jitter_s", json_num=True)
+    _guard(
+        pj > 0.0 and sj > 0.0,
+        "jitter terms must be positive for uncertainty_s",
+        (pj, sj),
+    )
+    dg = _fin_f(m.drift_growth_s, "drift_growth_s", json_num=True)
+    _guard(
+        m.sync_label == "anchored_1tap_offset_only" or dg == 0.0,
+        "drift_growth_s must be zero for anchored_2tap",
+        dg,
+    )
+    exp_unc = (
+        math.hypot(pj, sj, dg)
+        if m.sync_label == "anchored_1tap_offset_only"
+        else math.hypot(rms, pj, sj)
+    )
+    _guard(
+        math.isfinite(exp_unc) and abs(unc - exp_unc) <= 1e-9 * max(unc, exp_unc),
+        "uncertainty_s does not recompute from sealed jitter terms",
+        m,
+    )
+    _guard(unc >= rms, "uncertainty below rms residual", m)
+    thr = _fin_f(m.uncertainty_threshold_s, "uncertainty_threshold_s", json_num=True)
+    _guard(
+        0.0 < thr <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
+        "uncertainty_threshold_s outside (0, 0.015]",
+        thr,
+    )
+    _guard(
+        m.meets_15ms_threshold == (unc <= thr),
+        "meets_15ms_threshold inconsistent with sealed threshold",
+        unc,
+    )
+
+
 def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     """Re-check every invariant of a fitted model before it is sealed."""
     _guard(isinstance(m, ClockSyncModelV1), "bad clock_sync", m)
@@ -731,41 +772,7 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
     unc = _fin_f(m.uncertainty_s, "uncertainty_s", json_num=True)
     rms = _check_residual_stats(m, res_vals)
     _check_anchor_binding(m, res_vals)
-    pj = _fin_f(m.prompt_jitter_s, "prompt_jitter_s", json_num=True)
-    sj = _fin_f(m.sensor_peak_jitter_s, "sensor_peak_jitter_s", json_num=True)
-    _guard(
-        pj > 0.0 and sj > 0.0,
-        "jitter terms must be positive for uncertainty_s",
-        (pj, sj),
-    )
-    dg = _fin_f(m.drift_growth_s, "drift_growth_s", json_num=True)
-    _guard(
-        m.sync_label == "anchored_1tap_offset_only" or dg == 0.0,
-        "drift_growth_s must be zero for anchored_2tap",
-        dg,
-    )
-    exp_unc = (
-        math.hypot(pj, sj, dg)
-        if m.sync_label == "anchored_1tap_offset_only"
-        else math.hypot(rms, pj, sj)
-    )
-    _guard(
-        math.isfinite(exp_unc) and abs(unc - exp_unc) <= 1e-9 * max(unc, exp_unc),
-        "uncertainty_s does not recompute from sealed jitter terms",
-        m,
-    )
-    _guard(unc >= rms, "uncertainty below rms residual", m)
-    thr = _fin_f(m.uncertainty_threshold_s, "uncertainty_threshold_s", json_num=True)
-    _guard(
-        0.0 < thr <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
-        "uncertainty_threshold_s outside (0, 0.015]",
-        thr,
-    )
-    _guard(
-        m.meets_15ms_threshold == (unc <= thr),
-        "meets_15ms_threshold inconsistent with sealed threshold",
-        unc,
-    )
+    _check_uncertainty_and_threshold(m, unc, rms)
     return m
 
 
