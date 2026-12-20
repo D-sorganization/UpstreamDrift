@@ -64,6 +64,7 @@ _BAD_K_PARTS = (
     "adapteraddress",
     "peripheraladdress",
     "deviceaddress",
+    "deviceid",
     "hwid",
     "hardwareid",
 )

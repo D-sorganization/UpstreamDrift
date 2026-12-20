@@ -494,6 +494,7 @@ def test_sanitizer_keeps_benign_slash_text() -> None:
         {"nic_address": "x"},
         {"adapter_address": "x"},
         {"hw_id": "x"},
+        {"device_id": "x"},
     ],
 )
 def test_sanitizer_rejects_identifier_key_synonyms(payload: dict[str, str]) -> None:
