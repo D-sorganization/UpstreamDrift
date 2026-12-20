@@ -109,6 +109,16 @@ class SimpleStepsSettings:
     verdict_labels: Mapping[str, str]
     continue_for_preview_label: str
 
+    def role_items(self) -> tuple[tuple[str, str], ...]:
+        """Configured ``(role key, label)`` pairs in settings-file order.
+
+        Precondition: ``roles`` is non-empty (enforced at load time).
+        Callers iterate this instead of reaching through ``roles``.
+        """
+        if not self.roles:
+            raise SimpleStepsError("roles must be a non-empty object")
+        return tuple(self.roles.items())
+
 
 @dataclass(frozen=True)
 class CameraAssignment:
