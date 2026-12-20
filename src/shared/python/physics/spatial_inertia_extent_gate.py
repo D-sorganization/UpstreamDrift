@@ -4,370 +4,65 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import math
-import posixpath
-from dataclasses import asdict, dataclass, replace
+from dataclasses import replace
 from typing import Any, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
 
-from src.shared.python.contracts import ContractViolationError
-
-EMPTY_SHA256: str = hashlib.sha256(b"").hexdigest()
-FRAME_ID: str = "z_up_rh"
-UNITS: str = "SI"
-TOL: float = 1.0e-12
-_MAX_CONTAINER_DEPTH: int = 64
-# No real rig link approaches 1e12 kg*m^2; larger moments only arise from
-# non-finite or overflowed arithmetic and are refused rather than propagated.
-_SI_INERTIA_CEILING_KGM2: float = 1.0e12
-_SMALLEST_NORMAL_M: float = float(np.finfo(np.float64).tiny)
-_HELD: tuple[str, ...] = (
-    "driver-head-460cc.xml",
-    "driver-head-460cc.stl",
-    "driver-head-460cc.obj",
+from ._spatial_gate_contracts import (
+    _SI_INERTIA_CEILING_KGM2,
+    _SMALLEST_NORMAL_M,
+    _VALID_EXTENT_STATUSES,
+    _VALID_GEOM_KINDS,
+    EMPTY_SHA256,
+    FRAME_ID,
+    TOL,
+    UNITS,
+    ExtentConversionParityError,
+    ExtentParityAudit,
+    FloatingBasePoseAudit,
+    HeldAssetBoundaryError,
+    InertiaTriangleInequalityError,
+    QuaternionManifoldError,
+    RightHandedFrameError,
+    SpatialGateContractError,
+    SpatialInertiaAudit,
+    SpatialRigorReceiptV1,
+    _frobenius_norm,
+    _is_held_16387,
+    _nz,
+    _real_array,
+    _real_float,
+    _req,
+    _scaled_asymmetry,
+    _validate_asset_relpath,
+    _validate_repo_relative_asset_path,
 )
-_HELD_STEM: str = "driver-head-460cc"
-_VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
-_VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
 
-
-class SpatialGateContractError(ContractViolationError):
-    """Raised when a spatial-inertia or extent gate contract is violated."""
-
-    def __init__(self, message: str, value: Any = None) -> None:
-        super().__init__("spatial-gate", message, value)
-
-
-class InertiaTriangleInequalityError(SpatialGateContractError):
-    """Raised when inertia violates the 3D principal-moment triangle law."""
-
-
-class ExtentConversionParityError(SpatialGateContractError):
-    """Raised when URDF full-extent to MJCF half-extent conversion drifts."""
-
-
-class HeldAssetBoundaryError(SpatialGateContractError):
-    """Raised when a #16387 held asset is accessed with allow_held_skip=False."""
-
-
-class RightHandedFrameError(SpatialGateContractError):
-    """Raised when a rotation matrix is non-orthogonal or det != +1."""
-
-
-class QuaternionManifoldError(SpatialGateContractError):
-    """Raised when a quaternion leaves the unit S^3 manifold."""
-
-
-def _req(
-    cond: bool,
-    msg: str,
-    exc: type[SpatialGateContractError] = SpatialGateContractError,
-    val: Any = None,
-) -> None:
-    if not cond:
-        raise exc(msg, val)
-
-
-def _nz(v: float) -> float:
-    return 0.0 if v == 0.0 else float(v)
-
-
-def _frobenius_norm(arr: NDArray[np.float64]) -> float:
-    """Return the Euclidean/Frobenius norm without squaring overflow/underflow."""
-    if arr.size == 0:
-        return 0.0
-    peak = float(np.max(np.abs(arr)))
-    if peak == 0.0:
-        return 0.0
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
-        return peak * float(np.linalg.norm(arr / peak))
-
-
-def _scaled_asymmetry(mat: NDArray[np.float64]) -> tuple[float, float]:
-    """Return (asymmetry, bound) with the bound scaled by ``||mat||_F``.
-
-    A bare absolute bound false-rejects roundoff-level asymmetry of large
-    inertias and false-admits magnitude-relative asymmetry of tiny ones.
-    """
-    with np.errstate(over="ignore", invalid="ignore"):
-        asym = float(np.max(np.abs(mat - mat.T))) if mat.size else 0.0
-    return asym, TOL * _frobenius_norm(mat)
-
-
-def _real_float(name: str, val: object) -> float:
-    _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    if not isinstance(val, (int, float, np.integer, np.floating)):
-        raise SpatialGateContractError(f"{name} must be a real scalar", val)
-    try:
-        num = float(val)
-    except OverflowError as exc:
-        raise SpatialGateContractError(f"{name} overflows float64", val) from exc
-    _req(math.isfinite(num), f"{name} must be finite", val=num)
-    return num
-
-
-def _contains_bool_element(
-    val: object,
-    _active: set[int] | None = None,
-    _depth: int = 0,
-) -> bool:
-    """Return True if val or any nested sequence element is a bool.
-
-    ``np.asarray`` silently promotes ``True`` to ``1.0`` inside a numeric
-    sequence, so bools must be refused by walking the raw input *before*
-    any array coercion runs. numpy coerces any integer-indexable object, not
-    only lists and tuples, so the walk follows the same surface; self
-    references and over-deep nesting fail closed instead of raising
-    ``RecursionError``.
-    """
-    if isinstance(val, (bool, np.bool_)):
-        return True
-    _req(
-        _depth <= _MAX_CONTAINER_DEPTH,
-        "input nests deeper than the contract allows",
-        val=val,
-    )
-    if isinstance(val, np.ndarray):
-        if val.dtype == np.bool_:
-            return True
-        if val.dtype != object:
-            return False
-        children: Any = val.flat
-    elif isinstance(val, (list, tuple, set, frozenset)):
-        children = val
-    elif (
-        hasattr(val, "__len__")
-        and hasattr(val, "__getitem__")
-        and not isinstance(val, (str, bytes, bytearray, dict))
-    ):
-        try:
-            children = [val[i] for i in range(len(val))]  # type: ignore[index]
-        except (TypeError, KeyError, IndexError):
-            return False
-    else:
-        return False
-    active = set() if _active is None else _active
-    key = id(val)
-    _req(key not in active, "input contains a cyclic container", val=val)
-    active.add(key)
-    try:
-        return any(
-            _contains_bool_element(item, active, _depth + 1) for item in children
-        )
-    finally:
-        active.discard(key)
-
-
-def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
-    _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    _req(
-        not _contains_bool_element(val),
-        f"{name} must not contain bool elements",
-        val=val,
-    )
-    try:
-        raw = np.asarray(val)
-    except (TypeError, ValueError) as exc:
-        # Ragged input raises before any dtype/shape guard can run, so it must be
-        # re-raised as the contract error instead of leaking a bare ValueError.
-        raise SpatialGateContractError(
-            f"{name} is not a homogeneous array", val
-        ) from exc
-    _req(raw.dtype not in (np.bool_, object), f"{name} bad dtype {raw.dtype}")
-    is_real = np.issubdtype(raw.dtype, np.number) and not np.issubdtype(
-        raw.dtype, np.complexfloating
-    )
-    _req(is_real, f"{name} must have real numeric dtype")
-    _req(raw.size > 0 and raw.shape == shape, f"{name} must have shape {shape}")
-    if np.issubdtype(raw.dtype, np.integer):
-        # Integers beyond +/-2**53 have no exact float64 counterpart, so the
-        # coercion below would silently round the caller's input instead of
-        # refusing it.
-        limit = 2**53
-        for label, extreme in (("max", int(raw.max())), ("min", int(raw.min()))):
-            _req(
-                -limit <= extreme <= limit,
-                f"{name} integer {label} {extreme} is not exactly "
-                "representable in float64",
-                val=extreme,
-            )
-    elif np.issubdtype(raw.dtype, np.floating):
-        _req(
-            raw.dtype.itemsize in (4, 8),
-            f"{name} dtype {raw.dtype} cannot round-trip through float64",
-            val=str(raw.dtype),
-        )
-    out = np.asarray(raw, dtype=np.float64)
-    _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
-    return out
-
-
-def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
-    """Validate that asset_relpath is a clean, printable, trimmed string."""
-    if not isinstance(asset_relpath, str):
-        raise SpatialGateContractError(f"{prefix}bad path")
-    _req(bool(asset_relpath.strip()), f"{prefix}bad path")
-    _req(
-        asset_relpath == asset_relpath.strip(),
-        f"{prefix}asset_relpath must not have leading or trailing whitespace",
-        val=asset_relpath,
-    )
-    _req(
-        asset_relpath.isprintable(),
-        f"{prefix}asset_relpath must not contain control characters",
-        val=asset_relpath,
-    )
-    return asset_relpath
-
-
-def _validate_repo_relative_asset_path(asset_relpath: str) -> None:
-    """Refuse paths whose Windows resolution escapes the repository.
-
-    Parent segments, absolute POSIX paths, drive letters, UNC shares, 8.3
-    short-name aliases, NTFS alternate data streams (``file:stream``) and
-    trailing-dot/space component spellings all let a caller name an asset
-    that is not the file the receipt records, so they are contract
-    violations rather than holds.
-    """
-    raw = asset_relpath.strip().replace("\\", "/")
-    _req(not raw.startswith("/"), "asset_relpath must be repo-relative", val=raw)
-    drive = len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":"
-    _req(not drive, "asset_relpath must not carry a drive letter", val=raw)
-    parts = raw.split("/")
-    _req(
-        ".." not in parts,
-        "asset_relpath must not contain parent segments",
-        val=raw,
-    )
-    for part in parts:
-        _req(
-            ":" not in part,
-            "asset_relpath must not use an NTFS alternate data stream",
-            val=raw,
-        )
-        if part not in (".", ".."):
-            _req(
-                part == part.rstrip(". "),
-                "asset_relpath must not end a component with a dot or space",
-                val=raw,
-            )
-        stem = part.partition(".")[0]
-        if "~" in stem and stem.rpartition("~")[2].isdigit():
-            raise SpatialGateContractError(
-                "asset_relpath must not use a Windows 8.3 short-name alias",
-                part,
-            )
-
-
-def _windows_component(component: str) -> str:
-    """Return the name Windows opens for one path component.
-
-    Win32 drops everything from the first ``:`` (an NTFS alternate data stream
-    such as ``::$DATA``) and then strips trailing dots and spaces, so
-    ``driver-head-460cc.xml.`` and ``driver-head-460cc.xml::$DATA`` both open
-    ``driver-head-460cc.xml``.
-    """
-    return component.partition(":")[0].rstrip(". ")
-
-
-def _is_held_16387(asset_relpath: str) -> bool:
-    """Return True if asset_relpath refers to the #16387 held driver-head-460cc asset.
-
-    Normalizes separators, case, ``..`` segments, and underscore variants, then
-    reduces every component to the name Windows would open (no ``:stream``
-    suffix, no trailing dots or spaces). The asset is held whenever any
-    component's stem (the text before its first dot) is ``driver-head-460cc``,
-    which covers ``.xml``, ``.stl``, ``.obj``, ``.urdf`` and ``.mjcf.xml``.
-    Refuses whitespace edges and control characters via
-    ``_validate_asset_relpath``.
-    """
-    clean = _validate_asset_relpath(asset_relpath)
-    raw = clean.strip().replace("\\", "/").lower().replace("_", "-")
-    if len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":":
-        raw = raw[2:]
-    norm = posixpath.normpath(raw)
-    # Check the raw segments as well: a trailing ``..`` collapses the held file
-    # out of the normalized path, yet opening the path still reads that file.
-    parts = [_windows_component(part) for part in (*raw.split("/"), *norm.split("/"))]
-    if any(part.partition(".")[0] == _HELD_STEM for part in parts):
-        return True
-    return any("/".join(norm.split("/")).endswith(t) for t in _HELD)
-
-
-@dataclass(frozen=True, slots=True)
-class SpatialInertiaAudit:
-    """Result of validating a rigid-body 3D spatial inertia tensor."""
-
-    link_name: str
-    mass_kg: float
-    principal_moments_kgm2: tuple[float, float, float]
-    triangle_margin_kgm2: float
-    passed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ExtentParityAudit:
-    """Result of verifying URDF full-extent to MJCF half-extent parity."""
-
-    asset_relpath: str
-    geom_kind: str
-    status: Literal["VERIFIED", "SKIPPED_STANDING_HOLD"]
-    max_abs_err_m: float
-
-
-@dataclass(frozen=True, slots=True)
-class FloatingBasePoseAudit:
-    """Result of validating an SE(3) floating-base pose in z_up_rh / SI."""
-
-    position_m: tuple[float, float, float]
-    quat_wxyz: tuple[float, float, float, float]
-    quat_norm: float
-    frame_id: str
-    units: str
-
-
-@dataclass(frozen=True, slots=True)
-class SpatialRigorReceiptV1:
-    """Tamper-evident canonical JSON receipt for spatial rigor audits."""
-
-    schema_version: str
-    coordinate_frame: str
-    units: str
-    inertia_audits: tuple[SpatialInertiaAudit, ...]
-    extent_audits: tuple[ExtentParityAudit, ...]
-    rotational_ke_samples_j: tuple[float, ...]
-    active_holds: tuple[str, ...]
-    epic_ready_to_close: bool
-    receipt_sha256: str
-
-    def canonical_payload(self) -> dict[str, Any]:
-        """Return the canonical dictionary excluding the digest field."""
-        d = asdict(self)
-        d.pop("receipt_sha256", None)
-        d["inertia_audits"] = [
-            {
-                **ia,
-                "mass_kg": _nz(ia["mass_kg"]),
-                "principal_moments_kgm2": [
-                    _nz(m) for m in ia["principal_moments_kgm2"]
-                ],
-                "triangle_margin_kgm2": _nz(ia["triangle_margin_kgm2"]),
-            }
-            for ia in d["inertia_audits"]
-        ]
-        d["extent_audits"] = [
-            {**ea, "max_abs_err_m": _nz(ea["max_abs_err_m"])}
-            for ea in d["extent_audits"]
-        ]
-        d["rotational_ke_samples_j"] = [_nz(v) for v in self.rotational_ke_samples_j]
-        return d
-
-    def to_canonical_json(self) -> str:
-        """Serialize the canonical payload as RFC-8259 sorted JSON."""
-        return json.dumps(self.canonical_payload(), sort_keys=True, allow_nan=False)
+__all__ = [
+    "EMPTY_SHA256",
+    "FRAME_ID",
+    "TOL",
+    "UNITS",
+    "ExtentConversionParityError",
+    "ExtentParityAudit",
+    "FloatingBasePoseAudit",
+    "HeldAssetBoundaryError",
+    "InertiaTriangleInequalityError",
+    "QuaternionManifoldError",
+    "RightHandedFrameError",
+    "SpatialGateContractError",
+    "SpatialInertiaAudit",
+    "SpatialRigorReceiptV1",
+    "build_spatial_rigor_receipt",
+    "compute_rotated_rotational_ke_j",
+    "validate_floating_base_pose",
+    "validate_spatial_inertia",
+    "verify_spatial_receipt_digest",
+    "verify_urdf_mjcf_extent_parity",
+]
 
 
 def _realizable_principal_moments(
@@ -384,7 +79,7 @@ def _realizable_principal_moments(
     meaningful for a near-lamina tensor.
     """
     try:
-        with np.errstate(over="ignore", invalid="ignore"):
+        with np.errstate(all="ignore"):
             eig = np.linalg.eigvalsh(0.5 * inertia + 0.5 * inertia.T)
     except np.linalg.LinAlgError as exc:
         raise SpatialGateContractError(
@@ -448,7 +143,7 @@ def validate_spatial_inertia(
             "com_offset_m is required when inertia_frame='link_origin'",
         )
         offset = _real_array("com_offset_m", com_offset_m, (3,))
-        with np.errstate(over="ignore", invalid="ignore"):
+        with np.errstate(all="ignore"):
             shift = mass * (
                 float(offset @ offset) * np.eye(3, dtype=np.float64)
                 - np.outer(offset, offset)
@@ -512,7 +207,7 @@ def verify_urdf_mjcf_extent_parity(
         msg = f"Standing-hold #16387 asset refused: {asset_relpath}"
         _req(allow_held_skip, msg, HeldAssetBoundaryError)
         return ExtentParityAudit(asset_relpath, geom_kind, "SKIPPED_STANDING_HOLD", 0.0)
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
+    with np.errstate(all="ignore"):
         exp = (
             0.5 * urdf
             if geom_kind == "box"
@@ -547,10 +242,10 @@ def compute_rotated_rotational_ke_j(
     rot = _real_array("rotation_wb", rotation_wb, (3, 3))
     inertia_b = _real_array("inertia_body_kgm2", inertia_body_kgm2, (3, 3))
     omega_w = _real_array("omega_world_rad_s", omega_world_rad_s, (3,))
-    with np.errstate(over="ignore", invalid="ignore"):
+    with np.errstate(all="ignore"):
         ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3, dtype=np.float64))))
     _req(ortho_err <= TOL, f"not orthogonal ({ortho_err})", RightHandedFrameError)
-    with np.errstate(over="ignore", invalid="ignore"):
+    with np.errstate(all="ignore"):
         det_r = float(np.linalg.det(rot))
     msg = f"rotation_wb must be right-handed SO(3) (det={det_r})"
     _req(abs(det_r - 1.0) <= TOL, msg, RightHandedFrameError, det_r)
@@ -560,7 +255,7 @@ def compute_rotated_rotational_ke_j(
     # return positive energy for one omega and negative for another), so the
     # realizability precondition is enforced before any energy is computed.
     _realizable_principal_moments(inertia_b, "inertia_body_kgm2")
-    with np.errstate(over="ignore", invalid="ignore"):
+    with np.errstate(all="ignore"):
         ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
         omega_b = rot.T @ omega_w
         ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
@@ -599,8 +294,14 @@ def validate_floating_base_pose(
     ``q_w >= 0`` hemisphere, with a first-nonzero-positive tie-break when
     ``q_w == 0``, so one pose has exactly one receipt digest.
     """
-    _req(frame_id == FRAME_ID, f"frame_id must be {FRAME_ID!r}, got {frame_id!r}")
-    _req(units == UNITS, f"units must be {UNITS!r}, got {units!r}")
+    _req(
+        isinstance(frame_id, str) and frame_id == FRAME_ID,
+        f"frame_id must be {FRAME_ID!r}, got {frame_id!r}",
+    )
+    _req(
+        isinstance(units, str) and units == UNITS,
+        f"units must be {UNITS!r}, got {units!r}",
+    )
     pos = _real_array("position_m", position_m, (3,))
     quat = _real_array("quat_wxyz", quat_wxyz, (4,))
     qnorm = _frobenius_norm(quat)
@@ -653,7 +354,13 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
         val=vals,
     )
     l1, l2, l3 = vals
-    with np.errstate(over="ignore", invalid="ignore"):
+    _req(
+        l3 <= _SI_INERTIA_CEILING_KGM2,
+        f"receipt: principal moment {l3} exceeds the SI ceiling "
+        f"{_SI_INERTIA_CEILING_KGM2} for {name}",
+        val=l3,
+    )
+    with np.errstate(all="ignore"):
         actual_margin = l1 - (l3 - l2)
     scale = l3
     _req(
@@ -817,8 +524,11 @@ def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
         return False
     try:
         _req(
-            receipt.schema_version == "spatial_rigor_receipt_v1"
+            isinstance(receipt.schema_version, str)
+            and receipt.schema_version == "spatial_rigor_receipt_v1"
+            and isinstance(receipt.coordinate_frame, str)
             and receipt.coordinate_frame == FRAME_ID
+            and isinstance(receipt.units, str)
             and receipt.units == UNITS,
             "receipt metadata mismatch",
         )

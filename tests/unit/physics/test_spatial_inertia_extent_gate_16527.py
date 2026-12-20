@@ -1426,3 +1426,136 @@ def test_audit3028b_subnormal_extents_rejected_under_errstate() -> None:
             [5.0e-324, 5.0e-324, 5.0e-324],
             asset_relpath="assets/box.xml",
         )
+
+
+@pytest.mark.parametrize(
+    "oversized_moments",
+    [
+        (1.0e13, 1.0e13, 1.0e13),
+        (1.0e308, 1.0e308, 1.0e308),
+    ],
+    ids=["above-si-ceiling", "near-float64-max"],
+)
+def test_receipt_refuses_principal_moments_above_si_ceiling(
+    oversized_moments: tuple[float, float, float],
+) -> None:
+    """Receipt layer must enforce the same SI inertia ceiling as the public API."""
+    l1, l2, l3 = oversized_moments
+    forged = (
+        SpatialInertiaAudit("link", 1.0, oversized_moments, l1 - (l3 - l2), True),
+    )
+    extent = (ExtentParityAudit("assets/box.xml", "box", "VERIFIED", 0.0),)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=forged,
+            extent_audits=extent,
+            rotational_ke_samples_j=(0.0,),
+        )
+    draft = SpatialRigorReceiptV1(
+        "spatial_rigor_receipt_v1",
+        FRAME_ID,
+        UNITS,
+        forged,
+        extent,
+        (0.0,),
+        (),
+        True,
+        "",
+    )
+    sealed = replace(
+        draft,
+        receipt_sha256=hashlib.sha256(
+            draft.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged receipt above SI ceiling verified True for {oversized_moments}",
+    )
+
+
+def test_non_string_pose_frame_units_and_receipt_metadata_refused() -> None:
+    """Size-1/multi-element ndarrays must be refused as frame_id, units, and receipt metadata."""
+    pos = [0.0, 0.0, 1.0]
+    quat = [1.0, 0.0, 0.0, 0.0]
+    for bad_frame in (
+        np.array([FRAME_ID]),
+        np.array([FRAME_ID, FRAME_ID]),
+    ):
+        with pytest.raises(SpatialGateContractError):
+            validate_floating_base_pose(pos, quat, frame_id=cast(Any, bad_frame))
+    for bad_units in (
+        np.array([UNITS]),
+        np.array([UNITS, UNITS]),
+    ):
+        with pytest.raises(SpatialGateContractError):
+            validate_floating_base_pose(pos, quat, units=cast(Any, bad_units))
+
+    honest = build_spatial_rigor_receipt(
+        inertia_audits=(
+            SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),
+        ),
+        extent_audits=(ExtentParityAudit("assets/box.xml", "box", "VERIFIED", 0.0),),
+        rotational_ke_samples_j=(0.0,),
+    )
+    for bad_meta in (
+        {"schema_version": cast(Any, np.array(["spatial_rigor_receipt_v1"]))},
+        {"coordinate_frame": cast(Any, np.array([FRAME_ID, FRAME_ID]))},
+        {"units": cast(Any, np.array([UNITS, UNITS]))},
+    ):
+        forged = replace(honest, **bad_meta)
+        _check(
+            verify_spatial_receipt_digest(forged) is False,
+            f"Non-string receipt metadata verified True: {bad_meta!r}",
+        )
+
+
+def test_valid_small_scale_physics_survives_strict_errstate_underflow() -> None:
+    """Valid small-scale inputs must not leak FloatingPointError under errstate(all='raise')."""
+    tiny_inertia = np.eye(3, dtype=np.float64) * 1.0e-308
+    tiny_rot = np.array(
+        [[1.0, -1.0e-200, 0.0], [1.0e-200, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    with np.errstate(all="raise"):
+        tiny_audit = validate_spatial_inertia("tiny", 1.0, tiny_inertia)
+        _check(tiny_audit.passed is True, "Tiny realizable inertia should pass")
+        shift_audit = validate_spatial_inertia(
+            "link",
+            1.0,
+            np.eye(3, dtype=np.float64) * 0.1,
+            com_offset_m=np.array([1.0e-200, 0.0, 0.0], dtype=np.float64),
+            inertia_frame="link_origin",
+        )
+        _check(shift_audit.passed is True, "Tiny CoM offset should pass")
+        ke_rot = compute_rotated_rotational_ke_j(
+            tiny_rot, np.eye(3, dtype=np.float64) * 0.1, [1.0, 0.0, 0.0]
+        )
+        _check(abs(ke_rot - 0.05) <= 1.0e-12, f"Unexpected KE: {ke_rot}")
+        ke_tiny_omega = compute_rotated_rotational_ke_j(
+            np.eye(3, dtype=np.float64),
+            np.eye(3, dtype=np.float64) * 0.1,
+            [1.0e-200, 0.0, 0.0],
+        )
+        _check(ke_tiny_omega == 0.0, f"Unexpected underflow KE: {ke_tiny_omega}")
+
+
+def test_scalar_real_float_refuses_lossy_int_and_float16() -> None:
+    """Scalar float64 coercion must match array precision checks (no >2**53 int or float16)."""
+    eye = np.eye(3, dtype=np.float64) * 0.1
+    inertia = (SpatialInertiaAudit("link", 1.0, (0.1, 0.1, 0.15), 0.05, True),)
+    extent = (ExtentParityAudit("assets/box.xml", "box", "VERIFIED", 0.0),)
+
+    exact = validate_spatial_inertia("link", cast(Any, 2**53), eye)
+    _check(exact.mass_kg == float(2**53), "Exact 2**53 mass should be accepted")
+
+    for bad_scalar in (2**53 + 1, -(2**53 + 1), np.float16(1.5)):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia("link", cast(Any, bad_scalar), eye)
+    for bad_ke in (2**53 + 1, np.float16(1.0)):
+        with pytest.raises(SpatialGateContractError):
+            build_spatial_rigor_receipt(
+                inertia_audits=inertia,
+                extent_audits=extent,
+                rotational_ke_samples_j=(cast(Any, bad_ke),),
+            )
