@@ -139,35 +139,8 @@ def _receipt_nonnegative(value: object, field: str) -> float:
     return number
 
 
-def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
-    """Recompute the R11 (#12691) impact-window verdict from raw values.
-
-    Preconditions (``ValueError`` otherwise): ``receipt`` is a mapping with
-    the pinned provenance tags (:data:`RECEIPT_SCHEMA`,
-    :data:`RECEIPT_COORDINATE_FRAME`, :data:`RECEIPT_UNITS`), a ``bundle``
-    whose ``dt_s`` the ``impact_window.window_s_from_impact`` horizon spans
-    by at least two frames, a ``shaft_spec`` block matching the canonical
-    R11 shaft model (:data:`RECEIPT_SHAFT_SPEC_SHA256`) and a matching
-    ``shaft_spec_sha256``, and a ``receipt_sha256`` seal over the rest of
-    the document (RFC-8259 canonical JSON, :data:`EMPTY_SHA256` refused).
-    The ``engines`` cover exactly :data:`CHAIN_ENGINES` with str names, the
-    ``max_clubhead_deflection_m`` scale lies inside the physical envelope
-    [:data:`RECEIPT_MIN_SCALE_M`, :data:`RECEIPT_MAX_SCALE_M`] m, per-engine
-    deflection differences and coordinate errors are finite non-negative
-    JSON numbers with the MuJoCo self-difference exactly 0.0 and no
-    coordinate error above :data:`RECEIPT_MAX_COORDINATE_RAD`, and a
-    ``refusal`` string names Simscape and no chain engine. A recorded
-    ``"pass": false`` or ``"verdict": "fail"`` that contradicts a passing
-    recompute is a provenance error, not a silent flip.
-
-    Postcondition: ``pass`` is ``True`` only when every engine is within
-    both deflection bounds (absolute and relative to the peak deflection)
-    and the coordinate bound; every reported ``relative_difference`` is
-    finite and non-negative (``-0.0`` normalized); each engine entry reports
-    its own within-tolerance flag.
-    """
-    if not isinstance(receipt, Mapping):
-        raise ValueError("receipt must be a mapping (r11_chain_receipt)")
+def _check_provenance_tags(receipt: Mapping[str, Any]) -> None:
+    """Refuse stale or provenance-free documents (schema/frame/unit pins)."""
     for tag, pinned in (
         ("schema", RECEIPT_SCHEMA),
         ("coordinate_frame", RECEIPT_COORDINATE_FRAME),
@@ -178,6 +151,17 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
                 f"r11_chain_receipt.{tag} must be {pinned!r}, "
                 f"got {receipt.get(tag)!r} (stale or provenance-free receipt)"
             )
+
+
+def _check_window_engines_refusal(
+    receipt: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """Validate the impact-window/engines shape and the refusal string.
+
+    Returns the ``(window, engines)`` mappings after requiring exactly
+    :data:`CHAIN_ENGINES` (plain-str names) and a strict-UTF-8 ``refusal``
+    that names Simscape and no chain engine.
+    """
     window = receipt.get("impact_window")
     if not isinstance(window, Mapping):
         raise ValueError("r11_chain_receipt.impact_window must be a mapping")
@@ -206,6 +190,19 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError(
             "r11_chain_receipt.refusal must name simscape and no chain engine"
         )
+    return window, engines
+
+
+def _check_window_horizon(
+    receipt: Mapping[str, Any], window: Mapping[str, Any]
+) -> float:
+    """Require a two-frame impact horizon; return ``bundle.dt_s``.
+
+    The committed R11 run never recorded ``impact_window.frame_count``, so the
+    verifier derives the bound from ``window_s_from_impact`` and ``dt_s``
+    instead of fabricating a count; an explicit ``frame_count`` (when present)
+    must be an integer >= 2.
+    """
     bundle = receipt.get("bundle")
     if not isinstance(bundle, Mapping):
         raise ValueError("r11_chain_receipt.bundle must be a mapping")
@@ -247,6 +244,13 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
             "r11_chain_receipt.impact_window.window_s_from_impact must cover "
             f"at least two frames at bundle.dt_s={dt_s!r} s (got {implied_frames})"
         )
+    return dt_s
+
+
+def _check_scale_and_shaft_spec(
+    receipt: Mapping[str, Any], window: Mapping[str, Any], dt_s: float
+) -> float:
+    """Return the deflection scale after the envelope and spec-digest pins."""
     scale = _receipt_number(
         window.get("max_clubhead_deflection_m"),
         "impact_window.max_clubhead_deflection_m",
@@ -273,6 +277,18 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
             "r11_chain_receipt.shaft_spec does not match the canonical R11 "
             "shaft model (stale shaft spec or forged digest)"
         )
+    return scale
+
+
+def _recompute_engine_verdicts(
+    engines: Mapping[str, Any], scale: float
+) -> tuple[dict[str, Any], bool]:
+    """Recompute the per-engine tolerances; return the verdict entries.
+
+    Each entry carries the finite (and ``-0.0``-normalized) differences, the
+    recomputed ``relative_difference`` and its own ``within_tolerance`` flag;
+    the tuple's second element is the conjunction over all engines.
+    """
     verdict_engines: dict[str, Any] = {}
     all_within = True
     for name in sorted(CHAIN_ENGINES):
@@ -318,6 +334,11 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
             "coordinate_error_rad": coordinate,
             "within_tolerance": within,
         }
+    return verdict_engines, all_within
+
+
+def _check_seal(receipt: Mapping[str, Any]) -> None:
+    """Require a well-formed ``receipt_sha256`` over the rest of the document."""
     seal = _sha256_hex(receipt.get("receipt_sha256"), "receipt_sha256")
     body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
     if hashlib.sha256(_canonical_receipt_json(body)).hexdigest() != seal:
@@ -325,6 +346,12 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
             "r11_chain_receipt.receipt_sha256 does not seal the receipt "
             "(tampered or stale evidence document)"
         )
+
+
+def _check_recorded_fail_contradiction(
+    receipt: Mapping[str, Any], all_within: bool
+) -> None:
+    """Fail closed when a recorded fail contradicts a passing recompute."""
     recorded_verdict = receipt.get("verdict")
     recorded_fail = receipt.get("pass") is False or (
         type(recorded_verdict) is str and recorded_verdict.strip().lower() == "fail"
@@ -334,6 +361,44 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
             "r11_chain_receipt records a fail while the raw values recompute "
             "to pass (provenance contradiction, #16962)"
         )
+
+
+def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    """Recompute the R11 (#12691) impact-window verdict from raw values.
+
+    Preconditions (``ValueError`` otherwise): ``receipt`` is a mapping with
+    the pinned provenance tags (:data:`RECEIPT_SCHEMA`,
+    :data:`RECEIPT_COORDINATE_FRAME`, :data:`RECEIPT_UNITS`), a ``bundle``
+    whose ``dt_s`` the ``impact_window.window_s_from_impact`` horizon spans
+    by at least two frames, a ``shaft_spec`` block matching the canonical
+    R11 shaft model (:data:`RECEIPT_SHAFT_SPEC_SHA256`) and a matching
+    ``shaft_spec_sha256``, and a ``receipt_sha256`` seal over the rest of
+    the document (RFC-8259 canonical JSON, :data:`EMPTY_SHA256` refused).
+    The ``engines`` cover exactly :data:`CHAIN_ENGINES` with str names, the
+    ``max_clubhead_deflection_m`` scale lies inside the physical envelope
+    [:data:`RECEIPT_MIN_SCALE_M`, :data:`RECEIPT_MAX_SCALE_M`] m, per-engine
+    deflection differences and coordinate errors are finite non-negative
+    JSON numbers with the MuJoCo self-difference exactly 0.0 and no
+    coordinate error above :data:`RECEIPT_MAX_COORDINATE_RAD`, and a
+    ``refusal`` string names Simscape and no chain engine. A recorded
+    ``"pass": false`` or ``"verdict": "fail"`` that contradicts a passing
+    recompute is a provenance error, not a silent flip.
+
+    Postcondition: ``pass`` is ``True`` only when every engine is within
+    both deflection bounds (absolute and relative to the peak deflection)
+    and the coordinate bound; every reported ``relative_difference`` is
+    finite and non-negative (``-0.0`` normalized); each engine entry reports
+    its own within-tolerance flag.
+    """
+    if not isinstance(receipt, Mapping):
+        raise ValueError("receipt must be a mapping (r11_chain_receipt)")
+    _check_provenance_tags(receipt)
+    window, engines = _check_window_engines_refusal(receipt)
+    dt_s = _check_window_horizon(receipt, window)
+    scale = _check_scale_and_shaft_spec(receipt, window, dt_s)
+    verdict_engines, all_within = _recompute_engine_verdicts(engines, scale)
+    _check_seal(receipt)
+    _check_recorded_fail_contradiction(receipt, all_within)
     return {
         "pass": all_within,
         "scale_m": scale,
