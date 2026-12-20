@@ -598,7 +598,7 @@ def verify_drake_pinocchio_parity(
 
 
 def audit_viewer_no_local_constants(py_source: str) -> None:
-    """Reject inline hex color literals or 3-tuple RGB/radius constants in viewer."""
+    """Reject inline hex color literals or 3-/4-tuple RGB(A)/radius constants."""
     if not isinstance(py_source, str):
         raise TypeError("py_source must be a string")
     try:
@@ -641,9 +641,11 @@ def audit_viewer_no_local_constants(py_source: str) -> None:
                 seg = ast.get_source_segment(py_source, node)
                 if seg and _HEX_INT.fullmatch(seg.strip().replace("_", "")):
                     raise MeshCatAppearanceContractError(f"0xRRGGBB forbidden: {seg}")
-        elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 3:
+        elif isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) in (3, 4):
             if all(_is_number_constant(e) for e in node.elts):
-                raise MeshCatAppearanceContractError("Hard-coded 3-tuple forbidden")
+                raise MeshCatAppearanceContractError(
+                    "Hard-coded 3-tuple/4-tuple forbidden"
+                )
         elif isinstance(node, ast.JoinedStr):
             parts: list[str] = []
             for value in node.values:

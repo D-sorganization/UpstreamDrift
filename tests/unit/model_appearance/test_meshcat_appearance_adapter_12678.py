@@ -634,6 +634,20 @@ def test_ast_audit_rejects_alpha_hex_int_and_short_rgba_literals(
         maa.audit_viewer_no_local_constants(snippet)
 
 
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "SKIN_RGBA = (0.80, 0.62, 0.50, 1.0)\n",
+        "SKIN_RGBA = [0.80, 0.62, 0.50, 1.0]\n",
+        "SKIN_RGBA = (255, 0, 0, 255)\n",
+        "SKIN_RGBA = (-0.80, 0.62, 0.50, -1.0)\n",
+    ],
+)
+def test_ast_audit_rejects_hardcoded_rgba_4tuple_and_list(snippet: str) -> None:
+    with pytest.raises(ValueError):
+        maa.audit_viewer_no_local_constants(snippet)
+
+
 def test_ast_audit_still_accepts_non_color_three_letter_words() -> None:
     maa.audit_viewer_no_local_constants("MSG = 'add'\n")
     maa.audit_viewer_no_local_constants('MSG = f"value: {x}"\n')
