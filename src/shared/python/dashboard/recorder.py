@@ -84,6 +84,7 @@ class GenericPhysicsRecorder(
         self._reset_buffers()
 
     def set_analysis_config(self, config: dict[str, Any]) -> None:
+        """Merge analysis settings and reallocate buffers when already allocated."""
         if config is None:
             raise ValueError("config must be provided")
         self.analysis_config.update(config)
@@ -252,14 +253,17 @@ class GenericPhysicsRecorder(
         return str(uuid.uuid4())
 
     def start(self) -> None:
+        """Begin recording samples into the allocated buffers."""
         self.is_recording = True
         logger.info("Recording started.")
 
     def stop(self) -> None:
+        """Stop recording; recorded samples stay available until reset."""
         self.is_recording = False
         logger.info("Recording stopped. Recorded %d frames.", self.current_idx)
 
     def reset(self) -> None:
+        """Clear recorded data and biomechanics state under a fresh run id."""
         self._reset_buffers()
         self.run_id = self._generate_run_id()
         if self._biomechanics_recorder is not None:
