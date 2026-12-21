@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
+from typing import cast
 
 import numpy as np
 import pytest
 
 from src.shared.python.motion_matching import opensim_inertia_gate as oig
+
+pytestmark = pytest.mark.unit
 
 
 def _fixture_segments() -> tuple[oig.SegmentInertiaSpec, ...]:
@@ -184,6 +189,38 @@ def test_scale_bounds_and_frame_rejected() -> None:
             target_total_mass_kg=21.0,
             frame_id="y_up_rh",
         )
+
+
+_UNHASHABLE_DEFAULT_TYPES = (dict, list, set, bytearray, MappingProxyType)
+
+
+def test_no_unhashable_dataclass_defaults_module_wide() -> None:
+    # Python 3.11 dataclasses reject unhashable field defaults at class creation,
+    # so a MappingProxyType default makes the module un-importable there.
+    offenders: list[str] = []
+    for obj in vars(oig).values():
+        if not isinstance(obj, type) or not dataclasses.is_dataclass(obj):
+            continue
+        for name, f in obj.__dataclass_fields__.items():
+            if f.default is dataclasses.MISSING:
+                continue
+            if isinstance(f.default, _UNHASHABLE_DEFAULT_TYPES):
+                offenders.append(f"{obj.__name__}.{name}")
+    assert offenders == []
+
+
+def test_marker_gate_policy_mapping_default_is_factory_produced() -> None:
+    f = oig.MarkerGatePolicy.__dataclass_fields__["event_max_rms_m"]
+    assert f.default is dataclasses.MISSING
+    assert f.default_factory is not dataclasses.MISSING
+    policy = oig.MarkerGatePolicy()
+    assert dict(policy.event_max_rms_m) == dict(oig.DEFAULT_EVENT_LIMITS_M)
+    mutable = cast("dict[str, float]", policy.event_max_rms_m)
+    with pytest.raises(TypeError):
+        mutable["address"] = 0.0
+    coerced = oig.MarkerGatePolicy(event_max_rms_m={"address": 0.5})
+    assert isinstance(coerced.event_max_rms_m, MappingProxyType)
+    assert dict(coerced.event_max_rms_m) == {"address": 0.5}
 
 
 def test_ast_zero_bare_assert_and_zero_print_in_module() -> None:

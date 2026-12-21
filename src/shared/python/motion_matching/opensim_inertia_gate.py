@@ -11,7 +11,7 @@ import json
 import math
 from collections import deque
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import cast
 
@@ -182,8 +182,8 @@ class MarkerGatePolicy:
     max_overall_rms_m: float = 0.020
     max_segment_rms_m: float = 0.025
     max_peak_m: float = 0.045
-    event_max_rms_m: Mapping[str, float] = MappingProxyType(
-        dict(DEFAULT_EVENT_LIMITS_M)
+    event_max_rms_m: Mapping[str, float] = field(
+        default_factory=lambda: MappingProxyType(dict(DEFAULT_EVENT_LIMITS_M))
     )
 
     def __post_init__(self) -> None:
