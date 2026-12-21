@@ -55,15 +55,29 @@ class CaptureFields(Protocol):
     """The capture controls the form rows are built from (read-only)."""
 
     @property
-    def mode_combo(self) -> QWidget: ...
+    def mode_combo(self) -> QWidget:
+        """Capture resolution and frame rate chooser."""
+        ...
+
     @property
-    def views_edit(self) -> QWidget: ...
+    def views_edit(self) -> QWidget:
+        """Camera angle filter field."""
+        ...
+
     @property
-    def exposure_edit(self) -> QWidget: ...
+    def exposure_edit(self) -> QWidget:
+        """Shutter time field."""
+        ...
+
     @property
-    def gain_edit(self) -> QWidget: ...
+    def gain_edit(self) -> QWidget:
+        """Sensor amplification field."""
+        ...
+
     @property
-    def auto_exposure_combo(self) -> QWidget: ...
+    def auto_exposure_combo(self) -> QWidget:
+        """Automatic shutter chooser."""
+        ...
 
 
 @lru_cache(maxsize=1)

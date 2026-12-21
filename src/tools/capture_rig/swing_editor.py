@@ -49,11 +49,13 @@ class CropCanvas(ImageCanvas):
         )
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Remember where a left-button crop drag starts."""
         if event is not None and event.button() == Qt.MouseButton.LeftButton:
             self._start = self.image_point_from_widget(event.position().toPoint())
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Finish a crop drag and report the dragged rectangle."""
         if event is not None and self._start is not None:
             end = self.image_point_from_widget(event.position().toPoint())
             if end is not None:
@@ -171,6 +173,7 @@ class SwingEditor(QDialog):
             show_coaching(self.root, self, self._current)
 
     def current_edit(self) -> ViewEdit:
+        """The frame range and crop now entered for the view being edited."""
         crop = CropRect(
             **{name: field.value() for name, field in self.crop_fields.items()}
         )
@@ -238,6 +241,7 @@ class SwingEditor(QDialog):
         self._show_frame(self.slider.value())
 
     def set_crop(self, crop: CropRect | None) -> None:
+        """Show ``crop`` in the crop fields; ``None`` means the whole image."""
         if self._reader is None:
             return
         crop = crop or CropRect(
@@ -251,6 +255,7 @@ class SwingEditor(QDialog):
         self._redraw()
 
     def reset_view(self) -> None:
+        """Select every frame and the whole image again."""
         self.first.setValue(0)
         self.last.setValue(self.slider.maximum())
         self.set_crop(None)
@@ -315,6 +320,7 @@ class SwingEditor(QDialog):
         self.play.setText("&Play selection")
 
     def save(self) -> bool:
+        """Write the selection to the session; ``False`` with the reason shown."""
         try:
             recipe = self._recipe()
             save_edits(self.root, recipe)
@@ -329,6 +335,7 @@ class SwingEditor(QDialog):
         return True
 
     def closeEvent(self, event: QCloseEvent | None) -> None:  # noqa: N802
+        """Refuse to close mid-export and ask before discarding unsaved changes."""
         if event is None:
             return
         if not self.exporter.can_close():
@@ -359,4 +366,5 @@ class SwingEditor(QDialog):
         event.accept()
 
     def reject(self) -> None:
+        """Escape closes through the same unsaved-change check as the window."""
         self.close()  # Escape follows the same unsaved-change policy.
