@@ -140,6 +140,25 @@ the exported record must use the fixed field set, and its quality, anchor count,
 offsets, drift and uncertainty fields must agree. Contradictory hand-built
 records are refused before export.
 
+The timing record must also carry its `quality` for every verdict, not only
+`complete`: the Stop summary (`summary.py`) renders `imu["timing"]["quality"]`
+whatever the verdict is, so a degraded block without it exported a document the
+rig's own consumer raised `KeyError` on. `_frozen_timing` now refuses a record
+without `quality` (including the empty record and the omitted one), while the
+measurement fields a quality does not imply stay optional —
+`anchored_1tap_offset_only` requires one offset map and a non-`None`
+`offset_uncertainty_s`, and the two-tap quality requires two offset maps, a
+non-`None` `drift_s_per_s` and a positive `anchor_span_s`. A quality word can
+therefore no longer be claimed without its own evidence, and the minimum
+degraded shape (`{"quality": "unanchored"}`) still renders on the stop screen.
+Both directions were written red first
+(`test_a_quality_less_timing_record_is_refused_for_every_verdict`,
+`test_a_partial_record_with_quality_only_still_renders`).
+
+`SPEC.md:2766` and `docs/development/DEVELOPMENT_LOG.md:1417` reword a shipped row owned by
+#16857. The scrub cannot be completed without it — the tree-wide guard would otherwise stay red —
+so this change deliberately edits that row rather than collating it, and records it here.
+
 Five residuals from the review are about what an incomplete or hostile input is allowed to
 _prove_, not about what it is allowed to contain. Each was written red first and passes now:
 

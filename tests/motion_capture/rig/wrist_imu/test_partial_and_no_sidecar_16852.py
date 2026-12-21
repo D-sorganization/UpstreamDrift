@@ -122,6 +122,21 @@ def test_the_export_names_only_the_neutral_roles() -> None:
     }
 
 
+def test_a_partial_record_with_quality_only_still_renders() -> None:
+    """The minimum degraded shape is a quality word; nothing else is claimed."""
+    block = WristImuExportBlock(
+        verdict="partial_imu",
+        expected=SETTINGS.expected_wrists,
+        present=SETTINGS.expected_wrists,
+        reasons=("event_stream_lost",),
+        timing={"quality": "unanchored"},
+    )
+    summary = StopSummary.from_session(_manifest(), block.to_dict())
+    assert summary.verdict == "partial_imu"
+    assert summary.sync_quality == "unanchored"
+    assert "partial" in summary.render(SETTINGS.summary_max_lines).lower()
+
+
 def test_an_unknown_verdict_is_refused_by_the_consumer() -> None:
     document = dict(_partial(), verdict="complete-ish")
     with pytest.raises(ValueError, match="verdict"):

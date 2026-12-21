@@ -447,11 +447,15 @@ def _timing_value(name: str, value: object, roles: tuple[str, ...]) -> object:
 
 
 def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
-    """The timing record with every nested value validated and immutable."""
+    """The timing record with every nested value validated and immutable.
+
+    ``quality`` is required for every verdict, including a degraded one: the
+    Stop summary renders ``timing.quality`` whatever the verdict is, so a record
+    without it would export a document the rig's own consumer cannot read. Every
+    other field stays optional and is checked against the quality it claims.
+    """
     if not isinstance(value, Mapping):
         raise TypeError("timing must be a mapping of contract fields")
-    if not value:
-        return MappingProxyType({})
     unexpected = set(value) - _TIMING_FIELDS
     if unexpected:
         raise ValueError(
@@ -587,12 +591,13 @@ class WristImuExportBlock:
     only defence: mutating the caller's dict after construction cannot change
     this block, and a string where a number belongs is refused here.
 
-    A timing record must name exactly the roles of the take, use the fixed field
-    set, and keep quality consistent with its anchor count and measurements. The
-    ``complete`` verdict means recording completed, independently of timing
-    quality; it carries every role, the session and swing ids and the whole
-    timing record, so a hand-built block cannot assert missing recording data or
-    promote the arrival clock to an exposure clock.
+    A timing record must name exactly the roles of the take, must state its
+    quality, and must keep that quality consistent with its anchor count and the
+    measurements it carries; only the measurements a quality does not imply may
+    be omitted. The ``complete`` verdict means recording completed,
+    independently of timing quality; it carries every role, the session and
+    swing ids and the whole timing record, so a hand-built block cannot assert
+    missing recording data or promote the arrival clock to an exposure clock.
     """
 
     verdict: str

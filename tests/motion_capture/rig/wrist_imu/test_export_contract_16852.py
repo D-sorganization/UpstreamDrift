@@ -260,6 +260,7 @@ def test_export_block_freezes_sequence_fields() -> None:
         verdict="partial_imu",
         reasons=reasons,  # type: ignore[arg-type]
         expected=list(WRIST_ROLES),  # type: ignore[arg-type]
+        timing={"quality": "unanchored"},
     )
     reasons.append("sidecar_stop_failed")
     assert block.reasons == ("event_stream_lost",)
@@ -384,8 +385,44 @@ def test_a_degraded_take_keeps_its_own_evidence_optional() -> None:
         reasons=("event_stream_lost",),
         expected=WRIST_ROLES,
         present=(LEAD,),
+        timing={"quality": "unanchored"},
     )
     assert block.missing == (TRAIL,)
+
+
+@pytest.mark.parametrize(
+    "verdict,reasons",
+    [
+        ("partial_imu", ("event_stream_lost",)),
+        ("cameras_only", ("wrist_missing_at_launch",)),
+    ],
+    ids=("partial", "cameras-only"),
+)
+def test_a_quality_less_timing_record_is_refused_for_every_verdict(
+    verdict: str, reasons: tuple[str, ...]
+) -> None:
+    """The stop screen reads ``timing.quality``, so the block must always carry it.
+
+    ``StopSummary.from_session`` (``summary.py``) renders ``imu["timing"]["quality"]``
+    for any verdict. A degraded block that omits the timing record, or carries an
+    empty one, would therefore export a document the rig's own consumer raises
+    ``KeyError`` on — a typed refusal at construction is the only honest gate.
+    """
+    with pytest.raises(ValueError, match="timing"):
+        WristImuExportBlock(
+            verdict=verdict,
+            reasons=reasons,
+            expected=WRIST_ROLES,
+            present=WRIST_ROLES,
+            timing={},
+        )
+    with pytest.raises(ValueError, match="timing"):
+        WristImuExportBlock(
+            verdict=verdict,
+            reasons=reasons,
+            expected=WRIST_ROLES,
+            present=WRIST_ROLES,
+        )
 
 
 @pytest.mark.parametrize(
