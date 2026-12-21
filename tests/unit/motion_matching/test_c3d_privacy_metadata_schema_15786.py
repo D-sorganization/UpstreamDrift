@@ -5,6 +5,7 @@ import dataclasses
 import logging
 import math
 import os
+import stat
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -1075,7 +1076,10 @@ def test_capture_dir_type_probe_is_typed_and_redacted(tmp_path: Path) -> None:
         if stat_blocked:
             refusals.append(expect_refusal(str(hidden)))
     finally:
-        os.chmod(locked, 0o755)
+        # Restore owner-only rwx: locked lives inside the private pytest
+        # tmp_path, so traversal and teardown need no group/world bits
+        # (the permissive 0o755 literal tripped the security scan).
+        os.chmod(locked, stat.S_IRWXU)
 
     for error in refusals:
         text = _diagnostic_text(error)
