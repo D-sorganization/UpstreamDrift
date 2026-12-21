@@ -241,6 +241,10 @@ def _canonical_sha256(r: CrossEngineDriftReceiptV1) -> str:
 
 _SliceT = tuple[tuple[int, int], ...]
 _QUAT_NORM_TOL = 1e-6
+# Frame-0 is the initial pose, not part of the horizon: it must match far
+# tighter than the coarsest whole-horizon drift budget (5e-3 rad), so a
+# genuine initial rotation can never be excused as bounded horizon drift.
+_FRAME0_QUAT_TOL_RAD = 1.0e-9
 
 
 def _check_slices(
@@ -397,15 +401,22 @@ def _drift_metrics(
     ``a_data``/``r_data`` are ``(t, q, v, pos, mask, energy)`` unpackings of
     the ``_validate_trace`` returns. Frame-0 scales only by the frame-0
     operands (never a later peak), checking angular and translational
-    slices separately to preserve units. Quaternion columns are excluded:
-    their geodesic drift is gated here, and an antipodal frame-0 sign flip
-    is the same physical pose.
+    slices separately to preserve units. Quaternion columns are compared by
+    sign-invariant geodesic on S^3: q and -q are the same pose, so Frame-0
+    must pass an antipodal pair, while a genuine initial rotation above
+    ``_FRAME0_QUAT_TOL_RAD`` is rejected as a bad initial pose before any
+    whole-horizon budget can excuse it.
     """
     _t_a, q_a, v_a, p_a, m_a, e_a = a_data
     _t_r, q_r, v_r, p_r, _m_r, e_r = r_data
     q_trans_mask = _cols(trans, q_a.shape[1])
     q_mask = _cols(quat, q_a.shape[1]) | q_trans_mask
     v_mask = _cols(trans, v_a.shape[1])
+    if _quat_geodesic_max(q_r[:1], q_a[:1], quat) > _FRAME0_QUAT_TOL_RAD:
+        raise OpenLoopIsolationViolationError(
+            "Frame-0 initial pose mismatch: quaternion geodesic drift exceeds "
+            f"{_FRAME0_QUAT_TOL_RAD} rad"
+        )
     if (
         not _within_scaled(q_r[0][~q_mask], q_a[0][~q_mask])
         or not _within_scaled(q_r[0][q_trans_mask], q_a[0][q_trans_mask])
@@ -471,6 +482,8 @@ def evaluate_cross_engine_replay_drift(
     _req_id(replay.capture_id, "replay.capture_id")
     if any(getattr(anchor, k) != getattr(replay, k) for k in _PROV_KEYS):
         raise CrossEngineContextMismatchError("Provenance mismatch")
+    # Declared clock in absolute seconds: each stream's timestamps are
+    # compared as declared, never rebased onto its own first sample.
     if t_a.shape != t_r.shape or not _within_scaled(t_a, t_r):
         raise CrossEngineContextMismatchError("Clock alignment mismatch")
     if q_a.shape != q_r.shape or v_a.shape != v_r.shape:

@@ -58,6 +58,7 @@ def test_p0_1_quaternion_antipodal_and_geodesic_error() -> None:
     axis = np.array([1.0, 1.0, 1.0], dtype=np.float64) / math.sqrt(3.0)
     u_rot = np.array([math.cos(theta / 2.0), *(axis * math.sin(theta / 2.0))])
     q_rot = np.tile(u_rot, (21, 1))
+    q_rot[0] = anc.q[0]  # Frame-0 is the locked initial pose, not horizon motion.
     rec_rot = evaluate_cross_engine_replay_drift(
         anc, replace(anc, engine_id="drake", q=q_rot)
     )
@@ -187,6 +188,7 @@ def test_p0_3_quaternion_geodesic_normalizes_within_unit_tol() -> None:
     q_a = anc0.q * scale_hi
     u_rot = np.array([math.cos(theta / 2.0), math.sin(theta / 2.0), 0.0, 0.0])
     q_r = np.tile(u_rot * scale_hi, (21, 1))
+    q_r[0] = q_a[0]  # Frame-0 is the locked initial pose, not horizon motion.
     rec = evaluate_cross_engine_replay_drift(
         replace(anc0, q=q_a), replace(anc0, engine_id="pinocchio", q=q_r)
     )
@@ -212,6 +214,7 @@ def test_p0_3_quaternion_geodesic_normalizes_within_unit_tol() -> None:
     # Orthogonal unit quaternions represent a pi rad 3D rotation.
     q_orth = np.zeros_like(anc0.q)
     q_orth[:, 1] = 1.0
+    q_orth[0] = anc0.q[0]  # Frame-0 is the locked initial pose, not horizon motion.
     rec_pi = evaluate_cross_engine_replay_drift(
         anc0, replace(anc0, engine_id="drake", q=q_orth)
     )
@@ -311,3 +314,70 @@ def test_terminal_window_requires_two_valid_frames() -> None:
         evaluate_cross_engine_replay_drift(
             masked, replace(masked, engine_id="pinocchio")
         )
+
+
+def _rotated_q(theta: float) -> np.ndarray:
+    """Unit wxyz quaternion for a rotation of ``theta`` rad about z."""
+    half = 0.5 * theta
+    return np.array([math.cos(half), 0.0, 0.0, math.sin(half)], dtype=np.float64)
+
+
+def test_frame0_antipodal_quaternion_is_the_same_pose_not_motion() -> None:
+    """q and -q are the same rotation: Frame-0 must compare equal, not as motion."""
+    anc = _trace("mujoco")
+    rec = evaluate_cross_engine_replay_drift(
+        anc, replace(anc, engine_id="pinocchio", q=-anc.q)
+    )
+    _req(rec.admitted is True, "Antipodal Frame-0 pose must be admitted")
+    _req(
+        rec.q_max_drift_rad <= 1e-12,
+        f"Antipodal Frame-0 pose counted as motion: {rec.q_max_drift_rad}",
+    )
+
+
+def test_frame0_genuine_initial_rotation_rejected_as_initial_pose() -> None:
+    """A real initial rotation is a bad initial pose, not horizon drift."""
+    anc = _trace("mujoco")
+    # 1 mrad sits well below max_q_drift_rad (5 mrad): the horizon budget
+    # would silently admit it if Frame-0 were not locked separately.
+    q_r = np.tile(_rotated_q(1.0e-3), (21, 1))
+    with pytest.raises(OpenLoopIsolationViolationError) as excinfo:
+        evaluate_cross_engine_replay_drift(
+            anc, replace(anc, engine_id="pinocchio", q=q_r)
+        )
+    _req(
+        "initial pose" in str(excinfo.value).lower(),
+        f"Error must name the initial pose, got: {excinfo.value}",
+    )
+
+
+def test_frame0_initial_pose_mismatch_never_routed_to_horizon_budget() -> None:
+    """Inert check: a mismatch under the horizon ceiling must still never be routed there."""
+    anc = _trace("mujoco")
+    # 4.9 mrad is just under max_q_drift_rad: if Frame-0 were routed to the
+    # whole-horizon budget it would be admitted as bounded drift.
+    q_r = np.tile(_rotated_q(4.9e-3), (21, 1))
+    routed = False
+    try:
+        rec = evaluate_cross_engine_replay_drift(
+            anc, replace(anc, engine_id="pinocchio", q=q_r)
+        )
+    except OpenLoopIsolationViolationError as exc:
+        _req("initial pose" in str(exc).lower(), "Must name the initial pose")
+    else:
+        routed = bool(rec.admitted or "Q_DRIFT_EXCEEDED" in rec.rejection_reasons)
+    # Explicit raise (not ``assert``) so ``python -O`` cannot strip the check.
+    _req(not routed, "Initial-pose mismatch was routed to the horizon drift budget")
+
+
+def test_clock_alignment_is_absolute_not_rebased_to_first_sample() -> None:
+    """Timestamps are declared absolute clocks; a stream is never rebased on its first sample."""
+    anc = _trace("mujoco")
+    offset = 0.05
+    anc_off = replace(anc, timestamps_s=anc.timestamps_s + offset)
+    rec = evaluate_cross_engine_replay_drift(
+        anc_off, replace(anc_off, engine_id="pinocchio")
+    )
+    _req(rec.admitted is True, "Identical declared clocks must admit despite offset")
+    with pytest.raises(CrossEngineContextMismatchError):
+        evaluate_cross_engine_replay_drift(anc_off, replace(anc, engine_id="pinocchio"))
