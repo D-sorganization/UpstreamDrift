@@ -74,21 +74,23 @@ _DROPPED_HEADER_KEYS = frozenset(
         "notes",
     }
 )
-# 16-segment bare-human mass fractions (de Leva-style). The raw table sums to
-# 0.9917, so every entry is rescaled by the same factor: normalising only the
-# last entry would break left/right mirror symmetry (right_foot 1.6x left_foot).
+# 16-segment bare-human mass fractions (de Leva-style). The segment set is
+# non-overlapping: forearm excludes the separately listed hand, and shank
+# excludes the separately listed foot. The raw table sums to 0.9795, so every
+# entry is rescaled by the same factor: normalising only the last entry would
+# break left/right mirror symmetry (right_foot 1.6x left_foot).
 SEGMENT_NAMES_16: tuple[str, ...] = (
     "head",
     "trunk_upper",
     "trunk_lower",
     "left_upper_arm",
-    "left_forearm_hand",
+    "left_forearm",
     "right_upper_arm",
-    "right_forearm_hand",
+    "right_forearm",
     "left_thigh",
-    "left_shank_foot",
+    "left_shank",
     "right_thigh",
-    "right_shank_foot",
+    "right_shank",
     "pelvis",
     "left_hand",
     "right_hand",
@@ -100,9 +102,9 @@ _raw_fractions = (
     0.1596,
     0.1428,
     0.0271,
-    0.0223,
+    0.0162,
     0.0271,
-    0.0223,
+    0.0162,
     0.1416,
     0.0433,
     0.1416,

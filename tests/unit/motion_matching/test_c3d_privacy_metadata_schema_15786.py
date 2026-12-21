@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import math
 from pathlib import Path
 
 import numpy as np
@@ -220,6 +221,23 @@ def test_normalized_anthropometry_rejects_negative_segments() -> None:
         _anthropometry(segment_masses_kg=tuple(segments))
 
 
+def test_segment_set_is_non_overlapping_with_de_leva_forearm_mass() -> None:
+    names = mod.SEGMENT_NAMES_16
+    if "left_forearm_hand" in names or "left_shank_foot" in names:
+        raise AssertionError(
+            "segment names must be non-overlapping: forearm and hand (and "
+            "shank and foot) are separate segments, not combined ones"
+        )
+    fractions = dict(zip(names, mod.SEGMENT_MASS_FRACTIONS_16, strict=True))
+    ratio = fractions["left_forearm"] / fractions["left_hand"]
+    expected_ratio = 0.0162 / 0.0061
+    if not math.isclose(ratio, expected_ratio, rel_tol=1e-12):
+        raise AssertionError(
+            f"left_forearm/left_hand ratio {ratio} != de Leva forearm/hand "
+            f"ratio {expected_ratio} (hand must not be counted twice)"
+        )
+
+
 def test_segment_mass_fractions_are_mirror_symmetric_and_unit_sum() -> None:
     fractions = dict(
         zip(mod.SEGMENT_NAMES_16, mod.SEGMENT_MASS_FRACTIONS_16, strict=True)
@@ -228,9 +246,9 @@ def test_segment_mass_fractions_are_mirror_symmetric_and_unit_sum() -> None:
         raise AssertionError("segment mass fractions must sum to 1")
     for left, right in (
         ("left_upper_arm", "right_upper_arm"),
-        ("left_forearm_hand", "right_forearm_hand"),
+        ("left_forearm", "right_forearm"),
         ("left_thigh", "right_thigh"),
-        ("left_shank_foot", "right_shank_foot"),
+        ("left_shank", "right_shank"),
         ("left_hand", "right_hand"),
         ("left_foot", "right_foot"),
     ):
