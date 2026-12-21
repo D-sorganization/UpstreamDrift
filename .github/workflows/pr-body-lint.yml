@@ -105,22 +105,12 @@ jobs:
           import sys
 
           name = sys.argv[1]
-          top = name.split(".", 1)[0]
           try:
               spec = importlib.util.find_spec(name)
-          except ModuleNotFoundError as exc:
-              located = (exc.name or "").split(".", 1)[0] == top
-              state = (
-                  "cannot be found as an installed module on this runner"
-                  if located
-                  else "raised on import"
-              )
-              print(f"::warning::{name} is on the base commit but {state} "
-                    f"({type(exc).__name__}: {exc}); report-only skip")
-              raise SystemExit(0)
           except BaseException as exc:
-              print(f"::warning::{name} is on the base commit but raised on import "
-                    f"({type(exc).__name__}: {exc}); report-only skip")
+              print(f"::warning::{name} is on the base commit but cannot be found as "
+                    f"an installed module on this runner ({type(exc).__name__}: {exc}); "
+                    "report-only skip")
               raise SystemExit(0)
           if spec is None:
               print(f"::warning::{name} is on the base commit but cannot be found as "
@@ -161,22 +151,12 @@ jobs:
           import sys
 
           name = sys.argv[1]
-          top = name.split(".", 1)[0]
           try:
               spec = importlib.util.find_spec(name)
-          except ModuleNotFoundError as exc:
-              located = (exc.name or "").split(".", 1)[0] == top
-              state = (
-                  "cannot be found as an installed module on this runner"
-                  if located
-                  else "raised on import"
-              )
-              print(f"::warning::{name} is on the base commit but {state} "
-                    f"({type(exc).__name__}: {exc}); report-only skip")
-              raise SystemExit(0)
           except BaseException as exc:
-              print(f"::warning::{name} is on the base commit but raised on import "
-                    f"({type(exc).__name__}: {exc}); report-only skip")
+              print(f"::warning::{name} is on the base commit but cannot be found as "
+                    f"an installed module on this runner ({type(exc).__name__}: {exc}); "
+                    "report-only skip")
               raise SystemExit(0)
           if spec is None:
               print(f"::warning::{name} is on the base commit but cannot be found as "

@@ -936,11 +936,24 @@ NO_INTERPRETER = "no python3 interpreter is available"
 RAISED_ON_IMPORT = "raised on import"
 
 
-def _fake_base_tree(workdir: Path, module: str, source: str | None) -> None:
-    """Lay out the checked-out base tree the step expects."""
+def _fake_base_tree(
+    workdir: Path,
+    module: str,
+    source: str | None,
+    *,
+    init_source: str = "",
+) -> None:
+    """Lay out the checked-out base tree the step expects.
+
+    ``init_source`` replaces the package ``__init__.py``; ``__path__ = []`` makes
+    the package exist while the module inside it cannot be located, which is the
+    state the step must report as its own. ``PYTHONSAFEPATH`` was not used: the
+    interpreter on the fleet runner still prepends the working directory, so the
+    fixture would not reproduce there.
+    """
     package = workdir / "shared_scripts"
     package.mkdir(parents=True, exist_ok=True)
-    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text(init_source, encoding="utf-8")
     if source is not None:
         (package / f"{module.rpartition('.')[2]}.py").write_text(
             source, encoding="utf-8"
@@ -978,20 +991,42 @@ def test_a_missing_base_file_says_the_base_file_is_missing(
     )
 
 
+#: Two ways a module on the base commit still cannot be resolved: the package
+#: does not expose it on its search path, and the package itself fails to
+#: import. Both are the caller's "cannot be found" state, never "absent" and
+#: never "raised", and each must carry the underlying detail.
+NOT_IMPORTABLE_FIXTURES = [
+    pytest.param("__path__ = []\n", "no module spec", id="empty-package-path"),
+    pytest.param(
+        "raise ModuleNotFoundError("
+        "\"No module named 'shared_scripts.native_dependency'\", "
+        "name='shared_scripts.native_dependency')\n",
+        "ModuleNotFoundError",
+        id="package-import-fails",
+    ),
+]
+
+
 @pytest.mark.parametrize(
     "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
 )
+@pytest.mark.parametrize("init_source,fingerprint", NOT_IMPORTABLE_FIXTURES)
 def test_a_module_that_cannot_be_imported_says_so(
     tmp_path: Path,
     module: str,
     step_name: str,
+    init_source: str,
+    fingerprint: str,
 ) -> None:
     """On disk, but not importable as an installed module: not a missing file."""
-    if sys.version_info < (3, 11):
-        pytest.skip("PYTHONSAFEPATH, which hides the checkout from sys.path, is 3.11+")
-    _fake_base_tree(tmp_path, module, 'print("MODULE RAN")\n')
+    _fake_base_tree(
+        tmp_path,
+        module,
+        'print("MODULE RAN")\n',
+        init_source=init_source,
+    )
     body = _step_body(_load_workflow(), "lint", step_name)
-    result = _run_step_body(body, tmp_path, {"PYTHONSAFEPATH": "1"})
+    result = _run_step_body(body, tmp_path, {})
     reported = result.stdout
     _require(
         result.returncode == 0,
@@ -1006,8 +1041,12 @@ def test_a_module_that_cannot_be_imported_says_so(
         f"the file is on the base commit; the absent-file branch may not fire: {reported}",
     )
     _require(
-        "ModuleNotFoundError" in reported,
-        f"the underlying import error must be attached: {reported}",
+        RAISED_ON_IMPORT not in reported,
+        f"an unlocatable module is not a module that raised: {reported}",
+    )
+    _require(
+        module in reported and fingerprint in reported,
+        f"the underlying resolution failure {fingerprint!r} must be attached: {reported}",
     )
 
 
