@@ -90,25 +90,31 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
 
 
 def test_exact_axisymmetric_planar_tensor_accepted() -> None:
-    # diag(1, 1, 2) obeys the perpendicular-axis equality 1 + 1 == 2: an
-    # axisymmetric planar lamina under SPD constraints, with no exact axis of
-    # symmetry or exact rotational behaviour assumed. Acceptance is within a
-    # numerical tolerance, not a proof of physical validity (#16982).
+    # diag(1, 1, 2) is an axisymmetric planar lamina under SPD constraints, with
+    # no exact axis of symmetry or exact rotational behaviour assumed. Exact:
+    # 1.0 + 1.0 == 2.0 in double precision and eigvalsh returns a sorted
+    # diagonal unchanged (pinned by the float ``==`` asserts below), so the
+    # deficit is 0.0 and these asserts are exact, not tolerance-backed. The
+    # neighbouring STRICT_TRIANGLE_REL_MIN band is a numerical roundoff bound
+    # only, never a proof of physical validity (#16982).
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0]))
     assert lam == (1.0, 1.0, 2.0)
 
 
 def test_exact_plate_tensor_accepted() -> None:
+    # Same reasoning as the axisymmetric pin: 1.0 + 2.0 == 3.0 exactly in double
+    # precision, so this flat plate is an exact (zero-deficit) equality case.
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 2.0, 3.0]))
     assert lam == (1.0, 2.0, 3.0)
 
 
 def test_non_diagonal_rotated_planar_tensor_exact_verdict() -> None:
-    # A planar lamina (principal moments 1, 2, 3; 1 + 2 == 3) rotated 45 deg
-    # about its own axis. An orthogonal similarity leaves the principal moments
-    # invariant but makes the tensor non-diagonal, so the off-diagonal terms are
-    # genuinely non-zero. The gate must return exactly the diagonal plate's
-    # verdict for this rotated, off-diagonal tensor (#16982).
+    # A planar lamina (principal moments 1, 2, 3) rotated 45 deg about its own
+    # axis. Exact: 1.0 + 2.0 == 3.0 holds in double precision, and an orthogonal
+    # similarity leaves the true principal moments invariant. Empirical: after
+    # rounding, eigvalsh on the rotated tensor is only roundoff-exact, so the
+    # verdict is compared at rel=1e-12, not by float ``==``; the non-zero
+    # off-diagonal pin below is likewise an approx check (#16982).
     cos45 = np.cos(np.pi / 4.0)
     sin45 = np.sin(np.pi / 4.0)
     rot_axis = np.array(
@@ -133,7 +139,15 @@ def test_triangle_violation_still_rejected() -> None:
 
 
 def test_near_equality_within_roundoff_margin_accepted() -> None:
-    # deficit = 2.0 - 2.0*(1.0 + 5e-13) = -1e-12 approx, inside -1e-12*lam[2] margin
+    # Three claims, kept apart:
+    # - Exact rule: accept iff deficit = (lam[0] + lam[1]) - lam[2] satisfies
+    #   deficit >= -STRICT_TRIANGLE_REL_MIN * lam[2].
+    # - Tolerance: STRICT_TRIANGLE_REL_MIN = 1e-12 bounds float roundoff only, it
+    #   is not a physical-validity bound.
+    # - Empirical: float rounding makes this deficit -1.0000889e-12, not exactly
+    #   -1e-12; the margin is -2.000000000001e-12, so the deficit magnitude is
+    #   about half of it and the accept verdict is robust to which ulp rounding
+    #   picks.
     lam2 = 2.0 * (1.0 + 5e-13)
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, lam2]))
     assert lam[2] == pytest.approx(lam2)
@@ -145,6 +159,9 @@ def test_zero_smallest_eigenvalue_rejected() -> None:
 
 
 def test_deficit_beyond_roundoff_margin_rejected() -> None:
+    # Empirical: the float deficit here is -1.00000008e-11 against a margin of
+    # -2.00000000001e-12, roughly 5x beyond the tolerance band, so the reject
+    # verdict is far from the unrepresentable exact edge.
     beyond_margin = 2.0 * (1.0 + 5e-12)
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):
         oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, beyond_margin]))
@@ -152,6 +169,10 @@ def test_deficit_beyond_roundoff_margin_rejected() -> None:
 
 @pytest.mark.parametrize("scale", [1.0e-3, 1.0, 2.5e2])
 def test_exact_equality_accepted_at_every_scale(scale: float) -> None:
+    # Exact: the constructed deficits (scale + scale) - 2.0*scale and
+    # (scale + 2.0*scale) - 3.0*scale are exactly 0.0 in double precision at
+    # each pinned scale. The returned moments are then compared at rel=1e-12,
+    # a tolerance that absorbs eigvalsh roundoff, not a claim about the edge.
     axisym = oig.validate_inertia_realizability(
         1.0, 0.3, np.diag([scale, scale, 2.0 * scale])
     )
@@ -164,8 +185,14 @@ def test_exact_equality_accepted_at_every_scale(scale: float) -> None:
 
 @pytest.mark.parametrize("scale", [1.0e-3, 1.0, 2.5e2])
 def test_tolerance_band_pinned_across_scales(scale: float) -> None:
-    # The slack is a numerical tolerance, not a physical bound, and its exact
-    # edge is not representable in binary floating point: pin either side of it.
+    # Exact rule: reject iff deficit = (lam[0] + lam[1]) - lam[2] is below
+    # -STRICT_TRIANGLE_REL_MIN * lam[2]. Tolerance: that slack is a numerical
+    # roundoff bound, not a physical bound. Empirical: the edge is not
+    # representable, so it is never asserted. A 1.0x edge candidate lands on one
+    # definite side (2.0*scale*(1.0 + tol) is rejected at all three scales,
+    # because rounding gives a deficit of about -1.0001x rather than -1.0x the
+    # margin), and the 0.9x/1.1x pins here are what is actually observed inside
+    # and outside the band at 1e-3, 1.0 and 2.5e2.
     tol = oig.STRICT_TRIANGLE_REL_MIN
     inside = 2.0 * scale * (1.0 + 0.9 * tol)
     assert oig.validate_inertia_realizability(
@@ -217,9 +244,10 @@ def test_extreme_magnitude_tensors_assert_exact_verdict_not_floating_point_error
     # fixture asserts its own exact verdict: the previous "accept success or the
     # typed exception" loop could never fail.
     bound = oig.MAX_SI_MAGNITUDE
-    # Axisymmetric planar lamina at extreme magnitude: the triangle deficit is
-    # exactly zero, so it is accepted and the moments pass through unchanged
-    # (pre-fix the exact-equality tensor was wrongly rejected).
+    # Axisymmetric planar lamina at extreme magnitude: scaling by powers of two
+    # is exact in double precision, so (b/4 + b/4) - b/2 is exactly 0.0 and the
+    # tensor is accepted with the moments passing through unchanged (pre-fix the
+    # exact-equality tensor was wrongly rejected).
     planar = oig.validate_inertia_realizability(
         1.0, 0.3, np.diag([bound / 4.0, bound / 4.0, bound / 2.0])
     )
@@ -266,14 +294,16 @@ def test_planar_equality_and_verifier_tolerance_clamp_hold_together() -> None:
     # is the one call site where the two intents meet. Pre-merge main rejected the
     # exact-planar reference inside the verifier; the pre-merge branch head had no
     # tolerance cap, so a forged record verified clean at rtol=atol=1e6. Only the
-    # resolved union passes.
+    # resolved union passes. The reference uses dyadic moments so the planar
+    # equality is exact in double precision: 0.25 + 0.50 == 0.75. (Decimal moments
+    # would not be: 0.10 + 0.20 == 0.30 is False, one ulp above 0.30.)
     refs = (
         oig.SegmentInertiaSpec(
             name="forearm_r",
             mass_kg=10.0,
             length_m=0.40,
             com_m=np.array([0.0, 0.0, -0.16], dtype=np.float64),
-            inertia_com_kgm2=np.diag([0.10, 0.20, 0.30]),  # 0.10 + 0.20 == 0.30
+            inertia_com_kgm2=np.diag([0.25, 0.50, 0.75]),  # 0.25 + 0.50 == 0.75
         ),
     )
     bundle = oig.scale_segments_mass_inertia(

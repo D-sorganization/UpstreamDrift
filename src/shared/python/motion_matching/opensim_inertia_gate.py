@@ -219,13 +219,17 @@ def validate_inertia_realizability(
 
     The tensor is required to be symmetric positive definite with sorted
     principal moments; no exact axis of symmetry or exact rotational behaviour
-    is assumed. Exact triangle equality (``lam[0] + lam[1] == lam[2]``) is the
-    planar-lamina case of the perpendicular-axis theorem under those SPD
-    constraints: an axisymmetric lamina such as ``diag(1, 1, 2)`` or a general
-    flat plate such as ``diag(1, 2, 3)`` satisfies it. Only a deficit beyond the
-    numerical tolerance ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected
-    (#16982). That tolerance bounds floating-point roundoff; it is not a
+    is assumed. The exact statement is the perpendicular-axis equality
+    ``lam[0] + lam[1] == lam[2]`` (real arithmetic; exact in double precision
+    for dyadic moments such as ``diag(1, 1, 2)`` or ``diag(1, 2, 3)``, not for
+    decimal ones: ``0.10 + 0.20 != 0.30``). The accept rule is a tolerance
+    comparison, ``deficit >= -STRICT_TRIANGLE_REL_MIN * lam[2]`` with
+    ``deficit = (lam[0] + lam[1]) - lam[2]``; the code never tests float ``==``.
+    ``STRICT_TRIANGLE_REL_MIN`` is a numerical roundoff bound, not a
     physical-validity bound, so passing it does not prove a physical law.
+    Whether a near-edge value lands inside or outside the band after rounding
+    is an empirical observation, pinned by tests at several magnitudes
+    (#16982).
     """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
