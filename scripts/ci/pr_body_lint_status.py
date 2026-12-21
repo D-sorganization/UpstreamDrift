@@ -223,6 +223,7 @@ class ChildRun:
 
     @property
     def captured(self) -> str:
+        """Merged stdout and stderr, prefixed by a note when bytes were dropped."""
         merged = self.stdout + self.stderr
         if not self.dropped:
             return merged
@@ -524,6 +525,7 @@ class _BoundedStream:
         self._lock = threading.Lock()
 
     def feed(self, block: bytes) -> None:
+        """Retain the head of the stream, then the newest tail within the bound."""
         with self._lock:
             room = self._half - len(self._head)
             if room > 0:
