@@ -26,9 +26,11 @@ class OpenSimUnitHeaderError(OpenSim46ContractError):
 class TableMetadata(Protocol):
     """The metadata accessors of ``opensim.TimeSeriesTable`` used here."""
 
-    def hasTableMetaDataKey(self, key: str) -> bool: ...  # noqa: N802
+    def hasTableMetaDataKey(self, key: str) -> bool:  # noqa: N802
+        """Return whether the table carries the metadata ``key``."""
 
-    def getTableMetaDataAsString(self, key: str) -> str: ...  # noqa: N802
+    def getTableMetaDataAsString(self, key: str) -> str:  # noqa: N802
+        """Return the metadata value stored under ``key``."""
 
 
 def table_in_degrees(table: TableMetadata, *, default: bool | None = None) -> bool:
