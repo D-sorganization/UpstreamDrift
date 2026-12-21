@@ -21,6 +21,8 @@ from src.shared.python.contracts import ensure, require
 
 MAX_SI_MAGNITUDE: float = 1.0e150
 SYM_ATOL_KGM2: float = 1.0e-12
+# Dimensionless slack on the triangle inequality, applied relative to lam[2]
+# (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in kg*m^2.
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -206,7 +208,12 @@ class MarkerGateVerdict:
 def validate_inertia_realizability(
     mass_kg: float, length_m: float, inertia_com_kgm2: object
 ) -> tuple[float, float, float]:
-    """Return sorted principal moments, enforcing SPD + strict triangle inequality."""
+    """Return sorted principal moments, enforcing SPD + triangle inequality.
+
+    Exact equality (``lam[0] + lam[1] == lam[2]``) is the thin-rod or flat-plate
+    tensor and is physically realizable, so only a deficit beyond the roundoff
+    slack ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected (#16982).
+    """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
     tensor = _array(inertia_com_kgm2, (3, 3))
@@ -218,9 +225,10 @@ def validate_inertia_realizability(
     with np.errstate(over="raise", invalid="raise"):
         eig = np.linalg.eigvalsh(tensor)
     lam = tuple(float(v) for v in eig)
-    if lam[0] <= 0.0 or (lam[0] + lam[1]) - lam[2] <= STRICT_TRIANGLE_REL_MIN * lam[2]:
+    deficit = (lam[0] + lam[1]) - lam[2]
+    if lam[0] <= 0.0 or deficit < -STRICT_TRIANGLE_REL_MIN * lam[2]:
         raise InertiaPhysicalRealizabilityError(
-            "principal moments violate strict triangle inequality"
+            "principal moments violate triangle inequality"
         )
     ensure(lam[0] > 0.0 and lam[0] <= lam[1] <= lam[2], "sorted positive moments")
     return cast("tuple[float, float, float]", lam)

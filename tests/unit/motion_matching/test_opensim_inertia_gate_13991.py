@@ -76,7 +76,9 @@ def test_mass_conservation_scale_ratio_and_steiner_consistency() -> None:
         np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]]),
         np.diag([0.0, 0.04, 0.04]),
         np.array([[0.02, 0.03, 0.0], [0.03, 0.02, 0.0], [0.0, 0.0, 0.02]]),
-        np.diag([0.125, 0.25, 0.375]),
+        # Strict violation: 0.125 + 0.25 < 0.4. The former case diag(0.125, 0.25,
+        # 0.375) is an exact flat plate and is realizable (#16982).
+        np.diag([0.125, 0.25, 0.4]),
         np.diag([0.01, 0.01, 0.03]),
     ],
 )
@@ -85,6 +87,123 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
 ) -> None:
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):
         oig.validate_inertia_realizability(5.0, 0.30, bad_tensor)
+
+
+def test_exact_rod_tensor_accepted() -> None:
+    lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0]))
+    assert lam == (1.0, 1.0, 2.0)
+
+
+def test_exact_plate_tensor_accepted() -> None:
+    lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 2.0, 3.0]))
+    assert lam == (1.0, 2.0, 3.0)
+
+
+def test_triangle_violation_still_rejected() -> None:
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 3.0]))
+
+
+def test_near_equality_within_roundoff_margin_accepted() -> None:
+    # deficit = 2.0 - 2.0*(1.0 + 5e-13) = -1e-12 approx, inside -1e-12*lam[2] margin
+    lam2 = 2.0 * (1.0 + 5e-13)
+    lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, lam2]))
+    assert lam[2] == pytest.approx(lam2)
+
+
+def test_zero_smallest_eigenvalue_rejected() -> None:
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(1.0, 0.3, np.diag([0.0, 1.0, 1.0]))
+
+
+def test_deficit_beyond_roundoff_margin_rejected() -> None:
+    beyond_margin = 2.0 * (1.0 + 5e-12)
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, beyond_margin]))
+
+
+@pytest.mark.parametrize("scale", [1.0e-3, 1.0, 2.5e2])
+def test_exact_equality_accepted_at_every_scale(scale: float) -> None:
+    rod = oig.validate_inertia_realizability(
+        1.0, 0.3, np.diag([scale, scale, 2.0 * scale])
+    )
+    plate = oig.validate_inertia_realizability(
+        1.0, 0.3, np.diag([scale, 2.0 * scale, 3.0 * scale])
+    )
+    assert rod == pytest.approx((scale, scale, 2.0 * scale), rel=1e-12)
+    assert plate == pytest.approx((scale, 2.0 * scale, 3.0 * scale), rel=1e-12)
+
+
+def test_strict_slender_body_still_accepted() -> None:
+    lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([0.02, 0.02, 0.039]))
+    assert lam == pytest.approx((0.02, 0.02, 0.039), rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "bad_tensor",
+    [
+        np.diag(np.array([True, True, True])),
+        [
+            [np.bool_(True), 0.0, 0.0],
+            [0.0, np.bool_(True), 0.0],
+            [0.0, 0.0, np.bool_(True)],
+        ],
+        np.diag([np.nan, 1.0, 1.0]),
+        np.diag([np.inf, 1.0, 1.0]),
+        np.diag([1.0e151, 1.0e151, 2.0e151]),
+        np.diag([1.0 + 2.0j, 2.0, 3.0]),
+    ],
+)
+def test_equality_acceptance_does_not_relax_tensor_hygiene(bad_tensor: object) -> None:
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(1.0, 0.3, bad_tensor)
+
+
+def test_over_max_depth_nesting_rejected_without_recursion_error() -> None:
+    deep: object = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    for _ in range(10):
+        deep = [deep]
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(1.0, 0.3, deep)
+
+
+def test_extreme_magnitude_tensors_raise_typed_errors_not_floating_point_error() -> (
+    None
+):
+    bound = oig.MAX_SI_MAGNITUDE
+    # Entries stay inside the _walk bound, so eigvalsh runs under the module's
+    # np.errstate(over="raise"); no raw FloatingPointError may escape.
+    for tensor in (
+        np.diag([bound / 4.0, bound / 4.0, bound / 2.0]),
+        np.array(
+            [
+                [bound / 3.0, bound / 3.0, 0.0],
+                [bound / 3.0, bound / 3.0, 0.0],
+                [0.0, 0.0, bound / 3.0],
+            ]
+        ),
+        np.diag([bound / 4.0, bound / 4.0, bound]),
+    ):
+        try:
+            oig.validate_inertia_realizability(1.0, 0.3, tensor)
+        except oig.OpenSimInertiaGateError:
+            pass
+
+
+def test_boundary_verdicts_do_not_depend_on_contract_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # python -O disables require/ensure; the reject branch is a real raise, so the
+    # triangle-equality verdict must be identical either way.
+    monkeypatch.setattr(oig, "require", lambda *args, **kwargs: None)
+    monkeypatch.setattr(oig, "ensure", lambda *args, **kwargs: None)
+    assert oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0])) == (
+        1.0,
+        1.0,
+        2.0,
+    )
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 3.0]))
 
 
 @pytest.mark.parametrize(
