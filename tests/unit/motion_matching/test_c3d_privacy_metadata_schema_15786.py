@@ -3,7 +3,10 @@ from __future__ import annotations
 import ast
 import dataclasses
 import math
+import traceback
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -41,7 +44,7 @@ SYNTHETIC_SALT = "synthetic_unit_test_salt_0123456789"
 pytestmark = pytest.mark.unit
 
 
-def _raw_fixture(**overrides: object) -> dict[str, object]:
+def _raw_fixture(**overrides: object) -> dict[str, Any]:
     base: dict[str, object] = {
         "raw_subject_token": "Synthetic Golfer Alpha",
         "capture_cohort": "cmu_subject_64",
@@ -198,7 +201,7 @@ def test_marker_labels_with_backslash_home_or_user_prefixes_are_rejected() -> No
             mod._clean_marker(raw)
 
 
-def _anthropometry(**overrides: object) -> mod.NormalizedAnthropometryV1:
+def _anthropometry(**overrides: Any) -> mod.NormalizedAnthropometryV1:
     base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
     return dataclasses.replace(base, **overrides)
 
@@ -424,3 +427,397 @@ def test_oversized_raw_subject_token_is_rejected() -> None:
     )
     if not out.subject_hash.startswith("anon_"):
         raise AssertionError("boundary-length subject token was not hashed")
+
+
+# --- #15786 privacy-integrity lane -------------------------------------------
+# Synthetic sentinels are planted in every rejected input below; the assertions
+# then require the identifier to be absent from the whole diagnostic surface
+# (message, repr, args, ``value``, traceback and exception chain) while the
+# failing field and rule stay readable. Never inline a sentinel literal in a
+# probe body: traceback frames quote source lines.
+
+SENTINEL_SUBJECT = "Zzztqx Sentinelbrook"
+SENTINEL_SUBJECT_MARKER = "ZzztqxSentinel_LASI"
+SENTINEL_TRIAL = "ZzztqxSentinelTrial"
+SENTINEL_PATH = "/Volumes/ud-captures/ZzztqxSentinelbrook/alpha_driver_01.c3d"
+SENTINEL_FORBIDDEN_MARKER = f"/home/{SENTINEL_SUBJECT}/LASI"
+SENTINEL_FORGED_MARKER = "ZzztqxForgedMarker"
+SENTINEL_NEEDLES: tuple[str, ...] = ("Zzztqx", "Sentinelbrook", "Sentinel")
+
+
+class _OpaqueWireReading:
+    """Numeric-looking wire object that names the sentinel when unparsable."""
+
+    def __float__(self) -> float:
+        raise ValueError(f"unparsable wire reading {SENTINEL_TRIAL}")
+
+    def __repr__(self) -> str:
+        return SENTINEL_TRIAL
+
+
+def _diagnostic_text(exc: BaseException) -> str:
+    """Every string an operator log could obtain from one failure."""
+    parts: list[str] = [str(exc), repr(exc), repr(exc.args)]
+    parts.extend(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        for attribute in ("value", "detail"):
+            parts.append(repr(getattr(link, attribute, None)))
+        link = link.__cause__ or link.__context__
+        if link is not None:
+            chain.append(link)
+    for cause in chain:
+        parts.append(str(cause))
+        parts.extend(
+            traceback.format_exception(type(cause), cause, cause.__traceback__)
+        )
+    return "\n".join(parts)
+
+
+def _probe_marker_holding_the_subject_token() -> None:
+    sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(
+            raw_subject_token=SENTINEL_SUBJECT,
+            marker_labels=(SENTINEL_SUBJECT_MARKER,),
+            required_markers=(SENTINEL_SUBJECT_MARKER,),
+        )
+    )
+
+
+def _probe_forbidden_path_marker() -> None:
+    sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(
+            marker_labels=(SENTINEL_FORBIDDEN_MARKER,),
+            required_markers=(SENTINEL_FORBIDDEN_MARKER,),
+        )
+    )
+
+
+def _probe_unknown_cohort() -> None:
+    sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(capture_cohort=SENTINEL_SUBJECT_MARKER)
+    )
+
+
+def _probe_disagreeing_trial() -> None:
+    sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(trial_id="64_07", trial_tag=SENTINEL_TRIAL)
+    )
+
+
+def _probe_unparsable_wire_reading() -> None:
+    sanitize_and_normalize_c3d_metadata(**_raw_fixture(height_m=_OpaqueWireReading()))
+
+
+def _probe_generated_type_name() -> None:
+    carrier = type(f"{SENTINEL_TRIAL} {SENTINEL_TRIAL}", (object,), {})
+    mod._finite_float(carrier(), "mass_kg")
+
+
+def _probe_non_string_request() -> None:
+    sanitize_and_normalize_c3d_metadata(
+        {  # type: ignore[arg-type]
+            "raw_subject_token": SENTINEL_SUBJECT,
+            "anon_salt": SENTINEL_SUBJECT * 2,
+        }
+    )
+
+
+def _probe_receipt_subject_hash() -> None:
+    _receipt(subject_hash="anon_zzztqx_sentinelbrook")
+
+
+REDACTION_PROBES: tuple[tuple[str, Callable[[], None], str], ...] = (
+    (
+        "marker_holding_subject_token",
+        _probe_marker_holding_the_subject_token,
+        "marker label",
+    ),
+    ("forbidden_path_marker", _probe_forbidden_path_marker, "marker label"),
+    ("unknown_cohort", _probe_unknown_cohort, "capture_cohort"),
+    ("disagreeing_trial", _probe_disagreeing_trial, "trial_tag"),
+    ("unparsable_wire_reading", _probe_unparsable_wire_reading, "height_m"),
+    ("generated_type_name", _probe_generated_type_name, "mass_kg"),
+    ("non_string_request", _probe_non_string_request, "C3DMetadataRequest"),
+    ("receipt_subject_hash", _probe_receipt_subject_hash, "subject_hash"),
+)
+
+
+@pytest.mark.parametrize(("name", "probe", "expected"), REDACTION_PROBES)
+def test_rejected_values_never_reach_diagnostic_text(
+    name: str, probe: Callable[[], None], expected: str
+) -> None:
+    with pytest.raises(C3DMetadataContractError) as info:
+        probe()
+    text = _diagnostic_text(info.value)
+    for needle in SENTINEL_NEEDLES:
+        if needle in text:
+            raise AssertionError(f"{name}: diagnostics leaked {needle!r}: {text}")
+    if expected not in str(info.value):
+        raise AssertionError(
+            f"{name}: diagnostic no longer names the failing field/rule "
+            f"{expected!r}: {str(info.value)}"
+        )
+    detail = info.value.detail
+    if not isinstance(detail, mod.RedactedValueDetail):
+        raise AssertionError(
+            f"{name}: expected typed RedactedValueDetail, got {detail!r}"
+        )
+    if not detail.kind or not detail.token:
+        raise AssertionError(f"{name}: typed detail lost kind/token: {detail!r}")
+    if info.value.value is not detail:
+        raise AssertionError(f"{name}: stored value is not the redacted detail")
+
+
+def test_capture_dir_errors_do_not_echo_the_raw_path(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    missing = SENTINEL_PATH + "-missing"
+    with pytest.raises(CaptureDataDirError) as missing_info:
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": missing}, repo_root=repo_root
+        )
+    with pytest.raises(CaptureDataDirError) as uri_info:
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": f"file://{SENTINEL_PATH}"}, repo_root=repo_root
+        )
+    for info in (missing_info, uri_info):
+        text = _diagnostic_text(info.value)
+        for needle in SENTINEL_NEEDLES:
+            if needle in text:
+                raise AssertionError(f"resolver diagnostics leaked {needle!r}: {text}")
+        if "CAPTURE_DATA_DIR" not in str(info.value):
+            raise AssertionError("resolver diagnostic lost the variable name")
+        if info.value.detail.kind not in ("str", "PosixPath"):
+            raise AssertionError(
+                f"expected typed kind for the raw value: {info.value.detail!r}"
+            )
+    if uri_info.value.detail.kind != "str":
+        raise AssertionError("the file:// branch lost its typed value detail")
+
+
+def test_exported_record_and_repr_do_not_carry_the_subject_token() -> None:
+    out = sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(
+            raw_subject_token=SENTINEL_SUBJECT,
+            marker_labels=tuple(
+                f"{SENTINEL_SUBJECT}:{m}" for m in REQUIRED_GOLF_MARKERS
+            ),
+        )
+    )
+    for text in (out.to_canonical_json(), repr(out), str(out)):
+        for needle in SENTINEL_NEEDLES:
+            if needle in text:
+                raise AssertionError(f"exportable string leaked {needle!r}")
+    if out.marker_labels != REQUIRED_GOLF_MARKERS:
+        raise AssertionError("subject-prefixed vendor labels were not stripped")
+
+
+def _receipt(**overrides: object) -> mod.SanitizedC3DMetadataV1:
+    base: dict[str, object] = {
+        "subject_hash": "anon_" + "a" * 64,
+        "capture_cohort": "private_optical",
+        "baseline_id": "capture-A",
+        "trial_tag": "trial_12345678",
+        "height_m": 1.8,
+        "mass_kg": 80.0,
+        "frame_rate_hz": 120.0,
+        "marker_labels": ("LASI", "RASI"),
+        "stature_scale": 1.0,
+        "mass_scale": 1.0,
+    }
+    base.update(overrides)
+    return mod.SanitizedC3DMetadataV1(**base)  # type: ignore[arg-type]
+
+
+DIRECT_RECEIPT_TYPE_BYPASSES: tuple[tuple[str, object], ...] = (
+    ("subject_hash", b"anon_" + b"a" * 64),
+    ("subject_hash", None),
+    ("trial_tag", 6407),
+    ("trial_tag", None),
+    ("stature_scale", "1.0"),
+    ("mass_scale", np.bool_(True)),
+    ("frame_id", ["z_up_rh"]),
+    ("units", {"SI"}),
+    ("marker_labels", {"LASI", "RASI"}),
+    ("marker_labels", "LASI,RASI"),
+)
+
+
+@pytest.mark.parametrize(("field", "bad"), DIRECT_RECEIPT_TYPE_BYPASSES)
+def test_direct_receipt_construction_is_type_guarded(field: str, bad: object) -> None:
+    with pytest.raises(C3DMetadataTypeError):
+        _receipt(**{field: bad})
+
+
+def test_direct_receipt_rejects_bool_and_non_finite_scalars() -> None:
+    for field, bad in (
+        ("height_m", True),
+        ("mass_kg", float("nan")),
+        ("frame_rate_hz", float("inf")),
+    ):
+        with pytest.raises(C3DMetadataContractError):
+            _receipt(**{field: bad})
+
+
+def _resealed(record: mod.SanitizedC3DMetadataV1, **fields: object) -> object:
+    """Rewrite sealed fields and re-sign, isolating the export-boundary guard."""
+    for name, value in fields.items():
+        object.__setattr__(record, name, value)
+    object.__setattr__(record, "metadata_sha256", record._compute_digest())
+    return record
+
+
+def test_forged_marker_cannot_be_sealed_through_the_sanitizer() -> None:
+    with pytest.raises(MarkerSchemaError):
+        sanitize_and_normalize_c3d_metadata(
+            **_raw_fixture(
+                marker_labels=(SENTINEL_FORGED_MARKER,),
+                required_markers=(SENTINEL_FORGED_MARKER,),
+            )
+        )
+
+
+def test_direct_receipt_rejects_marker_outside_the_approved_vocabulary() -> None:
+    with pytest.raises(MarkerSchemaError):
+        _receipt(marker_labels=(SENTINEL_FORGED_MARKER,))
+
+
+def test_export_boundary_refuses_a_forged_capture_profile_marker() -> None:
+    out = sanitize_and_normalize_c3d_metadata(**_raw_fixture())
+    tampered = _resealed(
+        out, marker_labels=(SENTINEL_FORGED_MARKER, *out.marker_labels[1:])
+    )
+    with pytest.raises(MarkerSchemaError):
+        tampered.to_canonical_json()  # type: ignore[attr-defined]
+
+
+def test_export_boundary_refuses_a_record_without_capture_profile_markers() -> None:
+    out = sanitize_and_normalize_c3d_metadata(**_raw_fixture())
+    tampered = _resealed(out, marker_labels=())
+    with pytest.raises(MarkerSchemaError):
+        tampered.to_canonical_json()  # type: ignore[attr-defined]
+
+
+def _ast_literal_strings(
+    module_path: Path, *, target: str, keyword: str | None = None
+) -> list[str]:
+    """Read a module-level string list from a shared source file, no import."""
+    tree = ast.parse(module_path.read_text(encoding="utf-8"))
+    found: list[str] = []
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        names = {t.id for t in node.targets if isinstance(t, ast.Name)}
+        if target not in names:
+            continue
+        value: ast.expr = node.value
+        if keyword is not None:
+            if not isinstance(value, ast.Call):
+                continue
+            payload = [
+                kw.value
+                for kw in value.keywords
+                if kw.arg == keyword and isinstance(kw.value, (ast.List, ast.Tuple))
+            ]
+            if not payload:
+                continue
+            value = payload[0]
+        if isinstance(value, (ast.List, ast.Tuple)):
+            found = [
+                element.value
+                for element in value.elts
+                if isinstance(element, ast.Constant) and isinstance(element.value, str)
+            ]
+    return found
+
+
+def test_approved_vocabulary_is_well_formed_and_tracks_the_shared_marker_maps() -> None:
+    approved = mod.TRUSTED_CAPTURE_MARKERS
+    if not isinstance(approved, frozenset):
+        raise AssertionError("approved marker vocabulary must be a frozen set")
+    for label in approved:
+        if not mod._MARKER_LABEL_RE.match(label):
+            raise AssertionError(f"approved label {label!r} is not a marker name")
+    repo_root = Path(mod.__file__).resolve().parents[4]
+    plug_in_gait = _ast_literal_strings(
+        repo_root / "src/shared/python/motion_pipeline/scaling/marker_maps.py",
+        target="PLUG_IN_GAIT",
+        keyword="markers",
+    )
+    golf_protocol = _ast_literal_strings(
+        repo_root / "src/shared/python/data_io/swing_capture_import.py",
+        target="DEFAULT_MARKER_NAMES",
+    )
+    if not plug_in_gait or not golf_protocol:
+        raise AssertionError(
+            "shared marker sources were not located for the drift check"
+        )
+    drifted = {*plug_in_gait, *golf_protocol} - set(approved)
+    if drifted:
+        raise AssertionError(
+            f"approved vocabulary drifted from the shared sets: {drifted}"
+        )
+
+
+def test_segment_partition_provenance_is_declared_and_guarded() -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    if base.segment_partition_id != mod.SEGMENT_PARTITION_ID:
+        raise AssertionError("normalizer did not tag the segment partition it used")
+    provenance = mod.SEGMENT_PARTITION_PROVENANCE[base.segment_partition_id]
+    if not (provenance.source and provenance.method and provenance.caveats):
+        raise AssertionError("segment partition provenance is incomplete")
+    if provenance.segment_count != len(base.segment_masses_kg):
+        raise AssertionError("provenance segment count disagrees with the masses")
+    if not math.isclose(
+        provenance.raw_fraction_total,
+        math.fsum(mod._raw_fractions),
+        rel_tol=0.0,
+        abs_tol=1e-15,
+    ):
+        raise AssertionError(
+            "declared raw fraction total disagrees with the mirrored table"
+        )
+    with pytest.raises(C3DMetadataContractError):
+        dataclasses.replace(base, segment_partition_id="invented_partition_v99")
+    with pytest.raises(C3DMetadataTypeError):
+        untyped_none: Any = None
+        dataclasses.replace(base, segment_partition_id=untyped_none)
+
+
+def test_validated_segment_storage_stays_immutable() -> None:
+    mass = 82.5
+    fractions = mod.SEGMENT_MASS_FRACTIONS_16
+    segments = [fraction * mass for fraction in fractions]
+    segments[15] = mass - sum(segments[:15])
+    record = mod.NormalizedAnthropometryV1(
+        baseline_id="capture-A",
+        height_m=1.82,
+        mass_kg=mass,
+        stature_scale=1.82 / 1.80,
+        mass_scale=mass / 80.0,
+        segment_masses_kg=segments,  # type: ignore[arg-type]
+    )
+    if not isinstance(record.segment_masses_kg, tuple):
+        raise AssertionError("validated segment storage must not stay caller-mutable")
+    before = record.segment_masses_kg
+    segments[0] = 0.0
+    segments[1] += 1.0
+    if record.segment_masses_kg != before:
+        raise AssertionError("mutating the caller list changed a validated record")
+    if abs(sum(record.segment_masses_kg) - mass) > 1e-9:
+        raise AssertionError("validated segment masses no longer sum to mass_kg")
+
+
+def test_receipt_partition_reaches_the_caller_through_normalized_anthropometry() -> (
+    None
+):
+    out = sanitize_and_normalize_c3d_metadata(**_raw_fixture())
+    anthro = out.normalized_anthropometry()
+    if anthro.segment_partition_id != mod.SEGMENT_PARTITION_ID:
+        raise AssertionError("receipt anthropometry lost its partition provenance")

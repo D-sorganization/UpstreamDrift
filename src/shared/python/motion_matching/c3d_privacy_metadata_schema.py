@@ -2,6 +2,17 @@
 
 Pure-Python, no engine/GUI/network imports. All guards are explicit
 ``if ...: raise`` checks so they hold under ``python -O``.
+
+Two guarantees the rest of the module is written around:
+
+* Diagnostics are redacted. Every contract error reduces the rejected value to
+  a :class:`RedactedValueDetail` (type, size, per-process correlation token), so
+  a subject token, marker label or capture path cannot reach an operator log
+  through exception text, ``args`` or an exception chain.
+* Records are pseudonymous, not release-cleared. Marker labels are checked
+  against the trusted capture-profile vocabulary at the receipt boundary and
+  again at :meth:`SanitizedC3DMetadataV1.to_canonical_json`, and the 16-segment
+  masses carry the declared :data:`SEGMENT_PARTITION_ID` they came from.
 """
 
 from __future__ import annotations
@@ -38,6 +49,8 @@ _COHORTS = frozenset(
     }
 )
 _SUBJECT_HASH_RE = re.compile(r"^anon_[0-9a-f]{64}$")
+_FRAME_IDS = frozenset({"z_up_rh"})
+_UNIT_SYSTEMS = frozenset({"SI"})
 _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})$")
 # Marker names are short identifiers; free text, encodings and separators are
 # rejected so no subject name can ride into the canonical JSON.
@@ -56,6 +69,75 @@ _FORBIDDEN_MARKER_TOKENS = (
 # Vendor prefixes are cut at any path separator so Windows and POSIX captures
 # both reduce to the bare marker name.
 _MARKER_PREFIX_SEPARATORS = (":", "/", "\\")
+# Trusted capture-profile marker vocabulary. A pseudonymous record is not a
+# release clearance: an export may only carry labels that an approved capture
+# profile actually defines, so an identifier that survives the shape cleaner
+# still cannot leave the process. Mirrored from the shared sources instead of
+# imported: this module must stay free of numpy/pydantic/ezc3d imports, and
+# ``test_approved_vocabulary_is_well_formed_and_tracks_the_shared_marker_maps``
+# fails if either source gains a label that is missing here.
+CAPTURE_PROFILE_MARKERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        # src/shared/python/motion_pipeline/scaling/marker_maps.py: PLUG_IN_GAIT
+        "plug_in_gait": (
+            "C7",
+            "CLAV",
+            "HEAD",
+            "LANK",
+            "LASI",
+            "LELB",
+            "LFIN",
+            "LFRM",
+            "LHEE",
+            "LKNE",
+            "LPSI",
+            "LTHB",
+            "LTHI",
+            "LTIB",
+            "LTOE",
+            "LUPA",
+            "LUPB",
+            "LWRA",
+            "LWRB",
+            "RANK",
+            "RASI",
+            "RELB",
+            "RFIN",
+            "RFRM",
+            "RHEE",
+            "RKNE",
+            "RPSI",
+            "RTHB",
+            "RTHI",
+            "RTIB",
+            "RTOE",
+            "RUPA",
+            "RUPB",
+            "RWRA",
+            "RWRB",
+            "STRN",
+            "T10",
+        ),
+        # src/shared/python/data_io/swing_capture_import.py: DEFAULT_MARKER_NAMES
+        "golf_swing_protocol": (
+            "LSHO",
+            "RSHO",
+            "LELB",
+            "RELB",
+            "LWRI",
+            "RWRI",
+            "LHIP",
+            "RHIP",
+            "C7",
+            "CLAV",
+            "CLUB_GRIP",
+            "CLUB_HEAD",
+        ),
+    }
+)
+TRUSTED_CAPTURE_MARKERS: frozenset[str] = frozenset(
+    label for labels in CAPTURE_PROFILE_MARKERS.values() for label in labels
+)
 # Pops across the iterative header walk. A shared-reference DAG expands to one
 # path per reference chain, so the budget (not a visited set) keeps the depth
 # check exact while bounding the work.
@@ -119,13 +201,160 @@ _raw_fraction_total = math.fsum(_raw_fractions)
 SEGMENT_MASS_FRACTIONS_16: tuple[float, ...] = tuple(
     fraction / _raw_fraction_total for fraction in _raw_fractions
 )
+# Segment-partition provenance. ``_raw_fractions`` mirrors the de Leva (1996)
+# bare-human table that the vendored Tools anthropometry module treats as
+# canonical, restricted to a non-overlapping 16-segment set: ``*_forearm``
+# excludes the separately listed hand and ``*_shank`` excludes the separately
+# listed foot, so no segment mass is counted twice. It remains a literature
+# prior rather than a measurement of this subject, and its raw rows sum to
+# 0.9795, so the rescaling to unit total is an arithmetic closure, not evidence
+# that the table is complete for these segments. Every record carries the
+# partition id its masses came from, so a consumer can tell which table version
+# a mass vector belongs to, and an undeclared id is refused rather than silently
+# trusted.
+SEGMENT_PARTITION_ID: str = "de_leva_16_segment_nonoverlapping_v2"
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentPartitionProvenance:
+    """What one segment-partition id promises about its masses."""
+
+    partition_id: str
+    source: str
+    method: str
+    segment_count: int
+    raw_fraction_total: float
+    caveats: tuple[str, ...]
+
+
+SEGMENT_PARTITION_PROVENANCE: Mapping[str, SegmentPartitionProvenance] = (
+    MappingProxyType(
+        {
+            SEGMENT_PARTITION_ID: SegmentPartitionProvenance(
+                partition_id=SEGMENT_PARTITION_ID,
+                source=(
+                    "de Leva (1996) bare-human segment table, mirrored as "
+                    "_raw_fractions from the vendored Tools anthropometry source"
+                ),
+                method=(
+                    "each fraction divided by the table fsum so the partition totals "
+                    "1.0, then scaled by mass_kg; the arithmetic residual is assigned "
+                    "to the last slot"
+                ),
+                segment_count=len(SEGMENT_NAMES_16),
+                raw_fraction_total=_raw_fraction_total,
+                caveats=(
+                    "residual-on-last-slot assigns right_foot the accumulated "
+                    "float error of the other fifteen entries",
+                    "literature prior, not a measurement of the recorded subject",
+                    "scaled from body mass only: no stature, sex or age adjustment",
+                ),
+            )
+        }
+    )
+)
+_SEGMENT_PARTITIONS = frozenset(SEGMENT_PARTITION_PROVENANCE)
+
+
+# Privacy-safe diagnostic detail. A rejected value must never reach an operator
+# log: exception text, ``args``, ``.value`` and tracebacks only ever carry the
+# runtime type, a size and a correlation token. The token is an HMAC under a
+# per-interpreter key, so repeats of the same bad value are still groupable
+# inside one run while the log itself stays unlinkable across runs and a
+# low-entropy value (a subject name, a path) cannot be recovered from it.
+_DETAIL_KEY = os.urandom(32)
+_DETAIL_TOKEN_CHARS = 8
+_DETAIL_INPUT_CAP = 4096
+_DETAIL_CHILD_CAP = 32
+_DETAIL_MAX_DEPTH = 2
+_DETAIL_KIND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RedactedValueDetail:
+    """Typed, non-identifying description of a rejected value."""
+
+    kind: str
+    size: int | None
+    token: str
+
+    def __repr__(self) -> str:
+        size = "" if self.size is None else f" len={self.size}"
+        return f"<redacted kind={self.kind}{size} token={self.token}>"
+
+
+def _detail_feeds(value: object, depth: int) -> list[bytes]:
+    """Bounded byte feed for the correlation token.
+
+    Never calls ``repr``/``str`` on an unknown type: an arbitrary value may
+    render the very content being withheld, or fail while rendering it.
+    """
+    if isinstance(value, str):
+        return [value[:_DETAIL_INPUT_CAP].encode("utf-8", "replace")]
+    if isinstance(value, (bytes, bytearray)):
+        return [bytes(value)[:_DETAIL_INPUT_CAP]]
+    if isinstance(value, Path):
+        return [str(value)[:_DETAIL_INPUT_CAP].encode("utf-8", "replace")]
+    if isinstance(value, (bool, int, float, complex)):
+        return [repr(value).encode("utf-8")]
+    if depth >= _DETAIL_MAX_DEPTH:
+        return [type(value).__name__.encode("utf-8")]
+    if isinstance(value, Mapping):
+        feeds = [b"mapping"]
+        for position, (key, child) in enumerate(value.items()):
+            if position >= _DETAIL_CHILD_CAP:
+                break
+            feeds.extend(_detail_feeds(key, depth + 1))
+            feeds.extend(_detail_feeds(child, depth + 1))
+        return feeds
+    if isinstance(value, (list, tuple, set, frozenset)):
+        feeds = [b"sequence"]
+        for position, child in enumerate(value):
+            if position >= _DETAIL_CHILD_CAP:
+                break
+            feeds.extend(_detail_feeds(child, depth + 1))
+        return feeds
+    return [type(value).__name__.encode("utf-8")]
+
+
+def _redact(value: object) -> RedactedValueDetail:
+    """Reduce any rejected value to type, size and a keyed correlation token."""
+    name = type(value).__name__
+    # A generated class name is caller data too: only a plain identifier is
+    # echoed, anything else falls back to its category.
+    kind = name if _DETAIL_KIND_RE.match(name) else "object"
+    size: int | None
+    if isinstance(value, Path):
+        size = len(str(value))
+    elif isinstance(
+        value, (str, bytes, bytearray, Mapping, list, tuple, set, frozenset)
+    ):
+        size = len(value)
+    else:
+        size = None
+    feeds: list[bytes]
+    try:
+        feeds = _detail_feeds(value, 0)
+    except Exception:  # exotic or hostile containers: withhold, never mask
+        feeds = [kind.encode("utf-8")]
+    token = hmac.new(_DETAIL_KEY, b"|".join(feeds), hashlib.sha256).hexdigest()[
+        :_DETAIL_TOKEN_CHARS
+    ]
+    return RedactedValueDetail(kind=kind, size=size, token=token)
 
 
 class C3DMetadataContractError(ContractViolationError):
-    """Base contract error for C3D privacy metadata (DBC-15786)."""
+    """Base contract error for C3D privacy metadata (DBC-15786).
+
+    ``value`` is reduced to :class:`RedactedValueDetail` before it reaches the
+    parent exception, so no raw subject or wire value survives in the rendered
+    message, ``args`` or the stored ``value`` attribute.
+    """
 
     def __init__(self, message: str, value: object = None) -> None:
-        super().__init__("c3d-privacy-metadata", message, value)
+        detail = None if value is None else _redact(value)
+        super().__init__("c3d-privacy-metadata", message, detail)
+        self.detail = detail
 
 
 class C3DMetadataTypeError(C3DMetadataContractError, TypeError):
@@ -175,12 +404,17 @@ def _finite_float(value: object, field: str) -> float:
         value, (str, bytes, bytearray, complex, Sequence, Mapping)
     ):
         raise C3DMetadataTypeError(f"{field} must be a real number", value)
+    convertible = True
     try:
         result = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise C3DMetadataTypeError(f"{field} must be a real number", value) from exc
-    except Exception as exc:  # exotic __float__ implementations
-        raise C3DMetadataTypeError(f"{field} must be a real number", value) from exc
+    except Exception:
+        # Raised below the block instead of inside it: an in-flight conversion
+        # error attaches as ``__context__`` and its text quotes the wire value,
+        # which is exactly what a privacy-safe diagnostic must not carry.
+        convertible = False
+        result = 0.0
+    if not convertible:
+        raise C3DMetadataTypeError(f"{field} must be a real number", value)
     if isinstance(value, complex):  # pragma: no cover - guarded above
         raise C3DMetadataTypeError(f"{field} must be a real number", value)
     if math.isnan(result) or math.isinf(result):
@@ -201,6 +435,37 @@ def _literal_member(value: object, allowed: Container[str], field: str) -> str:
     if value not in allowed:
         raise C3DMetadataContractError(f"unknown {field}", value)
     return value
+
+
+def _text_field(value: object, field: str) -> str:
+    """Type-guard a record string so a bad type raises a contract error."""
+    if not isinstance(value, str):
+        raise C3DMetadataTypeError(f"{field} must be a string", value)
+    return value
+
+
+def _check_trusted_marker_vocabulary(labels: object, boundary: str) -> tuple[str, ...]:
+    """Refuse any label no approved capture profile defines (#15786).
+
+    Pseudonymous records are not release-cleared, so both the receipt boundary
+    and the export boundary ask the same question of the same vocabulary.
+    """
+    if not isinstance(labels, tuple):
+        raise C3DMetadataTypeError(
+            f"{boundary} needs cleaned marker labels as a tuple", labels
+        )
+    if not labels:
+        raise MarkerSchemaError(
+            f"{boundary} refuses a record without capture-profile markers"
+        )
+    for label in labels:
+        if label not in TRUSTED_CAPTURE_MARKERS:
+            raise MarkerSchemaError(
+                f"{boundary} refused a marker outside the trusted capture-profile "
+                "vocabulary",
+                label,
+            )
+    return labels
 
 
 _COHORT_BASELINE: Mapping[str, str] = MappingProxyType(
@@ -348,6 +613,7 @@ class NormalizedAnthropometryV1:
     stature_scale: float
     mass_scale: float
     segment_masses_kg: tuple[float, ...]
+    segment_partition_id: str = SEGMENT_PARTITION_ID
 
     def __post_init__(self) -> None:
         baseline_id = _literal_member(
@@ -372,6 +638,16 @@ class NormalizedAnthropometryV1:
             raise C3DMetadataContractError(
                 "mass_scale does not match baseline", mass_scale
             )
+        partition = _literal_member(
+            self.segment_partition_id, _SEGMENT_PARTITIONS, "segment_partition_id"
+        )
+        provenance = SEGMENT_PARTITION_PROVENANCE[partition]
+        if provenance.segment_count != len(self.segment_masses_kg):
+            raise C3DMetadataContractError(
+                f"segment_partition_id {partition} declares "
+                f"{provenance.segment_count} segments",
+                self.segment_masses_kg,
+            )
         if len(self.segment_masses_kg) != 16:
             raise C3DMetadataContractError("segment_masses_kg must have 16 entries")
         segments = tuple(
@@ -385,6 +661,19 @@ class NormalizedAnthropometryV1:
                 )
         if not math.isclose(math.fsum(segments), mass, rel_tol=0.0, abs_tol=1e-9):
             raise C3DMetadataContractError("segment masses must sum to mass_kg")
+        # Freeze what was validated: keeping the caller's own sequence would let
+        # it mutate a validated record (and its mass closure) after the fact.
+        object.__setattr__(self, "height_m", height)
+        object.__setattr__(self, "mass_kg", mass)
+        object.__setattr__(self, "stature_scale", stature_scale + 0.0)
+        object.__setattr__(self, "mass_scale", mass_scale + 0.0)
+        object.__setattr__(self, "segment_masses_kg", segments)
+        object.__setattr__(self, "segment_partition_id", partition)
+
+    @property
+    def segment_partition(self) -> SegmentPartitionProvenance:
+        """The declared provenance behind ``segment_masses_kg``."""
+        return SEGMENT_PARTITION_PROVENANCE[self.segment_partition_id]
 
 
 def normalize_anthropometry(
@@ -404,6 +693,7 @@ def normalize_anthropometry(
         stature_scale=height / baseline.reference_height_m,
         mass_scale=mass / baseline.reference_mass_kg,
         segment_masses_kg=masses,
+        segment_partition_id=SEGMENT_PARTITION_ID,
     )
 
 
@@ -426,26 +716,25 @@ class SanitizedC3DMetadataV1:
     metadata_sha256: str = ""
 
     def __post_init__(self) -> None:
-        if not _SUBJECT_HASH_RE.match(self.subject_hash or ""):
+        subject_hash = _text_field(self.subject_hash, "subject_hash")
+        if not _SUBJECT_HASH_RE.match(subject_hash):
             raise C3DMetadataContractError(
-                "subject_hash must match anon_<64 lowercase hex>", self.subject_hash
+                "subject_hash must match anon_<64 lowercase hex>", subject_hash
             )
         cohort = _literal_member(self.capture_cohort, _COHORTS, "capture_cohort")
         baseline_key = _literal_member(
             self.baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id"
         )
         _check_cohort_baseline(cohort, baseline_key)
-        if self.frame_id != "z_up_rh" or self.units != "SI":
-            raise C3DMetadataContractError("frame_id must be z_up_rh and units SI")
-        if not _TRIAL_TAG_RE.match(self.trial_tag or ""):
+        _literal_member(self.frame_id, _FRAME_IDS, "frame_id")
+        _literal_member(self.units, _UNIT_SYSTEMS, "units")
+        trial_tag = _text_field(self.trial_tag, "trial_tag")
+        if not _TRIAL_TAG_RE.match(trial_tag):
             raise C3DMetadataContractError(
-                "trial_tag must be 64_01..64_15 or trial_<8 hex>", self.trial_tag
+                "trial_tag must be 64_01..64_15 or trial_<8 hex>", trial_tag
             )
-        if self.capture_cohort == "cmu_subject_64":
-            if (
-                self.trial_tag not in CMU_SUBJECT_64_TRIAL_IDS
-                or self.frame_rate_hz != 120.0
-            ):
+        if cohort == "cmu_subject_64":
+            if trial_tag not in CMU_SUBJECT_64_TRIAL_IDS or self.frame_rate_hz != 120.0:
                 raise C3DMetadataContractError(
                     "CMU Subject 64 requires trial 64_01..64_15 at 120 Hz"
                 )
@@ -461,28 +750,30 @@ class SanitizedC3DMetadataV1:
             _bounded(self.frame_rate_hz, "frame_rate_hz", 30.0, 2000.0),
         )
         cleaned = _clean_markers(self.marker_labels, "marker_labels")
+        cleaned = _check_trusted_marker_vocabulary(cleaned, "receipt")
         object.__setattr__(self, "marker_labels", cleaned)
         baseline = TOUR_AVERAGE_BASELINES[baseline_key]
         stature = self.height_m / baseline.reference_height_m
         mass_scale = self.mass_kg / baseline.reference_mass_kg
-        if not (self.stature_scale > 0.0 and self.mass_scale > 0.0):
+        record_stature = _finite_float(self.stature_scale, "stature_scale")
+        record_mass_scale = _finite_float(self.mass_scale, "mass_scale")
+        if not (record_stature > 0.0 and record_mass_scale > 0.0):
             raise C3DMetadataContractError(
                 "scales must be positive (DBC-15786-POST-01)"
             )
         if not (
-            math.isclose(self.stature_scale, stature, rel_tol=1e-12, abs_tol=1e-15)
-            and math.isclose(self.mass_scale, mass_scale, rel_tol=1e-12, abs_tol=1e-15)
+            math.isclose(record_stature, stature, rel_tol=1e-12, abs_tol=1e-15)
+            and math.isclose(
+                record_mass_scale, mass_scale, rel_tol=1e-12, abs_tol=1e-15
+            )
         ):
             raise C3DMetadataContractError("scales do not match baseline anthropometry")
         object.__setattr__(self, "stature_scale", stature + 0.0)
         object.__setattr__(self, "mass_scale", mass_scale + 0.0)
         digest = self._compute_digest()
-        if not isinstance(self.metadata_sha256, str):
-            raise C3DMetadataTypeError(
-                "metadata_sha256 must be a string", self.metadata_sha256
-            )
-        if self.metadata_sha256:
-            if not hmac.compare_digest(self.metadata_sha256, digest):
+        digest_claim = _text_field(self.metadata_sha256, "metadata_sha256")
+        if digest_claim:
+            if not hmac.compare_digest(digest_claim, digest):
                 raise C3DMetadataContractError(
                     "metadata_sha256 digest mismatch (forged record?)"
                 )
@@ -520,6 +811,9 @@ class SanitizedC3DMetadataV1:
             raise C3DMetadataContractError(
                 "metadata_sha256 digest mismatch (forged record?)"
             )
+        # Second gate on purpose: a record sealed under an older vocabulary
+        # revision still has to earn its way out of the process.
+        _check_trusted_marker_vocabulary(self.marker_labels, "canonical export")
         payload = {**self._canonical_payload(), "metadata_sha256": self.metadata_sha256}
         text = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -584,12 +878,24 @@ def _resolve_request(
         )
     if request is not None and not isinstance(request, C3DMetadataRequest):
         raise C3DMetadataTypeError("request must be a C3DMetadataRequest", request)
+    resolved: C3DMetadataRequest | None = None
     try:
         if request is None:
-            return C3DMetadataRequest(**overrides)  # type: ignore[arg-type]
-        return replace(request, **overrides) if overrides else request  # type: ignore[arg-type]
-    except TypeError as exc:
-        raise C3DMetadataTypeError(str(exc), overrides) from exc
+            resolved = C3DMetadataRequest(**overrides)  # type: ignore[arg-type]
+        elif overrides:
+            resolved = replace(request, **overrides)  # type: ignore[arg-type]
+        else:
+            resolved = request
+    except TypeError:
+        resolved = None
+    if resolved is None:
+        # The interpreter text is dropped and the chain is closed outside the
+        # handler: only field names (never their values) may be echoed.
+        raise C3DMetadataTypeError(
+            f"request fields do not match C3DMetadataRequest: {sorted(overrides)}",
+            overrides,
+        ) from None
+    return resolved
 
 
 def sanitize_and_normalize_c3d_metadata(
@@ -646,8 +952,8 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
     cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
     baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
     _check_cohort_baseline(cohort, baseline_key)
-    if frame_id != "z_up_rh" or units != "SI":
-        raise C3DMetadataContractError("frame_id must be z_up_rh and units SI")
+    _literal_member(frame_id, _FRAME_IDS, "frame_id")
+    _literal_member(units, _UNIT_SYSTEMS, "units")
     height = _bounded(height_m, "height_m", 1.20, 2.30)
     mass = _bounded(mass_kg, "mass_kg", 35.0, 180.0)
     rate = _bounded(frame_rate_hz, "frame_rate_hz", 30.0, 2000.0)
