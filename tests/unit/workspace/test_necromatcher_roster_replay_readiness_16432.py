@@ -715,3 +715,47 @@ def test_ac01_partial_roster_probe_still_skips_the_wave_split() -> None:
     )
     assert receipt.ready is True and receipt.golfer_count == 1
     assert receipt.wave_counts == {"wave_a": 1, "wave_b": 0, "wave_c": 0}
+
+
+def test_receipt_sha256_binds_slot_provenance_not_only_verdicts() -> None:
+    """Forged-record guard: a receipt transplanted across provenance must not verify.
+
+    The receipt hash must be recomputed from the evaluated inputs, so two
+    rosters that differ only in physics SHA-256 or manifest path (both
+    legitimate, distinct records) cannot share one ``receipt_sha256``.
+    """
+    base = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in base}
+    honest = evaluate_roster_replay_readiness(base, clips)
+    other_physics = tuple(
+        dataclasses.replace(
+            s, physics_sha256_before="c3" * 32, physics_sha256_after="c3" * 32
+        )
+        for s in base
+    )
+    assert (
+        evaluate_roster_replay_readiness(other_physics, clips).receipt_sha256
+        != honest.receipt_sha256
+    )
+    other_manifest = tuple(
+        dataclasses.replace(s, manifest_rel_path="manifests/other/MANIFEST.json")
+        for s in base
+    )
+    assert (
+        evaluate_roster_replay_readiness(other_manifest, clips).receipt_sha256
+        != honest.receipt_sha256
+    )
+    # Determinism is preserved: identical inputs recompute the same receipt.
+    assert evaluate_roster_replay_readiness(base, clips).receipt_sha256 == (
+        honest.receipt_sha256
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_clip_id", ["", "   ", "  padded  ", "x\n", "x\x00y", "x\ty", "x\x7fy"]
+)
+def test_clip_id_must_be_a_plain_nonempty_token(bad_clip_id: str) -> None:
+    slot = _make_slot(0)
+    clip = dataclasses.replace(_make_replay_clip(), clip_id=bad_clip_id)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)

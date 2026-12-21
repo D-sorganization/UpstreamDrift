@@ -53,6 +53,7 @@ _ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 202
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+_CLIP_ID_RE = re.compile(r"^[^\s\x00-\x1f\x7f]+\Z")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 # Repo-relative POSIX grammar: no drive/root prefix, no backslash, no scheme,
 # no `~`/`$`/`%`/NUL, and no `.`/`..` segments.
@@ -368,6 +369,7 @@ def _evaluate_clip_for_valid_slot(
     _req(isinstance(clip, KinematicReplayClipV1), "clip must be KinematicReplayClipV1")
     for field in _CLIP_STR_FIELDS:
         _req(isinstance(getattr(clip, field), str), f"{field} must be str")
+    _req(bool(_CLIP_ID_RE.match(clip.clip_id)), "clip_id must be a plain token")
     _req(isinstance(clip.phase_indices, tuple), "phase_indices must be tuple")
     _req_c(clip.frame_id == "z_up_rh" and clip.units == "SI", "invalid frame/units")
     _req_c(clip.handedness in _HANDED, "invalid clip handedness")
@@ -519,8 +521,29 @@ def _evaluate_roster_replay_readiness_impl(
         f"bad wave split: {waves} != {EXPECTED_WAVE_COUNTS}",
     )
     rows = [(v.golfer_slug, v.wave_id, v.clip_id, v.compatible) for v in verdicts]
+    # Bind the receipt to the evaluated slot provenance, not only to the
+    # verdict rows: two rosters differing only in physics SHA-256 or
+    # manifest path are different records and must not share a receipt.
+    provenance = [
+        (
+            s.golfer_slug,
+            s.wave_id,
+            s.era_decade,
+            s.handedness,
+            s.expected_nq,
+            s.appearance_manifest_sha256,
+            s.physics_sha256_before,
+            s.physics_sha256_after,
+            s.manifest_rel_path,
+            s.anatomy_qualified,
+            s.mass_provenance,
+            s.provenance_badge,
+        )
+        for s in slot_list
+    ]
     raw = json.dumps(
-        {"s": SCHEMA_VERSION, "w": waves, "v": rows}, separators=(",", ":")
+        {"s": SCHEMA_VERSION, "w": waves, "v": rows, "p": provenance},
+        separators=(",", ":"),
     )
     h = hashlib.sha256(raw.encode())
     for v in verdicts:
