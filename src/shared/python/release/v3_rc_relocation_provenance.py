@@ -278,6 +278,7 @@ def _check_pth_entries(root: Path, pth_file: Path, content: str, *, code: str) -
         entry = line.strip()
         if not entry or entry.startswith(("#", "import ")):
             continue
+        _check("\x00" not in entry, code, f"NUL in .pth entry: {entry!r}")
         _check(not _ABS_OR_DRIVE_RE.match(entry), code, f"abs .pth: {entry!r}")
         resolved = (pth_file.parent / entry.replace("\\", "/")).resolve()
         _check(

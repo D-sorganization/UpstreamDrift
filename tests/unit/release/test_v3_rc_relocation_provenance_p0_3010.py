@@ -169,3 +169,12 @@ def test_p0_1_rejects_case_varied_c3_hold_and_oversized_yaml(tmp_path: Path) -> 
     manifest.write_text("#" * 2_000_000 + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="MANIFEST_TOO_LARGE"):
         mod.verify_bundled_model_assets(tmp_path)
+
+
+def test_pth_entry_with_embedded_nul_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "site-packages").mkdir()
+    (tmp_path / "site-packages" / "bad.pth").write_text(
+        "sub\x00dir\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="DEV_PATH_LEAK"):
+        mod.verify_zero_dev_path_leakage(tmp_path)
