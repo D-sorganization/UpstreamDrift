@@ -7,7 +7,9 @@ synthetic photos.
 from __future__ import annotations
 
 import ast
+import traceback
 from fractions import Fraction
+from numbers import Integral, Rational, Real
 from pathlib import Path
 
 import numpy as np
@@ -22,12 +24,14 @@ from src.shared.python.model_appearance.face_fit import (
 from src.shared.python.model_appearance.face_observation import (
     FACE_MESH_LANDMARKS,
     MEDIAPIPE_FACE_LANDMARKER_LANDMARKS,
+    SCALAR_DOMAIN_CODE,
     AlignedView,
     DetectorAsset,
     DetectorRunReceipt,
     DetectorTopology,
     LandmarkCorrespondence,
     ObservedDetectorArtifact,
+    ScalarDomainRefusal,
     align_face_photos,
     bind_detector_run,
     mediapipe_points,
@@ -560,6 +564,151 @@ def test_correspondence_refuses_a_nonintegral_or_untyped_index(
 def test_correspondence_refuses_an_index_outside_the_int64_range() -> None:
     with pytest.raises(ValueError, match="int64"):
         LandmarkCorrespondence([0, 2**70], np.array([0, 1]))
+
+
+# The admitted scalar domain, closed and checked before any conversion. These
+# scalars are synthetic on purpose: no production corpus is exercised here, and
+# the point is the type gate, not a detector runtime.
+_FLOAT64_BYTES = np.dtype(np.float64).itemsize
+
+
+class _LossyReal:
+    """An exact real reachable only through the float lattice.
+
+    Registered virtually on ``numbers.Real``, so it is a real number to the ABC
+    without being a ``Rational``: ``__float__`` and ``__int__`` both answer
+    through float division, which is what an arbitrary-precision real that
+    keeps a float summary does for a module that narrows through ``float``.
+    """
+
+    def __init__(self, numerator: int, denominator: int = 1) -> None:
+        self._numerator = numerator
+        self._denominator = denominator
+
+    def __float__(self) -> float:
+        return self._numerator / self._denominator
+
+    def __int__(self) -> int:
+        return int(float(self))
+
+    def __repr__(self) -> str:
+        return "_LossyReal(<payload withheld>)"
+
+
+class _PathLeakingReal:
+    """A real whose conversion raises an interpreter error naming a file path."""
+
+    def __float__(self) -> float:
+        raise FileNotFoundError(2, "No such file", "/vault/subject-9-face.png")
+
+    def __repr__(self) -> str:
+        return "_PathLeakingReal()"
+
+
+Real.register(_LossyReal)
+Real.register(_PathLeakingReal)
+
+
+def _diagnostic_text(error: BaseException) -> str:
+    """Everything a caller could log about a refusal, chained errors included."""
+    parts = [str(error), repr(error), *(repr(arg) for arg in error.args)]
+    parts.extend(traceback.format_exception(type(error), error, error.__traceback__))
+    cause, context = error.__cause__, error.__context__
+    if cause is not None or context is not None:
+        parts.append("chained-error-present")
+    return "\n".join(parts)
+
+
+def test_an_exact_integer_outside_the_float_lattice_is_refused_not_narrowed() -> None:
+    """2**53+1 has no float64 image, so the float hop names a different integer."""
+    exact = _LossyReal(2**53 + 1)
+    assert isinstance(exact, Real)
+    assert not isinstance(exact, (Integral, Rational))
+    assert float(exact) != 2**53 + 1
+    with pytest.raises(ScalarDomainRefusal) as raised:
+        LandmarkCorrespondence([0, exact, 4], np.array([0, 1, 2]))
+    assert raised.value.code == SCALAR_DOMAIN_CODE
+
+
+def test_a_real_one_unit_in_the_last_place_off_an_integer_is_refused() -> None:
+    """1 + 2**-60 converts to exactly 1.0, so no float check can see the residue."""
+    one_ulp_off = _LossyReal(2**60 + 1, 2**60)
+    assert float(one_ulp_off) == 1.0
+    assert int(one_ulp_off) == 1
+    with pytest.raises(ScalarDomainRefusal) as raised:
+        LandmarkCorrespondence([0, one_ulp_off, 4], np.array([0, 1, 2]))
+    assert raised.value.type_name == "_LossyReal"
+
+
+def test_a_wide_float_index_is_refused_rather_than_narrowed_through_float64() -> None:
+    """np.longdouble is a Real but not a Rational: float() loses its low bits."""
+    if np.dtype(np.longdouble).itemsize <= _FLOAT64_BYTES:
+        pytest.skip("longdouble is float64 on this build")
+    wide = np.longdouble(1) + np.longdouble(2) ** -62
+    assert float(wide) == 1.0
+    with pytest.raises(ScalarDomainRefusal):
+        LandmarkCorrespondence([0, wide, 4], np.array([0, 1, 2]))
+
+
+def test_a_wide_float_landmark_frame_is_refused_before_the_lift() -> None:
+    """The dtype fast path cannot skip the domain rule the element path applies."""
+    if np.dtype(np.longdouble).itemsize <= _FLOAT64_BYTES:
+        pytest.skip("longdouble is float64 on this build")
+    correspondence = LandmarkCorrespondence(np.arange(3), np.array([0, 1, 2]))
+    frame = np.ones((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3), dtype=np.longdouble)
+    with pytest.raises(ScalarDomainRefusal) as raised:
+        correspondence.gather(frame)
+    assert raised.value.code == SCALAR_DOMAIN_CODE
+
+
+def test_the_scalar_refusal_is_typed_redacted_and_names_its_type() -> None:
+    """Code and type travel; the payload, a path and a chained error do not."""
+    error: BaseException | None = None
+    try:
+        LandmarkCorrespondence([0, _LossyReal(10**30 + 7), 4], np.array([0, 1, 2]))
+    except ScalarDomainRefusal as refusal:
+        error = refusal
+    assert error is not None
+    assert isinstance(error, ValueError)
+    text = _diagnostic_text(error)
+    assert SCALAR_DOMAIN_CODE in text
+    assert "_LossyReal" in text
+    assert "1000000000000000000000000000007" not in text
+    assert "/vault" not in text
+
+
+def test_a_refusal_never_runs_the_conversion_it_was_meant_to_guard() -> None:
+    """The domain is checked by type first, so __float__ is never called."""
+    error: BaseException | None = None
+    try:
+        LandmarkCorrespondence([0, _PathLeakingReal(), 4], np.array([0, 1, 2]))
+    except ScalarDomainRefusal as refusal:
+        error = refusal
+    assert error is not None
+    text = _diagnostic_text(error)
+    assert "/vault/subject-9-face.png" not in text
+    assert "FileNotFoundError" not in text
+    assert "chained-error-present" not in text
+
+
+def test_the_pixel_lift_applies_the_same_admitted_scalar_domain() -> None:
+    """An exact rational is still a coordinate; an unreachable real is not."""
+    lifted = mediapipe_points(
+        [[Fraction(1, 2), Fraction(1, 4), 0.0]], image_width=WIDTH, image_height=HEIGHT
+    )
+    assert lifted[0][0] == 0.5 * WIDTH
+    with pytest.raises(ScalarDomainRefusal):
+        mediapipe_points(
+            [[_LossyReal(2**60 + 1, 2**60), 0.2, 0.3]],
+            image_width=WIDTH,
+            image_height=HEIGHT,
+        )
+
+
+def test_the_admitted_scalar_domain_is_documented_not_implied() -> None:
+    doc = (face_observation.__doc__ or "").lower()
+    for phrase in ("integral", "rational", "binary float", "scalar"):
+        assert phrase in doc
 
 
 def test_the_wiring_carries_the_pinned_canonical_asset_and_version(

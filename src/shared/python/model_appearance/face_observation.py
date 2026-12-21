@@ -34,14 +34,27 @@ proves nothing beyond that agreement.
 No detector, image, checkpoint or GPL/AGPL code is imported or read: the
 caller's arrays are numeric observations, and every failure is a ``ValueError``
 naming the contract it broke. Output is bitwise repeatable for fixed inputs.
+
+Admitted scalars. Every numeric element this module reads must be inside a
+closed domain, checked by type before any conversion (see
+:func:`_admitted_scalar`): a :class:`numbers.Integral` (never a ``bool``), a
+:class:`numbers.Rational` whose integrality is decided on the exact value, or a
+binary float whose ``float()`` is exact (``float``, ``np.float16``/``float32``/
+``float64``). Anything else — ``Decimal``, an extended-precision
+``np.longdouble``, an arbitrary-precision or lazily computed
+:class:`numbers.Real``, a string, a bool — is refused by
+:class:`ScalarDomainRefusal` with a stable code and the offending type name,
+never the value and never a path. The domain is closed rather than probed
+because every probe of an unknown real (``__float__``, ``__int__``, ``__eq__``)
+runs caller code whose fidelity that same object controls.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from numbers import Integral, Rational, Real
-from typing import Sequence
+from numbers import Integral, Rational
+from typing import Any, NoReturn, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -62,10 +75,65 @@ IRIS_LANDMARKS = range(FACE_MESH_LANDMARKS, MEDIAPIPE_FACE_LANDMARKER_LANDMARKS)
 #: Hex digits of a pinned checkpoint digest.
 _SHA256_LENGTH = 64
 _SHA256_DIGITS = frozenset("0123456789abcdef")
+#: Widest float whose conversion to a Python float is exact (float64).
+_EXACT_FLOAT_WIDENING_BYTES = 8
+#: Stable code carried by every scalar-domain refusal.
+SCALAR_DOMAIN_CODE = "face-observation-scalar-domain"
+
+
+class ScalarDomainRefusal(ValueError):
+    """A scalar outside the documented domain, named by code and type only.
+
+    The module documents :func:`_admitted_scalar` as the closed set of scalars
+    it accepts; anything else is refused by this error before any conversion.
+    It carries a stable ``code`` and the offending ``type_name`` and never the
+    rejected value, because these refusals cross a privacy boundary: the payload
+    is a person's measurement, the diagnosis is not. A ``ValueError`` subclass,
+    so the module's documented failure family is unchanged.
+    """
+
+    def __init__(self, message: str, *, code: str, type_name: str) -> None:
+        self.code = code
+        self.type_name = type_name
+        super().__init__(message)
+
+
+def _refuse_outside_domain(name: str, contract: str, type_name: str) -> NoReturn:
+    """Raise the typed refusal for a scalar the documented domain does not admit."""
+    raise ScalarDomainRefusal(
+        f"{name} {contract}, got {type_name}; the admitted scalar domain is an "
+        f"integer, an exact rational or a binary float (refused before any "
+        f"conversion, code {SCALAR_DOMAIN_CODE})",
+        code=SCALAR_DOMAIN_CODE,
+        type_name=type_name,
+    )
+
+
+def _admitted_scalar(
+    name: str, contract: str, element: object
+) -> Integral | Rational | float | np.floating[Any]:
+    """The element as an admitted scalar, or a typed refusal that ran no conversion.
+
+    Every probe of a non-Rational ``numbers.Real`` — ``__float__``, ``__int__``,
+    ``__eq__`` — executes caller code this module cannot inspect, so an unknown
+    real is refused by its type rather than narrowed through a conversion whose
+    fidelity is asserted by the same object being tested. A float is admitted
+    only when ``float()`` is exact for it: binary float16/32/64 yes, an
+    extended-precision ``np.longdouble`` no.
+    """
+    if isinstance(element, (bool, np.bool_)):
+        _refuse_outside_domain(name, contract, type(element).__name__)
+    if isinstance(element, (Integral, Rational, float)):
+        return element
+    if isinstance(element, np.floating):
+        if element.itemsize > _EXACT_FLOAT_WIDENING_BYTES:
+            _refuse_outside_domain(name, contract, type(element).__name__)
+        return element
+    _refuse_outside_domain(name, contract, type(element).__name__)
 
 
 def _real_elements(name: str, value: object) -> None:
-    """Refuse bools, strings and other non-real elements before any coercion."""
+    """Refuse bools, strings and other out-of-domain elements before coercion."""
     try:
         elements = np.asarray(value, dtype=object).flat
     except ValueError as error:
@@ -73,10 +141,7 @@ def _real_elements(name: str, value: object) -> None:
             f"{name} must be a rectangular array of real numbers"
         ) from error
     for element in elements:
-        if isinstance(element, (bool, np.bool_)) or not isinstance(element, Real):
-            raise ValueError(
-                f"{name} must contain real numbers, got {type(element).__name__}"
-            )
+        _admitted_scalar(name, "must contain real numbers", element)
 
 
 def _occlusion(name: str, points: Array) -> Array:
@@ -100,8 +165,9 @@ def _occlusion(name: str, points: Array) -> Array:
 def _points(name: str, value: object, dimensions: int = 3) -> Array:
     """A float (N, ``dimensions``) array, classified by :func:`_occlusion`.
 
-    Element types are validated before any coercion: a bool where a number is
-    expected, a string that merely looks numeric, or a non-array container is
+    Elements are checked against the admitted scalar domain before any coercion:
+    a bool where a number is expected, a string that merely looks numeric, a
+    float too wide for ``float()`` to hold exactly, or a non-array container is
     refused rather than silently cast. The row rule is applied here and only
     here, so gather, :class:`AlignedView` and :func:`mediapipe_points` cannot
     disagree about what a non-finite row means.
@@ -111,6 +177,11 @@ def _points(name: str, value: object, dimensions: int = 3) -> Array:
             raise ValueError(
                 f"{name} must be an array of real numbers, got dtype {value.dtype}"
             )
+        if (
+            value.dtype.kind == "f"
+            and value.dtype.itemsize > _EXACT_FLOAT_WIDENING_BYTES
+        ):
+            _refuse_outside_domain(name, "must contain real numbers", str(value.dtype))
         out = np.array(value, dtype=float)
     else:
         _real_elements(name, value)
@@ -177,14 +248,19 @@ def mediapipe_points(
 def _index(name: str, value: object) -> NDArray[np.int64]:
     """A non-empty one-dimensional index array of exactly integral values.
 
-    Values are validated before any coercion, so a mixed sequence cannot hide a
-    non-integer behind the dtype its neighbours choose: a bool is refused rather
-    than read as 0 or 1, a string is refused rather than parsed, and a float is
-    read as an index only when it is exactly the integer it names (``2.0`` is 2,
-    ``2.7`` is refused and never truncated). Every failure — a huge magnitude
-    that overflows before the int64 conversion included — is the documented
-    ``ValueError``, and no refusal echoes the raw values: a privacy-boundary
-    diagnostic names the contract and the offending type, nothing more.
+    Values are validated against the admitted scalar domain before any coercion,
+    so a mixed sequence cannot hide a non-integer behind the dtype its neighbours
+    choose: a bool is refused rather than read as 0 or 1, a string is refused
+    rather than parsed, and a float is read as an index only when it is exactly
+    the integer it names (``2.0`` is 2, ``2.7`` is refused and never truncated).
+    Integrality of a :class:`numbers.Rational` is decided on the exact value,
+    never on its float image, and a real that is not rational at all — so whose
+    integrality could only be probed through a conversion the caller defines —
+    is refused by :class:`ScalarDomainRefusal` rather than narrowed. Every
+    failure — a huge magnitude that overflows before the int64 conversion
+    included — is the documented ``ValueError``, and no refusal echoes the raw
+    values: a privacy-boundary diagnostic names the contract and the offending
+    type, nothing more.
     Postcondition: a sealed read-only int64 copy owned by the caller's class.
     """
     try:
@@ -200,18 +276,15 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
         )
     integers: list[int] = []
     for element in values:
-        if isinstance(element, (bool, np.bool_)) or not isinstance(element, Real):
-            raise ValueError(
-                f"{name} must contain integers, got {type(element).__name__}"
-            )
-        if isinstance(element, Integral):
-            integers.append(int(element))
+        scalar = _admitted_scalar(name, "must contain integers", element)
+        if isinstance(scalar, Integral):
+            integers.append(int(scalar))
             continue
-        if isinstance(element, Rational):
+        if isinstance(scalar, Rational):
             # Decide integrality on the exact value, never its float image:
             # Fraction(2**53 + 1, 2**53) rounds to 1.0 in binary float.
-            numerator = int(element.numerator)
-            denominator = int(element.denominator)
+            numerator = int(scalar.numerator)
+            denominator = int(scalar.denominator)
             if denominator != 1:
                 if (
                     numerator > (2**63 - 1) * denominator
@@ -224,10 +297,9 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
                 )
             integers.append(numerator)
             continue
-        try:
-            magnitude = float(element)
-        except OverflowError as error:
-            raise ValueError(f"{name} holds a value outside the int64 range") from error
+        # What is left is a binary float, so float() is exact and its image does
+        # answer the finiteness and integrality questions this contract states.
+        magnitude = float(scalar)
         if not math.isfinite(magnitude):
             raise ValueError(
                 f"{name} must be exactly integral; a non-finite element is not an index"
@@ -237,7 +309,7 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
                 f"{name} must be exactly integral; refusing to truncate "
                 "a fractional element"
             )
-        integers.append(int(element))
+        integers.append(int(magnitude))
     try:
         sealed = np.array(integers, dtype=np.int64)
     except (OverflowError, TypeError) as error:
