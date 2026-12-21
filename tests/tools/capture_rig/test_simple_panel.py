@@ -41,10 +41,12 @@ from src.tools.capture_rig.plan_resolver import (  # noqa: E402
 )
 from src.tools.capture_rig.preview import CameraState, PreviewPanel  # noqa: E402
 from src.tools.capture_rig.simple_panel import CameraChips, Mode, Step  # noqa: E402
+from src.tools.capture_rig.session import SessionMedia, ViewMedia  # noqa: E402
 from src.tools.capture_rig.simple_steps import (  # noqa: E402
     ASSIGNMENT_SUMMARY,
     CAPTURE_RECORD_FILE,
     CalibrationEvidence,
+    CalibrationIdentity,
     CalibrationVerdict,
     CaptureRecord,
     RecordStep,
@@ -795,3 +797,248 @@ def test_failed_resume_leaves_no_historical_pass(
     assert simple.current_step() is Step.ASSIGN
     assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
     assert simple.preview_only is True
+
+
+# -- reconciliation: current evidence is the capture, never the record (#17000) --
+
+LAB = "simple-take"
+
+
+def _identity(
+    *,
+    plan: str = LAB,
+    cameras: tuple[str, ...] = ("cam_a", "cam_b"),
+    serials: tuple[str, ...] = ("1", "2"),
+) -> CalibrationIdentity:
+    return CalibrationIdentity.of(plan, cameras, serials)
+
+
+def _identified_session(
+    tmp_path: Path,
+    *,
+    verdict: CalibrationVerdict = CalibrationVerdict.PASS,
+    calibrated: tuple[str, ...] = ("cam_a", "cam_b"),
+    identity: CalibrationIdentity | None = None,
+) -> Path:
+    """A saved take that names its capture identity, with its doc beside it."""
+    root = _take_bundle(tmp_path / "saved")
+    save_capture_record(
+        root,
+        CaptureRecord(
+            "face_on_dtl",
+            verdict,
+            tuple(PlanCameraAssignment(a.device_id, a.angle) for a in THREE[:2]),
+            identity or _identity(),
+        ),
+    )
+    (root / "intrinsics.json").write_text(
+        json.dumps([_intrinsics_record(cam) for cam in calibrated]), encoding="utf-8"
+    )
+    return root
+
+
+def _view(name: str, identity: str) -> ViewMedia:
+    return ViewMedia(
+        view=name,
+        identity=identity,
+        recording=None,
+        proxy=None,
+        observations=None,
+        fps=None,
+    )
+
+
+def _bundle_media(tmp_path: Path, calibrated: tuple[str, ...]) -> SessionMedia:
+    """A loaded session: cam_a on unit 1, cam_b on unit 2, doc calibrated as given."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    doc = tmp_path / "intrinsics.json"
+    doc.write_text(
+        json.dumps([_intrinsics_record(cam) for cam in calibrated]), encoding="utf-8"
+    )
+    return SessionMedia(
+        root=tmp_path,
+        plan_name=LAB,
+        views=(_view("cam_a", "1"), _view("cam_b", "2")),
+        swing_summary=None,
+        reconstruction=None,
+        problems=(),
+        intrinsics=doc,
+    )
+
+
+def _live(rig: CaptureRigWidget, *cameras: str) -> None:
+    states = {
+        name: CameraState.LIVE if name in cameras else CameraState.MISSING
+        for name in ("cam_a", "cam_b", "cam_c")
+    }
+    rig.mode_shell.simple.chips.states = lambda: states  # type: ignore[method-assign]
+
+
+def test_resume_confirms_a_stored_pass_only_on_matching_identity(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path)
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.current_step() is Step.RECORD
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS, (
+        "current proof of this very capture admits; history never does"
+    )
+    assert simple.preview_only is False
+    assert "UDCAP-STALE-PASS" not in simple.banner.text()
+    record = simple.capture_record()
+    assert record.verdict is CalibrationVerdict.PASS
+    assert record.identity == _identity(), "the identity travels with the admitted take"
+
+
+def test_resume_refuses_a_live_pass_for_another_capture_identity(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """Re-jacked units: the same view names are not the same capture."""
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, identity=_identity(serials=("1", "9")))
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.preview_only is True
+    assert "UDCAP-STALE-PASS" in simple.banner.text()
+
+
+def test_resume_refuses_a_pass_proved_only_for_part_of_the_take(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """Rows being present is not agreement: cam_a alone says nothing about cam_b."""
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, calibrated=("cam_a",))
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.capture_record().identity is None
+
+
+def test_step_three_follows_the_admitted_cameras_not_the_rows_present(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL")
+    partial = _bundle_media(tmp_path / "partial", ("cam_a",))
+    simple.refresh_calibration(partial)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.capture_record().identity is None
+
+    whole = _bundle_media(tmp_path / "whole", ("cam_a", "cam_b"))
+    simple.refresh_calibration(whole)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert simple.capture_record().identity == _identity(plan=whole.plan_name)
+
+    # The pass was read from a two-camera capture: a third camera admits nothing.
+    _assign(simple, cam_a="FO", cam_b="DTL", cam_c="OH")
+    widened = simple.capture_record()
+    assert widened.verdict is CalibrationVerdict.PREVIEW_ONLY
+    assert widened.identity is None
+
+
+def test_stored_fail_is_history_and_never_current_evidence(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, verdict=CalibrationVerdict.FAIL, calibrated=())
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY, (
+        "a stored FAIL is reported as history; it never overwrites the capture"
+    )
+    assert simple.current_step() is Step.RECORD
+    assert simple.preview_only is True
+    assert "UDCAP-STALE-FAIL" in simple.banner.text()
+
+
+def test_a_failed_resume_installs_no_admitting_identity(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The failed-resume path is where an evidence overwrite hides best."""
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, calibrated=())
+    _assign(simple, cam_a="FO", cam_b="DTL")
+
+    def refuse(_saved: object) -> Step:
+        raise OSError("/mnt/videos/saved: camera refused to bind")
+
+    monkeypatch.setattr(simple, "resume_capture", refuse)
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.capture_record().verdict is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.capture_record().identity is None
+    assert "Cannot resume" in simple.banner.text()
+    assert "/mnt/videos" not in simple.banner.details()
+
+
+def test_a_resumed_take_and_the_take_in_flight_meet_without_laundering(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both paths at once: an armed take, then a reopened calibrated session."""
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+
+    saved = _identified_session(tmp_path)
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(saved)
+    assert rig.open_session() is not None
+    assert simple.capture_verdict is CalibrationVerdict.PASS, (
+        "the resumed session's own current evidence does stand on its own"
+    )
+
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.RECORD
+    assert "UDCAP-TAKE-SESSION" in simple.banner.text()
+    assert not (root / CAPTURE_RECORD_FILE).exists()
+    assert load_capture_record(saved).identity == _identity(), (
+        "resuming never rewrites the stored take"
+    )
+
+
+def test_a_reconciled_take_publishes_preview_only_beside_its_passing_predecessor(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A stored PASS the capture no longer proves cannot stamp the next take."""
+    simple = rig.mode_shell.simple
+    saved = _identified_session(tmp_path, calibrated=("cam_a",))
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(saved)
+    assert rig.open_session() is not None
+    assert simple.current_step() is Step.RECORD
+
+    next_take = tmp_path / "next"
+    rig.capture.plan_edit.setText(str(_plan_file(tmp_path)))
+    rig.capture.set_session_path(next_take)
+    monkeypatch.setattr(rig.runner, "run", lambda _argv: None)
+    monkeypatch.setattr(rig, "toggle_preview", lambda *_a, **_k: None)
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+    _take_bundle(next_take)
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.REVIEW
+    published = load_capture_record(next_take)
+    assert published.verdict is CalibrationVerdict.PREVIEW_ONLY
+    assert published.identity is None
+    assert load_capture_record(saved).verdict is CalibrationVerdict.PASS

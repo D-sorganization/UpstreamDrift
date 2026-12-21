@@ -13,8 +13,10 @@ seam between them, holding only the rules the Simple page needs:
   (:data:`RECORDER_STREAMING_MARKER`), never by the click that requested it;
 * Review opens only on the take's own reloaded session with a playable view
   of this take, and only after its capture record was published there;
-* a reopened session is resumed through the same load path Playback uses,
-  and a stored PASS never admits the next take -- only live evidence does;
+* a reopened session is resumed through the same load path Playback uses, and
+  the stored verdict is history: only live evidence whose
+  :class:`~.simple_steps.CalibrationIdentity` -- one immutable (plan, devices,
+  view) triple -- names the capture the take describes can admit the next one;
 * every refusal is a stable ``UDCAP-*`` code with fixed operator text; the
   banner and the log export never receive a raw exception string or a
   filesystem path.
@@ -36,7 +38,6 @@ from .simple_steps import (
     CaptureRecord,
     SimpleStepsError,
     calibration_evidence,
-    evidence_for_verdict,
     load_capture_record,
     resolve_calibration_verdict,
     save_capture_record,
@@ -115,6 +116,11 @@ STALE_PASS = OperatorError(
     "UDCAP-STALE-PASS",
     "The saved take was recorded calibrated, but the session's current "
     "calibration does not confirm it; new takes stay preview-only.",
+)
+STALE_FAIL = OperatorError(
+    "UDCAP-STALE-FAIL",
+    "The saved take was refused for calibration; the session's current "
+    "calibration, not the saved verdict, decides the next take.",
 )
 UNREADABLE_RECORD = "the capture record could not be read"
 
@@ -330,13 +336,14 @@ class SimpleTakeController:
     def resume(self, media: SessionMedia) -> Step | None:
         """Land Simple mode on the step the session's capture record names.
 
-        The record restores the saved plan, cameras and angle choices -- never
-        the pass state. The next take's calibration stamp comes from the
-        evidence the session shows now: a stored PASS with no current proof
-        keeps new takes preview-only and says so, a stored FAIL stays refused
-        until the live intrinsics pass (#17000). Returns the step landed on,
-        or ``None`` with the bounded reason in the banner when the record is
-        missing or invalid.
+        The record restores the saved plan, cameras and angle choices and is
+        read as history only: the next take's calibration stamp comes from the
+        evidence this session shows now, and only from evidence whose
+        (plan, devices, view) identity is the capture the record describes. A
+        stored PASS the current capture does not prove keeps new takes
+        preview-only; a stored FAIL is stated as history and never installed
+        over the capture. Returns the step landed on, or ``None`` with the
+        bounded reason in the banner when the record is missing or invalid.
         """
         panel = self._panel()
         try:
@@ -344,29 +351,31 @@ class SimpleTakeController:
         except (OSError, ValueError) as exc:
             panel.report_error(RESUME_REFUSAL.banner, _resume_details(exc))
             return None
-        live = calibration_evidence(media)
+        live = calibration_evidence(media, record.identity)
         live_verdict = resolve_calibration_verdict(live)
-        if (
-            record.verdict is CalibrationVerdict.FAIL
-            and live_verdict is not CalibrationVerdict.PASS
-        ):
-            panel.set_calibration_evidence(
-                evidence_for_verdict(CalibrationVerdict.FAIL)
-            )
-        else:
-            panel.set_calibration_evidence(live)
+        panel.set_calibration_evidence(live, record.identity)
         try:
             landed = panel.resume_capture(record.saved())
         except (ValueError, TypeError, OSError) as exc:
             panel.report_error(RESUME_REFUSAL.banner, _resume_details(exc))
             return None
-        if (
-            landed is Step.RECORD
-            and record.verdict is CalibrationVerdict.PASS
-            and live_verdict is not CalibrationVerdict.PASS
-        ):
-            panel.report_error(STALE_PASS.banner)
+        report = self._history(record, live_verdict)
+        if report is not None:
+            panel.report_error(report.banner)
         return landed
+
+    @staticmethod
+    def _history(
+        record: CaptureRecord, live_verdict: CalibrationVerdict
+    ) -> OperatorError | None:
+        """The stored verdict the current capture does not support, if any."""
+        if record.verdict is live_verdict:
+            return None
+        if record.verdict is CalibrationVerdict.PASS:
+            return STALE_PASS
+        if record.verdict is CalibrationVerdict.FAIL:
+            return STALE_FAIL
+        return None
 
 
 def _resume_details(exc: Exception) -> str:

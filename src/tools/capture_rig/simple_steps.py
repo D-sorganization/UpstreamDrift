@@ -4,8 +4,11 @@ Steps 2 and 3 logic (pure, Qt-free) resolves view assignments into display
 rows and calibration evidence into a verdict that never reports a preview or
 unknown pass state as a pass; ``calibration_evidence`` derives that evidence
 from a session's applied intrinsics document so Step 3 follows the calibration
-the operator actually ran. Step 4 Record and Step 5 Review widgets show
-:mod:`.plan_resolver` results: Record is enabled only when the resolver has
+the operator actually ran, and reads it by identity -- the immutable
+:class:`CalibrationIdentity` triple of active plan, camera set and camera-unit
+views -- so a document that merely has rows in it is never mistaken for
+agreement with the admitted selection. Step 4 Record and Step 5 Review widgets
+show :mod:`.plan_resolver` results: Record is enabled only when the resolver has
 selected exactly one plan, a shared view set gets a plan picker, and Review
 reuses :class:`~.playback.PlaybackPanel` with the take verdict. ``resume_session``
 lands a reopened session on Record only when every camera re-verifies.
@@ -68,6 +71,7 @@ __all__ = [
     "CAPTURE_RECORD_FILE",
     "SETTINGS_PATH",
     "CalibrationEvidence",
+    "CalibrationIdentity",
     "CalibrationVerdict",
     "CameraAssignment",
     "AssignmentRow",
@@ -80,6 +84,7 @@ __all__ = [
     "SimpleStepsSettings",
     "assignment_rows",
     "calibration_evidence",
+    "capture_identity",
     "duplicate_roles",
     "evidence_for_verdict",
     "load_capture_record",
@@ -100,6 +105,7 @@ CAPTURE_RECORD_FILE = "simple_capture.json"
 _CAPTURE_SCHEMA = "capture_rig_simple_capture.v1"
 _VERDICT_KEY = "calibration_verdict"
 _ASSIGNMENTS_KEY = "assignments"
+_IDENTITY_KEY = "calibration_identity"
 
 
 class SimpleStepsError(ValueError):
@@ -162,6 +168,66 @@ class CalibrationEvidence:
     is_preview: bool
     passed: bool | None
     reprojection_error_px: float | None = None
+
+
+def _name(label: str, value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise SimpleStepsError(
+            f"{label} must be a non-blank unpadded string, got {value!r}"
+        )
+    return value
+
+
+def _name_set(label: str, value: object) -> tuple[str, ...]:
+    """``value`` as a canonical tuple of names: sorted, distinct, non-blank."""
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise SimpleStepsError(f"{label} must be a sequence of names")
+    return tuple(sorted({_name(label, name) for name in value}))
+
+
+@dataclass(frozen=True)
+class CalibrationIdentity:
+    """The ``(plan, devices, view)`` capture a calibration verdict belongs to.
+
+    One immutable triple, never three separate facts: a verdict agrees with an
+    admitted selection only when the active plan, the exact camera set and the
+    identities of the units those cameras were recorded on all name the same
+    capture. Rows being present is not agreement — a document that covers part
+    of a take, belongs to another plan, or predates a re-jack proves nothing
+    about this capture, and must never authorize one.
+
+    ``devices`` are the camera ids the calibration covers; ``view`` the identity
+    of the unit behind each of those views. Both are canonical (sorted,
+    distinct, non-blank), so equality is the whole comparison.
+    """
+
+    plan: str
+    devices: tuple[str, ...]
+    view: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _name("plan", self.plan)
+        for label, names in (("devices", self.devices), ("view", self.view)):
+            if not isinstance(names, tuple) or any(
+                not isinstance(name, str) for name in names
+            ):
+                raise SimpleStepsError(f"{label} must be a tuple of camera names")
+            if list(names) != sorted(set(names)):
+                raise SimpleStepsError(f"{label} must be sorted and distinct")
+
+    @classmethod
+    def of(
+        cls, plan: object, devices: object, view: object
+    ) -> CalibrationIdentity | None:
+        """The canonical triple for ``plan``, its cameras and their units.
+
+        ``None`` when nothing is admitted yet: with no selection there is no
+        identity for evidence to agree or disagree with.
+        """
+        named = _name_set("devices", devices)
+        if not named:
+            return None
+        return cls(str(plan), named, _name_set("view", view))
 
 
 def _text(container: Mapping[str, Any], key: str, where: str) -> str:
@@ -353,13 +419,18 @@ class CaptureRecord:
     """What a take remembers: its plan, its capture-time verdict, its cameras.
 
     Invariants: ``plan_id`` is a non-blank, unpadded string; every camera has a
-    distinct id; an angle, when set, is one Step 2 offers. ``saved`` is the one
-    resume view of the record, so resume and persistence cannot drift apart.
+    distinct id; an angle, when set, is one Step 2 offers; ``identity`` is the
+    ``(plan, devices, view)`` capture the verdict was read from, and its devices
+    are exactly the cameras the take admitted — a verdict without a describable
+    capture is stored with ``None`` and can never confirm anything later.
+    ``saved`` is the one resume view of the record, so resume and persistence
+    cannot drift apart.
     """
 
     plan_id: str
     verdict: CalibrationVerdict
     assignments: tuple[PlanCameraAssignment, ...]
+    identity: CalibrationIdentity | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -383,6 +454,13 @@ class CaptureRecord:
         repeated = sorted({i for i in ids if ids.count(i) > 1})
         if repeated:
             raise SimpleStepsError(f"camera assigned twice: {', '.join(repeated)}")
+        if self.identity is not None:
+            if not isinstance(self.identity, CalibrationIdentity):
+                raise SimpleStepsError("identity must be a CalibrationIdentity or None")
+            if self.identity.devices != tuple(sorted(set(ids))):
+                raise SimpleStepsError(
+                    "the capture identity does not name the cameras the take admitted"
+                )
 
     def saved(self) -> SavedSession:
         """The resume view of this record."""
@@ -390,7 +468,7 @@ class CaptureRecord:
 
     def to_json(self) -> dict[str, object]:
         """The record as the JSON object persisted beside the take."""
-        return {
+        payload: dict[str, object] = {
             "schema_version": _CAPTURE_SCHEMA,
             PLAN_ID_KEY: self.plan_id,
             _VERDICT_KEY: self.verdict.value,
@@ -399,20 +477,67 @@ class CaptureRecord:
                 for item in self.assignments
             ],
         }
+        if self.identity is not None:
+            payload[_IDENTITY_KEY] = {
+                "plan": self.identity.plan,
+                "devices": list(self.identity.devices),
+                "view": list(self.identity.view),
+            }
+        return payload
 
 
-def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | None:
+def capture_identity(
+    media: SessionMedia, calibrated: Sequence[str]
+) -> CalibrationIdentity | None:
+    """The ``(plan, devices, view)`` identity of the capture ``media`` holds.
+
+    ``calibrated`` are the camera ids a document covers; the view identities come
+    from the bundle's own bindings, so the same view names on re-jacked units
+    yield a different identity. ``None`` when nothing is calibrated.
+    """
+    if not isinstance(media, SessionMedia):
+        raise SimpleStepsError("media must be a SessionMedia")
+    identity = CalibrationIdentity.of(
+        media.plan_name, calibrated, _units(media, calibrated)
+    )
+    return identity
+
+
+def _units(media: SessionMedia, calibrated: Sequence[str]) -> tuple[str, ...]:
+    """The identities of the session views named by ``calibrated``."""
+    bound = {view.view: view.identity for view in media.views}
+    return tuple(
+        bound[name]
+        for name in sorted(set(calibrated))
+        if name in bound  # dedupe
+    )
+
+
+def calibration_evidence(
+    media: SessionMedia | None, admitted: CalibrationIdentity | None = None
+) -> CalibrationEvidence | None:
     """Derive the Step 3 evidence from the session's applied intrinsics document.
 
     ``None`` — no session, no intrinsics, an unreadable or malformed document,
-    or a non-finite RMS — means unknown: it resolves to ``PREVIEW_ONLY`` and
-    can never read as a pass. ``passed`` reuses :attr:`IntrinsicsRecord.ok`
-    (the shared frame-count and RMS standard), so the panel cannot drift from
-    the calibration CLI's own verdict and no new threshold lives here.
+    a non-finite RMS, or an ``admitted`` identity the document does not
+    describe — means unknown: it resolves to ``PREVIEW_ONLY`` and can never read
+    as a pass. ``passed`` reuses :attr:`IntrinsicsRecord.ok` (the shared
+    frame-count and RMS standard), so the panel cannot drift from the
+    calibration CLI's own verdict and no new threshold lives here.
+
+    With ``admitted`` the reading is by identity, not presence: the document must
+    cover exactly the admitted cameras of exactly the active plan on exactly the
+    admitted camera units, or it proves nothing about this capture. A row short
+    of the standard still reads ``FAIL`` whoever it belongs to — the identity
+    gate only ever withholds a pass, never a refusal.
     """
-    if media is not None and not isinstance(media, SessionMedia):
+    if media is None:
+        return None
+    if not isinstance(media, SessionMedia):
         raise SimpleStepsError("media must be a SessionMedia or None")
-    path = media.intrinsics if media is not None else None
+    if admitted is not None and not isinstance(admitted, CalibrationIdentity):
+        raise SimpleStepsError("admitted must be a CalibrationIdentity or None")
+    path = media.intrinsics
     if path is None:
         return None
     try:
@@ -431,11 +556,30 @@ def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | No
     errors = [float(record.rms_px) for record in parsed]
     if any(not math.isfinite(value) or value < 0.0 for value in errors):
         return None
+    passed = all(record.ok for record in parsed)
+    if passed and admitted is not None and not _describes(media, parsed, admitted):
+        return None
     return CalibrationEvidence(
         is_preview=False,
-        passed=all(record.ok for record in parsed),
+        passed=passed,
         reprojection_error_px=max(errors),
     )
+
+
+def _describes(
+    media: SessionMedia, records: Sequence[Any], admitted: CalibrationIdentity
+) -> bool:
+    """Whether these calibrated rows name exactly the admitted capture.
+
+    A row the identity rules reject (a blank camera name, a blank plan) describes
+    no capture, so it agrees with nothing rather than raising: an unusable
+    document stays unknown, never a pass and never a crash.
+    """
+    calibrated = tuple(str(record.camera_id) for record in records)
+    try:
+        return capture_identity(media, calibrated) == admitted
+    except SimpleStepsError:
+        return False
 
 
 ASSIGNMENT_SUMMARY = "Check camera assignments"
@@ -887,6 +1031,32 @@ def _assignments_from_json(raw: object, where: str) -> tuple[PlanCameraAssignmen
     return tuple(rows)
 
 
+def _identity_from_json(raw: object, where: str) -> CalibrationIdentity:
+    """Validate the persisted capture identity (one (plan, devices, view) triple)."""
+    if not isinstance(raw, dict):
+        raise SimpleStepsError(f"{where}: {_IDENTITY_KEY} must be an object")
+    names: dict[str, list[str]] = {}
+    for key in ("devices", "view"):
+        value = raw.get(key)
+        if (
+            not isinstance(value, list)
+            or not value
+            or not all(isinstance(name, str) and name.strip() for name in value)
+        ):
+            raise SimpleStepsError(
+                f"{where}: {_IDENTITY_KEY}.{key} must be a non-empty list of names"
+            )
+        names[key] = list(value)
+    try:
+        return CalibrationIdentity(
+            _text(raw, "plan", f"{where}: {_IDENTITY_KEY}"),
+            tuple(sorted(set(names["devices"]))),
+            tuple(sorted(set(names["view"]))),
+        )
+    except (SimpleStepsError, TypeError) as exc:
+        raise SimpleStepsError(f"{where}: {_IDENTITY_KEY}: {exc}") from exc
+
+
 def _read_record_payload(path: Path) -> CaptureRecord:
     """Parse and validate the capture record stored at ``path``.
 
@@ -923,6 +1093,11 @@ def _read_record_payload(path: Path) -> CaptureRecord:
         plan_id=_text(raw, PLAN_ID_KEY, where),
         verdict=verdict,
         assignments=_assignments_from_json(raw.get(_ASSIGNMENTS_KEY), where),
+        identity=(
+            None
+            if _IDENTITY_KEY not in raw
+            else _identity_from_json(raw[_IDENTITY_KEY], where)
+        ),
     )
 
 

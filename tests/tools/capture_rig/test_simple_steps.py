@@ -36,8 +36,10 @@ from src.tools.capture_rig.plan_resolver import (
 )
 from src.tools.capture_rig.plan_resolver import CameraAssignment as PlanCameraAssignment
 from src.tools.capture_rig.playback import PlaybackPanel
+from src.tools.capture_rig.session import SessionMedia, ViewMedia
 from src.tools.capture_rig.simple_steps import (
     CAPTURE_RECORD_FILE,
+    CalibrationIdentity,
     CalibrationVerdict,
     CaptureRecord,
     RecordStep,
@@ -45,6 +47,8 @@ from src.tools.capture_rig.simple_steps import (
     SimpleStepHost,
     SimpleStepSettings,
     SimpleStepsError,
+    calibration_evidence,
+    capture_identity,
     evidence_for_verdict,
     load_capture_record,
     resolve_calibration_verdict,
@@ -434,6 +438,167 @@ def test_record_validation_publishes_nothing(
 
     assert load_capture_record(folder) == good
     assert [path.name for path in folder.iterdir()] == [CAPTURE_RECORD_FILE]
+
+
+# -- the calibration identity is (plan, devices, view), not "rows present" -------
+
+MATRIX = [[1000.0, 0.0, 320.0], [0.0, 1000.0, 240.0], [0.0, 0.0, 1.0]]
+LAB_PLAN = "lab_three_view"
+
+
+def _lens(camera_id: str, *, rms_px: float = 0.4) -> dict[str, object]:
+    return {
+        "camera_id": camera_id,
+        "matrix": MATRIX,
+        "distortion": [0.1, -0.01, 0.0, 0.0, 0.001],
+        "image_size_px": [1280, 720],
+        "rms_px": rms_px,
+        "frames_used": 30,
+        "frames_without_board": 0,
+        "board": {"rows": 6, "columns": 9, "square_m": 0.028},
+    }
+
+
+def _captured(
+    tmp_path: Path,
+    views: tuple[tuple[str, str], ...] = (("cam_a", "1"), ("cam_b", "2")),
+    calibrated: tuple[str, ...] = ("cam_a", "cam_b"),
+    *,
+    plan: str = LAB_PLAN,
+    rms_px: float = 0.4,
+) -> SessionMedia:
+    """A session bundle: these view identities, calibrated for those cameras."""
+    root = tmp_path / "session"
+    root.mkdir(parents=True, exist_ok=True)
+    doc = root / "intrinsics.json"
+    doc.write_text(
+        json.dumps([_lens(cam, rms_px=rms_px) for cam in calibrated]), encoding="utf-8"
+    )
+    return SessionMedia(
+        root=root,
+        plan_name=plan,
+        views=tuple(
+            ViewMedia(
+                view=name,
+                identity=identity,
+                recording=None,
+                proxy=None,
+                observations=None,
+                fps=None,
+            )
+            for name, identity in views
+        ),
+        swing_summary=None,
+        reconstruction=None,
+        problems=(),
+        intrinsics=doc,
+    )
+
+
+def _admitted(**over: object) -> CalibrationIdentity:
+    """The identity of the take that recorded cam_a and cam_b on serials 1 and 2."""
+    return CalibrationIdentity.of(
+        LAB_PLAN,
+        ("cam_a", "cam_b"),
+        ("1", "2"),
+        **over,  # type: ignore[arg-type]
+    )
+
+
+def test_calibration_identity_is_one_immutable_canonical_triple() -> None:
+    identity = CalibrationIdentity.of("lab", ["cam_b", "cam_a", "cam_a"], ["2", "1"])
+    assert (identity.plan, identity.devices, identity.view) == (
+        "lab",
+        ("cam_a", "cam_b"),
+        ("1", "2"),
+    )
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity("  ", ("cam_a",), ("1",))
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity.of("lab", ("cam_a", ""), ("1",))
+    with pytest.raises(AttributeError):
+        identity.devices = ("cam_a",)  # type: ignore[misc]
+
+
+def test_capture_identity_names_the_capture_the_session_shows(tmp_path: Path) -> None:
+    media = _captured(tmp_path, calibrated=("cam_a",))
+    assert capture_identity(media, ("cam_b", "cam_a")) == CalibrationIdentity.of(
+        LAB_PLAN, ("cam_a", "cam_b"), ("1", "2")
+    )
+    assert capture_identity(media, ("cam_a",)) == CalibrationIdentity.of(
+        LAB_PLAN, ("cam_a",), ("1",)
+    )
+
+
+def test_matching_identity_reads_the_pass_it_proves(tmp_path: Path) -> None:
+    evidence = calibration_evidence(_captured(tmp_path), _admitted())
+    assert evidence is not None
+    assert resolve_calibration_verdict(evidence) is CalibrationVerdict.PASS
+
+
+def test_identity_plan_mismatch_refuses_the_pass(tmp_path: Path) -> None:
+    """The same cameras on another active plan calibrate this take nothing."""
+    media = _captured(tmp_path, plan="lab_face_on_only")
+    assert calibration_evidence(media, _admitted()) is None
+
+
+def test_identity_device_mismatch_refuses_the_pass(tmp_path: Path) -> None:
+    """A document that covers part of the admitted cameras is not agreement."""
+    media = _captured(tmp_path, calibrated=("cam_a",))
+    assert calibration_evidence(media, _admitted()) is None
+    extra = _captured(tmp_path / "extra", calibrated=("cam_a", "cam_b", "cam_z"))
+    assert calibration_evidence(extra, _admitted()) is None
+
+
+def test_identity_view_mismatch_refuses_the_pass(tmp_path: Path) -> None:
+    """The same view names on re-jacked camera units are another capture."""
+    moved = _captured(tmp_path, views=(("cam_a", "1"), ("cam_b", "9")))
+    assert calibration_evidence(moved, _admitted()) is None
+
+
+def test_a_failing_row_refuses_whatever_the_identity_claims(tmp_path: Path) -> None:
+    """Identity gates the pass direction only; a below-standard row still fails."""
+    media = _captured(tmp_path, calibrated=("cam_a",), rms_px=3.0)
+    evidence = calibration_evidence(media, _admitted())
+    assert evidence is not None
+    assert resolve_calibration_verdict(evidence) is CalibrationVerdict.FAIL
+
+
+def test_evidence_without_an_admission_keeps_the_session_reading(
+    tmp_path: Path,
+) -> None:
+    """Step 3 with nothing admitted still follows the session's calibration."""
+    evidence = calibration_evidence(_captured(tmp_path))
+    assert evidence is not None and evidence.passed is True
+    with pytest.raises(SimpleStepsError):
+        calibration_evidence(_captured(tmp_path), "lab cam_a cam_b")  # type: ignore[arg-type]
+
+
+def test_capture_record_identity_must_name_the_admitted_cameras(
+    tmp_path: Path,
+) -> None:
+    rows = tuple(PlanCameraAssignment(a.device_id, a.angle) for a in TWO)
+    wrong = CalibrationIdentity.of(LAB_PLAN, ("cam_a", "cam_c"), ("1", "2"))
+    with pytest.raises(SimpleStepsError, match="identity"):
+        CaptureRecord("face_on_dtl", CalibrationVerdict.PASS, rows, wrong)
+    (tmp_path / "session").mkdir()
+    record = CaptureRecord("face_on_dtl", CalibrationVerdict.PASS, rows, _admitted())
+    save_capture_record(tmp_path / "session", record)
+    assert load_capture_record(tmp_path / "session") == record
+    payload = json.loads(
+        (tmp_path / "session" / CAPTURE_RECORD_FILE).read_text(encoding="utf-8")
+    )
+    assert payload["calibration_identity"] == {
+        "plan": LAB_PLAN,
+        "devices": ["cam_a", "cam_b"],
+        "view": ["1", "2"],
+    }
+    stale = dict(payload, calibration_identity={"plan": LAB_PLAN, "devices": ["cam_a"]})
+    (tmp_path / "session" / CAPTURE_RECORD_FILE).write_text(
+        json.dumps(stale), encoding="utf-8"
+    )
+    with pytest.raises(SimpleStepsError, match="calibration_identity"):
+        load_capture_record(tmp_path / "session")
 
 
 # -- settings -------------------------------------------------------------------

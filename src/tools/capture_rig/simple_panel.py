@@ -63,6 +63,7 @@ from .session import SessionMedia
 from .simple_steps import (
     AssignmentRow,
     CalibrationEvidence,
+    CalibrationIdentity,
     CalibrationVerdict,
     CameraAssignment,
     CaptureRecord,
@@ -72,6 +73,7 @@ from .simple_steps import (
     SimpleStepsSettings,
     assignment_rows,
     calibration_evidence,
+    capture_identity,
     duplicate_roles,
     load_simple_steps_settings,
     resolve_calibration_verdict,
@@ -479,6 +481,7 @@ class SimplePanel(QWidget):
         self._output: list[str] = []
         self._resuming = False
         self._capture_verdict = CalibrationVerdict.PREVIEW_ONLY
+        self._evidence_identity: CalibrationIdentity | None = None
         self._finalized: SessionMedia | None = None
         self._steps_settings: SimpleStepsSettings | None = None
         self._steps_error = ""
@@ -545,13 +548,28 @@ class SimplePanel(QWidget):
             self.steps.removeWidget(old)
             old.deleteLater()
 
-    def set_calibration_evidence(self, evidence: CalibrationEvidence | None) -> None:
-        """Feed Step 3 the latest calibration evidence (``None`` = unknown)."""
+    def set_calibration_evidence(
+        self,
+        evidence: CalibrationEvidence | None,
+        identity: CalibrationIdentity | None = None,
+    ) -> None:
+        """Feed Step 3 the latest calibration evidence (``None`` = unknown).
+
+        ``identity`` is the capture that evidence describes. It is kept only
+        while the evidence resolves to ``PASS``: a verdict that authorizes
+        nothing carries nothing forward, and a later take can inherit an
+        admitting identity only from a pass that stands now.
+        """
         step = self.calibrate_step
         require(step is not None, "Step 3 is unavailable (settings failed to load)")
         assert step is not None  # require() already raised otherwise
+        if identity is not None and not isinstance(identity, CalibrationIdentity):
+            raise TypeError("identity must be a CalibrationIdentity or None")
         step.set_evidence(evidence)
         self._capture_verdict = step.verdict()
+        self._evidence_identity = (
+            identity if self._capture_verdict is CalibrationVerdict.PASS else None
+        )
 
     @property
     def preview_only(self) -> bool:
@@ -563,17 +581,36 @@ class SimplePanel(QWidget):
         """The calibration verdict a take started now would carry."""
         return self._capture_verdict
 
+    def _admitted_identity(
+        self, media: SessionMedia | None
+    ) -> CalibrationIdentity | None:
+        """The (plan, devices, view) identity of the capture Step 2 admits now.
+
+        ``None`` while Step 2 holds no camera: with nothing admitted there is no
+        capture for a document to agree or disagree with.
+        """
+        if media is None or self.assign_step is None:
+            return None
+        devices = [row.camera_id for row in self.assign_step.assignments()]
+        try:
+            return capture_identity(media, devices)
+        except SimpleStepsError:
+            return None
+
     def refresh_calibration(self, media: SessionMedia | None) -> None:
-        """Re-derive Step 3 from the session's applied calibration (#16854).
+        """Re-derive Step 3 from the session's applied calibration (#16854, #17000).
 
         A session without usable intrinsics keeps the preview-only stamp; the
-        stamp clears only when the evidence resolves to ``PASS``. Degrades to
+        stamp clears only when the evidence resolves to ``PASS`` for the capture
+        Step 2 actually admits, so a document covering another plan, another
+        camera set or another camera unit never reads as a pass. Degrades to
         a no-op when Steps 2-3 are unavailable (settings failed to load), so
         the tile's session refresh never crashes on the labelled page.
         """
         if self.calibrate_step is None:
             return
-        self.set_calibration_evidence(calibration_evidence(media))
+        admitted = self._admitted_identity(media)
+        self.set_calibration_evidence(calibration_evidence(media, admitted), admitted)
 
     def _on_continue_preview(self, verdict: object) -> None:
         """Advance from Step 3 to Record, stamping uncalibrated takes preview-only."""
@@ -694,7 +731,9 @@ class SimplePanel(QWidget):
 
         Precondition: Record has a selected plan. The assignments come from
         Step 2, the step that owns them (never read through a widget by the
-        controller), and the verdict is the one Step 3 last resolved.
+        controller), and the verdict is the one Step 3 last resolved for the
+        capture Step 2 still admits -- a pass whose recorded cameras no longer
+        match the admission describes another capture and stamps nothing.
         """
         record = self._require_record_step()
         resolution = record.take_resolution
@@ -703,14 +742,28 @@ class SimplePanel(QWidget):
             f"no plan is selected: {resolution.reason}",
             resolution.reason,
         )
+        rows = tuple(
+            PlanCameraAssignment(row.camera_id, row.role)
+            for row in self._require_assign_step().assignments()
+        )
+        verdict, identity = self._admitting_verdict(rows)
         return CaptureRecord(
             plan_id=str(resolution.plan_id),
-            verdict=self._capture_verdict,
-            assignments=tuple(
-                PlanCameraAssignment(row.camera_id, row.role)
-                for row in self._require_assign_step().assignments()
-            ),
+            verdict=verdict,
+            assignments=rows,
+            identity=identity,
         )
+
+    def _admitting_verdict(
+        self, rows: tuple[PlanCameraAssignment, ...]
+    ) -> tuple[CalibrationVerdict, CalibrationIdentity | None]:
+        """The verdict a take started now may carry, and the capture it came from."""
+        identity = self._evidence_identity
+        if identity is None or self._capture_verdict is not CalibrationVerdict.PASS:
+            return self._capture_verdict, identity
+        if identity.devices != tuple(sorted({row.device_id for row in rows})):
+            return CalibrationVerdict.PREVIEW_ONLY, None
+        return self._capture_verdict, identity
 
     def take_acknowledged(self) -> None:
         """The recorder reported it is streaming; only now may REC show."""
