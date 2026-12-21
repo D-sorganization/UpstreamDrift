@@ -659,11 +659,65 @@ def test_resolver_reports_codes_and_counts_never_caller_keyword_names() -> None:
     mismatch_message = str(mismatch_info.value)
     if "request_field_mismatch" not in mismatch_message:
         raise AssertionError(f"mismatch rule not identifiable: {mismatch_message}")
-    if "count: 2" not in mismatch_message:
+    expected_missing = len(_required_request_field_names() - {"height_m", "mass_kg"})
+    if f"count: {expected_missing}" not in mismatch_message:
         raise AssertionError(f"mismatch count wrong: {mismatch_message}")
     if "height_m" in mismatch_message or "mass_kg" in mismatch_message:
         raise AssertionError(
             f"resolver echoed supplied field names: {mismatch_message}"
+        )
+
+
+def _required_request_field_names() -> frozenset[str]:
+    """Names of the C3DMetadataRequest fields the dataclass makes mandatory."""
+    return frozenset(
+        field.name
+        for field in dataclasses.fields(mod.C3DMetadataRequest)
+        if field.default is dataclasses.MISSING
+        and field.default_factory is dataclasses.MISSING
+    )
+
+
+def _reported_mismatch_count(message: str) -> int:
+    marker = "count: "
+    if marker not in message:
+        raise AssertionError(f"resolver message lost its count: {message}")
+    return int(message.split(marker, 1)[1].split(")", 1)[0])
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"raw_subject_token": "x"},
+        {"raw_subject_token": "x", "height_m": 1.8},
+        {"height_m": 1.82, "mass_kg": 82.5},
+    ],
+)
+def test_rejected_mismatch_count_is_missing_required_fields_never_zero(
+    overrides: dict[str, object],
+) -> None:
+    """Exact-head review blocker: the mismatch count counts rejections.
+
+    It previously reported len(overrides) — the number of keywords the caller
+    supplied — so a no-argument rejection could print count: 0. The count must
+    be the number of required C3DMetadataRequest fields the call lacked,
+    computed from the dataclass field names, never from caller input.
+    Synthetic values only.
+    """
+    with pytest.raises(C3DMetadataTypeError) as info:
+        sanitize_and_normalize_c3d_metadata(**overrides)
+    message = str(info.value)
+    if "request_field_mismatch" not in message:
+        raise AssertionError(f"mismatch rule not identifiable: {message}")
+    count = _reported_mismatch_count(message)
+    if count < 1:
+        raise AssertionError(f"rejected call reported count {count}: {message}")
+    expected_missing = len(_required_request_field_names() - set(overrides))
+    if count != expected_missing:
+        raise AssertionError(
+            f"mismatch count {count} is not the missing-required-field count "
+            f"{expected_missing}: {message}"
         )
 
 

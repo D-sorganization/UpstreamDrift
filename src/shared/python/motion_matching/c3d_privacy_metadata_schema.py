@@ -27,7 +27,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Container, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import MISSING, dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, cast
@@ -978,11 +978,21 @@ class C3DMetadataRequest:
 
 
 _REQUEST_FIELDS = frozenset(C3DMetadataRequest.__dataclass_fields__)
+_REQUIRED_REQUEST_FIELDS = frozenset(
+    name
+    for name, field in C3DMetadataRequest.__dataclass_fields__.items()
+    if field.default is MISSING and field.default_factory is MISSING
+)
 
 # Stable diagnostic codes for the resolver. Keyword names are caller data: an
 # intake caller chooses them, so they are reported as a code plus a count and
 # never interpolated into an error (see the module docstring's redaction
 # guarantee). Codes are part of the operator-facing contract: do not reword.
+# Both counts measure rejections against the schema, never caller input:
+# request_unknown_fields counts the supplied names that are not fields;
+# request_field_mismatch counts the required dataclass fields a rejected
+# request lacked (_REQUIRED_REQUEST_FIELDS minus the supplied names), so a
+# rejected call always reports at least one.
 _REQUEST_UNKNOWN_FIELDS_CODE = "request_unknown_fields"
 _REQUEST_FIELD_MISMATCH_CODE = "request_field_mismatch"
 
@@ -1012,10 +1022,14 @@ def _resolve_request(
     if resolved is None:
         # The interpreter text is dropped and the chain is closed outside the
         # handler: neither the names the caller supplied nor the ones it omitted
-        # may be echoed, only a code and a count.
+        # may be echoed, only a code and a count. Unknown keys were rejected
+        # above, so the only construction failure left is missing required
+        # fields: the count is that quantity, taken from the schema's field
+        # names, never the number of keywords the caller supplied.
+        missing_required = _REQUIRED_REQUEST_FIELDS - set(overrides)
         raise C3DMetadataTypeError(
             f"request fields do not match C3DMetadataRequest "
-            f"(code: {_REQUEST_FIELD_MISMATCH_CODE}, count: {len(overrides)})",
+            f"(code: {_REQUEST_FIELD_MISMATCH_CODE}, count: {len(missing_required)})",
             overrides,
         ) from None
     return resolved
