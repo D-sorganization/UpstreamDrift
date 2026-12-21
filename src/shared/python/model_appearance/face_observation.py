@@ -210,14 +210,19 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
         if isinstance(element, Rational):
             # Decide integrality on the exact value, never its float image:
             # Fraction(2**53 + 1, 2**53) rounds to 1.0 in binary float.
-            if element.denominator != 1:
-                if not (-(2**63) <= element <= 2**63 - 1):
+            numerator = element.numerator
+            denominator = element.denominator
+            if denominator != 1:
+                if (
+                    numerator > (2**63 - 1) * denominator
+                    or numerator < -(2**63) * denominator
+                ):
                     raise ValueError(f"{name} holds a value outside the int64 range")
                 raise ValueError(
                     f"{name} must be exactly integral; refusing to truncate "
                     "a fractional element"
                 )
-            integers.append(int(element))
+            integers.append(numerator)
             continue
         try:
             magnitude = float(element)
