@@ -291,12 +291,51 @@ print(
 """
 
 
+def _probe_env() -> dict[str, str]:
+    """Return the child environment the ``-O`` probe runs in.
+
+    ``PYTHONOPTIMIZE`` is dropped so the ``[]`` arm really runs at optimize 0
+    even when the parent ran under that variable; otherwise both arms inherit
+    optimize 1 and the mode check below can never be satisfied.
+    """
+    root = str(Path(__file__).resolve().parents[3])
+    env = dict(os.environ)
+    env.pop("PYTHONOPTIMIZE", None)
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    return env
+
+
+def test_o_probe_arm_runs_at_optimize_zero_under_inherited_pythonoptimize(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A parent that sets PYTHONOPTIMIZE must not leak it into the ``[]`` arm.
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")
+    env = _probe_env()
+    if "PYTHONOPTIMIZE" in env:
+        raise AssertionError(
+            f"probe env leaks PYTHONOPTIMIZE=1: {env['PYTHONOPTIMIZE']}"
+        )
+    probe = subprocess.run(
+        [sys.executable, "-c", "import sys; print(sys.flags.optimize)"],
+        cwd=str(Path(__file__).resolve().parents[3]),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "0":
+        raise AssertionError(
+            f"probe arm did not run at optimize 0: {probe.stdout.strip()!r} "
+            f"{probe.stderr[-400:]}"
+        )
+
+
 def test_marker_gate_refusals_are_identical_under_python_O() -> None:
     # The -O lane must not turn a refusal back into a pass: the probe runs the
     # same nine cases in a fresh interpreter and the digests have to match.
     root = str(Path(__file__).resolve().parents[3])
-    env = dict(os.environ)
-    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    env = _probe_env()
     reports: list[list[str]] = []
     for flags in ([], ["-O"]):
         probe = subprocess.run(
