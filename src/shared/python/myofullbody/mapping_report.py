@@ -58,6 +58,7 @@ class KeyFrames:
     finish: int
 
     def as_dict(self) -> dict[str, int]:
+        """Return the event indices as a plain ``name -> frame`` mapping."""
         return {
             "address": self.address,
             "top": self.top,

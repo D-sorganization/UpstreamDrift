@@ -82,6 +82,7 @@ class JointCoupling:
 
     @property
     def n_q(self) -> int:
+        """Number of generalized coordinates in the reduced model."""
         return int(self.qpos0.shape[0])
 
     def free_mask(self) -> np.ndarray:
