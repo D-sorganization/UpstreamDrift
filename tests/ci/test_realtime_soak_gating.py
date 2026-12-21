@@ -35,3 +35,27 @@ def test_scheduled_soak_needs_runner_variable() -> None:
     condition = _load()["jobs"]["soak"]["if"]
     assert "vars.SOAK_RUNNER_AVAILABLE == 'true'" in condition
     assert "github.event_name == 'workflow_dispatch'" in condition
+
+
+def test_soak_job_fetches_pinned_tools_before_installing() -> None:
+    """``build_hooks.py`` refuses the soak install without pinned Tools (#16701)."""
+    pytest.importorskip("yaml")
+    from scripts.ci import check_pinned_tools_install as guard
+
+    assert guard.uncovered_installs(WORKFLOW.name, _load()) == []
+
+
+def test_workflow_declarations_are_known_to_actionlint() -> None:
+    """actionlint (#17033 lint gate) rejects an undeclared vars.* or runner label."""
+    yaml = pytest.importorskip("yaml")
+    config = yaml.safe_load(
+        (WORKFLOW.parents[1] / "actionlint.yaml").read_text(encoding="utf-8")
+    )
+    assert _load()["jobs"]["soak"]["runs-on"] in config["self-hosted-runner"]["labels"]
+    declared = {str(name).upper() for name in config["config-variables"]}
+    assert "SOAK_RUNNER_AVAILABLE" in declared
+
+
+def test_install_step_appends_to_github_path_without_word_splitting() -> None:
+    """shellcheck SC2086: ``$GITHUB_PATH`` must be quoted when appended to."""
+    assert ">> $GITHUB_PATH" not in WORKFLOW.read_text(encoding="utf-8")
