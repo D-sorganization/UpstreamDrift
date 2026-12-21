@@ -80,19 +80,26 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
+      # Job-local venv, as ci-standard.yml's local-only guard does: the
+      # self-hosted fleet runner resolves python3 to Debian's externally
+      # managed interpreter, so PEP 668 rejects a bare pip install (#16994).
       - name: Install companion publication dependencies
-        run: python3 -m pip install jsonschema==4.26.0 pyyaml==6.0.3
+        shell: bash
+        run: |
+          python3 -m venv .companion-publication-venv
+          .companion-publication-venv/bin/python -m pip install \
+            --disable-pip-version-check jsonschema==4.26.0 pyyaml==6.0.3
       - name: Build companion publication bundle
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: >-
-          python3 -m scripts.companion_publication build
+          .companion-publication-venv/bin/python -m scripts.companion_publication build
           --authority protected-main --output-dir dist/companion
       - name: Verify companion publication bundle
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: >-
-          python3 -m scripts.companion_publication verify-bundle
+          .companion-publication-venv/bin/python -m scripts.companion_publication verify-bundle
           --bundle-dir dist/companion
       # Self-hosted runners intermittently fail the OIDC token fetch
       # (EAI_AGAIN / socket hang up) before anything is attested, so each
@@ -122,7 +129,7 @@ jobs:
           retention-days: 30
       - name: Record ephemeral Actions acquisition
         run: >-
-          python3 -m scripts.companion_publication record-actions
+          .companion-publication-venv/bin/python -m scripts.companion_publication record-actions
           --bundle-dir dist/companion
           --artifact-name upstreamdrift-companion-${{ github.sha }}
           --artifact-id ${{ steps.companion-upload.outputs.artifact-id }}
@@ -460,8 +467,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
+      # Job-local venv, as ci-standard.yml's local-only guard does: the
+      # self-hosted fleet runner resolves python3 to Debian's externally
+      # managed interpreter, so PEP 668 rejects a bare pip install (#16994).
       - name: Install companion publication dependencies
-        run: python3 -m pip install jsonschema==4.26.0 pyyaml==6.0.3
+        shell: bash
+        run: |
+          python3 -m venv .companion-publication-venv
+          .companion-publication-venv/bin/python -m pip install \
+            --disable-pip-version-check jsonschema==4.26.0 pyyaml==6.0.3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: dist
@@ -475,7 +489,7 @@ jobs:
           > "${RUNNER_TEMP}/companion-release.json"
       - name: Record immutable release acquisition
         run: >-
-          python3 -m scripts.companion_publication record-release
+          .companion-publication-venv/bin/python -m scripts.companion_publication record-release
           --bundle-dir dist/companion
           --release-metadata "${RUNNER_TEMP}/companion-release.json"
           --attestation-id '${{ needs.build.outputs.companion_attestation_id }}'
@@ -485,7 +499,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python3 -m scripts.companion_publication verify-release-download
+          .companion-publication-venv/bin/python -m scripts.companion_publication verify-release-download
           --acquisition dist/companion-release/upstreamdrift-companion-acquisition.v1.json
           --output-dir "${RUNNER_TEMP}/companion-release-download"
       - name: Attest release acquisition record
