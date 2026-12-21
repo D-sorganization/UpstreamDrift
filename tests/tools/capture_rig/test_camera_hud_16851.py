@@ -13,7 +13,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6")
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from src.motion_capture.rig.plan import CaptureMode, RigPlan
 from src.motion_capture.rig.sources import Frame, SyntheticFrameSource
@@ -170,7 +170,7 @@ def test_the_hud_shows_the_verdict_and_every_camera() -> None:
     assert hud.views() == ("cam_a", "cam_b")
     assert "7.0 fps" in hud.camera_text("cam_b")
     assert hud.verdict.styleSheet() == styling.chip_style("record")
-    assert hud._cameras["cam_a"].styleSheet() == styling.chip_style("ok")
+    assert hud.camera_style("cam_a") == styling.chip_style("ok")
 
 
 def test_stopping_hides_the_row_and_drops_a_camera_that_left() -> None:
@@ -197,9 +197,37 @@ def test_every_chip_explains_what_it_does_and_does_not_measure() -> None:
     hud = CameraHud(lambda: _reading({"cam_a": _camera(12.0, Verdict.READY)}), SETTINGS)
     hud.refresh()
     assert "does not measure dropped frames" in hud.verdict.toolTip()
-    tip = hud._cameras["cam_a"].toolTip()
+    tip = hud.camera_tooltip("cam_a")
     assert "12.0 fps" in tip
     assert "not the recording frame rate" in tip
+
+
+def test_stopping_hides_the_row_even_while_a_reading_is_still_offered() -> None:
+    _app()
+    hud = CameraHud(lambda: _reading({"cam_a": _camera(12.0, Verdict.READY)}), SETTINGS)
+    hud.set_running(True)
+    assert not hud.isHidden()
+    hud.set_running(False)
+    assert not hud.running
+    assert hud.isHidden()
+
+
+def test_a_row_on_a_hidden_page_gathers_no_reading() -> None:
+    _app()
+    calls: list[int] = []
+
+    def provider() -> HealthReading:
+        calls.append(1)
+        return _reading({"cam_a": _camera(12.0, Verdict.READY)})
+
+    page = QWidget()
+    hud = CameraHud(provider, SETTINGS, page)
+    hud._tick()
+    assert calls == []  # the page is not shown, so the timer costs nothing
+    page.show()
+    hud._tick()
+    assert calls == [1]
+    page.close()
 
 
 # -- the camera thread feeds the counters -------------------------------------

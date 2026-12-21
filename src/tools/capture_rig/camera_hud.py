@@ -91,7 +91,7 @@ class CameraHud(QWidget):
         self.verdict = self._chip(_VERDICT_TIP)
         self._timer = QTimer(self)
         self._timer.setInterval(round(MS_PER_S / settings.hud_repaint_hz))
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self._tick)
         self.hide()
 
     def _chip(self, tooltip: str) -> QLabel:
@@ -111,16 +111,38 @@ class CameraHud(QWidget):
         return self._timer.interval()
 
     def set_running(self, on: bool) -> None:
-        """Start or stop repainting; stopping hides the row at once."""
+        """Start or stop repainting; stopping hides the row at once.
+
+        Postcondition: stopped means hidden, whatever the provider still holds.
+        """
         if on:
             self._timer.start()
+            self.refresh()
         else:
             self._timer.stop()
-        self.refresh()
+            self.hide()
+
+    def _tick(self) -> None:
+        """A timer repaint, skipped while the page holding the row is not shown.
+
+        Simple and Advanced mode each hold a row over the same cameras; only
+        the one on the visible page gathers a reading.
+        """
+        holder = self.parentWidget()
+        if holder is None or holder.isVisible():
+            self.refresh()
 
     def camera_text(self, view: str) -> str:
         """The text on ``view``'s chip (``KeyError`` for a view never shown)."""
         return self._cameras[view].text()
+
+    def camera_style(self, view: str) -> str:
+        """The stylesheet on ``view``'s chip, which carries its verdict colour."""
+        return self._cameras[view].styleSheet()
+
+    def camera_tooltip(self, view: str) -> str:
+        """What ``view``'s chip says it measures."""
+        return self._cameras[view].toolTip()
 
     def views(self) -> tuple[str, ...]:
         """The cameras that currently have a chip, in row order."""
