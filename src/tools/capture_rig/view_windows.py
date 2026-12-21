@@ -50,6 +50,7 @@ class CentralView:
         message.setWordWrap(True)
         button = QPushButton("Return Live Cameras Here")
         button.clicked.connect(self.redock)
+        button.setToolTip("Close the separate live-camera window and show it here.")
         layout.addStretch()
         layout.addWidget(message)
         layout.addWidget(button)

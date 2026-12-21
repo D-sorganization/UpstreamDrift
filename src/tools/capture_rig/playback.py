@@ -41,6 +41,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
+from .control_tips import PLAYBACK_TIPS, apply_tips
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -138,6 +139,7 @@ class PlaybackPanel(QWidget):
         self.image.setMinimumSize(*PLAYBACK_MIN_SIZE)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.show_frame)
+        apply_tips(self, PLAYBACK_TIPS)
         self.status = QLabel("")
         self._build(self._transport())
         self._resize_timer = QTimer(self)

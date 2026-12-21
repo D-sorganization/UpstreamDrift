@@ -278,6 +278,15 @@ tile shows those snapshots until the take is written, then returns to the
 direct preview. **Stop** ends a take early through `--stop-file PATH`: the
 recorder polls for the file, stops every camera together and removes it.
 
+### Hover Help
+
+Every control in Advanced mode explains itself on hover (#16848): what it
+does and, where it matters, what leaving it empty means. A form's row label
+carries the same text as its field. The wording is data in
+`src/tools/capture_rig/control_tips.py`, one map per panel; a control added
+without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
+which audits the whole window.
+
 ## Recording a Session
 
 ```bash

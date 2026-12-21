@@ -29,6 +29,7 @@ from src.motion_capture.variants import is_valid_name
 from src.shared.python.core.contracts import require
 
 from . import commands
+from .control_tips import MATCH_TIPS, apply_tips
 from .session import SessionMedia
 
 TRIANGULATE = "triangulate"
@@ -135,6 +136,7 @@ class MatchPanel(QGroupBox):
         form.addRow("Observation set", self.set_combo)
         form.addRow("Source", source)
         form.addRow("Registered", self.summary)
+        apply_tips(self, MATCH_TIPS)
 
     def load(self, media: SessionMedia | None) -> None:
         """Offer the session's views, sets and existing variants."""
