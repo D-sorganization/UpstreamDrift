@@ -264,6 +264,14 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         """Set the MuJoCo simulation data on the physics engine."""
         self.engine.data = value
 
+    def open_meshcat_browser(self) -> bool:
+        """Open the Meshcat URL in the browser; return False when no adapter exists."""
+        if self.meshcat_adapter is None:
+            logger.warning("Meshcat adapter not initialized")
+            return False
+        self.meshcat_adapter.open_browser()
+        return True
+
     # -------- MuJoCo setup --------
 
     def load_model_async(self, xml_source: str, is_file: bool = False) -> None:

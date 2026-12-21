@@ -903,8 +903,8 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_open_meshcat(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Open the Meshcat visualizer in the default browser."""
+        require(self.sim_widget is not None, "sim_widget is set")
         if (
             hasattr(self.sim_widget, "meshcat_adapter")
             and self.sim_widget.meshcat_adapter

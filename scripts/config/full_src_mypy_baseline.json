@@ -2579,14 +2579,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py",
-      "line": 912,
-      "column": null,
-      "severity": "error",
-      "message": "\"MuJoCoSimWidget\" has no attribute \"open_meshcat_browser\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_builders_mixin.py",
       "line": 93,
       "column": null,
