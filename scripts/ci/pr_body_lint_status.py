@@ -34,6 +34,10 @@ A verdict is a recognised terminal line (``PASS:``/``REPORT:``/``FAIL:``) on the
 module's stdout with a defined exit semantic. Text on stderr is diagnostics, not
 a verdict. Merged output that is merely nonblank but carries no recognised
 verdict is ``unknown_verdict``, never a pass and never an available state.
+A module that prints its own retry marker (:data:`RETRY_MARKER`) did not measure
+anything -- an interrupted GitHub lookup is not a negative verdict -- so that
+run is ``lookup_unavailable`` at exit ``3``, never an ``available``
+``verdict=report`` that an operator could read as "the target issue is closed".
 The event payload is read as a typed envelope: the fields the validators consume
 (:data:`EVENT_FIELDS`) must be present and of the expected type, so an empty or
 wrongly-typed envelope is ``event_invalid`` rather than a silently defaulted
@@ -45,7 +49,8 @@ Exit semantics:
   (``absent_from_base``) that is reported as unavailable/unverified.
 * ``1`` -- the module's own ``FAIL`` verdict or non-zero exit, preserved.
 * ``3`` -- probe fault: import defect, unresolved/missing dependency, no or
-  unknown verdict, unusable event payload, unknown validator, a fault inside
+  unknown verdict, unusable event payload, unknown validator, a validator whose
+  GitHub lookup was interrupted (``lookup_unavailable``), a fault inside
   this reporter (``probe_defect``).
 * ``4`` -- ``SystemExit`` with a non-integer payload (e.g. a string).
 * ``5`` -- runtime defect: the module loaded, then raised.
@@ -77,6 +82,12 @@ KNOWN_VALIDATORS: Final = (
 )
 TERMINAL_VERDICT: Final = re.compile(r"^(?P<label>PASS|REPORT|FAIL): (?P<reason>\S.*)$")
 VERDICT_LABELS: Final = {"PASS": "pass", "REPORT": "report", "FAIL": "fail"}
+#: The vendored closing-reference module answers an interrupted GitHub lookup
+#: with ``REPORT: ... retry validation.`` and exit ``0`` -- the same record
+#: shape as a real negative. A run that never reached GitHub measured nothing,
+#: so it gets its own outcome instead of sharing ``verdict=report`` with "the
+#: target issue is closed" (#16960 review, hosted runner).
+RETRY_MARKER: Final = "retry validation"
 POLICY_WARNING: Final = (
     "::warning::policy=report_only: this check is advisory and does not gate "
     "this pull request"
@@ -141,6 +152,10 @@ OUTCOME_SENTENCES: Final = {
     ),
     "ambiguous_verdict": "printed more than one terminal verdict: refusing to pick one",
     "verdict_exit_mismatch": "printed a verdict its exit status contradicts",
+    "lookup_unavailable": (
+        "could not reach GitHub to resolve its closing reference: the lookup was "
+        "interrupted, so this run measured nothing either way"
+    ),
     "module_nonzero_exit": (
         "ended before a verdict with its own non-zero exit status: that status "
         "is not a pass"
@@ -599,6 +614,19 @@ def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
             module,
             "unavailable",
             "verdict_exit_mismatch",
+            "unverified",
+            EXIT_PROBE_FAULT,
+            captured,
+        )
+    if label == "REPORT" and RETRY_MARKER in terminal[0]["reason"]:
+        # The module could not reach GitHub, so its REPORT is the absence of a
+        # measurement, not a negative about the body. Reporting it as `ran`
+        # would make `verdict=report` mean two different things and would let
+        # `verdict=pass` look unreachable when the lookup is merely unauthenticated.
+        return ProbeResult(
+            module,
+            "unavailable",
+            "lookup_unavailable",
             "unverified",
             EXIT_PROBE_FAULT,
             captured,

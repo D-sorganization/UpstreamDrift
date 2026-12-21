@@ -213,14 +213,45 @@ def test_caller_checks_out_only_the_trusted_base_revision() -> None:
 
 
 def test_caller_is_read_only_and_hands_over_no_secrets() -> None:
+    """The caller reads; it never writes and never receives a repository secret.
+
+    The closing-reference lookup needs the read-only job token (`github.token`)
+    to call `gh api` at all -- unauthenticated, the module can only report a
+    lookup it never performed (#16960 review). That token is not a repository
+    secret, it is scoped by these read-only permissions, and the runner masks it.
+    """
     workflow = _load_workflow()
+    permissions = workflow["permissions"]
     _require(
-        workflow["permissions"] == {"contents": "read"},
-        "a vendored caller needs contents: read and nothing else",
+        permissions == {"contents": "read", "issues": "read", "pull-requests": "read"},
+        "a vendored caller needs the three read scopes its validators use and "
+        f"nothing else, got {permissions!r}",
+    )
+    _require(
+        all(value == "read" for value in permissions.values()),
+        f"every permission must be read-only, got {permissions!r}",
     )
     _require(
         "secrets." not in WORKFLOW.read_text(encoding="utf-8"),
-        "report-only lint must not receive any secret, including the job token",
+        "report-only lint must not receive any repository secret",
+    )
+
+
+def test_only_the_closing_reference_probe_holds_the_token() -> None:
+    """`gh api` needs the job token; no other step may carry it."""
+    workflow = _load_workflow()
+    holders = [
+        (step.get("name"), (step.get("env") or {}).get("GH_TOKEN"))
+        for step in _steps(_lint_job(workflow))
+        if "GH_TOKEN" in (step.get("env") or {})
+    ]
+    _require(
+        [name for name, _ in holders] == ["Report closing-reference validation"],
+        f"only the closing-reference lookup calls gh, got {holders!r}",
+    )
+    _require(
+        all(token == "${{ github.token }}" for _, token in holders),
+        f"the lookup must use the read-only job token, got {holders!r}",
     )
 
 
@@ -917,6 +948,48 @@ def test_the_vendored_closing_ref_resolves_a_closes_link(
         f"state=available outcome=ran verdict={verdict}" in reported,
         f"a Closes link to an issue (state={issue_state!r}, recognised={recognized}) "
         f"must yield verdict={verdict}: {reported}",
+    )
+
+
+def test_an_interrupted_lookup_is_typed_not_reported_as_a_negative(
+    tmp_path: Path,
+) -> None:
+    """A lookup that never reached GitHub must not read as "the target is closed".
+
+    Measured defect (review at `99d217a4`): the hosted runner bound no token, so
+    `gh api` could not authenticate, `shared_scripts.pr_closing_ref` printed
+    `REPORT: GitHub lookup failed; retry validation.` and exited 0, and the
+    layer recorded `state=available outcome=ran verdict=report` -- the same
+    record as a genuine negative, with the reason kept only in the detail file
+    the cleanup step deletes. An unmeasured run gets its own outcome and its own
+    non-zero status instead.
+    """
+    event = _real_event(
+        tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
+    )
+    # No `gh` on PATH: the same end state as an unauthenticated hosted runner.
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    result = _run_real_probe(
+        "shared_scripts.pr_closing_ref",
+        event,
+        tmp_path,
+        extra_env={"PATH": str(empty_bin)},
+    )
+    reported = result.stdout
+    _require(
+        "validator=shared_scripts.pr_closing_ref state=unavailable "
+        "outcome=lookup_unavailable verdict=unverified" in reported,
+        f"an interrupted lookup must not be an available negative: {reported}",
+    )
+    _require(
+        result.returncode == 3,
+        f"an unmeasured run is a probe fault, not a verdict: {result.returncode} "
+        f"{reported}{result.stderr}",
+    )
+    _require(
+        "could not reach GitHub" in reported,
+        f"the operator must be told GitHub was never queried: {reported}",
     )
 
 

@@ -19,8 +19,15 @@ on:
       - ready_for_review
   merge_group:
 
+# Every scope is read-only: the lint reads the PR event and resolves a closing
+# reference. `issues: read` serves the REST issue lookup, `pull-requests: read`
+# the closing-reference confirmation. Without them the closing-reference step
+# runs unauthenticated on a hosted runner, `gh` never reaches GitHub, and the
+# validator can only ever report a lookup it did not perform (#16960 review).
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 concurrency:
   group: pr-body-lint-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -95,6 +102,11 @@ jobs:
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The closing-reference lookup calls `gh api`, which is authenticated
+          # only by this token on a stock hosted runner (the checkout persists
+          # no credentials). It is the read-only job token, masked by the
+          # runner in the preamble, and it is not pull-request data.
+          GH_TOKEN: ${{ github.token }}
         run: |
           module=shared_scripts.pr_closing_ref
           if ! command -v python3 >/dev/null 2>&1; then
