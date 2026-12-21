@@ -174,6 +174,90 @@ def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> N
         )
 
 
+def _full_event_residuals(rms: float = 0.005) -> dict[str, list[float]]:
+    return {name: [rms] for name, _ in oig.DEFAULT_EVENT_LIMITS_M}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [np.array(True), np.array(False), np.array("2.5"), np.array(b"2.5")],
+)
+def test_zero_dim_non_numeric_arrays_rejected_by_validate(
+    bad: np.ndarray,
+) -> None:
+    tensor = np.diag([0.02, 0.02, 0.02])
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(bad, 0.30, tensor)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(2.0, bad, tensor)
+
+
+@pytest.mark.parametrize("bad", [np.array(True), np.array("23.1")])
+def test_zero_dim_non_numeric_arrays_rejected_by_scale(bad: np.ndarray) -> None:
+    refs = _fixture_segments()
+    scales = {"pelvis": (1.0, 1.0, 1.0), "thigh_r": (1.0, 1.0, 1.0)}
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=bad)
+
+
+def test_zero_dim_non_numeric_arrays_rejected_by_verifier() -> None:
+    refs = _fixture_segments()
+    scales = {"pelvis": (1.04, 1.02, 1.05), "thigh_r": (0.97, 0.97, 1.08)}
+    bundle = oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=23.10)
+    ref, cand = refs[0], bundle.segments[0]
+    for bad in (np.array(True), np.array("1.0")):
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            oig.verify_scaled_segment_consistency(
+                ref,
+                cand,
+                density_factor=bad,  # type: ignore[arg-type]
+            )
+
+
+def test_event_gate_requires_exact_cover_of_default_events() -> None:
+    seg = {"pelvis": [0.008, 0.011]}
+    evt = {
+        "address": [0.009],
+        "top": [0.019],
+        "impact": [0.016],
+        "finish": [0.05, 0.05],
+    }
+    bad = oig.evaluate_marker_residual_gate(seg, evt)
+    assert bad.passed is False
+    assert "EVENT_RMS:finish" in bad.failed_gates
+    dropped = {k: v for k, v in evt.items() if k != "finish"}
+    omitted = oig.evaluate_marker_residual_gate(seg, dropped)
+    assert omitted.passed is False
+    assert "MISSING_EVENT:finish" in omitted.failed_gates
+    empty = oig.evaluate_marker_residual_gate(seg, {})
+    assert empty.passed is False
+    assert {f"MISSING_EVENT:{name}" for name, _ in oig.DEFAULT_EVENT_LIMITS_M} <= set(
+        empty.failed_gates
+    )
+    with pytest.raises(oig.MarkerResidualGateError):
+        oig.evaluate_marker_residual_gate(
+            seg, {**_full_event_residuals(), "unknown": [0.005]}
+        )
+
+
+def test_segment_coverage_rule_when_expected_segments_given() -> None:
+    evt = _full_event_residuals()
+    seg = {"pelvis": [0.008]}
+    assert oig.evaluate_marker_residual_gate(seg, evt).passed is True
+    missing = oig.evaluate_marker_residual_gate(
+        seg, evt, expected_segments=("pelvis", "thigh_r")
+    )
+    assert missing.passed is False
+    assert "MISSING_SEGMENT:thigh_r" in missing.failed_gates
+    extra = oig.evaluate_marker_residual_gate(
+        {"pelvis": [0.008], "thigh_r": [0.010]}, evt, expected_segments=("pelvis",)
+    )
+    assert extra.passed is False
+    assert "UNEXPECTED_SEGMENT:thigh_r" in extra.failed_gates
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.evaluate_marker_residual_gate(seg, evt, expected_segments="pelvis")
+
+
 def test_scale_bounds_and_frame_rejected() -> None:
     refs = _fixture_segments()
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):

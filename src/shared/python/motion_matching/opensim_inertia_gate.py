@@ -65,6 +65,8 @@ def _scalar(x: object) -> float:
     if isinstance(x, np.ndarray):
         if x.ndim != 0:
             raise InertiaNumericHygieneError("expected scalar, got array")
+        if x.dtype.kind not in "fiu":
+            raise InertiaNumericHygieneError(f"bad array dtype kind: {x.dtype.kind}")
     try:
         value = float(x)  # type: ignore[arg-type]
     except (OverflowError, TypeError, ValueError) as exc:
@@ -465,8 +467,17 @@ def evaluate_marker_residual_gate(
     policy: MarkerGatePolicy | None = None,
     frame_id: str = "z_up_rh",
     unit_system: str = "SI",
+    expected_segments: Sequence[str] | None = None,
 ) -> MarkerGateVerdict:
-    """Per-segment and per-event RMS/peak acceptance gate (NaN-safe)."""
+    """Per-segment and per-event RMS/peak acceptance gate (NaN-safe).
+
+    Coverage fails closed: every event in :data:`DEFAULT_EVENT_LIMITS_M` must be
+    present, and an omitted event is reported as ``MISSING_EVENT:<name>``. The
+    segment map is authoritative for segment coverage unless
+    ``expected_segments`` is supplied, in which case missing and unexpected
+    segments are reported as ``MISSING_SEGMENT:<name>`` /
+    ``UNEXPECTED_SEGMENT:<name>``.
+    """
     _frame_units(frame_id, unit_system, MarkerResidualGateError)
     _walk(segment_residuals_m, frozenset(), 0)
     _walk(event_residuals_m, frozenset(), 0)
@@ -476,6 +487,21 @@ def evaluate_marker_residual_gate(
         raise InertiaNumericHygieneError("residual inputs must be mappings")
     if not segment_residuals_m:
         raise MarkerResidualGateError("segment residuals must be non-empty")
+    expected: tuple[str, ...] | None = None
+    if expected_segments is not None:
+        if isinstance(expected_segments, (str, bytes)) or not isinstance(
+            expected_segments, Sequence
+        ):
+            raise InertiaNumericHygieneError(
+                "expected_segments must be a sequence of names"
+            )
+        expected = tuple(expected_segments)
+        if any(not isinstance(n, str) or not n for n in expected) or len(
+            set(expected)
+        ) != len(expected):
+            raise InertiaNumericHygieneError(
+                "expected segment names must be non-empty and unique"
+            )
     caps = _check_policy(policy if policy is not None else MarkerGatePolicy())
     seg_rms: dict[str, float] = {}
     seg_peak: dict[str, float] = {}
@@ -508,6 +534,16 @@ def evaluate_marker_residual_gate(
     for name in sorted(evt_rms):
         if not (evt_rms[name] <= caps[f"event:{name}"]):
             failed.append(f"EVENT_RMS:{name}")
+    for name in sorted(defaults):
+        if name not in evt_rms:
+            failed.append(f"MISSING_EVENT:{name}")
+    if expected is not None:
+        for name in expected:
+            if name not in seg_rms:
+                failed.append(f"MISSING_SEGMENT:{name}")
+        for name in sorted(seg_rms):
+            if name not in expected:
+                failed.append(f"UNEXPECTED_SEGMENT:{name}")
     if not (overall <= caps["overall"]):
         failed.append("OVERALL_RMS")
     failed_t = tuple(failed)
