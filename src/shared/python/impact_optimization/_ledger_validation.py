@@ -69,12 +69,17 @@ def _require_seed(seed: object) -> int:
 
 
 def _require_frame_id(frame_id: object) -> str:
-    """Validate canonical coordinate frame identifier."""
+    """Validate canonical coordinate frame identifier.
+
+    Requires an exact ``str`` (rejecting subclasses whose ``__eq__`` could
+    spoof the canonical frame) equal to ``_CANONICAL_FRAME_ID``.
+    Raises ``TargetDeviationContractError`` otherwise.
+    """
     _require(
-        isinstance(frame_id, str) and frame_id == _CANONICAL_FRAME_ID,
+        type(frame_id) is str and frame_id == _CANONICAL_FRAME_ID,
         f"frame_id must be {_CANONICAL_FRAME_ID!r}, got {frame_id!r}",
     )
-    assert isinstance(frame_id, str)
+    assert type(frame_id) is str
     return frame_id
 
 
