@@ -63,11 +63,30 @@ def _normalize_path(path_str: str) -> str:
     return path_str.replace("\\", "/").removeprefix("./")
 
 
+def _lies_under(path: str, prefix: str) -> bool:
+    """Whether ``path`` is inside ``prefix``, at a segment boundary.
+
+    pytest-cov records absolute file names, so a combined report written on a
+    runner keys files as
+    ``/home/runner/work/UpstreamDrift/UpstreamDrift/src/api/routes/x.py`` while the
+    budget declares ``src/api/routes/``. A bare ``startswith`` matched none of
+    them, every gate reported "matches zero files", and the ratchet stopped
+    measuring anything (#16701). Anchoring the prefix with a leading ``/`` keeps
+    ``src/api`` from matching ``src/apidocs``.
+    """
+    if not prefix:
+        return False
+    anchored = prefix if prefix.endswith("/") else f"{prefix}/"
+    if path.startswith(anchored):
+        return True
+    return f"/{anchored}" in f"/{path}"
+
+
 def _sum_coverage_for_path(files: dict[str, Any], prefix: str) -> tuple[int, int, int]:
     cov, stmts, matched = 0, 0, 0
     norm_pfx = _normalize_path(prefix)
     for p, info in files.items():
-        if _normalize_path(p).startswith(norm_pfx):
+        if _lies_under(_normalize_path(p), norm_pfx):
             matched += 1
             s = info.get("summary", {}) if isinstance(info, dict) else {}
             cov += int(s.get("covered_lines", 0))

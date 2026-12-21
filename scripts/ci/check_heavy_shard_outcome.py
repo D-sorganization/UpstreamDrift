@@ -10,16 +10,26 @@ The weekly heavy run was masking two independent failures:
 * ``--continue-on-collection-errors`` let a shard whose modules never imported
   (the 67 ``PyQt6.QtTest`` / ``PyQt6.QtSvg`` collection errors) report success.
 
-Four outcomes are nonqualifying, each reported under its own code so a red lane
+Five outcomes are nonqualifying, each reported under its own code so a red lane
 names its cause:
 
 ``collection_failed``     a module failed to import/collect
 ``process_crashed``       the interpreter died (signal, interrupt, or no JUnit)
-``no_tests_selected``     the session ran but selected zero test cases
-``incomplete_coverage``   coverage data or a declared source root is missing
+``no_tests_selected``     no case *executed* — selected-but-skipped work does not
+                          count, so an all-skipped shard fails here
+``incomplete_coverage``   coverage data, a declared source root, or a named shard
+                          data file is missing or empty
+``missing_evidence``      a node the caller declared as required proof never
+                          executed (e.g. the pinned ``mujoco.Renderer`` case)
 
 Plain test failures are nonqualifying too (``test_failure``); the exit status of
 pytest is never discarded here.
+
+A shard therefore *qualifies* only when the session ended normally, at least
+``--min-tests`` cases actually executed rather than skipped, every
+``--require-executed`` pattern matched an executed case, no case failed or
+errored, and the coverage data file is present and non-empty. Anything less
+fails closed.
 
 Exit codes: ``0`` qualifying, ``1`` nonqualifying, ``2`` the guard itself could
 not be run (bad arguments / unreadable input).
@@ -39,6 +49,7 @@ COLLECTION_FAILED = "collection_failed"
 PROCESS_CRASHED = "process_crashed"
 NO_TESTS_SELECTED = "no_tests_selected"
 INCOMPLETE_COVERAGE = "incomplete_coverage"
+MISSING_EVIDENCE = "missing_evidence"
 TEST_FAILURE = "test_failure"
 
 # pytest's documented exit codes. 2/3/4 mean the session never reached a normal
@@ -67,6 +78,7 @@ class JunitCounts:
     failures: int = 0
     skipped: int = 0
     collection_errors: int = 0
+    executed_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,6 +88,8 @@ class Outcome:
     qualifying: bool
     reasons: tuple[str, ...] = ()
     tests: int = 0
+    skipped: int = 0
+    executed: int = 0
     collection_errors: int = 0
     details: tuple[str, ...] = field(default_factory=tuple)
 
@@ -90,6 +104,11 @@ def _int_attr(node: ET.Element, name: str) -> int:
         return 0
 
 
+def _case_id(case: ET.Element) -> str:
+    """``classname::name`` of a ``testcase`` element."""
+    return f"{case.get('classname', '')}::{case.get('name', '')}"
+
+
 def read_junit_counts(junit_path: Path) -> JunitCounts:
     """Sum case counts across every ``testsuite`` element in the report.
 
@@ -97,6 +116,10 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
     session finished normally, so the attributes are cross-checked against the
     ``testcase`` elements and the larger figure wins: a report truncated by a
     crash then reports zero cases instead of a plausible-looking total.
+
+    ``executed_ids`` lists the cases that reached the call phase — a
+    ``<skipped>`` child is not execution — and is the only positive evidence a
+    shard can offer that a named node really ran.
     """
     root = ET.parse(junit_path).getroot()
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
@@ -108,14 +131,24 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
             continue
         if _COLLECTION_FAILURE_TEXT in f"{error.get('message', '')} {error.text or ''}":
             collection_errors += 1
+    skipped_cases = [case for case in cases if case.find("skipped") is not None]
+    executed_ids = tuple(
+        _case_id(case) for case in cases if case.find("skipped") is None
+    )
     if not suites:
-        return JunitCounts(tests=len(cases), collection_errors=collection_errors)
+        return JunitCounts(
+            tests=len(cases),
+            skipped=len(skipped_cases),
+            collection_errors=collection_errors,
+            executed_ids=executed_ids,
+        )
     return JunitCounts(
         tests=max(sum(_int_attr(s, "tests") for s in suites), len(cases)),
         errors=max(sum(_int_attr(s, "errors") for s in suites), collection_errors),
         failures=sum(_int_attr(s, "failures") for s in suites),
-        skipped=sum(_int_attr(s, "skipped") for s in suites),
+        skipped=max(sum(_int_attr(s, "skipped") for s in suites), len(skipped_cases)),
         collection_errors=collection_errors,
+        executed_ids=executed_ids,
     )
 
 
@@ -142,11 +175,15 @@ def classify_shard(
     coverage_file: Path | None = None,
     log_text: str | None = None,
     min_tests: int = 1,
+    require_executed: Sequence[str] = (),
 ) -> Outcome:
     """Return the qualifying decision for one shard run.
 
-    ``min_tests`` is the floor of selected cases a shard must reach to count; the
-    default of ``1`` is what makes "collected nothing" loud instead of green.
+    ``min_tests`` is the floor of *executed* cases a shard must reach to count —
+    selected-but-skipped cases are subtracted, because a shard that skipped the
+    work it exists to measure proved nothing. ``require_executed`` names node
+    patterns (substring of ``classname::name``) that must appear among the
+    executed cases; an unmet pattern is ``missing_evidence``, never a pass.
     """
     reasons: list[str] = []
     details: list[str] = []
@@ -195,13 +232,29 @@ def classify_shard(
     if junit_present and counts.errors and not counts.collection_errors:
         reasons.append(COLLECTION_FAILED)
         details.append(f"{counts.errors} error(s) reported outside the test call phase")
+    executed = max(counts.tests - counts.skipped, 0) if junit_present else 0
     if pytest_exit_code == _NO_TESTS_COLLECTED or (
-        junit_present and counts.tests < min_tests
+        junit_present and executed < min_tests
     ):
         reasons.append(NO_TESTS_SELECTED)
         details.append(
-            f"selected {counts.tests} test case(s), minimum qualifying is {min_tests}"
+            f"executed {executed} of {counts.tests} selected case(s) "
+            f"({counts.skipped} skipped), minimum qualifying is {min_tests} executed"
         )
+    if junit_present:
+        unmet = [
+            pattern
+            for pattern in require_executed
+            if not any(pattern in case_id for case_id in counts.executed_ids)
+        ]
+        if unmet:
+            reasons.append(MISSING_EVIDENCE)
+            details.append(
+                "no executed case matches: "
+                + ", ".join(unmet)
+                + f" ({len(counts.executed_ids)} case(s) executed, "
+                f"{counts.skipped} skipped)"
+            )
     if junit_present and counts.failures:
         reasons.append(TEST_FAILURE)
         details.append(f"{counts.failures} test(s) failed")
@@ -224,8 +277,50 @@ def classify_shard(
         qualifying=pytest_exit_code == 0 and not unique,
         reasons=unique,
         tests=counts.tests,
+        skipped=counts.skipped,
+        executed=executed,
         collection_errors=counts.collection_errors,
         details=tuple(details),
+    )
+
+
+def classify_coverage_shard_files(
+    *, shard_dir: Path, required_files: Sequence[str]
+) -> Outcome:
+    """Require every named shard data file before anything is combined.
+
+    A directory-level presence test cannot see a partial input set: ``coverage
+    combine`` merges whatever arrived and the report looks complete. Each file
+    must exist and be non-empty, so a shard that died before saving coverage is
+    refused here rather than silently shrinking the denominator.
+    """
+    if not shard_dir.is_dir():
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"shard directory {shard_dir} does not exist",),
+        )
+    absent = [
+        name
+        for name in required_files
+        if not (shard_dir / name).is_file() or (shard_dir / name).stat().st_size == 0
+    ]
+    if absent:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(
+                f"{len(required_files) - len(absent)}/{len(required_files)} declared "
+                f"shard data file(s) present under {shard_dir}; missing or empty: "
+                + ", ".join(absent),
+            ),
+        )
+    return Outcome(
+        qualifying=True,
+        details=(
+            f"all {len(required_files)} declared shard data file(s) present under "
+            f"{shard_dir}",
+        ),
     )
 
 
@@ -270,7 +365,8 @@ def classify_combined_coverage(
 def _report(label: str, outcome: Outcome) -> None:
     if outcome.qualifying:
         head = (
-            f"{label}: qualifying ({outcome.tests} test case(s))"
+            f"{label}: qualifying ({outcome.executed} executed of {outcome.tests} "
+            f"selected, {outcome.skipped} skipped)"
             if outcome.tests
             else f"{label}: qualifying"
         )
@@ -297,6 +393,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coverage-file", type=Path, default=None)
     parser.add_argument("--log-file", type=Path, default=None)
     parser.add_argument("--min-tests", type=int, default=1)
+    parser.add_argument(
+        "--require-executed",
+        action="append",
+        default=[],
+        help="Node pattern that must appear among the executed cases "
+        "(repeatable); unmet means missing_evidence",
+    )
     parser.add_argument("--coverage-json", type=Path, default=None)
     parser.add_argument(
         "--required-root",
@@ -304,7 +407,33 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Source root that must appear in the combined coverage report",
     )
+    parser.add_argument(
+        "--coverage-dir",
+        type=Path,
+        default=None,
+        help="Directory holding the downloaded shard data files",
+    )
+    parser.add_argument(
+        "--required-coverage-name",
+        action="append",
+        default=[],
+        help="Shard data file that must exist under --coverage-dir (repeatable)",
+    )
     args = parser.parse_args(argv)
+
+    if args.coverage_dir is not None:
+        if not args.required_coverage_name:
+            print(
+                "::error::--coverage-dir needs at least one --required-coverage-name",
+                file=sys.stderr,
+            )
+            return 2
+        outcome = classify_coverage_shard_files(
+            shard_dir=args.coverage_dir,
+            required_files=tuple(args.required_coverage_name),
+        )
+        _report(args.label, outcome)
+        return 0 if outcome.qualifying else 1
 
     if args.coverage_json is not None:
         if not args.required_root:
@@ -339,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         coverage_file=args.coverage_file,
         log_text=log_text,
         min_tests=args.min_tests,
+        require_executed=tuple(args.require_executed),
     )
     _report(args.label, outcome)
     return 0 if outcome.qualifying else 1
