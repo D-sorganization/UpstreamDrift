@@ -819,9 +819,10 @@ def _identified_session(
     verdict: CalibrationVerdict = CalibrationVerdict.PASS,
     calibrated: tuple[str, ...] = ("cam_a", "cam_b"),
     identity: CalibrationIdentity | None = None,
+    views: tuple[str, ...] = ("cam_a", "cam_b"),
 ) -> Path:
     """A saved take that names its capture identity, with its doc beside it."""
-    root = _take_bundle(tmp_path / "saved")
+    root = _take_bundle(tmp_path / "saved", views=views)
     save_capture_record(
         root,
         CaptureRecord(
@@ -848,8 +849,12 @@ def _view(name: str, identity: str) -> ViewMedia:
     )
 
 
-def _bundle_media(tmp_path: Path, calibrated: tuple[str, ...]) -> SessionMedia:
-    """A loaded session: cam_a on unit 1, cam_b on unit 2, doc calibrated as given."""
+def _bundle_media(
+    tmp_path: Path,
+    calibrated: tuple[str, ...],
+    views: tuple[tuple[str, str], ...] = (("cam_a", "1"), ("cam_b", "2")),
+) -> SessionMedia:
+    """A loaded session: these view units, doc calibrated for the named cameras."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     doc = tmp_path / "intrinsics.json"
     doc.write_text(
@@ -858,7 +863,7 @@ def _bundle_media(tmp_path: Path, calibrated: tuple[str, ...]) -> SessionMedia:
     return SessionMedia(
         root=tmp_path,
         plan_name=LAB,
-        views=(_view("cam_a", "1"), _view("cam_b", "2")),
+        views=tuple(_view(name, identity) for name, identity in views),
         swing_summary=None,
         reconstruction=None,
         problems=(),
@@ -948,6 +953,36 @@ def test_step_three_follows_the_admitted_cameras_not_the_rows_present(
     assert widened.identity is None
 
 
+def test_resume_refuses_a_pass_when_two_units_are_swapped(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """Two units swapped between two ports are another capture, not a re-run."""
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, views=("cam_b", "cam_a"))
+    _live(rig, "cam_a", "cam_b")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.preview_only is True
+    assert "UDCAP-STALE-PASS" in simple.banner.text()
+
+
+def test_step_three_withholds_a_pass_for_a_camera_the_session_does_not_bind(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """An unidentifiable capture admits no document, however good the rows are."""
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL")
+    unbound = _bundle_media(
+        tmp_path / "unbound", ("cam_a", "cam_b"), views=(("cam_a", "1"),)
+    )
+    simple.refresh_calibration(unbound)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.capture_record().identity is None
+
+
 def test_stored_fail_is_history_and_never_current_evidence(
     rig: CaptureRigWidget, tmp_path: Path
 ) -> None:
@@ -969,7 +1004,13 @@ def test_stored_fail_is_history_and_never_current_evidence(
 def test_a_failed_resume_installs_no_admitting_identity(
     rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The failed-resume path is where an evidence overwrite hides best."""
+    """A failed resume with no evidence in the session admits nothing.
+
+    Scope: the session here carries no intrinsics, so this pins that the
+    failed-resume path leaves no admitting identity behind, not the
+    record-versus-live-evidence precedence — ``test_stored_fail_is_history_and
+    _never_current_evidence`` pins that.
+    """
     simple = rig.mode_shell.simple
     root = _identified_session(tmp_path, calibrated=())
     _assign(simple, cam_a="FO", cam_b="DTL")

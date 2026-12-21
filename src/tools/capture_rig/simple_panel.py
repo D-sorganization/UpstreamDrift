@@ -587,15 +587,14 @@ class SimplePanel(QWidget):
         """The (plan, devices, view) identity of the capture Step 2 admits now.
 
         ``None`` while Step 2 holds no camera: with nothing admitted there is no
-        capture for a document to agree or disagree with.
+        capture for a document to agree or disagree with. Raises
+        ``SimpleStepsError`` when Step 2 admits a camera the session binds to no
+        view, because that capture cannot be identified at all.
         """
         if media is None or self.assign_step is None:
             return None
         devices = [row.camera_id for row in self.assign_step.assignments()]
-        try:
-            return capture_identity(media, devices)
-        except SimpleStepsError:
-            return None
+        return capture_identity(media, devices)
 
     def refresh_calibration(self, media: SessionMedia | None) -> None:
         """Re-derive Step 3 from the session's applied calibration (#16854, #17000).
@@ -609,7 +608,13 @@ class SimplePanel(QWidget):
         """
         if self.calibrate_step is None:
             return
-        admitted = self._admitted_identity(media)
+        try:
+            admitted = self._admitted_identity(media)
+        except SimpleStepsError:
+            # A capture Step 2 admits but the session cannot identify proves
+            # nothing, so the reading is withheld rather than taken ungated.
+            self.set_calibration_evidence(None, None)
+            return
         self.set_calibration_evidence(calibration_evidence(media, admitted), admitted)
 
     def _on_continue_preview(self, verdict: object) -> None:

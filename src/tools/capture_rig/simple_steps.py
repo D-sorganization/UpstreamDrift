@@ -178,11 +178,16 @@ def _name(label: str, value: object) -> str:
     return value
 
 
-def _name_set(label: str, value: object) -> tuple[str, ...]:
-    """``value`` as a canonical tuple of names: sorted, distinct, non-blank."""
+def _names(label: str, value: object) -> tuple[str, ...]:
+    """``value`` as a tuple of names in the caller's order; repeats allowed."""
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise SimpleStepsError(f"{label} must be a sequence of names")
-    return tuple(sorted({_name(label, name) for name in value}))
+    return tuple(_name(label, name) for name in value)
+
+
+def _name_set(label: str, value: object) -> tuple[str, ...]:
+    """``value`` as a canonical tuple of names: sorted, distinct, non-blank."""
+    return tuple(sorted(set(_names(label, value))))
 
 
 @dataclass(frozen=True)
@@ -196,9 +201,11 @@ class CalibrationIdentity:
     of a take, belongs to another plan, or predates a re-jack proves nothing
     about this capture, and must never authorize one.
 
-    ``devices`` are the camera ids the calibration covers; ``view`` the identity
-    of the unit behind each of those views. Both are canonical (sorted,
-    distinct, non-blank), so equality is the whole comparison.
+    ``devices`` are the camera ids the calibration covers, canonical (sorted,
+    distinct, non-blank). ``view`` names the unit behind each of those cameras,
+    one entry per camera in ``devices`` order: the pairing, never a bare set of
+    serials, so the same two serials on the same two ports in the other order is
+    another capture and cannot inherit this one's pass.
     """
 
     plan: str
@@ -207,13 +214,20 @@ class CalibrationIdentity:
 
     def __post_init__(self) -> None:
         _name("plan", self.plan)
-        for label, names in (("devices", self.devices), ("view", self.view)):
-            if not isinstance(names, tuple) or any(
-                not isinstance(name, str) for name in names
-            ):
-                raise SimpleStepsError(f"{label} must be a tuple of camera names")
-            if list(names) != sorted(set(names)):
-                raise SimpleStepsError(f"{label} must be sorted and distinct")
+        if not isinstance(self.devices, tuple) or any(
+            not isinstance(name, str) for name in self.devices
+        ):
+            raise SimpleStepsError("devices must be a tuple of camera names")
+        if list(self.devices) != sorted(set(self.devices)):
+            raise SimpleStepsError("devices must be sorted and distinct")
+        if not isinstance(self.view, tuple) or any(
+            not isinstance(name, str) for name in self.view
+        ):
+            raise SimpleStepsError("view must be a tuple of unit identities")
+        if len(self.view) != len(self.devices):
+            raise SimpleStepsError("view must name exactly one unit per camera")
+        for name in self.view:
+            _name("view", name)
 
     @classmethod
     def of(
@@ -221,13 +235,32 @@ class CalibrationIdentity:
     ) -> CalibrationIdentity | None:
         """The canonical triple for ``plan``, its cameras and their units.
 
-        ``None`` when nothing is admitted yet: with no selection there is no
-        identity for evidence to agree or disagree with.
+        ``devices`` and ``view`` are paired by position — the unit at index ``i``
+        is the one behind the camera at index ``i`` — and the pairs are then
+        ordered by camera, so canonicalising never loses which unit sits on
+        which camera. ``None`` when nothing is admitted yet: with no selection
+        there is no identity for evidence to agree or disagree with.
         """
-        named = _name_set("devices", devices)
+        cameras = _names("devices", devices)
+        units = _names("view", view)
+        if len(cameras) != len(units):
+            raise SimpleStepsError(
+                f"view must name one unit per camera: {len(cameras)} cameras, "
+                f"{len(units)} units"
+            )
+        behind: dict[str, str] = {}
+        for camera, unit in zip(cameras, units, strict=True):
+            known = behind.setdefault(camera, unit)
+            if known != unit:
+                raise SimpleStepsError(
+                    f"camera {camera!r} is named with two different units"
+                )
+        named = tuple(sorted(behind))
         if not named:
             return None
-        return cls(str(plan), named, _name_set("view", view))
+        return cls(
+            _name("plan", plan), named, tuple(behind[camera] for camera in named)
+        )
 
 
 def _text(container: Mapping[str, Any], key: str, where: str) -> str:
@@ -491,26 +524,32 @@ def capture_identity(
 ) -> CalibrationIdentity | None:
     """The ``(plan, devices, view)`` identity of the capture ``media`` holds.
 
-    ``calibrated`` are the camera ids a document covers; the view identities come
-    from the bundle's own bindings, so the same view names on re-jacked units
-    yield a different identity. ``None`` when nothing is calibrated.
+    ``calibrated`` are the camera ids a document covers; each must be bound to a
+    view, whose identity is the unit behind *that* camera, so the triple carries
+    the camera-to-unit pairing. The same view names on re-jacked units yield a
+    different identity, and so does swapping two units between two ports.
+    ``None`` when nothing is calibrated.
     """
     if not isinstance(media, SessionMedia):
         raise SimpleStepsError("media must be a SessionMedia")
-    identity = CalibrationIdentity.of(
-        media.plan_name, calibrated, _units(media, calibrated)
-    )
-    return identity
+    devices = _name_set("devices", calibrated)
+    if not devices:
+        return None
+    return CalibrationIdentity.of(media.plan_name, devices, _units(media, devices))
 
 
 def _units(media: SessionMedia, calibrated: Sequence[str]) -> tuple[str, ...]:
-    """The identities of the session views named by ``calibrated``."""
+    """The identity of the unit behind each camera in ``calibrated``, in order.
+
+    A calibrated camera the session binds to no view has no unit to name, so it
+    is refused rather than dropped: dropping it would leave that camera's unit
+    axis unverifiable and let a partial document read as agreement.
+    """
     bound = {view.view: view.identity for view in media.views}
-    return tuple(
-        bound[name]
-        for name in sorted(set(calibrated))
-        if name in bound  # dedupe
-    )
+    missing = [name for name in calibrated if name not in bound]
+    if missing:
+        raise SimpleStepsError(f"no session view is bound to camera {missing[0]!r}")
+    return tuple(bound[name] for name in calibrated)
 
 
 def calibration_evidence(
@@ -1051,7 +1090,7 @@ def _identity_from_json(raw: object, where: str) -> CalibrationIdentity:
         return CalibrationIdentity(
             _text(raw, "plan", f"{where}: {_IDENTITY_KEY}"),
             tuple(sorted(set(names["devices"]))),
-            tuple(sorted(set(names["view"]))),
+            tuple(names["view"]),
         )
     except (SimpleStepsError, TypeError) as exc:
         raise SimpleStepsError(f"{where}: {_IDENTITY_KEY}: {exc}") from exc

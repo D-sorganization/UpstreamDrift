@@ -506,7 +506,7 @@ def _admitted(**over: object) -> CalibrationIdentity:
 
 
 def test_calibration_identity_is_one_immutable_canonical_triple() -> None:
-    identity = CalibrationIdentity.of("lab", ["cam_b", "cam_a", "cam_a"], ["2", "1"])
+    identity = CalibrationIdentity.of("lab", ["cam_b", "cam_a"], ["2", "1"])
     assert (identity.plan, identity.devices, identity.view) == (
         "lab",
         ("cam_a", "cam_b"),
@@ -554,6 +554,48 @@ def test_identity_view_mismatch_refuses_the_pass(tmp_path: Path) -> None:
     """The same view names on re-jacked camera units are another capture."""
     moved = _captured(tmp_path, views=(("cam_a", "1"), ("cam_b", "9")))
     assert calibration_evidence(moved, _admitted()) is None
+
+
+def test_identity_unit_swap_refuses_the_pass(tmp_path: Path) -> None:
+    """Two units swapped between the admitted cameras are another capture.
+
+    The view axis binds each unit to its own camera: the same two serials on
+    the same two ports in the other order is an ordinary re-jack, not the
+    capture the document calibrated.
+    """
+    swapped = _captured(tmp_path, views=(("cam_a", "2"), ("cam_b", "1")))
+    assert capture_identity(swapped, ("cam_a", "cam_b")) != _admitted()
+    assert calibration_evidence(swapped, _admitted()) is None
+
+
+def test_the_view_axis_binds_each_unit_to_its_camera() -> None:
+    """The triple carries the camera-to-unit pairing, one entry per camera."""
+    identity = CalibrationIdentity.of("lab", ["cam_b", "cam_a"], ["2", "1"])
+    assert identity.view == ("1", "2")
+    assert CalibrationIdentity.of("lab", ["cam_a", "cam_b"], ["1", "2"]) == identity
+    assert CalibrationIdentity.of("lab", ["cam_a", "cam_b"], ["2", "1"]) != identity
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity.of("lab", ["cam_a", "cam_b"], ["1"])
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity.of("lab", ["cam_a", "cam_a"], ["1", "2"])
+
+
+def test_a_calibrated_camera_with_no_session_binding_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A calibrated camera the session shows no unit for proves nothing."""
+    media = _captured(tmp_path, views=(("cam_a", "1"),))
+    with pytest.raises(SimpleStepsError):
+        capture_identity(media, ("cam_a", "cam_b"))
+    assert calibration_evidence(media, _admitted()) is None
+
+
+def test_the_identity_refuses_a_plan_it_cannot_name() -> None:
+    """``of`` will not coerce a lost plan into the name ``"None"``."""
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity.of(None, ["cam_a"], ["1"])
+    with pytest.raises(SimpleStepsError):
+        CalibrationIdentity.of(" lab", ["cam_a"], ["1"])
 
 
 def test_a_failing_row_refuses_whatever_the_identity_claims(tmp_path: Path) -> None:
