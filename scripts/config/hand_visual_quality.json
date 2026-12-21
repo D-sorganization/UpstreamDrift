@@ -313,5 +313,9 @@
     "min_trail_wrist_margin_deg": 3.0,
     "min_trail_elbow_margin_deg": 3.0,
     "min_trail_elbow_flexion_deg": 8.0
+  },
+  "_palm_wrap_receipt_15270": "#15270: headless receipt of the palm fold against min_thumb_wrap_share, max_corrective_shift_m and pair_penetration_tolerance_m, read by palm_wrap_receipt. min_wrap_stations is the least number of thumb stations a receipt may score (the same 8 the wrap tests require); fewer is recorded as a failure. The receipt never qualifies the hand: the eight-view visual scoring needs the owner panel.",
+  "palm_wrap_receipt_15270": {
+    "min_wrap_stations": 8
   }
 }
