@@ -35,3 +35,11 @@ def test_scheduled_soak_needs_runner_variable() -> None:
     condition = _load()["jobs"]["soak"]["if"]
     assert "vars.SOAK_RUNNER_AVAILABLE == 'true'" in condition
     assert "github.event_name == 'workflow_dispatch'" in condition
+
+
+def test_soak_job_fetches_pinned_tools_before_installing() -> None:
+    """``build_hooks.py`` refuses the soak install without pinned Tools (#16701)."""
+    pytest.importorskip("yaml")
+    from scripts.ci import check_pinned_tools_install as guard
+
+    assert guard.uncovered_installs(WORKFLOW.name, _load()) == []
