@@ -10,7 +10,7 @@ The weekly heavy run was masking two independent failures:
 * ``--continue-on-collection-errors`` let a shard whose modules never imported
   (the 67 ``PyQt6.QtTest`` / ``PyQt6.QtSvg`` collection errors) report success.
 
-Five outcomes are nonqualifying, each reported under its own code so a red lane
+Six outcomes are nonqualifying, each reported under its own code so a red lane
 names its cause:
 
 ``collection_failed``     a module failed to import/collect
