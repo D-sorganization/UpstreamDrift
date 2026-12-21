@@ -116,6 +116,11 @@ jobs:
           workspaces: |
             .
 
+      # build_hooks.py refuses `pip install -e .` in CI unless the pinned Tools
+      # package roots exist, and the checkout above skips submodules (#16701).
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+
       - name: Install Python deps
         run: |
           python -m venv .venv
