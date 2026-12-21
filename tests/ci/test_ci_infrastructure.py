@@ -39,6 +39,7 @@ QUALITY_GATE_FLEET_GATES = (
     "pinned-actions",
     "workflow-inventory",
     "urdf-layering",
+    "dependency-advisory-delta",
 )
 
 
