@@ -73,7 +73,11 @@ def test_architecture_map_contract_uses_approved_fleet_runner() -> None:
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     job = workflow["jobs"]["validate-map"]
 
-    assert job["runs-on"] == "d-sorg-fleet-docker"
+    # Gated by the reversible dispatcher: the hosted branch only applies to a
+    # public repo with CI_RUNNER_MODE unset or not 'local', else the fleet label.
+    assert "vars.CI_RUNNER_MODE != 'local'" in job["runs-on"]
+    assert "!github.event.repository.private" in job["runs-on"]
+    assert "d-sorg-fleet-docker" in job["runs-on"]
 
 
 def _major_minor(version: str) -> tuple[int, int]:

@@ -212,7 +212,7 @@ class TestOpenSimJobLevelGating:
         assert "!github.event.repository.private" in route
         assert "vars.CI_RUNNER_MODE != 'local'" in route
         assert jobs["classify-changes"]["runs-on"] == route
-        assert jobs["report-nightly"]["runs-on"] == "d-sorg-fleet-docker"
+        assert jobs["report-nightly"]["runs-on"] == route
         real_route = jobs["requires-opensim"]["runs-on"]
         assert "needs.classify-changes.outputs.run == 'true'" in real_route
         assert "needs.pick-runner.outputs.runner" in real_route
