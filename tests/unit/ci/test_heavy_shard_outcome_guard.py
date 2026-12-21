@@ -312,6 +312,26 @@ def test_guard_still_runs_when_pytest_exits_nonzero() -> None:
         )
 
 
+def test_shard_thresholds_are_owned_by_the_combine_gate() -> None:
+    """pyproject's ``fail_under = 75`` is a *combined*-report gate.
+
+    Measured on run 50763266312: the deploy shard's own total is 36.5 %, so
+    pytest's coverage threshold — not any test — was the only reason the step
+    failed, and the guard faithfully reported ``test_failure`` for it. Per shard
+    the threshold must be silenced so the real cause is what reddens a lane;
+    ``package_coverage_ratchet.py`` in coverage-combine-ratchet still enforces it
+    on the union.
+    """
+    for job_id in ("coverage-shard", "gl-render-coverage"):
+        statements = _pytest_statements(job_id)
+        assert statements, f"{job_id} runs no pytest"
+        for statement in statements:
+            assert "--cov-fail-under=0" in statement, (
+                f"{job_id} lets the combined 75 % threshold redden a single shard, "
+                "masking the real outcome"
+            )
+
+
 def test_shard_and_gl_worker_together_cover_every_node_id() -> None:
     """Excluding ``requires_gl`` from the shards is only legal if the GL worker
     picks exactly those tests back up."""

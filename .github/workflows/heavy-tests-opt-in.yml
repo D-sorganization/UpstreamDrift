@@ -511,6 +511,12 @@ jobs:
       # --continue-on-collection-errors stays so a bad import still writes
       # coverage for the healthy modules, but the guard then declares the shard
       # nonqualifying with the cause named.
+      #
+      # --cov-fail-under=0: pyproject sets fail_under = 75 for the *combined*
+      # report, which `package_coverage_ratchet.py` evaluates in
+      # coverage-combine-ratchet. A single shard can never reach it (deploy
+      # measured 36.5%), and that threshold would otherwise be the only thing
+      # that reddens the step, hiding the real cause.
       - name: Measure and save coverage shard
         shell: bash
         env:
@@ -527,6 +533,7 @@ jobs:
             python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q \
               -m "not requires_gl" \
               --continue-on-collection-errors \
+              --cov-fail-under=0 \
               --junit-xml="coverage_junit_${{ matrix.shard }}.xml" \
             | tee "coverage_output_${{ matrix.shard }}.log"
           pytest_status=${PIPESTATUS[0]}
@@ -596,6 +603,7 @@ jobs:
             python -m pytest -q \
               -m requires_gl \
               --continue-on-collection-errors \
+              --cov-fail-under=0 \
               --junit-xml=coverage_junit_glrender.xml \
               --cov=src/api --cov=src/shared/python \
               --cov=src/engines --cov=src/deployment \
