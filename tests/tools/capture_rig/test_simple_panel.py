@@ -16,7 +16,14 @@ pytest.importorskip("cv2")
 from PyQt6.QtCore import QSettings  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
-from src.motion_capture.rig.plan import RigPlan  # noqa: E402
+from src.motion_capture.rig.bundle import build_index, write_bundle  # noqa: E402
+from src.motion_capture.rig.plan import (  # noqa: E402
+    CameraBinding,
+    CaptureMode,
+    RigPlan,
+)
+from src.motion_capture.rig.probe import RecordingProbe  # noqa: E402
+from src.motion_capture.rig.recorder import RecordingResult  # noqa: E402
 from src.tools.capture_rig import simple_panel  # noqa: E402
 from src.tools.capture_rig.commands import PlanSelection  # noqa: E402
 from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
@@ -27,12 +34,27 @@ from src.tools.capture_rig.plan_resolver import (  # noqa: E402
     PlanCatalog,
     SavedSession,
 )
+from src.tools.capture_rig.plan_resolver import (  # noqa: E402
+    CameraAssignment as PlanCameraAssignment,
+)
 from src.tools.capture_rig.preview import CameraState, PreviewPanel  # noqa: E402
 from src.tools.capture_rig.simple_panel import CameraChips, Mode, Step  # noqa: E402
 from src.tools.capture_rig.simple_steps import (  # noqa: E402
     ASSIGNMENT_SUMMARY,
+    CAPTURE_RECORD_FILE,
+    CalibrationEvidence,
+    CalibrationVerdict,
+    CaptureRecord,
     RecordStep,
     ReviewStep,
+    load_capture_record,
+    save_capture_record,
+)
+from tests.motion_capture.rig.test_ingest import (  # noqa: E402
+    H,
+    N,
+    W,
+    _write_video,
 )
 from tests.tools.capture_rig.test_preview_stall import (  # noqa: E402
     StallingSource,
@@ -299,19 +321,209 @@ def test_resume_keeps_the_saved_plan_of_an_ambiguous_catalog(
     assert panel.take_metadata({}) == {PLAN_ID_KEY: "fo_dtl_impact"}
 
 
-def test_stopping_a_take_opens_review_with_its_verdict(
-    rig: CaptureRigWidget, qtbot: QtBot
+# -- the real shell: recorder acknowledgement, finalization and resume ----------
+def _take_bundle(root: Path) -> Path:
+    """The bundle the stub recorder leaves in the take's session folder."""
+    root.mkdir(parents=True, exist_ok=True)
+    plan = RigPlan(
+        name="simple-take",
+        cameras=tuple(
+            CameraBinding(
+                view=view,
+                serial=serial,
+                mode=CaptureMode(width=W, height=H, fps=30),
+            )
+            for view, serial in (("cam_a", "1"), ("cam_b", "2"))
+        ),
+    )
+    results = []
+    for binding in plan.cameras:
+        path = root / f"{binding.view}_{binding.identity}.avi"
+        _write_video(path)
+        results.append(RecordingResult(binding.identity, path, 0, path.stat().st_size))
+
+    def probe(_path: Path) -> RecordingProbe:
+        return RecordingProbe(
+            frames=N, duration_s=N / 30, width=W, height=H, nominal_fps=30.0
+        )
+
+    index = build_index(plan, results, N / 30, root, prober=probe)
+    write_bundle(root, plan, index, started_utc="2026-12-21T10:00:00+00:00")
+    return root
+
+
+def _arm_simple_take(
+    rig: CaptureRigWidget,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    **roles: str,
+) -> Path:
+    """Prepare a Simple take whose recorder is only the process boundary."""
+    simple = rig.mode_shell.simple
+    _assign(simple, **roles)
+    rig.capture.plan_edit.setText(str(_plan_file(tmp_path)))
+    root = tmp_path / "session"
+    rig.capture.set_session_path(root)
+    monkeypatch.setattr(rig.runner, "run", lambda _argv: None)
+    monkeypatch.setattr(rig, "toggle_preview", lambda *_a, **_k: None)
+    simple.go_to(Step.RECORD)
+    return root
+
+
+def test_recorder_failure_never_shows_rec_or_review(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     simple = rig.mode_shell.simple
-    _assign(simple, cam_a="FO", cam_b="DTL", cam_c="OH")
-    simple.preview_only = True
-    with qtbot.waitSignal(simple.record_requested) as started:
-        simple.record_step.record_button.click()
-    assert started.args == ["three_view"]
+    _arm_simple_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    assert simple.current_step() is Step.RECORD
+    assert not simple.record_step.rec_indicator.isVisible()
+
+    rig.runner.output.emit("ffmpeg: device busy\n")
+    rig.runner.finished.emit(1)
+
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert not simple.record_step.recording
+    assert simple.current_step() is Step.RECORD, "Review needs a finalized take"
+    assert not simple.banner.isHidden()
+    assert "failed" in simple.banner.text().lower()
+    assert "Recording failed" in simple.banner.details()
+    assert "device busy" in simple.banner.details()
+
+
+def test_a_take_that_never_acknowledges_is_not_reviewed(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _arm_simple_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+
+    _take_bundle(root)
+    rig.runner.finished.emit(0)
+
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert simple.current_step() is Step.RECORD
+    assert "never reported" in simple.banner.details()
+    assert not (root / CAPTURE_RECORD_FILE).exists()
+
+
+def test_stop_waits_for_the_recorder_then_review_plays_the_saved_session(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _arm_simple_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.set_calibration_evidence(CalibrationEvidence(is_preview=False, passed=True))
+    simple.record_step.record_button.click()
+    assert not simple.record_step.rec_indicator.isVisible()
+
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+    assert simple.record_step.rec_indicator.isVisible(), "the recorder acknowledged"
+    assert simple.record_step.recording
+
     simple.record_step.stop_button.click()
+    assert simple.current_step() is Step.RECORD, (
+        "Stop is a request, not a screen change"
+    )
+    assert simple.record_step.rec_indicator.isVisible(), (
+        "still recording while it stops"
+    )
+
+    _take_bundle(root)
+    rig.runner.finished.emit(0)
+
     assert simple.current_step() is Step.REVIEW
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert simple.review_step.playback.view_combo.count() == 2
+    assert rig.playback.view_combo.count() == 2, "the same session path fed playback"
+    assert rig.media is not None and rig.media.root == root
     assert not simple.review_step.verdict_banner.isHidden()
-    assert "preview only" in simple.review_step.verdict_banner.text().lower()
-    assert simple.review_step.next_button.isEnabled()
+    assert "calibrated" in simple.review_step.verdict_banner.text().lower()
+
+    record = load_capture_record(root)
+    assert record.plan_id == "face_on_dtl"
+    assert record.verdict is CalibrationVerdict.PASS
+    assert {a.device_id: a.angle for a in record.assignments} == {
+        "cam_a": "FO",
+        "cam_b": "DTL",
+    }
+
     simple.review_step.next_button.click()
     assert simple.current_step() is Step.RECORD
+
+
+def test_failed_calibration_refuses_direct_record_navigation(
+    rig: CaptureRigWidget,
+) -> None:
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL")
+    simple.set_calibration_evidence(CalibrationEvidence(is_preview=False, passed=False))
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.FAIL
+    simple.go_to(Step.CALIBRATE)
+
+    simple.step_buttons[Step.RECORD].click()
+
+    assert simple.current_step() is Step.CALIBRATE
+    assert "Calibration failed" in simple.banner.text()
+    assert "Calibration failed" in simple.banner.details()
+    simple.go_to(Step.REVIEW)
+    assert simple.current_step() is Step.CALIBRATE
+    assert "No finalized take" in simple.banner.text()
+
+
+def test_resume_refuses_a_session_without_a_capture_record(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _take_bundle(tmp_path / "saved")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None, "the session itself still loads"
+
+    assert "Cannot resume" in simple.banner.text()
+    assert CAPTURE_RECORD_FILE in simple.banner.details()
+    assert simple.current_step() is Step.CONNECT
+
+
+def test_resume_refuses_a_corrupt_capture_record(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _take_bundle(tmp_path / "saved")
+    (root / CAPTURE_RECORD_FILE).write_text("{ not json", encoding="utf-8")
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert "Cannot resume" in simple.banner.text()
+    assert "not valid JSON" in simple.banner.details()
+    assert simple.current_step() is Step.CONNECT
+
+
+def test_resume_opens_the_saved_session_at_record_with_its_verdict(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _take_bundle(tmp_path / "saved")
+    save_capture_record(
+        root,
+        CaptureRecord(
+            "face_on_dtl",
+            CalibrationVerdict.PASS,
+            tuple(PlanCameraAssignment(a.device_id, a.angle) for a in THREE[:2]),
+        ),
+    )
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {"cam_a": CameraState.LIVE, "cam_b": CameraState.LIVE},
+    )
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.current_step() is Step.RECORD
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert simple.preview_only is False
+    assert rig.playback.view_combo.count() == 2, "one session path feeds playback"
+    roles = {row.camera_id: row.role for row in simple.assign_step.assignments()}
+    assert roles == {"cam_a": "FO", "cam_b": "DTL"}

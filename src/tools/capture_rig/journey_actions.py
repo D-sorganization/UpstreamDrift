@@ -46,7 +46,7 @@ class JourneyActions:
             )
             return
         if action == "load":
-            if host.refresh_session() is not None:
+            if host.open_session() is not None:
                 host.journey.notice(
                     "Capture loaded. Review its status or continue with the next step."
                 )

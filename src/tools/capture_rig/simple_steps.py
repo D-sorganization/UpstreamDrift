@@ -36,12 +36,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import styling
 from .layout_presets import LayoutStore
 from .plan_resolver import (
     DEFAULT_CATALOG,
+    PLAN_ID_KEY,
     CameraAssignment as PlanCameraAssignment,
     CameraStatus,
     PlanCatalog,
@@ -60,11 +62,13 @@ from .record_bar import TICK_MS, clock_text
 from .session import SessionMedia
 
 __all__ = [
+    "CAPTURE_RECORD_FILE",
     "SETTINGS_PATH",
     "CalibrationEvidence",
     "CalibrationVerdict",
     "CameraAssignment",
     "AssignmentRow",
+    "CaptureRecord",
     "RecordStep",
     "ReviewStep",
     "SimpleStepHost",
@@ -73,9 +77,12 @@ __all__ = [
     "SimpleStepsSettings",
     "assignment_rows",
     "duplicate_roles",
+    "evidence_for_verdict",
+    "load_capture_record",
     "load_simple_steps_settings",
     "resolve_calibration_verdict",
     "resume_session",
+    "save_capture_record",
     "verdict_label",
     "verdict_may_report_pass",
 ]
@@ -84,6 +91,11 @@ SETTINGS_PATH = (
     Path(__file__).resolve().parents[2] / "config" / "capture_rig_simple_steps.json"
 )
 _SCHEMA = "capture_rig_simple_steps.v1"
+#: The capture record a finalized Simple-mode take writes beside its bundle.
+CAPTURE_RECORD_FILE = "simple_capture.json"
+_CAPTURE_SCHEMA = "capture_rig_simple_capture.v1"
+_VERDICT_KEY = "calibration_verdict"
+_ASSIGNMENTS_KEY = "assignments"
 
 
 class SimpleStepsError(ValueError):
@@ -322,6 +334,69 @@ def verdict_label(verdict: CalibrationVerdict, settings: SimpleStepsSettings) ->
     return settings.verdict_labels[_checked_verdict(verdict).value]
 
 
+def evidence_for_verdict(verdict: CalibrationVerdict) -> CalibrationEvidence:
+    """The evidence that resolves back to ``verdict`` (:func:`resolve_calibration_verdict`)."""
+    checked = _checked_verdict(verdict)
+    if checked is CalibrationVerdict.PASS:
+        return CalibrationEvidence(is_preview=False, passed=True)
+    if checked is CalibrationVerdict.FAIL:
+        return CalibrationEvidence(is_preview=False, passed=False)
+    return CalibrationEvidence(is_preview=True, passed=None)
+
+
+@dataclass(frozen=True)
+class CaptureRecord:
+    """What a take remembers: its plan, its capture-time verdict, its cameras.
+
+    Invariants: ``plan_id`` is a non-blank, unpadded string; every camera has a
+    distinct id; an angle, when set, is one Step 2 offers. ``saved`` is the one
+    resume view of the record, so resume and persistence cannot drift apart.
+    """
+
+    plan_id: str
+    verdict: CalibrationVerdict
+    assignments: tuple[PlanCameraAssignment, ...]
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.plan_id, str)
+            or not self.plan_id.strip()
+            or self.plan_id != self.plan_id.strip()
+        ):
+            raise SimpleStepsError(
+                f"plan_id must be non-blank and unpadded: {self.plan_id!r}"
+            )
+        _checked_verdict(self.verdict)
+        if (
+            not isinstance(self.assignments, tuple)
+            or not self.assignments
+            or not all(isinstance(a, PlanCameraAssignment) for a in self.assignments)
+        ):
+            raise SimpleStepsError(
+                "a capture record needs a tuple of plan camera assignments"
+            )
+        ids = [a.device_id for a in self.assignments]
+        repeated = sorted({i for i in ids if ids.count(i) > 1})
+        if repeated:
+            raise SimpleStepsError(f"camera assigned twice: {', '.join(repeated)}")
+
+    def saved(self) -> SavedSession:
+        """The resume view of this record."""
+        return SavedSession(self.plan_id, self.assignments)
+
+    def to_json(self) -> dict[str, object]:
+        """The record as the JSON object persisted beside the take."""
+        return {
+            "schema_version": _CAPTURE_SCHEMA,
+            PLAN_ID_KEY: self.plan_id,
+            _VERDICT_KEY: self.verdict.value,
+            _ASSIGNMENTS_KEY: [
+                {"camera_id": item.device_id, "angle": item.angle}
+                for item in self.assignments
+            ],
+        }
+
+
 ASSIGNMENT_SUMMARY = "Check camera assignments"
 NO_PLAN_YET = "Assign an angle to each camera in Step 2 to choose a plan."
 PICK_PROMPT = "Choose a plan…"
@@ -397,7 +472,13 @@ def _scaled_font_label(scale: float) -> QLabel:
 
 
 class RecordStep(QWidget):
-    """Step 4: Record only with a selected plan; REC, elapsed time and Stop."""
+    """Step 4: Record only with a selected plan; REC, elapsed time and Stop.
+
+    REC is honest: pressing Record only *asks* the recorder to start, and the
+    indicator and the clock appear when :meth:`acknowledge_started` confirms
+    the recorder is streaming. Stop is a request too: the take stays on screen
+    until the controller finalizes or aborts it.
+    """
 
     record_requested = pyqtSignal(str)
     stop_requested = pyqtSignal()
@@ -421,6 +502,8 @@ class RecordStep(QWidget):
         self._offer: PlanResolution | None = None
         self._take: PlanResolution | None = None
         self._started: float | None = None
+        self._pending = False
+        self._stopping = False
         scale = self.settings.rec_font_scale
         self.rec_indicator = _scaled_font_label(scale)
         self.rec_indicator.setObjectName("simpleRecIndicator")
@@ -468,9 +551,24 @@ class RecordStep(QWidget):
         return self._resolution
 
     @property
+    def take_resolution(self) -> PlanResolution:
+        """The plan the take in flight (or the one about to start) records."""
+        return self._take or self._resolution
+
+    @property
     def recording(self) -> bool:
-        """True while a take is being recorded."""
+        """True while a started take is running."""
         return self._started is not None
+
+    @property
+    def starting(self) -> bool:
+        """True while Start waits for the recorder's acknowledgement."""
+        return self._pending
+
+    @property
+    def stopping(self) -> bool:
+        """True while Stop waits for the recorder to finalize the take."""
+        return self._stopping
 
     def set_assignments(self, assignments: tuple[PlanCameraAssignment, ...]) -> None:
         """Re-resolve the plan from Step 2's current choices."""
@@ -484,7 +582,7 @@ class RecordStep(QWidget):
             resolution if resolution.status is ResolutionStatus.CHOOSE else None
         )
         self._resolution = resolution
-        if not self.recording:
+        if not self.recording and not self._pending:
             self._take = None
         self._fill_picker()
         self._render()
@@ -494,7 +592,7 @@ class RecordStep(QWidget):
 
         Raises ``ValueError`` when no plan is selected.
         """
-        return stamp_plan_id(base, self._take or self._resolution)
+        return stamp_plan_id(base, self.take_resolution)
 
     # -- actions ------------------------------------------------------------------
     def _fill_picker(self) -> None:
@@ -514,23 +612,49 @@ class RecordStep(QWidget):
         self._render()
 
     def _record_clicked(self) -> None:
-        if self.recording or not self._resolution.record_allowed:
+        if self._pending or self.recording or not self._resolution.record_allowed:
             return
         self._take = self._resolution
-        self._started = self._now()
-        self._timer.start()
+        self._pending = True
         self._render()
         self.record_requested.emit(str(self._resolution.plan_id))
 
+    def acknowledge_started(self) -> None:
+        """The recorder confirmed it is streaming: REC and the clock start here.
+
+        Precondition: a take was requested and has not been refused or
+        finished. A violation raises, also under ``python -O``: an indicator
+        that lies is worse than none.
+        """
+        require(self._pending, "no take is waiting for the recorder to start")
+        assert self._pending  # require() already raised otherwise
+        self._pending = False
+        self._started = self._now()
+        self._timer.start()
+        self._render()
+
     def _stop_clicked(self) -> None:
-        if self.recording:
-            self.finish_recording()
-            self.stop_requested.emit()
+        if not (self.recording or self._pending) or self._stopping:
+            return
+        self._stopping = True
+        self._render()
+        self.stop_requested.emit()
+
+    def abort_take(self) -> None:
+        """Discard a pending or running take that produced no reviewable session."""
+        self._timer.stop()
+        self._started = None
+        self._pending = False
+        self._stopping = False
+        self._take = None
+        self._render()
 
     def finish_recording(self) -> None:
         """The recorder has stopped (by Stop or by itself)."""
         self._timer.stop()
         self._started = None
+        self._pending = False
+        self._stopping = False
         self._render()
 
     def tick(self) -> None:
@@ -556,14 +680,28 @@ class RecordStep(QWidget):
         self.elapsed_label.setVisible(running)
         plan = resolution.plan_id if resolution.record_allowed else "none selected"
         self.plan_label.setText(f"Plan: {plan}")
-        self.reason_label.setText(resolution.reason)
-        self.reason_label.setVisible(not resolution.record_allowed)
+        status = self._status_text(resolution)
+        self.reason_label.setText(status)
+        self.reason_label.setVisible(bool(status))
         self.plan_picker.setVisible(self._offer is not None)
-        self.plan_picker.setEnabled(not running)
-        self.record_button.setEnabled(resolution.record_allowed and not running)
+        self.plan_picker.setEnabled(not running and not self._pending)
+        self.record_button.setEnabled(
+            resolution.record_allowed and not running and not self._pending
+        )
         self.record_button.setToolTip(resolution.reason or "Start a take")
-        self.stop_button.setEnabled(running)
+        self.stop_button.setEnabled((running or self._pending) and not self._stopping)
+        self.stop_button.setToolTip(
+            "Waiting for the recorder to finish…" if self._stopping else "End the take"
+        )
         self.restyle()
+
+    def _status_text(self, resolution: PlanResolution) -> str:
+        """What the step tells the operator beneath the plan line."""
+        if self._stopping:
+            return "Stopping: waiting for the recorder to finish the take…"
+        if self._pending:
+            return "Starting the recorder…"
+        return resolution.reason
 
 
 class ReviewStep(QWidget):
@@ -648,3 +786,91 @@ def resume_session(
         checked.show_error(ASSIGNMENT_SUMMARY, decision.reason)
     checked.go_to_step(decision.step)
     return decision.step
+
+
+def save_capture_record(root: Path, record: CaptureRecord) -> Path:
+    """Persist ``record`` in the session folder ``root``; return the file.
+
+    Postcondition: :func:`load_capture_record` reads back exactly ``record``,
+    so resume never loads a session the writer could not describe. Raises
+    ``TypeError``/``SimpleStepsError``/``OSError`` on a violation.
+    """
+    if not isinstance(record, CaptureRecord):
+        raise TypeError("record must be a CaptureRecord")
+    folder = Path(root)
+    if not folder.is_dir():
+        raise SimpleStepsError(f"{folder} is not a session folder")
+    path = folder / CAPTURE_RECORD_FILE
+    path.write_text(
+        json.dumps(record.to_json(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    if load_capture_record(folder) != record:
+        raise SimpleStepsError(f"{path.name}: did not read back as written")
+    return path
+
+
+def _assignments_from_json(raw: object, where: str) -> tuple[PlanCameraAssignment, ...]:
+    """Validate the persisted assignment list (one row per camera)."""
+    if not isinstance(raw, list) or not raw:
+        raise SimpleStepsError(f"{where}: {_ASSIGNMENTS_KEY} must be a non-empty list")
+    rows: list[PlanCameraAssignment] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise SimpleStepsError(
+                f"{where}: {_ASSIGNMENTS_KEY}[{index}] must be an object"
+            )
+        camera_id = item.get("camera_id")
+        if not isinstance(camera_id, str) or not camera_id.strip():
+            raise SimpleStepsError(
+                f"{where}: {_ASSIGNMENTS_KEY}[{index}].camera_id must be a camera name"
+            )
+        angle = item.get("angle")
+        if angle is not None and not isinstance(angle, str):
+            raise SimpleStepsError(
+                f"{where}: {_ASSIGNMENTS_KEY}[{index}].angle must be a string or null"
+            )
+        try:
+            rows.append(PlanCameraAssignment(camera_id, angle))
+        except (TypeError, ValueError) as exc:
+            raise SimpleStepsError(f"{where}: {exc}") from exc
+    return tuple(rows)
+
+
+def load_capture_record(root: Path) -> CaptureRecord:
+    """Read the record a finalized take wrote in ``root``.
+
+    Raises ``SimpleStepsError`` naming the file when it is missing, is not the
+    agreed schema, or breaks :class:`CaptureRecord`'s invariants: resume must
+    be refused with a reason, never skipped silently.
+    """
+    path = Path(root) / CAPTURE_RECORD_FILE
+    where = path.name
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise SimpleStepsError(
+            f"{where}: this session has no capture record; record a take in "
+            "Simple mode first"
+        ) from exc
+    except OSError as exc:
+        raise SimpleStepsError(f"{where}: cannot be read ({exc})") from exc
+    except json.JSONDecodeError as exc:
+        raise SimpleStepsError(f"{where}: not valid JSON ({exc})") from exc
+    if not isinstance(raw, dict):
+        raise SimpleStepsError(f"{where}: must be a JSON object")
+    if raw.get("schema_version") != _CAPTURE_SCHEMA:
+        raise SimpleStepsError(f"{where}: schema_version must be {_CAPTURE_SCHEMA!r}")
+    verdict_text = raw.get(_VERDICT_KEY)
+    try:
+        verdict = CalibrationVerdict(verdict_text)
+    except ValueError as exc:
+        raise SimpleStepsError(
+            f"{where}: {_VERDICT_KEY} must be one of "
+            f"{[v.value for v in CalibrationVerdict]}, got {verdict_text!r}"
+        ) from exc
+    return CaptureRecord(
+        plan_id=_text(raw, PLAN_ID_KEY, where),
+        verdict=verdict,
+        assignments=_assignments_from_json(raw.get(_ASSIGNMENTS_KEY), where),
+    )

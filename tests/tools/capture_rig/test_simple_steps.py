@@ -7,6 +7,7 @@ to provide.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -33,13 +34,22 @@ from src.tools.capture_rig.plan_resolver import (
     SimpleStep,
     TakeVerdict,
 )
+from src.tools.capture_rig.plan_resolver import CameraAssignment as PlanCameraAssignment
 from src.tools.capture_rig.playback import PlaybackPanel
 from src.tools.capture_rig.simple_steps import (
+    CAPTURE_RECORD_FILE,
+    CalibrationVerdict,
+    CaptureRecord,
     RecordStep,
     ReviewStep,
     SimpleStepHost,
     SimpleStepSettings,
+    SimpleStepsError,
+    evidence_for_verdict,
+    load_capture_record,
+    resolve_calibration_verdict,
     resume_session,
+    save_capture_record,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui]
@@ -172,6 +182,9 @@ def test_recording_shows_rec_with_elapsed_time_and_stop_is_reachable(
     step.set_assignments(THREE)
     assert step.stop_button.isVisible()
     step.record_button.click()
+    assert step.starting and not step.recording
+    assert not step.rec_indicator.isVisible(), "REC must wait for the recorder"
+    step.acknowledge_started()
     clock.t = 75.0
     step.tick()
     assert step.recording
@@ -183,15 +196,42 @@ def test_recording_shows_rec_with_elapsed_time_and_stop_is_reachable(
     assert step.rect().contains(step.stop_button.geometry())
     with qtbot.waitSignal(step.stop_requested):
         step.stop_button.click()
+    assert step.stopping, "Stop is a request: the take stays on screen"
+    assert step.recording and step.rec_indicator.isVisible()
+    assert not step.stop_button.isEnabled()
+    step.finish_recording()
     assert not step.recording
     assert not step.rec_indicator.isVisible()
     assert step.record_button.isEnabled()
+
+
+def test_rec_is_hidden_until_the_recorder_acknowledges(qtbot: QtBot) -> None:
+    step = _record(qtbot)
+    step.set_assignments(THREE)
+    step.record_button.click()
+    assert step.starting
+    assert not step.rec_indicator.isVisible()
+    assert not step.recording
+    assert not step.record_button.isEnabled(), "a start cannot race its own request"
+    step.abort_take()
+    assert not step.starting and not step.recording
+    assert not step.rec_indicator.isVisible()
+    assert step.record_button.isEnabled()
+
+
+def test_acknowledgement_without_a_requested_take_raises(qtbot: QtBot) -> None:
+    step = _record(qtbot)
+    step.set_assignments(THREE)
+    with pytest.raises(ValueError, match="waiting"):
+        step.acknowledge_started()
+    assert not step.recording
 
 
 def test_reassignment_during_a_take_keeps_stop_enabled(qtbot: QtBot) -> None:
     step = _record(qtbot)
     step.set_assignments(THREE)
     step.record_button.click()
+    step.acknowledge_started()
     step.set_assignments(TWO[:1] + (CameraAssignment("cam_b", None),))
     assert step.stop_button.isEnabled()
     assert not step.record_button.isEnabled()
@@ -296,7 +336,65 @@ def test_set_verdict_rejects_non_verdicts(
         review.set_verdict(bad)
 
 
+# -- persisted capture record ---------------------------------------------------
+@pytest.mark.parametrize("verdict", list(CalibrationVerdict))
+def test_calibration_evidence_round_trips_its_verdict(
+    verdict: CalibrationVerdict,
+) -> None:
+    assert resolve_calibration_verdict(evidence_for_verdict(verdict)) is verdict
+
+
+def _record_for(verdict: CalibrationVerdict) -> CaptureRecord:
+    return CaptureRecord(
+        "three_view",
+        verdict,
+        tuple(PlanCameraAssignment(a.device_id, a.angle) for a in THREE),
+    )
+
+
+def test_capture_record_round_trips_through_the_session_folder(tmp_path: Path) -> None:
+    record = _record_for(CalibrationVerdict.PASS)
+    path = save_capture_record(tmp_path, record)
+    assert path.name == CAPTURE_RECORD_FILE
+    assert load_capture_record(tmp_path) == record
+    assert load_capture_record(tmp_path).saved() == SavedSession(
+        "three_view", record.assignments
+    )
+
+
+def test_capture_record_needs_a_plan_and_at_least_one_camera(tmp_path: Path) -> None:
+    rows = tuple(PlanCameraAssignment(a.device_id, a.angle) for a in THREE)
+    with pytest.raises(ValueError):
+        CaptureRecord("  ", CalibrationVerdict.PASS, rows)
+    with pytest.raises(ValueError):
+        CaptureRecord("three_view", CalibrationVerdict.PASS, ())
+
+
+@pytest.mark.parametrize("text, match", [("{not json", "not valid JSON")])
+def test_a_corrupt_record_is_refused_with_the_file_named(
+    tmp_path: Path, text: str, match: str
+) -> None:
+    (tmp_path / CAPTURE_RECORD_FILE).write_text(text, encoding="utf-8")
+    with pytest.raises(SimpleStepsError, match=match):
+        load_capture_record(tmp_path)
+
+
+def test_a_missing_record_is_refused_not_ignored(tmp_path: Path) -> None:
+    with pytest.raises(SimpleStepsError, match="no capture record"):
+        load_capture_record(tmp_path)
+
+
+def test_a_record_with_an_unknown_verdict_is_refused(tmp_path: Path) -> None:
+    payload = _record_for(CalibrationVerdict.PASS).to_json()
+    payload["calibration_verdict"] = "PROBABLY"
+    (tmp_path / CAPTURE_RECORD_FILE).write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(SimpleStepsError, match="calibration_verdict"):
+        load_capture_record(tmp_path)
+
+
 # -- settings -------------------------------------------------------------------
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
