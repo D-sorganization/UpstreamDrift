@@ -912,7 +912,7 @@ def _summary(workdir: Path) -> str:
     return summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
 
-# --- Three base-file failures, three messages -------------------------------
+# --- Four base-file states, four messages -----------------------------------
 #
 # The caller used to write, for each vendored module:
 #

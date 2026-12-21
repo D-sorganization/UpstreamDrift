@@ -76,10 +76,10 @@ jobs:
       - name: Report closing-reference validation
         # Explicit bash keeps `| tee` from swallowing the module's exit status
         # (#12963); report-only-ness lives in the module contract, not here.
-        # Three states are three messages: a base commit without the file is a
-        # legitimate report-only skip, a module the interpreter cannot locate
-        # and a module that raises while importing are breakage, and each names
-        # itself with the underlying error attached (#16960 review).
+        # Four states, four messages: no file on the base commit is the expected
+        # report-only skip, while no interpreter, a module the import system
+        # cannot locate, and a module that raises while running are breakage, and
+        # each names itself with the underlying error attached (#16960 review).
         shell: bash
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
