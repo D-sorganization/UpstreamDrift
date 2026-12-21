@@ -20,10 +20,15 @@ Three readers see the same detection — :func:`mediapipe_points`,
 :meth:`LandmarkCorrespondence.gather` and :class:`AlignedView` — so they share
 one row rule, applied once in :func:`_occlusion`: a wholly non-finite row is
 occluded and comes back wholly NaN, a partly observed row is malformed and is
-refused. The detector's own topology (keypoints per frame and coordinates per
-keypoint) and the canonical checkpoint it was built from travel with the wiring
-as :class:`DetectorTopology` and :class:`DetectorAsset`; readers ask for them
+refused. The detector's declared topology (keypoints per frame and coordinates
+per keypoint) and its declared checkpoint provenance travel with the wiring as
+:class:`DetectorTopology` and :class:`DetectorAsset`; readers ask for them
 instead of assuming the Face Landmarker default or re-deriving the pin later.
+Both are caller declarations — what the wiring says the detector was
+configured with — not receipts of what executed: the execution claim is the
+separate :class:`DetectorRunReceipt`, constructable only through
+:func:`bind_detector_run`, the ingress where a future detector run reports the
+artifact it actually loaded.
 
 No detector, image, checkpoint or GPL/AGPL code is imported or read: the
 caller's arrays are numeric observations, and every failure is a ``ValueError``
@@ -34,7 +39,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from numbers import Real
+from numbers import Integral, Real
 from typing import Sequence
 
 import numpy as np
@@ -69,8 +74,7 @@ def _real_elements(name: str, value: object) -> None:
     for element in elements:
         if isinstance(element, (bool, np.bool_)) or not isinstance(element, Real):
             raise ValueError(
-                f"{name} must contain real numbers, got "
-                f"{type(element).__name__} {element!r}"
+                f"{name} must contain real numbers, got {type(element).__name__}"
             )
 
 
@@ -82,8 +86,8 @@ def _occlusion(name: str, points: Array) -> Array:
     *some* but not all components is a malformed detection, not a partial
     observation, and is refused here, so no reader can keep a row another drops.
     """
-    finite = np.isfinite(points).all(axis=1)
-    occluded = ~np.isfinite(points).any(axis=1)
+    finite: NDArray[np.bool_] = np.atleast_1d(np.isfinite(points).all(axis=1))
+    occluded: NDArray[np.bool_] = np.atleast_1d(~np.isfinite(points).any(axis=1))
     if not np.all(finite | occluded):
         raise ValueError(
             f"{name} must have rows that are wholly finite or wholly non-finite "
@@ -157,7 +161,7 @@ def mediapipe_points(
     """
     width, height = _image_size(image_width, image_height)
     points = _points("normalized landmarks", normalized)
-    finite = np.isfinite(points).all(axis=1)
+    finite: NDArray[np.bool_] = np.atleast_1d(np.isfinite(points).all(axis=1))
     lifted = np.full_like(points, np.nan)
     with np.errstate(over="ignore", invalid="ignore"):
         lifted[finite] = points[finite] * np.array([width, height, width], dtype=float)
@@ -176,8 +180,11 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
     non-integer behind the dtype its neighbours choose: a bool is refused rather
     than read as 0 or 1, a string is refused rather than parsed, and a float is
     read as an index only when it is exactly the integer it names (``2.0`` is 2,
-    ``2.7`` is refused and never truncated). Postcondition: a sealed read-only
-    int64 copy owned by the caller's class.
+    ``2.7`` is refused and never truncated). Every failure — a huge magnitude
+    that overflows before the int64 conversion included — is the documented
+    ``ValueError``, and no refusal echoes the raw values: a privacy-boundary
+    diagnostic names the contract and the offending type, nothing more.
+    Postcondition: a sealed read-only int64 copy owned by the caller's class.
     """
     try:
         values = np.asarray(value, dtype=object)
@@ -194,34 +201,43 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
     for element in values:
         if isinstance(element, (bool, np.bool_)) or not isinstance(element, Real):
             raise ValueError(
-                f"{name} must contain integers, got "
-                f"{type(element).__name__} {element!r}"
+                f"{name} must contain integers, got {type(element).__name__}"
             )
-        if not math.isfinite(element) or int(element) != element:
+        if isinstance(element, Integral):
+            integers.append(int(element))
+            continue
+        try:
+            magnitude = float(element)
+        except OverflowError as error:
+            raise ValueError(f"{name} holds a value outside the int64 range") from error
+        if not math.isfinite(magnitude):
             raise ValueError(
-                f"{name} must be exactly integral; refusing to read "
-                f"{element!r} as an index"
+                f"{name} must be exactly integral; a non-finite element is not an index"
+            )
+        if not magnitude.is_integer():
+            raise ValueError(
+                f"{name} must be exactly integral; refusing to truncate "
+                "a fractional element"
             )
         integers.append(int(element))
     try:
         sealed = np.array(integers, dtype=np.int64)
     except (OverflowError, TypeError) as error:
-        raise ValueError(
-            f"{name} holds a value outside the int64 range: {integers!r}"
-        ) from error
+        raise ValueError(f"{name} holds a value outside the int64 range") from error
     sealed.flags.writeable = False
     return sealed
 
 
 @dataclass(frozen=True)
 class DetectorTopology:
-    """What one wired detector declares it emits per frame.
+    """What the caller declares one wired detector emits per frame.
 
-    Readers ask for this rather than assuming the Face Landmarker default: a
-    detector wired at the 468 mesh keypoints, or one that reports two coordinates
-    per keypoint, round trips through the wiring and is enforced by
-    :meth:`LandmarkCorrespondence.gather`. The pixel lift and the pose stage still
-    need three coordinates, and refuse a wider or narrower row.
+    A declaration about the wiring, not a measurement of an executed run.
+    Readers ask for it rather than assuming the Face Landmarker default: a
+    detector wired at the 468 mesh keypoints, or one that reports two
+    coordinates per keypoint, round trips through the wiring and is enforced by
+    :meth:`LandmarkCorrespondence.gather`. The pixel lift and the pose stage
+    still need three coordinates, and refuse a wider or narrower row.
     """
 
     keypoint_count: int = MEDIAPIPE_FACE_LANDMARKER_LANDMARKS
@@ -241,12 +257,14 @@ class DetectorTopology:
 
 @dataclass(frozen=True)
 class DetectorAsset:
-    """The canonical checkpoint a detector run was built from, and its version.
+    """A caller's declaration of the canonical checkpoint a detector was built from.
 
-    Carried through the wiring, never re-inferred downstream: a correspondence
-    built for a detector built from a canonical asset keeps that artifact id, its
-    pinned version and its digest, and every :class:`AlignedView` it produces
-    reports them, so a reader can tell which model actually ran.
+    The wiring carries the declared artifact id, version pin and digest, so a
+    reader knows which checkpoint the caller says produced the landmarks instead
+    of re-inferring the pin later. A declaration is not an execution receipt: it
+    never proves which model actually ran. That claim belongs to
+    :class:`DetectorRunReceipt`, constructed only at the detector ingress by
+    :func:`bind_detector_run`.
     """
 
     artifact_id: str
@@ -283,8 +301,81 @@ class DetectorAsset:
 
 
 def pinned_landmarker_asset() -> DetectorAsset:
-    """The packed Face Landmarker checkpoint and version pin, from the manifest."""
+    """The packaged manifest's declared Face Landmarker checkpoint and version pin."""
     return DetectorAsset.from_provenance(load_provenance(), "mediapipe_face_landmarker")
+
+
+@dataclass(frozen=True)
+class ObservedDetectorArtifact:
+    """What a detector run itself reported about the artifact it loaded.
+
+    The observed half of the declaration/receipt split. Built only at a
+    detector ingress, from the loaded bundle: the id and version the process
+    read and the sha256 of the bytes actually loaded. An observation is free to
+    name an artifact outside the canonical registry — refusing a declaration
+    that did not come true is exactly the receipt's job.
+    """
+
+    artifact_id: str
+    version: str
+    sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.artifact_id, str) or not self.artifact_id:
+            raise ValueError("an observed artifact needs a non-empty artifact id")
+        if not isinstance(self.version, str) or not self.version:
+            raise ValueError("an observed artifact needs a non-empty version")
+        if (
+            not isinstance(self.sha256, str)
+            or len(self.sha256) != _SHA256_LENGTH
+            or not set(self.sha256) <= _SHA256_DIGITS
+        ):
+            raise ValueError(
+                "an observed artifact needs the sha256 of the bytes actually "
+                "read, as 64 lowercase hex digits"
+            )
+
+
+@dataclass(frozen=True)
+class DetectorRunReceipt:
+    """Proof, taken at a detector ingress, that a run loaded its declared asset.
+
+    The only carrier of the execution claim: ``observed`` must match every
+    field of ``declared``, digest included. A mismatch refusal names the
+    failed field and never echoes the raw ids or digests.
+    """
+
+    declared: DetectorAsset
+    observed: ObservedDetectorArtifact
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.declared, DetectorAsset):
+            raise TypeError("declared must be a DetectorAsset")
+        if not isinstance(self.observed, ObservedDetectorArtifact):
+            raise TypeError("observed must be an ObservedDetectorArtifact")
+        if self.declared.sha256 is None:
+            raise ValueError("receipt: declared asset pins no digest to verify")
+        if self.declared.artifact_id != self.observed.artifact_id:
+            raise ValueError(
+                "receipt: observed artifact id differs from the declaration"
+            )
+        if self.declared.version != self.observed.version:
+            raise ValueError("receipt: observed version differs from the declaration")
+        if self.declared.sha256 != self.observed.sha256:
+            raise ValueError("receipt: observed digest differs from the declaration")
+
+
+def bind_detector_run(
+    declared: DetectorAsset, observed: ObservedDetectorArtifact
+) -> DetectorRunReceipt:
+    """The detector-ingress seam where a declared asset can become a receipt.
+
+    When the inference slice deferred by #16719 lands, the loader builds
+    ``observed`` from the bundle it actually loaded and calls this once per
+    detector construction. A declaration that cannot produce a receipt here
+    stays a declaration: nothing else in this module upgrades it.
+    """
+    return DetectorRunReceipt(declared, observed)
 
 
 @dataclass(frozen=True)
@@ -296,8 +387,8 @@ class LandmarkCorrespondence:
     :data:`FACE_MESH_LANDMARKS`, never an iris row, because the canonical head has
     no eyeball vertex); ``basis_rows`` the canonical basis landmark rows this map
     was built for, unique, non-negative, in basis row order, one per detector
-    index; a :class:`DetectorAsset` naming the checkpoint and version the detector
-    was built from. Both index arrays are sealed read-only copies.
+    index; a :class:`DetectorAsset` declaring the checkpoint and version the
+    detector was built from. Both index arrays are sealed read-only copies.
     """
 
     detector_indices: NDArray[np.int64]
@@ -374,9 +465,11 @@ class LandmarkCorrespondence:
 class AlignedView:
     """One photo's landmarks in basis row order, posed into the canonical frame.
 
-    ``asset`` names the canonical checkpoint and version the detector that
-    produced these landmarks was built from; it is carried from
-    :class:`LandmarkCorrespondence`, not guessed from the packaged manifest here.
+    ``asset`` is the correspondence's declaration of the checkpoint and version
+    the detector was built from; it is carried from
+    :class:`LandmarkCorrespondence`, not guessed from the packaged manifest
+    here. It states what the wiring declares, not — by itself — what executed;
+    the execution claim is :class:`DetectorRunReceipt`, bound at the ingress.
     """
 
     points: Array
@@ -407,9 +500,9 @@ def align_face_photos(
     least one photo; every photo has the declared topology's
     ``(keypoint_count, point_dimensions)`` frame with non-finite rows occluded.
     Postconditions: one :class:`AlignedView` per photo, in photo order, carrying
-    the correspondence's detector asset and version unchanged, bitwise repeatable
-    for fixed inputs; the mirror, collinearity and too-few-anchor refusals of
-    :func:`~face_pose.align_view` propagate unchanged.
+    the correspondence's declared asset and version unchanged, bitwise
+    repeatable for fixed inputs; the mirror, collinearity and too-few-anchor
+    refusals of :func:`~face_pose.align_view` propagate unchanged.
     """
     if not isinstance(correspondence, LandmarkCorrespondence):
         raise TypeError("correspondence must be a LandmarkCorrespondence")

@@ -24,9 +24,12 @@ from src.shared.python.model_appearance.face_observation import (
     MEDIAPIPE_FACE_LANDMARKER_LANDMARKS,
     AlignedView,
     DetectorAsset,
+    DetectorRunReceipt,
     DetectorTopology,
     LandmarkCorrespondence,
+    ObservedDetectorArtifact,
     align_face_photos,
+    bind_detector_run,
     mediapipe_points,
     pinned_landmarker_asset,
 )
@@ -670,3 +673,107 @@ def test_one_bad_pixel_dimension_reports_the_same_error_either_way(
     assert str(raised.value).startswith(
         "image size must be a positive integer in every dimension"
     )
+
+
+def test_a_single_row_detection_keeps_its_row_shape_through_the_mask() -> None:
+    """The finiteness mask is one-dimensional: one row in, one (1, 3) row out."""
+    observed = mediapipe_points(
+        np.array([[0.5, 0.25, 0.0]]), image_width=WIDTH, image_height=HEIGHT
+    )
+    assert observed.shape == (1, 3)
+    occluded = mediapipe_points(
+        np.array([[np.nan, np.nan, np.nan]]), image_width=WIDTH, image_height=HEIGHT
+    )
+    assert occluded.shape == (1, 3)
+    assert np.isnan(occluded).all()
+    malformed = np.array([[np.inf, 0.25, 0.0]])
+    with pytest.raises(ValueError, match="wholly"):
+        mediapipe_points(malformed, image_width=WIDTH, image_height=HEIGHT)
+
+
+@pytest.mark.parametrize("element", [2**1024, Fraction(10**400, 3)])
+def test_correspondence_refuses_an_index_that_overflows_before_int64(
+    element,
+) -> None:
+    """A magnitude past float conversion still fails as the documented ValueError."""
+    with pytest.raises(ValueError, match="int64"):
+        LandmarkCorrespondence([0, element], np.array([0, 1]))
+
+
+def test_conversion_refusals_do_not_echo_the_raw_payload() -> None:
+    """Privacy boundary: refusals name the contract and the type, never the value."""
+    with pytest.raises(ValueError) as raised:
+        LandmarkCorrespondence([0, "iris-secret", 4], np.array([0, 1, 2]))
+    assert "iris-secret" not in str(raised.value)
+    assert "str" in str(raised.value)
+    with pytest.raises(ValueError) as raised:
+        LandmarkCorrespondence([np.uint64(2**64 - 1), 0], np.array([0, 1]))
+    assert "18446744073709551615" not in str(raised.value)
+    assert "int64" in str(raised.value)
+    with pytest.raises(ValueError) as raised:
+        LandmarkCorrespondence([0, 2**70], np.array([0, 1]))
+    assert "1180591620717411303424" not in str(raised.value)
+    with pytest.raises(ValueError) as raised:
+        mediapipe_points(
+            [["photo-face-0.3", "0.2", "0.3"]], image_width=WIDTH, image_height=HEIGHT
+        )
+    assert "photo-face-0.3" not in str(raised.value)
+
+
+def test_declared_asset_docstring_marks_it_a_declaration_not_a_receipt() -> None:
+    """Naming says what the type is: a caller declaration, not an execution proof."""
+    doc = (DetectorAsset.__doc__ or "").lower()
+    assert "declar" in doc
+    assert "receipt" in doc
+
+
+def test_an_observed_artifact_reports_what_was_seen_even_outside_the_registry() -> None:
+    """Observation is representable freedom; refusal of the odd case is the receipt's job."""
+    observed = ObservedDetectorArtifact("unlisted_build", "v9", "a" * 64)
+    assert observed.artifact_id == "unlisted_build"
+    with pytest.raises(ValueError, match="sha256"):
+        ObservedDetectorArtifact("mediapipe_face_landmarker", "v9", "nothex")
+    with pytest.raises(ValueError, match="version"):
+        ObservedDetectorArtifact("mediapipe_face_landmarker", "", "a" * 64)
+
+
+def test_bind_detector_run_receipts_a_matching_declaration() -> None:
+    declared = DetectorAsset("mediapipe_face_landmarker", "pin-1", "b" * 64)
+    receipt = bind_detector_run(
+        declared,
+        ObservedDetectorArtifact("mediapipe_face_landmarker", "pin-1", "b" * 64),
+    )
+    assert isinstance(receipt, DetectorRunReceipt)
+    assert receipt.declared is declared
+    assert receipt.observed.sha256 == "b" * 64
+
+
+def test_bind_detector_run_refuses_mismatches_without_echoing_digests() -> None:
+    declared = DetectorAsset("mediapipe_face_landmarker", "pin-1", "b" * 64)
+    mismatches = {
+        "artifact id": ObservedDetectorArtifact("opencv_zoo_sface", "pin-1", "b" * 64),
+        "version": ObservedDetectorArtifact("mediapipe_face_landmarker", "pin-2", "b" * 64),
+        "digest": ObservedDetectorArtifact("mediapipe_face_landmarker", "pin-1", "c" * 64),
+    }  # fmt: skip
+    for field, observed in mismatches.items():
+        with pytest.raises(ValueError) as raised:
+            bind_detector_run(declared, observed)
+        assert field in str(raised.value), (field, str(raised.value))
+        assert "bbbb" not in str(raised.value)
+        assert "cccc" not in str(raised.value)
+    with pytest.raises(ValueError, match="pins no digest"):
+        bind_detector_run(
+            DetectorAsset("mediapipe_face_landmarker", "pin-1"),
+            ObservedDetectorArtifact("mediapipe_face_landmarker", "pin-1", "b" * 64),
+        )
+
+
+def test_a_receipt_only_binds_the_two_halves_of_the_claim() -> None:
+    """Types say declaration and observation are distinct: neither field is a bare string."""
+    with pytest.raises(TypeError):
+        DetectorRunReceipt("mediapipe_face_landmarker", "pin-1")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        DetectorRunReceipt(
+            DetectorAsset("mediapipe_face_landmarker", "pin-1", "b" * 64),
+            ("mediapipe_face_landmarker", "pin-1", "b" * 64),
+        )  # type: ignore[arg-type]
