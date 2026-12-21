@@ -15,16 +15,29 @@ Output: exactly one terminal record::
 
 plus a separate report-only policy warning, one job-summary line and the
 ``validator_state``/``validator_outcome``/``validator_verdict`` step outputs.
+One record is emitted for every invocation, including a fault inside this
+layer itself (``probe_defect``): an operator or a log export never sees an
+untyped traceback, and no failure here is ever read as the other validator's
+result.
+
 The record carries bounded, payload-free tokens only. The module's raw
 stdout/stderr, diagnostics and exception text are redacted and kept in a
 runner-local detail file (``$RUNNER_TEMP/pr-body-lint``), bounded to
 :data:`DETAIL_LIMIT_BYTES` per module; the ``if: always()`` cleanup step removes
 that directory at the end of the job, so an operator sees the record and the
-summary, and the payload lives only for the lifetime of the job.
+summary, and the payload lives only for the lifetime of the job. What the
+reporter even *retains* of the child is bounded at the source
+(:data:`CAPTURE_LIMIT_BYTES` per stream, head and tail, never a middle), so a
+chatty module cannot grow the reporter's own memory without a limit.
 
-A verdict is a recognised terminal line (``PASS:``/``REPORT:``/``FAIL:``) with a
-defined exit semantic. Nonblank output with no recognised verdict is
-``unknown_verdict``, never a pass.
+A verdict is a recognised terminal line (``PASS:``/``REPORT:``/``FAIL:``) on the
+module's stdout with a defined exit semantic. Text on stderr is diagnostics, not
+a verdict. Merged output that is merely nonblank but carries no recognised
+verdict is ``unknown_verdict``, never a pass and never an available state.
+The event payload is read as a typed envelope: the fields the validators consume
+(:data:`EVENT_FIELDS`) must be present and of the expected type, so an empty or
+wrongly-typed envelope is ``event_invalid`` rather than a silently defaulted
+payload that a check could pass.
 
 Exit semantics:
 
@@ -32,7 +45,8 @@ Exit semantics:
   (``absent_from_base``) that is reported as unavailable/unverified.
 * ``1`` -- the module's own ``FAIL`` verdict or non-zero exit, preserved.
 * ``3`` -- probe fault: import defect, unresolved/missing dependency, no or
-  unknown verdict, unusable event payload, unknown validator.
+  unknown verdict, unusable event payload, unknown validator, a fault inside
+  this reporter (``probe_defect``).
 * ``4`` -- ``SystemExit`` with a non-integer payload (e.g. a string).
 * ``5`` -- runtime defect: the module loaded, then raised.
 * ``6`` -- the module exceeded :data:`PROBE_TIMEOUT_SECONDS`.
@@ -52,9 +66,10 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 KNOWN_VALIDATORS: Final = (
     "shared_scripts.pr_closing_ref",
@@ -68,6 +83,19 @@ POLICY_WARNING: Final = (
 )
 DETAIL_LIMIT_BYTES: Final = 64 * 1024
 PROBE_TIMEOUT_SECONDS: Final = 120
+#: What the reporter keeps of one child stream. Read at the source, not trimmed
+#: at write time: an unbounded ``capture_output`` lets a chatty module grow the
+#: reporter's own memory, which is the same defect one layer down (#16960).
+CAPTURE_LIMIT_BYTES: Final = 128 * 1024
+CAPTURE_READ_BYTES: Final = 8 * 1024
+_PUMP_JOIN_SECONDS: Final = 5
+#: The fault record is a tiny JSON object written by our own child. Reading all
+#: of it would hand a compromised child an unbounded read (#16960).
+FAULT_RECORD_LIMIT_BYTES: Final = 4 * 1024
+#: Fields the vendored validators consume. An envelope that does not carry them
+#: is not a pull-request event, so it is an error with a code -- never an empty
+#: payload that a check could silently satisfy.
+EVENT_FIELDS: Final = ("title", "body", "labels", "user")
 
 EXIT_VERDICT: Final = 0
 EXIT_PROBE_FAULT: Final = 3
@@ -124,17 +152,25 @@ OUTCOME_SENTENCES: Final = {
     "event_missing": (
         "the event payload path is not set on this runner, so no PR data can be read"
     ),
-    "event_unreadable": "the event payload could not be read from its path",
+    "event_unreadable": (
+        "the event payload exists but could not be read from its path: no PR field was "
+        "read, so this run is not a verdict"
+    ),
     "event_invalid": "the event payload is not a usable pull_request event",
     "unknown_validator": "is not one of the vendored validators this probe knows",
     "module_timeout": "exceeded the probe time limit and was stopped",
     "fault_record_invalid": "the child left an unreadable fault record",
+    "probe_defect": (
+        "the status layer itself faulted while reporting, so this run carries no "
+        "verdict for the module"
+    ),
 }
 
 _ABS_POSIX_PATH: Final = re.compile(
     r"(?<![\w:/])/(?:[A-Za-z0-9_.@+-]+/)+[A-Za-z0-9_.@+-]+"
 )
 _ABS_WINDOWS_PATH: Final = re.compile(r"(?<![\w])[A-Za-z]:\\(?:[^\\\s:]+\\)+[^\\\s:]+")
+_UNSAFE_TOKEN: Final = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 class EventError(Exception):
@@ -158,14 +194,57 @@ class ProbeResult:
     detail: str
 
 
+@dataclass(frozen=True)
+class PullRequest:
+    """The pull-request fields the validators consume, after shape checking.
+
+    Built only from a payload that carried every field of :data:`EVENT_FIELDS`
+    with a usable type, so a validator can never be handed a defaulted envelope.
+    """
+
+    title: str
+    body: str
+    labels: tuple[str, ...]
+    author: str
+
+
+@dataclass(frozen=True)
+class ChildRun:
+    """One bounded child invocation: its status and what the capture kept.
+
+    ``dropped`` is how many bytes the capture bound never retained, so the local
+    detail says what is missing instead of looking like a complete log.
+    """
+
+    returncode: int
+    stdout: str
+    stderr: str
+    dropped: int
+
+    @property
+    def captured(self) -> str:
+        merged = self.stdout + self.stderr
+        if not self.dropped:
+            return merged
+        return (
+            f"<capture bound: {CAPTURE_LIMIT_BYTES} bytes retained per stream, "
+            f"{self.dropped} bytes dropped>\n{merged}"
+        )
+
+
 # --- Redaction and bounded detail -------------------------------------------
 
 
 def _redaction_roots() -> list[tuple[str, str]]:
-    """Runner-local roots to replace, longest first, with stable tokens."""
+    """Runner-local roots to replace, longest first, with stable tokens.
+
+    The event path is included because an OS-level read failure names it: the
+    file is the payload's own location, so leaking it leaks the run (#16960).
+    """
     candidates = [
         (os.environ.get("RUNNER_TEMP"), "<runner_temp>"),
         (os.environ.get("GITHUB_WORKSPACE"), "<workspace>"),
+        (os.environ.get("GITHUB_EVENT_PATH"), "<event>"),
         (os.environ.get("HOME"), "<home>"),
         (os.getcwd(), "<cwd>"),
     ]
@@ -193,23 +272,36 @@ def _redact(text: str) -> str:
     )
 
 
-def _write_detail(path: Path, text: str) -> None:
-    """Keep the payload local and bounded; never let a chatty module fill a disk."""
+def _write_detail(path: Path, text: str) -> bool:
+    """Keep the payload local and bounded; never let a chatty module fill a disk.
+
+    Returns whether the detail actually landed. A diagnostics sink is optional:
+    its failure is reported as a note and must not displace the typed record,
+    and ``Path.write_text`` raises ``ValueError`` as well as ``OSError`` (an
+    embedded NUL in a caller-supplied path), so both families are handled.
+    """
     data = text.encode("utf-8")
     if len(data) > DETAIL_LIMIT_BYTES:
         kept = data[:DETAIL_LIMIT_BYTES].decode("utf-8", "ignore")
         text = f"{kept}\n<detail truncated at {DETAIL_LIMIT_BYTES} bytes>\n"
-    path.write_text(text, encoding="utf-8")
+    try:
+        path.write_text(text, encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 # --- The event-bound pull-request payload -----------------------------------
 
 
-def _read_event() -> dict[str, object]:
+def _read_event() -> PullRequest:
     """Read the pull-request payload, or raise a typed :class:`EventError`.
 
     A failed read is an error with a code, never an empty payload: an empty
-    event can silently satisfy a check that the real payload would fail.
+    event can silently satisfy a check that the real payload would fail. The
+    envelope is therefore checked field by field against :data:`EVENT_FIELDS`
+    before anything is handed to a validator, and no field is defaulted: a
+    present-but-unusable value is reported as unusable, not replaced.
     """
     raw_path = os.environ.get("GITHUB_EVENT_PATH", "")
     if not raw_path:
@@ -219,7 +311,8 @@ def _read_event() -> dict[str, object]:
         raise EventError("event_missing", "the event payload path is not a file")
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
+        # ValueError covers the undecodable payload; it is still "could not read".
         raise EventError("event_unreadable", f"{type(exc).__name__}: {exc}") from exc
     try:
         payload = json.loads(raw)
@@ -232,24 +325,47 @@ def _read_event() -> dict[str, object]:
         raise EventError(
             "event_invalid", "the event payload carries no pull_request object"
         )
-    return pull
+    for field in EVENT_FIELDS:
+        if field not in pull:
+            raise EventError("event_invalid", f"the pull_request omits {field}")
+    title = pull["title"]
+    if not isinstance(title, str):
+        raise EventError("event_invalid", "the pull_request title is not a string")
+    body = pull["body"]
+    if body is not None and not isinstance(body, str):
+        raise EventError("event_invalid", "the pull_request body is not a string")
+    labels_raw = pull["labels"]
+    if not isinstance(labels_raw, list):
+        raise EventError("event_invalid", "the pull_request labels are not a list")
+    names: list[str] = []
+    for label in labels_raw:
+        if not isinstance(label, dict) or not isinstance(label.get("name"), str):
+            raise EventError(
+                "event_invalid", "a pull_request label is not a named object"
+            )
+        names.append(label["name"])
+    user = pull["user"]
+    if not isinstance(user, dict) or not isinstance(user.get("login"), str):
+        raise EventError("event_invalid", "the pull_request author is not a login")
+    return PullRequest(
+        title=title,
+        body=body if body is not None else "",
+        labels=tuple(names),
+        author=user["login"],
+    )
 
 
-def _pr_environment(pull: dict[str, object]) -> dict[str, str]:
-    """The PR fields the vendored modules read, injected at runtime only."""
-    labels_raw = pull.get("labels")
-    labels = [
-        label.get("name")
-        for label in (labels_raw if isinstance(labels_raw, list) else [])
-        if isinstance(label, dict)
-    ]
-    user = pull.get("user")
-    author = user.get("login") if isinstance(user, dict) else None
+def _pr_environment(pr: PullRequest) -> dict[str, str]:
+    """The PR fields the vendored modules read, injected at runtime only.
+
+    :func:`_read_event` proved the envelope's shape, so nothing here invents a
+    value for a field the event did not carry.
+    """
     return {
-        "PR_TITLE": str(pull.get("title") or ""),
-        "PR_BODY_JSON": json.dumps(pull.get("body") or ""),
-        "PR_LABELS_JSON": json.dumps(labels),
-        "PR_AUTHOR": str(author or ""),
+        "PR_TITLE": pr.title,
+        "PR_BODY_JSON": json.dumps(pr.body),
+        "PR_LABELS_JSON": json.dumps(list(pr.labels)),
+        "PR_AUTHOR": pr.author,
     }
 
 
@@ -327,9 +443,16 @@ def _detail_dir() -> Path:
     return Path(root) / "pr-body-lint"
 
 
-def _run_child(
-    module: str, fault_path: Path, env: dict[str, str]
-) -> subprocess.CompletedProcess[str]:
+def _run_child(module: str, fault_path: Path, env: dict[str, str]) -> ChildRun:
+    """Run one validator child and keep only a bounded excerpt of its output.
+
+    The pipes are drained to EOF even past the limit, so a chatty module can
+    never block on a full pipe; what is *retained* is the head plus the tail
+    (:data:`CAPTURE_LIMIT_BYTES` per stream), because a terminal verdict is the
+    last thing a module prints. The join between them carries a marker with no
+    newline of its own, so re-joining head to tail can never manufacture a
+    ``PASS:`` line at a boundary the module did not print.
+    """
     command = [
         sys.executable,
         "-m",
@@ -338,22 +461,100 @@ def _run_child(
         module,
         str(fault_path),
     ]
-    return subprocess.run(
+    process = subprocess.Popen(
         command,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=PROBE_TIMEOUT_SECONDS,
-        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         env=env,
     )
+    streams = {"stdout": _BoundedStream(), "stderr": _BoundedStream()}
+    pumps = [
+        threading.Thread(
+            target=_pump, args=(getattr(process, name), streams[name]), daemon=True
+        )
+        for name in ("stdout", "stderr")
+    ]
+    for pump in pumps:
+        pump.start()
+    try:
+        returncode = process.wait(timeout=PROBE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        for pump in pumps:
+            pump.join(timeout=_PUMP_JOIN_SECONDS)
+        raise
+    for pump in pumps:
+        pump.join(timeout=_PUMP_JOIN_SECONDS)
+    stdout, stdout_dropped = streams["stdout"].excerpt()
+    stderr, stderr_dropped = streams["stderr"].excerpt()
+    return ChildRun(returncode, stdout, stderr, stdout_dropped + stderr_dropped)
+
+
+def _capture_note(dropped: int) -> str:
+    """Name the bound inside the kept text, so a truncation is never silence."""
+    if not dropped:
+        return ""
+    return f"<capture dropped {dropped} bytes of this stream>"
+
+
+def _pump(stream: Any, sink: _BoundedStream) -> None:
+    """Drain one pipe to EOF, keeping only what the sink accepts."""
+    while True:
+        block = stream.read(CAPTURE_READ_BYTES)
+        if not block:
+            return
+        sink.feed(block)
+
+
+class _BoundedStream:
+    """Thread-safe head-plus-tail keeper for one child pipe.
+
+    The join marker carries no newline of its own: a truncated stream is allowed
+    to lose a verdict, never to invent one. Prefixing the tail to the marker
+    means a tail fragment that happens to start mid-word (``S: ok``) or at a
+    line start cannot read as a fresh ``PASS:`` line the module did not print.
+    """
+
+    def __init__(self, limit: int = CAPTURE_LIMIT_BYTES) -> None:
+        self._half = max(1, limit // 2)
+        self._head = bytearray()
+        self._tail = bytearray()
+        self.dropped = 0
+        self._lock = threading.Lock()
+
+    def feed(self, block: bytes) -> None:
+        with self._lock:
+            room = self._half - len(self._head)
+            if room > 0:
+                self._head += block[:room]
+                block = block[room:]
+                if not block:
+                    return
+            self._tail += block
+            overflow = len(self._tail) - self._half
+            if overflow > 0:
+                del self._tail[:overflow]
+                self.dropped += overflow
+
+    def excerpt(self) -> tuple[str, int]:
+        """Return the bounded excerpt and the byte count that never reached it."""
+        with self._lock:
+            head = bytes(self._head).decode("utf-8", "replace")
+            tail = bytes(self._tail).decode("utf-8", "replace")
+            return head + _capture_note(self.dropped) + tail, self.dropped
 
 
 def _read_fault(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as handle:
+            raw = handle.read(FAULT_RECORD_LIMIT_BYTES)
+    except (OSError, ValueError):
+        return {"outcome": "fault_record_invalid"}
+    try:
+        payload = json.loads(raw.decode("utf-8", "strict"))
     except (OSError, ValueError):
         return {"outcome": "fault_record_invalid"}
     if not isinstance(payload, dict):
@@ -369,9 +570,15 @@ def _terminals(stdout: str) -> list[re.Match[str]]:
 
 
 def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
+    """Type one clean child exit against the verdict contract.
+
+    Only the module's stdout carries a verdict; stderr is diagnostics. A merged
+    stream that is merely nonblank but holds no recognised terminal line is
+    ``unknown_verdict``, never ``available`` and never verdict-bearing.
+    """
     terminal = _terminals(stdout)
     if not terminal:
-        outcome = "no_verdict_data" if not stdout.strip() else "unknown_verdict"
+        outcome = "no_verdict_data" if not captured.strip() else "unknown_verdict"
         return ProbeResult(
             module, "unavailable", outcome, "unverified", EXIT_PROBE_FAULT, captured
         )
@@ -399,11 +606,9 @@ def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
     )
 
 
-def _classify(
-    module: str, completed: subprocess.CompletedProcess[str], fault_path: Path
-) -> ProbeResult:
-    stdout = completed.stdout or ""
-    captured = stdout + (completed.stderr or "")
+def _classify(module: str, completed: ChildRun, fault_path: Path) -> ProbeResult:
+    stdout = completed.stdout
+    captured = completed.captured
     returncode = completed.returncode
     exit_code = returncode if returncode > 0 else 128 + abs(returncode)
     fault = _read_fault(fault_path)
@@ -441,21 +646,48 @@ def _classify(
     )
 
 
-def _append(env_name: str, text: str) -> None:
+def _append(env_name: str, text: str) -> bool:
+    """Append to an optional Actions sink. A broken sink never displaces the record."""
     target = os.environ.get(env_name)
     if not target:
+        return True
+    try:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _discard(path: Path) -> None:
+    """Remove one stale diagnostics file, if a removal is possible at all.
+
+    A leftover directory sitting on the detail path must not abort a run that
+    could otherwise report a verdict: the sink is optional, the record is not.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except (OSError, ValueError):
         return
-    with open(target, "a", encoding="utf-8") as handle:
-        handle.write(text)
 
 
 def _report(result: ProbeResult, detail_path: Path) -> int:
-    _write_detail(detail_path, _redact(result.detail))
+    """Emit the one terminal record. The record is mandatory, the sinks are not."""
+    kept = _write_detail(detail_path, _redact(result.detail))
     record = (
         f"validator={result.module} state={result.state} outcome={result.outcome} "
         f"verdict={result.verdict} detail_ref={detail_path.name}"
     )
     print(f"::notice::pr-body-lint {record}")
+    if not kept:
+        # Say so plainly instead of letting the operator read a missing file as
+        # a missing run: the verdict above stands on its own.
+        note = (
+            f"::warning::pr-body-lint detail={detail_path.name} could not be kept "
+            f"locally on this runner; the terminal record above stands"
+        )
+        print(note)
+        _append("GITHUB_STEP_SUMMARY", note + "\n")
     _append("GITHUB_STEP_SUMMARY", record + "\n")
     sentence = OUTCOME_SENTENCES.get(result.outcome)
     if result.state == "unavailable" and sentence:
@@ -476,17 +708,47 @@ def _report(result: ProbeResult, detail_path: Path) -> int:
     return result.exit_code
 
 
+def _token(value: str) -> str:
+    """Bound one record field to a safe token; argv is not a trusted writer."""
+    return _UNSAFE_TOKEN.sub("_", value)[:80] or "unspecified"
+
+
+def _guarded_parent(argv: list[str]) -> int:
+    """Never let a fault inside this layer become a traceback or a lost record.
+
+    An unhandled raise here would print runner-absolute paths into the operator's
+    log and leave the job with no terminal record at all -- the same defect class
+    this layer exists to remove (#16960). The record carries a stable code only;
+    the exception text goes to the bounded local detail file, redacted.
+    """
+    module = _token(argv[0]) if len(argv) == 1 else "unspecified"
+    try:
+        return _parent(argv)
+    except Exception as exc:  # noqa: BLE001 - the record must survive any fault here
+        return _report(
+            ProbeResult(
+                module,
+                "unavailable",
+                "probe_defect",
+                "unverified",
+                EXIT_PROBE_FAULT,
+                f"{type(exc).__name__}: {exc}",
+            ),
+            _detail_dir() / f"{module}.detail.log",
+        )
+
+
 def _parent(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: pr_body_lint_status <validator-module>", file=sys.stderr)
         return 2
-    module = argv[0]
+    module = _token(argv[0])
     detail_dir = _detail_dir()
     detail_dir.mkdir(parents=True, exist_ok=True)
     detail_path = detail_dir / f"{module}.detail.log"
     fault_path = detail_dir / f"{module}.fault.json"
     for stale in (detail_path, fault_path):
-        stale.unlink(missing_ok=True)
+        _discard(stale)
     if module not in KNOWN_VALIDATORS:
         return _report(
             ProbeResult(
@@ -553,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["--child"]:
         return _child(args[1:])
-    return _parent(args)
+    return _guarded_parent(args)
 
 
 if __name__ == "__main__":

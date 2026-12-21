@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 import re
@@ -1055,7 +1056,9 @@ NO_VERDICT_DATA = "finished without producing any verdict output"
 UNKNOWN_VERDICT = "an unrecognised run is not a pass"
 EVENT_INVALID = "not a usable pull_request event"
 EVENT_MISSING = "event payload path is not set"
+EVENT_UNREADABLE = "could not be read from its path"
 SYSTEM_EXIT_PAYLOAD = "non-integer payload"
+PROBE_DEFECT = "status layer itself faulted"
 
 #: outcome token -> the phrase that must carry it. Every probe message names
 #: exactly one; two in one message is a state conflated again, and none is the
@@ -1073,7 +1076,9 @@ PROBE_OUTCOMES = {
     "unknown_verdict": UNKNOWN_VERDICT,
     "event_invalid": EVENT_INVALID,
     "event_missing": EVENT_MISSING,
+    "event_unreadable": EVENT_UNREADABLE,
     "module_system_exit": SYSTEM_EXIT_PAYLOAD,
+    "probe_defect": PROBE_DEFECT,
 }
 
 
@@ -2189,3 +2194,517 @@ def test_a_runner_without_python3_reports_the_interpreter_not_the_base_file(
         f"the step must say no interpreter is available: {reported}",
     )
     _assert_only_outcome(reported, "no_interpreter")
+
+
+# --- The same defect class one layer down (the #16960 residuals) ------------
+#
+# Measured on the previous head, four holes survived the first repair:
+#
+# * a payload whose ``pull_request`` object carried none of the fields the
+#   validators read was defaulted into a real run and printed
+#   ``state=available outcome=ran verdict=pass``;
+# * text that existed only on stderr was typed "finished without producing any
+#   verdict output", a claim the reporter cannot make about a noisy run;
+# * a fault inside the reporter (an unwritable diagnostics root, a summary sink
+#   that is not a file, an undecodable payload) printed a runner-absolute
+#   traceback and no terminal record at all;
+# * the two validator steps were sequenced by the runner's implicit
+#   ``success()``, so a fault in the first one skipped the second step and its
+#   record never existed;
+# * the child's pipes were buffered whole, so "bounded" described the detail
+#   file only, never what the reporter actually held.
+#
+# Each is pinned below at the layer where it lives.
+
+
+def _status_layer() -> Any:
+    """Load the shared status layer by path, without its package import chain."""
+    spec = importlib.util.spec_from_file_location("_lint_status", PROBE_SCRIPT)
+    _require(
+        spec is not None and spec.loader is not None,
+        "the shared status layer cannot be loaded by path",
+    )
+    layer = importlib.util.module_from_spec(spec)
+    # dataclass fields resolve through sys.modules during exec_module.
+    sys.modules[spec.name] = layer
+    try:
+        _require(spec.loader is not None, "the status layer has no loader")
+        spec.loader.exec_module(layer)
+    finally:
+        sys.modules.pop(spec.name, None)
+    return layer
+
+
+def _gate(step_name: str) -> str:
+    """The runner condition one probe step declares, or fail.
+
+    A step without an explicit ``if`` inherits ``success()``, which is exactly
+    how one validator silences the other.
+    """
+    gate = _step(_load_workflow(), "lint", step_name).get("if")
+    _require(
+        isinstance(gate, str) and gate.strip().startswith("${{"),
+        f"probe step {step_name!r} must declare its own runner condition: the "
+        "implicit success() lets a fault in the sibling probe skip this step",
+    )
+    return str(gate)
+
+
+#: The context a runner would hold when the first probe faulted: the base tree
+#: arrived, the sibling step failed.
+GATE_AFTER_SIBLING_FAULT = {
+    "steps": {
+        "base_checkout": {"outcome": "success"},
+        "closing_ref_probe": {"outcome": "failure"},
+        "closes_link_probe": {"outcome": "failure"},
+    }
+}
+#: The context when there is no trusted base tree to lint.
+GATE_AFTER_CHECKOUT_FAILURE = {
+    "steps": {
+        "base_checkout": {"outcome": "failure"},
+        "closing_ref_probe": {"outcome": "skipped"},
+        "closes_link_probe": {"outcome": "skipped"},
+    }
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(MODULE_STEP_NAMES.values()))
+def test_a_probe_is_gated_on_the_base_tree_not_on_its_sibling(step_name: str) -> None:
+    """A validator's run may depend on the checkout, never on the other verdict."""
+    expression = _gate(step_name)
+    step = _step(_load_workflow(), "lint", step_name)
+    _require(
+        isinstance(step.get("id"), str) and bool(str(step["id"]).strip()),
+        f"probe step {step_name!r} needs an id so a consumer can branch on it "
+        "without parsing the log",
+    )
+    _require(
+        bool(_Selector(expression, GATE_AFTER_SIBLING_FAULT).evaluate()),
+        f"{step_name!r} must still run when the sibling probe faulted: {expression}",
+    )
+    _require(
+        not _Selector(expression, GATE_AFTER_CHECKOUT_FAILURE).evaluate(),
+        f"{step_name!r} must not run without a trusted base tree: {expression}",
+    )
+
+
+def test_one_validator_fault_still_emits_the_other_terminal_record(
+    tmp_path: Path,
+) -> None:
+    """Two validators, one fault: two records, each carrying its own code."""
+    workflow = _load_workflow()
+    faulty, healthy = "shared_scripts.pr_closing_ref", "shared_scripts.pr_closes_check"
+    _fake_base_tree(workflow_dir := tmp_path, faulty, 'raise RuntimeError("boom")\n')
+    (workflow_dir / "shared_scripts" / "pr_closes_check.py").write_text(
+        'print("REPORT: advisory only")\n', encoding="utf-8"
+    )
+    _require(
+        bool(_Selector(_gate(MODULE_STEP_NAMES[healthy]), GATE_AFTER_SIBLING_FAULT)),
+        "the healthy probe is still gated out; both records cannot appear",
+    )
+    first = _run_step_body(
+        _step_body(workflow, "lint", MODULE_STEP_NAMES[faulty]), workflow_dir, {}
+    )
+    second = _run_step_body(
+        _step_body(workflow, "lint", MODULE_STEP_NAMES[healthy]), workflow_dir, {}
+    )
+    _require(
+        first.returncode != 0 and second.returncode == 0,
+        f"the fault must stay non-zero and the healthy run green: "
+        f"{first.returncode} {second.returncode}",
+    )
+    fault_record = _record_line(first.stdout)
+    healthy_record = _record_line(second.stdout)
+    _require(
+        f"validator={faulty}" in fault_record
+        and "state=unavailable outcome=runtime_defect verdict=unverified"
+        in fault_record,
+        f"the failing module must carry its own code: {fault_record}",
+    )
+    _require(
+        f"validator={healthy}" in healthy_record
+        and "state=available outcome=ran verdict=report" in healthy_record,
+        f"the other module must still report: {healthy_record}",
+    )
+    _require(
+        fault_record != healthy_record,
+        "the two validators must not collapse into one record",
+    )
+
+
+def test_merged_stderr_noise_is_unknown_never_a_silent_run(tmp_path: Path) -> None:
+    """Nonblank merged output with no verdict is UNKNOWN, not "nothing printed"."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(
+        tmp_path,
+        module,
+        "import sys\n"
+        'sys.stderr.write("Traceback (most recent call last):\\n")\n'
+        'sys.stderr.write("PASS: forged on the diagnostic stream\\n")\n'
+        'sys.stderr.write("RuntimeError: nothing was checked\\n")\n',
+    )
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    record = _record_line(result.stdout)
+    _require(
+        result.returncode == 3,
+        f"meaningless merged noise must not exit green: {result.returncode} "
+        f"{result.stdout}",
+    )
+    _require(
+        "state=unavailable outcome=unknown_verdict verdict=unverified" in record,
+        f"a noisy run is UNKNOWN, not a silent one and not a pass: {record}",
+    )
+    _require(
+        "state=available" not in result.stdout and "verdict=pass" not in result.stdout,
+        f"a forged stderr PASS must not promote anything: {result.stdout}",
+    )
+
+
+def test_a_truly_silent_run_stays_distinct_from_a_noisy_one(tmp_path: Path) -> None:
+    """Positive control: silence is still its own code, so the split is real."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, "checked = 1 + 1\n")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _assert_only_outcome(result.stdout, "no_verdict_data")
+
+
+#: Envelopes that parse as JSON and even carry a ``pull_request`` object, but
+#: hold none of the data a validator reads. Each one used to be defaulted into a
+#: run that could report a pass.
+UNUSABLE_ENVELOPES = [
+    pytest.param('{"pull_request": {}}', id="empty-envelope"),
+    pytest.param('{"pull_request": {"title": "feat: x"}}', id="title-only"),
+    pytest.param(
+        '{"pull_request": {"title": 7, "body": "Closes #1", '
+        '"labels": [], "user": {"login": "a"}}}',
+        id="numeric-title",
+    ),
+    pytest.param(
+        '{"pull_request": {"title": "t", "body": 7, "labels": [], '
+        '"user": {"login": "a"}}}',
+        id="numeric-body",
+    ),
+    pytest.param(
+        '{"pull_request": {"title": "t", "body": "", "labels": "closes-waiver", '
+        '"user": {"login": "a"}}}',
+        id="labels-not-a-list",
+    ),
+    pytest.param(
+        '{"pull_request": {"title": "t", "body": "", "labels": [{"name": 7}], '
+        '"user": {"login": "a"}}}',
+        id="label-without-a-name",
+    ),
+    pytest.param(
+        '{"pull_request": {"title": "t", "body": "", "labels": [], "user": "a"}}',
+        id="author-without-a-login",
+    ),
+]
+
+
+@pytest.mark.parametrize("payload", UNUSABLE_ENVELOPES)
+def test_an_unusable_envelope_is_a_typed_error_never_a_defaulted_run(
+    tmp_path: Path, payload: str
+) -> None:
+    """No empty-envelope fallback: an unreadable event is an error with a code."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: the payload was assumed")\n')
+    event = tmp_path / "payload.json"
+    event.write_text(payload, encoding="utf-8")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"GITHUB_EVENT_PATH": str(event)})
+    _require(
+        result.returncode == 3,
+        f"a defaulted envelope must not exit green: {result.returncode} "
+        f"{result.stdout}{result.stderr}",
+    )
+    _assert_only_outcome(result.stdout, "event_invalid")
+    _require(
+        "state=available" not in result.stdout,
+        f"an empty payload cannot satisfy a check: {result.stdout}",
+    )
+
+
+def test_a_body_the_event_reports_as_null_is_still_a_read_payload(
+    tmp_path: Path,
+) -> None:
+    """A description-less PR is data, not an unreadable event: the run happens."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("REPORT: advisory only")\n')
+    event = tmp_path / "payload.json"
+    event.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "title": "feat: x",
+                    "body": None,
+                    "labels": [],
+                    "user": {"login": "a"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"GITHUB_EVENT_PATH": str(event)})
+    _require(
+        result.returncode == 0,
+        f"a null body is a real payload: {result.returncode} {result.stdout}",
+    )
+    _require(
+        "state=available outcome=ran verdict=report" in _record_line(result.stdout),
+        f"the run must be typed from the module, not the envelope: {result.stdout}",
+    )
+
+
+def test_an_unreadable_event_is_typed_and_its_path_stays_local(
+    tmp_path: Path,
+) -> None:
+    """``event_unreadable`` carries a code, and the payload path never leaks."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    event = tmp_path / "locked-event.json"
+    event.write_text("{}", encoding="utf-8")
+    event.chmod(0)
+    readable = True
+    try:
+        event.read_text(encoding="utf-8")
+    except OSError:
+        readable = False
+    if readable:
+        event.chmod(0o600)
+        pytest.skip("this user can read a mode-000 file")
+    try:
+        result = _run_step_body(
+            _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module]),
+            tmp_path,
+            {"GITHUB_EVENT_PATH": str(event)},
+        )
+    finally:
+        event.chmod(0o600)
+    _require(
+        result.returncode == 3,
+        f"an unreadable event is a probe fault: {result.returncode} {result.stdout}",
+    )
+    _assert_only_outcome(result.stdout, "event_unreadable")
+    reported = result.stdout + _summary(tmp_path)
+    _require(
+        str(tmp_path) not in reported,
+        f"the payload path must not reach the log: {reported}",
+    )
+    detail = _detail(tmp_path, module)
+    _require(
+        str(tmp_path) not in detail,
+        f"the read failure must be redacted before it is kept: {detail}",
+    )
+    _require(
+        "verdict=pass" not in reported and "state=available" not in reported,
+        f"an unreadable event is never a verdict: {reported}",
+    )
+
+
+def test_an_undecodable_event_is_typed_and_never_a_traceback(tmp_path: Path) -> None:
+    """A payload that cannot be decoded is ``event_unreadable``, with one record."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    event = tmp_path / "payload.bin"
+    event.write_bytes(b"\xff\xfe\x00\x01 not a json document at all")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"GITHUB_EVENT_PATH": str(event)})
+    _require(
+        result.returncode == 3,
+        f"an undecodable payload is a probe fault: {result.returncode} "
+        f"{result.stdout}{result.stderr[:400]}",
+    )
+    _assert_only_outcome(result.stdout, "event_unreadable")
+    _require(
+        "Traceback" not in result.stderr and 'File "' not in result.stderr,
+        f"the reporter must not leak a traceback: {result.stderr[:400]}",
+    )
+
+
+def test_an_unwritable_diagnostics_root_still_emits_one_record(
+    tmp_path: Path,
+) -> None:
+    """No absolute path and no lost record when the local sink cannot be written."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    locked = tmp_path / "locked-temp"
+    locked.mkdir()
+    locked.chmod(0o500)
+    if _can_write(locked):
+        pytest.skip("this host does not enforce directory write permissions")
+    try:
+        result = _run_step_body(
+            _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module]),
+            tmp_path,
+            {"RUNNER_TEMP": str(locked)},
+        )
+    finally:
+        locked.chmod(0o700)
+    reported = result.stdout + result.stderr
+    _require(
+        "Traceback" not in reported and 'File "' not in reported,
+        f"a reporter fault must never print a traceback: {reported[:600]}",
+    )
+    _require(
+        str(tmp_path) not in reported,
+        f"no runner-absolute path may reach the log: {reported[:600]}",
+    )
+    record = _record_line(result.stdout)
+    _require(
+        "state=unavailable outcome=probe_defect verdict=unverified" in record,
+        f"a fault in the reporter is its own typed state: {record}",
+    )
+    _require(
+        "verdict=pass" not in result.stdout,
+        f"a module that never ran has no verdict: {result.stdout}",
+    )
+    _require(
+        result.returncode == 3,
+        f"a reporter fault is a probe fault: {result.returncode} {record}",
+    )
+
+
+def test_a_directory_on_the_detail_path_does_not_abort_the_run(
+    tmp_path: Path,
+) -> None:
+    """The optional sink may fail; the record it cannot write must not."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    detail_dir = tmp_path / "runner_temp" / "pr-body-lint"
+    detail_dir.mkdir(parents=True)
+    (detail_dir / f"{module}.detail.log").mkdir()
+    result = _run_step_body(
+        _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module]), tmp_path, {}
+    )
+    reported = result.stdout + result.stderr
+    _require(
+        "Traceback" not in reported and 'File "' not in reported,
+        f"a sink fault must not print a traceback: {reported[:600]}",
+    )
+    record = _record_line(result.stdout)
+    _require(
+        "state=available outcome=ran verdict=pass" in record,
+        f"the verdict stands even when the detail cannot be kept: {record}",
+    )
+    _require(
+        "could not be kept locally" in result.stdout,
+        f"the lost detail must be said, not hidden: {result.stdout}",
+    )
+    _require(
+        result.returncode == 0,
+        f"a recognised verdict exits 0 with an unwritable detail: "
+        f"{result.returncode} {record}",
+    )
+
+
+def test_a_summary_sink_that_is_not_a_file_does_not_displace_the_record(
+    tmp_path: Path,
+) -> None:
+    """A broken optional sink is a note; the terminal record and exit still land."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    sink = tmp_path / "summary-is-a-directory"
+    sink.mkdir()
+    result = _run_step_body(
+        _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module]),
+        tmp_path,
+        {"GITHUB_STEP_SUMMARY": str(sink)},
+    )
+    _require(
+        "Traceback" not in result.stderr and 'File "' not in result.stderr,
+        f"a sink fault must not reach the log: {result.stderr[:600]}",
+    )
+    _require(
+        result.returncode == 0,
+        f"a recognised verdict still exits 0 with a broken sink: "
+        f"{result.returncode} {result.stdout}",
+    )
+    _require(
+        "state=available outcome=ran verdict=pass" in _record_line(result.stdout),
+        f"the record must survive the sink: {result.stdout}",
+    )
+
+
+def _can_write(directory: Path) -> bool:
+    marker = directory / "write-probe"
+    try:
+        marker.write_text("", encoding="utf-8")
+    except OSError:
+        return False
+    finally:
+        directory.chmod(0o700)
+        marker.unlink(missing_ok=True)
+        directory.chmod(0o500)
+    return True
+
+
+def test_the_capture_bound_cannot_fabricate_a_terminal_line() -> None:
+    """A truncated stream may lose a verdict, never invent one at the boundary."""
+    layer = _status_layer()
+    sink = layer._BoundedStream(limit=8)
+    sink.feed(b"aaaa")
+    sink.feed(b"bbbbbbbbPASS")
+    sink.feed(b": forged\n")
+    text, dropped = sink.excerpt()
+    _require(dropped > 0, f"the sink must report what it dropped: {dropped}")
+    _require(
+        len(text.encode("utf-8")) <= 8 + 96,
+        f"the excerpt must stay near its bound: {len(text)} chars",
+    )
+    _require(
+        "PASS: forged" not in text,
+        f"a boundary join must not read as a verdict: {text!r}",
+    )
+    _require(
+        "capture dropped" in text,
+        f"the bound must be named in the kept text: {text!r}",
+    )
+
+
+def test_an_untruncated_capture_stays_clean() -> None:
+    """Positive control: the bound adds no marker when nothing was dropped."""
+    layer = _status_layer()
+    sink = layer._BoundedStream(limit=64)
+    sink.feed(b"PASS: short\n")
+    text, dropped = sink.excerpt()
+    _require(
+        dropped == 0 and text == "PASS: short\n" and "capture dropped" not in text,
+        f"a small stream must pass through unchanged: {text!r} {dropped}",
+    )
+
+
+def test_a_chatty_child_is_bounded_where_it_is_read(tmp_path: Path) -> None:
+    """The bound is at the read, so a verbose module cannot grow the reporter."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(
+        tmp_path,
+        module,
+        "import sys\n"
+        "for _ in range(40000):\n"
+        '    sys.stdout.write("o" * 100 + "\\n")\n'
+        'print("PASS: verdict after the noise")\n',
+    )
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 0,
+        f"a chatty module still reports its verdict: {result.returncode} "
+        f"{result.stdout[:300]}",
+    )
+    _require(
+        "state=available outcome=ran verdict=pass" in _record_line(result.stdout),
+        f"the tail of the stream must survive the bound: {result.stdout[:300]}",
+    )
+    detail = _detail(tmp_path, module)
+    _require(
+        "capture bound" in detail,
+        f"the capture bound must be recorded, not silent: {detail[:200]}",
+    )
+    _require(
+        str(tmp_path) not in detail,
+        "the bounded excerpt is still redacted before it is kept",
+    )

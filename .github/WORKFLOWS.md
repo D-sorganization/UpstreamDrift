@@ -19,32 +19,50 @@ author are **not** bound as step `env:` — the runner prints every step's resol
 `env:` block verbatim in its preamble, so binding the untrusted body there writes
 it into the log; instead the probe reads them from `$GITHUB_EVENT_PATH` (the
 event-bound, read-only source) and injects them into the module's process env at
-runtime. Read-only `contents` permission, no secrets, and every validator verdict
-is a warning, never a failing check; the only failing step is the runner refusal
-below, before anything is checked out. The probe itself is one shared layer,
-`scripts/ci/pr_body_lint_status.py`, used by both module steps; it runs the
-module in a child process, so `os._exit`, a signal or a hang cannot take the
-reporter down, and the child's diagnostics are captured from process start.
+runtime. That read is a typed envelope, not a defaulting one: every field the
+validators consume (`title`, `body`, `labels`, `user.login`) must be present and
+usable, so an empty or wrongly-typed `pull_request` object is `event_invalid`
+with a non-zero run, never a payload quietly filled with empty strings that a
+check could pass. Read-only `contents` permission, no secrets, and every validator
+verdict is a warning, never a failing check; the only steps that fail on purpose
+before a probe runs are the runner refusal below and a probe's own fault status.
+The probe itself is one shared layer, `scripts/ci/pr_body_lint_status.py`, used by
+both module steps; it runs the module in a child process, so `os._exit`, a signal
+or a hang cannot take the reporter down, and the child's diagnostics are captured
+from process start. Each probe step is gated on the base checkout
+(`steps.base_checkout.outcome == 'success'`) and on nothing else: an implicit
+`success()` would let a fault in the first validator skip the second step, so
+both terminal records always appear, each carrying its own outcome code, while
+the failing probe's own non-zero status still keeps the run red.
 Each probe ends in a single terminal structured record and a separate policy
 line: `state=available outcome=ran verdict=pass|report` only for one recognised
-terminal `PASS:`/`REPORT:` line, otherwise `state=unavailable verdict=unverified`
-with one outcome code (`absent_from_base` for no file on the base commit,
+terminal `PASS:`/`REPORT:` line on the module's stdout, otherwise
+`state=unavailable verdict=unverified` with one outcome code
+(`absent_from_base` for no file on the base commit,
 `no_interpreter`, `unresolved_module`, `missing_dependency`, `import_defect`,
 `runtime_defect`, `no_verdict_data`, `unknown_verdict`, `ambiguous_verdict`,
 `verdict_exit_mismatch`, `module_nonzero_exit`, `module_system_exit`,
 `event_missing`/`event_unreadable`/`event_invalid`, `unknown_validator`,
-`module_timeout`, `fault_record_invalid`). Nonblank output with no recognised
-verdict is `unknown_verdict`, never a pass; a `FAIL:` verdict is reported as
+`module_timeout`, `fault_record_invalid`, `probe_defect`). Merged stdout and
+stderr that is merely nonblank but holds no recognised verdict is
+`unknown_verdict`, never `available` and never a pass; text that exists only on
+stderr is diagnostics, not a verdict. A `FAIL:` verdict is reported as
 `verdict=fail` with the module's own exit. Exit semantics: `0` for a recognised
 PASS/REPORT or an expected `absent_from_base` skip, the module's own non-zero
-status preserved, `3` probe fault, `4` non-integer SystemExit payload, `5`
-runtime defect, `6` timeout. Unavailable is never worded as a pass, and the
-runner-local path, the module's raw stdout/stderr and any exception text are kept
-only in `$RUNNER_TEMP/pr-body-lint`, bounded to 64 KiB per module; an
-`if: always()` cleanup step removes that directory at the end of the job and it
-is never uploaded as an artifact — the log carries bounded, payload-free tokens
-and a stable `detail_ref=` basename, never the path or the pull-request fields,
-so the payload lives for the lifetime of the job only (#16960). Hosted execution is an explicit
+status preserved, `3` probe fault (including `probe_defect`), `4` non-integer
+SystemExit payload, `5` runtime defect, `6` timeout. Unavailable is never worded
+as a pass. What the reporter even retains of a child is bounded where it is read
+(128 KiB per stream, head plus tail) and the kept excerpt names its own bound, so
+a verbose module can neither grow the reporter nor have a verdict manufactured at
+a truncation boundary. The runner-local path, the module's raw stdout/stderr and
+any exception text are kept only in `$RUNNER_TEMP/pr-body-lint`, bounded to
+64 KiB per module; an `if: always()` cleanup step removes that directory at the
+end of the job and it is never uploaded as an artifact — the log carries bounded,
+payload-free tokens and a stable `detail_ref=` basename, never the path or the
+pull-request fields, so the payload lives for the lifetime of the job only. A
+diagnostics sink that cannot be written is said in the log and never displaces
+the record, and a fault inside the layer itself ends in one typed `probe_defect`
+record rather than a traceback with runner-absolute paths (#16960). Hosted execution is an explicit
 `CI_RUNNER_MODE=hosted` opt-in (#16993 decision shape); an unset or unknown value
 fails the first step, before the checkout, naming the accepted values -- the
 selector never routes hosted implicitly. ✅ Safe (report-only validator;

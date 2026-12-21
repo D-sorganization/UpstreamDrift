@@ -72,12 +72,20 @@ jobs:
             "$reason" "'hosted', 'local'" "d-sorg-fleet-docker" | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Checkout trusted base
+        id: base_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           fetch-depth: 1
       - name: Report closing-reference validation
+        id: closing_ref_probe
+        # Gated on the checkout, never on a sibling probe: a validator that
+        # faults must not stop the other validator from emitting its own
+        # terminal record. An explicit `if` replaces the implicit `success()`,
+        # so this step runs after the other probe failed, and the job still
+        # ends non-green because that probe's own non-zero status stands.
+        if: ${{ steps.base_checkout.outcome == 'success' }}
         # The probe is one shared layer in scripts/ci/pr_body_lint_status.py:
         # event reading, child isolation, fault typing, verdict parsing,
         # redaction and the bounded local detail file live there once, for
@@ -106,6 +114,10 @@ jobs:
           fi
           python3 -m scripts.ci.pr_body_lint_status "$module"
       - name: Report closes-link check (feat/fix PRs)
+        id: closes_link_probe
+        # Same gate as the probe above: whichever validator faults, the other
+        # still reports its own terminal record.
+        if: ${{ steps.base_checkout.outcome == 'success' }}
         # The probe is one shared layer in scripts/ci/pr_body_lint_status.py:
         # event reading, child isolation, fault typing, verdict parsing,
         # redaction and the bounded local detail file live there once, for
