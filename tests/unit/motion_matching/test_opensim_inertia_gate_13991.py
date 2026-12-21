@@ -269,6 +269,82 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
         oig.validate_inertia_realizability(5.0, 0.30, bad_tensor)
 
 
+def test_relative_asymmetry_rejected_for_tiny_tensor() -> None:
+    # A tensor on the order of 1e-18 carrying a 5e-13 asymmetry is asymmetric by
+    # 2e5 times its own scale. An absolute-only tolerance (1e-12 kg*m^2) admits
+    # it, so the check means nothing for scaled or sub-unit anthropometry
+    # (#16983).
+    tiny = np.array([[1.0e-18, 5.0e-13, 0.0], [0.0, 2.0e-18, 0.0], [0.0, 0.0, 2.5e-18]])
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError, match="asymmetric"):
+        oig.validate_inertia_realizability(1.0, 0.1, tiny)
+
+
+def test_symmetry_verdicts_at_normal_scale_unchanged() -> None:
+    # The relative tolerance must keep the verdicts the absolute check already
+    # got right at normal scale: a symmetric tensor is accepted and a genuinely
+    # asymmetric one is rejected.
+    symmetric = oig.validate_inertia_realizability(
+        5.0, 0.3, np.diag([0.05, 0.05, 0.01])
+    )
+    assert symmetric == pytest.approx((0.01, 0.05, 0.05), rel=1e-12)
+    asymmetric = np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]])
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError, match="asymmetric"):
+        oig.validate_inertia_realizability(5.0, 0.3, asymmetric)
+
+
+_O_SYMMETRY_PROBE = """
+import sys
+
+import numpy as np
+
+from src.shared.python.motion_matching import opensim_inertia_gate as oig
+
+TENSORS = (
+    np.array([[1.0e-18, 5.0e-13, 0.0], [0.0, 2.0e-18, 0.0], [0.0, 0.0, 2.5e-18]]),
+    np.diag([0.05, 0.05, 0.01]),
+    np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]]),
+)
+verdicts = []
+for tensor in TENSORS:
+    try:
+        oig.validate_inertia_realizability(5.0, 0.3, tensor)
+        verdicts.append("accepted")
+    except oig.InertiaPhysicalRealizabilityError:
+        verdicts.append("rejected")
+print(sys.flags.optimize, ",".join(verdicts))
+"""
+
+
+def test_symmetry_verdicts_are_identical_under_python_O() -> None:
+    # The symmetry reject is a plain raise, never a bare assert, so -O must not
+    # change any verdict. The probe computes the verdicts from the gate itself
+    # in a fresh interpreter and prints "<optimize> <verdict per tensor>"; both
+    # modes must agree with each other and with the pinned expected verdicts, so
+    # an -O run that silently accepted everything cannot match by accident.
+    root = str(Path(__file__).resolve().parents[3])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    reports: list[str] = []
+    for flags in ([], ["-O"]):
+        probe = subprocess.run(
+            [sys.executable, *flags, "-c", _O_SYMMETRY_PROBE],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if probe.returncode != 0:
+            raise AssertionError(f"probe {flags} failed: {probe.stderr[-400:]}")
+        reports.append(probe.stdout.strip().splitlines()[-1])
+    if [report.split()[0] for report in reports] != ["0", "1"]:
+        raise AssertionError(f"probe did not run both modes: {reports}")
+    verdicts = [report.split()[1] for report in reports]
+    if verdicts != ["rejected,accepted,rejected"] * 2:
+        raise AssertionError(f"symmetry verdicts diverge under -O: {reports}")
+
+
 def test_exact_axisymmetric_planar_tensor_accepted() -> None:
     # diag(1, 1, 2) is an axisymmetric planar lamina under SPD constraints, with
     # no exact axis of symmetry or exact rotational behaviour assumed. Exact:
