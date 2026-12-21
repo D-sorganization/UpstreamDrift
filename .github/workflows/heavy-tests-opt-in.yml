@@ -516,7 +516,12 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          set -uo pipefail
+          # GitHub's `shell: bash` is `bash -e -o pipefail`, so a nonzero pytest
+          # status would abort the step before the guard ran and the failure would
+          # again be unattributed. The status is captured instead and the guard is
+          # what reddens the step, with the cause named.
+          set +e
+          set -u
           mkdir -p .coverage_shards
           COVERAGE_FILE=".coverage_shards/.coverage.${{ matrix.shard }}" \
             python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q \
@@ -583,7 +588,8 @@ jobs:
       - name: Run pinned renderer tests on a headless GL worker
         shell: bash
         run: |
-          set -uo pipefail
+          set +e
+          set -u
           mkdir -p .coverage_shards
           COVERAGE_FILE=.coverage_shards/.coverage.glrender \
             xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \

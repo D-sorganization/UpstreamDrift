@@ -287,6 +287,30 @@ def test_coverage_shard_records_junit(tmp_path: Path) -> None:
     assert "--junit-xml=" in block, "shard must emit JUnit so the guard can classify it"
 
 
+def test_guard_still_runs_when_pytest_exits_nonzero() -> None:
+    """``shell: bash`` is ``bash --noprofile --norc -e -o pipefail`` on GitHub.
+
+    Without ``set +e`` a failing pytest aborts the step before the guard runs, so
+    the lane goes red with no categorized cause — the same unattributed-failure
+    shape this issue is about.
+    """
+    for job_id, step_name in (
+        ("coverage-shard", "Measure and save coverage shard"),
+        ("gl-render-coverage", "Run pinned renderer tests on a headless GL worker"),
+    ):
+        block = _run_block(step_name, job_id)
+        assert "set +e" in block, f"{job_id}/{step_name} aborts before the guard runs"
+        assert (
+            block.index("set +e")
+            < block.index("-m pytest")
+            < block.index("check_heavy_shard_outcome.py")
+        ), f"{job_id}/{step_name} must disable errexit, run pytest, then guard"
+        assert "pytest_status=${PIPESTATUS[0]}" in block, (
+            f"{job_id}/{step_name} must capture pytest's own status through tee, "
+            "not the tee exit status"
+        )
+
+
 def test_shard_and_gl_worker_together_cover_every_node_id() -> None:
     """Excluding ``requires_gl`` from the shards is only legal if the GL worker
     picks exactly those tests back up."""
