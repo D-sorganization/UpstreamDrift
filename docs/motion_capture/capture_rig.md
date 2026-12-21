@@ -239,6 +239,37 @@ video, which is what it used to do with a layout stretch of `1`.
 Measured before/after metrics and visual layout captures:
 [`evidence/capture_rig_responsive_evidence.md`](evidence/capture_rig_responsive_evidence.md).
 
+### Live Camera HUD
+
+While the cameras preview, a row of chips sits over the live view and over the
+camera thumbnails of Simple mode's **Connect** step (#16851). It answers "can I
+record now?" without opening the log:
+
+| Chip           | Reads                                          | Meaning                                                                                                                                                    |
+| -------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Verdict        | `Ready`, `Warning`, `Not ready`, `Unavailable` | The worst of every reading below; green, amber, red or neutral.                                                                                            |
+| One per camera | `face_on · 59.9 fps · 0.0% dropped`            | Frame rate over the last 2 s against the rate the plan asked for, and the share of frames the camera skipped (gaps in its frame sequence) since it opened. |
+| Sync           | `Sync 2.0 ms`                                  | How far apart in time the best-matched frames of the cameras are. Shown with two or more cameras.                                                          |
+
+A reading that cannot be known yet says `Unavailable`; it is never drawn as
+zero or as healthy. A planned camera that stalled or failed stays in the row as
+`No frames` and holds the verdict at `Not ready`, so the row cannot read Ready
+while a view the take needs is dark. Hover any chip for what it measures and
+its thresholds.
+
+Sync is measured on paired frames, not on the newest frame of each camera:
+free-running cameras deliver their newest frames up to one frame period apart
+depending on the instant they are sampled, so the raw spread flickers between
+repaints. Pairing each camera's frame nearest to the oldest "newest frame" gives
+the spread a reconstruction would actually see, which is steady.
+
+The row repaints three times a second and costs one lock-free read per camera;
+the camera threads only store a timestamp and bump two counters per frame.
+Every threshold and the repaint rate live in `src/config/camera_health.json`,
+each with its stated basis. The logic is `src/tools/capture_rig/camera_health.py`
+(no Qt), the row is `camera_hud.py`, and `PreviewPanel.health()` joins them.
+During a take the cameras belong to the recorder, so the row is hidden.
+
 ### Appearance
 
 The tile follows the application theme (#9816). Its header is one toolbar:
