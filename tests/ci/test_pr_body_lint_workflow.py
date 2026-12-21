@@ -214,7 +214,9 @@ def test_absent_vendored_module_is_a_visible_skip_never_a_silent_pass() -> None:
     for module in VENDORED_MODULES:
         _require(module in lint_runs, f"caller must run the vendored {module}")
     for block in blocks:
-        if "exit 0" not in block:
+        # Only the vendored-module probes have skip branches; the runner
+        # refusal is a different step and fails on purpose.
+        if "exit 0" not in block or "unavailable" not in block:
             continue
         _require(
             "::warning::" in block and "$GITHUB_STEP_SUMMARY" in block,
@@ -226,6 +228,10 @@ def test_caller_stays_report_only_like_enforce_closes_false() -> None:
     """Flipping the closes-link check to required is an owner-gated step (#16925)."""
     workflow = _load_workflow()
     for block in _run_blocks(workflow):
+        # The runner refusal is a configuration error that fails the job; the
+        # validator probes are the report-only part and must never do that.
+        if "outcome=" not in block:
+            continue
         _require(
             "exit 1" not in block and "::error::" not in block,
             f"report-only caller must never fail the run: {block!r}",
@@ -324,6 +330,26 @@ def test_contract_fixture_is_bound_to_its_recorded_source() -> None:
     # The replay proves source identity against this blob; a blank or short
     # value would silently switch that guard off.
     _require(len(_recorded_parser_blob()) == 40, "parser blob id must be pinned")
+
+
+def test_contract_covers_positive_negative_and_waiver_verdicts() -> None:
+    """The replay lane must exercise every verdict class, not only passes."""
+    cases = {case["id"]: case["expected"] for case in _load_contract()["cases"]}
+    positive = cases["feat_closes_passes"]
+    negative = cases["feat_without_link_reports"]
+    waiver = cases["fix_refs_with_waiver_passes"]
+    _require(
+        positive == {"passed": True, "applicable": True, "exempt": False},
+        f"a Closes link must be a real positive verdict: {positive}",
+    )
+    _require(
+        negative == {"passed": False, "applicable": True, "exempt": False},
+        f"a feat PR with no link must be a real negative verdict: {negative}",
+    )
+    _require(
+        waiver == {"passed": True, "applicable": True, "exempt": False},
+        f"a labelled Refs-only PR must be a real waiver verdict: {waiver}",
+    )
 
 
 def test_closes_link_check_is_a_no_op_success_on_merge_group() -> None:
@@ -910,6 +936,8 @@ def _run_step_body(
         [str(Path(sys.executable).parent), child_env.get("PATH", "")]
     )
     child_env["GITHUB_STEP_SUMMARY"] = str(workdir / "summary.md")
+    child_env["GITHUB_OUTPUT"] = str(workdir / "outputs.txt")
+    child_env["RUNNER_TEMP"] = str(workdir / "runner_temp")
     child_env["GITHUB_REPOSITORY"] = "D-sorganization/UpstreamDrift"
     child_env["PR_NUMBER"] = "16960"
     for key in PR_DATA_ENV:
@@ -929,6 +957,18 @@ def _run_step_body(
 def _summary(workdir: Path) -> str:
     summary = workdir / "summary.md"
     return summary.read_text(encoding="utf-8") if summary.is_file() else ""
+
+
+def _outputs(workdir: Path) -> str:
+    """The machine-readable step outputs a caller branches on."""
+    outputs = workdir / "outputs.txt"
+    return outputs.read_text(encoding="utf-8") if outputs.is_file() else ""
+
+
+def _detail(workdir: Path, module: str) -> str:
+    """The local-only detail file; never part of the routine log."""
+    detail = workdir / "runner_temp" / "pr-body-lint" / f"{module}.detail.log"
+    return detail.read_text(encoding="utf-8") if detail.is_file() else ""
 
 
 # --- Five probe states, five messages ---------------------------------------
@@ -990,6 +1030,17 @@ def _assert_only_outcome(reported: str, expected: str) -> None:
         PROBE_OUTCOMES[expected] in reported,
         f"outcome={expected} must say {PROBE_OUTCOMES[expected]!r}: {reported}",
     )
+    # One verdict per readiness state: a module that could not run is
+    # unverified, never a pass.
+    _require(
+        "state=unavailable" in reported and "verdict=unverified" in reported,
+        f"outcome={expected} must report state=unavailable verdict=unverified: "
+        f"{reported}",
+    )
+    _require(
+        "policy=report_only" in reported,
+        f"the policy warning must stay a separate fact: {reported}",
+    )
     for other, phrase in PROBE_OUTCOMES.items():
         if other == expected:
             continue
@@ -1006,6 +1057,10 @@ def _assert_no_outcome(reported: str) -> None:
             f"outcome={outcome}" not in reported and phrase not in reported,
             f"a healthy module must not claim {outcome!r}: {reported}",
         )
+    _require(
+        "state=available" in reported and "verdict=verdict" in reported,
+        f"a healthy module must report state=available verdict=verdict: {reported}",
+    )
 
 
 def _fake_base_tree(
@@ -1054,8 +1109,14 @@ def test_a_missing_base_file_says_the_base_file_is_missing(
     )
     _assert_only_outcome(reported, "absent_from_base")
     _require(
-        ABSENT_FROM_BASE in _summary(tmp_path),
-        "the skip must reach the job summary, not only the step log",
+        "outcome=absent_from_base" in _summary(tmp_path)
+        and "verdict=unverified" in _summary(tmp_path),
+        "the skip must reach the job summary as unavailable/unverified",
+    )
+    _require(
+        "validator_state=unavailable" in _outputs(tmp_path)
+        and "validator_verdict=unverified" in _outputs(tmp_path),
+        "a caller must be able to branch on the unavailable state",
     )
 
 
@@ -1101,9 +1162,15 @@ def test_a_module_that_cannot_be_imported_says_so(
         f"an unimportable module must stay report-only: {reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "unresolved_module")
+    _require(module in reported, f"the marker must name the module: {reported}")
     _require(
-        module in reported and fingerprint in reported,
-        f"the underlying resolution failure {fingerprint!r} must be attached: {reported}",
+        fingerprint not in reported,
+        f"the raw resolution failure must stay out of the routine log: {reported}",
+    )
+    _require(
+        fingerprint in _detail(tmp_path, module),
+        f"the underlying resolution failure {fingerprint!r} must be kept locally: "
+        f"{_detail(tmp_path, module)}",
     )
 
 
@@ -1151,9 +1218,14 @@ def test_a_missing_dependency_is_an_environment_fault_not_a_defect(
         f"a missing dependency must stay report-only: {reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "missing_dependency")
+    _require(module in reported, f"the marker must name the module: {reported}")
     _require(
-        module in reported and fingerprint in reported,
-        f"the missing dependency {fingerprint!r} must be named: {reported}",
+        fingerprint not in reported,
+        f"the raw dependency name must stay out of the routine log: {reported}",
+    )
+    _require(
+        fingerprint in _detail(tmp_path, module),
+        f"the missing dependency {fingerprint!r} must be kept locally",
     )
     _require(
         "outcome=missing_dependency" in _summary(tmp_path),
@@ -1193,8 +1265,12 @@ def test_a_module_that_raises_on_import_says_that_instead(
     )
     _assert_only_outcome(reported, "import_defect")
     _require(
-        fingerprint in reported,
-        f"the underlying error {fingerprint!r} must be attached: {reported}",
+        fingerprint not in reported,
+        f"the underlying error must stay out of the routine log: {reported}",
+    )
+    _require(
+        fingerprint in _detail(tmp_path, module),
+        f"the underlying error {fingerprint!r} must be kept locally",
     )
 
 
@@ -1232,14 +1308,91 @@ def test_a_working_module_runs_and_reports_no_skip(
         "MODULE RAN" in result.stdout,
         f"the module output must be shown: {result.stdout}",
     )
+    warnings = [line for line in result.stdout.splitlines() if "::warning::" in line]
     _require(
-        "::warning::" not in result.stdout,
-        f"a working module must not skip: {result.stdout}",
+        all("policy=report_only" in line for line in warnings),
+        f"a working module may only carry the policy warning: {warnings}",
     )
     _assert_no_outcome(result.stdout)
     _require(
         "MODULE RAN" in _summary(tmp_path),
         "the module output must reach the job summary",
+    )
+
+
+def test_availability_and_policy_are_two_labels_not_one(tmp_path: Path) -> None:
+    """An unavailable validator is not the same fact as a report-only policy."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, None)
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    lines = result.stdout.splitlines()
+    state = [line for line in lines if "state=unavailable" in line]
+    policy = [line for line in lines if "policy=report_only" in line]
+    _require(len(state) == 1, f"exactly one availability line expected: {lines}")
+    _require(len(policy) == 1, f"exactly one policy line expected: {lines}")
+    _require(
+        state[0] != policy[0] and "policy=" not in state[0],
+        "the unavailable state and the policy warning must not share one label",
+    )
+    _require(
+        "outcome=absent_from_base" in state[0] and "verdict=unverified" in state[0],
+        f"the availability line must carry its own code and verdict: {state[0]}",
+    )
+
+
+#: The readiness contract as it appears in the step body: a bash function, so
+#: the test executes the deployed text instead of restating its cases.
+_VERDICT_FOR = re.compile(r"verdict_for\(\) \{.*?\n\}", re.DOTALL)
+
+
+def _verdict_contract(tmp_path: Path, state: str) -> subprocess.CompletedProcess[str]:
+    if BASH is None:
+        pytest.skip("bash is unavailable on this host")
+    match = _VERDICT_FOR.search(_probe_body())
+    if match is None:
+        pytest.fail("the step body must define the readiness contract")
+    script = tmp_path / "contract.sh"
+    script.write_text(
+        f"set -e\n{match.group(0)}\nverdict_for '{state}'\n", encoding="utf-8"
+    )
+    return subprocess.run(
+        [BASH, "--noprofile", "--norc", "-e", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def _probe_body() -> str:
+    module = "shared_scripts.pr_closing_ref"
+    return _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+
+
+@pytest.mark.parametrize(
+    "state,expected",
+    [("available", "verdict"), ("unavailable", "unverified")],
+)
+def test_readiness_has_one_verdict_per_state(
+    tmp_path: Path, state: str, expected: str
+) -> None:
+    result = _verdict_contract(tmp_path, state)
+    _require(
+        result.returncode == 0 and result.stdout.strip() == expected,
+        f"{state} must be {expected!r}: {result.stdout}{result.stderr}",
+    )
+
+
+def test_an_unknown_readiness_state_is_an_error(tmp_path: Path) -> None:
+    result = _verdict_contract(tmp_path, "maybe")
+    _require(
+        result.returncode != 0,
+        f"an unknown state must be an error, not a guessed verdict: {result.stdout}",
+    )
+    _require(
+        "unknown validator readiness state" in result.stderr,
+        f"the error must name the state: {result.stderr}",
     )
 
 
@@ -1288,11 +1441,12 @@ def test_the_two_module_steps_share_one_probe_body() -> None:
 #
 # `runs-on` resolves before any step runs, so the selector itself cannot print a
 # refusal; it can only refuse to route hosted implicitly, which ROUTING_CASES
-# pin. What stayed silent was the operator's view: with CI_RUNNER_MODE unset, or
-# set to a value the selector does not know, the job quietly landed on the fleet
-# label with no record of the guess. The refusal step says so, names the accepted
-# values, and states the label actually used, without moving either branch to a
-# different runner (#16993 decision shape, #16960 review).
+# pin. A warning that says "refusing" while the job proceeds is not a refusal
+# (#16960 review): the first step now fails the job on an unset or unknown
+# selection, before the checkout and the lint, and says plainly that the runner
+# assignment already happened and cannot be gated from a step. The accepted
+# values and the assigned label are named, and neither branch moves to a
+# different runner (#16993 decision shape).
 
 REFUSAL_STEP = "Refuse an implicit runner selection"
 RUNNER_ACCEPTED_VALUES = ("hosted", "local")
@@ -1312,14 +1466,15 @@ def test_an_unset_or_unknown_runner_selection_is_refused(
 ) -> None:
     env = {} if mode is None else {"CI_RUNNER_MODE": mode}
     result = _run_step_body(_refusal_body(job_id), tmp_path, env)
-    reported = result.stdout
+    reported = result.stdout + result.stderr
     _require(
-        result.returncode == 0,
-        f"a refusal must not turn a report-only check red: {reported}{result.stderr}",
+        result.returncode != 0,
+        f"a refusal must fail the job before the checkout, not warn and continue: "
+        f"{reported}",
     )
     _require(
-        "::warning::" in reported,
-        f"the refusal must be an annotation, not a quiet echo: {reported}",
+        "::error::" in reported,
+        f"the refusal must be an error annotation, not a quiet echo: {reported}",
     )
     _require("refus" in reported.lower(), f"the step must say it refuses: {reported}")
     for value in RUNNER_ACCEPTED_VALUES:
@@ -1372,6 +1527,17 @@ def test_both_jobs_share_one_refusal_step() -> None:
     )
 
 
+def test_the_refusal_is_the_first_thing_the_job_does() -> None:
+    """No side effect may precede the refusal."""
+    for job_id in RUNNER_JOBS:
+        steps = _steps(_load_workflow()["jobs"][job_id])
+        _require(
+            steps[0].get("name") == REFUSAL_STEP,
+            f"{job_id}: the refusal must be the first step, got "
+            f"{[step.get('name') for step in steps]}",
+        )
+
+
 def test_a_refused_selection_never_resolves_to_the_hosted_runner() -> None:
     """The refusal and the expression must agree: refused modes are fleet modes."""
     workflow = _load_workflow()
@@ -1392,13 +1558,19 @@ def test_a_runner_without_python3_reports_the_interpreter_not_the_base_file(
     """A step that cannot start python3 is its own state, and stays report-only."""
     if BASH is None:
         pytest.skip("bash is unavailable on this host")
-    tee = shutil.which("tee")
-    if tee is None:
-        pytest.skip("tee is unavailable, so a PATH without python3 cannot be built")
+    needed = ("tee", "mkdir", "rm", "cat")
+    resolved = {name: shutil.which(name) for name in needed}
+    paths = {name: path for name, path in resolved.items() if path is not None}
+    if len(paths) != len(needed):
+        pytest.skip(
+            f"cannot build a PATH without python3: missing "
+            f"{sorted(set(needed) - set(paths))}"
+        )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     try:
-        (bin_dir / "tee").symlink_to(tee)
+        for name, path in paths.items():
+            (bin_dir / name).symlink_to(path)
     except (OSError, NotImplementedError):
         pytest.skip("this host cannot build the PATH fixture")
     module = "shared_scripts.pr_closing_ref"

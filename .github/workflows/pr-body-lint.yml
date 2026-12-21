@@ -59,14 +59,17 @@ jobs:
         run: |
           selection=${CI_RUNNER_MODE:-}
           case "$selection" in
-            hosted | local) ;;
-            "")
-              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE is unset; accepted values are 'hosted' and 'local'. This job is not opted in to a hosted runner, so it runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
-              ;;
-            *)
-              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE='$selection' is not a runner selection; accepted values are 'hosted' and 'local'. This job runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
-              ;;
+            hosted | local) exit 0 ;;
+            "") reason="CI_RUNNER_MODE is unset" ;;
+            *) reason="CI_RUNNER_MODE='$selection' is not a runner selection" ;;
           esac
+          # A warning after the job has been placed is not a refusal. `runs-on`
+          # resolves before any step, so the runner assignment cannot be gated
+          # here; failing this first step is the earliest refusal available: no
+          # checkout and no lint run after it.
+          printf '::error::%s; refusing to run this job. Accepted values are %s. The runs-on selector had already assigned %s before this step could execute; set the repository variable and re-run.\n' \
+            "$reason" "'hosted', 'local'" "d-sorg-fleet-docker" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Checkout trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +77,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Report closing-reference validation
+        id: closing_reference
         # Explicit bash keeps `| tee` from swallowing the module's exit status
         # (#12963); report-only-ness lives in the module contract, not here.
         # Five states, five messages, each tagged `outcome=...`: no file on the
@@ -94,28 +98,84 @@ jobs:
         run: |
           module=shared_scripts.pr_closing_ref
           source=${module//./\/}
+          detail_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-body-lint"
+          detail_file="$detail_dir/$module.detail.log"
+          outcome_file="$detail_dir/$module.outcome"
+          probe_log="$detail_dir/$module.probe.log"
+          mkdir -p "$detail_dir"
+          rm -f "$outcome_file"
+
+          # Readiness contract: exactly three states, one verdict each, and an
+          # unknown state is an error -- it is never guessed into a pass.
+          verdict_for() {
+            case "$1" in
+              available) printf 'verdict' ;;
+              unavailable) printf 'unverified' ;;
+              *)
+                printf 'unknown validator readiness state %s; refusing to guess a verdict\n' "$1" >&2
+                return 2
+                ;;
+            esac
+          }
+
+          # The machine-readable line a caller branches on, plus the same tokens
+          # as step outputs. The detail file stays on the runner.
+          report() { # <state> <outcome> <detail>
+            state=$1 outcome=$2 detail=$3
+            verdict=$(verdict_for "$state") || exit 2
+            printf '%s\n' "$detail" > "$detail_file"
+            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail=%s\n' \
+              "$module" "$state" "$outcome" "$verdict" "$detail_file"
+            printf 'validator=%s state=%s outcome=%s verdict=%s\n' \
+              "$module" "$state" "$outcome" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "${GITHUB_OUTPUT:-}" ]; then
+              printf 'validator_state=%s\nvalidator_outcome=%s\nvalidator_verdict=%s\n' \
+                "$state" "$outcome" "$verdict" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          # Availability and policy are different facts: the line above says
+          # whether the validator could run, this one says what the policy is.
+          policy_warning() {
+            printf '::warning::policy=report_only: the closes-link check is advisory and does not gate this pull request (ENFORCE_CLOSES is not true)\n' | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          unavailable() { # <outcome> <human sentence> <detail>
+            report unavailable "$1" "$3"
+            printf '::warning::%s: %s (outcome=%s); report-only, so this skip is not a pass\n' \
+              "$module" "$2" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            policy_warning
+          }
+
           if [ ! -f "$source.py" ] && [ ! -f "$source/__init__.py" ]; then
-            echo "::warning::$module is not on the base commit (outcome=absent_from_base): the vendored lint is not on this base revision yet, which is the expected report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            unavailable absent_from_base \
+              "is not on the base commit: the vendored lint is not on this base revision yet" \
+              "base commit has neither $source.py nor $source/__init__.py"
             exit 0
           fi
           if ! command -v python3 >/dev/null 2>&1; then
-            echo "::warning::$module is on the base commit but no python3 interpreter is available on this runner (outcome=no_interpreter), so its lint script cannot be run; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            unavailable no_interpreter \
+              "no python3 interpreter is available on this runner, so its lint script cannot be run" \
+              "python3 is not on PATH"
             exit 0
           fi
-          python3 - "$module" <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          status=0
+          python3 - "$module" "$outcome_file" <<'PY' > "$probe_log" 2>&1 || status=$?
           import importlib.util
           import runpy
           import sys
+          from pathlib import Path
 
-          name = sys.argv[1]
+          name, outcome_file = sys.argv[1], Path(sys.argv[2])
 
-          # One message used to cover three states that need different answers
-          # (#16960 review): an absent base file, a module whose own code is broken,
-          # and a runner that lacks something the module imports. The last two raise
-          # the same exception family, so only the missing name separates them: the
-          # target or one of its parents -> the target itself is unresolved; anything
-          # else -> a dependency is missing from this runner. Any other exception is
-          # the target failing on its own, which is a defect to fix.
+          # The detail stays local: the caller logs the outcome code and the
+          # module name, never an exception message or a payload.
+          def record(outcome, detail):
+              outcome_file.write_text(f"{outcome}\n{detail}\n", encoding="utf-8")
+
+          # The target or one of its parents -> the target itself is unresolved;
+          # any other missing name -> a dependency is missing from this runner;
+          # any other exception -> the target failed on its own (a defect).
           def outcome_for(exc):
               missing = getattr(exc, "name", None)
               if isinstance(exc, ModuleNotFoundError) and isinstance(missing, str):
@@ -124,43 +184,51 @@ jobs:
                   return "missing_dependency"
               return "import_defect"
 
-
-          OUTCOME_MESSAGE = {
-              "unresolved_module": (
-                  "cannot be found as an installed module on this runner: the file is "
-                  "present, but the interpreter's module path does not resolve it"
-              ),
-              "missing_dependency": (
-                  "a dependency it imports is missing from this runner: an environment "
-                  "gap to provision, not a defect in the lint module"
-              ),
-              "import_defect": (
-                  "raised on import: a defect in that module's own code, not a base "
-                  "file that is missing"
-              ),
-          }
-
-
-          def skip(outcome, detail):
-              print(f"::warning::{name} is on the base commit but {OUTCOME_MESSAGE[outcome]} "
-                    f"(outcome={outcome}; {detail}); report-only skip")
-              raise SystemExit(0)
-
-
           try:
               spec = importlib.util.find_spec(name)
           except BaseException as exc:
-              skip(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              raise SystemExit(0)
           if spec is None:
-              skip("unresolved_module", "no module spec")
+              record("unresolved_module", "no module spec")
+              raise SystemExit(0)
           try:
               runpy.run_module(name, run_name="__main__")
           except SystemExit:
               raise
           except BaseException as exc:
-              skip(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              raise SystemExit(0)
           PY
+          cat "$probe_log"
+          cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$outcome_file" ]; then
+            { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
+            case "$outcome" in
+              unresolved_module)
+                unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
+                ;;
+              missing_dependency)
+                unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module" "$detail"
+                ;;
+              import_defect)
+                unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing" "$detail"
+                ;;
+              *)
+                printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
+                exit 2
+                ;;
+            esac
+          elif [ "$status" -ne 0 ]; then
+            printf 'pr-body-lint validator=%s state=unknown outcome=nonzero_exit verdict=error; the module exited %s\n' \
+              "$module" "$status" >&2
+          else
+            report available ran "the vendored module executed"
+            policy_warning
+          fi
+          exit "$status"
       - name: Report closes-link check (feat/fix PRs)
+        id: closes_link
         shell: bash
         env:
           ENFORCE_CLOSES: "false"
@@ -171,28 +239,84 @@ jobs:
         run: |
           module=shared_scripts.pr_closes_check
           source=${module//./\/}
+          detail_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-body-lint"
+          detail_file="$detail_dir/$module.detail.log"
+          outcome_file="$detail_dir/$module.outcome"
+          probe_log="$detail_dir/$module.probe.log"
+          mkdir -p "$detail_dir"
+          rm -f "$outcome_file"
+
+          # Readiness contract: exactly three states, one verdict each, and an
+          # unknown state is an error -- it is never guessed into a pass.
+          verdict_for() {
+            case "$1" in
+              available) printf 'verdict' ;;
+              unavailable) printf 'unverified' ;;
+              *)
+                printf 'unknown validator readiness state %s; refusing to guess a verdict\n' "$1" >&2
+                return 2
+                ;;
+            esac
+          }
+
+          # The machine-readable line a caller branches on, plus the same tokens
+          # as step outputs. The detail file stays on the runner.
+          report() { # <state> <outcome> <detail>
+            state=$1 outcome=$2 detail=$3
+            verdict=$(verdict_for "$state") || exit 2
+            printf '%s\n' "$detail" > "$detail_file"
+            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail=%s\n' \
+              "$module" "$state" "$outcome" "$verdict" "$detail_file"
+            printf 'validator=%s state=%s outcome=%s verdict=%s\n' \
+              "$module" "$state" "$outcome" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "${GITHUB_OUTPUT:-}" ]; then
+              printf 'validator_state=%s\nvalidator_outcome=%s\nvalidator_verdict=%s\n' \
+                "$state" "$outcome" "$verdict" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          # Availability and policy are different facts: the line above says
+          # whether the validator could run, this one says what the policy is.
+          policy_warning() {
+            printf '::warning::policy=report_only: the closes-link check is advisory and does not gate this pull request (ENFORCE_CLOSES is not true)\n' | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          unavailable() { # <outcome> <human sentence> <detail>
+            report unavailable "$1" "$3"
+            printf '::warning::%s: %s (outcome=%s); report-only, so this skip is not a pass\n' \
+              "$module" "$2" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            policy_warning
+          }
+
           if [ ! -f "$source.py" ] && [ ! -f "$source/__init__.py" ]; then
-            echo "::warning::$module is not on the base commit (outcome=absent_from_base): the vendored lint is not on this base revision yet, which is the expected report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            unavailable absent_from_base \
+              "is not on the base commit: the vendored lint is not on this base revision yet" \
+              "base commit has neither $source.py nor $source/__init__.py"
             exit 0
           fi
           if ! command -v python3 >/dev/null 2>&1; then
-            echo "::warning::$module is on the base commit but no python3 interpreter is available on this runner (outcome=no_interpreter), so its lint script cannot be run; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            unavailable no_interpreter \
+              "no python3 interpreter is available on this runner, so its lint script cannot be run" \
+              "python3 is not on PATH"
             exit 0
           fi
-          python3 - "$module" <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          status=0
+          python3 - "$module" "$outcome_file" <<'PY' > "$probe_log" 2>&1 || status=$?
           import importlib.util
           import runpy
           import sys
+          from pathlib import Path
 
-          name = sys.argv[1]
+          name, outcome_file = sys.argv[1], Path(sys.argv[2])
 
-          # One message used to cover three states that need different answers
-          # (#16960 review): an absent base file, a module whose own code is broken,
-          # and a runner that lacks something the module imports. The last two raise
-          # the same exception family, so only the missing name separates them: the
-          # target or one of its parents -> the target itself is unresolved; anything
-          # else -> a dependency is missing from this runner. Any other exception is
-          # the target failing on its own, which is a defect to fix.
+          # The detail stays local: the caller logs the outcome code and the
+          # module name, never an exception message or a payload.
+          def record(outcome, detail):
+              outcome_file.write_text(f"{outcome}\n{detail}\n", encoding="utf-8")
+
+          # The target or one of its parents -> the target itself is unresolved;
+          # any other missing name -> a dependency is missing from this runner;
+          # any other exception -> the target failed on its own (a defect).
           def outcome_for(exc):
               missing = getattr(exc, "name", None)
               if isinstance(exc, ModuleNotFoundError) and isinstance(missing, str):
@@ -201,42 +325,49 @@ jobs:
                   return "missing_dependency"
               return "import_defect"
 
-
-          OUTCOME_MESSAGE = {
-              "unresolved_module": (
-                  "cannot be found as an installed module on this runner: the file is "
-                  "present, but the interpreter's module path does not resolve it"
-              ),
-              "missing_dependency": (
-                  "a dependency it imports is missing from this runner: an environment "
-                  "gap to provision, not a defect in the lint module"
-              ),
-              "import_defect": (
-                  "raised on import: a defect in that module's own code, not a base "
-                  "file that is missing"
-              ),
-          }
-
-
-          def skip(outcome, detail):
-              print(f"::warning::{name} is on the base commit but {OUTCOME_MESSAGE[outcome]} "
-                    f"(outcome={outcome}; {detail}); report-only skip")
-              raise SystemExit(0)
-
-
           try:
               spec = importlib.util.find_spec(name)
           except BaseException as exc:
-              skip(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              raise SystemExit(0)
           if spec is None:
-              skip("unresolved_module", "no module spec")
+              record("unresolved_module", "no module spec")
+              raise SystemExit(0)
           try:
               runpy.run_module(name, run_name="__main__")
           except SystemExit:
               raise
           except BaseException as exc:
-              skip(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
+              raise SystemExit(0)
           PY
+          cat "$probe_log"
+          cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$outcome_file" ]; then
+            { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
+            case "$outcome" in
+              unresolved_module)
+                unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
+                ;;
+              missing_dependency)
+                unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module" "$detail"
+                ;;
+              import_defect)
+                unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing" "$detail"
+                ;;
+              *)
+                printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
+                exit 2
+                ;;
+            esac
+          elif [ "$status" -ne 0 ]; then
+            printf 'pr-body-lint validator=%s state=unknown outcome=nonzero_exit verdict=error; the module exited %s\n' \
+              "$module" "$status" >&2
+          else
+            report available ran "the vendored module executed"
+            policy_warning
+          fi
+          exit "$status"
   merge-group-noop:
     name: PR Body Lint (merge_group no-op)
     if: >-
@@ -256,13 +387,16 @@ jobs:
         run: |
           selection=${CI_RUNNER_MODE:-}
           case "$selection" in
-            hosted | local) ;;
-            "")
-              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE is unset; accepted values are 'hosted' and 'local'. This job is not opted in to a hosted runner, so it runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
-              ;;
-            *)
-              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE='$selection' is not a runner selection; accepted values are 'hosted' and 'local'. This job runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
-              ;;
+            hosted | local) exit 0 ;;
+            "") reason="CI_RUNNER_MODE is unset" ;;
+            *) reason="CI_RUNNER_MODE='$selection' is not a runner selection" ;;
           esac
+          # A warning after the job has been placed is not a refusal. `runs-on`
+          # resolves before any step, so the runner assignment cannot be gated
+          # here; failing this first step is the earliest refusal available: no
+          # checkout and no lint run after it.
+          printf '::error::%s; refusing to run this job. Accepted values are %s. The runs-on selector had already assigned %s before this step could execute; set the repository variable and re-run.\n' \
+            "$reason" "'hosted', 'local'" "d-sorg-fleet-docker" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: No-op on merge_group
         run: echo "merge_group no-op success"

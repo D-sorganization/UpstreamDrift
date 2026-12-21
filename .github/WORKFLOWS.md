@@ -16,17 +16,18 @@ is an explicit no-op job). It checks out only the PR **base** commit
 (`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
 that trusted tree, so PR head code never executes; PR title, body, labels and
 author reach the step as `env:` data. Read-only `contents` permission, no secrets,
-and every verdict is a warning, never a failing check. The module probe reports
-five tagged states, five messages, each with the underlying error attached: no
-file on the base commit (`outcome=absent_from_base`, the expected skip), no
-interpreter, a module the interpreter cannot resolve, a dependency missing from
-the runner (`outcome=missing_dependency`, an environment fault) and a module that
-raises on import (`outcome=import_defect`, a defect in that module). The last two
-never share a line, so broken code cannot be filed as "not present" (#16960).
-Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
-(#16993 decision shape); an unset or unknown value is refused in the job summary
-with the accepted values named instead of being guessed silently. ✅ Safe
-(report-only; RM #2427, #16960).
+and every validator verdict is a warning, never a failing check; the only
+failing step is the runner refusal below, before anything is checked out. The
+module probe reports a machine-readable readiness line plus a separate policy
+line: `state=available verdict=verdict` when the module ran, or
+`state=unavailable verdict=unverified` with one outcome code (`absent_from_base`
+for no file on the base commit, `no_interpreter`, `unresolved_module`,
+`missing_dependency`, `import_defect`). Unavailable is never worded as a pass,
+and the exception detail is written to a local file on the runner instead of the
+log (#16960). Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
+(#16993 decision shape); an unset or unknown value fails the first step, before
+the checkout, naming the accepted values -- the selector never routes hosted
+implicitly. ✅ Safe (report-only validator; RM #2427, #16960).
 
 **`anti-phantom-merge.yml`** — uses `pull_request` only (including `labeled` /
 `unlabeled`). It checks out trusted **base** SHA only and reads PR files/commits via
