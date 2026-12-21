@@ -250,6 +250,34 @@ def test_degeneracy_boundary_is_a_normalised_area(
     assert polygon.state is expected
 
 
+def test_degeneracy_boundary_is_exact_not_approximate() -> None:
+    """The exactly-at row really sits on the boundary, to the last ulp.
+
+    A boundary case that is only *near* the threshold tests nothing about the
+    closed side: it would pass under ``>`` and ``>=`` alike. The measured
+    normalised area of the thin triangle at height ``2e-12`` is asserted to
+    equal the module's slack exactly, and the neighbouring floats are
+    asserted strictly below and above it. The quad repeats the exact-boundary
+    verdict on a four-vertex hull, so the rule is not a triangle-shoelace
+    coincidence.
+    """
+    slack = support_polygon_module._DEGENERATE_SUPPORT_AREA_RTOL
+    below = SupportPolygon(_thin_triangle(math.nextafter(2e-12, 0.0)))
+    at = SupportPolygon(_thin_triangle(2e-12))
+    above = SupportPolygon(_thin_triangle(math.nextafter(2e-12, math.inf)))
+    quad = SupportPolygon([(0.0, 0.0), (1.0, 0.0), (1.0, 1e-12), (0.0, 1e-12)])
+
+    measured = support_polygon_module._normalised_area
+    assert measured(below.vertices) < slack
+    assert measured(at.vertices) == slack
+    assert measured(above.vertices) > slack
+    assert measured(quad.vertices) == slack
+    assert len(quad.vertices) == 4
+    assert at.state is SupportState.DEGENERATE
+    assert quad.state is SupportState.DEGENERATE
+    assert above.state is SupportState.SUPPORTING
+
+
 @pytest.mark.parametrize(
     "vertex",
     [
@@ -475,7 +503,7 @@ def test_forced_hull_failure_is_no_verified_hull(
 
     polygon = model._create_support_polygon_from_points(SQUARE)
 
-    assert polygon.vertices == []
+    assert polygon.vertices == ()
     assert polygon.state is SupportState.NO_VERIFIED_HULL
     assert polygon.contains((0.5, 0.5)) is False
     assert polygon.distance_to_edge((0.5, 0.5)) == -1.0
@@ -544,7 +572,7 @@ def test_hull_failure_reason_is_typed(
 
     polygon = SupportPolygon.from_points(SQUARE)
 
-    assert polygon.vertices == []
+    assert polygon.vertices == ()
     assert polygon.state is SupportState.NO_VERIFIED_HULL
     assert polygon.hull_failure is expected
 
@@ -584,6 +612,33 @@ def test_static_stability_surfaces_the_hull_failure(
     assert result.hull_failure is HullFailure.QHULL_REJECTED
 
 
+def test_static_stability_tells_unverified_hull_from_degenerate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two different facts must not read the same downstream (#16997).
+
+    Both results are unsupported with the same margin, so the shared
+    ``is_stable``/``margin`` fields cannot distinguish them; the state and the
+    typed failure must. A measured zero area is a bad pose, a dropped hull is
+    missing evidence.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("forced hull failure")
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
+    unverified = PhysicsValidator().check_static_stability(model)
+    degenerate = PhysicsValidator().check_static_stability(_collinear_foot_model())
+
+    assert unverified.is_stable is degenerate.is_stable is False
+    assert unverified.margin == degenerate.margin == -1.0
+    assert unverified.support_state is SupportState.NO_VERIFIED_HULL
+    assert degenerate.support_state is SupportState.DEGENERATE
+    assert unverified.hull_failure is HullFailure.QHULL_REJECTED
+    assert degenerate.hull_failure is None
+
+
 def test_direct_construction_is_the_hull_builder() -> None:
     """An unordered set with an interior point cannot masquerade as a polygon.
 
@@ -614,6 +669,63 @@ def test_direct_construction_orders_a_self_intersecting_set() -> None:
 
     assert abs(twice_area) / 2.0 == pytest.approx(1.0)
     assert polygon.state is SupportState.SUPPORTING
+
+
+def test_direct_construction_stores_a_convex_counter_clockwise_hull() -> None:
+    """The stored order is convex and counter-clockwise, even for a concave input.
+
+    Guard: the hull builder already guaranteed this before the immutability
+    change. It is pinned here because the docstring now states convexity as a
+    construction postcondition, and a stored order that is not convex would
+    make the shoelace area meaningless.
+    """
+    concave = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 0.25), (0.0, 1.0)]
+
+    polygon = SupportPolygon(concave)
+
+    assert set(polygon.vertices) == {(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)}
+    for index, (x1, y1) in enumerate(polygon.vertices):
+        x2, y2 = polygon.vertices[(index + 1) % len(polygon.vertices)]
+        x3, y3 = polygon.vertices[(index + 2) % len(polygon.vertices)]
+        cross = (x2 - x1) * (y3 - y2) - (y2 - y1) * (x3 - x2)
+        assert cross > 0.0
+
+
+def test_direct_construction_cannot_be_mutated_into_an_invalid_polygon() -> None:
+    """A validated polygon is immutable, in place and by rebinding (#16997).
+
+    Pre-fix failure: ``vertices`` was a plain list, so a caller could append
+    or overwrite a vertex after construction and keep a "validated" object
+    whose stored set was never validated (and whose shoelace order was gone).
+    """
+    polygon = SupportPolygon(SQUARE)
+
+    with pytest.raises(TypeError):
+        polygon.vertices[0] = (2.0, 2.0)  # type: ignore[index]
+    with pytest.raises((AttributeError, TypeError)):
+        polygon.vertices = [(2.0, 2.0)]  # type: ignore[misc]
+
+    assert set(polygon.vertices) == set(SQUARE)
+
+
+def test_construction_refuses_a_non_typed_hull_failure() -> None:
+    """The failure field carries a HullFailure, not an arbitrary string.
+
+    Pre-fix failure: any value was accepted, so a plain string could stand in
+    for a typed reason and downstream ``is`` comparisons silently missed it.
+    """
+    with pytest.raises(PreconditionError, match="hull_failure"):
+        SupportPolygon([], hull_verified=False, hull_failure="qhull_rejected")  # type: ignore[arg-type]
+
+
+def test_construction_refuses_a_non_bool_hull_verified() -> None:
+    """The verified flag is a bool, not any truthy value.
+
+    Pre-fix failure: ``1`` was accepted and coerced by truthiness, so the
+    polygon's own record of how it was built was not type-checked.
+    """
+    with pytest.raises(PreconditionError, match="hull_verified"):
+        SupportPolygon([], hull_verified=1)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -655,19 +767,35 @@ def test_collinear_hull_rejection_is_a_measured_degeneracy() -> None:
     assert polygon.hull_failure is None
 
 
-def test_failed_hull_logs_a_bounded_diagnostic(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (QhullError("forced hull failure " + "x" * 1000), "qhull_rejected"),
+        (ValueError("forced bad points " + "y" * 1000), "invalid_points"),
+    ],
+    ids=["qhull", "value"],
+)
+def test_failed_hull_logs_a_typed_bounded_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    reason: str,
 ) -> None:
-    """A discarded hull is loud, and the diagnostic is bounded (#16997).
+    """A discarded hull is loud, typed and bounded (#16997).
 
     Qhull also refuses precision-failing sets whose hull does enclose area,
     so the empty NO_VERIFIED_HULL result must leave a diagnostic instead of
-    reading identically to a deliberately unsupported polygon. The message
-    names the exception type and a truncated text, never the whole footprint.
+    reading identically to a deliberately unsupported polygon. The line names
+    the typed reason and the point count only: no coordinates and no raw
+    solver text, so the log cannot leak a footprint or grow with it.
+
+    Pre-fix failure: the line embedded up to 200 characters of the exception
+    text and no typed reason, so the two failure kinds read the same and the
+    message depended on the solver's wording.
     """
 
     def _refuse_hull(_points: np.ndarray) -> None:
-        raise QhullError("forced hull failure " + "x" * 1000)
+        raise error
 
     monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
     with caplog.at_level(logging.WARNING, logger=support_polygon_module.__name__):
@@ -675,7 +803,13 @@ def test_failed_hull_logs_a_bounded_diagnostic(
 
     assert polygon.state is SupportState.NO_VERIFIED_HULL
     messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        "hull" in message.lower() and "QhullError" in message for message in messages
-    )
+    assert len(messages) == 1
+    message = messages[0]
+    assert f"reason={reason}" in message
+    assert "points=4" in message
+    assert "forced" not in message
+    assert "xxxx" not in message and "yyyy" not in message
+    assert "QhullError" not in message and "ValueError" not in message
+    assert "0.0" not in message and "1.0" not in message
+    assert len(message) < 120
     assert all(len(message) < 400 for message in messages)

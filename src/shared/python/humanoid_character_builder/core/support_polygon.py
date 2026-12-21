@@ -14,7 +14,7 @@ a second copy of the geometry.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -48,9 +48,6 @@ _COLLINEAR_RANK_RTOL = 1e-12
 #: Outside margins are reported as exactly this sentinel: the polygon says
 #: "outside", never a precise distance it cannot vouch for (#16997).
 _MAX_OUTSIDE_MARGIN = 1.0
-
-#: Longest exception text kept in a hull-failure log line.
-_MAX_HULL_DIAGNOSTIC = 200
 
 
 class SupportState(StrEnum):
@@ -102,7 +99,7 @@ def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
     return (float(pair[0]), float(pair[1]))
 
 
-def _normalised_area(vertices: list[tuple[float, float]]) -> float:
+def _normalised_area(vertices: Sequence[tuple[float, float]]) -> float:
     """Return ``area / extent**2`` for *vertices*.
 
     ``extent`` is the larger bounding-box span. Coordinates are rescaled by
@@ -164,41 +161,43 @@ def _verified_hull(
     scaled = points if scale == 0.0 else points / scale
     try:
         hull = ConvexHull(scaled)
-    except QhullError as exc:
+    except QhullError:
         if not _spans_area(scaled):
             unique = np.unique(points, axis=0)
             return [(float(x), float(y)) for x, y in unique], None
         logger.warning(
-            "convex hull unavailable for %d support points (%s): %s",
+            "support hull unavailable: reason=%s points=%d",
+            HullFailure.QHULL_REJECTED.value,
             len(vertices),
-            type(exc).__name__,
-            str(exc)[:_MAX_HULL_DIAGNOSTIC],
         )
         return [], HullFailure.QHULL_REJECTED
-    except (KeyError, ValueError, TypeError) as exc:
+    except (KeyError, ValueError, TypeError):
         logger.warning(
-            "convex hull rejected %d support points (%s): %s",
+            "support hull unavailable: reason=%s points=%d",
+            HullFailure.INVALID_POINTS.value,
             len(vertices),
-            type(exc).__name__,
-            str(exc)[:_MAX_HULL_DIAGNOSTIC],
         )
         return [], HullFailure.INVALID_POINTS
     return [(float(points[i][0]), float(points[i][1])) for i in hull.vertices], None
 
 
-@dataclass
+@dataclass(frozen=True)
 class SupportPolygon:
     """Represent the support polygon of the model.
 
     Contract:
 
-    - Every vertex is a finite (x, y) pair per :func:`require_xy`; they are
-      stored as plain floats.
+    - Every vertex is a finite (x, y) pair per :func:`require_xy`; the stored
+      vertex sequence is immutable (a tuple, on a frozen value object), so a
+      validated polygon cannot be mutated into an unvalidated one.
     - Construction is the hull builder: direct construction and
       :meth:`from_points` both validate coordinates and then store the
-      ordered (counter-clockwise) convex hull of the validated vertices, so
-      an unordered point set cannot masquerade as a polygon. Fewer than
-      three vertices are kept as given (there is nothing to order).
+      ordered (counter-clockwise) convex hull of the validated vertices.
+      Convexity and counter-clockwise order are postconditions of
+      construction, not preconditions the caller must establish: an
+      unordered, concave or self-intersecting point set cannot masquerade as
+      a polygon. Fewer than three vertices are kept as given (there is
+      nothing to order).
     - ``hull_verified`` is False only when a hull was attempted and could not
       be computed. Such a polygon carries no vertices: an unverified hull is
       not a vertex set. ``hull_failure`` names why, so a discarded hull never
@@ -212,12 +211,26 @@ class SupportPolygon:
       single edge rule both queries share.
     """
 
-    vertices: list[tuple[float, float]]  # (x, y) coordinates of vertices
+    vertices: Sequence[tuple[float, float]]  # (x, y) coordinates of vertices
     hull_verified: bool = True
     hull_failure: HullFailure | None = None
 
     def __post_init__(self) -> None:
-        """Validate the vertex set, then normalise it to its convex hull."""
+        """Validate the vertex set, then normalise it to its convex hull.
+
+        Postconditions: ``vertices`` is a tuple holding the ordered convex
+        hull (or the canonical sorted flat sequence for a measured zero area,
+        or empty for an unverified hull); ``hull_failure`` is a
+        :class:`HullFailure` exactly when no hull was verified.
+        """
+        if not isinstance(self.hull_verified, bool):
+            raise PreconditionError("hull_verified must be a bool", self.hull_verified)
+        if self.hull_failure is not None and not isinstance(
+            self.hull_failure, HullFailure
+        ):
+            raise PreconditionError(
+                "hull_failure must be a HullFailure or None", self.hull_failure
+            )
         if isinstance(self.vertices, (str, bytes)) or not isinstance(
             self.vertices, Iterable
         ):
@@ -225,27 +238,28 @@ class SupportPolygon:
                 "support polygon vertices must be an iterable of (x, y) pairs",
                 self.vertices,
             )
-        self.vertices = [
+        vertices = [
             require_xy(vertex, role="support polygon vertex")
             for vertex in self.vertices
         ]
         if not self.hull_verified:
-            if self.vertices:
+            if vertices:
                 raise PreconditionError(
-                    "an unverified hull cannot carry vertices", self.vertices
+                    "an unverified hull cannot carry vertices", vertices
                 )
+            object.__setattr__(self, "vertices", ())
             if self.hull_failure is None:
-                self.hull_failure = HullFailure.NOT_ATTEMPTED
+                object.__setattr__(self, "hull_failure", HullFailure.NOT_ATTEMPTED)
             return
         if self.hull_failure is not None:
             raise PreconditionError(
                 "a verified hull cannot carry a hull failure", self.hull_failure
             )
-        hull, failure = _verified_hull(self.vertices)
-        self.vertices = hull
+        hull, failure = _verified_hull(vertices)
+        object.__setattr__(self, "vertices", tuple(hull))
         if failure is not None:
-            self.hull_verified = False
-            self.hull_failure = failure
+            object.__setattr__(self, "hull_verified", False)
+            object.__setattr__(self, "hull_failure", failure)
 
     @property
     def state(self) -> SupportState:
@@ -300,8 +314,9 @@ class SupportPolygon:
         if self.state is not SupportState.SUPPORTING:
             return -_MAX_OUTSIDE_MARGIN
         point_array = np.array(xy, dtype=float)
-        distance = distance_to_polygon_edge(point_array, self.vertices)
-        if distance == 0.0 or point_in_polygon(point_array, self.vertices):
+        vertices = list(self.vertices)
+        distance = distance_to_polygon_edge(point_array, vertices)
+        if distance == 0.0 or point_in_polygon(point_array, vertices):
             return distance
         return -_MAX_OUTSIDE_MARGIN
 
