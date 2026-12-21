@@ -461,7 +461,9 @@ def test_companion_job_refuses_a_dirtied_checkout_before_publication(
 # --------------------------------------------------------------------------
 
 
-def test_publication_gate_refuses_a_dirty_worktree(tmp_path: Path) -> None:
+def test_publication_gate_refuses_a_dirty_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An in-checkout venv dirties the tree and the build gate refuses it.
 
     The same environment moved outside the tree passes the clean check, so the
@@ -472,6 +474,11 @@ def test_publication_gate_refuses_a_dirty_worktree(tmp_path: Path) -> None:
         pytest.skip("git is required to exercise the clean-tree gate")
     pytest.importorskip("jsonschema")
     from scripts import companion_catalog
+
+    # The throwaway repo below is not the Actions checkout, so a leaked
+    # runner GITHUB_SHA would trip the exact-commit check before the
+    # clean-tree gate this test exercises.
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
 
     repo = tmp_path / "repo"
     repo.mkdir()
