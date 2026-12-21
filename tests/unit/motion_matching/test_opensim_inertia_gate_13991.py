@@ -246,6 +246,40 @@ def test_boundary_verdicts_do_not_depend_on_contract_helpers(
         oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 3.0]))
 
 
+def test_planar_equality_and_verifier_tolerance_clamp_hold_together() -> None:
+    # Resolution regression for merging #16982 (exact planar equality accepted) with
+    # main's #16988 (bounded verifier tolerances): verify_scaled_segment_consistency
+    # is the one call site where the two intents meet. Pre-merge main rejected the
+    # exact-planar reference inside the verifier; the pre-merge branch head had no
+    # tolerance cap, so a forged record verified clean at rtol=atol=1e6. Only the
+    # resolved union passes.
+    refs = (
+        oig.SegmentInertiaSpec(
+            name="forearm_r",
+            mass_kg=10.0,
+            length_m=0.40,
+            com_m=np.array([0.0, 0.0, -0.16], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.10, 0.20, 0.30]),  # 0.10 + 0.20 == 0.30
+        ),
+    )
+    bundle = oig.scale_segments_mass_inertia(
+        refs,
+        {"forearm_r": (1.04, 1.02, 1.05)},
+        target_total_mass_kg=11.0,
+        frame_id="z_up_rh",
+        unit_system="SI",
+    )
+    ref, cand, alpha = refs[0], bundle.segments[0], bundle.density_factor
+    oig.verify_scaled_segment_consistency(ref, cand, density_factor=alpha)
+    forged = replace(cand, mass_kg=999.0)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.verify_scaled_segment_consistency(
+            ref, forged, density_factor=alpha, rtol=1.0e6, atol_kgm2=1.0e6
+        )
+    with pytest.raises(oig.InertiaScalingConsistencyError):
+        oig.verify_scaled_segment_consistency(ref, forged, density_factor=alpha)
+
+
 @pytest.mark.parametrize(
     "mass,length,tensor,exc_cls",
     [
