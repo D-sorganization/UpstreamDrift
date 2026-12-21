@@ -484,6 +484,13 @@ def _evaluate_roster_replay_readiness_impl(
         "clips_by_slug keys must be non-empty str",
     )
     _req(len(slot_list) > 0, "slots must not be empty")
+    # An over-full roster is no roster at all: ``require_full_roster=False``
+    # exists for *partial* rosters, so it must not be the switch that lets a
+    # 20+ golfer roster past the #16432 19-golfer invariant.
+    _req(
+        len(slot_list) <= FULL_ROSTER_SIZE,
+        f"roster must not exceed {FULL_ROSTER_SIZE}, got {len(slot_list)}",
+    )
     _req(
         not require_full_roster or len(slot_list) == FULL_ROSTER_SIZE,
         f"need {FULL_ROSTER_SIZE}, got {len(slot_list)}",

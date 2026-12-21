@@ -674,6 +674,39 @@ def test_ac01_wave_split_is_a_property_of_the_roster_not_the_flag() -> None:
     assert receipt.wave_counts == {"wave_a": 7, "wave_b": 8, "wave_c": 4}
 
 
+def _roster_of(count: int, wave: str) -> tuple[GolferPeriodSlotV1, ...]:
+    """Return ``count`` distinct slots all assigned to ``wave``."""
+    return tuple(
+        dataclasses.replace(
+            _make_slot(i % 19), golfer_slug=f"golfer-{i:02d}-extra", wave_id=wave
+        )
+        for i in range(count)
+    )
+
+
+def test_ac01_over_full_roster_is_refused_even_in_probe_mode() -> None:
+    """A roster larger than 19 is never a NecroMatcher roster, so no flag may hide it.
+
+    ``require_full_roster=False`` exists for *partial* rosters; keying the
+    roster-size invariant on it let a 20- or 25-golfer roster carrying a
+    nonsense wave split be sealed ``ready`` — the same fail-open shape as
+    review 6396877779 blocker 3, one step over the full size.
+    """
+    for count, wave in ((20, "wave_a"), (25, "wave_c")):
+        slots = _roster_of(count, wave)
+        clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
+        with pytest.raises(RosterReplayReadinessError, match="19"):
+            evaluate_roster_replay_readiness(slots, clips, require_full_roster=False)
+    partial = _roster_of(18, "wave_a")
+    partial_clips = {
+        s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in partial
+    }
+    receipt = evaluate_roster_replay_readiness(
+        partial, partial_clips, require_full_roster=False
+    )
+    assert receipt.ready is True and receipt.golfer_count == 18
+
+
 def test_ac01_partial_roster_probe_still_skips_the_wave_split() -> None:
     slot = _make_slot(0)
     clip = _make_replay_clip(nq=slot.expected_nq)
