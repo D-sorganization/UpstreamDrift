@@ -67,6 +67,7 @@ class D4Verdict:
 
     @property
     def qualifies(self) -> bool:
+        """Whether a measured full pass stands behind this verdict."""
         return self.status == "PASSED" and not self.synthetic
 
 
