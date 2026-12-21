@@ -10,6 +10,11 @@ installs Record / Review; ``go_to`` / ``current_step`` navigate;
 ``report_error(message, details)`` feeds the banner. Steps 2-3 (#16854) are
 :class:`AssignStep` and :class:`CalibrateStep`, driven by the pure logic in
 :mod:`.simple_steps`; the Simple-mode action labels follow in a later slice.
+
+P0b wiring: Step 4 is a :class:`~.simple_steps.RecordStep` and Step 5 a
+:class:`~.simple_steps.ReviewStep`; Step 2's choices re-resolve the plan, and
+:meth:`SimplePanel.resume_capture` lands a returning session on Record only
+through :func:`~.simple_steps.resume_session`.
 """
 
 from __future__ import annotations
@@ -39,19 +44,35 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from . import styling
 from .flow_layout import FlowLayout
 from .layout_model import SourceRef
+from .layout_presets import LayoutStore
 from .multiview import bgr_to_pixmap
+from .plan_resolver import (
+    ANGLES,
+    DEFAULT_CATALOG,
+    CameraAssignment as PlanCameraAssignment,
+    CameraHealth,
+    CameraStatus,
+    PlanCatalog,
+    PlanResolution,
+    SavedSession,
+    SimpleStep,
+    TakeVerdict,
+)
 from .preview import CameraState, PreviewPanel
 from .simple_steps import (
     AssignmentRow,
     CalibrationEvidence,
     CalibrationVerdict,
     CameraAssignment,
+    RecordStep,
+    ReviewStep,
     SimpleStepsError,
     SimpleStepsSettings,
     assignment_rows,
     duplicate_roles,
     load_simple_steps_settings,
     resolve_calibration_verdict,
+    resume_session,
     verdict_label,
     verdict_may_report_pass,
 )
@@ -72,6 +93,8 @@ NO_CAMERAS_TEXT = "No cameras found - Rescan"
 DETAIL_LINES = 40  # recent command output kept for "Show details"
 STEP_TITLES = ("Connect", "Assign views and exposure", "Calibrate", "Record", "Review")
 _CHIP_KIND = dict(zip(CameraState, ("ok", "warning", "neutral"), strict=True))
+#: The chips and the plan resolver name the same three camera states.
+_CAMERA_HEALTH = {state: CameraHealth[state.name] for state in CameraState}
 _THUMB_WIDTH = 160
 
 
@@ -232,6 +255,8 @@ class AssignStep(QWidget):
     :class:`~.simple_steps.CameraAssignment` rows.
     """
 
+    assignment_changed = pyqtSignal()
+
     def __init__(self, settings: SimpleStepsSettings) -> None:
         super().__init__()
         require(settings is not None, "AssignStep needs validated step settings")
@@ -346,6 +371,11 @@ class AssignStep(QWidget):
         """Display rows for the current choices (shared Step 2 formatting)."""
         return assignment_rows(self.assignments(), self._settings)
 
+    @property
+    def role_keys(self) -> tuple[str, ...]:
+        """The angle role keys the settings offer."""
+        return tuple(self._settings.roles)
+
     def warning_text(self) -> str:
         """The duplicate-angle warning, or ``""`` when no angle is shared."""
         return self.warning.text()
@@ -359,6 +389,7 @@ class AssignStep(QWidget):
         )
         self.warning.setText(text)
         self.warning.setVisible(bool(text))
+        self.assignment_changed.emit()
 
 
 _VERDICT_CHIP = {
@@ -417,13 +448,27 @@ class SimplePanel(QWidget):
     """The five guided steps over the shared ``CaptureRigWidget`` controller.
 
     Uses only the rig's public ``preview``, ``runner``, ``journey`` and
-    ``toggle_preview``.
+    ``toggle_preview``. ``layout_store`` and ``catalog`` are injectable so
+    tests never read the operator's layouts or guess a plan.
     """
 
-    def __init__(self, rig: Any) -> None:
+    record_requested = pyqtSignal(str)
+
+    def __init__(
+        self,
+        rig: Any,
+        *,
+        layout_store: LayoutStore | None = None,
+        catalog: PlanCatalog = DEFAULT_CATALOG,
+    ) -> None:
         super().__init__()
+        if not isinstance(catalog, PlanCatalog):
+            raise TypeError("catalog must be a PlanCatalog")
         self._rig = rig
+        self._layout_store = layout_store
+        self._catalog = catalog
         self._output: list[str] = []
+        self._resuming = False
         self.preview_only = True  # uncalibrated until Step 3 evidence says PASS
         self._steps_settings: SimpleStepsSettings | None = None
         self._steps_error = ""
@@ -433,6 +478,8 @@ class SimplePanel(QWidget):
             self._steps_error = str(exc)
         self.assign_step: AssignStep | None = None
         self.calibrate_step: CalibrateStep | None = None
+        self.record_step: RecordStep | None = None
+        self.review_step: ReviewStep | None = None
         self.banner = ErrorBanner()
         self.steps = QStackedWidget()
         stepper, self.step_buttons = _button_row(
@@ -442,6 +489,9 @@ class SimplePanel(QWidget):
         self.chips.rescan.clicked.connect(self._connect_cameras)
         for page in self._pages():
             self.steps.addWidget(page)
+        if self.assign_step is not None:
+            self.assign_step.assignment_changed.connect(self._refresh_record_plan)
+            self._refresh_record_plan()
         layout = QVBoxLayout(self)
         for widget in (stepper, self.banner, self.steps):
             layout.addWidget(widget, 1 if widget is self.steps else 0)
@@ -452,7 +502,6 @@ class SimplePanel(QWidget):
     def _pages(self) -> list[QWidget]:
         connect = QPushButton("Connect cameras")
         connect.clicked.connect(self._connect_cameras)
-        later = "{}: use Advanced mode until {} lands."
         if self._steps_settings is None:
             unavailable = QLabel(f"Steps 2-3 unavailable: {self._steps_error}")
             assign: QWidget = _page(unavailable)
@@ -464,12 +513,18 @@ class SimplePanel(QWidget):
             self.calibrate_step = CalibrateStep(self._steps_settings)
             self.calibrate_step.continue_requested.connect(self._on_continue_preview)
             assign, calibrate = self.assign_step, self.calibrate_step
+        record = RecordStep(catalog=self._catalog)
+        record.record_requested.connect(self._on_record_requested)
+        record.stop_requested.connect(self._on_take_stopped)
+        review = ReviewStep(layout_store=self._layout_store)
+        review.bind_host(self)
+        self.record_step, self.review_step = record, review
         return [
             _page(connect, self.chips),
             assign,
             calibrate,
-            _page(QLabel(later.format("Record", "#16850"))),
-            _page(QLabel(later.format("Review", "#16850"))),
+            record,
+            review,
         ]
 
     # -- P0b interface --------------------------------------------------------
@@ -521,6 +576,109 @@ class SimplePanel(QWidget):
     def report_error(self, message: str, details: str = "") -> None:
         """Show ``message`` (and ``details``) in the error banner."""
         self.banner.report(message, details)
+
+    # -- P0b wiring: Record, Review and resume --------------------------------
+    def _require_assign_step(self) -> AssignStep:
+        step = self.assign_step
+        require(step is not None, "Step 2 is unavailable (settings failed to load)")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _require_record_step(self) -> RecordStep:
+        step = self.record_step
+        require(step is not None, "Step 4 is not installed")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _require_review_step(self) -> ReviewStep:
+        step = self.review_step
+        require(step is not None, "Step 5 is not installed")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _refresh_record_plan(self) -> None:
+        """Re-resolve Record's plan from Step 2 (never a nearest match)."""
+        if self._resuming or self.assign_step is None or self.record_step is None:
+            return
+        rows = self.assign_step.assignments()
+        unknown = sorted(
+            {
+                row.role
+                for row in rows
+                if row.role is not None and row.role not in ANGLES
+            }
+        )
+        if unknown:
+            self.record_step.set_resolution(
+                PlanResolution.blocked(
+                    f"Unknown angle role(s) {', '.join(unknown)} in the Step 2 settings."
+                )
+            )
+            return
+        self.record_step.set_assignments(
+            tuple(PlanCameraAssignment(row.camera_id, row.role) for row in rows)
+        )
+
+    def take_metadata(self, base: Mapping[str, object]) -> dict[str, object]:
+        """``base`` plus the selected plan; raises if no plan is selected."""
+        return self._require_record_step().take_metadata(base)
+
+    def resume_capture(self, saved: SavedSession) -> Step:
+        """Reopen a saved session at Record only when every camera re-verifies.
+
+        Step 2 is restored from ``saved`` without overwriting an angle the
+        operator already chose, so a remapped camera is refused (never
+        silently corrected). Returns the step landed on.
+        """
+        if not isinstance(saved, SavedSession):
+            raise TypeError("saved must be a SavedSession")
+        assign, record = self._require_assign_step(), self._require_record_step()
+        assign.set_cameras([item.device_id for item in saved.assignments])
+        current = {row.camera_id: row.role for row in assign.assignments()}
+        for item in saved.assignments:
+            if item.angle is not None and current.get(item.device_id) is None:
+                if item.angle in assign.role_keys:
+                    assign.set_role(item.device_id, item.angle)
+        current = {row.camera_id: row.role for row in assign.assignments()}
+        states = self.chips.states()
+        cameras = tuple(
+            CameraStatus(
+                item.device_id,
+                _CAMERA_HEALTH[states.get(item.device_id, CameraState.MISSING)],
+                current.get(item.device_id),
+            )
+            for item in saved.assignments
+        )
+        # go_to(ASSIGN) repopulates Step 2 from the chips and would re-resolve
+        # the plan; during resume the resume decision must win.
+        self._resuming = True
+        try:
+            landed = resume_session(self, record, saved, cameras, self._catalog)
+        finally:
+            self._resuming = False
+        return Step[landed.name]
+
+    def go_to_step(self, step: SimpleStep) -> None:
+        """Show ``step`` (the :class:`SimpleStepHost` navigation method)."""
+        if not isinstance(step, SimpleStep):
+            raise TypeError(f"step must be a SimpleStep, got {step!r}")
+        self.go_to(Step[step.name])
+
+    def show_error(self, summary: str, details: str) -> None:
+        """Show an error in the persistent banner (the host method)."""
+        self.report_error(summary, details)
+
+    def _on_record_requested(self, plan_id: str) -> None:
+        """Relay Record's start so the rig can launch the take."""
+        self.record_requested.emit(plan_id)
+
+    def _on_take_stopped(self) -> None:
+        """A take ended: show it in Review with the take's verdict."""
+        review = self._require_review_step()
+        review.set_verdict(
+            TakeVerdict.PREVIEW_ONLY if self.preview_only else TakeVerdict.CALIBRATED
+        )
+        self.go_to(Step.REVIEW)
 
     # -- events ---------------------------------------------------------------
     def _connect_cameras(self) -> None:
