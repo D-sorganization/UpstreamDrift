@@ -12,7 +12,7 @@
   "validator_checkout": {
     "ref_in_reusable_at_recorded_commit": "385c85bcccc8011b948f998309d6982857225052",
     "parser_present_at_ref": false,
-    "note": "The reusable at the recorded commit checks its validator out at a ref that predates pr_closes_check.py, so that run only emitted a report-only skip. UpstreamDrift no longer calls it (#16960); the follow-up that vendors shared_scripts/pr_closing_ref.py and shared_scripts/pr_closes_check.py onto this main branch is what makes #16925 produce a real verdict, and these cases are its acceptance contract."
+    "note": "The reusable at the recorded commit checks its validator out at a ref that predates pr_closes_check.py, so that run only emitted a report-only skip. UpstreamDrift no longer calls it (#16960); it now vendors shared_scripts/pr_closing_ref.py and shared_scripts/pr_closes_check.py at this recorded source in its own shared_scripts/, and these cases are the acceptance contract for that vendored copy."
   },
   "exempt_prefixes": [
     "chore",

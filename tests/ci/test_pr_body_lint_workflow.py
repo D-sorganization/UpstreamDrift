@@ -548,6 +548,13 @@ def _load_pinned_parser(
         )
     module_file = Path(str(module.__file__ or ""))
     _require(module_file.is_file(), "loaded parser reports no readable source file")
+    # The checkout must be the source, not this repository's own copy further
+    # down sys.path: once shared_scripts is vendored here, an unusable named
+    # checkout would otherwise import the local parser and read as usable.
+    _require(
+        root.resolve() in module_file.resolve().parents,
+        f"UD_RM_SOURCE={root} was named but the parser came from {module_file}",
+    )
     _require_pinned_blob(module_file, expected_blob)
     return module
 
@@ -686,6 +693,231 @@ def test_ud_rm_source_without_the_parser_fails_instead_of_skipping(
 ) -> None:
     with pytest.raises(pytest.fail.Exception):
         _load_pinned_parser(tmp_path, _recorded_parser_blob(), monkeypatch)
+
+
+# --- The vendored parser actually runs (review 6440551674) -------------------
+#
+# Every closes-link test above reads the recorded fixture or a fake module tree;
+# none of them executes the parser this repository ships. The caller runs
+# `shared_scripts.pr_closes_check` from the trusted base commit, so a checkout
+# without that module reports the typed `absent_from_base` skip on every run and
+# a feat/fix title never gets a verdict. These tests run the real status layer
+# against the real vendored modules in this checkout: red while the modules are
+# absent, green only when a title is actually evaluated.
+
+#: The fake `gh` drives both calls pr_closing_ref makes: the REST issue lookup
+#: and the GraphQL closing-reference confirmation. Behaviour comes from the
+#: test's env so one script covers open, closed, and unrecognised targets.
+FAKE_GH = '''#!/usr/bin/env python3
+"""Answer pr_closing_ref's gh calls from FAKE_GH_* env values."""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if not args or args[0] != "api":
+    sys.exit(2)
+rest = args[1:]
+if rest and rest[0].startswith("repos/"):
+    number = int(rest[0].rsplit("/", 1)[1])
+    state = os.environ.get("FAKE_GH_ISSUE_STATE", "")
+    if not state:
+        print(json.dumps({"message": "Not Found", "status": "404"}))
+        sys.exit(1)
+    print(json.dumps({"number": number, "state": state}))
+elif rest and rest[0] == "graphql":
+    fields = {}
+    for part in rest[1:]:
+        if part.startswith(("owner=", "repo=", "number=")):
+            key, value = part.split("=", 1)
+            fields[key] = value
+    repo = f"{fields['owner']}/{fields['repo']}"
+    nodes = []
+    if os.environ.get("FAKE_GH_RECOGNIZED") == "1":
+        nodes = [
+            {
+                "number": int(os.environ["FAKE_GH_CLOSES_NUMBER"]),
+                "repository": {"nameWithOwner": repo},
+            }
+        ]
+    print(
+        json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "closingIssuesReferences": {"nodes": nodes}
+                        }
+                    }
+                }
+            }
+        )
+    )
+else:
+    sys.exit(2)
+'''
+
+
+def _real_event(
+    path: Path,
+    *,
+    title: str,
+    body: str,
+    labels: Sequence[str] = (),
+    author: str = "review-lane",
+) -> Path:
+    """Write a pull_request event payload the status layer accepts."""
+    path.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "title": title,
+                    "body": body,
+                    "labels": [{"name": label} for label in labels],
+                    "user": {"login": author},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _run_real_probe(
+    module: str,
+    event: Path,
+    tmp_path: Path,
+    *,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the status layer against this checkout's real vendored module."""
+    env = dict(os.environ)
+    env.update(
+        {
+            "GITHUB_EVENT_PATH": str(event),
+            "GITHUB_REPOSITORY": "D-sorganization/UpstreamDrift",
+            "PR_NUMBER": "16960",
+            "ENFORCE_CLOSES": "false",
+            "RUNNER_TEMP": str(tmp_path / "runner_temp"),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "GITHUB_OUTPUT": str(tmp_path / "outputs.txt"),
+        }
+    )
+    env.pop("IS_MERGE_GROUP", None)
+    env.update(extra_env or {})
+    return subprocess.run(
+        [sys.executable, "-m", "scripts.ci.pr_body_lint_status", module],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+
+
+def _fake_gh(bin_dir: Path) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    script = bin_dir / "gh"
+    script.write_text(FAKE_GH, encoding="utf-8")
+    script.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    "title,body,labels,verdict",
+    [
+        pytest.param(
+            "feat(ci): add a probe", "No issue link.", (), "report", id="feat-no-link"
+        ),
+        pytest.param(
+            "fix: repair a probe", "Refs #16925", (), "report", id="fix-refs-only"
+        ),
+        pytest.param(
+            "feat: add a probe", "Closes #16960", (), "pass", id="feat-closes"
+        ),
+        pytest.param(
+            "fix: repair a probe",
+            "Refs #16925",
+            ("closes-waiver",),
+            "pass",
+            id="fix-refs-waiver",
+        ),
+        pytest.param("chore: housekeeping", "", (), "pass", id="chore-exempt"),
+    ],
+)
+def test_the_vendored_closes_parser_evaluates_the_title(
+    tmp_path: Path,
+    title: str,
+    body: str,
+    labels: Sequence[str],
+    verdict: str,
+) -> None:
+    """A real feat/fix title must get a real verdict, not an absent-base skip."""
+    event = _real_event(tmp_path / "event.json", title=title, body=body, labels=labels)
+    result = _run_real_probe("shared_scripts.pr_closes_check", event, tmp_path)
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"report-only must exit 0: {reported}{result.stderr}",
+    )
+    _require(
+        "absent_from_base" not in reported,
+        "shared_scripts.pr_closes_check must be vendored in this checkout, not "
+        f"skipped as absent: {reported}",
+    )
+    _require(
+        f"state=available outcome=ran verdict={verdict}" in reported,
+        f"title {title!r} must yield verdict={verdict}: {reported}",
+    )
+
+
+@pytest.mark.parametrize(
+    "issue_state,recognized,verdict",
+    [
+        pytest.param("open", "1", "pass", id="open-and-recognised"),
+        pytest.param("closed", "1", "report", id="closed-target"),
+        pytest.param("open", "0", "report", id="github-does-not-recognise-it"),
+        pytest.param("", "1", "report", id="target-does-not-exist"),
+    ],
+)
+def test_the_vendored_closing_ref_resolves_a_closes_link(
+    tmp_path: Path,
+    issue_state: str,
+    recognized: str,
+    verdict: str,
+) -> None:
+    """`Closes #N` is only a pass when the target resolves to an open issue."""
+    event = _real_event(
+        tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
+    )
+    bin_dir = tmp_path / "bin"
+    _fake_gh(bin_dir)
+    result = _run_real_probe(
+        "shared_scripts.pr_closing_ref",
+        event,
+        tmp_path,
+        extra_env={
+            "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]),
+            "FAKE_GH_ISSUE_STATE": issue_state,
+            "FAKE_GH_RECOGNIZED": recognized,
+            "FAKE_GH_CLOSES_NUMBER": "16925",
+        },
+    )
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"report-only must exit 0: {reported}{result.stderr}",
+    )
+    _require(
+        "absent_from_base" not in reported,
+        "shared_scripts.pr_closing_ref must be vendored in this checkout, not "
+        f"skipped as absent: {reported}",
+    )
+    _require(
+        f"state=available outcome=ran verdict={verdict}" in reported,
+        f"a Closes link to an issue (state={issue_state!r}, recognised={recognized}) "
+        f"must yield verdict={verdict}: {reported}",
+    )
 
 
 # --- Runner routing: explicit hosted opt-in ---------------------------------
