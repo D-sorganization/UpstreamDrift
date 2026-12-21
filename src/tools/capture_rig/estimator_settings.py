@@ -35,6 +35,7 @@ class EstimatorSettings(QWidget):
             self._fields[name] = {}
             for spec in specs:
                 field = self._field(spec)
+                field.setToolTip(spec.help)
                 self._fields[name][spec.name] = field
                 form.addRow(f"{spec.name} ({spec.help})", field)
             form_widget.hide()

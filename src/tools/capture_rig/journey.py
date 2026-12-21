@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 from . import workflow, styling
 from .capture_library import read_notes
 from .capture_activity import read_activity, display_status
+from .control_tips import JOURNEY_TIPS, apply_tips
 from .flow_layout import FlowLayout
 from .journey_status import evidence_tree, history_tree
 from .session import SessionMedia
@@ -79,6 +80,7 @@ class JourneyPanel(QFrame):
             self.log_button,
         ):
             row.add_widget(button)
+        apply_tips(self, JOURNEY_TIPS)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(3)

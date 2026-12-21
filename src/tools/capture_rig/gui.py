@@ -67,6 +67,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import commands, styling, workflow
 from .action_grid import ActionGrid
+from .control_tips import tip_panels
 from .annotate_widget import AnnotateDialog, BaseSet
 from .commands import (
     MODE_PRESETS,
@@ -222,6 +223,7 @@ class CapturePanel(QGroupBox):
         button = QPushButton("…")
         button.setFixedWidth(LayoutMetrics.ICON_BUTTON_WIDTH)
         button.clicked.connect(on_click)
+        button.setToolTip("Browse for it")
         layout.addWidget(edit)
         layout.addWidget(button)
         return row
@@ -540,6 +542,7 @@ class CaptureRigWidget(QWidget):
         self.rail.action_triggered.connect(self.trigger)
         self.capture = CapturePanel(settings=settings)
         self.process = ProcessPanel()
+        tip_panels(self.capture, self.process)
         self.match = MatchPanel()
         self.preview = PreviewPanel()
         self.preview.state_changed.connect(self._on_preview_state)
