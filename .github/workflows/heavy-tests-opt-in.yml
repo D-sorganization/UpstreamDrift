@@ -165,7 +165,14 @@ jobs:
           python -m ensurepip --upgrade || true
           pip install --upgrade pip
           python -m ensurepip --upgrade || true
-          if [ -f pyproject.toml ]; then pip install -e ".[dev,test]" || pip install -e .; fi
+          # ".[dev,test]" named an extra that does not exist, so pip always
+          # errored straight into the bare `|| pip install -e .` fallback and the
+          # declared headless GUI stack (gui-test = PyQt6 + pytest-qt) never
+          # landed. tests/conftest.py then installs a MagicMock "PyQt6" that is
+          # not a package, so `from PyQt6.QtTest import QTest` and
+          # `from PyQt6.QtSvg import QSvgRenderer` failed at collection in 67
+          # modules (#16701). No bare fallback: it hid the bad extra name.
+          if [ -f pyproject.toml ]; then pip install -e ".[dev,gui-test]"; fi
           python -m ensurepip --upgrade || true
           if [ -f requirements.lock ]; then pip install -r requirements.lock; fi
           python3 scripts/ci/bootstrap_conformance_deps.py
@@ -477,32 +484,140 @@ jobs:
       # The shard needs the project's runtime dependencies: `--no-deps`
       # left numpy et al. missing, every test errored at collection, and the
       # masked install hid why (#16701). A failed install now fails the shard.
+      - name: Install headless GUI system dependencies
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
+      # Same declared headless stack as `unit-test-gate` (ci-standard.yml):
+      # requirements-dev.lock carries pyqt6 + pytest-qt + the pinned mujoco, and
+      # `.[gui-test]` is the extra that names them. Without it
+      # tests/conftest.py substitutes a MagicMock "PyQt6" that is not a package
+      # and every PyQt6.QtTest / PyQt6.QtSvg import errors at collection (#16701).
+      # The lock goes first so the project install resolves against it instead of
+      # pulling unpinned versions over it.
       - name: Install project for coverage
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           pip install --upgrade pip
-          pip install pytest pytest-cov coverage
-          pip install -e .
+          pip install --no-cache-dir -r requirements-dev.lock
+          pip install -e ".[gui-test]"
+          pip uninstall -y pytest-vcr pytest-recording || true
       # pytest-cov saves data only after the test loop, which a collection
       # error skips, so one bad import used to erase the whole shard and the
       # combine job then died on a missing directory (#16701).
+      #
+      # `|| true` is gone: it converted a MuJoCo Renderer abort (exit 134, no
+      # JUnit, no coverage file) into a green step whose only symptom was a
+      # misleading upload error, and it let a shard that collected nothing pass.
+      # --continue-on-collection-errors stays so a bad import still writes
+      # coverage for the healthy modules, but the guard then declares the shard
+      # nonqualifying with the cause named.
       - name: Measure and save coverage shard
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
+          set -uo pipefail
           mkdir -p .coverage_shards
           COVERAGE_FILE=".coverage_shards/.coverage.${{ matrix.shard }}" \
             python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q \
-              --continue-on-collection-errors || true
+              -m "not requires_gl" \
+              --continue-on-collection-errors \
+              --junit-xml="coverage_junit_${{ matrix.shard }}.xml" \
+            | tee "coverage_output_${{ matrix.shard }}.log"
+          pytest_status=${PIPESTATUS[0]}
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "${{ matrix.shard }} coverage shard" \
+            --junit "coverage_junit_${{ matrix.shard }}.xml" \
+            --pytest-exit-code "$pytest_status" \
+            --coverage-file ".coverage_shards/.coverage.${{ matrix.shard }}" \
+            --log-file "coverage_output_${{ matrix.shard }}.log"
       - name: Upload coverage shard
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: coverage-shard-${{ matrix.shard }}
-          path: .coverage_shards/.coverage.*
+          path: |
+            .coverage_shards/.coverage.*
+            coverage_junit_${{ matrix.shard }}.xml
+            coverage_output_${{ matrix.shard }}.log
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # -- Isolated pinned MuJoCo Renderer worker ---------------------------------
+  # mujoco.Renderer does not raise, it aborts the interpreter: on the Dec 20 run
+  # the engines shard died with "Fatal Python error: Aborted" from
+  # mujoco/rendering/classic/renderer.py line 92, taking its JUnit report and its
+  # coverage file with it. The renderer tests therefore get their own required
+  # headless worker with a real GL context, so an abort reddens this job by name
+  # instead of vanishing inside a combined shard. The shards run
+  # "-m 'not requires_gl'" and this job runs "-m requires_gl" over the same four
+  # test paths, so the union keeps exactly the node IDs the shards had before.
+  gl-render-coverage:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage' }}
+    needs: pick-runner
+    name: Headless GL Renderer Coverage Shard
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    timeout-minutes: 45
+    env:
+      MUJOCO_GL: egl
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+      - name: Install headless GL system dependencies
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
+      - name: Install pinned MuJoCo and the project
+        run: |
+          pip install --upgrade pip
+          # requirements-dev.lock is what pins the renderer under test
+          # (mujoco==3.8.0); installing it before the project keeps the worker on
+          # that pin instead of the newest wheel.
+          pip install --no-cache-dir -r requirements-dev.lock
+          pip install -e ".[gui-test]"
+          pip uninstall -y pytest-vcr pytest-recording || true
+          python -c "import mujoco; print('pinned mujoco', mujoco.__version__)"
+      - name: Run pinned renderer tests on a headless GL worker
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p .coverage_shards
+          COVERAGE_FILE=.coverage_shards/.coverage.glrender \
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
+            python -m pytest -q \
+              -m requires_gl \
+              --continue-on-collection-errors \
+              --junit-xml=coverage_junit_glrender.xml \
+              --cov=src/api --cov=src/shared/python \
+              --cov=src/engines --cov=src/deployment \
+              tests/unit/api tests/unit/data_io tests/unit/engines tests/unit/deployment \
+            | tee coverage_output_glrender.log
+          pytest_status=${PIPESTATUS[0]}
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "glrender coverage shard" \
+            --junit coverage_junit_glrender.xml \
+            --pytest-exit-code "$pytest_status" \
+            --coverage-file .coverage_shards/.coverage.glrender \
+            --log-file coverage_output_glrender.log
+      - name: Upload GL renderer coverage shard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage-shard-glrender
+          path: |
+            .coverage_shards/.coverage.*
+            coverage_junit_glrender.xml
+            coverage_output_glrender.log
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
   coverage-combine-ratchet:
-    needs: [pick-runner, coverage-shard]
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage') && needs.coverage-shard.result == 'success' }}
+    needs: [pick-runner, coverage-shard, gl-render-coverage]
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage') }}
     name: Combine Coverage and Ratchet Gate
     runs-on: ${{ needs.pick-runner.outputs.runner }}
     timeout-minutes: 15
@@ -511,6 +626,21 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
+      # main gated this job on `needs.coverage-shard.result == 'success'`, so a
+      # red shard made the ratchet *skipped* instead of failed: the coverage
+      # budget stopped being evaluated while the shards that did run looked
+      # green. The job now always runs and declares the outcome itself.
+      - name: Refuse to ratchet on a nonqualifying shard
+        env:
+          SHARD_RESULT: ${{ needs.coverage-shard.result }}
+          GL_RESULT: ${{ needs.gl-render-coverage.result }}
+        run: |
+          for pair in "coverage-shard=$SHARD_RESULT" "gl-render-coverage=$GL_RESULT"; do
+            if [ "${pair#*=}" != "success" ]; then
+              echo "::error::coverage ratchet is NONQUALIFYING: ${pair%%=*} concluded '${pair#*=}'"
+              exit 1
+            fi
+          done
       - name: Download all coverage shards
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -522,6 +652,18 @@ jobs:
           pip install coverage
           cd .coverage_shards && coverage combine && coverage json -o ../coverage.json && cd ..
           python scripts/ci/package_coverage_ratchet.py --coverage-json coverage.json --budget-json scripts/config/mypy_exclusion_budget.json
+      # Partial coverage is its own nonqualifying outcome: a combined report that
+      # lost an entire declared source root means one shard stopped contributing,
+      # which is exactly how #16701 stayed hidden.
+      - name: Assert every declared source root is covered
+        run: |
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "combined coverage" \
+            --coverage-json coverage.json \
+            --required-root src/api \
+            --required-root src/shared/python \
+            --required-root src/engines \
+            --required-root src/deployment
       - name: Upload combined coverage.json
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
