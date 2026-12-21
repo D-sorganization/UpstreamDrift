@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -98,6 +100,119 @@ def test_export_block_refuses_an_unexpected_timing_field() -> None:
             timing={"quality": "unanchored", PRIVATE: 1},
         )
     assert PRIVATE not in str(raised.value)
+
+
+def test_export_block_freezes_a_mutable_timing_mapping() -> None:
+    """A caller's dict cannot mutate the saved evidence after construction."""
+    timing: dict[str, Any] = {
+        "quality": "unanchored",
+        "anchors": 1,
+        "offsets_s": [{"wrist_lead": 0.0}],
+        "drift_s_per_s": {"wrist_lead": 0.0},
+    }
+    block = WristImuExportBlock(
+        verdict="complete", reasons=(), expected=WRIST_ROLES, timing=timing
+    )
+    timing["quality"] = "anchored_2tap"
+    timing["anchors"] = 99
+    timing["offsets_s"][0]["wrist_lead"] = 5.0
+    timing["drift_s_per_s"]["wrist_lead"] = 5.0
+    document = block.to_dict()
+    assert document["timing"]["quality"] == "unanchored"
+    assert document["timing"]["anchors"] == 1
+    assert document["timing"]["offsets_s"] == [{"wrist_lead": 0.0}]
+    assert document["timing"]["drift_s_per_s"] == {"wrist_lead": 0.0}
+    with pytest.raises(TypeError):
+        block.timing["anchors"] = 2  # type: ignore[index]
+
+
+def test_export_document_is_a_fresh_copy_each_time() -> None:
+    """Editing the returned document never reaches back into the block."""
+    block = WristImuExportBlock(
+        verdict="complete",
+        reasons=(),
+        expected=WRIST_ROLES,
+        timing={"offsets_s": [{"wrist_lead": 0.0}]},
+    )
+    document = block.to_dict()
+    document["timing"]["offsets_s"][0]["wrist_lead"] = 1.0
+    assert block.to_dict()["timing"]["offsets_s"] == [{"wrist_lead": 0.0}]
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        {"quality": 3},
+        {"anchors": "two"},
+        {"anchors": True},
+        {"offsets_s": [{"wrist_lead": "zero"}]},
+        {"offsets_s": "wrist_lead"},
+        {"drift_s_per_s": {"wrist_lead": float("nan")}},
+        {"arrival_is_exposure": "no"},
+        {"rejected_taps": -1},
+        {"clock_domain": "wall_clock"},
+    ],
+)
+def test_export_block_refuses_untyped_timing_values(timing: dict[str, Any]) -> None:
+    """A string where a number belongs, or a bool where an int belongs, fails."""
+    with pytest.raises((TypeError, ValueError), match="timing"):
+        WristImuExportBlock(
+            verdict="complete", reasons=(), expected=WRIST_ROLES, timing=timing
+        )
+
+
+def test_export_block_requires_canonical_rig_owned_ids() -> None:
+    swing = str(uuid4())
+    block = WristImuExportBlock(
+        verdict="complete",
+        reasons=(),
+        expected=WRIST_ROLES,
+        session_id=str(uuid4()),
+        swing_ids=[swing],  # type: ignore[arg-type]
+    )
+    assert block.swing_ids == (swing,)
+    assert isinstance(block.swing_ids, tuple)
+    with pytest.raises(TypeError, match="session_id"):
+        WristImuExportBlock(
+            verdict="complete",
+            expected=WRIST_ROLES,
+            session_id=123,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="swing_ids"):
+        WristImuExportBlock(
+            verdict="complete", expected=WRIST_ROLES, swing_ids=("not-a-uuid",)
+        )
+    with pytest.raises(TypeError, match="swing_ids"):
+        WristImuExportBlock(
+            verdict="complete",
+            expected=WRIST_ROLES,
+            swing_ids=(uuid4(),),  # type: ignore[arg-type]
+        )
+
+
+def test_export_block_freezes_sequence_fields() -> None:
+    reasons = ["event_stream_lost"]
+    block = WristImuExportBlock(
+        verdict="partial_imu",
+        reasons=reasons,  # type: ignore[arg-type]
+        expected=list(WRIST_ROLES),  # type: ignore[arg-type]
+    )
+    reasons.append("sidecar_stop_failed")
+    assert block.reasons == ("event_stream_lost",)
+    assert block.expected == WRIST_ROLES
+    assert isinstance(block.expected, tuple)
+
+
+def test_a_partial_export_cannot_be_labeled_complete() -> None:
+    """The verdict and its reason codes agree, so partial never reads complete."""
+    with pytest.raises(ValueError, match="verdict"):
+        WristImuExportBlock(
+            verdict="complete",
+            reasons=("event_stream_lost",),
+            expected=WRIST_ROLES,
+        )
+    with pytest.raises(ValueError, match="verdict"):
+        WristImuExportBlock(verdict="partial_imu", reasons=(), expected=WRIST_ROLES)
 
 
 def test_export_document_carries_only_allowlisted_fields() -> None:

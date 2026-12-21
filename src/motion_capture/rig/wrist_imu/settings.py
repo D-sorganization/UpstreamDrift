@@ -45,19 +45,20 @@ _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
 class WristImuSettingsError(ValueError):
     """The wrist-IMU settings or the operator alias map violate their contract.
 
-    The message carries a field code only. ``detail`` holds the full
-    diagnostic text and is appended to the message only when the local
-    diagnostics sink is enabled; it is never part of an exported record.
+    The message is always ``field: code``. ``detail`` holds the raw diagnostic
+    text; it is appended to the opt-in local diagnostics sink and is never
+    rendered into the message, so enabling diagnostics cannot change one byte
+    of what the operator sees. Neither the detail nor a chained cause is part
+    of an exported record.
     """
 
     def __init__(self, field: str, code: str, detail: str | None = None) -> None:
         self.field = field
         self.code = code
         self.detail = detail
-        text = f"{field}: {code}"
-        if detail and local_diagnostics_path() is not None:
-            text = f"{text} ({detail})"
-        super().__init__(text)
+        super().__init__(f"{field}: {code}")
+        if detail:
+            _note_local(f"{field}: {code}: {detail}")
 
     def export_fields(self) -> dict[str, str]:
         """The allowlisted fields for any shareable record (never the detail)."""
@@ -266,9 +267,16 @@ def local_diagnostics_path(env: Mapping[str, str] | None = None) -> Path | None:
     return Path(raw) if raw else None
 
 
-def _visible_cause(exc: Exception) -> Exception | None:
-    """Chain the underlying error only where the local sink is enabled."""
-    return exc if local_diagnostics_path() is not None else None
+def _note_local(text: str) -> None:
+    """Append one line to the opt-in local sink; a sink failure is ignored."""
+    path = local_diagnostics_path()
+    if path is None:
+        return
+    try:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{text}\n")
+    except OSError:
+        return
 
 
 def _alias_file_error(code: str, exc: Exception) -> WristImuSettingsError:
@@ -290,7 +298,7 @@ def _read_aliases(path: Path, labels: tuple[str, ...]) -> tuple[tuple[str, str],
     except OSError as exc:
         failure = exc
     if failure is not None:
-        raise _alias_file_error("unreadable", failure) from _visible_cause(failure)
+        raise _alias_file_error("unreadable", failure) from None
 
     raw: object = None
     try:
@@ -298,13 +306,13 @@ def _read_aliases(path: Path, labels: tuple[str, ...]) -> tuple[tuple[str, str],
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         failure = exc
     if failure is not None:
-        raise _alias_file_error("invalid_json", failure) from _visible_cause(failure)
+        raise _alias_file_error("invalid_json", failure) from None
 
     try:
         return _aliases(raw, labels, ALIAS_FILE_FIELD)
     except (TypeError, ValueError) as exc:
         failure = exc
-    raise _alias_file_error("invalid_mapping", failure) from _visible_cause(failure)
+    raise _alias_file_error("invalid_mapping", failure) from None
 
 
 def load_wrist_imu_settings(

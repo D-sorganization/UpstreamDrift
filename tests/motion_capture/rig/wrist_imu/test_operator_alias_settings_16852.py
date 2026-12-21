@@ -89,19 +89,56 @@ def test_an_unexpected_alias_entry_is_a_field_code(tmp_path: Path) -> None:
     assert "ankle_sensor" not in message
 
 
-def test_local_diagnostics_opt_in_keeps_the_full_detail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Explicitly local diagnostics is the only place the detail may live."""
-    monkeypatch.setenv(LOCAL_DIAGNOSTICS_ENV_VAR, str(tmp_path / "local.log"))
-    aliases = tmp_path / "aliases.json"
+def _alias_file_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, diagnostics: bool
+) -> WristImuSettingsError:
+    if diagnostics:
+        monkeypatch.setenv(LOCAL_DIAGNOSTICS_ENV_VAR, str(tmp_path / "local.log"))
+    else:
+        monkeypatch.delenv(LOCAL_DIAGNOSTICS_ENV_VAR, raising=False)
+    aliases = tmp_path / "operator-private-name.json"
     aliases.write_text("{not json", encoding="utf-8")
     with pytest.raises(WristImuSettingsError) as raised:
         load_wrist_imu_settings(_write(tmp_path, _raw()), aliases_path=aliases)
-    message = str(raised.value)
-    assert "wrist_alias_file: invalid_json" in message
-    assert "JSONDecodeError" in message
-    assert raised.value.__cause__ is not None
+    return raised.value
+
+
+def test_the_operator_message_is_identical_in_both_diagnostic_modes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Turning on local diagnostics must not change one byte of the message."""
+    off = _alias_file_error(tmp_path, monkeypatch, diagnostics=False)
+    assert not (tmp_path / "local.log").exists()
+    on = _alias_file_error(tmp_path, monkeypatch, diagnostics=True)
+    assert str(off) == str(on) == "wrist_alias_file: invalid_json"
+    assert repr(off) == repr(on)
+    assert off.export_fields() == on.export_fields()
+    assert off.__cause__ is None and on.__cause__ is None
+    assert off.__suppress_context__ is True and on.__suppress_context__ is True
+    assert "JSONDecodeError" not in str(off) and "JSONDecodeError" not in str(on)
+
+
+def test_local_diagnostics_is_the_only_place_the_detail_and_cause_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The opted-in sink keeps what the message must never grow."""
+    _alias_file_error(tmp_path, monkeypatch, diagnostics=True)
+    text = (tmp_path / "local.log").read_text(encoding="utf-8")
+    assert "JSONDecodeError" in text
+    assert "wrist_alias_file: invalid_json" in text
+
+
+def test_the_local_sink_keeps_the_path_the_message_never_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unreadable file's own name is local diagnostic text, not a message."""
+    monkeypatch.setenv(LOCAL_DIAGNOSTICS_ENV_VAR, str(tmp_path / "local.log"))
+    aliases = tmp_path / "operator-private-name.json"
+    with pytest.raises(WristImuSettingsError) as raised:
+        load_wrist_imu_settings(_write(tmp_path, _raw()), aliases_path=aliases)
+    assert str(raised.value) == "wrist_alias_file: unreadable"
+    assert aliases.name not in str(raised.value)
+    assert aliases.name in (tmp_path / "local.log").read_text(encoding="utf-8")
 
 
 def test_export_fields_never_carry_the_detail(tmp_path: Path) -> None:

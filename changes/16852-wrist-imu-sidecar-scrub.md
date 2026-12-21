@@ -45,15 +45,20 @@ scrub.
   block has its own schema id `capture-rig-wrist-imu-block/1`, a fixed reason-code set, an exact
   timing key set and wrists `{expected, present, missing}` derived from `expected`.
   `WristImuExportBlock` checks that contract in `__post_init__` and emits it in `to_dict`, so an
-  unexpected role, field or reason code is refused rather than dropped.
+  unexpected role, field or reason code is refused rather than dropped. Construction also
+  validates and freezes: nested timing values are type-checked and copied into immutable
+  mappings and tuples, sequences become tuples, and the session and swing ids must be canonical
+  UUID strings. A caller's dict mutated after construction cannot change the saved evidence, and
+  a string where a number belongs is refused. `to_dict` returns a fresh plain document.
 - The sidecar's `hm.v1` stays the internal wire identity. `protocol_document` and `event_document`
   treat every response, event and health sensor as a closed document (exact field sets and
   shapes), so an unknown field or type fails closed, and rejected wire text goes only to the local
   diagnostics sink. A test asserts that a scrubbed export and a sidecar protocol record are
   different documents, not one type under two names.
 - Settings errors carry field codes instead of values: `WristImuSettingsError(field, code)`
-  renders `field: code`, keeps detail only when the local diagnostics sink is enabled, and
-  suppresses the chained cause otherwise. Alias-file failures are `wrist_alias_file:
+  always renders exactly `field: code`. The raw detail is appended to the opt-in local
+  diagnostics sink and the underlying cause is suppressed, so enabling diagnostics cannot change
+  one byte of the operator-visible message. Alias-file failures are `wrist_alias_file:
   unreadable|invalid_json|invalid_mapping`, plus `conflicting_entry` for contradicting map entries;
   `export_fields()` marks the detail as local-only.
 - `CaptureInfo.from_dict` refuses a non-object entry and any field outside the dataclass contract
@@ -116,6 +121,27 @@ entry, a partial report, a contradictory map, an extra reported sensor, a duplic
 mapped take that never sees a tap (`unanchored`). The scrub guard's failure text is asserted to
 carry paths and per-file counts only, so a red scan cannot re-publish an identifier in a public CI
 log.
+
+## Reviewable Split
+
+The change is one branch because the rename and the alias contract are coupled, not because no
+safe intermediate state exists. A split is possible in this order, and neither half exposes
+anything the other half has not already closed:
+
+1. **Scrub, pairing and guard.** The package and config rename, `record --wrist-imu`, the role
+   vocabulary, the explicit alias map and pairing, the output boundary, the field-code settings
+   error with its invariant message, the whole-tree guard, the docs and the change note. This half
+   closes the disclosure and must carry the pairing logic with the role vocabulary: a role
+   vocabulary without pairing silently degrades every live take to `partial_imu`/`unanchored`.
+   It is strictly better than `main`, whose export boundary is already open, so pausing here does
+   not publish a half-closed boundary that is worse than today's.
+2. **Wire documents, export freeze and registry.** Closed `/v1` transport documents, the
+   validated and frozen `WristImuExportBlock`, typed canonical ids, and strict capture-registry
+   entries. This is pure hardening; it rebases onto half 1 and changes no outward name.
+
+Each half keeps its own tests; no test is trimmed or moved to make a count. The cost is two
+reviews and one rebase over `settings.py`/`session_run.py`. The owner's alternative is to keep
+one reviewed change, which is the current shape.
 
 ## Refs
 

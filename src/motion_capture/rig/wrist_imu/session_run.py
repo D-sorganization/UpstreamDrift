@@ -24,14 +24,16 @@ record, with its own schema and an allowlisted field set.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ..bundle import MANIFEST_FILE
 from ..session import SessionManifest
@@ -51,7 +53,7 @@ from .settings import (
 )
 from .sidecar import PortCollisionError, Sidecar
 from .summary import CAMERAS_ONLY_QUESTION, StopSummary, missing_sensor_message
-from .timing import TapWindowDetector, assess_timing
+from .timing import CLOCK_DOMAIN, TapWindowDetector, TimingQuality, assess_timing
 
 TAP_PROMPT = "Tap the two wrist sensors together now."
 # Schema of the scrubbed export block saved in the session manifest. It is not
@@ -346,14 +348,131 @@ def _require_roles(values: Sequence[str], *, allow_empty: bool = False) -> None:
         )
 
 
+_TIMING_QUALITIES = frozenset(quality.value for quality in TimingQuality)
+_TIMING_COUNTS = frozenset({"anchors", "rejected_taps", "malformed_tap_events"})
+_TIMING_OPTIONAL_NUMBERS = frozenset(
+    {"offset_uncertainty_s", "drift_uncertainty_s_per_s", "anchor_span_s"}
+)
+
+
+def _timing_number(name: str, value: object, *, minimum: float | None = None) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"timing: {name} must be a number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"timing: {name} must be finite")
+    if minimum is not None and number < minimum:
+        raise ValueError(f"timing: {name} must be >= {minimum}")
+    return number
+
+
+def _timing_count(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"timing: {name} must be an integer")
+    if value < 0:
+        raise ValueError(f"timing: {name} must be >= 0")
+    return value
+
+
+def _timing_offset_map(name: str, value: object) -> Mapping[str, float]:
+    """One role → seconds map, frozen; keys are export-safe wrist roles."""
+    if not isinstance(value, Mapping):
+        raise TypeError(f"timing: {name} must be a mapping")
+    frozen: dict[str, float] = {}
+    for role, offset in value.items():
+        if not isinstance(role, str) or role not in EXPORTABLE_ROLES:
+            raise ValueError(f"timing: {name} must name export-safe wrist roles")
+        frozen[role] = _timing_number(name, offset)
+    return MappingProxyType(frozen)
+
+
+def _timing_offsets(value: object) -> tuple[Mapping[str, float], ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError("timing: offsets_s must be a sequence of mappings")
+    return tuple(_timing_offset_map("offsets_s", entry) for entry in value)
+
+
+def _timing_value(name: str, value: object) -> object:
+    """Validate one timing field by name; never echoes the value."""
+    if name == "quality":
+        if not isinstance(value, str) or value not in _TIMING_QUALITIES:
+            raise ValueError("timing: quality must be a known timing quality")
+        return value
+    if name in _TIMING_COUNTS:
+        return _timing_count(name, value)
+    if name == "offsets_s":
+        return _timing_offsets(value)
+    if name == "drift_s_per_s":
+        return None if value is None else _timing_offset_map(name, value)
+    if name in _TIMING_OPTIONAL_NUMBERS:
+        return None if value is None else _timing_number(name, value, minimum=0.0)
+    if name == "clock_domain":
+        if value != CLOCK_DOMAIN:
+            raise ValueError("timing: clock_domain must be the arrival clock domain")
+        return value
+    if name == "arrival_is_exposure":
+        if not isinstance(value, bool):
+            raise TypeError("timing: arrival_is_exposure must be a bool")
+        return value
+    raise ValueError("timing: field is outside the contract")
+
+
+def _frozen_timing(value: object) -> Mapping[str, Any]:
+    """The timing record with every nested value validated and immutable."""
+    if not isinstance(value, Mapping):
+        raise TypeError("timing must be a mapping of contract fields")
+    unexpected = set(value) - _TIMING_FIELDS
+    if unexpected:
+        raise ValueError(
+            f"timing must carry only {sorted(_TIMING_FIELDS)}; "
+            f"refused {len(unexpected)} unexpected field(s)"
+        )
+    return MappingProxyType({name: _timing_value(name, value[name]) for name in value})
+
+
+def _thaw(value: object) -> Any:
+    """Plain JSON-ready copy of a frozen timing value."""
+    if isinstance(value, Mapping):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw(item) for item in value]
+    return value
+
+
+def _uuid_text(value: object, name: str) -> str:
+    """A canonical UUID string; the value is never echoed (it can be private)."""
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a canonical UUID string")
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a canonical UUID string") from None
+    if str(parsed) != value:
+        raise ValueError(f"{name} must be a canonical UUID string")
+    return value
+
+
+def _role_sequence(value: object, name: str, *, allow_empty: bool) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError(f"{name} must be a sequence of wrist roles")
+    roles = tuple(value)
+    _require_roles(roles, allow_empty=allow_empty)
+    return roles
+
+
 @dataclass(frozen=True)
 class WristImuExportBlock:
     """The scrubbed IMU document saved in the session manifest.
 
     This is not the sidecar's internal record (``client.protocol_document``):
-    it has its own schema, and every field is export-safe. The constructor
-    refuses anything outside the contract, so a caller cannot smuggle an
-    operator label or a wire name into shareable evidence.
+    it has its own schema, and every field is export-safe.
+
+    The constructor both validates and freezes: nested timing values are
+    type-checked and copied into immutable mappings and tuples, the wrist and
+    reason sequences become tuples, and the session and swing ids must be
+    canonical UUID strings. The trusted producer boundary is therefore not the
+    only defence: mutating the caller's dict after construction cannot change
+    this block, and a string where a number belongs is refused here.
     """
 
     verdict: str
@@ -365,24 +484,39 @@ class WristImuExportBlock:
     swing_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        _require_roles(self.expected)
-        _require_roles(self.present, allow_empty=True)
-        if not set(self.present) <= set(self.expected):
+        expected = _role_sequence(self.expected, "expected", allow_empty=False)
+        present = _role_sequence(self.present, "present", allow_empty=True)
+        if not set(present) <= set(expected):
             raise ValueError("present wrists must be a subset of expected wrists")
         if self.verdict not in _VERDICTS:
             raise ValueError("verdict is outside the wrist-IMU contract")
-        unknown = set(self.reasons) - REASON_CODES
+        if isinstance(self.reasons, (str, bytes)) or not isinstance(
+            self.reasons, Sequence
+        ):
+            raise TypeError("reasons must be a sequence of reason codes")
+        reasons = tuple(self.reasons)
+        unknown = set(reasons) - REASON_CODES
         if unknown:
             raise ValueError(
                 f"reasons must be export-safe codes {sorted(REASON_CODES)}; "
                 f"refused {len(unknown)} unknown code(s)"
             )
-        unexpected = set(self.timing) - _TIMING_FIELDS
-        if unexpected:
-            raise ValueError(
-                f"timing must carry only {sorted(_TIMING_FIELDS)}; "
-                f"refused {len(unexpected)} unexpected field(s)"
-            )
+        if self.verdict == "complete" and reasons:
+            raise ValueError("verdict complete cannot carry reason codes")
+        if self.verdict == "partial_imu" and not reasons:
+            raise ValueError("verdict partial_imu must carry a reason code")
+        if self.session_id is not None:
+            _uuid_text(self.session_id, "session_id")
+        if isinstance(self.swing_ids, (str, bytes)) or not isinstance(
+            self.swing_ids, Sequence
+        ):
+            raise TypeError("swing_ids must be a sequence of canonical UUID strings")
+        swing_ids = tuple(_uuid_text(value, "swing_ids") for value in self.swing_ids)
+        object.__setattr__(self, "expected", expected)
+        object.__setattr__(self, "present", present)
+        object.__setattr__(self, "reasons", reasons)
+        object.__setattr__(self, "swing_ids", swing_ids)
+        object.__setattr__(self, "timing", _frozen_timing(self.timing))
 
     @property
     def missing(self) -> tuple[str, ...]:
@@ -390,7 +524,11 @@ class WristImuExportBlock:
         return tuple(role for role in self.expected if role not in self.present)
 
     def to_dict(self) -> dict[str, Any]:
-        """The allowlisted export document (never the internal record)."""
+        """The allowlisted export document (never the internal record).
+
+        Every call returns a fresh plain document; mutating it cannot reach
+        back into this block.
+        """
         return {
             "schema": WRIST_IMU_EXPORT_SCHEMA,
             "issue_ref": ISSUE_REF,
@@ -403,7 +541,7 @@ class WristImuExportBlock:
             "reasons": list(self.reasons),
             "session_id": self.session_id,
             "swing_ids": list(self.swing_ids),
-            "timing": dict(self.timing),
+            "timing": _thaw(self.timing),
         }
 
 
