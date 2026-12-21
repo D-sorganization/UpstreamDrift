@@ -3,10 +3,15 @@
 * A cyclic joint graph made ``get_global_transforms`` loop forever.
 * A NaN point was classified as inside the support polygon with an infinite
   stability margin, because every NaN cross product compares false.
+
+#16987 adds the degenerate-support contracts: a collinear or coincident vertex
+set encloses no area and must read as unsupported, vertices must be real
+numbers, and a Qhull-rejecting footprint must degrade to a typed verdict.
 """
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from humanoid_character_builder.core.model import (
     GeneratedJoint,
@@ -45,6 +50,35 @@ def _joint(parent: str, child: str, index: int) -> GeneratedJoint:
 
 def _model(edges: list[tuple[str, str]], mass: float = 1.0) -> HumanoidModel:
     links = {name: _link(name, mass) for edge in edges for name in edge}
+    joints = [_joint(p, c, i) for i, (p, c) in enumerate(edges)]
+    return HumanoidModel(links, joints, root_link_name="pelvis")
+
+
+def _single_point_foot_link(name: str) -> GeneratedLink:
+    """Foot link without geometry: its footprint is its origin point alone."""
+    return GeneratedLink(
+        name=name,
+        mass=1.0,
+        inertia=InertiaResult.create_default(1.0),
+        visual_geometry={},
+        collision_geometry=None,
+        origin_xyz=(0.0, 0.0, 0.0),
+        origin_rpy=(0.0, 0.0, 0.0),
+    )
+
+
+def _collinear_foot_model() -> HumanoidModel:
+    """Three foot links whose footprint points are all collinear (y == 0)."""
+    edges = [
+        ("pelvis", "left_foot"),
+        ("pelvis", "right_foot"),
+        ("left_foot", "third_foot"),
+    ]
+    links = {
+        name: (_single_point_foot_link(name) if "foot" in name else _link(name))
+        for edge in edges
+        for name in edge
+    }
     joints = [_joint(p, c, i) for i, (p, c) in enumerate(edges)]
     return HumanoidModel(links, joints, root_link_name="pelvis")
 
@@ -104,3 +138,104 @@ def test_nan_mass_model_is_not_reported_stable() -> None:
 
     with pytest.raises(ValueError, match="finite"):
         PhysicsValidator().check_static_stability(model)
+
+
+@pytest.mark.parametrize(
+    ("vertices", "point"),
+    [
+        ([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)], (5.0, 0.0)),
+        ([(1.5, -2.0)] * 3, (1.5, -2.0)),
+        ([(1e6, 1e6), (1e6 + 1.0, 1e6), (1e6 + 2.0, 1e6)], (1e6 + 5.0, 1e6)),
+        ([(0.0, 0.0), (1.0, 0.0), (0.5, 1e-13)], (0.5, 1e-14)),
+    ],
+    ids=["collinear", "coincident", "far_from_origin", "near_degenerate"],
+)
+def test_degenerate_polygon_supports_nothing(
+    vertices: list[tuple[float, float]], point: tuple[float, float]
+) -> None:
+    """No area means no support, however the cross-product walk behaves (#16987).
+
+    Pre-fix this fails for every id: the sign-of-cross-product walk sees no
+    sign change on a collinear set, so ``contains`` returned True and
+    ``distance_to_edge`` reported a positive margin (3.0 for the collinear id).
+    """
+    polygon = SupportPolygon(vertices)
+
+    assert polygon.contains(point) is False
+    assert polygon.distance_to_edge(point) < 0.0
+
+
+def test_degenerate_rule_is_translation_invariant() -> None:
+    """The area test scales with the vertex span, never with the origin (#16987).
+
+    Pre-fix failure: the far-from-origin collinear set read as supported.
+    """
+    shift = 1e9
+    thin = [(shift, shift), (shift + 1.0, shift), (shift + 0.5, shift + 1e-13)]
+    supported = [
+        (shift + x, shift + y)
+        for x, y in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    ]
+
+    assert SupportPolygon(thin).contains((shift + 0.5, shift)) is False
+    assert SupportPolygon(supported).contains((shift + 0.5, shift + 0.5)) is True
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1.0, 1e6])
+def test_square_verdicts_are_unchanged_by_scale(scale: float) -> None:
+    """A real polygon keeps its verdict at every scale; thin is not degenerate.
+
+    Evidence for the tolerance's scale-invariance only: this passes against the
+    pre-fix code too, so it is a guard, not a failing-first test.
+    """
+    polygon = SupportPolygon([(scale * x, scale * y) for x, y in SQUARE])
+    centre = (0.5 * scale, 0.5 * scale)
+
+    assert polygon.contains(centre) is True
+    assert polygon.distance_to_edge(centre) == pytest.approx(0.5 * scale, rel=1e-9)
+    assert polygon.distance_to_edge((2.0 * scale, 2.0 * scale)) == -1.0
+
+
+def test_thin_but_real_polygon_still_supports() -> None:
+    """2e-6 of signed area is far above the 1e-12 slack, so it stays supported.
+
+    Guard against over-rejection: passes pre-fix as well.
+    """
+    polygon = SupportPolygon([(0.0, 0.0), (1.0, 0.0), (0.5, 1e-6)])
+
+    assert polygon.contains((0.5, 5e-7)) is True
+
+
+@pytest.mark.parametrize("vertex", [(True, 0.0), ("0", 0.0), None])
+def test_non_numeric_vertices_are_rejected(vertex: object) -> None:
+    """``bool`` is an ``int`` subclass and passes a bare numeric check (#16987).
+
+    Pre-fix failure: only the ``True`` id — ``math.isfinite(True)`` is true, so
+    a boolean vertex was accepted; ``"0"`` and ``None`` already raised.
+    """
+    vertices = [vertex, (1.0, 0.0), (0.0, 1.0)]
+
+    with pytest.raises((TypeError, ValueError)):
+        SupportPolygon(vertices)  # type: ignore[arg-type]
+
+
+def test_numeric_vertex_types_are_accepted() -> None:
+    """Integers, numpy scalars and floats stay valid vertices (guard)."""
+    polygon = SupportPolygon([(0, 0), (np.int64(1), 0.0), (0.5, np.float64(1.0))])
+
+    assert polygon.contains((0.5, 0.5)) is True
+
+
+def test_collinear_feet_give_a_typed_verdict() -> None:
+    """A degenerate footprint must yield ``is_stable is False``, not a raise.
+
+    Pre-fix failure: ``QhullError`` is a ``RuntimeError``, outside the
+    ``except (KeyError, ValueError, TypeError)`` in
+    ``_create_support_polygon_from_points``, so the whole check aborted with a
+    Qhull traceback instead of a ``StabilityResult``.
+    """
+    result = PhysicsValidator().check_static_stability(_collinear_foot_model())
+
+    assert result.is_stable is False
+    assert result.margin == -1.0
+    assert result.tipping_angle == 0.0

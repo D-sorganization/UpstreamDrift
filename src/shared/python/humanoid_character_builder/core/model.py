@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull, QhullError
 from scipy.spatial.transform import Rotation as R
 
 from src.shared.python.humanoid_character_builder.contracts import precondition
@@ -60,6 +60,14 @@ def _require_finite_point(point: tuple[float, float]) -> None:
         raise ValueError(f"point must be finite, got {point}")
 
 
+#: Vertices are screened by type first: ``math.isfinite`` accepts ``bool`` (#16987).
+_REAL_VERTEX_TYPES = (int, float, np.integer, np.floating)
+
+#: Signed area at or below this slack encloses nothing. Same value and convention
+#: as ``model_generation.core._support_geometry._DEGENERATE_SUPPORT_RTOL`` (#16987).
+_DEGENERATE_SUPPORT_RTOL = 1e-12
+
+
 @dataclass
 class SupportPolygon:
     """Represents the support polygon of the model."""
@@ -67,17 +75,37 @@ class SupportPolygon:
     vertices: list[tuple[float, float]]  # (x, y) coordinates of vertices
 
     def __post_init__(self) -> None:
-        """Reject NaN/inf vertices: every NaN cross product compares false (#16190)."""
+        """Reject non-numeric (#16987) and NaN/inf vertices (#16190)."""
+        for vertex in self.vertices:
+            if any(
+                isinstance(c, (bool, np.bool_)) or not isinstance(c, _REAL_VERTEX_TYPES)
+                for c in vertex
+            ):
+                raise TypeError(f"vertex must be a real number, got {vertex!r}")
         if not all(math.isfinite(c) for vertex in self.vertices for c in vertex):
             raise ValueError("support polygon vertices must be finite")
+
+    def _encloses_area(self) -> bool:
+        """False when the shoelace area is within the degenerate slack; the
+        recentring keeps that test translation-invariant (#16987).
+        """
+        x0, y0 = self.vertices[0]
+        centred = [(x - x0, y - y0) for x, y in self.vertices]
+        extent = max(max(abs(x), abs(y)) for x, y in centred)
+        twice_area = 0.0
+        for index, (x1, y1) in enumerate(centred):
+            x2, y2 = centred[(index + 1) % len(centred)]
+            twice_area += x1 * y2 - x2 * y1
+        return abs(twice_area) > _DEGENERATE_SUPPORT_RTOL * extent * extent
 
     def contains(self, point: tuple[float, float]) -> bool:
         """Check if a point is inside the support polygon.
 
         Raises ``ValueError`` for a non-finite point instead of classifying it.
+        A degenerate (collinear or coincident) vertex set supports nothing.
         """
         _require_finite_point(point)
-        if len(self.vertices) < 3:
+        if len(self.vertices) < 3 or not self._encloses_area():
             return False
 
         # Using ray casting algorithm or checking sign of cross products
@@ -363,5 +391,8 @@ class HumanoidModel:
             hull = ConvexHull(points_array)
             vertices = points_array[hull.vertices]
             return SupportPolygon([tuple(p) for p in vertices])
-        except (KeyError, ValueError, TypeError):
+        except (KeyError, ValueError, TypeError, QhullError):
+            # QhullError is a RuntimeError, so it was not covered before (#16987).
+            # The raw points stand in for the hull; a set spanning no area is then
+            # reported as unsupported by SupportPolygon.contains.
             return SupportPolygon(points)
