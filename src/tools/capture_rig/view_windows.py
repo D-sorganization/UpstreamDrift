@@ -28,6 +28,7 @@ class _ViewWindow(QMainWindow):
         self._redock = redock
 
     def closeEvent(self, event: QCloseEvent | None) -> None:  # noqa: N802
+        """Closing the window returns the live view to the tile, never discards it."""
         self._redock()
         if event is not None:
             event.ignore()
@@ -62,6 +63,7 @@ class CentralView:
 
     @property
     def detached(self) -> bool:
+        """Whether the live view is in its own window."""
         return self.window.centralWidget() is not None
 
     def pop_out(self) -> None:
@@ -107,6 +109,7 @@ class CentralView:
         self.window.showFullScreen()
 
     def leave_fullscreen(self) -> None:
+        """Leave fullscreen and put the view back where it was before."""
         if self._fullscreen_was_detached is None:
             return
         was_detached = self._fullscreen_was_detached
