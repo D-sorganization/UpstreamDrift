@@ -797,3 +797,25 @@ def test_tv38_tolerance_ceiling_holds_under_python_optimize() -> None:
         check=False,
     )
     assert result.stdout.strip().endswith("refused"), result.stderr[-2000:]
+
+
+def test_tv39_verify_refuses_ledger_stripped_of_seal_authority() -> None:
+    """Pin ``verify_ledger_digest``'s seal precondition independently of tv35.
+
+    tv35's ``object.__new__`` case leaves the authority slot unset, so
+    ``asdict`` raises ``AttributeError`` there and the call is refused even if
+    verify's own seal precondition is deleted. This ledger is complete and
+    digest-valid, so only that precondition can refuse it.
+    """
+    legit = _eval(_cohort())
+    assert verify_ledger_digest(legit) is True
+
+    hollow = object.__new__(CohortRetentionLedgerV1)
+    for name in CohortRetentionLedgerV1.__dataclass_fields__:
+        object.__setattr__(hollow, name, getattr(legit, name))
+    object.__setattr__(hollow, "_seal_authority", None)
+
+    with pytest.raises(
+        ProvenanceRetentionError, match="evaluate_2026_10_11_cohort_record"
+    ):
+        verify_ledger_digest(hollow)
