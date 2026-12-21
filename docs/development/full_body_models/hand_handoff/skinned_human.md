@@ -226,3 +226,28 @@ Run `python -m pytest tests/unit/model_appearance/hand_backends/test_wrist_ramp.
 to verify the CC0 mesh at 25, 30 and 35 degrees. The authored weights failed
 the ramp check at 25 degrees. Weight continuity alone cannot establish
 surface dihedral, stretch, grip contact or swing joint margins.
+
+### Cuff Measured on the Hand Mesh (#15329)
+
+`hand_backends/cuff_sections.py` cuts paired sections from the real rest skin
+between 25 mm above and 5 mm below the wrist joint (`cuff_sections_15329` in
+`hand_visual_quality.json`) and gives `wrist_blend_gate` its measures. With the
+wrist alone extended, the worst edge stretch (allowed 0.82 to 1.22) is what
+decides; the radial and dihedral steps stay inside the gate in every row here.
+
+| Weights | 20 deg | 25 deg | 30 deg | 35 deg |
+| --- | --- | --- | --- | --- |
+| Authored (default) | 0.93–1.28 | 0.91–1.35 | 0.89–1.41 | 0.86–1.48 |
+| Blend 0.020 | 0.85–1.31 | 0.81–1.38 | 0.77–1.45 | 0.72–1.52 |
+| Blend 0.040 | 0.91–1.17 | 0.89–1.20 | 0.86–1.23 | 0.83–1.27 |
+| Blend 0.050 | 0.92–1.14 | 0.90–1.17 | 0.88–1.19 | 0.85–1.22 |
+
+So 0.020 fails at every bend and 0.050 passes the whole sweep. At 30 degrees
+0.050 moves the palm skin more than 20 mm past the wrist by up to 2.5 mm
+(authored weights 4.0 mm, 0.020 none).
+
+This does not qualify the drawn hand. On a built trail hand with blend 0.050
+the skin at the wrist joint is already stretched to 1.30 with no wrist bend,
+from the way the hand is posed on the grip, and reaches 1.51 at 30 degrees of
+extension (1.54 with 10 degrees of ulnar deviation). No blend width is
+set by default.
