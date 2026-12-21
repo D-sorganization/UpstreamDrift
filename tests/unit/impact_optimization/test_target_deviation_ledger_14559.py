@@ -866,3 +866,71 @@ def test_ledger_reuses_shared_mps_to_mph_constant() -> None:
     from src.shared.python.impact_parameters.extract import MPS_TO_MPH
 
     assert tdl._MPS_TO_MPH is MPS_TO_MPH
+
+
+def test_ac05_str_subclass_frame_id_rejected() -> None:
+    """A str subclass overriding __eq__ cannot spoof the canonical frame_id."""
+
+    class _AlwaysEqualStr(str):
+        def __eq__(self, other: object) -> bool:
+            return True
+
+        def __ne__(self, other: object) -> bool:
+            return False
+
+        def __hash__(self) -> int:
+            return super().__hash__()
+
+    spoofed = _AlwaysEqualStr("bogus")
+    matched, target, bounds = _baseline_fixture()
+    cand = DeliveryState(
+        face_deg=0.0, path_deg=1.0, aoa_deg=-2.0, clubhead_speed_mps=46.5
+    )
+    tau = np.array([10.0, -20.0, 15.0], dtype=np.float64)
+
+    with pytest.raises(TargetDeviationContractError):
+        evaluate_target_deviation_ledger(
+            matched=matched,
+            candidate=cand,
+            target=target,
+            tau_fit_nm=tau,
+            tau_opt_nm=tau,
+            bounds=bounds,
+            seed=1,
+            frame_id=spoofed,
+        )
+
+    fields: dict[str, object] = {
+        "seed": 1,
+        "frame_id": spoofed,
+        "face_err_deg": 0.0,
+        "path_err_deg": 0.0,
+        "aoa_err_deg": 0.0,
+        "speed_delta_mps": 0.0,
+        "targets_met": True,
+        "deviation_l2_nm": 0.0,
+        "active_torque_bounds": (),
+        "trust_region_active": False,
+        "input_sha256": "b" * 64,
+        "face_atol_deg": 0.5,
+        "path_atol_deg": 1.5,
+        "aoa_atol_deg": 1.0,
+        "speed_atol_mps": 0.5,
+        "trust_region_radius_nm": 5.0,
+        "trust_region_atol_nm": 1e-9,
+    }
+    payload = {**fields, "active_torque_bounds": []}
+    forged_sha = hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+    fields["ledger_sha256"] = forged_sha
+
+    with pytest.raises(TargetDeviationContractError):
+        TargetDeviationLedger(**fields)  # type: ignore[arg-type]
+
+    forged = object.__new__(TargetDeviationLedger)
+    for key, val in fields.items():
+        object.__setattr__(forged, key, val)
+    assert verify_ledger_sha256(forged) is False
