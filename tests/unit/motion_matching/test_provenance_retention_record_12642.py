@@ -8,6 +8,9 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
+import sys
+import textwrap
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -505,8 +508,13 @@ def test_tv31_shared_numeric_coercion_normalizes_negative_zero() -> None:
 
 
 def _reseal(ledger: CohortRetentionLedgerV1) -> CohortRetentionLedgerV1:
-    """Re-seal a forged ledger with the module's own canonical digest."""
-    payload = asdict(ledger)
+    """Re-seal a forged ledger with the module's own canonical digest.
+
+    Mirrors the module's canonical payload: every digest-covered field, with
+    the seal itself and any underscore-prefixed construction evidence dropped,
+    so a resealed forgery is digest-valid and can only be refused on semantics.
+    """
+    payload = {k: v for k, v in asdict(ledger).items() if not k.startswith("_")}
     payload.pop("ledger_sha256", None)
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return replace(
@@ -622,3 +630,170 @@ def test_tv34_resealed_brick_and_status_flip_with_retained_numbers_is_refused() 
         _eval(
             tuple(entry if x.swing_id == "canonical_driver" else x for x in _cohort())
         )
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_tv35_hand_built_self_consistent_ledger_cannot_be_sealed() -> None:
+    """F1: the seal proves integrity, not provenance; fabrication is refused.
+
+    ``frozen=True`` stops attribute assignment, not construction, so a caller
+    could otherwise build a ``CohortRetentionLedgerV1`` with attacker-chosen
+    fields and compute a canonical digest over it. Only the evaluation path
+    may seal a ledger; a bypass of ``__init__``/``__post_init__`` must not
+    verify either.
+    """
+    from src.shared.python.motion_matching.provenance_retention_record import (
+        _canon_sha,
+    )
+
+    legit = _eval(_cohort())
+    assert verify_ledger_digest(legit) is True
+
+    drake = next(x for x in legit.outcomes if x.swing_id == "drake_own_fit_driver")
+    invented = replace(
+        drake,
+        regenerated_fd_mm=86.35,
+        abs_fd_delta_mm=0.05,
+        abs_fd_delta_m=0.05 * 1e-3,
+    )
+    outcomes = tuple(
+        invented if x.swing_id == drake.swing_id else x for x in legit.outcomes
+    )
+    payload: dict[str, object] = {
+        "schema_version": "swing-provenance-retention-ledger/2",
+        "commit_sha": "ceffab6c07",
+        "repro_tol_mm": 0.1,
+        "repro_tol_m": 1.0e-4,
+        "outcomes": [asdict(o) for o in outcomes],
+        "reproduced_count": 3,
+        "unrecoverable_count": 1,
+        "owner_closure_gated": True,
+        "evaluated_at_utc": "2026-12-17T05:00:00Z",
+    }
+    digest = _canon_sha(payload)
+    assert digest != legit.ledger_sha256
+
+    # Self-consistent numbers and a canonical digest are not enough to build a
+    # ledger: the constructor refuses anything the evaluation path did not seal.
+    with pytest.raises(
+        ProvenanceRetentionError, match="evaluate_2026_10_11_cohort_record"
+    ):
+        CohortRetentionLedgerV1(
+            "swing-provenance-retention-ledger/2",
+            "ceffab6c07",
+            0.1,
+            1.0e-4,
+            outcomes,
+            3,
+            1,
+            True,
+            "2026-12-17T05:00:00Z",
+            digest,
+        )
+
+    # The remaining route is bypassing __init__/__post_init__ entirely.
+    forged = object.__new__(CohortRetentionLedgerV1)
+    for name, value in payload.items():
+        object.__setattr__(forged, name, value)
+    object.__setattr__(forged, "outcomes", outcomes)
+    object.__setattr__(forged, "ledger_sha256", digest)
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(forged)
+
+
+def _nested(depth: int) -> dict[str, object]:
+    node: object = 0.0
+    for _ in range(depth):
+        node = [node]
+    return {"deep": node}
+
+
+def test_tv36_payload_nesting_depth_cap_raises_contract_error() -> None:
+    """F2: a depth-1000 payload hits the depth cap, not the recursion limit."""
+    from src.shared.python.motion_matching.provenance_retention_record import (
+        _canon_sha,
+    )
+
+    with pytest.raises(ProvenanceRetentionError, match="depth"):
+        _canon_sha(_nested(1000))
+
+    ledger = _eval(_cohort())
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(replace(ledger, outcomes=cast(Any, (_nested(1000),))))
+
+
+def test_tv37_cyclic_payload_raised_by_normalize_is_a_contract_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F2: a cycle must surface as ProvenanceRetentionError from ``_normalize``.
+
+    Without the depth cap a cyclic payload recurses inside ``_normalize`` and
+    raises ``RecursionError``; the canonicaliser must convert that too, not
+    only the one ``asdict`` raises for ``verify_ledger_digest``.
+    """
+    from src.shared.python.motion_matching import provenance_retention_record as m
+
+    circ: dict[str, object] = {}
+    circ["self"] = circ
+    with pytest.raises(ProvenanceRetentionError):
+        m._canon_sha(circ)
+
+    # Raise the cap out of the way so the RecursionError path is the one taken.
+    monkeypatch.setattr(m, "_MAX_NORMALIZE_DEPTH", 10**6)
+    with pytest.raises(ProvenanceRetentionError):
+        m._canon_sha(circ)
+
+
+def test_tv38_tolerance_ceiling_holds_under_python_optimize() -> None:
+    """F3: the 0.1 mm ceiling is structural, so ``python -O`` must keep it."""
+    script = textwrap.dedent(
+        """
+        from src.shared.python.motion_matching.provenance_retention_record import (
+            SwingRegenerationEntryV1,
+            ToleranceWideningError,
+            evaluate_2026_10_11_cohort_record,
+        )
+
+        swings = (
+            ("mujoco_hip_zero_twist_driver", 73.6),
+            ("canonical_driver", 82.0),
+            ("hip_zero_twist_7iron", 82.8),
+            ("drake_own_fit_driver", 86.4),
+        )
+        entries = tuple(
+            SwingRegenerationEntryV1(
+                sid,
+                "ceffab6c07",
+                base,
+                base,
+                True,
+                "reproduced",
+                "recoverable",
+                None,
+                f"provenance/2026-10-11/{sid}.json",
+                "a" * 64,
+            )
+            for sid, base in swings
+        )
+        try:
+            evaluate_2026_10_11_cohort_record(
+                entries,
+                evaluated_at_utc="2026-12-17T05:00:00Z",
+                repro_tol_mm=0.2,
+                provenance_validator=lambda _p, _d: True,
+            )
+        except ToleranceWideningError:
+            print("refused")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-O", "-c", script],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert result.stdout.strip().endswith("refused"), result.stderr[-2000:]

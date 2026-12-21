@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -32,18 +32,48 @@ def _sha(tag: str) -> str:
 
 
 def _seal(ledger: CohortRetentionLedgerV1) -> CohortRetentionLedgerV1:
-    from dataclasses import replace
-
-    payload = asdict(ledger)
+    """Reseal with the module's canonical payload (construction evidence dropped)."""
+    payload = {k: v for k, v in asdict(ledger).items() if not k.startswith("_")}
     payload.pop("ledger_sha256")
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return replace(ledger, ledger_sha256=digest)
 
 
+def _legit() -> CohortRetentionLedgerV1:
+    """A ledger sealed by the evaluation path, the only construction authority."""
+    swings = (
+        ("mujoco_hip_zero_twist_driver", 73.6, None, False),
+        ("canonical_driver", 82.0, 82.06, True),
+        ("hip_zero_twist_7iron", 82.8, 82.8, True),
+        ("drake_own_fit_driver", 86.4, 86.4, True),
+    )
+    entries = tuple(
+        SwingRegenerationEntryV1(
+            sid,
+            "ceffab6c07",
+            base,
+            reg,
+            brick,
+            "reproduced" if brick else "not_reproduced",
+            "recoverable" if brick else "unrecoverable",
+            None if brick else "brick_run_inputs_deleted_prior_to_datastore_ingest",
+            f"provenance/2026-10-11/{sid}.json",
+            _sha(sid),
+        )
+        for sid, base, reg, brick in swings
+    )
+    return evaluate_2026_10_11_cohort_record(
+        entries,
+        evaluated_at_utc="2026-12-19T00:00:00Z",
+        provenance_validator=lambda _p, _d: True,
+    )
+
+
 def test_p0_1_verify_ledger_digest_rejects_semantically_forged_ledger() -> None:
     forged = _seal(
-        CohortRetentionLedgerV1(
+        replace(
+            _legit(),
             schema_version="forged/9",  # type: ignore[arg-type]
             commit_sha="0000000000",
             repro_tol_mm=100.0,
@@ -53,7 +83,6 @@ def test_p0_1_verify_ledger_digest_rejects_semantically_forged_ledger() -> None:
             unrecoverable_count=4,
             owner_closure_gated=False,
             evaluated_at_utc="1970-01-01T00:00:00Z",
-            ledger_sha256="0" * 64,
         )
     )
     assert verify_ledger_digest(forged) is False
@@ -213,49 +242,22 @@ def test_relative_si_parity_scales_with_delta_magnitude() -> None:
 
 
 def test_relative_delta_recompute_scales_with_operand_norm() -> None:
-    def _outcome(
-        swing_id: str,
-        base: float,
-        reg: float | None,
-        status: str,
-        delta_mm: float | None,
-    ) -> SwingCohortOutcomeV1:
-        return SwingCohortOutcomeV1(
-            swing_id=swing_id,
-            recorded_fd_mm=base,
-            regenerated_fd_mm=reg,
-            abs_fd_delta_mm=delta_mm,
-            abs_fd_delta_m=None if delta_mm is None else delta_mm * 1e-3,
-            brick_inputs_present=reg is not None,
-            reproduction_status=status,  # type: ignore[arg-type]
-            recoverability="recoverable" if status == "reproduced" else "unrecoverable",
-            owner_refit_decision=(
-                "not_required" if status == "reproduced" else "pending_owner_ruling"
-            ),
-        )
-
     # Delta differs from |82.06 - 82.0| by 5e-12 mm (> a bare 1e-12 mm
     # bound) but is ~6e-14 relative to the ~82 mm operands involved.
     forged_delta = 0.06 + 5e-12
+    legit = _legit()
     ledger = _seal(
-        CohortRetentionLedgerV1(
-            schema_version="swing-provenance-retention-ledger/2",
-            commit_sha="ceffab6c07",
-            repro_tol_mm=0.1,
-            repro_tol_m=1e-4,
+        replace(
+            legit,
             outcomes=(
-                _outcome(
-                    "mujoco_hip_zero_twist_driver", 73.6, None, "not_reproduced", None
+                legit.outcomes[0],
+                replace(
+                    legit.outcomes[1],
+                    abs_fd_delta_mm=forged_delta,
+                    abs_fd_delta_m=forged_delta * 1e-3,
                 ),
-                _outcome("canonical_driver", 82.0, 82.06, "reproduced", forged_delta),
-                _outcome("hip_zero_twist_7iron", 82.8, 82.8, "reproduced", 0.0),
-                _outcome("drake_own_fit_driver", 86.4, 86.4, "reproduced", 0.0),
+                *legit.outcomes[2:],
             ),
-            reproduced_count=3,
-            unrecoverable_count=1,
-            owner_closure_gated=True,
-            evaluated_at_utc="2026-12-19T00:00:00Z",
-            ledger_sha256="0" * 64,
         )
     )
     assert verify_ledger_digest(ledger) is True
@@ -321,48 +323,13 @@ def test_p2_1_baseline_tol_cannot_widen_canonical_0p1mm_ceiling() -> None:
         )
 
 
-def _valid_outcomes() -> tuple[SwingCohortOutcomeV1, ...]:
-    specs = (
-        ("mujoco_hip_zero_twist_driver", 73.6),
-        ("canonical_driver", 82.0),
-        ("hip_zero_twist_7iron", 82.8),
-        ("drake_own_fit_driver", 86.4),
-    )
-    return tuple(
-        SwingCohortOutcomeV1(
-            sid,
-            base,
-            base,
-            0.0,
-            0.0,
-            True,
-            "reproduced",
-            "recoverable",
-            "not_required",
-        )
-        for sid, base in specs
-    )
-
-
 def test_p3_resealed_unhashable_swing_id_returns_false_not_raw_typeerror() -> None:
     import copy
 
-    bad = copy.copy(_valid_outcomes()[0])
+    legit = _legit()
+    bad = copy.copy(legit.outcomes[0])
     object.__setattr__(bad, "swing_id", ["x"])
-    forged = _seal(
-        CohortRetentionLedgerV1(
-            schema_version="swing-provenance-retention-ledger/2",
-            commit_sha="ceffab6c07",
-            repro_tol_mm=0.1,
-            repro_tol_m=1.0e-4,
-            outcomes=(bad, *_valid_outcomes()[1:]),
-            reproduced_count=4,
-            unrecoverable_count=0,
-            owner_closure_gated=False,
-            evaluated_at_utc="2026-12-19T00:00:00Z",
-            ledger_sha256="0" * 64,
-        )
-    )
+    forged = _seal(replace(legit, outcomes=(bad, *legit.outcomes[1:])))
     assert verify_ledger_digest(forged) is False
 
 

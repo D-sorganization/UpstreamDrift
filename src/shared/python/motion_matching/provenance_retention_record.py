@@ -1,4 +1,11 @@
-"""2026-10-11 swing provenance retention guard & 4-swing cohort record."""
+"""2026-10-11 swing provenance retention guard & 4-swing cohort record.
+
+The cohort ledger is sealed only by
+:func:`evaluate_2026_10_11_cohort_record`: its digest proves the payload is
+byte-identical to what this module sealed and semantically self-consistent, not
+that the recorded measurements were produced. A ledger built from
+caller-chosen fields is therefore refused rather than merely left unsealed.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +15,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MappingProxyType
@@ -39,6 +46,7 @@ _UTC_RE: Final = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
 )
 _MAX_RECORD_BYTES: Final[int] = 1_048_576
+_MAX_NORMALIZE_DEPTH: Final[int] = 64
 _PRIV_RE: Final = re.compile(
     r"(?:[A-Za-z]:[/\\]|\\\\|/Users/|/home/|/tmp/|file://|\.\.)",
     re.IGNORECASE,
@@ -49,6 +57,14 @@ _FUTURE_SKEW: Final[timedelta] = timedelta(days=1)
 _BASELINE_REL_TOL: Final[float] = 1e-11
 _SI_REL_TOL: Final[float] = 1e-12
 _DELTA_REL_TOL: Final[float] = 1e-12
+
+
+class _SealAuthority:
+    """Module-private construction authority held only by the evaluation path."""
+
+
+_SEAL_AUTHORITY: Final[_SealAuthority] = _SealAuthority()
+
 ProvenanceValidatorFn = Callable[[str, str], bool]
 
 
@@ -208,13 +224,17 @@ def _utc_format_ok(raw: object) -> bool:
     )
 
 
-def _normalize(obj: object) -> object:
+def _normalize(obj: object, depth: int = 0) -> object:
+    if depth > _MAX_NORMALIZE_DEPTH:
+        raise ProvenanceRetentionError(
+            f"payload nesting depth > {_MAX_NORMALIZE_DEPTH}"
+        )
     if isinstance(obj, float):
         return _nz(obj)
     if isinstance(obj, Mapping):
-        return {k: _normalize(v) for k, v in obj.items()}
+        return {k: _normalize(v, depth + 1) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [_normalize(v) for v in obj]
+        return [_normalize(v, depth + 1) for v in obj]
     return obj
 
 
@@ -230,8 +250,14 @@ def _strict_json_float(value: str) -> float:
 
 
 def _canon_sha(payload: Mapping[str, object]) -> str:
+    try:
+        normalized = _normalize(payload)
+    except RecursionError as err:
+        raise ProvenanceRetentionError(
+            "payload too deeply nested to canonicalise"
+        ) from err
     encoded = json.dumps(
-        _normalize(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
+        normalized, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -417,7 +443,14 @@ class SwingCohortOutcomeV1:
 
 @dataclass(frozen=True, slots=True)
 class CohortRetentionLedgerV1:
-    """Tamper-evident ledger for the 2026-10-11 4-swing cohort."""
+    """Tamper-evident ledger for the 2026-10-11 4-swing cohort.
+
+    Only :func:`evaluate_2026_10_11_cohort_record` holds ``_seal_authority``: a
+    ledger cannot be assembled from caller-chosen fields and sealed with the
+    module's own canonicalisation. ``dataclasses.replace`` carries the
+    authority so an existing ledger may be re-sealed -- the semantic
+    re-derivation in :func:`verify_ledger_digest` is what refuses that.
+    """
 
     schema_version: Literal["swing-provenance-retention-ledger/2"]
     commit_sha: str
@@ -429,6 +462,21 @@ class CohortRetentionLedgerV1:
     owner_closure_gated: bool
     evaluated_at_utc: str
     ledger_sha256: str
+    _seal_authority: object | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        _req(
+            self._seal_authority is _SEAL_AUTHORITY,
+            "ledger must be sealed by evaluate_2026_10_11_cohort_record",
+        )
+
+
+def _ledger_payload(ledger: CohortRetentionLedgerV1) -> dict[str, object]:
+    """Canonical digest view: recorded fields only, no construction evidence."""
+    payload = asdict(ledger)
+    payload.pop("ledger_sha256", None)
+    payload.pop("_seal_authority", None)
+    return payload
 
 
 def default_script_provenance_validator(
@@ -606,10 +654,9 @@ def evaluate_2026_10_11_cohort_record(
         unrec_n > 0,
         ts,
         "",
+        _seal_authority=_SEAL_AUTHORITY,
     )
-    payload = asdict(ledger)
-    payload.pop("ledger_sha256", None)
-    return replace(ledger, ledger_sha256=_canon_sha(payload))
+    return replace(ledger, ledger_sha256=_canon_sha(_ledger_payload(ledger)))
 
 
 def _as_pos(value: object) -> float | None:
@@ -737,16 +784,26 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
     ceiling and SI parity, count conservation, owner gating, and per-outcome
     status/recoverability consistency), otherwise ``False`` is returned.
     Malformed types and non-serializable payloads raise instead.
+
+    The digest proves integrity, not provenance: it shows the payload is
+    byte-identical to what this module sealed, not that the recorded
+    measurements were produced -- that authority is the delegated provenance
+    receipts. Only :func:`evaluate_2026_10_11_cohort_record` may seal a ledger,
+    so a self-consistent ledger assembled from caller-chosen fields is refused
+    here; an instance manufactured by bypassing ``__init__``, or by deliberately
+    importing the module-private seal authority, is out of contract.
     """
     _req(
         isinstance(ledger, CohortRetentionLedgerV1),
         "ledger must be CohortRetentionLedgerV1",
     )
+    _req(
+        getattr(ledger, "_seal_authority", None) is _SEAL_AUTHORITY,
+        "ledger must be sealed by evaluate_2026_10_11_cohort_record",
+    )
     sealed = _sha(getattr(ledger, "ledger_sha256", None), "ledger_sha256")
     try:
-        payload = asdict(ledger)
-        payload.pop("ledger_sha256", None)
-        digest = _canon_sha(payload)
+        digest = _canon_sha(_ledger_payload(ledger))
     except (AttributeError, TypeError, ValueError, RecursionError) as err:
         raise ProvenanceRetentionError(
             f"ledger payload not canonically serializable: {err}"
