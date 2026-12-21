@@ -3,7 +3,10 @@
 The cameras always record. The wrist session is best effort, and its verdict
 only ever degrades:
 
-* ``complete``: the sidecar answered from ``/v1/start`` to ``/v1/stop``.
+* ``complete``: the sidecar answered from ``/v1/start`` to ``/v1/stop`` and
+  every expected wrist supplied records. This says the recording completed;
+  timing quality is separate and may still be ``unanchored`` when no prompted
+  tap established a clock relationship.
 * ``partial_imu``: the sidecar stopped or stopped answering mid-take. The
   verdict is persistent: nothing later in the take can clear it.
 * ``cameras_only``: a wrist was missing at launch and the operator chose to
@@ -454,9 +457,57 @@ def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
             f"timing must carry only {sorted(_TIMING_FIELDS)}; "
             f"refused {len(unexpected)} unexpected field(s)"
         )
-    return MappingProxyType(
-        {name: _timing_value(name, value[name], roles) for name in value}
-    )
+    frozen = {name: _timing_value(name, value[name], roles) for name in value}
+    if "quality" in frozen:
+        missing = _TIMING_FIELDS - set(frozen)
+        if missing:
+            raise ValueError(
+                f"timing record requires the fixed field set; "
+                f"{len(missing)} field(s) omitted"
+            )
+        _require_timing_consistency(frozen)
+    return MappingProxyType(frozen)
+
+
+def _require_timing_consistency(timing: Mapping[str, Any]) -> None:
+    """Ensure quality, anchors and derived values describe the same record."""
+    quality = timing["quality"]
+    anchors = timing["anchors"]
+    offsets = timing["offsets_s"]
+    drift = timing["drift_s_per_s"]
+    offset_uncertainty = timing["offset_uncertainty_s"]
+    drift_uncertainty = timing["drift_uncertainty_s_per_s"]
+    span = timing["anchor_span_s"]
+    if quality == "unanchored":
+        consistent = (
+            anchors == 0
+            and not offsets
+            and drift is None
+            and offset_uncertainty is None
+            and drift_uncertainty is None
+            and span is None
+        )
+    elif quality == "anchored_1tap_offset_only":
+        consistent = (
+            anchors == 1
+            and len(offsets) == 1
+            and drift is None
+            and offset_uncertainty is not None
+            and drift_uncertainty is None
+            and span is None
+        )
+    else:
+        consistent = (
+            anchors >= 2
+            and len(offsets) == 2
+            and drift is not None
+            and offset_uncertainty is not None
+            and drift_uncertainty is not None
+            and span is not None
+            and span > 0
+        )
+    if not consistent:
+        raise ValueError("timing: quality, anchors and measurements are inconsistent")
 
 
 def _thaw(value: object) -> Any:
@@ -535,10 +586,12 @@ class WristImuExportBlock:
     only defence: mutating the caller's dict after construction cannot change
     this block, and a string where a number belongs is refused here.
 
-    A timing record must name exactly the roles of the take, and the ``complete``
-    verdict must carry the evidence for it (every role, the session and swing ids
-    and the whole timing record), so a block assembled by hand cannot mark an
-    incomplete take finished or promote the arrival clock to an exposure clock.
+    A timing record must name exactly the roles of the take, use the fixed field
+    set, and keep quality consistent with its anchor count and measurements. The
+    ``complete`` verdict means recording completed, independently of timing
+    quality; it carries every role, the session and swing ids and the whole
+    timing record, so a hand-built block cannot assert missing recording data or
+    promote the arrival clock to an exposure clock.
     """
 
     verdict: str

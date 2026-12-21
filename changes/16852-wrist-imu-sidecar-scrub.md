@@ -65,7 +65,7 @@ scrub.
   sink and never stored on the exception, and the underlying cause is suppressed, so enabling
   diagnostics cannot change one byte of the operator-visible message and nothing that logs or
   serialises the exception can export configuration. Alias-file failures are `wrist_alias_file:
-  unreadable|invalid_json|invalid_mapping`, plus `conflicting_entry` for contradicting map entries;
+unreadable|invalid_json|invalid_mapping`, plus `conflicting_entry` for contradicting map entries;
   `export_fields()` marks the detail as local-only. The shared sink writer
   (`settings.note_local`) contains every failure the file API reports, so a broken diagnostics file
   cannot displace a typed refusal on either route.
@@ -132,8 +132,16 @@ log.
 
 ## Review Residuals Closed
 
+Recording completion and synchronization quality are separate facts. `complete`
+means every expected wrist supplied records for the take; `unanchored` means no
+prompted tap established a relationship between wrist clocks. A fully recorded
+take can therefore be complete with unanchored timing. When timing is present,
+the exported record must use the fixed field set, and its quality, anchor count,
+offsets, drift and uncertainty fields must agree. Contradictory hand-built
+records are refused before export.
+
 Five residuals from the review are about what an incomplete or hostile input is allowed to
-*prove*, not about what it is allowed to contain. Each was written red first and passes now:
+_prove_, not about what it is allowed to contain. Each was written red first and passes now:
 
 - **Expected versus present roles** (`test_timing_offsets_must_name_every_expected_role`,
   `test_drift_offsets_must_name_every_expected_role`,

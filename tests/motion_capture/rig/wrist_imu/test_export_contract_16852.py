@@ -219,6 +219,41 @@ def test_export_block_requires_canonical_rig_owned_ids() -> None:
         _complete(swing_ids=(uuid4(),))  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "timing",
+    [
+        _timing(quality="unanchored", anchors=1),
+        _timing(quality="unanchored", offsets_s=[{LEAD: 0.0, TRAIL: 0.0}]),
+        _timing(quality="anchored_1tap_offset_only", anchors=2),
+        _timing(quality="anchored_2tap", anchors=1),
+        _timing(quality="anchored_2tap", drift_s_per_s=None),
+        _timing(quality="anchored_2tap", anchor_span_s=None),
+    ],
+)
+def test_export_block_refuses_inconsistent_fixed_timing_record(
+    timing: dict[str, Any],
+) -> None:
+    """Quality, anchor count and derived measurements describe one record."""
+    with pytest.raises(ValueError, match="timing"):
+        _complete(timing=timing)
+
+
+def test_complete_recording_can_have_unanchored_timing() -> None:
+    """Recording completion and timing quality are independent dimensions."""
+    record = _timing(
+        quality="unanchored",
+        anchors=0,
+        offsets_s=[],
+        drift_s_per_s=None,
+        offset_uncertainty_s=None,
+        drift_uncertainty_s_per_s=None,
+        anchor_span_s=None,
+    )
+    block = _complete(timing=record)
+    assert block.verdict == "complete"
+    assert block.timing["quality"] == "unanchored"
+
+
 def test_export_block_freezes_sequence_fields() -> None:
     reasons = ["event_stream_lost"]
     block = WristImuExportBlock(
