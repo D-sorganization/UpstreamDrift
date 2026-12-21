@@ -71,6 +71,7 @@ class Blob:
 
     @property
     def text(self) -> str:
+        """Decode the blob as UTF-8, failing closed on invalid bytes."""
         try:
             return self.data.decode(encoding="utf-8")
         except UnicodeDecodeError as exc:
@@ -78,6 +79,7 @@ class Blob:
 
     @property
     def digest(self) -> str:
+        """SHA-256 hex digest of the blob's raw bytes."""
         return hashlib.sha256(self.data).hexdigest()
 
 
