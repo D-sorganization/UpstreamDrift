@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
-from typing import Protocol
 
 from PyQt6.QtWidgets import QFormLayout, QLabel, QTabWidget, QWidget
 
@@ -25,7 +24,7 @@ __all__ = [
     "ACTION_TERMS",
     "EXPOSURE_LABEL",
     "EXPOSURE_TIP",
-    "CaptureFields",
+    "CAPTURE_ROWS",
     "action_tip",
     "add_capture_rows",
     "add_tab",
@@ -43,41 +42,22 @@ ACTION_TERMS: Mapping[str, str] = {
     "kinetics": "kinetics",
 }
 
+# Panel attribute -> jargon term of its row; ``None`` is the shutter row, which
+# is not one of the ten catalogued terms.
+CAPTURE_ROWS: tuple[tuple[str, str | None], ...] = (
+    ("mode_combo", "mode"),
+    ("views_edit", "views"),
+    ("exposure_edit", None),
+    ("gain_edit", "gain"),
+    ("auto_exposure_combo", "auto_exposure"),
+)
+
 EXPOSURE_LABEL = "Shutter Time"
 EXPOSURE_TIP = (
     "How long the sensor gathers light for each frame: shorter freezes a swing, "
     "longer is brighter. The number is in the camera driver's own steps, not ms. "
     "Leave empty for the camera default."
 )
-
-
-class CaptureFields(Protocol):
-    """The capture controls the form rows are built from (read-only)."""
-
-    @property
-    def mode_combo(self) -> QWidget:
-        """Capture resolution and frame rate chooser."""
-        ...
-
-    @property
-    def views_edit(self) -> QWidget:
-        """Camera angle filter field."""
-        ...
-
-    @property
-    def exposure_edit(self) -> QWidget:
-        """Shutter time field."""
-        ...
-
-    @property
-    def gain_edit(self) -> QWidget:
-        """Sensor amplification field."""
-        ...
-
-    @property
-    def auto_exposure_combo(self) -> QWidget:
-        """Automatic shutter chooser."""
-        ...
 
 
 @lru_cache(maxsize=1)
@@ -125,17 +105,22 @@ def _row(form: QFormLayout, text: str, tooltip: str, field: QWidget) -> None:
     form.addRow(label, field)
 
 
-def add_capture_rows(form: QFormLayout, fields: CaptureFields) -> None:
+def add_capture_rows(form: QFormLayout, panel: object) -> None:
     """Append the capture-mode, angle and exposure rows with plain labels.
 
-    Postcondition: five rows, each label and its field carrying the same
-    tooltip, in the order the panel has always shown them.
+    Precondition: ``panel`` has a widget attribute for every entry of
+    :data:`CAPTURE_ROWS`; a missing or non-widget one raises. Postcondition:
+    five rows, each label and its field carrying the same tooltip, in the
+    order the panel has always shown them.
     """
-    _row(form, plain("mode"), tip("mode"), fields.mode_combo)
-    _row(form, plain("views"), tip("views"), fields.views_edit)
-    _row(form, EXPOSURE_LABEL, EXPOSURE_TIP, fields.exposure_edit)
-    _row(form, plain("gain"), tip("gain"), fields.gain_edit)
-    _row(form, plain("auto_exposure"), tip("auto_exposure"), fields.auto_exposure_combo)
+    for attribute, term in CAPTURE_ROWS:
+        field = getattr(panel, attribute)
+        if not isinstance(field, QWidget):
+            raise TypeError(f"{attribute!r} is not a widget")
+        if term is None:
+            _row(form, EXPOSURE_LABEL, EXPOSURE_TIP, field)
+        else:
+            _row(form, plain(term), tip(term), field)
 
 
 def add_tab(tabs: QTabWidget, page: QWidget, term: str) -> None:
