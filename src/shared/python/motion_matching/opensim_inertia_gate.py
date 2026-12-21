@@ -20,7 +20,11 @@ import numpy as np
 from src.shared.python.contracts import ensure, require
 
 MAX_SI_MAGNITUDE: float = 1.0e150
-SYM_ATOL_KGM2: float = 1.0e-12
+# Symmetry tolerance is relative to the tensor's own magnitude (dimensionless)
+# with a scale floor in kg*m^2. An absolute-only tolerance admitted a tensor of
+# order 1e-18 carrying a 5e-13 asymmetry, 2e5 times its own scale (#16983).
+SYM_ATOL_REL: float = 1.0e-12
+_SYM_SCALE_FLOOR_KGM2: float = 1.0e-30
 # Non-widening maxima for caller-supplied verifier tolerances (#16988). Left
 # unbounded, the verifier proved only that the caller was generous: the audit
 # probe passed rtol=atol=1e6 and a forged mass verified clean.
@@ -256,7 +260,10 @@ def validate_inertia_realizability(
 
     The tensor is required to be symmetric positive definite with sorted
     principal moments; no exact axis of symmetry or exact rotational behaviour
-    is assumed. The exact statement is the perpendicular-axis equality
+    is assumed. Symmetry is judged relative to the tensor's own magnitude
+    (``SYM_ATOL_REL``) with a scale floor, so a tiny tensor cannot hide an
+    asymmetry that is large relative to itself (#16983). The exact statement is
+    the perpendicular-axis equality
     ``lam[0] + lam[1] == lam[2]`` (real arithmetic; exact in double precision
     for dyadic moments such as ``diag(1, 1, 2)`` or ``diag(1, 2, 3)``, not for
     decimal ones: ``0.10 + 0.20 != 0.30``). The accept rule is a tolerance
@@ -274,7 +281,9 @@ def validate_inertia_realizability(
     if mass <= 0.0 or length <= 0.0:
         raise InertiaPhysicalRealizabilityError("mass and length must be positive")
     require(mass > 0.0 and length > 0.0, "positive mass/length")
-    if float(np.max(np.abs(tensor - tensor.T))) > SYM_ATOL_KGM2:
+    if float(np.max(np.abs(tensor - tensor.T))) > SYM_ATOL_REL * max(
+        _SYM_SCALE_FLOOR_KGM2, float(np.max(np.abs(tensor)))
+    ):
         raise InertiaPhysicalRealizabilityError("inertia tensor is asymmetric")
     with np.errstate(over="raise", invalid="raise"):
         eig = np.linalg.eigvalsh(tensor)
