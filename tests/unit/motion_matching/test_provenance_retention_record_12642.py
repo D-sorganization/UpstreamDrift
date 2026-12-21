@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
-from typing import Any, Literal, cast
+from typing import Any, Callable, Literal, cast
 
 import numpy as np
 import pytest
@@ -819,3 +819,56 @@ def test_tv39_verify_refuses_ledger_stripped_of_seal_authority() -> None:
         ProvenanceRetentionError, match="evaluate_2026_10_11_cohort_record"
     ):
         verify_ledger_digest(hollow)
+
+
+# Each entry breaks exactly one sealed invariant of the ledger, leaving every
+# other digest-covered field consistent, so it can only be refused by that
+# clause of ``_ledger_semantics_ok``.
+_SINGLE_INVARIANT_FORGERIES: dict[
+    str, Callable[[CohortRetentionLedgerV1], CohortRetentionLedgerV1]
+] = {
+    "duplicated_swing_row": lambda led: replace(
+        led,
+        outcomes=(*led.outcomes, led.outcomes[1]),
+        reproduced_count=4,
+        unrecoverable_count=1,
+    ),
+    "non_utc_timestamp": lambda led: replace(
+        led, evaluated_at_utc="2026-12-17T07:00:00+02:00"
+    ),
+    "owner_gate_cleared": lambda led: replace(led, owner_closure_gated=False),
+    "reproduced_count": lambda led: replace(led, reproduced_count=2),
+    "tol_si_mismatch": lambda led: replace(led, repro_tol_m=2.5e-4),
+    "underclaimed_delta": lambda led: replace(
+        led,
+        outcomes=tuple(
+            replace(o, abs_fd_delta_mm=0.05, abs_fd_delta_m=5.0e-5)
+            if o.swing_id == "canonical_driver"
+            else o
+            for o in led.outcomes
+        ),
+    ),
+    "unrecoverable_count": lambda led: replace(led, unrecoverable_count=2),
+    "widened_tolerance": lambda led: replace(
+        led, repro_tol_mm=0.25, repro_tol_m=2.5e-4
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_SINGLE_INVARIANT_FORGERIES))
+def test_tv40_resealed_single_invariant_forgery_is_refused(case: str) -> None:
+    """Every clause of the semantic re-derivation is individually load-bearing.
+
+    The re-seal vectors pinned so far (tv32/tv34/tv35) exercise only the
+    schema, canonical-commit and brick-operand clauses: deleting any other
+    clause of ``_ledger_semantics_ok`` left the whole suite green, while each
+    ledger below is a digest-valid re-seal that widens the recorded acceptance
+    criterion, launders the owner-closure gate or breaks count conservation.
+    Refusal must therefore come from semantics, not the hash -- the positive
+    control re-seals an untouched ledger and still verifies.
+    """
+    legit = _eval(_cohort())
+    assert verify_ledger_digest(_reseal(legit)) is True
+
+    forged = _reseal(_SINGLE_INVARIANT_FORGERIES[case](legit))
+    assert verify_ledger_digest(forged) is False
