@@ -37,19 +37,22 @@ COMPANION_JOBS = ("companion-protected-main", "record-companion-release")
 PINNED_DEPENDENCIES = ("jsonschema==4.26.0", "pyyaml==6.0.3")
 COMPANION_MODULE = "scripts.companion_publication"
 
-# The venv location is defined once, as a pick-runner job output, and every
-# companion step references it through that output so no step can carry a
-# divergent (or in-tree) spelling.
-VENV_OUTPUT = "companion_venv"
+# The venv directory *name* is defined once, as a pick-runner job output, and
+# every companion step turns it into a shell path against its own
+# ``$RUNNER_TEMP`` so no step can carry a divergent (or in-tree) spelling, and
+# no path resolved on one runner can be pasted into another runner's steps.
+VENV_OUTPUT = "companion_venv_suffix"
 VENV_EXPR = re.compile(
-    r"""\$\{\{\s*needs\.pick-runner\.outputs\.companion_venv\s*\}\}"""
+    r"""\$\{\{\s*needs\.pick-runner\.outputs\.companion_venv_suffix\s*\}\}"""
 )
-# The emitted value stays unexpanded shell text; each consuming job resolves
-# ``${RUNNER_TEMP}`` on its own runner.
+# pick-runner emits only the shared directory name; the picker's own body must
+# never reference ``$RUNNER_TEMP`` (it runs on a different runner than the
+# companion jobs) and must never write a ``${...}`` expansion into the output,
+# which is the single-quoted literal that failed ShellCheck SC2016.
 _PICKER_EMIT = re.compile(
-    r"""echo\s+'companion_venv=(?P<value>[^']*)'\s*>>\s*"\$GITHUB_OUTPUT\""""
+    r"""echo\s+"companion_venv_suffix=(?P<value>[^"]*)"\s*>>\s*"\$GITHUB_OUTPUT\""""
 )
-RUNNER_TEMP_PREFIX = "${RUNNER_TEMP}/"
+JOB_TEMP_PREFIX = "$RUNNER_TEMP/"
 WORKSPACE_DIR = "${{ github.workspace }}"
 
 # Actions contract: RUNNER_TEMP is the job's temporary directory, a sibling of
@@ -94,16 +97,17 @@ def _load_release_workflow() -> dict[str, Any]:
     return workflow
 
 
-def _venv_location(workflow: dict[str, Any]) -> str:
-    """Return the single venv location the workflow pins, in runner-temp form.
+def _venv_suffix(workflow: dict[str, Any]) -> str:
+    """Return the single shared venv directory name pick-runner pins.
 
-    Postcondition: the value starts with ``${RUNNER_TEMP}/``; it raises
-    (fails loudly) when the workflow defines no such single pin.
+    Postcondition: the value is a bare relative name (no ``$``, no ``${...}``
+    expansion, no leading slash); it raises (fails loudly) when the workflow
+    defines no such single pin or bakes a runner-specific path into it.
     """
     picker = workflow["jobs"]["pick-runner"]
     outputs = picker.get("outputs") or {}
     assert VENV_OUTPUT in outputs, (
-        "pick-runner must define the one companion_venv location output"
+        "pick-runner must define the one companion_venv_suffix location output"
     )
     assert outputs[VENV_OUTPUT] == f"${{{{ steps.check.outputs.{VENV_OUTPUT} }}}}", (
         f"pick-runner output {VENV_OUTPUT!r} must mirror the check step"
@@ -115,29 +119,50 @@ def _venv_location(workflow: dict[str, Any]) -> str:
     ]
     assert len(runs) == 1, "pick-runner needs exactly one step with id 'check'"
     match = _PICKER_EMIT.search(runs[0])
-    assert match is not None, "the pick-runner check step must emit the venv location"
-    location = match.group("value")
-    assert location.startswith(RUNNER_TEMP_PREFIX), (
-        f"the pinned venv location {location!r} is not under the runner job-temp "
-        "directory, so it can land inside the checkout"
+    assert match is not None, (
+        "the pick-runner check step must emit the shared venv directory name"
     )
-    assert WORKSPACE_DIR not in location, (
-        f"the pinned venv location {location!r} references the checkout"
+    suffix = match.group("value")
+    # The root cause of the SC2016 failure was writing a shell expansion into
+    # the output (single-quoted so it stayed a literal). The picker runs on its
+    # own runner, so it must emit only a name and let each companion job
+    # resolve $RUNNER_TEMP; an expanded path here would be the wrong runner's.
+    assert "$" not in suffix, (
+        f"pick-runner emitted {suffix!r}; it must be a bare name with no shell "
+        "expansion, because the picker cannot resolve another job's $RUNNER_TEMP"
     )
-    return location
+    assert not suffix.startswith("/"), (
+        f"pick-runner emitted an absolute venv path {suffix!r}; it must be a "
+        "relative name resolved under each job's own $RUNNER_TEMP"
+    )
+    assert suffix, "pick-runner must emit a non-empty venv directory name"
+    assert WORKSPACE_DIR not in suffix, (
+        f"the pinned venv name {suffix!r} references the checkout"
+    )
+    return suffix
+
+
+def _venv_location(workflow: dict[str, Any]) -> str:
+    """Return the resolved job-temp venv path the companion jobs must build.
+
+    This is ``"$RUNNER_TEMP/"`` joined to the single shared name pick-runner
+    pins; it is what every companion step expands to once its own ``$RUNNER_TEMP``
+    and the pick-runner output are substituted.
+    """
+    return f"{JOB_TEMP_PREFIX}{_venv_suffix(workflow)}"
 
 
 def _assert_resolves_outside_checkout(location: str) -> None:
     """Fail loudly unless ``location`` resolves outside the workspace layout."""
     assert WORKSPACE_DIR not in location
-    if not location.startswith(RUNNER_TEMP_PREFIX):
+    if not location.startswith(JOB_TEMP_PREFIX):
         raise AssertionError(
-            f"venv location {location!r} is not pinned to ${{RUNNER_TEMP}}, so a "
+            f"venv location {location!r} is not pinned to $RUNNER_TEMP, so a "
             "temporary-directory default that varies by runner could place it "
             "inside the checkout"
         )
     resolved = posixpath.normpath(
-        SAMPLE_RUNNER_TEMP + location[len(RUNNER_TEMP_PREFIX) :]
+        SAMPLE_RUNNER_TEMP + location[len(JOB_TEMP_PREFIX) - 1 :]
     )
     workspace = posixpath.normpath(SAMPLE_WORKSPACE)
     if resolved == workspace or resolved.startswith(workspace + "/"):
@@ -148,8 +173,15 @@ def _assert_resolves_outside_checkout(location: str) -> None:
 
 
 def _expand(text: str, location: str) -> str:
-    """Substitute the pinned venv location into ``needs``-expression references."""
-    return VENV_EXPR.sub(lambda _match: location, text)
+    """Rewrite each ``needs``-expression venv reference into its job-temp path.
+
+    ``location`` is ``"$RUNNER_TEMP/<name>"``; only ``<name>`` is substituted
+    into the surrounding ``"$RUNNER_TEMP/..."`` literal so the step text matches
+    what GitHub renders on the runner, and the original picker output is not
+    carried across jobs verbatim.
+    """
+    suffix = location[len(JOB_TEMP_PREFIX) :]
+    return VENV_EXPR.sub(lambda _match: suffix, text)
 
 
 def _raw_step_texts(job: dict[str, Any]) -> list[tuple[int, str, str]]:
@@ -282,18 +314,19 @@ def test_guard_accepts_and_venv_creation_is_detected() -> None:
 
 
 def test_venv_location_is_defined_once_and_outside_the_checkout() -> None:
-    """The whole workflow spells the venv location exactly once, under $RUNNER_TEMP."""
+    """The shared venv name is spelled once and referenced through the output."""
     workflow = _load_release_workflow()
     location = _venv_location(workflow)
+    suffix = _venv_suffix(workflow)
     _assert_resolves_outside_checkout(location)
 
     literals = 0
     for job in workflow["jobs"].values():
         for _index, _name, run in _raw_step_texts(job):
-            literals += run.count(location)
+            literals += run.count(suffix)
     assert literals == 1, (
-        f"the venv location {location!r} is spelled {literals} times in step bodies; "
-        "it must be defined once and referenced through the pick-runner output"
+        f"the venv name {suffix!r} is spelled {literals} times in step bodies; it "
+        "must be defined once in pick-runner and referenced through its output"
     )
     assert "companion-publication-venv" not in yaml.safe_dump(
         {
@@ -302,6 +335,74 @@ def test_venv_location_is_defined_once_and_outside_the_checkout() -> None:
             if isinstance(job, dict)
         }
     ), "no job env may re-derive the venv location"
+
+
+def test_picker_emits_a_bare_suffix_not_an_expanded_runner_path() -> None:
+    """The SC2016 regression: no ``${...}`` expansion, no other job's path.
+
+    pick-runner ran on a different runner than the companion jobs, so baking
+    ``${RUNNER_TEMP}/...`` into its output (single-quoted, hence the literal
+    ShellCheck flagged) could never resolve to the consuming job's job-temp. The
+    output must carry only the shared directory name.
+    """
+    workflow = _load_release_workflow()
+    suffix = _venv_suffix(workflow)
+
+    assert "${" not in suffix, f"pick-runner output embeds an expansion: {suffix!r}"
+    assert "$" not in suffix, f"pick-runner output embeds a variable: {suffix!r}"
+    assert "/" not in suffix, (
+        f"pick-runner output embeds a path, not a shared name: {suffix!r}"
+    )
+
+    # The picker body must not even *run* against $RUNNER_TEMP: it resolves
+    # nothing on the companion jobs' runner. Ignore comment lines, which may
+    # legitimately name the variable to explain why the picker must not use it.
+    picker_body = next(
+        str(step.get("run", ""))
+        for step in workflow["jobs"]["pick-runner"]["steps"]
+        if step.get("id") == "check"
+    )
+    picker_code = "\n".join(
+        line for line in picker_body.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "RUNNER_TEMP" not in picker_code, (
+        "pick-runner must not reference $RUNNER_TEMP in code; it runs on a "
+        "different runner than the companion jobs, so the consuming job resolves it"
+    )
+    # ShellCheck SC2016 fires on ``${...}`` inside single quotes; assert none.
+    single_quoted = re.findall(r"'[^']*'", picker_code)
+    assert not any("${" in chunk or "$" in chunk for chunk in single_quoted), (
+        f"single-quoted expansion(s) remain in the picker body: {single_quoted}"
+    )
+
+
+@pytest.mark.parametrize("job_name", COMPANION_JOBS)
+def test_companion_job_resolves_suffix_against_its_own_runner_temp(
+    job_name: str,
+) -> None:
+    """Each venv reference is a quoted shell path built on the job's own temp.
+
+    Postcondition: every ``needs.pick-runner`` venv expression is immediately
+    preceded by ``"$RUNNER_TEMP/`` inside the raw step text, so the path resolves
+    on that job's runner rather than reusing the picker's (absent) expansion.
+    """
+    workflow = _load_release_workflow()
+    raw_refs = 0
+    for _index, _name, run in _raw_step_texts(workflow["jobs"][job_name]):
+        for match in VENV_EXPR.finditer(run):
+            raw_refs += 1
+            prefix = run[max(0, match.start() - len(JOB_TEMP_PREFIX)) : match.start()]
+            assert prefix == JOB_TEMP_PREFIX, (
+                f"{job_name} references the venv output as {prefix + match.group(0)!r}; "
+                'it must be quoted as "$RUNNER_TEMP/<output>"'
+            )
+    assert raw_refs, f"{job_name} never references the shared venv output"
+    # No step may hard-code a resolved job-temp path (which would be the wrong
+    # runner's) or a second copy of the picker's output token.
+    for _index, _name, run in _raw_step_texts(workflow["jobs"][job_name]):
+        assert SAMPLE_RUNNER_TEMP not in run, (
+            f"{job_name} pastes a resolved runner path into a step"
+        )
 
 
 @pytest.mark.parametrize("job_name", COMPANION_JOBS)
