@@ -41,6 +41,7 @@ from .flow_layout import FlowLayout
 from .layout_model import SourceRef
 from .multiview import bgr_to_pixmap
 from .preview import CameraState, PreviewPanel
+from .session import SessionMedia
 from .simple_steps import (
     AssignmentRow,
     CalibrationEvidence,
@@ -49,6 +50,7 @@ from .simple_steps import (
     SimpleStepsError,
     SimpleStepsSettings,
     assignment_rows,
+    calibration_evidence,
     duplicate_roles,
     load_simple_steps_settings,
     resolve_calibration_verdict,
@@ -488,6 +490,18 @@ class SimplePanel(QWidget):
         assert step is not None  # require() already raised otherwise
         step.set_evidence(evidence)
         self.preview_only = not verdict_may_report_pass(step.verdict())
+
+    def refresh_calibration(self, media: SessionMedia | None) -> None:
+        """Re-derive Step 3 from the session's applied calibration (#16854).
+
+        A session without usable intrinsics keeps the preview-only stamp; the
+        stamp clears only when the evidence resolves to ``PASS``. Degrades to
+        a no-op when Steps 2-3 are unavailable (settings failed to load), so
+        the tile's session refresh never crashes on the labelled page.
+        """
+        if self.calibrate_step is None:
+            return
+        self.set_calibration_evidence(calibration_evidence(media))
 
     def _on_continue_preview(self, verdict: object) -> None:
         """Advance from Step 3 to Record, stamping uncalibrated takes preview-only."""
