@@ -47,6 +47,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Report closing-reference validation
+        # Explicit bash keeps `| tee` from swallowing the module's exit status
+        # (#12963); report-only-ness lives in the module contract, not here.
+        shell: bash
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -61,6 +64,7 @@ jobs:
           fi
           python3 -m shared_scripts.pr_closing_ref | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Report closes-link check (feat/fix PRs)
+        shell: bash
         env:
           ENFORCE_CLOSES: "false"
           PR_TITLE: ${{ github.event.pull_request.title }}

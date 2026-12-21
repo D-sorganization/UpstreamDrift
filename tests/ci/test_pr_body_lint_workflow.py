@@ -288,6 +288,7 @@ def test_caller_passes_the_fleet_workflow_gates() -> None:
     """Reuse the repo's own gates instead of restating their rules here."""
     from scripts.ci.audit_workflow_cancellation_semantics import audit_workflow_file
     from scripts.fork_pr_runner_guard import find_violations
+    from tests.ci.test_workflow_tee_pipefail import find_unsafe_tee_steps
 
     data = _load_workflow()
     _require(
@@ -301,6 +302,10 @@ def test_caller_passes_the_fleet_workflow_gates() -> None:
         violations == [],
         f"fork PRs must not reach a self-hosted runner: {violations}",
     )
+    # #12963: under the implicit bash shell a `| tee` pipeline hides the
+    # module's exit status, which would turn a crash into a green check.
+    unsafe = find_unsafe_tee_steps(data)
+    _require(unsafe == [], f"tee steps must run under pipefail: {unsafe}")
 
 
 def test_contract_fixture_is_bound_to_its_recorded_source() -> None:
