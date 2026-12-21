@@ -1,6 +1,6 @@
-"""Parent-PID watchdog for the hacking-motion sidecar on POSIX (#16853).
+"""Parent-PID watchdog for the wrist-IMU sidecar on POSIX (#16853).
 
-``python -m src.motion_capture.rig.hackmotion.watchdog --parent-pid P
+``python -m src.motion_capture.rig.wrist_imu.watchdog --parent-pid P
 --poll-s S --grace-s G --child-cwd DIR -- COMMAND...`` runs COMMAND (which
 inherits this process's stdin, so the token pipe reaches it) and stops it as
 soon as the rig process P is gone, however the rig ended. The watchdog exits

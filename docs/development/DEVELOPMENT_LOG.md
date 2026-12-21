@@ -1286,7 +1286,7 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Headless capture_rig Step 2/3 readback verifier and preview_only tier lock
 - **Next step:** Shipped in PR #16890.
 
-### DL-#16853 · Capture_Rig: Record --Hackmotion Supervises the Hacking-Motion API V1 Sidecar (Stdin Token, Kill-on-Close Job or Parent-PID Watchdog, Loud Port Collision), Owns Session/Swing UUIDs, Prompts Windowed Wrist Taps and Writes an Imu Manifest Block With Partial_Imu and ADR-0041 Timing Quality
+### DL-#16853 · Capture_Rig: Record --Wrist-Imu Supervises a Local Wrist-IMU Sidecar (Stdin Token, Kill-on-Close Job or Parent-PID Watchdog, Loud Port Collision), Owns Session/Swing UUIDs, Prompts Windowed Wrist Taps and Writes an Imu Manifest Block With Partial_Imu and ADR-0041 Timing Quality
 
 - **State:** shipped
 - **Owner:** unassigned
@@ -1295,8 +1295,8 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **PR:** #16857
 - **Paths:** see #16857
 - **Started:** 2026-12-20
-- **Last verified:** 2026-12-20 (`c15f9436`; collated from changes/16853-hackmotion-supervisor.md)
-- **Summary:** capture_rig: record --hackmotion supervises the hacking-motion API v1 sidecar (stdin token, kill-on-close job or parent-PID watchdog, loud port collision), owns session/swing UUIDs, prompts windowed wrist taps and writes an imu manifest block with partial_imu and ADR-0041 timing quality
+- **Last verified:** 2026-12-20 (`c15f9436`; collated from the #16853 change note)
+- **Summary:** capture_rig: record --wrist-imu supervises a local wrist-IMU sidecar (stdin token, kill-on-close job or parent-PID watchdog, loud port collision), owns session/swing UUIDs, prompts windowed wrist taps and writes an imu manifest block with partial_imu and ADR-0041 timing quality
 - **Next step:** Shipped in PR #16857.
 
 ### DL-#16852 · Capture_Rig P1: Match MLM2PRO Shots to Marked Swings by Host Receipt Time, Delivery Delay Labelled Unknown, Ambiguity Reported Not Guessed

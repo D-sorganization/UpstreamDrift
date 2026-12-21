@@ -1,4 +1,4 @@
-"""The --hackmotion sidecar supervisor: port, token, orphan guard, diagnostics (#16853)."""
+"""The --wrist-imu sidecar supervisor: port, token, orphan guard, diagnostics (#16853)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import time
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.guard import guarded_command
-from src.motion_capture.rig.hackmotion.sidecar import (
+from src.motion_capture.rig.wrist_imu.guard import guarded_command
+from src.motion_capture.rig.wrist_imu.sidecar import (
     PortCollisionError,
     Sidecar,
     SidecarError,
@@ -81,9 +81,9 @@ def test_a_crashed_gui_cannot_orphan_the_sidecar(fake: FakeSidecar) -> None:
         f"""
             import sys, time
             from dataclasses import replace
-            from src.motion_capture.rig.hackmotion.settings import load_hackmotion_settings
-            from src.motion_capture.rig.hackmotion.sidecar import Sidecar
-            settings = replace(load_hackmotion_settings(), port={fake.settings.port})
+            from src.motion_capture.rig.wrist_imu.settings import load_wrist_imu_settings
+            from src.motion_capture.rig.wrist_imu.sidecar import Sidecar
+            settings = replace(load_wrist_imu_settings(), port={fake.settings.port})
             sidecar = Sidecar(settings, command={fake.command()!r}, open_page=lambda _: None)
             sidecar.start()
             sys.stdout.write("ready\\n"); sys.stdout.flush()
@@ -108,20 +108,20 @@ def test_a_crashed_gui_cannot_orphan_the_sidecar(fake: FakeSidecar) -> None:
         proc.wait()
 
 
-def test_default_command_runs_the_hacking_motion_module(fake: FakeSidecar) -> None:
+def test_default_command_runs_the_wrist_imu_sidecar_module(fake: FakeSidecar) -> None:
     cmd = sidecar_command(fake.settings)
-    assert cmd == [sys.executable, "-m", "hacking_motion.app"]
+    assert cmd == [sys.executable, "-m", "wrist_imu_sidecar.app"]
 
 
 def test_windows_uses_a_kill_on_close_job_and_posix_a_watchdog(
     fake: FakeSidecar,
 ) -> None:
-    cmd = ["python", "-m", "hacking_motion.app"]
+    cmd = ["python", "-m", "wrist_imu_sidecar.app"]
     assert guarded_command(cmd, fake.settings, platform="nt") == cmd
     wrapped = guarded_command(cmd, fake.settings, platform="posix")
     assert wrapped[-len(cmd) :] == cmd
     assert str(os.getpid()) in wrapped
-    assert "src.motion_capture.rig.hackmotion.watchdog" in wrapped
+    assert "src.motion_capture.rig.wrist_imu.watchdog" in wrapped
 
 
 def test_tokens_are_random_and_long_enough(fake: FakeSidecar) -> None:

@@ -6,8 +6,8 @@ import math
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.settings import load_hackmotion_settings
-from src.motion_capture.rig.hackmotion.timing import (
+from src.motion_capture.rig.wrist_imu.settings import load_wrist_imu_settings
+from src.motion_capture.rig.wrist_imu.timing import (
     TapWindowDetector,
     TimingQuality,
     assess_timing,
@@ -15,7 +15,7 @@ from src.motion_capture.rig.hackmotion.timing import (
 
 pytestmark = pytest.mark.unit
 
-SETTINGS = load_hackmotion_settings()
+SETTINGS = load_wrist_imu_settings()
 ALIASES = SETTINGS.expected_wrists
 NS = 1_000_000_000
 WINDOW_NS = int(SETTINGS.tap.window_s * NS)

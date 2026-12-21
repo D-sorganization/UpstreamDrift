@@ -19,9 +19,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .settings import HackmotionSettings
+from .settings import WristImuSettings
 
-WATCHDOG_MODULE = "src.motion_capture.rig.hackmotion.watchdog"
+WATCHDOG_MODULE = "src.motion_capture.rig.wrist_imu.watchdog"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 # Win32 API constants (winnt.h); fixed by the OS ABI, not tunables.
@@ -33,7 +33,7 @@ _PROCESS_TERMINATE = 0x0001
 
 def guarded_command(
     command: Sequence[str],
-    settings: HackmotionSettings,
+    settings: WristImuSettings,
     *,
     platform: str = os.name,
     parent_pid: int | None = None,
