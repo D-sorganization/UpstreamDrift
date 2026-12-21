@@ -181,6 +181,13 @@ def test_baseline_needs_only_provenance_and_held_out(
         (lambda b, c: c["pinning"].update(pinned=4.0), "pinned"),
         (lambda b, c: c["pinning"].update(pinned=-1), "pinned"),
         (lambda b, c: c["held_out"].update(marker_rms_mm=float("nan")), "rms"),
+        (lambda b, c: c["held_out"].update(marker_rms_mm=10**400), "rms"),
+        (lambda b, c: b["held_out"].update(marker_rms_mm=10**400), "rms"),
+        (lambda b, c: c["pinning"].update(tolerance_deg=10**400), "tolerance_deg"),
+        (
+            lambda b, c: c["trunk_angle_range_deg"].update(SpineInputX=[0.0, 10**400]),
+            "SpineInputX",
+        ),
         (lambda b, c: b["held_out"].update(marker_rms_mm=-1.0), "rms"),
         (lambda b, c: c["provenance"].update(spec_sha256="xyz"), "spec_sha256"),
         (lambda b, c: c["provenance"].update(main_sha="f" * 64), "main_sha"),
