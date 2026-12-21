@@ -56,6 +56,11 @@ _FORBIDDEN_MARKER_TOKENS = (
 # Vendor prefixes are cut at any path separator so Windows and POSIX captures
 # both reduce to the bare marker name.
 _MARKER_PREFIX_SEPARATORS = (":", "/", "\\")
+# Pops across the iterative header walk. A shared-reference DAG expands to one
+# path per reference chain, so the budget (not a visited set) keeps the depth
+# check exact while bounding the work.
+_MAX_HEADER_NODES = 4096
+_MAX_SUBJECT_TOKEN_LEN = 256
 _DROPPED_HEADER_KEYS = frozenset(
     {
         "SUBJECTS:NAMES",
@@ -269,8 +274,14 @@ def _scrub_headers(raw: object) -> None:
     if raw is None:
         return
     stack: list[tuple[object, int, tuple[int, ...]]] = [(raw, 0, ())]
+    visited = 0
     while stack:
         node, depth, ancestors = stack.pop()
+        visited += 1
+        if visited > _MAX_HEADER_NODES:
+            raise C3DMetadataContractError(
+                f"raw C3D header graph exceeds {_MAX_HEADER_NODES} nodes"
+            )
         if depth > 16:
             raise C3DMetadataContractError("raw C3D header nesting exceeds depth 16")
         if isinstance(node, Mapping):
@@ -464,6 +475,10 @@ class SanitizedC3DMetadataV1:
         object.__setattr__(self, "stature_scale", stature + 0.0)
         object.__setattr__(self, "mass_scale", mass_scale + 0.0)
         digest = self._compute_digest()
+        if not isinstance(self.metadata_sha256, str):
+            raise C3DMetadataTypeError(
+                "metadata_sha256 must be a string", self.metadata_sha256
+            )
         if self.metadata_sha256:
             if not hmac.compare_digest(self.metadata_sha256, digest):
                 raise C3DMetadataContractError(
@@ -612,6 +627,19 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
     if not isinstance(raw_subject_token, str) or not raw_subject_token.strip():
         raise C3DMetadataContractError(
             "raw_subject_token must be a non-empty string", raw_subject_token
+        )
+    if len(raw_subject_token) > _MAX_SUBJECT_TOKEN_LEN:
+        raise C3DMetadataContractError(
+            f"raw_subject_token must be at most {_MAX_SUBJECT_TOKEN_LEN} characters",
+            len(raw_subject_token),
+        )
+    if (
+        trial_tag is not None
+        and trial_id is not None
+        and str(trial_tag).strip() != str(trial_id).strip()
+    ):
+        raise C3DMetadataContractError(
+            "trial_tag and trial_id disagree", (trial_tag, trial_id)
         )
     cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
     baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")

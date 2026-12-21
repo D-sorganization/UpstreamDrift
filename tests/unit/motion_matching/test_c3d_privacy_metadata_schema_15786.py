@@ -151,12 +151,11 @@ def test_private_capture_dir_fails_closed_when_unset_or_in_repo(tmp_path: Path) 
         resolve_private_capture_dir(
             env={"CAPTURE_DATA_DIR": str(in_repo_dir)}, repo_root=repo_root
         )
-    assert (
-        resolve_private_capture_dir(
-            env={"CAPTURE_DATA_DIR": str(ext_dir)}, repo_root=repo_root
-        )
-        == ext_dir.resolve()
+    resolved = resolve_private_capture_dir(
+        env={"CAPTURE_DATA_DIR": str(ext_dir)}, repo_root=repo_root
     )
+    if resolved != ext_dir.resolve():
+        raise AssertionError(f"unexpected resolved capture dir: {resolved}")
 
 
 def test_cmu_gate_forged_digest_and_cyclic_headers() -> None:
@@ -363,9 +362,47 @@ def test_private_capture_dir_rejects_relative_and_repo_containing_paths(
 
 def test_module_contains_zero_bare_asserts_or_prints() -> None:
     tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
-    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
-    assert not [
+    if [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]:
+        raise AssertionError("module must not contain bare assert statements")
+    if [
         n
         for n in ast.walk(tree)
         if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "print"
-    ]
+    ]:
+        raise AssertionError("module must not contain print calls")
+
+
+def test_shared_reference_header_graph_is_bounded() -> None:
+    node: object = [0] * 30
+    for _ in range(6):
+        node = [node] * 30
+    with pytest.raises(C3DMetadataContractError):
+        mod._scrub_headers(node)
+
+
+def test_bytes_metadata_sha256_raises_contract_error() -> None:
+    out = sanitize_and_normalize_c3d_metadata(**_raw_fixture())
+    with pytest.raises(C3DMetadataTypeError):
+        dataclasses.replace(out, metadata_sha256=b"0" * 64)  # type: ignore[arg-type]
+
+
+def test_conflicting_trial_tag_and_trial_id_are_rejected() -> None:
+    with pytest.raises(C3DMetadataContractError):
+        sanitize_and_normalize_c3d_metadata(
+            **_raw_fixture(trial_id="64_07", trial_tag="64_08")
+        )
+    out = sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(trial_id="64_07", trial_tag="64_07")
+    )
+    if out.trial_tag != "64_07":
+        raise AssertionError(f"unexpected trial_tag: {out.trial_tag}")
+
+
+def test_oversized_raw_subject_token_is_rejected() -> None:
+    with pytest.raises(C3DMetadataContractError):
+        sanitize_and_normalize_c3d_metadata(**_raw_fixture(raw_subject_token="A" * 257))
+    out = sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(raw_subject_token="A" * 256)
+    )
+    if not out.subject_hash.startswith("anon_"):
+        raise AssertionError("boundary-length subject token was not hashed")
