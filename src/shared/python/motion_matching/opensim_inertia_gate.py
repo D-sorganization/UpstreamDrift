@@ -615,6 +615,148 @@ def _check_policy(policy: MarkerGatePolicy) -> dict[str, float]:
     }
 
 
+@dataclass(frozen=True)
+class _SegmentResidualStats:
+    """Per-segment residual metrics collected once for one gate evaluation."""
+
+    rms: dict[str, float]
+    peak: dict[str, float]
+    markers: dict[str, int]
+    degenerate: dict[str, bool]
+    values: list[np.ndarray]
+
+
+def _declared_cover(
+    expected_segments: Sequence[str] | None, infer_expected_segments: bool
+) -> tuple[str, ...] | None:
+    """Validate the declared segment cover, or the explicit named opt-out.
+
+    An omitted cover is not evidence that no segment is expected, so it raises
+    unless ``infer_expected_segments`` was passed as a real bool; declaring a
+    cover and opting out at the same time is a contradiction, not a widen.
+    """
+    if expected_segments is None:
+        if not infer_expected_segments:
+            raise MarkerResidualGateError(
+                "segment coverage is undeclared: pass expected_segments, or opt out "
+                "explicitly with infer_expected_segments=True"
+            )
+        return None
+    if isinstance(expected_segments, (str, bytes)) or not isinstance(
+        expected_segments, Sequence
+    ):
+        raise InertiaNumericHygieneError(
+            "expected_segments must be a sequence of names"
+        )
+    expected = tuple(expected_segments)
+    if any(not isinstance(n, str) or not n for n in expected) or len(
+        set(expected)
+    ) != len(expected):
+        raise InertiaNumericHygieneError(
+            "expected segment names must be non-empty and unique"
+        )
+    if infer_expected_segments:
+        raise InertiaNumericHygieneError(
+            "infer_expected_segments is only valid when expected_segments is omitted"
+        )
+    return expected
+
+
+def _segment_stats(
+    segment_residuals_m: Mapping[str, object],
+) -> _SegmentResidualStats:
+    """Reduce every segment residual series to its RMS, peak and degeneracy."""
+    rms: dict[str, float] = {}
+    peak: dict[str, float] = {}
+    markers: dict[str, int] = {}
+    degenerate: dict[str, bool] = {}
+    values: list[np.ndarray] = []
+    for name, series in segment_residuals_m.items():
+        if not isinstance(name, str) or not name:
+            raise InertiaNumericHygieneError("segment names must be non-empty strings")
+        arr, seg_rms = _residual_rms(name, series)
+        rms[name] = seg_rms
+        peak[name] = float(np.max(arr))
+        markers[name] = int(arr.size)
+        degenerate[name] = _residual_is_degenerate(arr)
+        values.append(arr)
+    return _SegmentResidualStats(
+        rms=rms, peak=peak, markers=markers, degenerate=degenerate, values=values
+    )
+
+
+def _event_stats(event_residuals_m: Mapping[str, object]) -> dict[str, float]:
+    """Reduce every swing-event residual series to its RMS, rejecting non-events."""
+    defaults = dict(DEFAULT_EVENT_LIMITS_M)
+    rms: dict[str, float] = {}
+    for name, series in event_residuals_m.items():
+        if not isinstance(name, str) or not name:
+            raise InertiaNumericHygieneError("event names must be non-empty strings")
+        if name not in defaults:
+            raise MarkerResidualGateError(f"unknown swing event: {name!r}")
+        _, evt_rms = _residual_rms(name, series)
+        rms[name] = evt_rms
+    return rms
+
+
+def _segment_failures(
+    stats: _SegmentResidualStats,
+    counts: Mapping[str, int] | None,
+    caps: Mapping[str, float],
+) -> list[str]:
+    """Collect the per-segment RMS, peak, degeneracy and marker-count tokens."""
+    failed: list[str] = []
+    for name in sorted(stats.rms):
+        if not (stats.rms[name] <= caps["segment"]):
+            failed.append(f"SEGMENT_RMS:{name}")
+    for name in sorted(stats.peak):
+        if not (stats.peak[name] <= caps["peak"]):
+            failed.append(f"PEAK_EXCEEDED:{name}")
+    for name in sorted(stats.degenerate):
+        if stats.degenerate[name]:
+            failed.append(f"DEGENERATE_MARKERS:{name}")
+    if counts is not None:
+        for name in sorted(stats.markers):
+            want = counts.get(name)
+            if want is None:
+                continue
+            if stats.markers[name] < want:
+                failed.append(f"MISSING_MARKERS:{name}")
+            elif stats.markers[name] > want:
+                failed.append(f"EXTRA_MARKERS:{name}")
+    return failed
+
+
+def _event_failures(
+    evt_rms: Mapping[str, float], caps: Mapping[str, float]
+) -> list[str]:
+    """Collect the per-event RMS tokens and any omitted declared event."""
+    failed: list[str] = []
+    for name in sorted(evt_rms):
+        if not (evt_rms[name] <= caps[f"event:{name}"]):
+            failed.append(f"EVENT_RMS:{name}")
+    for name in sorted(dict(DEFAULT_EVENT_LIMITS_M)):
+        if name not in evt_rms:
+            failed.append(f"MISSING_EVENT:{name}")
+    return failed
+
+
+def _coverage_failures(
+    seg_rms: Mapping[str, float], expected: tuple[str, ...] | None
+) -> list[str]:
+    """Collect the declared-but-absent and reported-but-undeclared segments."""
+    if expected is None:
+        return []
+    failed: list[str] = []
+    for name in expected:
+        if name not in seg_rms:
+            failed.append(f"MISSING_SEGMENT:{name}")
+    for name in sorted(seg_rms):
+        if name not in expected:
+            failed.append(f"UNEXPECTED_SEGMENT:{name}")
+    return failed
+
+
 def evaluate_marker_residual_gate(
     segment_residuals_m: Mapping[str, object],
     event_residuals_m: Mapping[str, object],
@@ -658,30 +800,7 @@ def evaluate_marker_residual_gate(
         raise InertiaNumericHygieneError("residual inputs must be mappings")
     if not segment_residuals_m:
         raise MarkerResidualGateError("segment residuals must be non-empty")
-    expected: tuple[str, ...] | None = None
-    if expected_segments is not None:
-        if isinstance(expected_segments, (str, bytes)) or not isinstance(
-            expected_segments, Sequence
-        ):
-            raise InertiaNumericHygieneError(
-                "expected_segments must be a sequence of names"
-            )
-        expected = tuple(expected_segments)
-        if any(not isinstance(n, str) or not n for n in expected) or len(
-            set(expected)
-        ) != len(expected):
-            raise InertiaNumericHygieneError(
-                "expected segment names must be non-empty and unique"
-            )
-        if infer_expected_segments:
-            raise InertiaNumericHygieneError(
-                "infer_expected_segments is only valid when expected_segments is omitted"
-            )
-    elif not infer_expected_segments:
-        raise MarkerResidualGateError(
-            "segment coverage is undeclared: pass expected_segments, or opt out "
-            "explicitly with infer_expected_segments=True"
-        )
+    expected = _declared_cover(expected_segments, infer_expected_segments)
     caps = _check_policy(policy if policy is not None else MarkerGatePolicy())
     declared = expected if expected is not None else tuple(segment_residuals_m)
     counts = (
@@ -689,63 +808,15 @@ def evaluate_marker_residual_gate(
         if expected_marker_counts_m is not None
         else None
     )
-    seg_rms: dict[str, float] = {}
-    seg_peak: dict[str, float] = {}
-    seg_markers: dict[str, int] = {}
-    seg_degenerate: dict[str, bool] = {}
-    all_vals: list[np.ndarray] = []
-    for name, values in segment_residuals_m.items():
-        if not isinstance(name, str) or not name:
-            raise InertiaNumericHygieneError("segment names must be non-empty strings")
-        arr, rms = _residual_rms(name, values)
-        seg_rms[name] = rms
-        seg_peak[name] = float(np.max(arr))
-        seg_markers[name] = int(arr.size)
-        seg_degenerate[name] = _residual_is_degenerate(arr)
-        all_vals.append(arr)
-    evt_rms: dict[str, float] = {}
-    defaults = dict(DEFAULT_EVENT_LIMITS_M)
-    for name, values in event_residuals_m.items():
-        if not isinstance(name, str) or not name:
-            raise InertiaNumericHygieneError("event names must be non-empty strings")
-        if name not in defaults:
-            raise MarkerResidualGateError(f"unknown swing event: {name!r}")
-        _, rms = _residual_rms(name, values)
-        evt_rms[name] = rms
-    joined = np.concatenate(all_vals)
+    stats = _segment_stats(segment_residuals_m)
+    evt_rms = _event_stats(event_residuals_m)
+    joined = np.concatenate(stats.values)
     overall = float(np.sqrt(np.mean(joined * joined)))
-    failed: list[str] = []
-    for name in sorted(seg_rms):
-        if not (seg_rms[name] <= caps["segment"]):
-            failed.append(f"SEGMENT_RMS:{name}")
-    for name in sorted(seg_peak):
-        if not (seg_peak[name] <= caps["peak"]):
-            failed.append(f"PEAK_EXCEEDED:{name}")
-    for name in sorted(seg_degenerate):
-        if seg_degenerate[name]:
-            failed.append(f"DEGENERATE_MARKERS:{name}")
-    if counts is not None:
-        for name in sorted(seg_markers):
-            want = counts.get(name)
-            if want is None:
-                continue
-            if seg_markers[name] < want:
-                failed.append(f"MISSING_MARKERS:{name}")
-            elif seg_markers[name] > want:
-                failed.append(f"EXTRA_MARKERS:{name}")
-    for name in sorted(evt_rms):
-        if not (evt_rms[name] <= caps[f"event:{name}"]):
-            failed.append(f"EVENT_RMS:{name}")
-    for name in sorted(defaults):
-        if name not in evt_rms:
-            failed.append(f"MISSING_EVENT:{name}")
-    if expected is not None:
-        for name in expected:
-            if name not in seg_rms:
-                failed.append(f"MISSING_SEGMENT:{name}")
-        for name in sorted(seg_rms):
-            if name not in expected:
-                failed.append(f"UNEXPECTED_SEGMENT:{name}")
+    failed = (
+        _segment_failures(stats, counts, caps)
+        + _event_failures(evt_rms, caps)
+        + _coverage_failures(stats.rms, expected)
+    )
     if not (overall <= caps["overall"]):
         failed.append("OVERALL_RMS")
     failed_t = tuple(failed)
@@ -754,7 +825,7 @@ def evaluate_marker_residual_gate(
     return MarkerGateVerdict(
         passed=passed,
         overall_rms_m=overall,
-        segment_rms_m=MappingProxyType(dict(seg_rms)),
+        segment_rms_m=MappingProxyType(dict(stats.rms)),
         event_rms_m=MappingProxyType(dict(evt_rms)),
         failed_gates=failed_t,
     )
