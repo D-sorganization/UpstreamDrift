@@ -43,6 +43,9 @@ _DEGENERATE_SUPPORT_AREA_RTOL = 1e-12
 #: Numerical-rank slack for the post-Qhull collinearity fallback: the same
 #: rank rule as ``_support_geometry.hull_polygon``, applied to
 #: coordinate-scaled points so 1e308-scale vertices cannot overflow the SVD.
+#: The compared quantity is the second over the first singular value of the
+#: centred coordinate matrix, so crossing it is a *rank* decision made under
+#: this tolerance — never a proof that the points are exactly collinear.
 _COLLINEAR_RANK_RTOL = 1e-12
 
 #: Outside margins are reported as exactly this sentinel: the polygon says
@@ -53,10 +56,12 @@ _MAX_OUTSIDE_MARGIN = 1.0
 class SupportState(StrEnum):
     """What the vertex set proves about support (#16997).
 
-    ``DEGENERATE`` is a measured zero area; ``NO_VERIFIED_HULL`` is missing
-    evidence (a hull that could not be computed). Neither supports anything,
-    but they are different claims, so downstream code can tell a bad pose
-    from a failed construction.
+    ``DEGENERATE`` is a measured area at or below the numerical slack
+    :data:`_DEGENERATE_SUPPORT_AREA_RTOL` — a decision under a tolerance, not a
+    proof that the area is exactly zero. ``NO_VERIFIED_HULL`` is missing
+    evidence (a hull that could not be computed, or a flatness probe that could
+    not run). Neither supports anything, but they are different claims, so
+    downstream code can tell a bad pose from a failed construction.
     """
 
     SUPPORTING = "supporting"
@@ -71,11 +76,15 @@ class HullFailure(StrEnum):
     discarded. ``QHULL_REJECTED`` and ``INVALID_POINTS`` mean a hull was
     attempted and its result was dropped; the polygon stays unsupported, but
     the caller can now tell that drop apart from a deliberate declaration.
+    ``RANK_PROBE_FAILED`` is the weaker claim of all: the hull was refused and
+    the fallback that would have classified the set could not run, so neither
+    an area nor a degeneracy is known.
     """
 
     NOT_ATTEMPTED = "not_attempted"
     QHULL_REJECTED = "qhull_rejected"
     INVALID_POINTS = "invalid_points"
+    RANK_PROBE_FAILED = "rank_probe_failed"
 
 
 def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
@@ -137,11 +146,17 @@ def _spans_area(points: np.ndarray) -> bool:
     ``_support_geometry.hull_polygon``.
 
     This is a tolerance-based numerical rank, not an exact collinearity
-    test: the set is flat when the second singular value is at most
-    ``_COLLINEAR_RANK_RTOL`` times the first. A nearly-collinear set inside
-    that slack is treated as spanning area, and one just outside it as flat.
-    "Rank deficient" here always means "below the numerical tolerance",
-    never "exactly singular".
+    test: the singular values of the centred coordinates are taken and the set
+    is flat when the second is at most ``_COLLINEAR_RANK_RTOL`` times the
+    first. A nearly-collinear set inside that slack is treated as spanning
+    area, and one just outside it as flat. "Rank deficient" here always means
+    "below the numerical tolerance", never "exactly singular".
+
+    Raises:
+        np.linalg.LinAlgError: when the SVD does not converge, so no rank
+            answer exists. Callers must treat that as missing evidence, never
+            as a flat set: :func:`_verified_hull` maps it to
+            :attr:`HullFailure.RANK_PROBE_FAILED`.
     """
     distinct = np.unique(points, axis=0)
     if len(distinct) < 3:
@@ -157,9 +172,14 @@ def _verified_hull(
     """Return the ordered hull of *vertices*, or a typed failure.
 
     Postcondition: a success is an ordered (counter-clockwise) convex vertex
-    list; a ``QhullError`` on a set that spans no area keeps a canonical
-    (sorted, unique) flat list, because that is a measured zero area rather
-    than missing evidence; any other rejection returns ``([], failure)``.
+    list. A ``QhullError`` is split by what the fallback can measure: when the
+    numerical rank probe answers "flat" (second singular value at or below
+    ``_COLLINEAR_RANK_RTOL`` times the first, per :func:`_spans_area` — a
+    tolerance-bound rank loss, not exact collinearity), the canonical (sorted,
+    unique) flat list is kept with no failure, because the probe reached an
+    answer; when the probe cannot run, or it reports full rank while Qhull
+    still refused, the result is ``([], failure)``. No documented Qhull or
+    rank-probe failure escapes this function as an exception.
     """
     if len(vertices) < 3:
         return vertices, None
@@ -169,7 +189,16 @@ def _verified_hull(
     try:
         hull = ConvexHull(scaled)
     except QhullError:
-        if not _spans_area(scaled):
+        try:
+            spans = _spans_area(scaled)
+        except np.linalg.LinAlgError:
+            logger.warning(
+                "support hull unavailable: reason=%s points=%d",
+                HullFailure.RANK_PROBE_FAILED.value,
+                len(vertices),
+            )
+            return [], HullFailure.RANK_PROBE_FAILED
+        if not spans:
             unique = np.unique(points, axis=0)
             return [(float(x), float(y)) for x, y in unique], None
         logger.warning(
@@ -226,9 +255,10 @@ class SupportPolygon:
         """Validate the vertex set, then normalise it to its convex hull.
 
         Postconditions: ``vertices`` is a tuple holding the ordered convex
-        hull (or the canonical sorted flat sequence for a measured zero area,
-        or empty for an unverified hull); ``hull_failure`` is a
-        :class:`HullFailure` exactly when no hull was verified.
+        hull, the canonical sorted flat sequence for a set the rank probe
+        called numerically flat, or empty for an unverified hull;
+        ``hull_failure`` is a :class:`HullFailure` exactly when no hull was
+        verified.
         """
         if not isinstance(self.hull_verified, bool):
             raise PreconditionError("hull_verified must be a bool", self.hull_verified)
@@ -334,9 +364,12 @@ class SupportPolygon:
         Every point is validated by :func:`require_xy` before NumPy or Qhull
         sees it. The constructor then owns the one hull rule, so this factory
         and direct construction cannot disagree. A hull that Qhull rejects
-        yields a polygon in the ``NO_VERIFIED_HULL`` state (no vertices)
-        carrying a typed :class:`HullFailure`, never the raw unordered points
-        and never a claim of zero physical area.
+        yields either a numerically flat vertex set in the ``DEGENERATE``
+        state (the rank probe answered, under
+        :data:`_COLLINEAR_RANK_RTOL` — a numerical rank loss, not exact
+        collinearity) or a polygon in the ``NO_VERIFIED_HULL`` state carrying a
+        typed :class:`HullFailure`. Never the raw unordered points, and never a
+        claim of zero physical area that nothing measured.
         """
         if isinstance(points, (str, bytes)) or not isinstance(points, Iterable):
             raise PreconditionError(

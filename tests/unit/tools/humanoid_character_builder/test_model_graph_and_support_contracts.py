@@ -510,11 +510,12 @@ def test_forced_hull_failure_is_no_verified_hull(
 
 
 def test_no_verified_hull_is_not_a_zero_area_polygon() -> None:
-    """Missing evidence and a measured zero area are different, named states.
+    """Missing evidence and a measured flat area are different, named states.
 
     A failed hull must not masquerade as a physically flat support set: the
-    first says "we could not decide", the second says "we decided: no area".
-    Both support nothing, but downstream code acts on them differently.
+    first says "we could not decide", the second says "we measured an area at
+    or below the numerical slack". Both support nothing, but downstream code
+    acts on them differently.
     """
     unverified = SupportPolygon([], hull_verified=False)
     zero_area = SupportPolygon([])
@@ -619,7 +620,7 @@ def test_static_stability_tells_unverified_hull_from_degenerate(
 
     Both results are unsupported with the same margin, so the shared
     ``is_stable``/``margin`` fields cannot distinguish them; the state and the
-    typed failure must. A measured zero area is a bad pose, a dropped hull is
+    typed failure must. A measured flat area is a bad pose, a dropped hull is
     missing evidence.
     """
 
@@ -756,15 +757,124 @@ def test_degenerate_slack_compares_area_not_twice_area(
 def test_collinear_hull_rejection_is_a_measured_degeneracy() -> None:
     """A flat set Qhull refuses is DEGENERATE, not missing evidence.
 
-    The area rule can measure a collinear set without a hull, so a Qhull
-    refusal on flat input is not "we could not decide". This pins the
-    conflict resolution against the earlier expectation of
-    ``NO_VERIFIED_HULL`` for exactly collinear points.
+    The rank probe answers for a numerically flat set (second singular value
+    at or below ``_COLLINEAR_RANK_RTOL`` times the first, per
+    :func:`_spans_area`), so a Qhull refusal on it is a measurement, not
+    "we could not decide". This pins the conflict resolution against the
+    earlier expectation of ``NO_VERIFIED_HULL`` for a collinear point set.
     """
     polygon = SupportPolygon.from_points([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
 
     assert polygon.state is SupportState.DEGENERATE
     assert polygon.hull_failure is None
+
+
+def test_rank_probe_answering_flat_is_measured_not_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused hull on a set the probe *can* call flat stays DEGENERATE.
+
+    Counterpart to :func:`test_svd_rank_probe_failure_is_typed_unverified`:
+    both inject the same Qhull refusal, and only the rank probe's answer
+    differs. Flat is a geometric conclusion (the vertex set is kept as a
+    canonical flat list and the area rule reads it), so the polygon must not
+    be filed under missing evidence; unanswerable is not a conclusion.
+
+    The rank decision is numerical at ``_COLLINEAR_RANK_RTOL``, not a proof of
+    exact collinearity — that is why an answered probe and a failed one are
+    different outcomes.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("nearly singular")
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+
+    polygon = SupportPolygon.from_points([(0.0, 0.0), (2.0, 0.0), (1.0, 0.0)])
+
+    assert polygon.state is SupportState.DEGENERATE
+    assert polygon.hull_verified is True
+    assert polygon.hull_failure is None
+    assert polygon.vertices == ((0.0, 0.0), (1.0, 0.0), (2.0, 0.0))
+    assert polygon.contains((1.0, 0.0)) is False
+    assert polygon.distance_to_edge((1.0, 0.0)) == -1.0
+
+
+def test_svd_rank_probe_failure_is_typed_unverified(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A rank probe that cannot run yields a typed unverified polygon, not a raise.
+
+    NumPy reports a non-converging SVD with ``LinAlgError``. That is missing
+    evidence: the polygon must be ``NO_VERIFIED_HULL`` carrying its own
+    :class:`HullFailure`, never ``DEGENERATE`` (which asserts the vertex set
+    encloses no area) and never an exception (which leaves the caller nothing
+    to act on). Construction always returns a value.
+
+    Pre-fix failure: ``LinAlgError`` escaped ``SupportPolygon.from_points``, so
+    a static-stability check aborted with a NumPy traceback instead of
+    returning a ``StabilityResult``.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("nearly singular")
+
+    def _refuse_probe(*_args: object, **_kwargs: object) -> np.ndarray:
+        raise np.linalg.LinAlgError("SVD did not converge")
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+    monkeypatch.setattr(support_polygon_module.np.linalg, "svd", _refuse_probe)
+    with caplog.at_level(logging.WARNING, logger=support_polygon_module.__name__):
+        polygon = SupportPolygon.from_points([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
+
+    assert polygon.state is SupportState.NO_VERIFIED_HULL
+    assert polygon.hull_verified is False
+    assert polygon.hull_failure is HullFailure.RANK_PROBE_FAILED
+    assert polygon.vertices == ()
+    assert polygon.contains((0.0, 0.0)) is False
+    assert polygon.distance_to_edge((0.0, 0.0)) == -1.0
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 1
+    message = messages[0]
+    assert "reason=rank_probe_failed" in message
+    assert "points=3" in message
+    assert len(message) < 120
+    assert "converge" not in message and "SVD" not in message
+
+
+def test_static_stability_reports_a_failed_rank_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The consumer distinguishes an unanswerable probe from a flat footprint.
+
+    Three unsupported cases must stay three: Qhull rejecting a set that spans
+    area, the rank probe failing, and a genuinely flat pose. Only the last is
+    ``DEGENERATE``; the probe failure is missing evidence with its own typed
+    reason, and the check returns a result instead of raising.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("nearly singular")
+
+    def _refuse_probe(*_args: object, **_kwargs: object) -> np.ndarray:
+        raise np.linalg.LinAlgError("SVD did not converge")
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+    monkeypatch.setattr(support_polygon_module.np.linalg, "svd", _refuse_probe)
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
+
+    probe_failed = PhysicsValidator().check_static_stability(model)
+    monkeypatch.undo()
+    flat_pose = PhysicsValidator().check_static_stability(_collinear_foot_model())
+
+    assert probe_failed.is_stable is flat_pose.is_stable is False
+    assert probe_failed.margin == flat_pose.margin == -1.0
+    assert probe_failed.support_state is SupportState.NO_VERIFIED_HULL
+    assert probe_failed.hull_failure is HullFailure.RANK_PROBE_FAILED
+    assert flat_pose.support_state is SupportState.DEGENERATE
+    assert flat_pose.hull_failure is None
 
 
 @pytest.mark.parametrize(
