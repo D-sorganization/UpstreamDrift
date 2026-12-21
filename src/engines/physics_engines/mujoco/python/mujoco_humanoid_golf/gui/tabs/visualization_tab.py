@@ -1040,16 +1040,22 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         require(self.sim_widget is not None, "sim_widget is set")
         self.sim_widget.reset_swing_plane()
 
-    def on_change_body_color(self) -> None:
-        """Handle body color change."""
-        require(self.sim_widget is not None, "sim_widget is set")
+    def _selected_body_name(self) -> str | None:
+        """Return the selected body name with any ``"ID: "`` prefix stripped."""
         body_name = self.viz_body_combo.currentText()
         if not body_name:
-            return
-
+            return None
         # Split ID from name if needed (format "ID: Name")
         if ": " in body_name:
             body_name = body_name.split(": ", 1)[1]
+        return body_name
+
+    def on_change_body_color(self) -> None:
+        """Handle body color change."""
+        require(self.sim_widget is not None, "sim_widget is set")
+        body_name = self._selected_body_name()
+        if not body_name:
+            return
 
         color = QtWidgets.QColorDialog.getColor(
             QtCore.Qt.GlobalColor.white,
@@ -1068,11 +1074,9 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
     def on_reset_body_color(self) -> None:
         """Handle body color reset."""
         require(self.sim_widget is not None, "sim_widget is set")
-        body_name = self.viz_body_combo.currentText()
+        body_name = self._selected_body_name()
         if not body_name:
             return
-        if ": " in body_name:
-            body_name = body_name.split(": ", 1)[1]
 
         self.sim_widget.reset_body_color(body_name)
 
