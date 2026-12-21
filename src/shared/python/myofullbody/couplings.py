@@ -51,16 +51,16 @@ class JointCoupling:
         """
         import mujoco
 
+        # Plain ints: a NumPy scalar tested with ``in`` against MuJoCo enum members
+        # is never equal on some NumPy/MuJoCo pairs, refusing every joint (#16153).
+        one_dof = {int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)}
         rows: dict[int, tuple[int, np.ndarray]] = {}
         for e in range(model.neq):
-            if model.eq_type[e] != mujoco.mjtEq.mjEQ_JOINT:
+            if int(model.eq_type[e]) != int(mujoco.mjtEq.mjEQ_JOINT):
                 continue
             dep, drv = int(model.eq_obj1id[e]), int(model.eq_obj2id[e])
             for joint in (dep, drv):
-                if joint >= 0 and model.jnt_type[joint] not in (
-                    mujoco.mjtJoint.mjJNT_HINGE,
-                    mujoco.mjtJoint.mjJNT_SLIDE,
-                ):
+                if joint >= 0 and int(model.jnt_type[joint]) not in one_dof:
                     raise ValueError("joint equalities must couple 1-DOF joints")
             adr = int(model.jnt_qposadr[dep])
             src = int(model.jnt_qposadr[drv]) if drv >= 0 else -1
