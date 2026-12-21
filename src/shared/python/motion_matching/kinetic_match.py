@@ -490,7 +490,8 @@ def _tracking_errors(
     joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
     pelvis = np.linalg.norm(error[:, :3], axis=1)
     turned = Rotation.from_euler("XYZ", actual[:, 3:6])
-    turn = (Rotation.from_euler("XYZ", target[:, 3:6]).inv() * turned).magnitude()
+    relative = Rotation.from_euler("XYZ", target[:, 3:6]).inv() * turned
+    turn = np.atleast_1d(relative.magnitude())
     return joint, pelvis, turn
 
 
