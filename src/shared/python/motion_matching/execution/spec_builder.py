@@ -952,6 +952,8 @@ def compose_anthropometric_document(
         trunk_scale=float(kwargs.get("trunk_scale", 1.0)),
         arm_scale=float(kwargs.get("arm_scale", 1.0)),
         shoulder_scale=float(kwargs.get("shoulder_scale", 1.0)),
+        upper_arm_scale=kwargs.get("upper_arm_scale"),
+        forearm_scale=kwargs.get("forearm_scale"),
         club=club_spec,
         grip_roll_deg=float(kwargs.get("grip_roll_deg", 0.0)),
         grip_rotation_deg={
@@ -1155,6 +1157,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if flags and args.club != flags["club"]:
         parser.error(f"--club must be the preset's {flags['club']!r}")
+    if flags and args.arm_scale != flags["arm_scale"]:  # the explicit flag wins
+        preset.update(upper_arm_scale=None, forearm_scale=None)
     build_anthropometric_spec(
         native_path=args.native,
         osim_path=args.osim,
