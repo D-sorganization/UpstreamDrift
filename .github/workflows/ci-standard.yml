@@ -398,19 +398,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+      # Canary for #17003: this is the only workflow that seeds, and the only
+      # lane it touches is this job. The script copies or reflinks the approved
+      # interpreter into a staging path, runs it there against
+      # scripts/ci/python_toolcache_seed_manifest.txt, and only then publishes
+      # the tree plus its completion marker with one atomic rename. It exits
+      # non-zero with a PREREQUISITE MISSING message instead of letting
+      # setup-python fall back to a network download unnoticed. No hard links.
+      - name: Seed job-local Python tool cache (canary)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/ci/seed_python_tool_cache.sh
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -793,15 +795,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -1071,15 +1064,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -1398,15 +1382,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -1566,15 +1541,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
             echo "RUNNER_TOOL_CACHE=$RUNNER_TEMP/hostedtoolcache" >> "$GITHUB_ENV"
@@ -2183,15 +2149,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -2277,15 +2234,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -2428,15 +2376,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -3017,15 +2956,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -3105,15 +3035,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -3230,15 +3151,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -3595,15 +3507,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -3836,15 +3739,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -4101,15 +3995,6 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
@@ -4326,15 +4211,6 @@ jobs:
         if: runner.os != 'Windows' && steps.rust-wheel-parity-changes.outputs.has_changes == 'true'
         shell: bash
         run: |
-          # Seed the job-local cache from the persistent runner cache with hard
-          # links: keeps per-job isolation while pinned Python versions resolve on
-          # self-hosted runners (no hosted fallback).
-          _src_tc="${RUNNER_TOOL_CACHE:-${RUNNER_WORKSPACE}/../_tool}"
-          _dst_tc="${RUNNER_TEMP}/hostedtoolcache"
-          if [ -d "$_src_tc" ] && [ "$_src_tc" != "$_dst_tc" ]; then
-            mkdir -p "$_dst_tc"
-            cp -al "$_src_tc"/. "$_dst_tc"/ 2>/dev/null || true
-          fi
           if [ -f /.dockerenv ]; then
             echo "Running inside Docker container. Redirecting tool cache to private temp directory..."
             mkdir -p "$RUNNER_TEMP/hostedtoolcache"
