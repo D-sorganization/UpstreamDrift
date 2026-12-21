@@ -88,15 +88,45 @@ def _truthy(value: Any) -> bool:
     return value not in _FALSY
 
 
+def _to_number(value: Any) -> float:
+    """Cast one operand the way GitHub loose equality casts it to a number."""
+    if value is None:
+        return 0.0
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        if value == "":
+            return 0.0
+        if value.strip().casefold() in {"inf", "infinity", "nan", "+inf", "-inf"}:
+            return float("nan")
+        try:
+            return float(value)
+        except ValueError:
+            return float("nan")
+    return float("nan")
+
+
+def _same_type(left: Any, right: Any) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool)
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return True
+    return type(left) is type(right)
+
+
 def _equal(left: Any, right: Any, *, negate: bool) -> bool:
     if isinstance(left, str) and isinstance(right, str):
-        # GitHub compares two strings case-sensitively.
+        # GitHub ignores case when comparing strings.
+        result = left.casefold() == right.casefold()
+    elif _same_type(left, right):
         result = left == right
-    elif isinstance(left, str) or isinstance(right, str):
-        # Mixed bool/number-vs-string comparisons cast the non-string side.
-        result = str(left).lower() == str(right).lower()
     else:
-        result = left == right
+        # GitHub performs loose equality: mismatched types are coerced to
+        # numbers (null -> 0, true -> 1, false -> 0, string -> parsed JSON
+        # number or NaN, empty string -> 0). NaN never equals anything.
+        result = _to_number(left) == _to_number(right)
     return result != negate
 
 
@@ -199,7 +229,17 @@ def resolve_runner(
     documented contexts. Postcondition: a single non-empty label string.
     Raises: ``ExpressionError`` for anything outside the supported subset,
     including list-valued ``runs-on`` (which needs the job context to rank).
+    Raises: ``TypeError`` when a context argument has the wrong type; bool,
+    numbers (including NaN/inf) and strings are never silently coerced into
+    one another at this boundary.
     """
+    if not isinstance(private, bool):
+        raise TypeError(f"private must be a bool, got {type(private).__name__}")
+    if ci_runner_mode is not None and not isinstance(ci_runner_mode, str):
+        raise TypeError(
+            "ci_runner_mode must be a string or None, "
+            f"got {type(ci_runner_mode).__name__}"
+        )
     if isinstance(runs_on, list):
         raise ExpressionError("list-valued runs-on cannot be reduced to one label")
     if not isinstance(runs_on, str) or not runs_on.strip():

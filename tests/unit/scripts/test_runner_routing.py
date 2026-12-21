@@ -18,6 +18,10 @@ OPT_IN = (
     "private, mode",
     [
         (False, "hosted"),
+        # GitHub ignores case when comparing strings, so any casing of the
+        # opt-in value is the same explicit opt-in GitHub would evaluate.
+        (False, "Hosted"),
+        (False, "HOSTED"),
     ],
 )
 def test_opt_in_expression_reaches_hosted_only_on_explicit_hosted(
@@ -35,8 +39,6 @@ def test_opt_in_expression_reaches_hosted_only_on_explicit_hosted(
         (False, ""),
         (False, None),
         (False, "auto"),
-        (False, "Hosted"),
-        (False, "HOSTED"),
         (False, "hosted other"),
         (True, "hosted"),
         (True, ""),
@@ -60,8 +62,14 @@ def test_literal_hosted_label_passes_through() -> None:
     )
 
 
-def test_equality_comparison_is_case_sensitive_for_two_strings() -> None:
-    assert resolve_runner(OPT_IN, private=False, ci_runner_mode="HOSTED") != (
+def test_equality_comparison_ignores_case_for_two_strings() -> None:
+    # GitHub docs ("Operators"): "GitHub ignores case when comparing
+    # strings." The evaluator must reproduce that, not invent case-sensitive
+    # equality that GitHub does not have.
+    assert resolve_runner(OPT_IN, private=False, ci_runner_mode="HOSTED") == (
+        "ubuntu-latest"
+    )
+    assert resolve_runner(OPT_IN, private=False, ci_runner_mode="Hosted") == (
         "ubuntu-latest"
     )
 
@@ -86,7 +94,31 @@ def test_not_equal_operator_is_supported() -> None:
 
 
 def test_boolean_context_compared_against_string_literal() -> None:
-    assert resolve_runner("${{ github.event.repository.private == 'true' && 'p' || 'l' }}", private=True) == "p"  # fmt: skip
+    # GitHub loose equality coerces mismatched types to numbers: 'true'
+    # parses to NaN, so True == 'true' is false; True == '1' is true.
+    assert resolve_runner("${{ github.event.repository.private == 'true' && 'p' || 'l' }}", private=True) == "l"  # fmt: skip
+    assert resolve_runner("${{ github.event.repository.private == '1' && 'p' || 'l' }}", private=True) == "p"  # fmt: skip
+    assert resolve_runner("${{ github.event.repository.private == '' && 'p' || 'l' }}", private=False) == "p"  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "private, mode",
+    [
+        (1, "hosted"),
+        (0, "hosted"),
+        ("false", "hosted"),
+        (None, "hosted"),
+        (False, True),
+        (False, 1),
+        (False, 1.5),
+        (False, float("nan")),
+        (False, float("inf")),
+    ],
+)
+def test_wrong_typed_context_values_raise(private: object, mode: object) -> None:
+    """Bool/number/str confusion at the boundary raises, never coerces."""
+    with pytest.raises(TypeError):
+        resolve_runner(OPT_IN, private=private, ci_runner_mode=mode)  # type: ignore[arg-type]
 
 
 def test_numeric_literal_is_parsed() -> None:

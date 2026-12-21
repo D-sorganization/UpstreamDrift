@@ -2,7 +2,9 @@
 
 Every job this lane routes resolves through the *opt-in* expression: a run
 lands on ``ubuntu-latest`` only when the repository is public **and**
-``vars.CI_RUNNER_MODE`` is exactly ``hosted``. Unset, unknown, ``local`` and
+``vars.CI_RUNNER_MODE`` equals ``hosted`` (GitHub string comparison ignores
+case, so any casing of that value is the same opt-in). Unset, unknown,
+``local`` and
 private-repo runs all resolve to the approved local lane
 (``d-sorg-fleet-docker``), so merging a routing change can never move a job
 off the fleet by default; setting the repository variable to ``hosted`` is
@@ -96,14 +98,13 @@ GUARD_CANARY_FILES = frozenset(
 )
 
 #: (private, CI_RUNNER_MODE) branches that must ALL stay on the local lane.
-#: Only public + exactly ``hosted`` may take the hosted branch.
+#: Only public + ``hosted`` (any casing; GitHub ignores case) may take the
+#: hosted branch.
 _STAY_LOCAL_MATRIX: list[tuple[bool, str | None]] = [
     (False, None),
     (False, ""),
     (False, "local"),
     (False, "auto"),
-    (False, "Hosted"),
-    (False, "HOSTED"),
     (False, "hosted-but-typoed"),
     (True, None),
     (True, "local"),
