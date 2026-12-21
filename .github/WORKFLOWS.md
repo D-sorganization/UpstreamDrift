@@ -16,10 +16,14 @@ is an explicit no-op job). It checks out only the PR **base** commit
 (`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
 that trusted tree, so PR head code never executes; PR title, body, labels and
 author reach the step as `env:` data. Read-only `contents` permission, no secrets,
-and every verdict is a warning, never a failing check. A base commit without the
-vendored module, a module the runner cannot locate and a module that raises on
-import are three different messages, each with the underlying error attached
-(#16960). Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
+and every verdict is a warning, never a failing check. The module probe reports
+five tagged states, five messages, each with the underlying error attached: no
+file on the base commit (`outcome=absent_from_base`, the expected skip), no
+interpreter, a module the interpreter cannot resolve, a dependency missing from
+the runner (`outcome=missing_dependency`, an environment fault) and a module that
+raises on import (`outcome=import_defect`, a defect in that module). The last two
+never share a line, so broken code cannot be filed as "not present" (#16960).
+Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
 (#16993 decision shape); an unset or unknown value is refused in the job summary
 with the accepted values named instead of being guessed silently. ✅ Safe
 (report-only; RM #2427, #16960).

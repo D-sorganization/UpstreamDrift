@@ -931,19 +931,28 @@ def _summary(workdir: Path) -> str:
     return summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
 
-# --- Four base-file states, four messages -----------------------------------
+# --- Five probe states, five messages ---------------------------------------
 #
 # The caller used to write, for each vendored module:
 #
 #     if ! python3 -c "import shared_scripts.pr_closing_ref" 2>/dev/null; then
 #       echo "::warning::... is not on the base branch yet; report-only skip"
 #
-# One branch then covered three different states: the base commit genuinely has
-# no such file (a legitimate report-only skip), the file is on the base commit
-# but the interpreter cannot locate it as an installed module, and the module is
-# importable but raises while running. The last two are real breakage: each must
-# say which it is and attach the underlying error, because a skip that always
-# reads "not vendored yet" hides breakage behind an expected warning (#16960).
+# One branch covered states that need different responses. Splitting the file,
+# interpreter, resolution and execution guards made four messages, but one of
+# them still told three stories (#16960 review):
+#
+# * the base module file is genuinely absent -- expected, documented skip;
+# * the base module is on the base commit and raises while importing -- a real
+#   defect in that module, which someone has to fix;
+# * a dependency of the base module is missing -- an environment fault on the
+#   runner, which someone has to provision.
+#
+# A reader could not tell which happened and neither could the code, so a broken
+# import kept being reported as "not present" and ignored. Each state now owns a
+# typed outcome token and its own sentence, and the tests below pin the
+# exclusivity of that mapping: exactly one outcome per run, the underlying error
+# attached, and a healthy module that reports no outcome at all.
 
 MODULE_STEP_NAMES = {
     "shared_scripts.pr_closing_ref": "Report closing-reference validation",
@@ -952,7 +961,51 @@ MODULE_STEP_NAMES = {
 ABSENT_FROM_BASE = "is not on the base commit"
 NOT_IMPORTABLE = "cannot be found as an installed module"
 NO_INTERPRETER = "no python3 interpreter is available"
+MISSING_DEPENDENCY = "a dependency it imports is missing from this runner"
 RAISED_ON_IMPORT = "raised on import"
+
+#: outcome token -> the phrase that must carry it. Every probe message names
+#: exactly one; two in one message is a state conflated again, and none is the
+#: happy path where the vendored lint actually ran.
+PROBE_OUTCOMES = {
+    "absent_from_base": ABSENT_FROM_BASE,
+    "no_interpreter": NO_INTERPRETER,
+    "unresolved_module": NOT_IMPORTABLE,
+    "missing_dependency": MISSING_DEPENDENCY,
+    "import_defect": RAISED_ON_IMPORT,
+}
+
+
+def _assert_only_outcome(reported: str, expected: str) -> None:
+    """Pin one probe run to exactly one typed outcome."""
+    _require(
+        expected in PROBE_OUTCOMES,
+        f"{expected!r} is not an outcome the tests know",
+    )
+    _require(
+        f"outcome={expected}" in reported,
+        f"the probe must tag the run outcome={expected}: {reported}",
+    )
+    _require(
+        PROBE_OUTCOMES[expected] in reported,
+        f"outcome={expected} must say {PROBE_OUTCOMES[expected]!r}: {reported}",
+    )
+    for other, phrase in PROBE_OUTCOMES.items():
+        if other == expected:
+            continue
+        _require(
+            f"outcome={other}" not in reported and phrase not in reported,
+            f"outcome={expected} must not also claim {other!r}: {reported}",
+        )
+
+
+def _assert_no_outcome(reported: str) -> None:
+    """A module that ran cleanly must not be talked about as skipped at all."""
+    for outcome, phrase in PROBE_OUTCOMES.items():
+        _require(
+            f"outcome={outcome}" not in reported and phrase not in reported,
+            f"a healthy module must not claim {outcome!r}: {reported}",
+        )
 
 
 def _fake_base_tree(
@@ -996,32 +1049,28 @@ def test_a_missing_base_file_says_the_base_file_is_missing(
         f"an absent module must stay report-only: {reported}{result.stderr}",
     )
     _require(
-        ABSENT_FROM_BASE in reported and module in reported,
-        f"the absent-file branch must name the module and the base commit: {reported}",
+        module in reported,
+        f"the absent-file branch must name the module: {reported}",
     )
-    for other in (NOT_IMPORTABLE, NO_INTERPRETER, RAISED_ON_IMPORT):
-        _require(
-            other not in reported,
-            f"a missing base file must not also claim {other!r}: {reported}",
-        )
+    _assert_only_outcome(reported, "absent_from_base")
     _require(
         ABSENT_FROM_BASE in _summary(tmp_path),
         "the skip must reach the job summary, not only the step log",
     )
 
 
-#: Two ways a module on the base commit still cannot be resolved: the package
-#: does not expose it on its search path, and the package itself fails to
-#: import. Both are the caller's "cannot be found" state, never "absent" and
-#: never "raised", and each must carry the underlying detail.
+#: A module file is on the base commit and the import system still cannot
+#: resolve it: the package exists but hides the module, or the exception names
+#: the target's own ancestry. This is neither an absent base file nor a module
+#: that raised, and it is specifically not a dependency gap -- the name in the
+#: exception is what separates the two.
 NOT_IMPORTABLE_FIXTURES = [
     pytest.param("__path__ = []\n", "no module spec", id="empty-package-path"),
     pytest.param(
         "raise ModuleNotFoundError("
-        "\"No module named 'shared_scripts.native_dependency'\", "
-        "name='shared_scripts.native_dependency')\n",
+        "\"No module named 'shared_scripts'\", name='shared_scripts')\n",
         "ModuleNotFoundError",
-        id="package-import-fails",
+        id="package-itself-unresolvable",
     ),
 ]
 
@@ -1051,40 +1100,81 @@ def test_a_module_that_cannot_be_imported_says_so(
         result.returncode == 0,
         f"an unimportable module must stay report-only: {reported}{result.stderr}",
     )
-    _require(
-        NOT_IMPORTABLE in reported,
-        f"the step must say the installed script cannot be found: {reported}",
-    )
-    _require(
-        ABSENT_FROM_BASE not in reported,
-        f"the file is on the base commit; the absent-file branch may not fire: {reported}",
-    )
-    _require(
-        RAISED_ON_IMPORT not in reported,
-        f"an unlocatable module is not a module that raised: {reported}",
-    )
+    _assert_only_outcome(reported, "unresolved_module")
     _require(
         module in reported and fingerprint in reported,
         f"the underlying resolution failure {fingerprint!r} must be attached: {reported}",
     )
 
 
+#: A dependency of the base module is what is absent here. The exception family
+#: is the same one a broken module raises, so the probe has to read the missing
+#: name to keep an environment fault out of the defect message. It surfaces on
+#: two paths: the module body imports it, or the package import does.
+MISSING_DEPENDENCY_CASES = [
+    pytest.param(
+        "import a_dependency_that_is_not_installed\n",
+        "",
+        "a_dependency_that_is_not_installed",
+        id="module-body-imports-it",
+    ),
+    pytest.param(
+        'print("MODULE RAN")\n',
+        "raise ModuleNotFoundError("
+        "\"No module named 'shared_scripts.native_dependency'\", "
+        "name='shared_scripts.native_dependency')\n",
+        "shared_scripts.native_dependency",
+        id="package-imports-it",
+    ),
+]
+
+
 @pytest.mark.parametrize(
-    "module,step_name,source,fingerprint",
-    [
-        (module, step, 'raise RuntimeError("boom")\n', "RuntimeError: boom")
-        for module, step in MODULE_STEP_NAMES.items()
-    ]
-    + [
-        (
-            module,
-            step,
-            "import a_dependency_that_is_not_installed\n",
-            "a_dependency_that_is_not_installed",
-        )
-        for module, step in MODULE_STEP_NAMES.items()
-    ],
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
 )
+@pytest.mark.parametrize("source,init_source,fingerprint", MISSING_DEPENDENCY_CASES)
+def test_a_missing_dependency_is_an_environment_fault_not_a_defect(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+    source: str,
+    init_source: str,
+    fingerprint: str,
+) -> None:
+    """Story three: the runner is missing something; the module is not broken."""
+    _fake_base_tree(tmp_path, module, source, init_source=init_source)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a missing dependency must stay report-only: {reported}{result.stderr}",
+    )
+    _assert_only_outcome(reported, "missing_dependency")
+    _require(
+        module in reported and fingerprint in reported,
+        f"the missing dependency {fingerprint!r} must be named: {reported}",
+    )
+    _require(
+        "outcome=missing_dependency" in _summary(tmp_path),
+        "the environment fault must reach the job summary, not only the step log",
+    )
+
+
+#: The base module is on the base commit and its own code is what fails. That is
+#: a defect to fix, so it must never share a line with the expected skip.
+IMPORT_DEFECT_FIXTURES = [
+    pytest.param(
+        'raise RuntimeError("boom")\n', "RuntimeError: boom", id="raises-at-import"
+    ),
+    pytest.param("def broken(\n", "SyntaxError", id="unparsable-source"),
+]
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+@pytest.mark.parametrize("source,fingerprint", IMPORT_DEFECT_FIXTURES)
 def test_a_module_that_raises_on_import_says_that_instead(
     tmp_path: Path,
     module: str,
@@ -1101,31 +1191,37 @@ def test_a_module_that_raises_on_import_says_that_instead(
         result.returncode == 0,
         f"an import-time crash must stay report-only: {reported}{result.stderr}",
     )
-    _require(
-        RAISED_ON_IMPORT in reported,
-        f"the step must say the module raised on import: {reported}",
-    )
+    _assert_only_outcome(reported, "import_defect")
     _require(
         fingerprint in reported,
         f"the underlying error {fingerprint!r} must be attached: {reported}",
     )
-    for other in (ABSENT_FROM_BASE, NOT_IMPORTABLE):
-        _require(
-            other not in reported,
-            f"a raising module must not be reported as {other!r}: {reported}",
-        )
+
+
+#: Positive controls. The new strictness must not be satisfiable by refusing
+#: everything: a module that imports cleanly -- with and without a resolvable
+#: dependency of its own -- runs, and the probe stays silent about it.
+HEALTHY_SOURCES = [
+    pytest.param('print("MODULE RAN")\n', id="no-imports"),
+    pytest.param(
+        'import json\n\nprint("MODULE RAN", json.dumps({"verdict": "ok"}))\n',
+        id="resolvable-dependency",
+    ),
+]
 
 
 @pytest.mark.parametrize(
     "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
 )
+@pytest.mark.parametrize("source", HEALTHY_SOURCES)
 def test_a_working_module_runs_and_reports_no_skip(
     tmp_path: Path,
     module: str,
     step_name: str,
+    source: str,
 ) -> None:
     """The happy path: the vendored lint runs and nothing is swallowed."""
-    _fake_base_tree(tmp_path, module, 'print("MODULE RAN")\n')
+    _fake_base_tree(tmp_path, module, source)
     body = _step_body(_load_workflow(), "lint", step_name)
     result = _run_step_body(body, tmp_path, {})
     _require(
@@ -1140,6 +1236,7 @@ def test_a_working_module_runs_and_reports_no_skip(
         "::warning::" not in result.stdout,
         f"a working module must not skip: {result.stdout}",
     )
+    _assert_no_outcome(result.stdout)
     _require(
         "MODULE RAN" in _summary(tmp_path),
         "the module output must reach the job summary",
@@ -1317,8 +1414,4 @@ def test_a_runner_without_python3_reports_the_interpreter_not_the_base_file(
         NO_INTERPRETER in reported,
         f"the step must say no interpreter is available: {reported}",
     )
-    for other in (ABSENT_FROM_BASE, NOT_IMPORTABLE, RAISED_ON_IMPORT):
-        _require(
-            other not in reported,
-            f"a missing interpreter must not be reported as {other!r}: {reported}",
-        )
+    _assert_only_outcome(reported, "no_interpreter")
