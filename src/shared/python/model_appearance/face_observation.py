@@ -31,9 +31,14 @@ field-for-field (see :func:`bind_detector_run`); this module observed no
 detector execution, and direct construction of the receipt is possible and
 proves nothing beyond that agreement.
 
-No detector, image, checkpoint or GPL/AGPL code is imported or read: the
-caller's arrays are numeric observations, and every failure is a ``ValueError``
-naming the contract it broke. Output is bitwise repeatable for fixed inputs.
+No detector, image, checkpoint or GPL/AGPL code is imported or read. Scalar
+validation uses ``isinstance`` and therefore trusts subclasses and registered
+``Integral`` / ``Rational`` implementations; NumPy array conversion may invoke
+caller-defined container protocols. The module validates ordinary inputs but
+does not sandbox hostile objects or promise that caller methods cannot execute.
+For ordinary numeric arrays and containers, contract refusals are ``ValueError``
+instances naming the violated contract. Output is bitwise repeatable for fixed
+inputs.
 
 Admitted scalars. Every numeric element this module reads must be inside a
 closed domain, checked by type before any conversion (see
@@ -112,12 +117,14 @@ def _refuse_outside_domain(name: str, contract: str, type_name: str) -> NoReturn
 def _admitted_scalar(
     name: str, contract: str, element: object
 ) -> Integral | Rational | float | np.floating[Any]:
-    """The element as an admitted scalar, or a typed refusal that ran no conversion.
+    """Return an admitted scalar or raise a typed domain refusal.
 
     Every probe of a non-Rational ``numbers.Real`` — ``__float__``, ``__int__``,
     ``__eq__`` — executes caller code this module cannot inspect, so an unknown
     real is refused by its type rather than narrowed through a conversion whose
-    fidelity is asserted by the same object being tested. A float is admitted
+    fidelity is asserted by the same object being tested. These ``isinstance``
+    checks trust subclasses and registered ABC implementations; see the module
+    boundary note. A float is admitted
     only when ``float()`` is exact for it: binary float16/32/64 yes, an
     extended-precision ``np.longdouble`` no.
     """
@@ -133,7 +140,12 @@ def _admitted_scalar(
 
 
 def _real_elements(name: str, value: object) -> None:
-    """Refuse bools, strings and other out-of-domain elements before coercion."""
+    """Refuse out-of-domain elements at the trusted Python boundary.
+
+    ``isinstance`` trusts numeric ABC registrations and subclasses, while
+    ``np.asarray`` may invoke container protocols. This does not sandbox caller
+    objects or guarantee that caller-defined methods cannot run.
+    """
     try:
         elements = np.asarray(value, dtype=object).flat
     except ValueError as error:
