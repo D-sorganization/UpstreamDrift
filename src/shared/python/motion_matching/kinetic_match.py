@@ -47,6 +47,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from src.shared.python.motion_matching.execution.downswing import condition
 from src.shared.python.motion_matching.passive_response import (
@@ -100,6 +101,8 @@ _TRACKER_POSITIVE = (
     "tracker_zeta",
     "tracking_joint_limit_rad",
     "tracking_pelvis_limit_m",
+    "tracking_pelvis_rotation_limit_rad",
+    "max_closure_drift_m",
 )
 
 
@@ -137,6 +140,8 @@ class KineticMatchSettings:
     tracker_root_regulation: tuple[float, float] | None = None
     tracking_joint_limit_rad: float = 0.20
     tracking_pelvis_limit_m: float = 0.10
+    tracking_pelvis_rotation_limit_rad: float = 0.20
+    max_closure_drift_m: float = 0.001
 
     def __post_init__(self) -> None:
         if self.method not in METHODS:
@@ -472,6 +477,23 @@ def _tracker_gains(settings: KineticMatchSettings) -> dict[str, Any]:
     }
 
 
+def _tracking_errors(
+    actual: np.ndarray, target: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-frame joint (rad), pelvis translation (m) and rotation (rad) error.
+
+    Both are in spec order: root translation, root ``Rx Ry Rz`` angles, then
+    the joints. The rotation error is the geodesic angle between the two
+    pelvis orientations, so equivalent angle triples score zero.
+    """
+    error = actual - target
+    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
+    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    turned = Rotation.from_euler("XYZ", actual[:, 3:6])
+    turn = (Rotation.from_euler("XYZ", target[:, 3:6]).inv() * turned).magnitude()
+    return joint, pelvis, turn
+
+
 def _fit_window(
     actual: np.ndarray,
     times: np.ndarray,
@@ -487,25 +509,24 @@ def _fit_window(
         raise ValueError("tracked run ends before impact_time_s")
     knots = np.union1d(times[times < impact], fit_times[fit_times < impact])
     clock: np.ndarray = np.append(knots, impact)
-    error = np.column_stack(
-        [
-            np.interp(clock, times, state) - np.interp(clock, fit_times, target)
-            for state, target in zip(actual.T, fit.T, strict=True)
-        ]
+    joint, pelvis, turn = _tracking_errors(
+        np.column_stack([np.interp(clock, times, state) for state in actual.T]),
+        np.column_stack([np.interp(clock, fit_times, target) for target in fit.T]),
     )
-    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
-    pelvis = np.linalg.norm(error[:, :3], axis=1)
     return {
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
+        "pelvis_rotation_max_rad": float(turn.max()),
         "within_bands": bool(
             joint.max() <= settings.tracking_joint_limit_rad
             and pelvis.max() <= settings.tracking_pelvis_limit_m
+            and turn.max() <= settings.tracking_pelvis_rotation_limit_rad
         ),
         "at_impact": {
             "time_s": impact,
             "joint_max_abs_rad": float(joint[-1]),
             "pelvis_translation_m": float(pelvis[-1]),
+            "pelvis_rotation_rad": float(turn[-1]),
         },
     }
 
@@ -526,13 +547,7 @@ def _tracking_receipt(
             for j in range(actual.shape[1])
         ]
     )
-    error = actual - target
-    joint = (
-        np.abs(error[:, 6:]).max(axis=1)
-        if actual.shape[1] > 6
-        else np.zeros(len(times))
-    )
-    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    joint, pelvis, turn = _tracking_errors(actual, target)
     impact_time = bundle.provenance.get("impact_time_s")
     at_impact = None
     if impact_time is not None:
@@ -541,6 +556,7 @@ def _tracking_receipt(
             "time_s": float(times[k]),
             "joint_max_abs_rad": float(joint[k]),
             "pelvis_translation_m": float(pelvis[k]),
+            "pelvis_rotation_rad": float(turn[k]),
         }
     stride = max(1, len(times) // 200)
     reasons: list[str] = []
@@ -554,30 +570,41 @@ def _tracking_receipt(
             f"pelvis tracking error {pelvis.max():.3f} m over "
             f"{settings.tracking_pelvis_limit_m} m limit"
         )
+    if float(turn.max()) > settings.tracking_pelvis_rotation_limit_rad:
+        reasons.append(
+            f"pelvis rotation error {turn.max():.3f} rad over "
+            f"{settings.tracking_pelvis_rotation_limit_rad} rad limit"
+        )
     return {
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
+        "pelvis_rotation_max_rad": float(turn.max()),
         "at_impact": at_impact,
         "series": {
             "time_s": [float(t) for t in times[::stride]],
             "joint_max_abs_rad": [float(v) for v in joint[::stride]],
             "pelvis_translation_m": [float(v) for v in pelvis[::stride]],
+            "pelvis_rotation_rad": [float(v) for v in turn[::stride]],
         },
         "reasons": reasons,
     }
 
 
-def _closure_residual_reason(value: Any) -> str | None:
+def _closure_residual_reason(value: Any, limit_m: float) -> str | None:
     """Why ``value`` cannot be trusted as a closure residual (m), else ``None``.
 
-    The tracker records the largest hand-on-club pose drift. A missing,
-    boolean, non-numeric, non-finite or negative value says nothing about
-    the closure, so the receipt reports it instead of passing it silently.
+    The tracker records the largest hand-on-club pose drift one step left
+    before the integrator projected it away. That projection applies no
+    force, so a drift over ``limit_m`` is motion the efforts did not produce.
+    A missing, boolean, non-numeric, non-finite or negative value says
+    nothing about the closure; the receipt reports it, never passes it.
     """
     if isinstance(value, bool) or not isinstance(value, int | float | np.number):
         return f"closure residual missing or not a number: {value!r}"
     if not np.isfinite(value) or value < 0:
         return f"closure residual must be finite and non-negative, got {value!r}"
+    if value > limit_m:
+        return f"closure residual {value:.3g} m over {limit_m} m limit"
     return None
 
 
@@ -645,7 +672,7 @@ def feedback_tracked_kinetic_match(
     if peaks["effort_n_m"] > settings.max_joint_torque_n_m:
         reasons.append(f"peak effort {peaks['effort_n_m']:.0f} N m over limit")
     closure = tracked.provenance.get("max_pose_drift_m")
-    closure_reason = _closure_residual_reason(closure)
+    closure_reason = _closure_residual_reason(closure, settings.max_closure_drift_m)
     if closure_reason is not None:
         reasons.append(closure_reason)
     receipt: dict[str, Any] = {
