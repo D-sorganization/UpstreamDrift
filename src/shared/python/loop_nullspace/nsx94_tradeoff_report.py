@@ -11,6 +11,10 @@ engine is missing.
 Every entry also carries the qualification of each frame its engine swept, so
 a frame whose reserves carry the load is flagged ``NOT_QUALIFIED`` with the
 reasons instead of being dropped from the evidence.
+
+:func:`validate_closed_loop_variance` re-derives a serialised variance curve's
+shape and requires the U-curve; only synthetic loops are checked so far, and the
+committed engine evidence makes no closed-loop variance claim.
 """
 
 from __future__ import annotations
@@ -36,12 +40,19 @@ from src.shared.python.loop_nullspace.muscle_fiber import total_activation
 from src.shared.python.loop_nullspace.muscle_frame import MuscleFrame
 from src.shared.python.loop_nullspace.muscle_noise import muscle_noise_spec
 from src.shared.python.loop_nullspace.muscle_stiffness import StiffnessModel
+from src.shared.python.loop_nullspace.muscle_variance import (
+    CocontractionVarianceCurve,
+    VarianceShape,
+    classify_variance_shape,
+)
 
 __all__ = [
     "DEFAULT_EVIDENCE_PATH",
     "build_tradeoff_report",
+    "closed_loop_variance_block",
     "load_tradeoff_report",
     "myosuite_elbow_model_path",
+    "validate_closed_loop_variance",
     "validate_tradeoff_report",
     "write_tradeoff_report",
 ]
@@ -72,6 +83,10 @@ _MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
 # so its accounting stays at the reported frame until that host regenerates it.
 _OPENSIM_ACCOUNTING_TORQUES_NM = (_OPENSIM_TORQUE_NM,)
 _ACCOUNTING_STATUSES = frozenset({"COMPUTED", "NOT_QUALIFIED"})
+# Both mechanisms the U-curve needs (M1 noise rises, M3 stiffness falls).
+_VARIANCE_MECHANISMS = frozenset(
+    {"H-NOISE-SIGNAL-DEPENDENT", "H-MUSCLE-SHORT-RANGE-STIFFNESS"}
+)
 
 
 @dataclass(frozen=True)
@@ -464,6 +479,90 @@ def validate_tradeoff_report(doc: object) -> None:
     missing = _REQUIRED_ENGINES - seen
     if missing:
         raise ValueError(f"missing engines in report: {sorted(missing)}")
+
+
+def closed_loop_variance_block(
+    curve: CocontractionVarianceCurve, *, fixture: str
+) -> dict[str, Any]:
+    """Serialise ``curve``'s first-outcome variance and its trade-off shape.
+
+    Preconditions (``ValueError``): ``fixture`` is a non-empty string naming the
+    loop the curve was propagated through; ``curve`` is not ``UNAVAILABLE``.
+    Postcondition: the block is JSON-serialisable, ``UNVALIDATED``, and records
+    the shape the numbers have -- a non-U curve is serialised truthfully and
+    left for :func:`validate_closed_loop_variance` to reject.
+    """
+    if not isinstance(fixture, str) or not fixture.strip():
+        raise ValueError("fixture must be a non-empty string")
+    variance = curve.outcome_variance
+    shape = curve.shape
+    record = curve.variance
+    if variance is None or shape is None:
+        raise ValueError(f"variance curve is UNAVAILABLE: {record.reason}")
+    return {
+        "fixture": fixture,
+        "levels": curve.sweep.levels.tolist(),
+        "outcome_variance": variance.tolist(),
+        "units": record.units,
+        "allocation_dependence": record.allocation_dependence.value,
+        "hypotheses": sorted(record.hypotheses),
+        "shape": shape.value,
+        "argmin_level": curve.argmin_level,
+        "validation_status": "UNVALIDATED",
+        "non_claims": NON_CLAIMS,
+    }
+
+
+def _finite_list(value: object, name: str) -> list[float]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{name} must be a non-empty list of numbers")
+    return [_finite_number(item, f"{name} must hold finite numbers") for item in value]
+
+
+def validate_closed_loop_variance(block: object) -> None:
+    """Fail closed unless ``block`` is a qualified variance U-curve.
+
+    Preconditions: ``block`` is a mapping (``TypeError``).
+    Postcondition (``ValueError`` otherwise): the recorded shape equals
+    :func:`classify_variance_shape` of the block's own numbers and is
+    ``U_CURVE``; the record is ``FAMILY_DEPENDENT`` and declares both
+    mechanisms; ``argmin_level`` is the level of minimum variance; the block
+    stays ``UNVALIDATED``.
+    """
+    if not isinstance(block, dict):
+        raise TypeError("closed-loop variance block must be a mapping")
+    fixture = block.get("fixture")
+    if not isinstance(fixture, str) or not fixture.strip():
+        raise ValueError("closed-loop variance fixture must be a non-empty string")
+    if block.get("validation_status") != "UNVALIDATED":
+        raise ValueError("closed-loop variance validation_status must be UNVALIDATED")
+    levels = _finite_list(block.get("levels"), "levels")
+    variance = _finite_list(block.get("outcome_variance"), "outcome_variance")
+    shape = classify_variance_shape(levels, variance)
+    if block.get("shape") != shape.value:
+        raise ValueError(
+            f"recorded shape {block.get('shape')!r} disagrees with the numbers "
+            f"({shape.value})"
+        )
+    if shape is not VarianceShape.U_CURVE:
+        raise ValueError(f"variance trade-off must be a U_CURVE, got {shape.value}")
+    if block.get("allocation_dependence") != "FAMILY_DEPENDENT":
+        raise ValueError("a variance trade-off must be FAMILY_DEPENDENT")
+    hypotheses = block.get("hypotheses")
+    if (
+        not isinstance(hypotheses, list)
+        or not all(isinstance(h, str) for h in hypotheses)
+        or not set(hypotheses) >= _VARIANCE_MECHANISMS
+    ):
+        raise ValueError(
+            "a variance trade-off must declare both mechanisms "
+            f"{sorted(_VARIANCE_MECHANISMS)}"
+        )
+    argmin = _finite_number(
+        block.get("argmin_level"), "argmin_level must be a finite number"
+    )
+    if argmin != levels[int(np.argmin(variance))]:
+        raise ValueError("argmin_level must be the level of minimum variance")
 
 
 def _main(argv: Iterable[str] | None = None) -> int:
