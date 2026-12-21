@@ -6,9 +6,13 @@ lands on ``ubuntu-24.04`` only when the repository is public **and**
 case, so any casing of that value is the same opt-in). Unset, unknown,
 ``local`` and
 private-repo runs all resolve to the approved local lane
-(``d-sorg-fleet-docker``), so merging a routing change can never move a job
-off the fleet by default; setting the repository variable to ``hosted`` is
-the opt-in and clearing it (or setting any other value) is the revert.
+(``d-sorg-fleet-docker``). Note the live repository state: ``CI_RUNNER_MODE``
+is already set to ``hosted`` (all five opt-in jobs executed on GitHub-hosted
+runners at head ``722de79a``), so merging this routing change moves those
+five jobs off the fleet immediately; clearing the variable (or setting any
+other value) is the revert. No owner authorization record naming the five
+jobs has been found — issue #17004 tracks recording it, following the
+#14698 pattern, and this change must not merge until that record lands.
 
 Jobs that publish artifacts or reports, file incidents, hold credentials, or
 are owner-pinned (issue #14698 for ``lighthouse-mobile``; the Sidekick
@@ -42,8 +46,11 @@ PROVENANCE = (
 )
 
 FLEET_DOCKER = "d-sorg-fleet-docker"
-#: DL-#14398: the CI standard hosted image is pinned to ubuntu-24.04 because
-#: the ubuntu-latest 26.04 rollout ejected merge groups.
+#: ubuntu-24.04 is chosen on its merits — a fixed image over the rolling
+#: ubuntu-latest, whose 26.04 rollout ejected merge groups (a path a green
+#: pull_request run never exercises). The ci-standard lane currently pins
+#: ubuntu-latest instead (#14398/#14397); this PR does not reconcile the
+#: two policies.
 HOSTED_UBUNTU = "ubuntu-24.04"
 
 #: Read-only validation jobs on the opt-in hosted lane: contents:read only,
