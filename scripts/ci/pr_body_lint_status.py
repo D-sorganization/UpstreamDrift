@@ -36,8 +36,12 @@ a verdict. Merged output that is merely nonblank but carries no recognised
 verdict is ``unknown_verdict``, never a pass and never an available state.
 A module that prints its own retry marker (:data:`RETRY_MARKER`) did not measure
 anything -- an interrupted GitHub lookup is not a negative verdict -- so that
-run is ``lookup_unavailable`` at exit ``3``, never an ``available``
+run is re-typed: ``no_gh_cli`` at exit ``0`` when the validator's external
+command is not on the runner at all (an expected capability skip, #17009),
+otherwise ``lookup_unavailable`` at exit ``3`` -- never an ``available``
 ``verdict=report`` that an operator could read as "the target issue is closed".
+The re-typing happens only after the module ran, so a verdict it can reach from
+the pull-request body alone is still measured on a runner without the command.
 The event payload is read as a typed envelope: the fields the validators consume
 (:data:`EVENT_FIELDS`) must be present and of the expected type, so an empty or
 wrongly-typed envelope is ``event_invalid`` rather than a silently defaulted
@@ -46,7 +50,8 @@ payload that a check could pass.
 Exit semantics:
 
 * ``0`` -- a recognised verdict (``PASS``/``REPORT``), or an expected skip
-  (``absent_from_base``) that is reported as unavailable/unverified.
+  (``absent_from_base``, ``no_gh_cli``) that is reported as
+  unavailable/unverified.
 * ``1`` -- the module's own ``FAIL`` verdict or non-zero exit, preserved.
 * ``3`` -- probe fault: import defect, unresolved/missing dependency, no or
   unknown verdict, unusable event payload, unknown validator, a validator whose
@@ -68,6 +73,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +86,18 @@ KNOWN_VALIDATORS: Final = (
     "shared_scripts.pr_closing_ref",
     "shared_scripts.pr_closes_check",
 )
+#: External commands each validator shells out to. A capability the layer
+#: itself needs (the interpreter) is checked by the caller before this layer can
+#: run at all; a capability only a validator needs is typed from that module's
+#: own retry marker, after it ran -- never checked before, so a verdict the
+#: pull-request body alone can produce is still measured (#17009 review B1).
+#: A missing command is an expected skip at exit ``0`` (like a missing
+#: interpreter, #17009): nothing was measured, and the advisory job must not go
+#: red on a runner that simply lacks the tool. A command that exists but cannot
+#: reach GitHub stays ``lookup_unavailable`` at exit ``3``.
+MODULE_COMMANDS: Final = {
+    "shared_scripts.pr_closing_ref": ("gh",),
+}
 TERMINAL_VERDICT: Final = re.compile(r"^(?P<label>PASS|REPORT|FAIL): (?P<reason>\S.*)$")
 VERDICT_LABELS: Final = {"PASS": "pass", "REPORT": "report", "FAIL": "fail"}
 #: The vendored closing-reference module answers an interrupted GitHub lookup
@@ -155,6 +173,10 @@ OUTCOME_SENTENCES: Final = {
     "lookup_unavailable": (
         "could not reach GitHub to resolve its closing reference: the lookup was "
         "interrupted, so this run measured nothing either way"
+    ),
+    "no_gh_cli": (
+        "requires the gh CLI, but it is not installed on this runner: the GitHub "
+        "lookup cannot be attempted, so this run measured nothing"
     ),
     "module_nonzero_exit": (
         "ended before a verdict with its own non-zero exit status: that status "
@@ -586,6 +608,15 @@ def _terminals(stdout: str) -> list[re.Match[str]]:
     return [match for match in matches if match is not None]
 
 
+def _missing_commands(module: str) -> list[str]:
+    """External commands this validator needs that the runner does not have."""
+    return [
+        command
+        for command in MODULE_COMMANDS.get(module, ())
+        if shutil.which(command) is None
+    ]
+
+
 def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
     """Type one clean child exit against the verdict contract.
 
@@ -623,6 +654,20 @@ def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
         # measurement, not a negative about the body. Reporting it as `ran`
         # would make `verdict=report` mean two different things and would let
         # `verdict=pass` look unreachable when the lookup is merely unauthenticated.
+        missing = _missing_commands(module)
+        if missing:
+            # The CLI the lookup needs is not on this runner at all: an expected
+            # capability skip at exit 0 (like a missing interpreter, #17009),
+            # not a fault. Re-typed only here, after the child ran, so a verdict
+            # the body alone can produce is still measured.
+            return ProbeResult(
+                module,
+                "unavailable",
+                "no_gh_cli",
+                "unverified",
+                EXIT_VERDICT,
+                f"{', '.join(missing)} is not on this runner's PATH",
+            )
         return ProbeResult(
             module,
             "unavailable",
@@ -721,9 +766,17 @@ def _report(result: ProbeResult, detail_path: Path) -> int:
     _append("GITHUB_STEP_SUMMARY", record + "\n")
     sentence = OUTCOME_SENTENCES.get(result.outcome)
     if result.state == "unavailable" and sentence:
+        # Exit semantics decide the wording: exit 0 is an expected skip, any
+        # non-zero status is a fault. Calling a red probe a "skip" described it
+        # as something it is not (#17009).
+        consequence = (
+            "report-only, so this skip is not a pass"
+            if result.exit_code == EXIT_VERDICT
+            else "report-only, so this fault is not a pass"
+        )
         warning = (
             f"::warning::{result.module}: {sentence} "
-            f"(outcome={result.outcome}); report-only, so this skip is not a pass"
+            f"(outcome={result.outcome}); {consequence}"
         )
         print(warning)
         _append("GITHUB_STEP_SUMMARY", warning + "\n")

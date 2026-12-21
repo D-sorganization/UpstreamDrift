@@ -42,7 +42,8 @@ line: `state=available outcome=ran verdict=pass|report` only for one recognised
 terminal `PASS:`/`REPORT:` line on the module's stdout, otherwise
 `state=unavailable verdict=unverified` with one outcome code
 (`absent_from_base` for no file on the base commit,
-`no_interpreter`, `unresolved_module`, `missing_dependency`, `import_defect`,
+`no_interpreter` or `no_gh_cli` for a runner that lacks the tool,
+`unresolved_module`, `missing_dependency`, `import_defect`,
 `runtime_defect`, `no_verdict_data`, `unknown_verdict`, `ambiguous_verdict`,
 `verdict_exit_mismatch`, `lookup_unavailable`, `module_nonzero_exit`,
 `module_system_exit`,
@@ -52,7 +53,8 @@ stderr that is merely nonblank but holds no recognised verdict is
 `unknown_verdict`, never `available` and never a pass; text that exists only on
 stderr is diagnostics, not a verdict. A `FAIL:` verdict is reported as
 `verdict=fail` with the module's own exit. Exit semantics: `0` for a recognised
-PASS/REPORT or an expected `absent_from_base` skip, the module's own non-zero
+PASS/REPORT or an expected skip (`absent_from_base`, or a capability gap such as
+`no_interpreter`/`no_gh_cli`), the module's own non-zero
 status preserved, `3` probe fault (including `probe_defect`), `4` non-integer
 SystemExit payload, `5` runtime defect, `6` timeout. Unavailable is never worded
 as a pass. What the reporter even retains of a child is bounded where it is read
