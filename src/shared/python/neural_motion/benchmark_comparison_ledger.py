@@ -451,3 +451,34 @@ def verify_benchmark_ledger_digest(ledger: WarmStartBenchmarkLedgerV1) -> bool:
     except (TypeError, ValueError, OverflowError, RecursionError):
         return False
     return hmac.compare_digest(digest, sha)
+
+
+def verify_benchmark_ledger_against_submissions(
+    ledger: WarmStartBenchmarkLedgerV1,
+    submissions: Sequence[ClubBenchmarkSubmissionV1],
+) -> bool:
+    """Recompute the ledger from its submissions and require exact equality.
+
+    The seal-only verifier cannot recompute the submission-flag rejection
+    reasons (replay engine, native/RK4 verification, OOD, convergence), so a
+    resealed ledger that drops a flag reason still looks internally
+    consistent. This verifier closes that gap (#13777): it re-evaluates the
+    paired submissions through :func:`evaluate_lbfgs60_comparison_ledger`
+    and requires the recomputed ledger — rows, batch verdict, and seal — to
+    equal the presented ledger exactly.
+
+    Returns ``False`` for any mismatch or invalid submission set (wrong
+    types, bools, NaN/inf, out-of-range values, wrong club set); raises
+    ``BenchmarkLedgerContractError`` only for a non-ledger first argument.
+    """
+    if not isinstance(ledger, WarmStartBenchmarkLedgerV1):
+        raise BenchmarkLedgerContractError(
+            f"ledger must be WarmStartBenchmarkLedgerV1, got {type(ledger).__name__}"
+        )
+    try:
+        if not verify_benchmark_ledger_digest(ledger):
+            return False
+        recomputed = evaluate_lbfgs60_comparison_ledger(submissions)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
+    return recomputed == ledger

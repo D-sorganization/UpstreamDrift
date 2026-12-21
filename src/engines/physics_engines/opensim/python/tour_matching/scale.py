@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+import unicodedata
 
 import numpy as np
 import math
@@ -153,15 +154,61 @@ SEGMENT_DEFINITIONS: MappingProxyType[
 def _validate_scale_inputs(
     capture: TourCapture, nominal: Mapping[str, float], evaluation_frames: int
 ) -> None:
+    if isinstance(capture, bool) or not isinstance(capture, TourCapture):
+        raise ValueError(f"capture must be a TourCapture; got {type(capture).__name__}")
+    if isinstance(evaluation_frames, bool) or not isinstance(
+        evaluation_frames, (int, np.integer)
+    ):
+        raise ValueError(
+            "evaluation_frames must be a positive int; "
+            f"got {type(evaluation_frames).__name__}"
+        )
+    if evaluation_frames < 1:
+        raise ValueError(f"evaluation_frames must be >= 1; got {evaluation_frames}")
+    if not isinstance(nominal, Mapping):
+        raise ValueError(
+            f"nominal_lengths_m must be a Mapping; got {type(nominal).__name__}"
+        )
     if capture.frames < evaluation_frames:
         raise ValueError(
             f"Capture must have at least {evaluation_frames} frames to evaluate the rigid assumption; "
             f"got {capture.frames} frames"
         )
     for seg, length in nominal.items():
-        if not np.isfinite(length) or length <= 0:
+        if type(seg) is not str or not seg:
             raise ValueError(
-                f"Nominal length for {seg} must be a positive finite float; got {length}"
+                f"Nominal length keys must be non-empty strings; got {seg!r}"
+            )
+        # A key that changes under NFKC+strip ("femur_r ", full-width forms) can
+        # collide with its canonical twin once normalised elsewhere, silently
+        # splitting or shadowing one segment's scale (#16957 P1-2).
+        canonical = unicodedata.normalize("NFKC", seg).strip()
+        if canonical != seg:
+            raise ValueError(
+                f"Segment key {seg!r} is not a stripped NFKC-canonical identifier; "
+                f"expected {canonical!r}"
+            )
+        if canonical not in SEGMENT_DEFINITIONS:
+            raise ValueError(
+                f"Segment key {seg!r} is not a canonical segment name from "
+                "SEGMENT_DEFINITIONS"
+            )
+        if isinstance(length, bool) or not isinstance(
+            length, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
+            )
+        try:
+            numeric = float(length)
+        except OverflowError:
+            # ints beyond the float range overflow float(); keep the ValueError contract.
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
+            ) from None
+        if not math.isfinite(numeric) or numeric <= 0:
+            raise ValueError(
+                f"Nominal length for {seg} must be a positive finite float; got {length!r}"
             )
 
 
@@ -234,6 +281,11 @@ def estimate_segment_scales(
     evaluation_frames: int = 20,
 ) -> SegmentScaleResult:
     """Estimate segment lengths, scaling factors, and rigid residuals from capture markers."""
+    if nominal_lengths_m is not None and not isinstance(nominal_lengths_m, Mapping):
+        raise ValueError(
+            "nominal_lengths_m must be a Mapping or None; "
+            f"got {type(nominal_lengths_m).__name__}"
+        )
     nominal = dict(
         DEFAULT_NOMINAL_LENGTHS_M if nominal_lengths_m is None else nominal_lengths_m
     )
