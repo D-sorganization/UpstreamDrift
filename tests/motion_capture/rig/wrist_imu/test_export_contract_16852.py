@@ -230,7 +230,7 @@ def test_export_block_requires_canonical_rig_owned_ids() -> None:
         _timing(quality="anchored_2tap", anchor_span_s=None),
     ],
 )
-def test_export_block_refuses_inconsistent_fixed_timing_record(
+def test_export_block_refuses_inconsistent_timing_record(
     timing: dict[str, Any],
 ) -> None:
     """Quality, anchor count and derived measurements describe one record."""
@@ -386,6 +386,29 @@ def test_a_degraded_take_keeps_its_own_evidence_optional() -> None:
         present=(LEAD,),
     )
     assert block.missing == (TRAIL,)
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        {"offsets_s": [{LEAD: 0.0, TRAIL: 0.0}]},
+        {"quality": "anchored_1tap_offset_only"},
+        {"quality": "anchored_2tap"},
+    ],
+    ids=("missing-quality", "one-tap-without-evidence", "two-tap-without-evidence"),
+)
+def test_partial_timing_claims_require_quality_and_its_evidence(
+    timing: dict[str, Any],
+) -> None:
+    """Partial records may omit timing, but cannot publish incomplete claims."""
+    with pytest.raises(ValueError, match="timing"):
+        WristImuExportBlock(
+            verdict="partial_imu",
+            reasons=("event_stream_lost",),
+            expected=WRIST_ROLES,
+            present=WRIST_ROLES,
+            timing=timing,
+        )
 
 
 class _StreamWithoutRecords:

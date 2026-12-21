@@ -181,9 +181,8 @@ class WristPairing:
 class WristAliasMismatch(RuntimeError):
     """The app's sensor names cannot be paired with ``expected_wrists``.
 
-    Raised before anything is recorded, with the names on both sides and the
-    two ways to declare the mapping, so the operator fixes the settings rather
-    than reading a take that quietly labelled the wrong wrist.
+    Raised before anything is recorded. Its public message contains configured
+    roles and counts; sensor names and mapping details remain local-only.
     """
 
 
@@ -451,15 +450,18 @@ def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
     """The timing record with every nested value validated and immutable."""
     if not isinstance(value, Mapping):
         raise TypeError("timing must be a mapping of contract fields")
+    if not value:
+        return MappingProxyType({})
     unexpected = set(value) - _TIMING_FIELDS
     if unexpected:
         raise ValueError(
             f"timing must carry only {sorted(_TIMING_FIELDS)}; "
             f"refused {len(unexpected)} unexpected field(s)"
         )
+    if "quality" not in value:
+        raise ValueError("timing must include quality")
     frozen = {name: _timing_value(name, value[name], roles) for name in value}
-    if "quality" in frozen:
-        _require_timing_consistency(frozen)
+    _require_timing_consistency(frozen)
     return MappingProxyType(frozen)
 
 
@@ -484,23 +486,26 @@ def _require_timing_consistency(timing: Mapping[str, Any]) -> None:
     elif quality == "anchored_1tap_offset_only":
         consistent = (
             (anchors is None or anchors == 1)
-            and (offsets is None or len(offsets) == 1)
+            and offsets is not None
+            and len(offsets) == 1
             and ("drift_s_per_s" not in timing or drift is None)
-            and ("offset_uncertainty_s" not in timing or offset_uncertainty is not None)
+            and offset_uncertainty is not None
             and ("drift_uncertainty_s_per_s" not in timing or drift_uncertainty is None)
             and ("anchor_span_s" not in timing or span is None)
         )
     else:
         consistent = (
             (anchors is None or anchors >= 2)
-            and (offsets is None or len(offsets) == 2)
-            and ("drift_s_per_s" not in timing or drift is not None)
+            and offsets is not None
+            and len(offsets) == 2
+            and drift is not None
             and ("offset_uncertainty_s" not in timing or offset_uncertainty is not None)
             and (
                 "drift_uncertainty_s_per_s" not in timing
                 or drift_uncertainty is not None
             )
-            and ("anchor_span_s" not in timing or (span is not None and span > 0))
+            and span is not None
+            and span > 0
         )
     if not consistent:
         raise ValueError("timing: quality, anchors and measurements are inconsistent")
