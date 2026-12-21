@@ -624,12 +624,14 @@ def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> N
         "impact": [0.016],
         "finish": [0.022],
     }
-    ok = oig.evaluate_marker_residual_gate(seg_ok, evt_ok)
+    ok = oig.evaluate_marker_residual_gate(seg_ok, evt_ok, infer_expected_segments=True)
     assert ok.passed is True
     assert ok.failed_gates == ()
     seg_bad = {"pelvis": [0.008, 0.010], "shank_r": [0.029, 0.048]}
     evt_bad = {"address": [0.015], "impact": [0.023]}
-    bad = oig.evaluate_marker_residual_gate(seg_bad, evt_bad)
+    bad = oig.evaluate_marker_residual_gate(
+        seg_bad, evt_bad, infer_expected_segments=True
+    )
     assert bad.passed is False
     assert {
         "SEGMENT_RMS:shank_r",
@@ -640,7 +642,10 @@ def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> N
     assert bad.passed == (len(bad.failed_gates) == 0)
     with pytest.raises(oig.MarkerResidualGateError):
         oig.evaluate_marker_residual_gate(
-            seg_ok, evt_ok, policy=oig.MarkerGatePolicy(max_overall_rms_m=0.050)
+            seg_ok,
+            evt_ok,
+            policy=oig.MarkerGatePolicy(max_overall_rms_m=0.050),
+            infer_expected_segments=True,
         )
 
 
@@ -692,28 +697,39 @@ def test_event_gate_requires_exact_cover_of_default_events() -> None:
         "impact": [0.016],
         "finish": [0.05, 0.05],
     }
-    bad = oig.evaluate_marker_residual_gate(seg, evt)
+    bad = oig.evaluate_marker_residual_gate(seg, evt, infer_expected_segments=True)
     assert bad.passed is False
     assert "EVENT_RMS:finish" in bad.failed_gates
     dropped = {k: v for k, v in evt.items() if k != "finish"}
-    omitted = oig.evaluate_marker_residual_gate(seg, dropped)
+    omitted = oig.evaluate_marker_residual_gate(
+        seg, dropped, infer_expected_segments=True
+    )
     assert omitted.passed is False
     assert "MISSING_EVENT:finish" in omitted.failed_gates
-    empty = oig.evaluate_marker_residual_gate(seg, {})
+    empty = oig.evaluate_marker_residual_gate(seg, {}, infer_expected_segments=True)
     assert empty.passed is False
     assert {f"MISSING_EVENT:{name}" for name, _ in oig.DEFAULT_EVENT_LIMITS_M} <= set(
         empty.failed_gates
     )
     with pytest.raises(oig.MarkerResidualGateError):
         oig.evaluate_marker_residual_gate(
-            seg, {**_full_event_residuals(), "unknown": [0.005]}
+            seg,
+            {**_full_event_residuals(), "unknown": [0.005]},
+            infer_expected_segments=True,
         )
 
 
 def test_segment_coverage_rule_when_expected_segments_given() -> None:
     evt = _full_event_residuals()
     seg = {"pelvis": [0.008]}
-    assert oig.evaluate_marker_residual_gate(seg, evt).passed is True
+    # An omitted whole segment is only detectable against a declaration, so the
+    # undeclared call refuses instead of passing (#16984).
+    with pytest.raises(oig.MarkerResidualGateError):
+        oig.evaluate_marker_residual_gate(seg, evt)
+    assert (
+        oig.evaluate_marker_residual_gate(seg, evt, infer_expected_segments=True).passed
+        is True
+    )
     missing = oig.evaluate_marker_residual_gate(
         seg, evt, expected_segments=("pelvis", "thigh_r")
     )

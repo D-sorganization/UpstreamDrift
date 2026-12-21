@@ -527,6 +527,60 @@ def _residual_rms(name: str, values: object) -> tuple[np.ndarray, float]:
     return arr, float(np.sqrt(np.mean(arr * arr)))
 
 
+def _residual_is_degenerate(arr: np.ndarray) -> bool:
+    """True when a residual set cannot be a real marker measurement.
+
+    All-zero residuals mean nothing was measured, and a set with fewer distinct
+    values than markers means at least two markers coincide, so both score as a
+    perfect fit without the gate having observed anything.
+    """
+    if bool(np.all(arr == 0.0)):
+        return True
+    return int(np.unique(arr).size) < int(arr.size)
+
+
+def _marker_counts(declared: object, segments: tuple[str, ...]) -> dict[str, int]:
+    """Validate a per-segment marker-count declaration against the segment set.
+
+    Exact cover is required: a positive integer count for every declared segment
+    and no count for a segment outside it. A declaration that omits a segment is
+    refused rather than ignored, because the omitted segment is exactly the case
+    the count exists to catch.
+    """
+    if isinstance(declared, (str, bytes)) or not isinstance(declared, Mapping):
+        raise InertiaNumericHygieneError(
+            "expected_marker_counts_m must be a mapping of segment to count"
+        )
+    counts: dict[str, int] = {}
+    for key, value in declared.items():
+        if not isinstance(key, str) or not key:
+            raise InertiaNumericHygieneError(
+                "expected_marker_counts_m keys must be non-empty strings"
+            )
+        if isinstance(value, (bool, np.bool_)) or not isinstance(
+            value, (int, np.integer)
+        ):
+            raise InertiaNumericHygieneError(
+                f"marker count for {key!r} must be an integer, "
+                f"got {type(value).__name__}"
+            )
+        count = int(value)
+        if count < 1:
+            raise MarkerResidualGateError(f"marker count for {key!r} must be positive")
+        counts[key] = count
+    for name in segments:
+        if name not in counts:
+            raise MarkerResidualGateError(
+                f"no expected marker count declared for segment {name!r}"
+            )
+    for name in sorted(counts):
+        if name not in segments:
+            raise MarkerResidualGateError(
+                f"marker count declares unknown segment {name!r}"
+            )
+    return counts
+
+
 def _check_policy(policy: MarkerGatePolicy) -> dict[str, float]:
     overall = _scalar(policy.max_overall_rms_m)
     segment = _scalar(policy.max_segment_rms_m)
@@ -569,17 +623,33 @@ def evaluate_marker_residual_gate(
     frame_id: str = "z_up_rh",
     unit_system: str = "SI",
     expected_segments: Sequence[str] | None = None,
+    expected_marker_counts_m: Mapping[str, int] | None = None,
+    infer_expected_segments: bool = False,
 ) -> MarkerGateVerdict:
     """Per-segment and per-event RMS/peak acceptance gate (NaN-safe).
 
-    Coverage fails closed: every event in :data:`DEFAULT_EVENT_LIMITS_M` must be
-    present, and an omitted event is reported as ``MISSING_EVENT:<name>``. The
-    segment map is authoritative for segment coverage unless
-    ``expected_segments`` is supplied, in which case missing and unexpected
-    segments are reported as ``MISSING_SEGMENT:<name>`` /
-    ``UNEXPECTED_SEGMENT:<name>``.
+    Coverage fails closed. Every event in :data:`DEFAULT_EVENT_LIMITS_M` must be
+    present; an omitted event is reported as ``MISSING_EVENT:<name>``. The caller
+    must declare the segment set in ``expected_segments``, against which missing
+    and unexpected segments are reported as ``MISSING_SEGMENT:<name>`` /
+    ``UNEXPECTED_SEGMENT:<name>``. An undeclared call raises rather than passing:
+    leaving ``expected_segments`` out is not evidence that no segment is
+    expected. Only the named opt-out ``infer_expected_segments=True`` makes the
+    residual map authoritative, and it must be a real bool so a truthy string
+    cannot opt out by accident.
+
+    ``expected_marker_counts_m`` pins how many markers each declared segment
+    must report, which is what makes a dropped marker inside a segment visible:
+    too few yields ``MISSING_MARKERS:<name>``, too many ``EXTRA_MARKERS:<name>``.
+
+    A segment whose residuals are all zero or repeat a value is not a
+    measurement and yields ``DEGENERATE_MARKERS:<name>``; both would otherwise
+    score as a perfect fit. Every rule above is an ordinary ``raise`` or a
+    verdict token, so an ``-O`` run refuses identically.
     """
     _frame_units(frame_id, unit_system, MarkerResidualGateError)
+    if not isinstance(infer_expected_segments, bool):
+        raise InertiaNumericHygieneError("infer_expected_segments must be a bool")
     _walk(segment_residuals_m, frozenset(), 0)
     _walk(event_residuals_m, frozenset(), 0)
     if not isinstance(segment_residuals_m, Mapping) or not isinstance(
@@ -603,9 +673,26 @@ def evaluate_marker_residual_gate(
             raise InertiaNumericHygieneError(
                 "expected segment names must be non-empty and unique"
             )
+        if infer_expected_segments:
+            raise InertiaNumericHygieneError(
+                "infer_expected_segments is only valid when expected_segments is omitted"
+            )
+    elif not infer_expected_segments:
+        raise MarkerResidualGateError(
+            "segment coverage is undeclared: pass expected_segments, or opt out "
+            "explicitly with infer_expected_segments=True"
+        )
     caps = _check_policy(policy if policy is not None else MarkerGatePolicy())
+    declared = expected if expected is not None else tuple(segment_residuals_m)
+    counts = (
+        _marker_counts(expected_marker_counts_m, declared)
+        if expected_marker_counts_m is not None
+        else None
+    )
     seg_rms: dict[str, float] = {}
     seg_peak: dict[str, float] = {}
+    seg_markers: dict[str, int] = {}
+    seg_degenerate: dict[str, bool] = {}
     all_vals: list[np.ndarray] = []
     for name, values in segment_residuals_m.items():
         if not isinstance(name, str) or not name:
@@ -613,6 +700,8 @@ def evaluate_marker_residual_gate(
         arr, rms = _residual_rms(name, values)
         seg_rms[name] = rms
         seg_peak[name] = float(np.max(arr))
+        seg_markers[name] = int(arr.size)
+        seg_degenerate[name] = _residual_is_degenerate(arr)
         all_vals.append(arr)
     evt_rms: dict[str, float] = {}
     defaults = dict(DEFAULT_EVENT_LIMITS_M)
@@ -632,6 +721,18 @@ def evaluate_marker_residual_gate(
     for name in sorted(seg_peak):
         if not (seg_peak[name] <= caps["peak"]):
             failed.append(f"PEAK_EXCEEDED:{name}")
+    for name in sorted(seg_degenerate):
+        if seg_degenerate[name]:
+            failed.append(f"DEGENERATE_MARKERS:{name}")
+    if counts is not None:
+        for name in sorted(seg_markers):
+            want = counts.get(name)
+            if want is None:
+                continue
+            if seg_markers[name] < want:
+                failed.append(f"MISSING_MARKERS:{name}")
+            elif seg_markers[name] > want:
+                failed.append(f"EXTRA_MARKERS:{name}")
     for name in sorted(evt_rms):
         if not (evt_rms[name] <= caps[f"event:{name}"]):
             failed.append(f"EVENT_RMS:{name}")
