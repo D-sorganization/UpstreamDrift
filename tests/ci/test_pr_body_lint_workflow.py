@@ -1066,10 +1066,11 @@ def test_a_runner_without_gh_is_a_capability_skip_not_a_lookup_fault(
     The status layer could not tell "no gh on this host" from "GitHub
     unreachable" -- both arrive as the module retry marker -- so the missing
     CLI kept the report-only job red as `lookup_unavailable` while a missing
-    interpreter was an expected skip. The layer now checks the capability
-    before running the module: a runner that simply lacks `gh` measured
-    nothing and is typed `no_gh_cli` at exit 0, while a `gh` that exists but
-    cannot reach GitHub stays `lookup_unavailable` at exit 3 (pinned above).
+    interpreter was an expected skip. The layer now re-types the retry marker
+    against the runner's capability, after the module ran: a runner that
+    simply lacks `gh` measured nothing and is typed `no_gh_cli` at exit 0,
+    while a `gh` that exists but cannot reach GitHub stays
+    `lookup_unavailable` at exit 3 (pinned above).
     """
     event = _real_event(
         tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
@@ -1120,6 +1121,68 @@ def test_a_runner_without_gh_still_runs_the_parser_that_needs_none(
     _require(
         "state=available outcome=ran" in reported and "no_gh_cli" not in reported,
         f"a missing gh must not skip a validator that does not use it: {reported}",
+    )
+
+
+def test_a_runner_without_gh_still_measures_a_body_shape_verdict(
+    tmp_path: Path,
+) -> None:
+    """A body-shape verdict never needs gh, so a missing CLI must not erase it.
+
+    `shared_scripts.pr_closing_ref` answers a self-reference (like a
+    multi-reference or cross-repo body) from the pull-request body alone; only
+    a resolvable reference reaches the GitHub lookup. Gating on `gh` before the
+    module ran turned that measured REPORT into "unverified" on exactly the
+    runner #17009 is about (#17009 review B1).
+    """
+    event = _real_event(
+        tmp_path / "event.json", title="feat: add a probe", body="Closes #16960"
+    )
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    result = _run_real_probe(
+        "shared_scripts.pr_closing_ref",
+        event,
+        tmp_path,
+        extra_env={"PATH": str(empty_bin)},
+    )
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a body-shape verdict is report-only: {result.returncode} "
+        f"{reported}{result.stderr}",
+    )
+    _require(
+        "state=available outcome=ran" in reported and "no_gh_cli" not in reported,
+        f"a missing gh must not discard a verdict the body alone can produce: "
+        f"{reported}",
+    )
+
+
+def test_a_retry_marker_is_typed_by_the_runners_capability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same retry marker is a skip without the CLI and a fault with it.
+
+    The re-typing happens after the module ran, so it consults the runner's
+    capability at that moment: no `gh` at all is the expected skip (#17009),
+    an existing `gh` that failed to reach GitHub stays exit 3.
+    """
+    layer = _status_layer()
+    marker = "REPORT: GitHub lookup failed; retry validation.\n"
+    monkeypatch.setattr(layer, "_missing_commands", lambda module: ["gh"])
+    gap = layer._verdict_result("shared_scripts.pr_closing_ref", marker, "captured")
+    _require(
+        (gap.state, gap.outcome, gap.verdict, gap.exit_code)
+        == ("unavailable", "no_gh_cli", "unverified", 0),
+        f"a missing CLI is an expected skip: {gap}",
+    )
+    monkeypatch.setattr(layer, "_missing_commands", lambda module: [])
+    fault = layer._verdict_result("shared_scripts.pr_closing_ref", marker, "captured")
+    _require(
+        (fault.state, fault.outcome, fault.verdict, fault.exit_code)
+        == ("unavailable", "lookup_unavailable", "unverified", 3),
+        f"an interrupted lookup stays a probe fault: {fault}",
     )
 
 

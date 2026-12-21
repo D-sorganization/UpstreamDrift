@@ -36,8 +36,12 @@ a verdict. Merged output that is merely nonblank but carries no recognised
 verdict is ``unknown_verdict``, never a pass and never an available state.
 A module that prints its own retry marker (:data:`RETRY_MARKER`) did not measure
 anything -- an interrupted GitHub lookup is not a negative verdict -- so that
-run is ``lookup_unavailable`` at exit ``3``, never an ``available``
+run is re-typed: ``no_gh_cli`` at exit ``0`` when the validator's external
+command is not on the runner at all (an expected capability skip, #17009),
+otherwise ``lookup_unavailable`` at exit ``3`` -- never an ``available``
 ``verdict=report`` that an operator could read as "the target issue is closed".
+The re-typing happens only after the module ran, so a verdict it can reach from
+the pull-request body alone is still measured on a runner without the command.
 The event payload is read as a typed envelope: the fields the validators consume
 (:data:`EVENT_FIELDS`) must be present and of the expected type, so an empty or
 wrongly-typed envelope is ``event_invalid`` rather than a silently defaulted
@@ -84,12 +88,13 @@ KNOWN_VALIDATORS: Final = (
 )
 #: External commands each validator shells out to. A capability the layer
 #: itself needs (the interpreter) is checked by the caller before this layer can
-#: run at all; a capability only a validator needs is checked here, where the
-#: module is known and the outcome can be typed. A missing command is an
-#: expected skip at exit ``0`` (like a missing interpreter, #17009): nothing was
-#: measured, and the advisory job must not go red on a runner that simply lacks
-#: the tool. A command that exists but cannot reach GitHub stays
-#: ``lookup_unavailable`` at exit ``3``.
+#: run at all; a capability only a validator needs is typed from that module's
+#: own retry marker, after it ran -- never checked before, so a verdict the
+#: pull-request body alone can produce is still measured (#17009 review B1).
+#: A missing command is an expected skip at exit ``0`` (like a missing
+#: interpreter, #17009): nothing was measured, and the advisory job must not go
+#: red on a runner that simply lacks the tool. A command that exists but cannot
+#: reach GitHub stays ``lookup_unavailable`` at exit ``3``.
 MODULE_COMMANDS: Final = {
     "shared_scripts.pr_closing_ref": ("gh",),
 }
@@ -603,6 +608,15 @@ def _terminals(stdout: str) -> list[re.Match[str]]:
     return [match for match in matches if match is not None]
 
 
+def _missing_commands(module: str) -> list[str]:
+    """External commands this validator needs that the runner does not have."""
+    return [
+        command
+        for command in MODULE_COMMANDS.get(module, ())
+        if shutil.which(command) is None
+    ]
+
+
 def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
     """Type one clean child exit against the verdict contract.
 
@@ -640,6 +654,20 @@ def _verdict_result(module: str, stdout: str, captured: str) -> ProbeResult:
         # measurement, not a negative about the body. Reporting it as `ran`
         # would make `verdict=report` mean two different things and would let
         # `verdict=pass` look unreachable when the lookup is merely unauthenticated.
+        missing = _missing_commands(module)
+        if missing:
+            # The CLI the lookup needs is not on this runner at all: an expected
+            # capability skip at exit 0 (like a missing interpreter, #17009),
+            # not a fault. Re-typed only here, after the child ran, so a verdict
+            # the body alone can produce is still measured.
+            return ProbeResult(
+                module,
+                "unavailable",
+                "no_gh_cli",
+                "unverified",
+                EXIT_VERDICT,
+                f"{', '.join(missing)} is not on this runner's PATH",
+            )
         return ProbeResult(
             module,
             "unavailable",
@@ -843,23 +871,6 @@ def _parent(argv: list[str]) -> int:
                 "unverified",
                 EXIT_VERDICT,
                 f"base commit has neither {source}.py nor {source}/__init__.py",
-            ),
-            detail_path,
-        )
-    missing = [
-        command
-        for command in MODULE_COMMANDS.get(module, ())
-        if shutil.which(command) is None
-    ]
-    if missing:
-        return _report(
-            ProbeResult(
-                module,
-                "unavailable",
-                "no_gh_cli",
-                "unverified",
-                EXIT_VERDICT,
-                f"{', '.join(missing)} is not on this runner's PATH",
             ),
             detail_path,
         )
