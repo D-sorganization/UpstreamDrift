@@ -14,6 +14,18 @@ workflow could not report, and green for one it should never have been:
 
 Every check here is a static/fixture check: it never runs the heavy suites, so
 it is cheap enough for the standard lane and it fails against main's masking.
+
+Deliberately not asserted: per-shard parity between the report's case set and a
+manifest of nodes collected under ``pytest --collect-only`` (#17011). The only
+manifest that exists before a shard runs is the nine-identity ``requires_gl`` set,
+and ``--require-node`` already reddens the worker when one of those rows is absent
+from the report, so parity would re-state a check that is already there. The matrix
+shards have no such manifest, and a fixed collected-*count* floor cannot stand in
+for one: the row count moves with the installed optional engines — the GL worker's
+own report (run 50777975578) is 9 pinned cases plus 19 optional-engine module rows,
+per ``_renderer_junit``. A parity check that a shard cannot satisfy by installing
+one more engine needs a tree-derived manifest, which is a separate change from
+tightening the assertions in this module.
 """
 
 from __future__ import annotations
@@ -1482,11 +1494,17 @@ def test_contribution_counts_only_the_allowlisted_hit_tables(tmp_path: Path) -> 
     """The three pinned hit tables are counted by literal; nothing else executes.
 
     Bandit flagged the f-string that built these COUNT queries (B608). The names
-    were already a fixed tuple, so the literals change no behaviour — this pins
-    both halves of the contract: ``line_bits``, ``line`` and ``arc`` contribute
-    their row counts, and a fourth table whose unquoted name is invalid SQL is
-    ignored rather than executed — had it been interpolated, the probe below
-    would raise instead of returning (#16701).
+    were already a fixed tuple, so the literals change no behaviour — the assertion
+    below pins the sum over ``line_bits``, ``line`` and ``arc`` rows only.
+
+    The fourth table is the part that is easy to over-read. Its name,
+    ``drop table x``, is not valid SQL unless quoted, but nothing ever hands it to
+    the parser: ``_contribution`` counts a *fixed* tuple of literal names, so it
+    never reads the database's own table list. The decoy therefore guards a
+    hypothetical future regression — a loop that starts iterating ``tables`` — and
+    not the reverted f-string, which interpolated a name that was already a literal.
+    ``test_contribution_never_interpolates_a_table_name`` is what keeps that reading
+    true (#16701, #17011).
     """
     guard = _load_guard()
     db = tmp_path / ".coverage.pinned"
@@ -1508,6 +1526,45 @@ def test_contribution_counts_only_the_allowlisted_hit_tables(tmp_path: Path) -> 
     assert verdict == "", verdict
     assert measured == 1
     assert hits == 4, "only line_bits + line + arc rows may count"
+
+
+def test_contribution_never_interpolates_a_table_name() -> None:
+    """No statement handed to ``execute`` is built from a database-derived name.
+
+    This is the half of the decoy contract that is reachable from the code:
+    ``_contribution`` may count only the fixed tuple, so a table name read out of
+    ``sqlite_master`` never reaches the parser. Interpolating one — as the reverted
+    f-string did, and as a table-list loop would — puts that name in the statement,
+    and this reads every ``execute`` argument in the function to say so (#16701,
+    #17011).
+    """
+    tree = ast.parse(GUARD_SCRIPT.read_text(encoding="utf-8"))
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_contribution"
+    )
+    statements = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "execute"
+    ]
+    assert statements, "_contribution issues no SQL, so this pins nothing"
+    for call in statements:
+        offenders = [
+            node
+            for node in ast.walk(call.args[0])
+            if isinstance(node, (ast.JoinedStr, ast.BinOp))
+            or (isinstance(node, ast.Name) and node.id in {"table", "tables"})
+            or (isinstance(node, ast.Attribute) and node.attr == "format")
+        ]
+        assert not offenders, (
+            f"line {call.lineno}: the statement is built from "
+            f"{ast.unparse(offenders[0])!r}, so a table name read out of "
+            "sqlite_master reaches the parser (#17011)"
+        )
 
 
 def test_staging_must_be_empty_before_the_download(tmp_path: Path) -> None:
