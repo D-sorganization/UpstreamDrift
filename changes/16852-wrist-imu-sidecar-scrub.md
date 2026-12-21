@@ -1,4 +1,9 @@
-# Capture rig: generic local wrist-IMU sidecar contract (#16852)
+---
+issue: 16852
+summary: "Generic local wrist-IMU sidecar contract: scrub private partner name from the public tree"
+---
+
+# Capture Rig: Generic Local Wrist-IMU Sidecar Contract (#16852)
 
 ## Why
 
@@ -8,7 +13,7 @@ Python module and its sensor transport aliases. That is a standing disclosure in
 No BLE UUIDs or protocol opcodes leaked, so nothing needs a history rewrite; this is a forward
 scrub.
 
-## What changed
+## What Changed
 
 - The vendor-named rig subpackage becomes `src/motion_capture/rig/wrist_imu/`. The settings class,
   its loader and the record entry point lose the vendor prefix and are now `WristImuSettings`,
@@ -28,7 +33,7 @@ scrub.
   later regression in any single file is caught. Public market analysis of the commercial product
   of the same name is allowlisted by path, and every other forbidden token stays enforced there.
 
-## What did not change
+## What Did Not Change
 
 - The localhost sidecar architecture is intact: one supervised child process, fixed loopback port
   with a loud collision failure, a fresh stdin token that never reaches argv, a job object or
