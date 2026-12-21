@@ -188,7 +188,11 @@ jobs:
                       "utf-8"
                   )
               )
-              raise SystemExit(0)
+              # Only a real verdict is a zero exit. A record that says
+              # unavailable is a recognized fault or a run failure, and an
+              # import fault that exits 0 reads green no matter what the record
+              # says (#16960). The shell keeps the non-zero status.
+              raise SystemExit(0 if (state, verdict) == ("available", "verdict") else 3)
 
           # The target or one of its parents -> the target is unresolved; any
           # other missing name -> a dependency is missing from this runner; any
@@ -304,6 +308,9 @@ jobs:
                   exit 2
                   ;;
               esac
+              # The record is a fault even if the probe's status was lost:
+              # never let an unavailable state end on a zero exit.
+              [ "$status" -ne 0 ] || status=3
             else
               printf 'probe record state %s is not a known readiness state\n' "$state" >&2
               exit 2
@@ -316,7 +323,8 @@ jobs:
               "the module ended before writing a terminal record; its own exit status is not a pass"
           else
             # Zero exit with no terminal record: the probe did not complete its
-            # contract. An absent record is not a pass.
+            # contract. An absent record is not a pass, so it is a non-zero run.
+            status=1
             unavailable no_terminal_record \
               "the probe exited without writing a terminal record; an absent record is not a pass"
           fi
@@ -424,7 +432,11 @@ jobs:
                       "utf-8"
                   )
               )
-              raise SystemExit(0)
+              # Only a real verdict is a zero exit. A record that says
+              # unavailable is a recognized fault or a run failure, and an
+              # import fault that exits 0 reads green no matter what the record
+              # says (#16960). The shell keeps the non-zero status.
+              raise SystemExit(0 if (state, verdict) == ("available", "verdict") else 3)
 
           # The target or one of its parents -> the target is unresolved; any
           # other missing name -> a dependency is missing from this runner; any
@@ -540,6 +552,9 @@ jobs:
                   exit 2
                   ;;
               esac
+              # The record is a fault even if the probe's status was lost:
+              # never let an unavailable state end on a zero exit.
+              [ "$status" -ne 0 ] || status=3
             else
               printf 'probe record state %s is not a known readiness state\n' "$state" >&2
               exit 2
@@ -552,7 +567,8 @@ jobs:
               "the module ended before writing a terminal record; its own exit status is not a pass"
           else
             # Zero exit with no terminal record: the probe did not complete its
-            # contract. An absent record is not a pass.
+            # contract. An absent record is not a pass, so it is a non-zero run.
+            status=1
             unavailable no_terminal_record \
               "the probe exited without writing a terminal record; an absent record is not a pass"
           fi

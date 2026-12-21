@@ -244,16 +244,27 @@ def test_absent_vendored_module_is_a_visible_skip_never_a_silent_pass() -> None:
 
 
 def test_caller_stays_report_only_like_enforce_closes_false() -> None:
-    """Flipping the closes-link check to required is an owner-gated step (#16925)."""
+    """Flipping the closes-link check to required is an owner-gated step (#16925).
+
+    Report-only is about the *verdict*: no error annotation and no required
+    check. It is not a promise that every path is green -- a probe fault or run
+    failure ends on the measured non-zero status (#16960), while the expected
+    skips (module not vendored, no interpreter) still exit 0.
+    """
     workflow = _load_workflow()
     for block in _run_blocks(workflow):
         # The runner refusal is a configuration error that fails the job; the
-        # validator probes are the report-only part and must never do that.
+        # validator probes are advisory and never raise an error annotation.
         if "outcome=" not in block:
             continue
         _require(
-            "exit 1" not in block and "::error::" not in block,
-            f"report-only caller must never fail the run: {block!r}",
+            "::error::" not in block,
+            f"an advisory probe must not print an error annotation: {block!r}",
+        )
+        _require(
+            'exit "$status"' in block,
+            f"a probe must end on the status it measured, not a hard-coded one: "
+            f"{block!r}",
         )
     declared = [
         (step.get("env") or {})["ENFORCE_CLOSES"]
@@ -1197,9 +1208,11 @@ def test_a_module_that_cannot_be_imported_says_so(
     body = _step_body(_load_workflow(), "lint", step_name)
     result = _run_step_body(body, tmp_path, {})
     reported = result.stdout
+    # Report-only describes the verdict, not the exit: a module that cannot be
+    # imported is a non-zero run, never a green skip (#16960).
     _require(
-        result.returncode == 0,
-        f"an unimportable module must stay report-only: {reported}{result.stderr}",
+        result.returncode != 0,
+        f"an unimportable module must not exit 0: {reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "unresolved_module")
     _require(module in reported, f"the marker must name the module: {reported}")
@@ -1253,9 +1266,11 @@ def test_a_missing_dependency_is_an_environment_fault_not_a_defect(
     body = _step_body(_load_workflow(), "lint", step_name)
     result = _run_step_body(body, tmp_path, {})
     reported = result.stdout
+    # An environment fault is still not a pass: the run exits non-zero while the
+    # verdict stays advisory (#16960).
     _require(
-        result.returncode == 0,
-        f"a missing dependency must stay report-only: {reported}{result.stderr}",
+        result.returncode != 0,
+        f"a missing dependency must not exit 0: {reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "missing_dependency")
     _require(module in reported, f"the marker must name the module: {reported}")
@@ -1299,9 +1314,10 @@ def test_a_module_that_raises_on_import_says_that_instead(
     body = _step_body(_load_workflow(), "lint", step_name)
     result = _run_step_body(body, tmp_path, {})
     reported = result.stdout
+    # A crashing module is a fault: non-zero run, advisory verdict (#16960).
     _require(
-        result.returncode == 0,
-        f"an import-time crash must stay report-only: {reported}{result.stderr}",
+        result.returncode != 0,
+        f"an import-time crash must not exit 0: {reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "import_defect")
     _require(
@@ -1388,15 +1404,178 @@ def test_a_module_with_no_verdict_output_is_unavailable_not_a_pass(
     _fake_base_tree(tmp_path, module, "result = 1 + 1\n")
     body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
     result = _run_step_body(body, tmp_path, {})
+    # A silent run produced no verdict, so it is a non-zero run (#16960).
     _require(
-        result.returncode == 0,
-        f"a silent module must stay report-only: {result.stdout}{result.stderr}",
+        result.returncode != 0,
+        f"a silent module must not exit 0: {result.stdout}{result.stderr}",
     )
     _require(
         "state=available" not in result.stdout,
         f"a module with no verdict data must not read available: {result.stdout}",
     )
     _assert_only_outcome(result.stdout, "no_verdict_data")
+
+
+def _record_line(reported: str) -> str:
+    """The one terminal record a probe run is allowed to print."""
+    lines = [
+        line for line in reported.splitlines() if "pr-body-lint validator=" in line
+    ]
+    _require(len(lines) == 1, f"exactly one terminal record expected: {lines}")
+    return lines[0]
+
+
+#: Every way a base module can fail to import, with the outcome the record must
+#: carry for it. The status is the same for all three: a fault is a non-zero
+#: run, never a green skip (#16960).
+IMPORT_FAULTS = [
+    pytest.param(
+        "__path__ = []\n",
+        'print("MODULE RAN")\n',
+        "unresolved_module",
+        id="unresolved-module",
+    ),
+    pytest.param(
+        "",
+        "import a_dependency_that_is_not_installed\n",
+        "missing_dependency",
+        id="missing-dependency",
+    ),
+    pytest.param(
+        "",
+        'raise RuntimeError("boom")\n',
+        "import_defect",
+        id="import-defect",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+@pytest.mark.parametrize("init_source,source,outcome", IMPORT_FAULTS)
+def test_an_import_fault_is_never_exit_zero(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+    init_source: str,
+    source: str,
+    outcome: str,
+) -> None:
+    """A module that cannot be imported is unavailable and the run is not green.
+
+    The record already said ``unavailable``, but the probe answered ``finish``
+    with ``SystemExit(0)`` and the shell ended on that status: an import fault
+    exited 0. A record is not a pass, and an exit status is what a runner and a
+    human read first, so both must agree (#16960).
+    """
+    _fake_base_tree(tmp_path, module, source, init_source=init_source)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    record = _record_line(result.stdout)
+    _require(
+        result.returncode != 0,
+        f"an import fault must not exit 0: {result.returncode} {record}",
+    )
+    _require(
+        f"state=unavailable outcome={outcome} verdict=unverified" in record,
+        f"the fault must be typed {outcome} unavailable/unverified: {record}",
+    )
+
+
+#: The two run failures the shell can observe: the module ends the process with
+#: its own non-zero status, or the probe dies without writing a record.
+RUN_FAILURES = [
+    pytest.param("import sys\n\nsys.exit(7)\n", "module_nonzero_exit", id="exit-7"),
+    pytest.param("import os\n\nos._exit(0)\n", "no_terminal_record", id="dead-probe"),
+]
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+@pytest.mark.parametrize("source,outcome", RUN_FAILURES)
+def test_a_run_failure_is_its_own_nonzero_record(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+    source: str,
+    outcome: str,
+) -> None:
+    """A run that never produced a verdict is a failure, not a green silence."""
+    _fake_base_tree(tmp_path, module, source)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    record = _record_line(result.stdout)
+    _require(
+        result.returncode != 0,
+        f"a run failure must not exit 0: {result.returncode} {record}",
+    )
+    _require(
+        f"state=unavailable outcome={outcome} verdict=unverified" in record,
+        f"the run failure must be typed {outcome} unavailable/unverified: {record}",
+    )
+    _require(
+        "state=available" not in result.stdout
+        or "outcome=ran verdict=verdict" not in result.stdout,
+        f"a run failure is never a verdict: {result.stdout}",
+    )
+
+
+def test_the_three_terminal_outcomes_are_three_distinct_records(
+    tmp_path: Path,
+) -> None:
+    """A recognized fault, a real verdict and a run failure must not collide."""
+    module = "shared_scripts.pr_closing_ref"
+    step_name = MODULE_STEP_NAMES[module]
+    body = _step_body(_load_workflow(), "lint", step_name)
+
+    scenarios = {
+        "verdict": ("print('VERDICT DATA')\n", ""),
+        "fault": ('raise RuntimeError("boom")\n', ""),
+        "run-failure": ("import os\n\nos._exit(0)\n", ""),
+    }
+    records: dict[str, str] = {}
+    for label, (source, init_source) in scenarios.items():
+        workdir = tmp_path / label
+        workdir.mkdir()
+        _fake_base_tree(workdir, module, source, init_source=init_source)
+        records[label] = _record_line(_run_step_body(body, workdir, {}).stdout)
+
+    _require(
+        len(set(records.values())) == len(records),
+        f"two terminal outcomes share one record: {records}",
+    )
+    _require(
+        "state=available outcome=ran verdict=verdict" in records["verdict"],
+        f"the verdict record must be available/ran/verdict: {records['verdict']}",
+    )
+    _require(
+        "state=unavailable outcome=import_defect verdict=unverified"
+        in records["fault"],
+        f"the fault record must be typed unavailable: {records['fault']}",
+    )
+    _require(
+        "state=unavailable outcome=no_terminal_record verdict=unverified"
+        in records["run-failure"],
+        f"the run-failure record must be typed unavailable: {records['run-failure']}",
+    )
+
+
+def test_a_real_verdict_is_the_only_zero_exit(tmp_path: Path) -> None:
+    """Positive control: the happy path stays green, so the rule is not 'fail'."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("VERDICT DATA")\n')
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 0,
+        f"a real verdict must exit 0: {result.returncode} {result.stdout}",
+    )
+    _require(
+        "state=available outcome=ran verdict=verdict" in _record_line(result.stdout),
+        f"the happy path must read available/ran/verdict: {result.stdout}",
+    )
 
 
 def test_availability_and_policy_are_two_labels_not_one(tmp_path: Path) -> None:
