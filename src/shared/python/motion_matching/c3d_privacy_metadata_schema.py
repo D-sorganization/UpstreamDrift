@@ -69,7 +69,9 @@ _DROPPED_HEADER_KEYS = frozenset(
         "notes",
     }
 )
-# 16-segment bare-human mass fractions (de Leva-style, adjusted to sum to 1).
+# 16-segment bare-human mass fractions (de Leva-style). The raw table sums to
+# 0.9917, so every entry is rescaled by the same factor: normalising only the
+# last entry would break left/right mirror symmetry (right_foot 1.6x left_foot).
 SEGMENT_NAMES_16: tuple[str, ...] = (
     "head",
     "trunk_upper",
@@ -106,8 +108,9 @@ _raw_fractions = (
     0.0137,
     0.0137,
 )
-SEGMENT_MASS_FRACTIONS_16: tuple[float, ...] = _raw_fractions[:-1] + (
-    1.0 - math.fsum(_raw_fractions[:-1]),
+_raw_fraction_total = math.fsum(_raw_fractions)
+SEGMENT_MASS_FRACTIONS_16: tuple[float, ...] = tuple(
+    fraction / _raw_fraction_total for fraction in _raw_fractions
 )
 
 

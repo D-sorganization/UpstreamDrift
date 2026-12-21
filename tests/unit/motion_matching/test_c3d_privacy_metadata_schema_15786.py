@@ -221,6 +221,27 @@ def test_normalized_anthropometry_rejects_negative_segments() -> None:
         _anthropometry(segment_masses_kg=tuple(segments))
 
 
+def test_segment_mass_fractions_are_mirror_symmetric_and_unit_sum() -> None:
+    fractions = dict(
+        zip(mod.SEGMENT_NAMES_16, mod.SEGMENT_MASS_FRACTIONS_16, strict=True)
+    )
+    if abs(sum(mod.SEGMENT_MASS_FRACTIONS_16) - 1.0) > 1e-12:
+        raise AssertionError("segment mass fractions must sum to 1")
+    for left, right in (
+        ("left_upper_arm", "right_upper_arm"),
+        ("left_forearm_hand", "right_forearm_hand"),
+        ("left_thigh", "right_thigh"),
+        ("left_shank_foot", "right_shank_foot"),
+        ("left_hand", "right_hand"),
+        ("left_foot", "right_foot"),
+    ):
+        if fractions[left] != pytest.approx(fractions[right], rel=1e-12):
+            raise AssertionError(
+                f"segment mass fractions are not mirror symmetric: "
+                f"{left}={fractions[left]} {right}={fractions[right]}"
+            )
+
+
 FREETEXT_MARKER_LABELS: tuple[str, ...] = (
     "Synthetic Golfer Alpha LASI",
     "SyntheticGolferAlpha_LASI",
