@@ -45,20 +45,20 @@ _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
 class WristImuSettingsError(ValueError):
     """The wrist-IMU settings or the operator alias map violate their contract.
 
-    The message is always ``field: code``. ``detail`` holds the raw diagnostic
-    text; it is appended to the opt-in local diagnostics sink and is never
-    rendered into the message, so enabling diagnostics cannot change one byte
-    of what the operator sees. Neither the detail nor a chained cause is part
-    of an exported record.
+    The message is always ``field: code``. ``detail`` is handed straight to the
+    opt-in local diagnostics sink and is never stored on the instance: an
+    exception is logged and serialised by things outside this package, so a
+    public attribute holding raw settings text would be a quiet export of the
+    operator's configuration. Neither the detail nor a chained cause is part of
+    an exported record, and enabling diagnostics changes no byte of the message.
     """
 
     def __init__(self, field: str, code: str, detail: str | None = None) -> None:
         self.field = field
         self.code = code
-        self.detail = detail
         super().__init__(f"{field}: {code}")
         if detail:
-            _note_local(f"{field}: {code}: {detail}")
+            note_local(f"{field}: {code}: {detail}")
 
     def export_fields(self) -> dict[str, str]:
         """The allowlisted fields for any shareable record (never the detail)."""
@@ -267,15 +267,29 @@ def local_diagnostics_path(env: Mapping[str, str] | None = None) -> Path | None:
     return Path(raw) if raw else None
 
 
-def _note_local(text: str) -> None:
-    """Append one line to the opt-in local sink; a sink failure is ignored."""
-    path = local_diagnostics_path()
-    if path is None:
-        return
+def note_local(text: str, path: Path | None = None) -> None:
+    """Append one line to a local diagnostics file; no sink failure escapes.
+
+    The sink is optional evidence written on the way to a refusal, so it may not
+    decide what the caller receives: an unusable path, an unwritable file or a
+    rejected path string all end with the line simply not being written. The
+    caught family is what the file API raises for those cases — :class:`OSError`
+    for the device, permissions and encoding-less I/O, :class:`ValueError` for a
+    path or text the OS and codec refuse (``UnicodeError`` is a ``ValueError``).
+    A programming error in a caller is not in that family and still propagates.
+
+    Args:
+        text: The line to append. May name the app's raw sensor text.
+        path: The sink to write to, defaulting to the one named by
+            :data:`LOCAL_DIAGNOSTICS_ENV_VAR` (no sink: return silently).
+    """
     try:
-        with path.open("a", encoding="utf-8") as handle:
+        sink = local_diagnostics_path() if path is None else path
+        if sink is None:
+            return
+        with sink.open("a", encoding="utf-8") as handle:
             handle.write(f"{text}\n")
-    except OSError:
+    except (OSError, ValueError):
         return
 
 

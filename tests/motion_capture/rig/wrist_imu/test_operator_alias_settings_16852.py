@@ -4,7 +4,9 @@ The sidecar reports its own sensor names and the operator declares the map from
 those names to this tree's wrist roles. The map lives in the operator's file,
 named by the environment, so no transport alias is written here. A reader
 error is a field code: the local basename and the chained decoder detail stay
-in the explicitly local diagnostics, never in the message.
+in the explicitly local diagnostics, never in the message. The refusal does not
+depend on that sink: an unusable diagnostics file still yields the same typed
+field code, and the exception object carries no raw detail attribute at all.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from src.motion_capture.rig.wrist_imu import settings
 from src.motion_capture.rig.wrist_imu.settings import (
     ALIASES_ENV_VAR,
     LOCAL_DIAGNOSTICS_ENV_VAR,
@@ -151,6 +154,51 @@ def test_export_fields_never_carry_the_detail(tmp_path: Path) -> None:
         "code": "invalid_json",
         "detail_location": "local_diagnostics_only",
     }
+
+
+def test_the_exception_carries_no_public_raw_detail(tmp_path: Path) -> None:
+    """Raw settings text on a public attribute is a quiet configuration export.
+
+    Anything that logs or serialises an exception reaches its instance
+    attributes, so the refusal carries field codes only; the detail lives in the
+    local sink and nowhere else.
+    """
+    aliases = tmp_path / "operator-private-name.json"
+    aliases.write_text("{not json", encoding="utf-8")
+    with pytest.raises(WristImuSettingsError) as raised:
+        load_wrist_imu_settings(_write(tmp_path, _raw()), aliases_path=aliases)
+    error = raised.value
+    assert not hasattr(error, "detail")
+    public = {name: value for name, value in vars(error).items() if "_" not in name}
+    assert public == {"field": "wrist_alias_file", "code": "invalid_json"}
+    assert json.dumps(public) == json.dumps(
+        {"field": "wrist_alias_file", "code": "invalid_json"}
+    )
+    assert "JSONDecodeError" not in repr(error)
+    assert "char" not in repr(error)
+
+
+def test_an_unusable_local_sink_still_yields_the_field_code_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken sink may not replace the stable typed refusal.
+
+    The sink is optional evidence: if reaching it fails for any reason, the
+    caller still gets ``wrist_alias_file: <code>`` and nothing else.
+    """
+    monkeypatch.setenv(LOCAL_DIAGNOSTICS_ENV_VAR, str(tmp_path / "local.log"))
+
+    def unusable() -> Path:
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(settings, "local_diagnostics_path", unusable)
+    aliases = tmp_path / "operator-private-name.json"
+    aliases.write_text("{not json", encoding="utf-8")
+    with pytest.raises(WristImuSettingsError) as raised:
+        load_wrist_imu_settings(_write(tmp_path, _raw()), aliases_path=aliases)
+    assert str(raised.value) == "wrist_alias_file: invalid_json"
+    assert raised.value.export_fields()["detail_location"] == ("local_diagnostics_only")
+    assert not (tmp_path / "local.log").exists()
 
 
 def test_an_empty_wrist_label_is_rejected(tmp_path: Path) -> None:

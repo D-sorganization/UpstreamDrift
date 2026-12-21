@@ -160,3 +160,36 @@ def test_local_diagnostics_are_off_unless_configured() -> None:
     local = LocalDiagnostics()
     assert local.path is None
     local.note("the app reported some-wire-name")  # must not raise or write
+
+
+def test_an_unwritable_local_sink_still_yields_the_typed_mismatch() -> None:
+    """Refusal evidence is optional: a sink the file API rejects cannot swap it.
+
+    ``LocalDiagnostics`` takes the operator's path, and a path the OS refuses
+    fails with a ``ValueError``, not an ``OSError``. Written unguarded that error
+    would reach the caller in place of ``WristAliasMismatch``, hiding the real
+    reason the take stopped.
+    """
+    local = LocalDiagnostics(Path("local\0diagnostics.log"))
+    with pytest.raises(WristAliasMismatch, match="Nothing was recorded") as raised:
+        pair_wrists(_health(SENTINEL, "pod_two"), BASE, local=local)
+    assert SENTINEL not in str(raised.value)
+
+
+def test_a_sink_that_is_a_directory_still_yields_the_typed_mismatch(
+    tmp_path: Path,
+) -> None:
+    """The same guarantee for the ordinary failure: the path is not a file."""
+    with pytest.raises(WristAliasMismatch, match="Nothing was recorded"):
+        pair_wrists(
+            _health(SENTINEL, "pod_two"), BASE, local=LocalDiagnostics(tmp_path)
+        )
+
+
+def test_a_sink_failure_does_not_stop_a_mapped_take(tmp_path: Path) -> None:
+    """The success path is just as indifferent to its optional diagnostics."""
+    settings = _settings(**{LEAD: SENTINEL, TRAIL: "pod_two"})
+    pairing = pair_wrists(
+        _health(SENTINEL, "pod_two"), settings, local=LocalDiagnostics(tmp_path)
+    )
+    assert dict(pairing.by_wire) == {SENTINEL: LEAD, "pod_two": TRAIL}

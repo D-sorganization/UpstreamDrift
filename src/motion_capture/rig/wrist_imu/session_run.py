@@ -18,7 +18,10 @@ vocabulary) and counts. The app's raw sensor names and the operator's hardware
 labels go to the opt-in local diagnostics file (:class:`LocalDiagnostics`),
 never to an exportable string. The saved IMU block is a
 :class:`WristImuExportBlock`: a different document from the sidecar's internal
-record, with its own schema and an allowlisted field set.
+record, with its own schema and an allowlisted field set. The block also binds
+what a verdict may claim: timing evidence names the roles the take expects, the
+arrival clock never claims an exposure, and a block built directly cannot mark a
+take complete without the roles, ids and timing that claim needs.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from .settings import (
     WristImuSettings,
     load_wrist_imu_settings,
     local_diagnostics_path,
+    note_local,
     operator_aliases_path,
 )
 from .sidecar import PortCollisionError, Sidecar
@@ -61,6 +65,10 @@ TAP_PROMPT = "Tap the two wrist sensors together now."
 # ``client.SIDECAR_PROTOCOL_SCHEMA``).
 WRIST_IMU_EXPORT_SCHEMA = "capture-rig-wrist-imu-block/1"
 ISSUE_REF = "#16853"
+# Export-safe reason code for a take whose sidecar answered every command but
+# never streamed a record for every expected wrist: nothing was lost, yet the
+# wrist data is incomplete, so the verdict may not read ``complete``.
+WRIST_RECORDS_INCOMPLETE = "wrist_records_incomplete"
 # Export-safe reason codes. The human detail behind a code goes to the local
 # diagnostics sink only.
 REASON_CODES = frozenset(
@@ -70,6 +78,7 @@ REASON_CODES = frozenset(
         "mark_swing_failed",
         EVENT_STREAM_LOST,
         "wrist_missing_at_launch",
+        WRIST_RECORDS_INCOMPLETE,
     }
 )
 _SENSOR_FIELDS = frozenset({"alias", "light"})
@@ -122,7 +131,8 @@ class LocalDiagnostics:
     Disabled unless the operator points ``LOCAL_DIAGNOSTICS_ENV_VAR`` at a
     file. Lines written there may name the sensors exactly as the app reports
     them, so the file is local by contract and is never a manifest field, a
-    notice or an exception message. A sink failure never stops a take.
+    notice or an exception message. A sink failure never stops a take and never
+    replaces a typed refusal: :func:`note_local` contains it.
     """
 
     path: Path | None = None
@@ -134,13 +144,7 @@ class LocalDiagnostics:
 
     def note(self, text: str) -> None:
         """Append one line when enabled; an unwritable sink is ignored."""
-        if self.path is None:
-            return
-        try:
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(f"{text}\n")
-        except OSError:
-            return
+        note_local(text, self.path)
 
 
 def _sink(local: LocalDiagnostics | None) -> LocalDiagnostics:
@@ -374,8 +378,15 @@ def _timing_count(name: str, value: object) -> int:
     return value
 
 
-def _timing_offset_map(name: str, value: object) -> Mapping[str, float]:
-    """One role → seconds map, frozen; keys are export-safe wrist roles."""
+def _timing_offset_map(
+    name: str, value: object, roles: tuple[str, ...]
+) -> Mapping[str, float]:
+    """One role → seconds map, frozen, naming exactly the roles of the take.
+
+    A map that skips an expected role is not a smaller measurement: it is a gap
+    in the evidence the verdict is built on, and the closed vocabulary alone
+    would let a role that was never timed pass.
+    """
     if not isinstance(value, Mapping):
         raise TypeError(f"timing: {name} must be a mapping")
     frozen: dict[str, float] = {}
@@ -383,16 +394,26 @@ def _timing_offset_map(name: str, value: object) -> Mapping[str, float]:
         if not isinstance(role, str) or role not in EXPORTABLE_ROLES:
             raise ValueError(f"timing: {name} must name export-safe wrist roles")
         frozen[role] = _timing_number(name, offset)
+    missing = [role for role in roles if role not in frozen]
+    extra = [role for role in frozen if role not in roles]
+    if missing or extra:
+        raise ValueError(
+            f"timing: {name} must name exactly the expected wrist roles "
+            f"{list(roles)}; missing {missing or ['none']}, "
+            f"unexpected {extra or ['none']}"
+        )
     return MappingProxyType(frozen)
 
 
-def _timing_offsets(value: object) -> tuple[Mapping[str, float], ...]:
+def _timing_offsets(
+    value: object, roles: tuple[str, ...]
+) -> tuple[Mapping[str, float], ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise TypeError("timing: offsets_s must be a sequence of mappings")
-    return tuple(_timing_offset_map("offsets_s", entry) for entry in value)
+    return tuple(_timing_offset_map("offsets_s", entry, roles) for entry in value)
 
 
-def _timing_value(name: str, value: object) -> object:
+def _timing_value(name: str, value: object, roles: tuple[str, ...]) -> object:
     """Validate one timing field by name; never echoes the value."""
     if name == "quality":
         if not isinstance(value, str) or value not in _TIMING_QUALITIES:
@@ -401,9 +422,9 @@ def _timing_value(name: str, value: object) -> object:
     if name in _TIMING_COUNTS:
         return _timing_count(name, value)
     if name == "offsets_s":
-        return _timing_offsets(value)
+        return _timing_offsets(value, roles)
     if name == "drift_s_per_s":
-        return None if value is None else _timing_offset_map(name, value)
+        return None if value is None else _timing_offset_map(name, value, roles)
     if name in _TIMING_OPTIONAL_NUMBERS:
         return None if value is None else _timing_number(name, value, minimum=0.0)
     if name == "clock_domain":
@@ -413,11 +434,17 @@ def _timing_value(name: str, value: object) -> object:
     if name == "arrival_is_exposure":
         if not isinstance(value, bool):
             raise TypeError("timing: arrival_is_exposure must be a bool")
+        if value:
+            raise ValueError(
+                "timing: arrival_is_exposure must be False; the rig times wrist "
+                "taps on the host monotonic arrival clock, which never measures "
+                "an exposure, so an exposure claim is refused here (ADR-0041)"
+            )
         return value
     raise ValueError("timing: field is outside the contract")
 
 
-def _frozen_timing(value: object) -> Mapping[str, Any]:
+def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
     """The timing record with every nested value validated and immutable."""
     if not isinstance(value, Mapping):
         raise TypeError("timing must be a mapping of contract fields")
@@ -427,7 +454,9 @@ def _frozen_timing(value: object) -> Mapping[str, Any]:
             f"timing must carry only {sorted(_TIMING_FIELDS)}; "
             f"refused {len(unexpected)} unexpected field(s)"
         )
-    return MappingProxyType({name: _timing_value(name, value[name]) for name in value})
+    return MappingProxyType(
+        {name: _timing_value(name, value[name], roles) for name in value}
+    )
 
 
 def _thaw(value: object) -> Any:
@@ -460,6 +489,38 @@ def _role_sequence(value: object, name: str, *, allow_empty: bool) -> tuple[str,
     return roles
 
 
+def _require_complete_evidence(
+    expected: tuple[str, ...],
+    present: tuple[str, ...],
+    session_id: str | None,
+    swing_ids: tuple[str, ...],
+    timing: Mapping[str, Any],
+) -> None:
+    """Bind the ``complete`` flag to the evidence that flag asserts.
+
+    ``ImuRun.block`` always binds all of it, so this only refuses a block built
+    directly — which is exactly how an incomplete take gets marked complete: a
+    wrist that never streamed, a session that was never started, a swing that
+    was never marked, or timing that was never measured. Messages count roles
+    and fields; they never name an operator value.
+    """
+    gap = [role for role in expected if role not in present]
+    if gap:
+        raise ValueError(
+            f"verdict complete requires every expected wrist role; {gap} was "
+            "never evidenced"
+        )
+    if session_id is None:
+        raise ValueError("verdict complete requires the rig-owned session id")
+    if not swing_ids:
+        raise ValueError("verdict complete requires a rig-owned swing id")
+    omitted = len(_TIMING_FIELDS - set(timing))
+    if omitted:
+        raise ValueError(
+            f"verdict complete requires the timing record; {omitted} field(s) omitted"
+        )
+
+
 @dataclass(frozen=True)
 class WristImuExportBlock:
     """The scrubbed IMU document saved in the session manifest.
@@ -473,6 +534,11 @@ class WristImuExportBlock:
     canonical UUID strings. The trusted producer boundary is therefore not the
     only defence: mutating the caller's dict after construction cannot change
     this block, and a string where a number belongs is refused here.
+
+    A timing record must name exactly the roles of the take, and the ``complete``
+    verdict must carry the evidence for it (every role, the session and swing ids
+    and the whole timing record), so a block assembled by hand cannot mark an
+    incomplete take finished or promote the arrival clock to an exposure clock.
     """
 
     verdict: str
@@ -512,11 +578,16 @@ class WristImuExportBlock:
         ):
             raise TypeError("swing_ids must be a sequence of canonical UUID strings")
         swing_ids = tuple(_uuid_text(value, "swing_ids") for value in self.swing_ids)
+        timing = _frozen_timing(self.timing, expected)
+        if self.verdict == "complete":
+            _require_complete_evidence(
+                expected, present, self.session_id, swing_ids, timing
+            )
         object.__setattr__(self, "expected", expected)
         object.__setattr__(self, "present", present)
         object.__setattr__(self, "reasons", reasons)
         object.__setattr__(self, "swing_ids", swing_ids)
-        object.__setattr__(self, "timing", _frozen_timing(self.timing))
+        object.__setattr__(self, "timing", timing)
 
     @property
     def missing(self) -> tuple[str, ...]:
@@ -678,15 +749,23 @@ class ImuRun:
         self._follower.stop()
 
     def block(self) -> dict[str, Any]:
-        """The scrubbed export block; ``partial_imu`` once anything was lost."""
+        """The scrubbed export block; ``partial_imu`` once anything was lost.
+
+        A wrist that never streamed a record is lost evidence too, so the
+        producer labels the take partial instead of exporting a ``complete``
+        verdict the DTO would (rightly) refuse.
+        """
         with self._lock:
-            reasons = tuple(self._reasons)
+            reasons = list(self._reasons)
             present = tuple(sorted(self._present))
+        expected = self._settings.expected_wrists
+        if not reasons and any(role not in present for role in expected):
+            reasons.append(WRIST_RECORDS_INCOMPLETE)
         return WristImuExportBlock(
             verdict="partial_imu" if reasons else "complete",
-            expected=self._settings.expected_wrists,
+            expected=expected,
             present=present,
-            reasons=reasons,
+            reasons=tuple(reasons),
             timing=_timing_export(
                 self._settings,
                 self._detector.anchors,

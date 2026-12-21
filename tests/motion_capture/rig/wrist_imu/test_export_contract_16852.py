@@ -5,34 +5,91 @@ wrist roles, reason codes and rig-owned ids; free-text operator labels and the
 app's transport names stay local. An unexpected field is refused, never
 dropped silently, and a private identifier in a free-text settings field never
 reaches an outward document or message.
+
+What an incomplete or hand-built input is allowed to *prove* is the contract
+these tests pin: timing offsets must name the roles the take expects, the
+arrival clock may never claim an exposure, and a directly constructed block
+cannot declare a take complete without the evidence for it.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from src.motion_capture.rig.wrist_imu import client
 from src.motion_capture.rig.wrist_imu.session_run import (
     WRIST_IMU_EXPORT_SCHEMA,
+    Console,
+    ImuRun,
     WristImuExportBlock,
 )
 from src.motion_capture.rig.wrist_imu.settings import (
     WRIST_ROLES,
     load_wrist_imu_settings,
 )
+from src.motion_capture.rig.wrist_imu.timing import CLOCK_DOMAIN
 
 from .test_settings_16853 import _raw, _write
 
 pytestmark = pytest.mark.unit
 
 BASE = load_wrist_imu_settings()
+LEAD, TRAIL = WRIST_ROLES
 PRIVATE = "Dr Jane Example"
+TIMING_FIELDS = {
+    "quality",
+    "anchors",
+    "offsets_s",
+    "drift_s_per_s",
+    "offset_uncertainty_s",
+    "drift_uncertainty_s_per_s",
+    "anchor_span_s",
+    "clock_domain",
+    "arrival_is_exposure",
+    "rejected_taps",
+    "malformed_tap_events",
+}
+
+
+def _timing(**overrides: Any) -> dict[str, Any]:
+    """One complete timing record for both expected roles (the producer's shape)."""
+    record: dict[str, Any] = {
+        "quality": "anchored_2tap",
+        "anchors": 2,
+        "offsets_s": [{LEAD: 0.0, TRAIL: 0.0002}, {LEAD: 0.0, TRAIL: 0.0003}],
+        "drift_s_per_s": {LEAD: 0.0, TRAIL: 1e-9},
+        "offset_uncertainty_s": 0.0001,
+        "drift_uncertainty_s_per_s": 1e-9,
+        "anchor_span_s": 1.0,
+        "clock_domain": CLOCK_DOMAIN,
+        "arrival_is_exposure": False,
+        "rejected_taps": 0,
+        "malformed_tap_events": 0,
+    }
+    record.update(overrides)
+    return record
+
+
+def _complete(**overrides: Any) -> WristImuExportBlock:
+    """A complete block with every piece of evidence the verdict claims."""
+    kwargs: dict[str, Any] = {
+        "verdict": "complete",
+        "reasons": (),
+        "expected": WRIST_ROLES,
+        "present": WRIST_ROLES,
+        "timing": _timing(),
+        "session_id": str(uuid4()),
+        "swing_ids": (str(uuid4()),),
+    }
+    kwargs.update(overrides)
+    return WristImuExportBlock(**kwargs)
 
 
 def test_expected_wrists_refuses_a_private_identifier_without_echoing_it(
@@ -104,53 +161,41 @@ def test_export_block_refuses_an_unexpected_timing_field() -> None:
 
 def test_export_block_freezes_a_mutable_timing_mapping() -> None:
     """A caller's dict cannot mutate the saved evidence after construction."""
-    timing: dict[str, Any] = {
-        "quality": "unanchored",
-        "anchors": 1,
-        "offsets_s": [{"wrist_lead": 0.0}],
-        "drift_s_per_s": {"wrist_lead": 0.0},
-    }
-    block = WristImuExportBlock(
-        verdict="complete", reasons=(), expected=WRIST_ROLES, timing=timing
-    )
-    timing["quality"] = "anchored_2tap"
+    timing = _timing()
+    block = _complete(timing=timing)
+    timing["quality"] = "unanchored"
     timing["anchors"] = 99
-    timing["offsets_s"][0]["wrist_lead"] = 5.0
-    timing["drift_s_per_s"]["wrist_lead"] = 5.0
+    timing["offsets_s"][0][LEAD] = 5.0
+    timing["drift_s_per_s"][LEAD] = 5.0
     document = block.to_dict()
-    assert document["timing"]["quality"] == "unanchored"
-    assert document["timing"]["anchors"] == 1
-    assert document["timing"]["offsets_s"] == [{"wrist_lead": 0.0}]
-    assert document["timing"]["drift_s_per_s"] == {"wrist_lead": 0.0}
+    assert document["timing"]["quality"] == "anchored_2tap"
+    assert document["timing"]["anchors"] == 2
+    assert document["timing"]["offsets_s"][0][LEAD] == 0.0
+    assert document["timing"]["drift_s_per_s"][LEAD] == 0.0
     with pytest.raises(TypeError):
         block.timing["anchors"] = 2  # type: ignore[index]
 
 
 def test_export_document_is_a_fresh_copy_each_time() -> None:
     """Editing the returned document never reaches back into the block."""
-    block = WristImuExportBlock(
-        verdict="complete",
-        reasons=(),
-        expected=WRIST_ROLES,
-        timing={"offsets_s": [{"wrist_lead": 0.0}]},
-    )
+    block = _complete()
     document = block.to_dict()
-    document["timing"]["offsets_s"][0]["wrist_lead"] = 1.0
-    assert block.to_dict()["timing"]["offsets_s"] == [{"wrist_lead": 0.0}]
+    document["timing"]["offsets_s"][0][LEAD] = 1.0
+    assert block.to_dict()["timing"]["offsets_s"][0][LEAD] == 0.0
 
 
 @pytest.mark.parametrize(
     "timing",
     [
-        {"quality": 3},
-        {"anchors": "two"},
-        {"anchors": True},
-        {"offsets_s": [{"wrist_lead": "zero"}]},
-        {"offsets_s": "wrist_lead"},
-        {"drift_s_per_s": {"wrist_lead": float("nan")}},
-        {"arrival_is_exposure": "no"},
-        {"rejected_taps": -1},
-        {"clock_domain": "wall_clock"},
+        _timing(quality=3),
+        _timing(anchors="two"),
+        _timing(anchors=True),
+        _timing(offsets_s=[{LEAD: "zero", TRAIL: 0.0}]),
+        _timing(offsets_s="wrist_lead"),
+        _timing(drift_s_per_s={LEAD: float("nan"), TRAIL: 0.0}),
+        _timing(arrival_is_exposure="no"),
+        _timing(rejected_taps=-1),
+        _timing(clock_domain="wall_clock"),
     ],
 )
 def test_export_block_refuses_untyped_timing_values(timing: dict[str, Any]) -> None:
@@ -163,31 +208,15 @@ def test_export_block_refuses_untyped_timing_values(timing: dict[str, Any]) -> N
 
 def test_export_block_requires_canonical_rig_owned_ids() -> None:
     swing = str(uuid4())
-    block = WristImuExportBlock(
-        verdict="complete",
-        reasons=(),
-        expected=WRIST_ROLES,
-        session_id=str(uuid4()),
-        swing_ids=[swing],  # type: ignore[arg-type]
-    )
+    block = _complete(swing_ids=[swing])  # type: ignore[arg-type]
     assert block.swing_ids == (swing,)
     assert isinstance(block.swing_ids, tuple)
     with pytest.raises(TypeError, match="session_id"):
-        WristImuExportBlock(
-            verdict="complete",
-            expected=WRIST_ROLES,
-            session_id=123,  # type: ignore[arg-type]
-        )
+        _complete(session_id=123)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="swing_ids"):
-        WristImuExportBlock(
-            verdict="complete", expected=WRIST_ROLES, swing_ids=("not-a-uuid",)
-        )
+        _complete(swing_ids=("not-a-uuid",))
     with pytest.raises(TypeError, match="swing_ids"):
-        WristImuExportBlock(
-            verdict="complete",
-            expected=WRIST_ROLES,
-            swing_ids=(uuid4(),),  # type: ignore[arg-type]
-        )
+        _complete(swing_ids=(uuid4(),))  # type: ignore[arg-type]
 
 
 def test_export_block_freezes_sequence_fields() -> None:
@@ -216,13 +245,7 @@ def test_a_partial_export_cannot_be_labeled_complete() -> None:
 
 
 def test_export_document_carries_only_allowlisted_fields() -> None:
-    block = WristImuExportBlock(
-        verdict="complete",
-        reasons=(),
-        expected=WRIST_ROLES,
-        present=WRIST_ROLES,
-    )
-    document = block.to_dict()
+    document = _complete().to_dict()
     assert set(document) == {
         "schema",
         "issue_ref",
@@ -234,15 +257,146 @@ def test_export_document_carries_only_allowlisted_fields() -> None:
         "timing",
     }
     assert set(document["wrists"]) == {"expected", "present", "missing"}
+    assert set(document["timing"]) == TIMING_FIELDS
     assert document["schema"] == WRIST_IMU_EXPORT_SCHEMA
 
 
 def test_a_scrubbed_export_is_not_the_sidecar_protocol_record() -> None:
     """Different documents, different schema ids: no shared type name."""
-    document = WristImuExportBlock(
-        verdict="complete", reasons=(), expected=WRIST_ROLES
-    ).to_dict()
+    document = _complete().to_dict()
     text = json.dumps(document)
     assert WRIST_IMU_EXPORT_SCHEMA in text
     assert client.SIDECAR_PROTOCOL_SCHEMA not in text
     assert "api_schema" not in document
+
+
+def test_timing_offsets_must_name_every_expected_role() -> None:
+    """A gap in the role coverage is missing evidence, not a smaller take.
+
+    Both wrists are expected, so an offset map that times one of them cannot be
+    exported as though the take had anchored both.
+    """
+    with pytest.raises(ValueError, match="timing") as raised:
+        _complete(
+            timing=_timing(offsets_s=[{LEAD: 0.0}], drift_s_per_s={LEAD: 0.0}),
+            present=(LEAD, TRAIL),
+        )
+    assert TRAIL in str(raised.value)
+
+
+def test_drift_offsets_must_name_every_expected_role() -> None:
+    """The drift map is checked on its own: a full tap map does not cover it."""
+    with pytest.raises(ValueError, match="timing"):
+        _complete(timing=_timing(drift_s_per_s={LEAD: 0.0}))
+
+
+def test_timing_offsets_refuse_a_role_the_take_does_not_expect() -> None:
+    """Only the roles this take expects may appear in its timing evidence."""
+    with pytest.raises(ValueError, match="timing"):
+        _complete(
+            expected=(LEAD,),
+            present=(LEAD,),
+            timing=_timing(
+                offsets_s=[{LEAD: 0.0, TRAIL: 0.0}],
+                drift_s_per_s={LEAD: 0.0, TRAIL: 0.0},
+            ),
+        )
+
+
+def test_an_exposure_claim_on_the_arrival_clock_is_refused() -> None:
+    """ADR-0041: the host clock emits False, so True can only be hand-built.
+
+    Accepting it would let a caller declare an exposure the clock never
+    measured, so the refusal is typed and names the field.
+    """
+    with pytest.raises(ValueError, match="arrival_is_exposure") as raised:
+        _complete(timing=_timing(arrival_is_exposure=True))
+    assert "exposure" in str(raised.value)
+    assert (
+        _complete(timing=_timing(arrival_is_exposure=False)).timing[
+            "arrival_is_exposure"
+        ]
+        is False
+    )
+
+
+def test_a_direct_block_cannot_mark_an_incomplete_take_complete() -> None:
+    """The DTO is a boundary, not a factory: the complete flag needs evidence.
+
+    Constructed directly (not through ``ImuRun.block``) a block could otherwise
+    call a take complete that never evidenced a wrist, never started a session,
+    never marked a swing or never measured a tap.
+    """
+    with pytest.raises(ValueError, match="complete"):
+        _complete(present=(LEAD,))
+    with pytest.raises(ValueError, match="session"):
+        _complete(session_id=None)
+    with pytest.raises(ValueError, match="swing"):
+        _complete(swing_ids=())
+    with pytest.raises(ValueError, match="timing"):
+        _complete(timing={})
+    with pytest.raises(ValueError, match="timing"):
+        _complete(
+            timing={key: value for key, value in _timing().items() if key != "anchors"}
+        )
+    assert _complete().verdict == "complete"
+
+
+def test_a_degraded_take_keeps_its_own_evidence_optional() -> None:
+    """Only the complete flag is bound to evidence; a partial take stays labelable."""
+    block = WristImuExportBlock(
+        verdict="partial_imu",
+        reasons=("event_stream_lost",),
+        expected=WRIST_ROLES,
+        present=(LEAD,),
+    )
+    assert block.missing == (TRAIL,)
+
+
+class _StreamWithoutRecords:
+    """A sidecar that answers every command and never delivers a wrist record."""
+
+    def start(self, session_id: UUID) -> None:
+        """Accept the session."""
+
+    def stop(self, session_id: UUID) -> None:
+        """Accept the stop."""
+
+    def mark_swing(self, session_id: UUID, swing_id: UUID) -> None:
+        """Accept the mark."""
+
+    def follow(
+        self,
+        on_event: Callable[[Mapping[str, Any]], None],
+        on_lost: Callable[[str], None],
+        on_detail: Callable[[str], None] | None = None,
+    ) -> _Follower:
+        """Never deliver an event."""
+        return _Follower()
+
+
+class _Follower:
+    """The stream handle :class:`ImuRun` stops at the end of the take."""
+
+    def stop(self) -> None:
+        """Accept the stop."""
+
+
+def test_a_take_without_a_record_for_every_wrist_is_not_complete() -> None:
+    """The producer degrades honestly instead of refusing at export time.
+
+    Nothing was lost on the wire, yet no wrist streamed, so calling the take
+    complete would be exactly the claim residual 3 refuses. The capture path
+    labels it partial with a reason code rather than raising after recording.
+    """
+    run = ImuRun(
+        _StreamWithoutRecords(),  # type: ignore[arg-type]
+        BASE,
+        Console(say=lambda text: None, ask=lambda text: "n"),
+    )
+    run.mark_swing()
+    run.finish()
+    document = run.block()
+    assert document["verdict"] == "partial_imu"
+    assert document["reasons"] == ["wrist_records_incomplete"]
+    assert document["wrists"]["missing"] == [LEAD, TRAIL]

@@ -50,17 +50,25 @@ scrub.
   mappings and tuples, sequences become tuples, and the session and swing ids must be canonical
   UUID strings. A caller's dict mutated after construction cannot change the saved evidence, and
   a string where a number belongs is refused. `to_dict` returns a fresh plain document.
+  Timing maps name exactly the roles of the take, the arrival clock may never claim an exposure, and
+  the `complete` verdict requires its evidence (every role, the session id, a marked swing and the
+  whole timing record), so a block built outside the capture path cannot mark an incomplete take
+  finished. A take that streamed no record for a wrist is labelled `partial_imu` with the
+  reason code `wrist_records_incomplete`.
 - The sidecar's `hm.v1` stays the internal wire identity. `protocol_document` and `event_document`
   treat every response, event and health sensor as a closed document (exact field sets and
   shapes), so an unknown field or type fails closed, and rejected wire text goes only to the local
   diagnostics sink. A test asserts that a scrubbed export and a sidecar protocol record are
   different documents, not one type under two names.
 - Settings errors carry field codes instead of values: `WristImuSettingsError(field, code)`
-  always renders exactly `field: code`. The raw detail is appended to the opt-in local
-  diagnostics sink and the underlying cause is suppressed, so enabling diagnostics cannot change
-  one byte of the operator-visible message. Alias-file failures are `wrist_alias_file:
+  always renders exactly `field: code`. The raw detail is handed to the opt-in local diagnostics
+  sink and never stored on the exception, and the underlying cause is suppressed, so enabling
+  diagnostics cannot change one byte of the operator-visible message and nothing that logs or
+  serialises the exception can export configuration. Alias-file failures are `wrist_alias_file:
   unreadable|invalid_json|invalid_mapping`, plus `conflicting_entry` for contradicting map entries;
-  `export_fields()` marks the detail as local-only.
+  `export_fields()` marks the detail as local-only. The shared sink writer
+  (`settings.note_local`) contains every failure the file API reports, so a broken diagnostics file
+  cannot displace a typed refusal on either route.
 - `CaptureInfo.from_dict` refuses a non-object entry and any field outside the dataclass contract
   without echoing its value, and `register_capture` re-validates every existing entry through it
   before writing normalized entries, so a private label in the manifest is never round-tripped.
@@ -122,11 +130,73 @@ mapped take that never sees a tap (`unanchored`). The scrub guard's failure text
 carry paths and per-file counts only, so a red scan cannot re-publish an identifier in a public CI
 log.
 
+## Review Residuals Closed
+
+Five residuals from the review are about what an incomplete or hostile input is allowed to
+*prove*, not about what it is allowed to contain. Each was written red first and passes now:
+
+- **Expected versus present roles** (`test_timing_offsets_must_name_every_expected_role`,
+  `test_drift_offsets_must_name_every_expected_role`,
+  `test_timing_offsets_refuse_a_role_the_take_does_not_expect`). The timing checker used to compare
+  each offset key with the closed vocabulary, so a record that timed one wrist and skipped the
+  other passed as long as the name it did use was legal. `_timing_offset_map` now receives the
+  roles of the take and requires the map to name exactly those: a missing role and a role the take
+  never expected are both refused. The verdict is derived from `expected`, so the export cannot be
+  quieter about a wrist than the settings are.
+- **`arrival_is_exposure` is always refused as `True`** (`test_an_exposure_claim_on_the_arrival_clock_is_refused`).
+  `TimingAssessment.to_dict` emits `False`, so a `True` can only come from a hand-built payload, and
+  accepting it would let a caller declare an exposure the arrival clock never measured (ADR-0041).
+  A non-bool stays a `TypeError`; `True` is a typed `ValueError` naming the field and the rule.
+- **A direct DTO cannot mark an incomplete take complete**
+  (`test_a_direct_block_cannot_mark_an_incomplete_take_complete`,
+  `test_a_degraded_take_keeps_its_own_evidence_optional`). `verdict="complete"` now requires the
+  evidence for the claim: every expected role in `present`, a canonical `session_id`, at least one
+  marked `swing_id`, and the whole timing record. `ImuRun.block` binds all four, so this refuses
+  only a hand-assembled block. The producer stays honest rather than raising at export time: a take
+  whose sidecar answered every command but never streamed a record for a wrist is labelled
+  `partial_imu` with the new export-safe code `wrist_records_incomplete`
+  (`test_a_take_without_a_record_for_every_wrist_is_not_complete`).
+- **The raw settings detail left the public exception** (`test_the_exception_carries_no_public_raw_detail`).
+  `WristImuSettingsError` kept the diagnostic text on `self.detail`, and anything that logs or
+  serialises an exception reaches instance attributes, so the operator's configuration could leave
+  the process inside an error record. The detail is now handed straight to the local sink and is
+  never stored: the object carries `field` and `code` and nothing else, and `export_fields()`
+  remains the outward representation.
+- **A file-sink failure cannot replace a typed refusal**
+  (`test_an_unusable_local_sink_still_yields_the_field_code_refusal`,
+  `test_an_unwritable_local_sink_still_yields_the_typed_mismatch`). Both refusal routes wrote their
+  evidence inside the raise path and guarded only `OSError`. A sink the file API rejects with
+  something else — a path holding a NUL byte raises `ValueError`, not `OSError` — displaced the
+  refusal with an I/O error that said nothing about the settings. One shared `note_local()` now
+  writes both routes and contains the failure family the file API raises, so the caller receives
+  `wrist_alias_file: <code>` or `WristAliasMismatch` whatever the diagnostics file does.
+
 ## Reviewable Split
 
-The change is one branch because the rename and the alias contract are coupled, not because no
-safe intermediate state exists. A split is possible in this order, and neither half exposes
-anything the other half has not already closed:
+**Decision: kept as one coherent change.** The plan below was written before the review residuals,
+and cutting it now would produce a boundary no reviewer was shown:
+
+- The first boundary is not safe to cut at this head. Residuals 4 and 5 live in the field-code
+  settings error and its sink, which the plan assigns to half 1; residuals 1, 2 and 3 live in
+  `WristImuExportBlock`, which it assigns to half 2. Half 1 alone would ship a closed settings
+  error beside an export type that still accepts a hand-built `complete` verdict — the exact claim
+  the review asked to refuse. The split's own safety test was that neither half exposes what the
+  other has closed; that no longer decides the cut, because what is at stake is what a take may
+  assert, and that lives on both sides.
+- Mechanically the split cannot be produced from this branch without history surgery. The 3,997
+  lines are already one pushed branch under review at a pinned head; this lane may not force-push,
+  and re-cutting half 1 out of the existing commits means rewriting them. Building both halves as
+  fresh commits means a second PR, which the lane may not open either.
+- The owner confirmation the split needs — that the first boundary is safe — is not obtainable in
+  this headless lane, and an unconfirmed cut is the one thing the plan says must not happen.
+- The cost does not buy much: the residual work is a few hundred lines on files both halves already
+  touch, so two reviews plus a rebase over `settings.py`/`session_run.py` would replace one review.
+
+The split stays available on request: the hardening (closed transport documents, the frozen and now
+evidence-bound export block, strict capture-registry entries) is separable from the outward names,
+but it has to be re-derived from the current head rather than from the ordering written above.
+
+The original plan, kept for that purpose:
 
 1. **Scrub, pairing and guard.** The package and config rename, `record --wrist-imu`, the role
    vocabulary, the explicit alias map and pairing, the output boundary, the field-code settings
