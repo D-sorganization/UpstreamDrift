@@ -1,0 +1,318 @@
+from __future__ import annotations
+
+import ast
+import dataclasses
+from collections import deque
+from dataclasses import replace
+from pathlib import Path
+from types import MappingProxyType
+from typing import cast
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_matching import opensim_inertia_gate as oig
+
+pytestmark = pytest.mark.unit
+
+
+def _fixture_segments() -> tuple[oig.SegmentInertiaSpec, ...]:
+    return (
+        oig.SegmentInertiaSpec(
+            name="pelvis",
+            mass_kg=11.2,
+            length_m=0.24,
+            com_m=np.array([0.0, 0.0, 0.09], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.092, 0.084, 0.110]),
+        ),
+        oig.SegmentInertiaSpec(
+            name="thigh_r",
+            mass_kg=9.8,
+            length_m=0.42,
+            com_m=np.array([0.0, 0.0, -0.18], dtype=np.float64),
+            inertia_com_kgm2=np.array(
+                [[0.145, 0.004, 0.0], [0.004, 0.140, 0.0], [0.0, 0.0, 0.032]],
+                dtype=np.float64,
+            ),
+        ),
+    )
+
+
+def test_mass_conservation_scale_ratio_and_steiner_consistency() -> None:
+    refs = _fixture_segments()
+    scales = {"pelvis": (1.04, 1.02, 1.05), "thigh_r": (0.97, 0.97, 1.08)}
+    bundle = oig.scale_segments_mass_inertia(
+        refs, scales, target_total_mass_kg=23.10, frame_id="z_up_rh", unit_system="SI"
+    )
+    assert sum(s.mass_kg for s in bundle.segments) == pytest.approx(23.10, abs=1e-12)
+    assert len(bundle.receipt_sha256) == 64
+    assert all(not s.inertia_com_kgm2.flags.writeable for s in bundle.segments)
+    for ref, scaled in zip(refs, bundle.segments, strict=True):
+        sx, sy, sz = scales[ref.name]
+        assert scaled.length_m / ref.length_m == pytest.approx(sz, rel=1e-12)
+        assert scaled.mass_kg / ref.mass_kg == pytest.approx(
+            bundle.density_factor * sx * sy * sz, rel=1e-12
+        )
+        oig.verify_scaled_segment_consistency(
+            ref, scaled, density_factor=bundle.density_factor
+        )
+        unscaled_bad = replace(scaled, inertia_com_kgm2=ref.inertia_com_kgm2.copy())
+        with pytest.raises(oig.InertiaScalingConsistencyError):
+            oig.verify_scaled_segment_consistency(
+                ref, unscaled_bad, density_factor=bundle.density_factor
+            )
+        no_steiner_bad = replace(
+            scaled, inertia_origin_kgm2=scaled.inertia_com_kgm2.copy()
+        )
+        with pytest.raises(oig.InertiaScalingConsistencyError):
+            oig.verify_scaled_segment_consistency(
+                ref, no_steiner_bad, density_factor=bundle.density_factor
+            )
+
+
+@pytest.mark.parametrize(
+    "bad_tensor",
+    [
+        np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]]),
+        np.diag([0.0, 0.04, 0.04]),
+        np.array([[0.02, 0.03, 0.0], [0.03, 0.02, 0.0], [0.0, 0.0, 0.02]]),
+        np.diag([0.125, 0.25, 0.375]),
+        np.diag([0.01, 0.01, 0.03]),
+    ],
+)
+def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
+    bad_tensor: np.ndarray,
+) -> None:
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(5.0, 0.30, bad_tensor)
+
+
+@pytest.mark.parametrize(
+    "mass,length,tensor,exc_cls",
+    [
+        (True, 0.3, np.diag([0.02, 0.02, 0.02]), oig.InertiaNumericHygieneError),
+        (
+            np.bool_(True),
+            0.3,
+            np.diag([0.02, 0.02, 0.02]),
+            oig.InertiaNumericHygieneError,
+        ),
+        (2.0, False, np.diag([0.02, 0.02, 0.02]), oig.InertiaNumericHygieneError),
+        (10**400, 0.3, np.diag([0.02, 0.02, 0.02]), oig.InertiaNumericHygieneError),
+        (
+            float("nan"),
+            0.3,
+            np.diag([0.02, 0.02, 0.02]),
+            oig.InertiaNumericHygieneError,
+        ),
+        (
+            2.0,
+            float("inf"),
+            np.diag([0.02, 0.02, 0.02]),
+            oig.InertiaNumericHygieneError,
+        ),
+        (
+            2.0,
+            0.3,
+            np.diag([1.0e308, 1.0e308, 1.5e308]),
+            oig.InertiaNumericHygieneError,
+        ),
+        (0.0, 0.3, np.diag([0.02, 0.02, 0.02]), oig.InertiaPhysicalRealizabilityError),
+        (-1.5, 0.3, np.diag([0.02, 0.02, 0.02]), oig.InertiaPhysicalRealizabilityError),
+        (2.0, 0.0, np.diag([0.02, 0.02, 0.02]), oig.InertiaPhysicalRealizabilityError),
+        (2.0, -0.2, np.diag([0.02, 0.02, 0.02]), oig.InertiaPhysicalRealizabilityError),
+    ],
+)
+def test_input_hygiene_bool_nan_inf_overflow_and_nonpositive_bounds(
+    mass: object, length: object, tensor: object, exc_cls: type[Exception]
+) -> None:
+    with np.errstate(over="raise", invalid="raise"):
+        with pytest.raises(exc_cls):
+            oig.validate_inertia_realizability(mass, length, tensor)  # type: ignore[arg-type]
+
+
+def test_cyclic_and_deep_nested_inputs_fail_closed_without_recursion_error() -> None:
+    cyc_list: list[object] = []
+    cyc_list.append(cyc_list)
+    cyc_dict: dict[str, object] = {}
+    cyc_dict["pelvis"] = cyc_dict
+    bool_deque = deque(
+        [deque([True, 0.0, 0.0]), deque([0.0, 1.0, 0.0]), deque([0.0, 0.0, 1.0])]
+    )
+    for bad in (cyc_list, bool_deque):
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            oig.validate_inertia_realizability(5.0, 0.3, bad)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.evaluate_marker_residual_gate(cyc_dict, {"address": [0.005]})
+
+
+def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> None:
+    seg_ok = {"pelvis": [0.008, 0.011], "thigh_r": [0.014, 0.018]}
+    evt_ok = {
+        "address": [0.009, 0.010],
+        "top": [0.019],
+        "impact": [0.016],
+        "finish": [0.022],
+    }
+    ok = oig.evaluate_marker_residual_gate(seg_ok, evt_ok)
+    assert ok.passed is True
+    assert ok.failed_gates == ()
+    seg_bad = {"pelvis": [0.008, 0.010], "shank_r": [0.029, 0.048]}
+    evt_bad = {"address": [0.015], "impact": [0.023]}
+    bad = oig.evaluate_marker_residual_gate(seg_bad, evt_bad)
+    assert bad.passed is False
+    assert {
+        "SEGMENT_RMS:shank_r",
+        "PEAK_EXCEEDED:shank_r",
+        "EVENT_RMS:address",
+        "EVENT_RMS:impact",
+    } <= set(bad.failed_gates)
+    assert bad.passed == (len(bad.failed_gates) == 0)
+    with pytest.raises(oig.MarkerResidualGateError):
+        oig.evaluate_marker_residual_gate(
+            seg_ok, evt_ok, policy=oig.MarkerGatePolicy(max_overall_rms_m=0.050)
+        )
+
+
+def _full_event_residuals(rms: float = 0.005) -> dict[str, list[float]]:
+    return {name: [rms] for name, _ in oig.DEFAULT_EVENT_LIMITS_M}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [np.array(True), np.array(False), np.array("2.5"), np.array(b"2.5")],
+)
+def test_zero_dim_non_numeric_arrays_rejected_by_validate(
+    bad: np.ndarray,
+) -> None:
+    tensor = np.diag([0.02, 0.02, 0.02])
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(bad, 0.30, tensor)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.validate_inertia_realizability(2.0, bad, tensor)
+
+
+@pytest.mark.parametrize("bad", [np.array(True), np.array("23.1")])
+def test_zero_dim_non_numeric_arrays_rejected_by_scale(bad: np.ndarray) -> None:
+    refs = _fixture_segments()
+    scales = {"pelvis": (1.0, 1.0, 1.0), "thigh_r": (1.0, 1.0, 1.0)}
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=bad)
+
+
+def test_zero_dim_non_numeric_arrays_rejected_by_verifier() -> None:
+    refs = _fixture_segments()
+    scales = {"pelvis": (1.04, 1.02, 1.05), "thigh_r": (0.97, 0.97, 1.08)}
+    bundle = oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=23.10)
+    ref, cand = refs[0], bundle.segments[0]
+    for bad in (np.array(True), np.array("1.0")):
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            oig.verify_scaled_segment_consistency(
+                ref,
+                cand,
+                density_factor=bad,  # type: ignore[arg-type]
+            )
+
+
+def test_event_gate_requires_exact_cover_of_default_events() -> None:
+    seg = {"pelvis": [0.008, 0.011]}
+    evt = {
+        "address": [0.009],
+        "top": [0.019],
+        "impact": [0.016],
+        "finish": [0.05, 0.05],
+    }
+    bad = oig.evaluate_marker_residual_gate(seg, evt)
+    assert bad.passed is False
+    assert "EVENT_RMS:finish" in bad.failed_gates
+    dropped = {k: v for k, v in evt.items() if k != "finish"}
+    omitted = oig.evaluate_marker_residual_gate(seg, dropped)
+    assert omitted.passed is False
+    assert "MISSING_EVENT:finish" in omitted.failed_gates
+    empty = oig.evaluate_marker_residual_gate(seg, {})
+    assert empty.passed is False
+    assert {f"MISSING_EVENT:{name}" for name, _ in oig.DEFAULT_EVENT_LIMITS_M} <= set(
+        empty.failed_gates
+    )
+    with pytest.raises(oig.MarkerResidualGateError):
+        oig.evaluate_marker_residual_gate(
+            seg, {**_full_event_residuals(), "unknown": [0.005]}
+        )
+
+
+def test_segment_coverage_rule_when_expected_segments_given() -> None:
+    evt = _full_event_residuals()
+    seg = {"pelvis": [0.008]}
+    assert oig.evaluate_marker_residual_gate(seg, evt).passed is True
+    missing = oig.evaluate_marker_residual_gate(
+        seg, evt, expected_segments=("pelvis", "thigh_r")
+    )
+    assert missing.passed is False
+    assert "MISSING_SEGMENT:thigh_r" in missing.failed_gates
+    extra = oig.evaluate_marker_residual_gate(
+        {"pelvis": [0.008], "thigh_r": [0.010]}, evt, expected_segments=("pelvis",)
+    )
+    assert extra.passed is False
+    assert "UNEXPECTED_SEGMENT:thigh_r" in extra.failed_gates
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.evaluate_marker_residual_gate(seg, evt, expected_segments="pelvis")
+
+
+def test_scale_bounds_and_frame_rejected() -> None:
+    refs = _fixture_segments()
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.scale_segments_mass_inertia(
+            refs,
+            {"pelvis": (0.4, 1.0, 1.0), "thigh_r": (1.0, 1.0, 1.0)},
+            target_total_mass_kg=21.0,
+        )
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.scale_segments_mass_inertia(
+            refs,
+            {"pelvis": (1.0, 1.0, 1.0), "thigh_r": (1.0, 1.0, 1.0)},
+            target_total_mass_kg=21.0,
+            frame_id="y_up_rh",
+        )
+
+
+_UNHASHABLE_DEFAULT_TYPES = (dict, list, set, bytearray, MappingProxyType)
+
+
+def test_no_unhashable_dataclass_defaults_module_wide() -> None:
+    # Python 3.11 dataclasses reject unhashable field defaults at class creation,
+    # so a MappingProxyType default makes the module un-importable there.
+    offenders: list[str] = []
+    for obj in vars(oig).values():
+        if not isinstance(obj, type) or not dataclasses.is_dataclass(obj):
+            continue
+        for name, f in obj.__dataclass_fields__.items():
+            if f.default is dataclasses.MISSING:
+                continue
+            if isinstance(f.default, _UNHASHABLE_DEFAULT_TYPES):
+                offenders.append(f"{obj.__name__}.{name}")
+    assert offenders == []
+
+
+def test_marker_gate_policy_mapping_default_is_factory_produced() -> None:
+    f = oig.MarkerGatePolicy.__dataclass_fields__["event_max_rms_m"]
+    assert f.default is dataclasses.MISSING
+    assert f.default_factory is not dataclasses.MISSING
+    policy = oig.MarkerGatePolicy()
+    assert dict(policy.event_max_rms_m) == dict(oig.DEFAULT_EVENT_LIMITS_M)
+    mutable = cast("dict[str, float]", policy.event_max_rms_m)
+    with pytest.raises(TypeError):
+        mutable["address"] = 0.0
+    coerced = oig.MarkerGatePolicy(event_max_rms_m={"address": 0.5})
+    assert isinstance(coerced.event_max_rms_m, MappingProxyType)
+    assert dict(coerced.event_max_rms_m) == {"address": 0.5}
+
+
+def test_ast_zero_bare_assert_and_zero_print_in_module() -> None:
+    tree = ast.parse(Path(oig.__file__).read_text(encoding="utf-8"))
+    assert not any(isinstance(n, ast.Assert) for n in ast.walk(tree))
+    assert not any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "print"
+        for n in ast.walk(tree)
+    )
