@@ -255,6 +255,71 @@ def test_combined_coverage_with_all_roots_qualifies(tmp_path: Path) -> None:
     assert result.qualifying, result.reasons
 
 
+def _runner_report(tmp_path: Path, files: tuple[str, ...]) -> Path:
+    """A ``coverage json`` report in the shape CI actually writes (absolute keys).
+
+    Measured on run 50774347278's five-shard artifact set: ``coverage combine`` +
+    ``coverage json`` key every file as
+    ``/home/runner/work/UpstreamDrift/UpstreamDrift/src/...``, and the root gate
+    answered ``no measured file under: src/api, src/shared/python, src/engines,
+    src/deployment`` for a report in which the ratchet had just measured 120 030
+    statements across exactly those roots.
+    """
+    runner = "/home/runner/work/UpstreamDrift/UpstreamDrift"
+    payload: dict[str, object] = {
+        "meta": {},
+        "files": {f"{runner}/{f}": {} for f in files},
+    }
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "root", ["src/api", "src/shared/python", "src/engines", "src/deployment"]
+)
+def test_absolute_report_still_sees_every_root(tmp_path: Path, root: str) -> None:
+    guard = _load_guard()
+    report = _runner_report(
+        tmp_path,
+        (
+            "src/api/routes/a.py",
+            "src/shared/python/data_io/b.py",
+            "src/engines/c.py",
+            "src/deployment/d.py",
+        ),
+    )
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=(
+            "src/api",
+            "src/shared/python",
+            "src/engines",
+            "src/deployment",
+        ),
+    )
+    assert result.qualifying, f"{root}: {result.details}"
+
+
+def test_absolute_report_missing_one_root_is_nonqualifying(tmp_path: Path) -> None:
+    guard = _load_guard()
+    report = _runner_report(
+        tmp_path, ("src/api/routes/a.py", "src/shared/python/data_io/b.py")
+    )
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=(
+            "src/api",
+            "src/shared/python",
+            "src/engines",
+            "src/deployment",
+        ),
+    )
+    assert not result.qualifying
+    assert INCOMPLETE_COVERAGE in result.reasons
+    assert "src/engines" in result.details[0]
+
+
 # ---------------------------------------------------------------------------
 # Workflow contract: exit status must reach GitHub.
 # ---------------------------------------------------------------------------
@@ -855,6 +920,34 @@ def test_truncated_shard_data_file_is_nonqualifying(tmp_path: Path) -> None:
     )
     assert not outcome.qualifying
     assert INCOMPLETE_COVERAGE in outcome.reasons
+
+
+def test_downloaded_shards_land_where_the_gate_looks() -> None:
+    """The artifact set carries its own ``.coverage_shards/`` prefix (#16701).
+
+    Measured on run 50774347278: all five ``.coverage.*`` files were in the
+    artifacts (``coverage-shard-api/.coverage_shards/.coverage.api`` and so on), yet
+    the gate reported ``0/5 declared shard data file(s) present under
+    .coverage_shards`` — because ``path: .coverage_shards`` plus
+    ``merge-multiple: true`` nests them one directory deeper, where neither the gate
+    nor ``coverage combine`` can see them. main's combine step was broken the same
+    way and simply never got the chance to say so.
+    """
+    step = _step("Download all coverage shards", "coverage-combine-ratchet")
+    body = step.get("with") or {}
+    assert str(body.get("path", "")).strip() in {".", "./"}, (
+        "merging the artifacts into a subdirectory nests their own "
+        f".coverage_shards/ prefix: path={body.get('path')!r}"
+    )
+    assert body.get("merge-multiple") is True, (
+        "without merge-multiple each shard lands in its own artifact-named directory"
+    )
+    block = _run_block(
+        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+    )
+    assert "--coverage-dir .coverage_shards" in block, (
+        "the gate must look in the directory the merged layout actually produces"
+    )
 
 
 def test_combine_step_checks_the_named_shard_files_before_combining() -> None:

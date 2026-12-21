@@ -694,11 +694,18 @@ jobs:
               echo "nonqualifying=true" >> "$GITHUB_OUTPUT"
             fi
           done
+      # Each shard artifact carries the job's own `.coverage_shards/` prefix, so
+      # merging into `path: .` restores the exact workspace layout the shards wrote.
+      # Downloading into `.coverage_shards` instead nests the data one level deeper
+      # (`.coverage_shards/.coverage_shards/.coverage.*`), where neither this gate
+      # nor `coverage combine` can see it — measured on run 50774347278, which
+      # reported "0/5 declared shard data file(s) present" for five files that were
+      # all in the artifact set (#16701).
       - name: Download all coverage shards
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: coverage-shard-*
-          path: .coverage_shards
+          path: .
           merge-multiple: true
       # `coverage combine` merges whatever arrived, so a directory-level presence
       # test cannot see a partial input set. Five named shard data files are

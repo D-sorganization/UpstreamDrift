@@ -363,6 +363,23 @@ def classify_coverage_shard_files(
     )
 
 
+def _root_measured(path: str, root: str) -> bool:
+    """Whether a report key lies under ``root``, relative or absolute.
+
+    ``coverage json`` keys files by the name pytest-cov stored, which is absolute
+    on a runner, so a ``startswith("src/api")`` test reported every declared root as
+    unmeasured on a report that had just measured 120,030 statements across exactly
+    those roots (#16701). Anchoring with a leading ``/`` keeps ``src/api`` from
+    matching a sibling such as ``src/apidocs``.
+    """
+    if not root:
+        return False
+    anchored = f"{root.rstrip('/')}/"
+    if path == root or path.startswith(anchored):
+        return True
+    return f"/{anchored}" in f"/{path}"
+
+
 def classify_combined_coverage(
     *, coverage_json_path: Path, required_roots: Sequence[str]
 ) -> Outcome:
@@ -379,9 +396,7 @@ def classify_combined_coverage(
     missing = [
         root
         for root in required_roots
-        if not any(
-            path == root or path.startswith(f"{root.rstrip('/')}/") for path in measured
-        )
+        if not any(_root_measured(path, root) for path in measured)
     ]
     total = payload.get("totals", {}).get("percent_covered")
     if missing:
