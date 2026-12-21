@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import json
 import os
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -105,6 +110,9 @@ def test_contract_fixture_was_recorded_at_the_caller_pin() -> None:
         provenance["parser_source_ref"] == PINNED_SHA,
         "fixture must be recorded from the parser at the pinned ref",
     )
+    # The replay proves source identity against this blob; a blank or short
+    # value would silently switch that guard off.
+    _require(len(_recorded_parser_blob()) == 40, "parser blob id must be pinned")
 
 
 def test_closes_link_check_is_a_no_op_success_on_merge_group() -> None:
@@ -189,22 +197,122 @@ def test_caller_documents_the_recorded_validator_checkout_state() -> None:
 def test_contract_fixture_replays_against_pinned_parser(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Replay the fixture when a Repository_Management checkout is available.
+    """Recompute the recorded verdicts against the parser at the pinned blob.
 
-    Set ``UD_RM_SOURCE`` to a checkout at the pinned ref to re-verify.
+    Unsetting ``UD_RM_SOURCE`` skips; naming a checkout that is unusable, or
+    that holds a different parser than the recorded blob, fails.
     """
     source = os.environ.get("UD_RM_SOURCE", "")
     if not source:
         pytest.skip("UD_RM_SOURCE not set; recorded fixture is the contract")
-    monkeypatch.syspath_prepend(source)
-    parser = pytest.importorskip("shared_scripts.pr_closes_check")
     contract = _load_contract()
+    parser = _load_pinned_parser(Path(source), _recorded_parser_blob(), monkeypatch)
     _require(
         list(parser.EXEMPT_PREFIXES) == contract["exempt_prefixes"],
         "exempt prefixes drifted from the recorded fixture",
     )
+    problems = _replay_mismatches(contract, parser.evaluate_closes_link)
+    _require(
+        not problems,
+        f"recorded verdicts do not recompute at the pinned parser: {problems}",
+    )
+
+
+# --- Binding the replay to a recomputation (follow-up on 6431147207 finding 2)
+#
+# The fixture tests compare the record against itself, so the only thing that
+# makes them evidence is the replay. Two measured gaps in it:
+#   * with UD_RM_SOURCE set to a checkout that cannot satisfy the import, the
+#     replay reported SKIPPED ("No module named 'shared_scripts.pr_closing_ref'")
+#     exactly as it does when the variable is unset, so a broken gate read as
+#     "not configured";
+#   * the replay never checked which source it loaded. Appending one comment
+#     line to the parser (blob 71519a39080f189af568c27463ab3d8df04f8942 instead
+#     of the recorded 984f03e92251a048edc9b71f218ef1d59da938b0) still passed it,
+#     so "replays against the pinned parser" verified nothing about pinnedness.
+# The helpers below close both; their controls run without a checkout.
+
+
+def _git_blob_sha(path: Path) -> str:
+    """Return the git blob id of a file's exact bytes."""
+    data = path.read_bytes()
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+
+
+#: git blob ids of fixed bytes, cross-checked with `git hash-object --no-filters`.
+#: The LF/CRLF pair is here because the guard is only useful if it is
+#: byte-exact, and a Windows text-mode write silently produces the other one.
+_BLOB_VECTORS = {
+    b"": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    b"hello world\n": "3b18e512dba79e4c8300dd08aeb37f8e728b8dad",
+    b"hello world\r\n": "f35d3e67b4cdad5ef058bec4a2ef955a98c4848a",
+}
+
+
+def _require_pinned_blob(module_file: Path, expected_blob: str) -> None:
+    """Fail unless the file on disk is byte-identical to the recorded blob."""
+    _require(bool(expected_blob), "fixture must record the pinned parser blob")
+    actual = _git_blob_sha(module_file)
+    _require(
+        actual == expected_blob,
+        f"replay loaded {module_file} at blob {actual}, not the recorded "
+        f"pinned parser blob {expected_blob}",
+    )
+
+
+def _load_pinned_parser(
+    root: Path,
+    expected_blob: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Import the parser from a checkout and prove it is the recorded blob.
+
+    A checkout that was named by UD_RM_SOURCE but cannot be used is a failure,
+    not a skip; otherwise the gate cannot be told apart from "not configured".
+    """
+    monkeypatch.syspath_prepend(str(root))
+    # UpstreamDrift ships its own shared_scripts package, which would answer
+    # the import before the checkout is ever consulted.
+    for name in [
+        key
+        for key in sys.modules
+        if key == "shared_scripts" or key.startswith("shared_scripts.")
+    ]:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    importlib.invalidate_caches()
+    try:
+        module = importlib.import_module("shared_scripts.pr_closes_check")
+    except ImportError as exc:
+        pytest.fail(
+            f"UD_RM_SOURCE={root} was set but shared_scripts.pr_closes_check "
+            f"cannot be imported from it: {exc}"
+        )
+    module_file = Path(str(module.__file__ or ""))
+    _require(module_file.is_file(), "loaded parser reports no readable source file")
+    _require_pinned_blob(module_file, expected_blob)
+    return module
+
+
+def _recorded_parser_blob() -> str:
+    blob = _load_contract()["provenance"]["parser_blob_sha"]
+    _require(
+        isinstance(blob, str)
+        and len(blob) == 40
+        and all(char in "0123456789abcdef" for char in blob.lower()),
+        "parser_blob_sha must be a full git blob id",
+    )
+    return blob
+
+
+def _replay_mismatches(
+    contract: dict[str, Any],
+    evaluate: Callable[..., Any],
+) -> list[str]:
+    """Recompute every recorded verdict; return the case ids that disagree."""
+    problems: list[str] = []
     for case in contract["cases"]:
-        verdict = parser.evaluate_closes_link(
+        verdict = evaluate(
             case["title"],
             case["body"],
             case["labels"],
@@ -216,4 +324,107 @@ def test_contract_fixture_replays_against_pinned_parser(
             "applicable": verdict.applicable,
             "exempt": verdict.exempt,
         }
-        _require(actual == case["expected"], f"{case['id']}: {actual}")
+        if actual != case["expected"]:
+            problems.append(case["id"])
+    return problems
+
+
+def _case_key(case: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        case["title"],
+        case["body"],
+        tuple(case["labels"]),
+        case["author"],
+        case["is_merge_group"],
+    )
+
+
+def _stub_parser(
+    contract: dict[str, Any],
+    *,
+    flips: dict[str, dict[str, bool]] | None = None,
+) -> Callable[..., Any]:
+    """Stand in for the pinned parser, keyed on the recorded inputs."""
+    verdicts: dict[tuple[Any, ...], dict[str, bool]] = {
+        _case_key(case): dict(case["expected"]) for case in contract["cases"]
+    }
+    _require(
+        len(verdicts) == len(contract["cases"]),
+        "fixture case inputs must be unique or the stub hides a case",
+    )
+    for case in contract["cases"]:
+        forged = (flips or {}).get(case["id"])
+        if forged is not None:
+            verdicts[_case_key(case)] = dict(forged)
+
+    def evaluate(
+        title: str,
+        body: str,
+        labels: Sequence[str],
+        *,
+        author: str = "",
+        is_merge_group: bool = False,
+    ) -> SimpleNamespace:
+        key = (title, body, tuple(labels), author, is_merge_group)
+        return SimpleNamespace(**verdicts[key])
+
+    return evaluate
+
+
+def test_git_blob_sha_matches_git(tmp_path: Path) -> None:
+    for content, expected in _BLOB_VECTORS.items():
+        vector = tmp_path / f"blob-{len(content)}"
+        vector.write_bytes(content)
+        _require(
+            _git_blob_sha(vector) == expected,
+            f"blob id for {content!r} must be {expected}",
+        )
+
+
+def test_pinned_blob_guard_rejects_a_forged_parser(tmp_path: Path) -> None:
+    source = tmp_path / "pr_closes_check.py"
+    source.write_bytes(b"EXEMPT_PREFIXES = ()\n")
+    pinned = _git_blob_sha(source)
+    _require_pinned_blob(source, pinned)
+    source.write_bytes(b"EXEMPT_PREFIXES = ()\n# forged\n")
+    with pytest.raises(pytest.fail.Exception):
+        _require_pinned_blob(source, pinned)
+
+
+def test_replay_detects_forged_recorded_verdicts() -> None:
+    contract = _load_contract()
+    _require(
+        _replay_mismatches(contract, _stub_parser(contract)) == [],
+        "a parser that agrees with the record must replay clean",
+    )
+    forged = {
+        "exempt_ci_no_link": {"passed": False, "applicable": True, "exempt": False},
+        "feat_without_link_reports": {
+            "passed": True,
+            "applicable": True,
+            "exempt": False,
+        },
+    }
+    _require(
+        sorted(_replay_mismatches(contract, _stub_parser(contract, flips=forged)))
+        == sorted(forged),
+        "the replay must flag exactly the tampered cases",
+    )
+
+    def always_wrong(
+        *_args: Any, **_kwargs: Any
+    ) -> SimpleNamespace:  # every recorded verdict differs from these
+        return SimpleNamespace(passed="x", applicable="x", exempt="x")
+
+    _require(
+        len(_replay_mismatches(contract, always_wrong)) == len(contract["cases"]),
+        "the replay must visit every recorded case, not a subset",
+    )
+
+
+def test_ud_rm_source_without_the_parser_fails_instead_of_skipping(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(pytest.fail.Exception):
+        _load_pinned_parser(tmp_path, _recorded_parser_blob(), monkeypatch)
