@@ -97,6 +97,7 @@ from src.shared.python.model_appearance.hand_backends.skinning import (
     SkinnedHandAsset,
     asset_hand_breadth_m,
     asset_hand_length_m,
+    blend_wrist as _blend_wrist,
     bone_transforms,
     clamped_rotation,
     flipped_face_ids,
@@ -182,41 +183,6 @@ def _sized_assets(
         radial *= breadth_m / asset_hand_breadth_m(skin, settings.breadth_band_m)
         skin = scale_asset(base, (radial, distal, radial))
     return original_resolution(skin, source), skin
-
-
-def _blend_wrist(asset: SkinnedHandAsset, half_width: float) -> SkinnedHandAsset:
-    """Redistribute only the forearm and carpal share along distal rest Y.
-
-    Precondition: ``half_width`` positive and finite. Postcondition: every
-    vertex keeps its weight total and only the forearm and wrist move.
-    """
-    require(
-        bool(np.isfinite(half_width)) and half_width > 0,
-        "wrist blend half width must be positive and finite",
-        half_width,
-    )
-    arm, wrist = (asset.bone_index(name) for name in ("forearm", "wrist"))
-    y = asset.rest_vertices[:, 1] - asset.bone_heads[wrist, 1]
-    t = np.clip((half_width - y) / (2 * half_width), 0, 1)
-    share = t * t * (3 - 2 * t)
-    indices = asset.joint_indices
-    mask = (indices == arm) | (indices == wrist)
-    weights = asset.joint_weights
-    total = np.where(mask, weights, 0).sum(axis=1)
-    # The original influence slots need not contain both bones.
-    pairs = np.broadcast_to([arm, wrist], (len(y), 2))
-    blended = replace(
-        asset,
-        joint_indices=np.column_stack((indices, pairs)),
-        joint_weights=np.column_stack(
-            (np.where(mask, 0, weights), total * share, total * (1 - share))
-        ),
-    )
-    ensure(
-        bool(np.allclose(blended.joint_weights.sum(axis=1), weights.sum(axis=1))),
-        "wrist blend must conserve each vertex's weight total",
-    )
-    return blended
 
 
 def _seat_flat_hand(
@@ -932,11 +898,14 @@ def _solve_right_hand(
     given: Mapping[str, float] | None,
     pair: _Scene | None = None,
     *,
-    below_butt_m: float,
+    below_butt_m: float | None = None,
 ) -> _SolvedHand:
     """Pose one hand as a right hand, around ``pair`` if it is one of a pair
-    (default: the bare grip), at ``below_butt_m`` below the butt."""
+    (default: the bare grip), at ``below_butt_m`` below the butt (default:
+    a lone hand's station for ``side``)."""
     paired = pair is not None
+    if below_butt_m is None:
+        below_butt_m = _station_below_butt(spec, side)
     setup = _right_hand_setup(spec, side, grip_radius_m, below_butt_m, settings, pair)
     hand, settings, skin, targets = (
         setup.hand,
@@ -1039,7 +1008,6 @@ def solve_grip_joint_angles(
         grip_radius_m,
         settings or default_settings(),
         None,
-        below_butt_m=_station_below_butt(grip_spec, side),
     )
     return HandJointAngles.from_mapping(solved.angles)
 
@@ -1069,14 +1037,7 @@ def build_hand_visual(
     if skin_rgb is not None:
         settings = replace(settings, skin_rgb=skin_rgb)
     given = None if joint_angles is None else joint_angles.as_mapping()
-    solved = _solve_right_hand(
-        grip_spec,
-        side,
-        grip_radius_m,
-        settings,
-        given,
-        below_butt_m=_station_below_butt(grip_spec, side),
-    )
+    solved = _solve_right_hand(grip_spec, side, grip_radius_m, settings, given)
     return _result(solved, grip_spec, side, grip_radius_m, settings, 0.0)
 
 
