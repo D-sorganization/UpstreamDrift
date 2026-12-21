@@ -752,6 +752,70 @@ def test_receipt_sha256_binds_slot_provenance_not_only_verdicts() -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "slot_kwargs", "clip_kwargs"),
+    [
+        ("golfer_slug", {"golfer_slug": "golfer-99-period"}, {}),
+        ("wave_id", {"wave_id": "wave_c"}, {}),
+        ("era_decade", {"era_decade": 1990}, {}),
+        (
+            "handedness",
+            {"handedness": "left_handed"},
+            {"handedness": "left_handed"},
+        ),
+        ("stature_m", {"stature_m": 1.95}, {}),
+        ("total_mass_kg", {"total_mass_kg": 101.5}, {}),
+        ("expected_nq", {"expected_nq": 44}, {}),
+        (
+            "mass_provenance",
+            {
+                "mass_provenance": "unmeasured_historical_estimate",
+                "anatomy_qualified": False,
+                "uncertainty_note": "historical estimate",
+            },
+            {},
+        ),
+        ("anatomy_qualified", {"anatomy_qualified": False}, {}),
+        ("provenance_badge", {"provenance_badge": "observed"}, {}),
+        ("uncertainty_note", {"uncertainty_note": "revised note"}, {}),
+        ("appearance_manifest_sha256", {"appearance_manifest_sha256": "d4" * 32}, {}),
+        (
+            "physics_sha256_before",
+            {"physics_sha256_before": "e5" * 32, "physics_sha256_after": "e5" * 32},
+            {},
+        ),
+        (
+            "manifest_rel_path",
+            {"manifest_rel_path": "manifests/necromatcher/alt/MANIFEST.json"},
+            {},
+        ),
+    ],
+)
+def test_receipt_sha256_binds_every_validated_slot_field(
+    field: str, slot_kwargs: dict[str, Any], clip_kwargs: dict[str, Any]
+) -> None:
+    """Forged-record guard: no validated slot field may escape the receipt hash.
+
+    A hand-picked provenance tuple left ``stature_m``, ``total_mass_kg`` and
+    ``uncertainty_note`` unbound, so a 1.78 m / 77.6 kg roster and a
+    2.10 m / 120 kg roster could present one ``receipt_sha256``.
+    """
+    base_slot = _make_slot(0)
+    base_clip = _make_replay_clip(nq=base_slot.expected_nq)
+    honest = evaluate_roster_replay_readiness(
+        [base_slot], {base_slot.golfer_slug: base_clip}, require_full_roster=False
+    )
+    slot = dataclasses.replace(base_slot, **slot_kwargs)
+    clip = dataclasses.replace(_make_replay_clip(nq=slot.expected_nq), **clip_kwargs)
+    mutated = evaluate_roster_replay_readiness(
+        [slot], {slot.golfer_slug: clip}, require_full_roster=False
+    )
+    assert mutated.ready is True
+    assert mutated.receipt_sha256 != honest.receipt_sha256, (
+        f"{field} is validated but not bound into receipt_sha256"
+    )
+
+
+@pytest.mark.parametrize(
     "bad_clip_id", ["", "   ", "  padded  ", "x\n", "x\x00y", "x\ty", "x\x7fy"]
 )
 def test_clip_id_must_be_a_plain_nonempty_token(bad_clip_id: str) -> None:

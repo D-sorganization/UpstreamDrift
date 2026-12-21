@@ -522,25 +522,12 @@ def _evaluate_roster_replay_readiness_impl(
     )
     rows = [(v.golfer_slug, v.wave_id, v.clip_id, v.compatible) for v in verdicts]
     # Bind the receipt to the evaluated slot provenance, not only to the
-    # verdict rows: two rosters differing only in physics SHA-256 or
-    # manifest path are different records and must not share a receipt.
-    provenance = [
-        (
-            s.golfer_slug,
-            s.wave_id,
-            s.era_decade,
-            s.handedness,
-            s.expected_nq,
-            s.appearance_manifest_sha256,
-            s.physics_sha256_before,
-            s.physics_sha256_after,
-            s.manifest_rel_path,
-            s.anatomy_qualified,
-            s.mass_provenance,
-            s.provenance_badge,
-        )
-        for s in slot_list
-    ]
+    # verdict rows: two rosters differing only in physics SHA-256, manifest
+    # path, stature, mass or uncertainty note are different records and must
+    # not share a receipt. Deriving the tuple from the dataclass fields keeps
+    # a hand-picked subset from silently leaving a validated field unbound.
+    slot_fields = tuple(f.name for f in dataclasses.fields(GolferPeriodSlotV1))
+    provenance = [tuple(getattr(s, name) for name in slot_fields) for s in slot_list]
     raw = json.dumps(
         {"s": SCHEMA_VERSION, "w": waves, "v": rows, "p": provenance},
         separators=(",", ":"),
