@@ -581,14 +581,19 @@ def test_guard_still_runs_when_pytest_exits_nonzero() -> None:
 
 
 def test_shard_thresholds_are_owned_by_the_combine_gate() -> None:
-    """pyproject's ``fail_under = 75`` is a *combined*-report gate.
+    """pyproject's ``fail_under = 75`` is a *combined*-report gate, not a shard gate.
 
     Measured on run 50763266312: the deploy shard's own total is 36.5 %, so
     pytest's coverage threshold — not any test — was the only reason the step
     failed, and the guard faithfully reported ``test_failure`` for it. Per shard
-    the threshold must be silenced so the real cause is what reddens a lane;
-    ``package_coverage_ratchet.py`` in coverage-combine-ratchet still enforces it
-    on the union.
+    the threshold must be silenced so the real cause is what reddens a lane.
+
+    What replaces it is deliberately not "75 % on the union": the union's denominator
+    is four ``--cov`` roots with the capability and slow marker classes excluded, and
+    run 50785520464 measured 22.0 % over 439 002 statements there, so 75 % is
+    unreachable by construction rather than unmeasured. ``coverage-combine-ratchet``
+    enforces the per-package floors in the budget config and *reports* the aggregate
+    together with its policy state.
     """
     for job_id in ("coverage-shard", "gl-render-coverage"):
         statements = _pytest_statements(job_id)
@@ -598,6 +603,50 @@ def test_shard_thresholds_are_owned_by_the_combine_gate() -> None:
                 f"{job_id} lets the combined 75 % threshold redden a single shard, "
                 "masking the real outcome"
             )
+
+
+def test_report_writer_does_not_decide_the_budget() -> None:
+    """``coverage json`` applies pyproject's ``fail_under`` itself and exits 2.
+
+    Measured on run 50785520464 at 14a9cb360: the combine step died immediately after
+    ``Wrote JSON report`` on ``Coverage failure: total of 22.0 is less than
+    fail-under=75.0``, so the ratchet never printed a floor, the root gate never bound
+    a tree, and the aggregate receipt never appeared — while the step's exit code (2)
+    was the guard's "could not be run" code rather than any judgement. A serialisation
+    command must not silently own the budget; the gate does, and it names what it
+    enforced (#16701).
+    """
+    block = _run_block(
+        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+    )
+    statements = [
+        line.strip() for line in block.splitlines() if not line.strip().startswith("#")
+    ]
+    joined = "; ".join(statements)
+    json_calls = re.findall(r"coverage json\b[^|;\n]*", joined)
+    assert json_calls, "the combine step writes no JSON report"
+    for call in json_calls:
+        assert "--fail-under=0" in call, (
+            f"`coverage json` can redden this step on a threshold it was never asked "
+            f"to judge: {call!r}"
+        )
+    combine_calls = re.findall(r"coverage combine\b[^|;\n]*", joined)
+    assert combine_calls, "the combine step never combines the shard files"
+    assert not any("--keep" in call for call in combine_calls), (
+        "--keep leaves the fragments beside the combined data file, so the next "
+        "coverage command combines them a second time"
+    )
+
+
+def test_aggregate_receipt_names_its_floor_source_and_state() -> None:
+    """The printed aggregate must be traceable, not a bare percentage."""
+    block = _run_block(
+        "Assert every declared source root is covered", "coverage-combine-ratchet"
+    ).replace("\\\n", " ")
+    assert "--pyproject-fail-under pyproject.toml" in block
+    assert "--aggregate-policy scripts/config/mypy_exclusion_budget.json" in block, (
+        "the aggregate enforcement state is not read from the policy record"
+    )
 
 
 def test_coverage_shard_keeps_the_repo_default_timeout() -> None:

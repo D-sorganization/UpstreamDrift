@@ -209,8 +209,9 @@ def compute_package_coverage(
             else (pts[1] if len(pts) >= 2 else np)
         )
         summary = info.get("summary", {}) if isinstance(info, dict) else {}
-        cov, stmts = int(summary.get("covered_lines", 0)), int(
-            summary.get("num_statements", 0)
+        cov, stmts = (
+            int(summary.get("covered_lines", 0)),
+            int(summary.get("num_statements", 0)),
         )
         cur = sums.get(k)
         c = (cur.covered_lines if cur else 0) + cov

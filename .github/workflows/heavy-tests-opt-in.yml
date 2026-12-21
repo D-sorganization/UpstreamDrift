@@ -738,10 +738,17 @@ jobs:
             --expected-shard engines \
             --expected-shard deploy \
             --expected-shard glrender
+          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" coverage combine
+          # `coverage json` honours [tool.coverage.report] fail_under, so on the union it
+          # exited 2 with "Coverage failure: total of 22.0 is less than fail-under=75.0"
+          # and killed the step before the ratchet, the root gate and the aggregate
+          # receipt ever ran: a serialisation command deciding the budget is the same
+          # masking this issue is about (#16701). The floor stays 75 in pyproject; its
+          # enforcement lives where a denominator is owned — the per-package floors below
+          # and the aggregate receipt in the root-assert step, whose policy record is
+          # combined_report_aggregate in the budget config.
           COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
-            coverage combine --keep
-          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
-            coverage json -o "$GITHUB_WORKSPACE/coverage.json"
+            coverage json --fail-under=0 -o "$GITHUB_WORKSPACE/coverage.json"
           python scripts/ci/package_coverage_ratchet.py \
             --coverage-json coverage.json \
             --budget-json scripts/config/mypy_exclusion_budget.json \
