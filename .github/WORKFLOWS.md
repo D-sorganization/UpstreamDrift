@@ -14,20 +14,29 @@ No workflow uses `pull_request_target`; the last one was retired in #16960.
 **`pr-body-lint.yml`** — triggers on `pull_request` (plus `merge_group`, where it
 is an explicit no-op job). It checks out only the PR **base** commit
 (`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
-that trusted tree, so PR head code never executes; PR title, body, labels and
-author reach the step as `env:` data. Read-only `contents` permission, no secrets,
-and every validator verdict is a warning, never a failing check; the only
-failing step is the runner refusal below, before anything is checked out. The
-module probe reports a machine-readable readiness line plus a separate policy
-line: `state=available verdict=verdict` when the module ran, or
+that trusted tree, so PR head code never executes. PR title, body, labels and
+author are **not** bound as step `env:` — the runner prints every step's resolved
+`env:` block verbatim in its preamble, so binding the untrusted body there writes
+it into the log; instead the probe reads them from `$GITHUB_EVENT_PATH` (the
+event-bound, read-only source) and injects them into the module's process env at
+runtime. Read-only `contents` permission, no secrets, and every validator verdict
+is a warning, never a failing check; the only failing step is the runner refusal
+below, before anything is checked out. Each module probe ends in a single terminal
+structured record and a separate policy line: `state=available verdict=verdict`
+only when the module actually ran **and produced verdict data**, otherwise
 `state=unavailable verdict=unverified` with one outcome code (`absent_from_base`
 for no file on the base commit, `no_interpreter`, `unresolved_module`,
-`missing_dependency`, `import_defect`). Unavailable is never worded as a pass,
-and the exception detail is written to a local file on the runner instead of the
-log (#16960). Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
-(#16993 decision shape); an unset or unknown value fails the first step, before
-the checkout, naming the accepted values -- the selector never routes hosted
-implicitly. ✅ Safe (report-only validator; RM #2427, #16960).
+`missing_dependency`, `import_defect`, `no_verdict_data`). A module fault is
+typed unavailable, never success; a SystemExit or KeyboardInterrupt is control
+flow the probe re-raises rather than swallowing. Unavailable is never worded as a
+pass, and the runner-local path, the module's raw stdout/stderr and any exception
+text are kept only in a runner-local detail file — the log carries bounded,
+payload-free tokens and a stable `detail_ref=` basename, never the path or the
+pull-request fields (#16960). Hosted execution is an explicit
+`CI_RUNNER_MODE=hosted` opt-in (#16993 decision shape); an unset or unknown value
+fails the first step, before the checkout, naming the accepted values -- the
+selector never routes hosted implicitly. ✅ Safe (report-only validator;
+RM #2427, #16960).
 
 **`anti-phantom-merge.yml`** — uses `pull_request` only (including `labeled` /
 `unlabeled`). It checks out trusted **base** SHA only and reads PR files/commits via

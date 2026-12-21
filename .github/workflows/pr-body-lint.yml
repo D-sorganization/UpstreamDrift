@@ -4,9 +4,7 @@ name: PR Body Lint
 # base commit. The fleet reusable lives in the private Repository_Management,
 # which GitHub will not expand into a public run, so the linter is vendored
 # into shared_scripts/ and executed from the trusted BASE revision: this job
-# never checks out or runs PR head code. PR title/body/labels/author arrive
-# through `env:` and are parsed as data. Every verdict is a warning plus a job
-# summary line; making the closes-link check required stays owner-gated.
+# never checks out or runs PR head code.
 
 on:
   pull_request:
@@ -41,8 +39,17 @@ jobs:
     # #16993): only `CI_RUNNER_MODE=hosted` on a public repository selects
     # `ubuntu-latest`. An unset, unknown or `local` mode -- or any private
     # repository -- selects `d-sorg-fleet-docker`. Nothing falls back to the
-    # hosted runner implicitly, and the first step below refuses an unset or
-    # unknown selection out loud instead of guessing on the operator's behalf.
+    # hosted runner implicitly, and the first step below fails on an unset or
+    # unknown selection instead of guessing on the operator's behalf.
+    #
+    # PR title/body/labels/author are deliberately NOT bound as step `env:`.
+    # The runner prints every step's resolved `env:` block verbatim in its
+    # preamble, so binding an untrusted pull-request body there writes the whole
+    # body into the log (#16960). The probe reads them instead from
+    # `$GITHUB_EVENT_PATH` -- the event-bound, read-only source -- and injects
+    # them into the vendored module's process env at runtime, where nothing is
+    # logged. Every verdict is a warning plus a job summary line; making the
+    # closes-link check required stays owner-gated.
     runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 5
     steps:
@@ -50,12 +57,6 @@ jobs:
         shell: bash
         env:
           CI_RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
-          # Every step of this job keeps the same env contract: PR fields reach
-          # the shell as data and are never interpolated into a `run:` command.
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
-          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           selection=${CI_RUNNER_MODE:-}
           case "$selection" in
@@ -78,32 +79,28 @@ jobs:
           fetch-depth: 1
       - name: Report closing-reference validation
         id: closing_reference
-        # Explicit bash keeps `| tee` from swallowing the module's exit status
-        # (#12963); report-only-ness lives in the module contract, not here.
-        # Five states, five messages, each tagged `outcome=...`: no file on the
-        # base commit (the expected skip), no interpreter, a module the import
-        # system cannot resolve, a dependency of the module missing from the
-        # runner (an environment fault), and a module that raises while
-        # importing (a defect in that module). The last two come out of the same
-        # exception family and must never share a line, or genuinely broken
-        # code keeps being reported as "not present" and ignored (#16960 review).
+        # One probe body, one terminal record. Explicit bash keeps `| tee` from
+        # swallowing the module's exit status (#12963); report-only-ness lives in
+        # the module contract, not here. The probe writes exactly one structured
+        # record and keeps every payload -- the module's stdout/stderr and any
+        # exception text -- in a runner-local detail file. Only bounded,
+        # payload-free tokens and a stable `detail_ref=` identifier reach the
+        # log; the runner path, the raw output and the pull-request fields never
+        # do. A module fault is typed unavailable, never success, and a SystemExit
+        # or KeyboardInterrupt is control flow the probe must not swallow.
         shell: bash
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
-          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           module=shared_scripts.pr_closing_ref
           source=${module//./\/}
           detail_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-body-lint"
           detail_file="$detail_dir/$module.detail.log"
-          outcome_file="$detail_dir/$module.outcome"
+          record_file="$detail_dir/$module.record"
           probe_log="$detail_dir/$module.probe.log"
           mkdir -p "$detail_dir"
-          rm -f "$outcome_file"
+          rm -f "$record_file" "$detail_file" "$probe_log"
 
           # Readiness contract: exactly three states, one verdict each, and an
           # unknown state is an error -- it is never guessed into a pass.
@@ -118,30 +115,36 @@ jobs:
             esac
           }
 
-          # The machine-readable line a caller branches on, plus the same tokens
-          # as step outputs. The detail file stays on the runner.
-          report() { # <state> <outcome> <detail>
-            state=$1 outcome=$2 detail=$3
-            verdict=$(verdict_for "$state") || exit 2
-            printf '%s\n' "$detail" > "$detail_file"
-            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail=%s\n' \
-              "$module" "$state" "$outcome" "$verdict" "$detail_file"
+          # The single terminal record, rendered from the probe's own fields. The
+          # log gets validator/state/outcome/verdict and a stable detail_ref -- a
+          # module-qualified basename, never the runner-local absolute path. The
+          # detail file itself stays on the runner.
+          emit() { # <state> <outcome>
+            verdict=$(verdict_for "$1") || exit 2
+            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail_ref=%s.detail.log\n' \
+              "$module" "$1" "$2" "$verdict" "$module"
             printf 'validator=%s state=%s outcome=%s verdict=%s\n' \
-              "$module" "$state" "$outcome" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+              "$module" "$1" "$2" "$verdict" >> "$GITHUB_STEP_SUMMARY"
             if [ -n "${GITHUB_OUTPUT:-}" ]; then
               printf 'validator_state=%s\nvalidator_outcome=%s\nvalidator_verdict=%s\n' \
-                "$state" "$outcome" "$verdict" >> "$GITHUB_OUTPUT"
+                "$1" "$2" "$verdict" >> "$GITHUB_OUTPUT"
             fi
           }
 
-          # Availability and policy are different facts: the line above says
-          # whether the validator could run, this one says what the policy is.
+          # Availability and policy are different facts: the record says whether
+          # the validator could run, this line says what the policy is.
           policy_warning() {
             printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
           }
 
-          unavailable() { # <outcome> <human sentence> <detail>
-            report unavailable "$1" "$3"
+          # Announce an unavailable module: a skip that is never worded as a
+          # pass. A third argument is the runner-local detail text only; it is
+          # written to the detail file, never logged.
+          unavailable() { # <outcome> <human sentence> [local detail]
+            if [ "$#" -gt 2 ] && [ -n "$3" ]; then
+              printf '%s\n' "$3" > "$detail_file"
+            fi
+            emit unavailable "$1"
             printf '::warning::%s: %s (outcome=%s); report-only, so this skip is not a pass\n' \
               "$module" "$2" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
             policy_warning
@@ -159,24 +162,38 @@ jobs:
               "python3 is not on PATH"
             exit 0
           fi
+
           status=0
-          python3 - "$module" "$outcome_file" <<'PY' > "$probe_log" 2>&1 || status=$?
+          python3 - "$module" "$record_file" "$detail_file" <<'PY' > "$probe_log" 2>&1 || status=$?
           import importlib.util
+          import io
+          import json
+          import os
           import runpy
           import sys
+          from contextlib import redirect_stderr, redirect_stdout
           from pathlib import Path
 
-          name, outcome_file = sys.argv[1], Path(sys.argv[2])
+          name, record_path, detail_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 
-          # The detail stays local: the caller logs the outcome code and the
-          # module name, never an exception message or a payload.
-          def record(outcome, detail):
-              outcome_file.write_bytes(f"{outcome}\n{detail}\n".encode("utf-8"))  # bytes: text mode writes CRLF on Windows, bash would read a trailing CR
+          # One terminal record per probe. The detail -- the module's raw output
+          # or the exception text -- is payload, so it goes to the runner-local
+          # file; the record itself carries only bounded tokens. Written as
+          # bytes so a Windows runner's text mode cannot append a CR that bash's
+          # `read -r` would carry into an otherwise-known token.
+          def finish(state, outcome, verdict, detail):
+              detail_path.write_bytes(detail.encode("utf-8"))
+              record_path.write_bytes(
+                  f"state={state}\noutcome={outcome}\nverdict={verdict}\n".encode(
+                      "utf-8"
+                  )
+              )
+              raise SystemExit(0)
 
-          # The target or one of its parents -> the target itself is unresolved;
-          # any other missing name -> a dependency is missing from this runner;
-          # any other exception -> the target failed on its own (a defect).
-          def outcome_for(exc):
+          # The target or one of its parents -> the target is unresolved; any
+          # other missing name -> a dependency is missing from this runner; any
+          # other exception -> the target failed on its own (a defect).
+          def classify(exc):
               missing = getattr(exc, "name", None)
               if isinstance(exc, ModuleNotFoundError) and isinstance(missing, str):
                   if missing == name or name.startswith(f"{missing}."):
@@ -184,48 +201,124 @@ jobs:
                   return "missing_dependency"
               return "import_defect"
 
+          # Event-bound, read-only PR data. It is never read from a logged step
+          # env: binding, so the pull-request body cannot be echoed.
+          event = {}
+          event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+          if event_path and os.path.isfile(event_path):
+              try:
+                  with open(event_path, encoding="utf-8") as handle:
+                      event = json.load(handle).get("pull_request") or {}
+              except (OSError, ValueError):
+                  event = {}
+          labels = [
+              label.get("name")
+              for label in (event.get("labels") or [])
+              if isinstance(label, dict)
+          ]
+          os.environ["PR_TITLE"] = str(event.get("title") or "")
+          os.environ["PR_BODY_JSON"] = json.dumps(event.get("body") or "")
+          os.environ["PR_LABELS_JSON"] = json.dumps(labels)
+          os.environ["PR_AUTHOR"] = str((event.get("user") or {}).get("login") or "")
+
+          # Control flow (SystemExit, KeyboardInterrupt) derives from
+          # BaseException, not Exception, so catching Exception never swallows it.
           try:
               spec = importlib.util.find_spec(name)
-          except BaseException as exc:
-              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
-              raise SystemExit(0)
+          except Exception as exc:
+              finish(
+                  "unavailable",
+                  classify(exc),
+                  "unverified",
+                  f"{type(exc).__name__}: {exc}",
+              )
           if spec is None:
-              record("unresolved_module", "no module spec")
-              raise SystemExit(0)
+              finish("unavailable", "unresolved_module", "unverified", "no module spec")
+
+          buffer = io.StringIO()
           try:
-              runpy.run_module(name, run_name="__main__")
-          except SystemExit:
-              raise
-          except BaseException as exc:
-              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
-              raise SystemExit(0)
+              with redirect_stdout(buffer), redirect_stderr(buffer):
+                  runpy.run_module(name, run_name="__main__")
+          except SystemExit as exc:
+              # A module exit is control flow, not a handled condition. A clean
+              # exit is a completed run; a non-zero one survives so the step
+              # never reads green.
+              if exc.code not in (None, 0, "0"):
+                  detail_path.write_bytes(buffer.getvalue().encode("utf-8"))
+                  raise
+              captured = buffer.getvalue()
+          except Exception as exc:
+              finish(
+                  "unavailable",
+                  classify(exc),
+                  "unverified",
+                  f"{type(exc).__name__}: {exc}",
+              )
+          else:
+              captured = buffer.getvalue()
+
+          # A verdict requires actual verdict data: a run that produced no output
+          # is a typed unavailable, never a pass.
+          if captured.strip():
+              finish("available", "ran", "verdict", captured)
+          finish(
+              "unavailable",
+              "no_verdict_data",
+              "unverified",
+              captured or "the module produced no verdict output",
+          )
           PY
-          cat "$probe_log"
-          cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
-          if [ -s "$outcome_file" ]; then
-            { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
-            outcome=${outcome%$'\r'}; detail=${detail%$'\r'}
-            case "$outcome" in
-              unresolved_module)
-                unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
-                ;;
-              missing_dependency)
-                unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module" "$detail"
-                ;;
-              import_defect)
-                unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing" "$detail"
-                ;;
-              *)
-                printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
-                exit 2
-                ;;
-            esac
+
+          if [ -s "$record_file" ]; then
+            state="" outcome="" record_verdict=""
+            while IFS='=' read -r key value; do
+              # Belt-and-braces against a stray CR on a Windows runner.
+              value=${value%$'\r'}
+              case "$key" in
+                state) state=$value ;;
+                outcome) outcome=$value ;;
+                verdict) record_verdict=$value ;;
+              esac
+            done < "$record_file"
+            # The record must carry a real verdict to be a verdict; an available
+            # record without verdict data is typed unavailable, never a pass.
+            if [ "$state" = available ] && [ "$record_verdict" = verdict ]; then
+              emit available "$outcome"
+              policy_warning
+            elif [ "$state" = unavailable ]; then
+              case "$outcome" in
+                unresolved_module)
+                  unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it"
+                  ;;
+                missing_dependency)
+                  unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module"
+                  ;;
+                import_defect)
+                  unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing"
+                  ;;
+                no_verdict_data)
+                  unavailable "$outcome" "finished without producing any verdict output: a silent run is not a pass"
+                  ;;
+                *)
+                  printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
+                  exit 2
+                  ;;
+              esac
+            else
+              printf 'probe record state %s is not a known readiness state\n' "$state" >&2
+              exit 2
+            fi
           elif [ "$status" -ne 0 ]; then
-            printf 'pr-body-lint validator=%s state=unknown outcome=nonzero_exit verdict=error; the module exited %s\n' \
-              "$module" "$status" >&2
+            # No terminal record and a non-zero exit: the module exited on its own
+            # (a SystemExit) or control flow reached the probe. Its status survives
+            # the tee pipe; this is never a pass.
+            unavailable module_nonzero_exit \
+              "the module ended before writing a terminal record; its own exit status is not a pass"
           else
-            report available ran "the vendored module executed"
-            policy_warning
+            # Zero exit with no terminal record: the probe did not complete its
+            # contract. An absent record is not a pass.
+            unavailable no_terminal_record \
+              "the probe exited without writing a terminal record; an absent record is not a pass"
           fi
           exit "$status"
       - name: Report closes-link check (feat/fix PRs)
@@ -233,19 +326,17 @@ jobs:
         shell: bash
         env:
           ENFORCE_CLOSES: "false"
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
-          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           module=shared_scripts.pr_closes_check
           source=${module//./\/}
           detail_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-body-lint"
           detail_file="$detail_dir/$module.detail.log"
-          outcome_file="$detail_dir/$module.outcome"
+          record_file="$detail_dir/$module.record"
           probe_log="$detail_dir/$module.probe.log"
           mkdir -p "$detail_dir"
-          rm -f "$outcome_file"
+          rm -f "$record_file" "$detail_file" "$probe_log"
 
           # Readiness contract: exactly three states, one verdict each, and an
           # unknown state is an error -- it is never guessed into a pass.
@@ -260,30 +351,36 @@ jobs:
             esac
           }
 
-          # The machine-readable line a caller branches on, plus the same tokens
-          # as step outputs. The detail file stays on the runner.
-          report() { # <state> <outcome> <detail>
-            state=$1 outcome=$2 detail=$3
-            verdict=$(verdict_for "$state") || exit 2
-            printf '%s\n' "$detail" > "$detail_file"
-            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail=%s\n' \
-              "$module" "$state" "$outcome" "$verdict" "$detail_file"
+          # The single terminal record, rendered from the probe's own fields. The
+          # log gets validator/state/outcome/verdict and a stable detail_ref -- a
+          # module-qualified basename, never the runner-local absolute path. The
+          # detail file itself stays on the runner.
+          emit() { # <state> <outcome>
+            verdict=$(verdict_for "$1") || exit 2
+            printf '::notice::pr-body-lint validator=%s state=%s outcome=%s verdict=%s detail_ref=%s.detail.log\n' \
+              "$module" "$1" "$2" "$verdict" "$module"
             printf 'validator=%s state=%s outcome=%s verdict=%s\n' \
-              "$module" "$state" "$outcome" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+              "$module" "$1" "$2" "$verdict" >> "$GITHUB_STEP_SUMMARY"
             if [ -n "${GITHUB_OUTPUT:-}" ]; then
               printf 'validator_state=%s\nvalidator_outcome=%s\nvalidator_verdict=%s\n' \
-                "$state" "$outcome" "$verdict" >> "$GITHUB_OUTPUT"
+                "$1" "$2" "$verdict" >> "$GITHUB_OUTPUT"
             fi
           }
 
-          # Availability and policy are different facts: the line above says
-          # whether the validator could run, this one says what the policy is.
+          # Availability and policy are different facts: the record says whether
+          # the validator could run, this line says what the policy is.
           policy_warning() {
             printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
           }
 
-          unavailable() { # <outcome> <human sentence> <detail>
-            report unavailable "$1" "$3"
+          # Announce an unavailable module: a skip that is never worded as a
+          # pass. A third argument is the runner-local detail text only; it is
+          # written to the detail file, never logged.
+          unavailable() { # <outcome> <human sentence> [local detail]
+            if [ "$#" -gt 2 ] && [ -n "$3" ]; then
+              printf '%s\n' "$3" > "$detail_file"
+            fi
+            emit unavailable "$1"
             printf '::warning::%s: %s (outcome=%s); report-only, so this skip is not a pass\n' \
               "$module" "$2" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
             policy_warning
@@ -301,24 +398,38 @@ jobs:
               "python3 is not on PATH"
             exit 0
           fi
+
           status=0
-          python3 - "$module" "$outcome_file" <<'PY' > "$probe_log" 2>&1 || status=$?
+          python3 - "$module" "$record_file" "$detail_file" <<'PY' > "$probe_log" 2>&1 || status=$?
           import importlib.util
+          import io
+          import json
+          import os
           import runpy
           import sys
+          from contextlib import redirect_stderr, redirect_stdout
           from pathlib import Path
 
-          name, outcome_file = sys.argv[1], Path(sys.argv[2])
+          name, record_path, detail_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 
-          # The detail stays local: the caller logs the outcome code and the
-          # module name, never an exception message or a payload.
-          def record(outcome, detail):
-              outcome_file.write_bytes(f"{outcome}\n{detail}\n".encode("utf-8"))  # bytes: text mode writes CRLF on Windows, bash would read a trailing CR
+          # One terminal record per probe. The detail -- the module's raw output
+          # or the exception text -- is payload, so it goes to the runner-local
+          # file; the record itself carries only bounded tokens. Written as
+          # bytes so a Windows runner's text mode cannot append a CR that bash's
+          # `read -r` would carry into an otherwise-known token.
+          def finish(state, outcome, verdict, detail):
+              detail_path.write_bytes(detail.encode("utf-8"))
+              record_path.write_bytes(
+                  f"state={state}\noutcome={outcome}\nverdict={verdict}\n".encode(
+                      "utf-8"
+                  )
+              )
+              raise SystemExit(0)
 
-          # The target or one of its parents -> the target itself is unresolved;
-          # any other missing name -> a dependency is missing from this runner;
-          # any other exception -> the target failed on its own (a defect).
-          def outcome_for(exc):
+          # The target or one of its parents -> the target is unresolved; any
+          # other missing name -> a dependency is missing from this runner; any
+          # other exception -> the target failed on its own (a defect).
+          def classify(exc):
               missing = getattr(exc, "name", None)
               if isinstance(exc, ModuleNotFoundError) and isinstance(missing, str):
                   if missing == name or name.startswith(f"{missing}."):
@@ -326,48 +437,124 @@ jobs:
                   return "missing_dependency"
               return "import_defect"
 
+          # Event-bound, read-only PR data. It is never read from a logged step
+          # env: binding, so the pull-request body cannot be echoed.
+          event = {}
+          event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+          if event_path and os.path.isfile(event_path):
+              try:
+                  with open(event_path, encoding="utf-8") as handle:
+                      event = json.load(handle).get("pull_request") or {}
+              except (OSError, ValueError):
+                  event = {}
+          labels = [
+              label.get("name")
+              for label in (event.get("labels") or [])
+              if isinstance(label, dict)
+          ]
+          os.environ["PR_TITLE"] = str(event.get("title") or "")
+          os.environ["PR_BODY_JSON"] = json.dumps(event.get("body") or "")
+          os.environ["PR_LABELS_JSON"] = json.dumps(labels)
+          os.environ["PR_AUTHOR"] = str((event.get("user") or {}).get("login") or "")
+
+          # Control flow (SystemExit, KeyboardInterrupt) derives from
+          # BaseException, not Exception, so catching Exception never swallows it.
           try:
               spec = importlib.util.find_spec(name)
-          except BaseException as exc:
-              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
-              raise SystemExit(0)
+          except Exception as exc:
+              finish(
+                  "unavailable",
+                  classify(exc),
+                  "unverified",
+                  f"{type(exc).__name__}: {exc}",
+              )
           if spec is None:
-              record("unresolved_module", "no module spec")
-              raise SystemExit(0)
+              finish("unavailable", "unresolved_module", "unverified", "no module spec")
+
+          buffer = io.StringIO()
           try:
-              runpy.run_module(name, run_name="__main__")
-          except SystemExit:
-              raise
-          except BaseException as exc:
-              record(outcome_for(exc), f"{type(exc).__name__}: {exc}")
-              raise SystemExit(0)
+              with redirect_stdout(buffer), redirect_stderr(buffer):
+                  runpy.run_module(name, run_name="__main__")
+          except SystemExit as exc:
+              # A module exit is control flow, not a handled condition. A clean
+              # exit is a completed run; a non-zero one survives so the step
+              # never reads green.
+              if exc.code not in (None, 0, "0"):
+                  detail_path.write_bytes(buffer.getvalue().encode("utf-8"))
+                  raise
+              captured = buffer.getvalue()
+          except Exception as exc:
+              finish(
+                  "unavailable",
+                  classify(exc),
+                  "unverified",
+                  f"{type(exc).__name__}: {exc}",
+              )
+          else:
+              captured = buffer.getvalue()
+
+          # A verdict requires actual verdict data: a run that produced no output
+          # is a typed unavailable, never a pass.
+          if captured.strip():
+              finish("available", "ran", "verdict", captured)
+          finish(
+              "unavailable",
+              "no_verdict_data",
+              "unverified",
+              captured or "the module produced no verdict output",
+          )
           PY
-          cat "$probe_log"
-          cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
-          if [ -s "$outcome_file" ]; then
-            { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
-            outcome=${outcome%$'\r'}; detail=${detail%$'\r'}
-            case "$outcome" in
-              unresolved_module)
-                unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
-                ;;
-              missing_dependency)
-                unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module" "$detail"
-                ;;
-              import_defect)
-                unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing" "$detail"
-                ;;
-              *)
-                printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
-                exit 2
-                ;;
-            esac
+
+          if [ -s "$record_file" ]; then
+            state="" outcome="" record_verdict=""
+            while IFS='=' read -r key value; do
+              # Belt-and-braces against a stray CR on a Windows runner.
+              value=${value%$'\r'}
+              case "$key" in
+                state) state=$value ;;
+                outcome) outcome=$value ;;
+                verdict) record_verdict=$value ;;
+              esac
+            done < "$record_file"
+            # The record must carry a real verdict to be a verdict; an available
+            # record without verdict data is typed unavailable, never a pass.
+            if [ "$state" = available ] && [ "$record_verdict" = verdict ]; then
+              emit available "$outcome"
+              policy_warning
+            elif [ "$state" = unavailable ]; then
+              case "$outcome" in
+                unresolved_module)
+                  unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it"
+                  ;;
+                missing_dependency)
+                  unavailable "$outcome" "a dependency it imports is missing from this runner: an environment gap to provision, not a defect in the lint module"
+                  ;;
+                import_defect)
+                  unavailable "$outcome" "raised on import: a defect in that module's own code, not a base file that is missing"
+                  ;;
+                no_verdict_data)
+                  unavailable "$outcome" "finished without producing any verdict output: a silent run is not a pass"
+                  ;;
+                *)
+                  printf 'unknown probe outcome %s; refusing to guess\n' "$outcome" >&2
+                  exit 2
+                  ;;
+              esac
+            else
+              printf 'probe record state %s is not a known readiness state\n' "$state" >&2
+              exit 2
+            fi
           elif [ "$status" -ne 0 ]; then
-            printf 'pr-body-lint validator=%s state=unknown outcome=nonzero_exit verdict=error; the module exited %s\n' \
-              "$module" "$status" >&2
+            # No terminal record and a non-zero exit: the module exited on its own
+            # (a SystemExit) or control flow reached the probe. Its status survives
+            # the tee pipe; this is never a pass.
+            unavailable module_nonzero_exit \
+              "the module ended before writing a terminal record; its own exit status is not a pass"
           else
-            report available ran "the vendored module executed"
-            policy_warning
+            # Zero exit with no terminal record: the probe did not complete its
+            # contract. An absent record is not a pass.
+            unavailable no_terminal_record \
+              "the probe exited without writing a terminal record; an absent record is not a pass"
           fi
           exit "$status"
   merge-group-noop:

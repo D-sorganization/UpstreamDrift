@@ -145,8 +145,17 @@ def test_caller_triggers_on_pull_request_never_pull_request_target() -> None:
     )
 
 
-def test_caller_reads_pr_data_from_env_not_shell_interpolation() -> None:
-    """The PR body is untrusted text; it may only reach the step as env data."""
+def test_pr_data_never_binds_a_logged_step_env_and_comes_from_the_event_path() -> None:
+    """The PR body is untrusted text and must never reach the routine log.
+
+    The runner prints every step's resolved ``env:`` block verbatim in its step
+    preamble (measured in the #16960 run log), so binding title, body, labels or
+    author there writes the whole body into the log. The caller therefore binds
+    none of them; the vendored probe reads the pull-request fields from
+    ``$GITHUB_EVENT_PATH`` -- the event-bound, read-only source -- and injects
+    them into the module's process env at runtime, where nothing is logged. PR
+    fields are also never interpolated into a ``run:`` command.
+    """
     workflow = _load_workflow()
     for block in _run_blocks(workflow):
         _require(
@@ -157,15 +166,25 @@ def test_caller_reads_pr_data_from_env_not_shell_interpolation() -> None:
         if "run" not in step:
             continue
         env = step.get("env") or {}
+        leaked = sorted(set(PR_DATA_ENV) & set(env))
         _require(
-            set(PR_DATA_ENV) <= set(env),
-            f"step {step.get('name')!r} must pass PR fields via env:, got {sorted(env)}",
+            not leaked,
+            f"step {step.get('name')!r} binds PR payload in env:, which the runner "
+            f"echoes into the log: {leaked}",
         )
-        for key in PR_DATA_ENV:
-            _require(
-                "github.event.pull_request." in str(env[key]),
-                f"{key} must come from the event payload, got {env[key]!r}",
-            )
+    # The probe reaches the data the only approved way: the event-bound,
+    # read-only path, never a logged env: binding.
+    for step_name in MODULE_STEP_NAMES.values():
+        body = _step_body(workflow, "lint", step_name)
+        _require(
+            "GITHUB_EVENT_PATH" in body,
+            f"{step_name}: the probe must read PR data from the event-bound path",
+        )
+        _require(
+            'os.environ["PR_BODY_JSON"] = ' in body or 'PR_BODY_JSON"] =' in body,
+            f"{step_name}: the probe must inject the event-bound body into the "
+            f"module's process env",
+        )
 
 
 def test_caller_checks_out_only_the_trusted_base_revision() -> None:
@@ -940,8 +959,25 @@ def _run_step_body(
     child_env["RUNNER_TEMP"] = str(workdir / "runner_temp")
     child_env["GITHUB_REPOSITORY"] = "D-sorganization/UpstreamDrift"
     child_env["PR_NUMBER"] = "16960"
-    for key in PR_DATA_ENV:
-        child_env[key] = "contract test data"
+    # PR fields reach the module through the event-bound, read-only path, not a
+    # step env: binding that the runner prints verbatim in its preamble. The
+    # harness writes a default event file so the mechanism is always exercised;
+    # a case may override GITHUB_EVENT_PATH with its own canary payload.
+    default_event = workdir / "event.json"
+    default_event.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "title": "ci(pr-body): contract",
+                    "body": "Refs #16925",
+                    "labels": [],
+                    "user": {"login": "contract-bot"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    child_env["GITHUB_EVENT_PATH"] = str(default_event)
     child_env.update(env)
     return subprocess.run(
         [BASH, "--noprofile", "--norc", "-eo", "pipefail", str(script)],
@@ -1003,16 +1039,20 @@ NOT_IMPORTABLE = "cannot be found as an installed module"
 NO_INTERPRETER = "no python3 interpreter is available"
 MISSING_DEPENDENCY = "a dependency it imports is missing from this runner"
 RAISED_ON_IMPORT = "raised on import"
+NO_VERDICT_DATA = "finished without producing any verdict output"
 
 #: outcome token -> the phrase that must carry it. Every probe message names
 #: exactly one; two in one message is a state conflated again, and none is the
-#: happy path where the vendored lint actually ran.
+#: happy path where the vendored lint actually ran. ``no_verdict_data`` is the
+#: honest answer for a module that ran clean but emitted nothing to read a
+#: verdict from -- a silent run is typed unavailable, never a pass.
 PROBE_OUTCOMES = {
     "absent_from_base": ABSENT_FROM_BASE,
     "no_interpreter": NO_INTERPRETER,
     "unresolved_module": NOT_IMPORTABLE,
     "missing_dependency": MISSING_DEPENDENCY,
     "import_defect": RAISED_ON_IMPORT,
+    "no_verdict_data": NO_VERDICT_DATA,
 }
 
 
@@ -1305,8 +1345,32 @@ def test_a_working_module_runs_and_reports_no_skip(
         f"the vendored module must run clean: {result.stdout}{result.stderr}",
     )
     _require(
-        "MODULE RAN" in result.stdout,
-        f"the module output must be shown: {result.stdout}",
+        "state=available" in result.stdout and "verdict=verdict" in result.stdout,
+        f"a working module's verdict data must read available/verdict: {result.stdout}",
+    )
+    # The module ran and produced verdict data, so the record is a verdict -- but
+    # the module's raw output is payload and must be redacted from the log and
+    # the summary, kept only in the runner-local detail file (#16960).
+    _require(
+        "MODULE RAN" not in result.stdout,
+        f"the module's raw stdout must not reach the routine log: {result.stdout}",
+    )
+    _require(
+        "MODULE RAN" not in _summary(tmp_path),
+        f"the module's raw stdout must not reach the job summary: {_summary(tmp_path)}",
+    )
+    _require(
+        "MODULE RAN" in _detail(tmp_path, module),
+        "the raw module output must be kept in the runner-local detail file",
+    )
+    # A stable, module-qualified identifier replaces the runner-local path.
+    _require(
+        "detail_ref=" in result.stdout,
+        f"the record must name a stable detail_ref: {result.stdout}",
+    )
+    _require(
+        str(tmp_path) not in result.stdout and "/pr-body-lint/" not in result.stdout,
+        f"the runner-local absolute path must not reach the log: {result.stdout}",
     )
     warnings = [line for line in result.stdout.splitlines() if "::warning::" in line]
     _require(
@@ -1314,10 +1378,25 @@ def test_a_working_module_runs_and_reports_no_skip(
         f"a working module may only carry the policy warning: {warnings}",
     )
     _assert_no_outcome(result.stdout)
+
+
+def test_a_module_with_no_verdict_output_is_unavailable_not_a_pass(
+    tmp_path: Path,
+) -> None:
+    """A silent clean run carries no verdict data, so it is never a pass."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, "result = 1 + 1\n")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
     _require(
-        "MODULE RAN" in _summary(tmp_path),
-        "the module output must reach the job summary",
+        result.returncode == 0,
+        f"a silent module must stay report-only: {result.stdout}{result.stderr}",
     )
+    _require(
+        "state=available" not in result.stdout,
+        f"a module with no verdict data must not read available: {result.stdout}",
+    )
+    _assert_only_outcome(result.stdout, "no_verdict_data")
 
 
 def test_availability_and_policy_are_two_labels_not_one(tmp_path: Path) -> None:
@@ -1406,6 +1485,108 @@ def test_a_failing_module_does_not_read_green(tmp_path: Path) -> None:
         result.returncode == 7,
         f"the module's exit status must survive the tee pipe: {result.returncode} "
         f"{result.stdout}{result.stderr}",
+    )
+    _require(
+        "state=available" not in result.stdout,
+        f"a module that exits on its own is never a pass: {result.stdout}",
+    )
+
+
+def test_a_keyboard_interrupt_is_control_flow_not_a_swallowed_skip(
+    tmp_path: Path,
+) -> None:
+    """KeyboardInterrupt is control flow: the probe must not turn it into a 0."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, "raise KeyboardInterrupt\n")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode != 0,
+        "a keyboard interrupt must not be swallowed into a report-only success: "
+        f"{result.returncode} {result.stdout}{result.stderr}",
+    )
+    _require(
+        "state=available" not in result.stdout,
+        f"a control-flow exception is never a pass: {result.stdout}",
+    )
+    # It must not be mislabelled as an ordinary handled probe outcome either.
+    _require(
+        "outcome=ran" not in result.stdout
+        and "outcome=import_defect" not in result.stdout,
+        f"a keyboard interrupt is not a handled condition: {result.stdout}",
+    )
+
+
+def test_the_probe_catches_no_control_flow_exception() -> None:
+    """`except BaseException` swallowed SystemExit/KeyboardInterrupt (#16960)."""
+    workflow = _load_workflow()
+    for step_name in MODULE_STEP_NAMES.values():
+        body = _step_body(workflow, "lint", step_name)
+        _require(
+            "except BaseException" not in body,
+            f"{step_name}: the probe must not catch BaseException, which "
+            f"swallows control flow",
+        )
+        # The only handled exceptions are ordinary probe faults (Exception) and
+        # a clean module exit; a non-zero SystemExit is re-raised so it is not
+        # disguised as success.
+        _require(
+            "except Exception" in body and "raise" in body,
+            f"{step_name}: control flow must propagate while faults are typed",
+        )
+
+
+def test_pr_payload_and_runner_path_never_reach_the_routine_log(
+    tmp_path: Path,
+) -> None:
+    """No path, payload or pull-request field may appear in the routine log."""
+    module = "shared_scripts.pr_closing_ref"
+    # A verbose linter that echoes the PR body it was handed.
+    _fake_base_tree(tmp_path, module, 'import os\nprint(os.environ["PR_BODY_JSON"])\n')
+    event = tmp_path / "canary-event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "title": "CANARY_TITLE",
+                    "body": "CANARY_BODY_MARKER",
+                    "labels": [{"name": "CANARY_LABEL"}],
+                    "user": {"login": "CANARY_AUTHOR"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"GITHUB_EVENT_PATH": str(event)})
+    reported = result.stdout + _summary(tmp_path)
+    for token in (
+        "CANARY_BODY_MARKER",
+        "CANARY_TITLE",
+        "CANARY_AUTHOR",
+        "CANARY_LABEL",
+    ):
+        _require(
+            token not in reported,
+            f"{token} must not reach the log or summary: {reported}",
+        )
+    # The event-bound path still delivered the body to the module (so the probe
+    # is not simply losing the input); it is kept only in the runner-local file.
+    _require(
+        "CANARY_BODY_MARKER" in _detail(tmp_path, module),
+        "the module must still receive the body via the event-bound path",
+    )
+    _require(
+        str(tmp_path) not in reported and "/pr-body-lint/" not in reported,
+        f"the runner-local path must not reach the log: {reported}",
+    )
+    _require(
+        "detail_ref=" in result.stdout,
+        f"a stable identifier must replace the path: {result.stdout}",
+    )
+    _require(
+        "state=available" in result.stdout,
+        f"a module that saw the body and produced output is available: {result.stdout}",
     )
 
 
