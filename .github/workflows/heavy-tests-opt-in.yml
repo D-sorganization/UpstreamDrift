@@ -731,8 +731,8 @@ jobs:
           pip install coverage
           python scripts/ci/check_heavy_shard_outcome.py \
             --label "shard staging" \
-            --staging-dir $GITHUB_WORKSPACE/coverage_staging \
-            --combine-dir $GITHUB_WORKSPACE/coverage_combine \
+            --staging-dir "$GITHUB_WORKSPACE/coverage_staging" \
+            --combine-dir "$GITHUB_WORKSPACE/coverage_combine" \
             --expected-shard api \
             --expected-shard shared \
             --expected-shard engines \

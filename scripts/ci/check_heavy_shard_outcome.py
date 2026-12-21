@@ -205,9 +205,13 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
         for case in cases
         if not _case_children(case) & _NON_PASSING_RESULTS
     )
+    failure_cases = sum(1 for case in cases if "failure" in _case_children(case))
+    error_cases = sum(1 for case in cases if "error" in _case_children(case))
     if not suites:
         return JunitCounts(
             tests=len(cases),
+            errors=error_cases,
+            failures=failure_cases,
             skipped=len(skipped_cases),
             collection_errors=collection_errors,
             executed_ids=executed_ids,
@@ -215,13 +219,26 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
         )
     return JunitCounts(
         tests=max(sum(_int_attr(s, "tests") for s in suites), len(cases)),
-        errors=max(sum(_int_attr(s, "errors") for s in suites), collection_errors),
-        failures=sum(_int_attr(s, "failures") for s in suites),
+        errors=max(sum(_int_attr(s, "errors") for s in suites), error_cases),
+        failures=max(sum(_int_attr(s, "failures") for s in suites), failure_cases),
         skipped=max(sum(_int_attr(s, "skipped") for s in suites), len(skipped_cases)),
         collection_errors=collection_errors,
         executed_ids=executed_ids,
         passed_ids=passed_ids,
     )
+
+
+def _require_int(name: str, value: object, *, minimum: int | None = None) -> int:
+    """Validate an integer input, rejecting bool and non-finite floats.
+
+    ``bool`` is an ``int`` subclass, so ``True`` would otherwise pass as exit
+    code 1; NaN/inf arrive as floats and fail the type check outright.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {value}")
+    return value
 
 
 def _looks_like_crash(log_text: str | None) -> bool:
@@ -331,6 +348,10 @@ def classify_shard(
     ``classname::name`` identities that must appear among the *passing* case rows;
     an unmet identity is ``missing_evidence``, never a pass.
     """
+    pytest_exit_code = _require_int("pytest_exit_code", pytest_exit_code)
+    if not -128 <= pytest_exit_code <= 255:
+        raise ValueError(f"pytest_exit_code out of range: {pytest_exit_code}")
+    min_tests = _require_int("min_tests", min_tests, minimum=0)
     reasons: list[str] = []
     details: list[str] = []
 
@@ -432,6 +453,125 @@ def _contribution(data_file: Path) -> tuple[int, int, str]:
         conn.close()
 
 
+def _expect_empty_outcome(staging_dir: Path) -> Outcome:
+    """Freshness verdict for --expect-empty, checked before any download."""
+    if not staging_dir.exists():
+        return Outcome(
+            qualifying=True,
+            details=(f"{staging_dir.name} does not exist yet: nothing to contaminate",),
+        )
+    if not staging_dir.is_dir():
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"{staging_dir} exists and is not a directory",),
+        )
+    leftover = sorted(p.name for p in staging_dir.iterdir())
+    if leftover:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(
+                f"{staging_dir.name} is not fresh, refusing to combine over it: "
+                + ", ".join(leftover[:10]),
+            ),
+        )
+    return Outcome(qualifying=True, details=(f"{staging_dir.name} is empty and fresh",))
+
+
+def _staging_arrival_outcome(
+    staging_dir: Path, shards: Sequence[str], artifact_prefix: str
+) -> Outcome | None:
+    """None when the arrived artifact dirs are exactly the declared shards."""
+    if not shards:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=("no shard was declared, so nothing could be required",),
+        )
+    if not staging_dir.is_dir():
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"staging directory {staging_dir} does not exist",),
+        )
+    try:
+        arrived = sorted(p.name for p in staging_dir.iterdir())
+    except OSError as exc:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"staging directory {staging_dir} is not readable: {exc}",),
+        )
+    expected_dirs = [f"{artifact_prefix}{shard}" for shard in shards]
+    unexpected = [name for name in arrived if name not in expected_dirs]
+    absent = [name for name in expected_dirs if name not in arrived]
+    if not unexpected and not absent:
+        return None
+    notes: list[str] = []
+    if absent:
+        notes.append("no artifact directory: " + ", ".join(absent))
+    if unexpected:
+        notes.append("unexpected artifact directory: " + ", ".join(unexpected))
+    return Outcome(
+        qualifying=False,
+        reasons=(INCOMPLETE_COVERAGE,),
+        details=("; ".join(notes),),
+    )
+
+
+def _verify_staged_shard(
+    root: Path, shard: str, artifact_prefix: str
+) -> tuple[str, str | None, tuple[Path, str] | None]:
+    """Return (detail, reason, staged) for one shard artifact directory."""
+    members = shard_members(shard)
+    missing = [m for m in members if _data_is_missing_or_empty(root / m)]
+    label = f"{artifact_prefix}{shard}"
+    if missing:
+        return (
+            f"{label}: {len(members) - len(missing)}/{len(members)} contracted "
+            f"member(s) arrived; missing or empty: " + ", ".join(missing),
+            INCOMPLETE_COVERAGE,
+            None,
+        )
+    data_file = root / shard_data_member(shard)
+    measured, hits, error = _contribution(data_file)
+    if error:
+        return (
+            f"{label}: {shard_data_member(shard)} {error}",
+            UNREADABLE_ARTIFACT,
+            None,
+        )
+    if measured < 1 or hits < 1:
+        return (
+            f"{label}: .coverage.{shard} carries no measured rows "
+            f"({measured} file row(s), {hits} hit row(s))",
+            UNREADABLE_ARTIFACT,
+            None,
+        )
+    detail = (
+        f"{label}: {len(members)}/{len(members)} member(s), "
+        f".coverage.{shard} contributed {measured} measured file(s) and "
+        f"{hits} hit row(s)"
+    )
+    return detail, None, (data_file, _combined_data_name(shard))
+
+
+def _stage_verified_shards(
+    combine_dir: Path, staged: list[tuple[Path, str]]
+) -> str | None:
+    """Copy verified files into a fresh combine dir; return refusal detail."""
+    if combine_dir.exists() and any(combine_dir.iterdir()):
+        return (
+            f"combine directory {combine_dir} is not fresh; refusing to mix "
+            "verified shards with unknown data"
+        )
+    combine_dir.mkdir(parents=True, exist_ok=True)
+    for source, name in staged:
+        shutil.copyfile(source, combine_dir / name)
+    return None
+
+
 def classify_staged_shards(
     *,
     staging_dir: Path,
@@ -460,124 +600,31 @@ def classify_staged_shards(
     that is not coverage data or measures nothing → ``unreadable_artifact``.
     """
     if expect_empty:
-        if not staging_dir.exists():
-            return Outcome(
-                qualifying=True,
-                details=(
-                    f"{staging_dir.name} does not exist yet: nothing to contaminate",
-                ),
-            )
-        if not staging_dir.is_dir():
-            return Outcome(
-                qualifying=False,
-                reasons=(INCOMPLETE_COVERAGE,),
-                details=(f"{staging_dir} exists and is not a directory",),
-            )
-        leftover = sorted(p.name for p in staging_dir.iterdir())
-        if leftover:
-            return Outcome(
-                qualifying=False,
-                reasons=(INCOMPLETE_COVERAGE,),
-                details=(
-                    f"{staging_dir.name} is not fresh, refusing to combine over it: "
-                    + ", ".join(leftover[:10]),
-                ),
-            )
-        return Outcome(
-            qualifying=True, details=(f"{staging_dir.name} is empty and fresh",)
-        )
-
-    if not shards:
-        return Outcome(
-            qualifying=False,
-            reasons=(INCOMPLETE_COVERAGE,),
-            details=("no shard was declared, so nothing could be required",),
-        )
-    if not staging_dir.is_dir():
-        return Outcome(
-            qualifying=False,
-            reasons=(INCOMPLETE_COVERAGE,),
-            details=(f"staging directory {staging_dir} does not exist",),
-        )
-    try:
-        arrived = sorted(p.name for p in staging_dir.iterdir())
-    except OSError as exc:
-        return Outcome(
-            qualifying=False,
-            reasons=(INCOMPLETE_COVERAGE,),
-            details=(f"staging directory {staging_dir} is not readable: {exc}",),
-        )
-    expected_dirs = [f"{artifact_prefix}{shard}" for shard in shards]
-    unexpected = [name for name in arrived if name not in expected_dirs]
-    absent = [name for name in expected_dirs if name not in arrived]
-    if unexpected or absent:
-        notes: list[str] = []
-        if absent:
-            notes.append("no artifact directory: " + ", ".join(absent))
-        if unexpected:
-            notes.append("unexpected artifact directory: " + ", ".join(unexpected))
-        return Outcome(
-            qualifying=False,
-            reasons=(INCOMPLETE_COVERAGE,),
-            details=("; ".join(notes),),
-        )
-
+        return _expect_empty_outcome(staging_dir)
+    arrival = _staging_arrival_outcome(staging_dir, shards, artifact_prefix)
+    if arrival is not None:
+        return arrival
     details: list[str] = []
     reasons: list[str] = []
     staged: list[tuple[Path, str]] = []
     for shard in shards:
         root = staging_dir / f"{artifact_prefix}{shard}"
-        members = shard_members(shard)
-        missing: list[str] = []
-        for member in members:
-            target = root / member
-            if _data_is_missing_or_empty(target):
-                missing.append(member)
-        if missing:
-            reasons.append(INCOMPLETE_COVERAGE)
-            details.append(
-                f"{artifact_prefix}{shard}: {len(members) - len(missing)}/{len(members)} "
-                f"contracted member(s) arrived; missing or empty: " + ", ".join(missing)
-            )
-            continue
-        data_file = root / shard_data_member(shard)
-        measured, hits, error = _contribution(data_file)
-        if error:
-            reasons.append(UNREADABLE_ARTIFACT)
-            details.append(
-                f"{artifact_prefix}{shard}: {shard_data_member(shard)} {error}"
-            )
-            continue
-        if measured < 1 or hits < 1:
-            reasons.append(UNREADABLE_ARTIFACT)
-            details.append(
-                f"{artifact_prefix}{shard}: .coverage.{shard} carries no measured "
-                f"rows ({measured} file row(s), {hits} hit row(s))"
-            )
-            continue
-        details.append(
-            f"{artifact_prefix}{shard}: {len(members)}/{len(members)} member(s), "
-            f".coverage.{shard} contributed {measured} measured file(s) and "
-            f"{hits} hit row(s)"
-        )
-        staged.append((data_file, _combined_data_name(shard)))
-
+        detail, reason, verified = _verify_staged_shard(root, shard, artifact_prefix)
+        details.append(detail)
+        if reason is not None:
+            reasons.append(reason)
+        if verified is not None:
+            staged.append(verified)
     if reasons:
         return Outcome(qualifying=False, reasons=tuple(reasons), details=tuple(details))
-
     if combine_dir is not None:
-        if combine_dir.exists() and any(combine_dir.iterdir()):
+        refusal = _stage_verified_shards(combine_dir, staged)
+        if refusal is not None:
             return Outcome(
                 qualifying=False,
                 reasons=(INCOMPLETE_COVERAGE,),
-                details=(
-                    f"combine directory {combine_dir} is not fresh; refusing to mix "
-                    "verified shards with unknown data",
-                ),
+                details=(refusal,),
             )
-        combine_dir.mkdir(parents=True, exist_ok=True)
-        for source, name in staged:
-            shutil.copyfile(source, combine_dir / name)
         details.append(
             f"staged {len(staged)} verified data file(s) into {combine_dir.name}/"
         )
@@ -629,6 +676,47 @@ def _bound_key(raw: str, checkout_root: Path) -> str | None:
         return resolved.relative_to(checkout_root).as_posix()
     except (ValueError, OSError):
         return None
+
+
+def _aggregate_findings(
+    *,
+    total: object,
+    statements: object,
+    pyproject_path: Path | None,
+    aggregate_policy: dict[str, object] | None,
+) -> tuple[list[str], list[str]]:
+    """Aggregate receipt detail and reasons for the combined report."""
+    if pyproject_path is None:
+        return [], []
+    floor = read_pyproject_fail_under(pyproject_path)
+    numeric = (
+        total
+        if isinstance(total, (int, float)) and not isinstance(total, bool)
+        else None
+    )
+    measured = f"{numeric:.2f}%" if numeric is not None else "unknown"
+    enforced = bool((aggregate_policy or {}).get("enforced", False))
+    declared_in = str(
+        (aggregate_policy or {}).get("declared_in", "combined_report_aggregate")
+    )
+    state = (
+        "ENFORCED here"
+        if enforced
+        else "NOT ENFORCED on this denominator by design; policy: "
+        + declared_in
+        + "; enforced in "
+        + str((aggregate_policy or {}).get("enforced_where", "the full-suite lane"))
+    )
+    detail = (
+        f"aggregate coverage {measured} over {statements} statement(s) against "
+        f"{floor.source} fail_under = {floor.percent:g}: {state}"
+    )
+    reasons = (
+        [AGGREGATE_BELOW_FLOOR]
+        if enforced and numeric is not None and numeric < floor.percent
+        else []
+    )
+    return [detail], reasons
 
 
 def classify_combined_coverage(
@@ -687,27 +775,14 @@ def classify_combined_coverage(
     totals = payload.get("totals", {})
     total = totals.get("percent_covered") if isinstance(totals, dict) else None
     statements = totals.get("num_statements") if isinstance(totals, dict) else None
-    if pyproject_path is not None:
-        floor = read_pyproject_fail_under(pyproject_path)
-        measured = f"{total:.2f}%" if isinstance(total, (int, float)) else "unknown"
-        enforced = bool((aggregate_policy or {}).get("enforced", False))
-        declared_in = str(
-            (aggregate_policy or {}).get("declared_in", "combined_report_aggregate")
-        )
-        state = (
-            "ENFORCED here"
-            if enforced
-            else "NOT ENFORCED on this denominator by design; policy: "
-            + str(declared_in)
-            + "; enforced in "
-            + str((aggregate_policy or {}).get("enforced_where", "the full-suite lane"))
-        )
-        details.append(
-            f"aggregate coverage {measured} over {statements} statement(s) against "
-            f"{floor.source} fail_under = {floor.percent:g}: {state}"
-        )
-        if enforced and isinstance(total, (int, float)) and total < floor.percent:
-            reasons.append(AGGREGATE_BELOW_FLOOR)
+    agg_details, agg_reasons = _aggregate_findings(
+        total=total,
+        statements=statements,
+        pyproject_path=pyproject_path,
+        aggregate_policy=aggregate_policy,
+    )
+    details.extend(agg_details)
+    reasons.extend(agg_reasons)
     if unbound:
         details.append(
             f"{len(unbound)} unbound measured file(s) lie outside the checkout root "
@@ -767,12 +842,8 @@ def _report(label: str, outcome: Outcome) -> None:
         print(f"  - {detail}", file=sys.stderr)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Return the exit status the workflow asserts on.
-
-    Preconditions: ``argv`` is None (use ``sys.argv[1:]``) or a list of strings.
-    Postcondition: ``0`` qualifying, ``1`` nonqualifying, ``2`` unusable input.
-    """
+def _build_parser() -> argparse.ArgumentParser:
+    """CLI surface for the three gate modes (shard, staging, combined)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--label", default="shard")
     parser.add_argument("--junit", type=Path, default=None, help="pytest JUnit XML")
@@ -842,49 +913,43 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Only assert that --staging-dir is absent or empty (before the download)",
     )
-    args = parser.parse_args(argv)
+    return parser
 
-    if args.staging_dir is not None:
-        outcome = classify_staged_shards(
-            staging_dir=args.staging_dir,
-            shards=tuple(args.expected_shard),
-            artifact_prefix=args.artifact_prefix,
-            expect_empty=args.expect_empty,
-            combine_dir=args.combine_dir,
+
+def _run_combined_mode(args: argparse.Namespace) -> int:
+    """Combined-coverage mode; 2 when its required inputs are missing."""
+    if not args.required_root:
+        print(
+            "::error::--coverage-json needs at least one --required-root",
+            file=sys.stderr,
         )
-        _report(args.label, outcome)
-        return 0 if outcome.qualifying else 1
-
-    if args.coverage_json is not None:
-        if not args.required_root:
-            print(
-                "::error::--coverage-json needs at least one --required-root",
-                file=sys.stderr,
-            )
-            return 2
-        if args.checkout_root is None:
-            print(
-                "::error::--coverage-json needs --checkout-root, otherwise the root "
-                "matching and the denominator follow the working directory (#16701)",
-                file=sys.stderr,
-            )
-            return 2
-        policy: dict[str, object] | None = None
-        if args.aggregate_policy is not None:
-            budget = json.loads(args.aggregate_policy.read_text(encoding="utf-8"))
-            record = budget.get("combined_report_aggregate")
-            policy = record if isinstance(record, dict) else {}
-            policy.setdefault("declared_in", str(args.aggregate_policy))
-        outcome = classify_combined_coverage(
-            coverage_json_path=args.coverage_json,
-            required_roots=tuple(args.required_root),
-            checkout_root=args.checkout_root,
-            pyproject_path=args.pyproject_fail_under,
-            aggregate_policy=policy,
+        return 2
+    if args.checkout_root is None:
+        print(
+            "::error::--coverage-json needs --checkout-root, otherwise the root "
+            "matching and the denominator follow the working directory (#16701)",
+            file=sys.stderr,
         )
-        _report(args.label, outcome)
-        return 0 if outcome.qualifying else 1
+        return 2
+    policy: dict[str, object] | None = None
+    if args.aggregate_policy is not None:
+        budget = json.loads(args.aggregate_policy.read_text(encoding="utf-8"))
+        record = budget.get("combined_report_aggregate")
+        policy = record if isinstance(record, dict) else {}
+        policy.setdefault("declared_in", str(args.aggregate_policy))
+    outcome = classify_combined_coverage(
+        coverage_json_path=args.coverage_json,
+        required_roots=tuple(args.required_root),
+        checkout_root=args.checkout_root,
+        pyproject_path=args.pyproject_fail_under,
+        aggregate_policy=policy,
+    )
+    _report(args.label, outcome)
+    return 0 if outcome.qualifying else 1
 
+
+def _run_shard_mode(args: argparse.Namespace) -> int:
+    """Single-shard mode from --junit / --pytest-exit-code."""
     if args.junit is None or args.pytest_exit_code is None:
         print(
             "::error::shard mode needs --junit and --pytest-exit-code "
@@ -892,7 +957,6 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-
     log_text = (
         args.log_file.read_text(encoding="utf-8", errors="replace")
         if args.log_file is not None and args.log_file.is_file()
@@ -908,6 +972,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     _report(args.label, outcome)
     return 0 if outcome.qualifying else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Return the exit status the workflow asserts on.
+
+    Preconditions: ``argv`` is None (use ``sys.argv[1:]``) or a list of strings.
+    Postcondition: ``0`` qualifying, ``1`` nonqualifying, ``2`` unusable input.
+    """
+    args = _build_parser().parse_args(argv)
+    if args.staging_dir is not None:
+        outcome = classify_staged_shards(
+            staging_dir=args.staging_dir,
+            shards=tuple(args.expected_shard),
+            artifact_prefix=args.artifact_prefix,
+            expect_empty=args.expect_empty,
+            combine_dir=args.combine_dir,
+        )
+        _report(args.label, outcome)
+        return 0 if outcome.qualifying else 1
+    if args.coverage_json is not None:
+        return _run_combined_mode(args)
+    return _run_shard_mode(args)
 
 
 if __name__ == "__main__":

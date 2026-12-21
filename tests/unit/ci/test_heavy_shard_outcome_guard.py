@@ -217,7 +217,9 @@ def test_renderer_abort_is_nonqualifying(tmp_path: Path) -> None:
     )
     # subprocess reports a bare negative signal (-6); bash reports 128 + signum
     # (134). The guard has to accept both spellings.
-    assert exit_code in (-6, 134), "fixture must actually abort"
+    # POSIX subprocess reports -6 and bash 134; Windows terminates with 22.
+    # Any hard death outside pytest's documented 0-5 codes proves the fixture died.
+    assert exit_code not in (0, 1, 2, 3, 4, 5), "fixture must actually abort"
     outcome = _outcome(
         guard,
         tmp_path,
@@ -254,6 +256,73 @@ def test_missing_coverage_data_is_nonqualifying(tmp_path: Path) -> None:
     outcome = _outcome(guard, tmp_path, exit_code)
     assert not outcome.qualifying
     assert INCOMPLETE_COVERAGE in outcome.reasons
+
+
+def _write_forged_junit(tmp_path: Path, *, result_tag: str | None) -> Path:
+    child = f'<{result_tag} message="boom"/>' if result_tag else ""
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0">'
+        f'<testcase classname="m" name="test_a">{child}</testcase>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    return junit
+
+
+def test_forged_failure_element_is_nonqualifying(tmp_path: Path) -> None:
+    """A <failure> element contradicting testsuite failures=0 must not qualify."""
+    guard = _load_guard()
+    junit = _write_forged_junit(tmp_path, result_tag="failure")
+    cov = tmp_path / ".coverage"
+    cov.write_bytes(b"coverage-data")
+    outcome = guard.classify_shard(
+        junit_path=junit, pytest_exit_code=0, coverage_file=cov
+    )
+    assert not outcome.qualifying
+    assert "test_failure" in outcome.reasons
+
+
+def test_forged_error_element_is_nonqualifying(tmp_path: Path) -> None:
+    """A non-collection <error> element contradicting errors=0 must not qualify."""
+    guard = _load_guard()
+    junit = _write_forged_junit(tmp_path, result_tag="error")
+    cov = tmp_path / ".coverage"
+    cov.write_bytes(b"coverage-data")
+    outcome = guard.classify_shard(
+        junit_path=junit, pytest_exit_code=0, coverage_file=cov
+    )
+    assert not outcome.qualifying
+    assert COLLECTION_FAILED in outcome.reasons
+
+
+@pytest.mark.parametrize(
+    "bad_exit_code", [True, 1.5, float("nan"), float("inf"), "0", None]
+)
+def test_classify_shard_rejects_non_integer_exit_code(
+    tmp_path: Path, bad_exit_code: object
+) -> None:
+    guard = _load_guard()
+    with pytest.raises((TypeError, ValueError)):
+        guard.classify_shard(
+            junit_path=None,
+            pytest_exit_code=bad_exit_code,  # type: ignore[arg-type]
+            coverage_file=None,
+        )
+
+
+@pytest.mark.parametrize("bad_min", [True, -1, 1.5, float("nan")])
+def test_classify_shard_rejects_invalid_min_tests(
+    tmp_path: Path, bad_min: object
+) -> None:
+    guard = _load_guard()
+    with pytest.raises((TypeError, ValueError)):
+        guard.classify_shard(
+            junit_path=None,
+            pytest_exit_code=0,
+            coverage_file=None,
+            min_tests=bad_min,  # type: ignore[arg-type]
+        )
 
 
 def _checkout(tmp_path: Path, roots: tuple[str, ...] = REQUIRED_ROOTS) -> Path:
@@ -1804,7 +1873,7 @@ def test_nesting_the_download_hides_every_shard_file() -> None:
         "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
     )
     assert STAGING_DIRNAME in str(download.get("with", {}).get("path", ""))
-    assert f"--staging-dir $GITHUB_WORKSPACE/{STAGING_DIRNAME}" in block, (
+    assert f'--staging-dir "$GITHUB_WORKSPACE/{STAGING_DIRNAME}"' in block, (
         "the gate must resolve the staging dir from the checkout root, not from a "
         "path that nests the artifacts out of sight"
     )
