@@ -57,12 +57,16 @@ def run_aggregate(
         fleet_only = "head.repo.full_name == github.repository" in jobs[job].get(
             "if", ""
         )
-        # Push-to-main also runs security-scans despite the fast tier (#15765).
-        runs_on_push = job == "security-scans" and effective_event == "push"
+        # Push-to-main and pull_request also run security-scans despite the
+        # fast tier (#15765, #17017).
+        runs_at_fast_tier = job == "security-scans" and effective_event in (
+            "push",
+            "pull_request",
+        )
         expected_run = job in prerequisite_jobs or (
             code
             and not (fork and fleet_only)
-            and (runs_on_push or not (tier == "fast" and job in FULL_TIER_JOBS))
+            and (runs_at_fast_tier or not (tier == "fast" and job in FULL_TIER_JOBS))
         )
         conclusions[job] = "success" if expected_run else "skipped"
     docs = not code if docs is None else docs
