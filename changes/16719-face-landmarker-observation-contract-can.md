@@ -1,4 +1,4 @@
 ---
 issue: 16719
-summary: "Face Landmarker observation contract: canonical index map, iris exclusion, normalized-to-pixel lift, pose-aligned view assembly"
+summary: "Face Landmarker observation contract: canonical index map, iris exclusion, normalized-to-pixel lift, one non-finite row policy, declared topology and checkpoint provenance at the wiring, pose-aligned view assembly"
 ---

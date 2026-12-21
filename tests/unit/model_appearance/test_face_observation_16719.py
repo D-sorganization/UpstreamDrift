@@ -7,6 +7,7 @@ synthetic photos.
 from __future__ import annotations
 
 import ast
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -22,11 +23,15 @@ from src.shared.python.model_appearance.face_observation import (
     FACE_MESH_LANDMARKS,
     MEDIAPIPE_FACE_LANDMARKER_LANDMARKS,
     AlignedView,
+    DetectorAsset,
+    DetectorTopology,
     LandmarkCorrespondence,
     align_face_photos,
     mediapipe_points,
+    pinned_landmarker_asset,
 )
 from src.shared.python.model_appearance.face_pose import align_view
+from src.shared.python.model_appearance.face_provenance import load_provenance
 from src.shared.python.model_appearance.head_identity import (
     IdentityBoundary,
     face_weights,
@@ -205,7 +210,7 @@ def test_mediapipe_points_require_a_positive_integer_pixel_size(kwargs) -> None:
     ("indices", "message"),
     [
         (np.array([0, 0, 1]), "unique"),
-        (np.array([0.0, 1.0]), "integer"),
+        (np.array([0.0, 1.5]), "integral"),
         (np.array([0, MEDIAPIPE_FACE_LANDMARKER_LANDMARKS]), "outside"),
         (np.array([-1, 0]), "outside"),
         (np.zeros((2, 2), dtype=int), "one-dimensional"),
@@ -229,10 +234,15 @@ def test_iris_landmarks_have_no_canonical_head_vertex(index) -> None:
     )
 
 
-@pytest.mark.parametrize("count", [0, -1, True, 478.0])
-def test_correspondence_requires_a_positive_integer_detector_count(count) -> None:
-    with pytest.raises(ValueError, match="detector_count"):
-        LandmarkCorrespondence(np.array([0, 1]), np.array([0, 1]), detector_count=count)
+@pytest.mark.parametrize(
+    ("count", "dimensions"),
+    [(0, 3), (-1, 3), (True, 3), (478.0, 3), (478, 0), (478, 2.0)],
+)
+def test_detector_topology_requires_positive_integer_dimensions(
+    count, dimensions
+) -> None:
+    with pytest.raises(ValueError, match="positive integer"):
+        DetectorTopology(keypoint_count=count, point_dimensions=dimensions)
 
 
 def test_correspondence_needs_one_detector_index_per_basis_row() -> None:
@@ -411,4 +421,252 @@ def test_observation_stage_imports_no_detector_or_copyleft_code() -> None:
             roots.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             roots.add(node.module.split(".")[0])
-    assert roots <= {"__future__", "dataclasses", "numbers", "typing", "numpy", "src"}
+    assert roots <= {
+        "__future__",
+        "dataclasses",
+        "math",
+        "numbers",
+        "typing",
+        "numpy",
+        "src",
+    }
+
+
+# One non-finite row policy: the same row must be classified the same way by all
+# three readers, or the same photo would be dropped in one path and kept in another.
+NON_FINITE_ROWS = {
+    "observed": (np.array([0.12, 0.30, 0.00]), "observed"),
+    "occluded nan": (np.array([np.nan, np.nan, np.nan]), "occluded"),
+    "occluded inf": (np.array([np.inf, -np.inf, np.inf]), "occluded"),
+    "partly observed": (np.array([np.nan, 0.30, 0.00]), "malformed"),
+}
+
+
+@pytest.fixture(scope="module")
+def pose(basis, correspondence):
+    """A pose estimated from a fully observed synthetic photo."""
+    photo = _detection(
+        _to_photo(
+            basis.bind[basis.vertex_indices], *_camera(np.random.default_rng(77))
+        ),
+        correspondence,
+    )
+    return align_view(basis, correspondence.gather(photo))[1]
+
+
+def _classification(points: np.ndarray) -> str:
+    """``observed``, ``occluded`` or ``malformed`` for a single classified row."""
+    if np.isnan(points).all():
+        return "occluded"
+    assert np.isfinite(points).all()
+    return "observed"
+
+
+def _classification_or_malformed(reader) -> str:
+    try:
+        return _classification(reader())
+    except ValueError as error:
+        assert "wholly" in str(error), str(error)
+        return "malformed"
+
+
+def test_all_three_readers_classify_a_nonfinite_row_identically(
+    basis, correspondence, pose
+) -> None:
+    """The lift, the mapped gather and the aligned view share one row rule."""
+    landmarker = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3))
+    for label, (row, expected) in NON_FINITE_ROWS.items():
+        normalized = (row / np.array([WIDTH, HEIGHT, WIDTH]))[None, :]
+        mapped = landmarker.copy()
+        mapped[correspondence.detector_indices[0]] = row
+        aligned = landmarker.copy()
+        aligned[correspondence.detector_indices] = 0.0
+        aligned[correspondence.detector_indices[0]] = row
+        seen = {
+            "mediapipe_points": _classification_or_malformed(
+                lambda row=normalized: mediapipe_points(
+                    row, image_width=WIDTH, image_height=HEIGHT
+                )[0]
+            ),
+            "gather": _classification_or_malformed(
+                lambda frame=mapped: correspondence.gather(frame)[0]
+            ),
+            "AlignedView": _classification_or_malformed(
+                lambda view=aligned: AlignedView(view, pose).points[0]
+            ),
+        }
+        assert set(seen.values()) == {expected}, (label, seen)
+
+
+def test_an_occluded_row_is_normalized_to_nan_by_every_reader(
+    correspondence, pose
+) -> None:
+    """An infinite row means occluded, so no reader passes it on as infinity."""
+    inf_row = np.array([np.inf, -np.inf, np.inf])
+    mapped = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3))
+    mapped[correspondence.detector_indices] = 0.0
+    mapped[correspondence.detector_indices[0]] = inf_row
+    assert np.isnan(correspondence.gather(mapped)[0]).all()
+    normalized = (inf_row / np.array([WIDTH, HEIGHT, WIDTH]))[None, :]
+    lifted = mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+    assert np.isnan(lifted).all()
+
+
+@pytest.mark.parametrize(
+    ("indices", "expected"),
+    [
+        ([0, 2, 4], [0, 2, 4]),
+        (np.array([0, 2, 4], dtype=np.int32), [0, 2, 4]),
+        ([0, 2.0, 4.0], [0, 2, 4]),
+        (np.array([0.0, 2.0, 4.0]), [0, 2, 4]),
+    ],
+)
+def test_correspondence_accepts_exactly_integral_indices(indices, expected) -> None:
+    correspondence = LandmarkCorrespondence(indices, np.array([0, 1, 2]))
+    np.testing.assert_array_equal(correspondence.detector_indices, expected)
+    assert correspondence.detector_indices.dtype == np.int64
+
+
+@pytest.mark.parametrize(
+    ("indices", "message"),
+    [
+        ([0, 2.7, 4], "integral"),
+        (np.array([0.0, 2.5, 4.0]), "integral"),
+        ([0, float("nan"), 4], "integral"),
+        ([0, float("inf"), 4], "integral"),
+        ([0, True, 4], "bool"),
+        (np.array([True, False]), "bool"),
+        ([0, "2", 4], "str"),
+        (np.array([0, "2", 4]), "str"),
+        ([0, Fraction(3, 2), 4], "integral"),
+    ],
+)
+def test_correspondence_refuses_a_nonintegral_or_untyped_index(
+    indices, message
+) -> None:
+    """Validate integrality first: never truncate 2.7, never read True as 1."""
+    with pytest.raises(ValueError, match=message):
+        LandmarkCorrespondence(indices, np.array([0, 1, 2]))
+
+
+def test_correspondence_refuses_an_index_outside_the_int64_range() -> None:
+    with pytest.raises(ValueError, match="int64"):
+        LandmarkCorrespondence([0, 2**70], np.array([0, 1]))
+
+
+def test_the_wiring_carries_the_pinned_canonical_asset_and_version(
+    basis, correspondence
+) -> None:
+    """Provenance survives the wiring boundary instead of being re-inferred later."""
+    manifest = load_provenance()
+    pinned = next(
+        item
+        for item in manifest.artifacts
+        if item.artifact_id == "mediapipe_face_landmarker"
+    )
+    asset = DetectorAsset.from_provenance(manifest, "mediapipe_face_landmarker")
+    assert asset.artifact_id == pinned.artifact_id
+    assert asset.version == pinned.pin
+    assert asset.sha256 == pinned.sha256
+    wired = LandmarkCorrespondence(
+        correspondence.detector_indices, correspondence.basis_rows, asset=asset
+    )
+    assert wired.asset == asset
+    photo = _detection(
+        _to_photo(basis.bind[basis.vertex_indices], *_camera(np.random.default_rng(9))),
+        wired,
+    )
+    view = align_face_photos(basis, wired, [photo])[0]
+    assert view.asset == asset
+    assert view.asset.artifact_id == "mediapipe_face_landmarker"
+
+
+def test_the_default_wiring_carries_the_packaged_landmarker_pin(correspondence) -> None:
+    pinned = pinned_landmarker_asset()
+    assert correspondence.asset == pinned
+    assert pinned.artifact_id == "mediapipe_face_landmarker"
+    assert len(pinned.sha256 or "") == 64
+
+
+@pytest.mark.parametrize(
+    "artifact_id", ["", "unknown_detector", "mpfb2_basis", "opencv_zoo_sface\n"]
+)
+def test_detector_asset_refuses_an_uncanonical_artifact(artifact_id) -> None:
+    with pytest.raises(ValueError, match="checkpoint artifact"):
+        DetectorAsset(artifact_id, "some pin")
+
+
+@pytest.mark.parametrize("version", ["", None, 20261215])
+def test_detector_asset_requires_a_version(version) -> None:
+    with pytest.raises(ValueError, match="version"):
+        DetectorAsset("mediapipe_face_landmarker", version)
+
+
+@pytest.mark.parametrize("sha", ["", "nothex", "A" * 64, "a" * 63])
+def test_detector_asset_requires_a_sha256_pin_when_given_one(sha) -> None:
+    with pytest.raises(ValueError, match="sha256"):
+        DetectorAsset("mediapipe_face_landmarker", "pin", sha)
+
+
+def test_the_declared_topology_round_trips_a_nondefault_keypoint_count() -> None:
+    """A mesh-only detector is honored, not read as the 478-point default."""
+    topology = DetectorTopology(keypoint_count=FACE_MESH_LANDMARKS)
+    correspondence = LandmarkCorrespondence(
+        np.array([0, 2, 4]), np.array([0, 1, 2]), topology=topology
+    )
+    assert correspondence.topology == topology
+    assert correspondence.topology.landmark_shape == (FACE_MESH_LANDMARKS, 3)
+    assert correspondence.detector_count == FACE_MESH_LANDMARKS
+    landmarks = np.arange(FACE_MESH_LANDMARKS * 3, dtype=float).reshape(-1, 3)
+    gathered = correspondence.gather(landmarks)
+    assert gathered.shape == (3, 3)
+    np.testing.assert_array_equal(gathered, landmarks[[0, 2, 4]])
+    with pytest.raises(ValueError, match="468 rows"):
+        correspondence.gather(np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3)))
+
+
+def test_the_declared_topology_round_trips_a_nondefault_landmark_shape() -> None:
+    """A two-coordinate detector round trips: the reader asks, it does not assume."""
+    topology = DetectorTopology(point_dimensions=2)
+    correspondence = LandmarkCorrespondence(
+        np.array([0, 2]), np.array([0, 1]), topology=topology
+    )
+    assert correspondence.topology.landmark_shape == (
+        MEDIAPIPE_FACE_LANDMARKER_LANDMARKS,
+        2,
+    )
+    gathered = correspondence.gather(np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 2)))
+    assert gathered.shape == (2, 2)
+    with pytest.raises(ValueError, match="shape"):
+        correspondence.gather(np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3)))
+
+
+def test_a_two_coordinate_detection_cannot_reach_the_pixel_lift_or_the_pose(
+    basis,
+) -> None:
+    """The lift and the pose still need three coordinates, and say so."""
+    topology = DetectorTopology(point_dimensions=2)
+    correspondence = LandmarkCorrespondence(
+        np.arange(0, 2 * len(basis.vertex_indices), 2),
+        basis.vertex_indices,
+        topology=topology,
+    )
+    photo = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 2))
+    with pytest.raises(ValueError, match="shape"):
+        align_face_photos(basis, correspondence, [photo])
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(0, HEIGHT), (-1, HEIGHT), (True, HEIGHT), (WIDTH / 2, HEIGHT),
+     (WIDTH, 0), (WIDTH, -HEIGHT), (WIDTH, False), (WIDTH, HEIGHT / 2)],
+)  # fmt: skip
+def test_one_bad_pixel_dimension_reports_the_same_error_either_way(
+    width, height
+) -> None:
+    """Width or height, the reader translates a bad dimension into one refusal."""
+    with pytest.raises(ValueError) as raised:
+        mediapipe_points(np.zeros((1, 3)), image_width=width, image_height=height)
+    assert str(raised.value).startswith(
+        "image size must be a positive integer in every dimension"
+    )
