@@ -40,10 +40,33 @@ jobs:
     # Runner routing is an explicit hosted opt-in (shared decision shape with
     # #16993): only `CI_RUNNER_MODE=hosted` on a public repository selects
     # `ubuntu-latest`. An unset, unknown or `local` mode -- or any private
-    # repository -- selects `d-sorg-fleet-docker`.
+    # repository -- selects `d-sorg-fleet-docker`. Nothing falls back to the
+    # hosted runner implicitly, and the first step below refuses an unset or
+    # unknown selection out loud instead of guessing on the operator's behalf.
     runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 5
     steps:
+      - name: Refuse an implicit runner selection
+        shell: bash
+        env:
+          CI_RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+          # Every step of this job keeps the same env contract: PR fields reach
+          # the shell as data and are never interpolated into a `run:` command.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          selection=${CI_RUNNER_MODE:-}
+          case "$selection" in
+            hosted | local) ;;
+            "")
+              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE is unset; accepted values are 'hosted' and 'local'. This job is not opted in to a hosted runner, so it runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE='$selection' is not a runner selection; accepted values are 'hosted' and 'local'. This job runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
       - name: Checkout trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +76,10 @@ jobs:
       - name: Report closing-reference validation
         # Explicit bash keeps `| tee` from swallowing the module's exit status
         # (#12963); report-only-ness lives in the module contract, not here.
+        # Three states are three messages: a base commit without the file is a
+        # legitimate report-only skip, a module the interpreter cannot locate
+        # and a module that raises while importing are breakage, and each names
+        # itself with the underlying error attached (#16960 review).
         shell: bash
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -62,11 +89,53 @@ jobs:
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          if ! python3 -c "import shared_scripts.pr_closing_ref" 2>/dev/null; then
-            echo "::warning::shared_scripts.pr_closing_ref is not on the base branch yet; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+          module=shared_scripts.pr_closing_ref
+          source=${module//./\/}
+          if [ ! -f "$source.py" ] && [ ! -f "$source/__init__.py" ]; then
+            echo "::warning::$module is not on the base commit; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          python3 -m shared_scripts.pr_closing_ref | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::warning::$module is on the base commit but no python3 interpreter is available on this runner, so its lint script cannot be run; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - "$module" <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          import importlib.util
+          import runpy
+          import sys
+
+          name = sys.argv[1]
+          top = name.split(".", 1)[0]
+          try:
+              spec = importlib.util.find_spec(name)
+          except ModuleNotFoundError as exc:
+              located = (exc.name or "").split(".", 1)[0] == top
+              state = (
+                  "cannot be found as an installed module on this runner"
+                  if located
+                  else "raised on import"
+              )
+              print(f"::warning::{name} is on the base commit but {state} "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          except BaseException as exc:
+              print(f"::warning::{name} is on the base commit but raised on import "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          if spec is None:
+              print(f"::warning::{name} is on the base commit but cannot be found as "
+                    "an installed module on this runner (no module spec); "
+                    "report-only skip")
+              raise SystemExit(0)
+          try:
+              runpy.run_module(name, run_name="__main__")
+          except SystemExit:
+              raise
+          except BaseException as exc:
+              print(f"::warning::{name} is on the base commit but raised on import "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          PY
       - name: Report closes-link check (feat/fix PRs)
         shell: bash
         env:
@@ -76,21 +145,79 @@ jobs:
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          if ! python3 -c "import shared_scripts.pr_closes_check" 2>/dev/null; then
-            echo "::warning::shared_scripts.pr_closes_check is not on the base branch yet; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+          module=shared_scripts.pr_closes_check
+          source=${module//./\/}
+          if [ ! -f "$source.py" ] && [ ! -f "$source/__init__.py" ]; then
+            echo "::warning::$module is not on the base commit; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          python3 -m shared_scripts.pr_closes_check | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::warning::$module is on the base commit but no python3 interpreter is available on this runner, so its lint script cannot be run; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - "$module" <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          import importlib.util
+          import runpy
+          import sys
+
+          name = sys.argv[1]
+          top = name.split(".", 1)[0]
+          try:
+              spec = importlib.util.find_spec(name)
+          except ModuleNotFoundError as exc:
+              located = (exc.name or "").split(".", 1)[0] == top
+              state = (
+                  "cannot be found as an installed module on this runner"
+                  if located
+                  else "raised on import"
+              )
+              print(f"::warning::{name} is on the base commit but {state} "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          except BaseException as exc:
+              print(f"::warning::{name} is on the base commit but raised on import "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          if spec is None:
+              print(f"::warning::{name} is on the base commit but cannot be found as "
+                    "an installed module on this runner (no module spec); "
+                    "report-only skip")
+              raise SystemExit(0)
+          try:
+              runpy.run_module(name, run_name="__main__")
+          except SystemExit:
+              raise
+          except BaseException as exc:
+              print(f"::warning::{name} is on the base commit but raised on import "
+                    f"({type(exc).__name__}: {exc}); report-only skip")
+              raise SystemExit(0)
+          PY
   merge-group-noop:
     name: PR Body Lint (merge_group no-op)
     if: >-
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
       github.event_name == 'merge_group'
-    # Same explicit hosted opt-in as the lint job above.
+    # Same explicit hosted opt-in as the lint job above, and the same refusal
+    # of an unset or unknown selection.
     runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 1
     permissions: {}
     steps:
+      - name: Refuse an implicit runner selection
+        shell: bash
+        env:
+          CI_RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+        run: |
+          selection=${CI_RUNNER_MODE:-}
+          case "$selection" in
+            hosted | local) ;;
+            "")
+              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE is unset; accepted values are 'hosted' and 'local'. This job is not opted in to a hosted runner, so it runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::warning::Refusing to infer a runner selection: CI_RUNNER_MODE='$selection' is not a runner selection; accepted values are 'hosted' and 'local'. This job runs on d-sorg-fleet-docker." | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
       - name: No-op on merge_group
         run: echo "merge_group no-op success"

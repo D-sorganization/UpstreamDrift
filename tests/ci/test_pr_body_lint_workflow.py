@@ -7,6 +7,8 @@ import importlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -844,4 +846,421 @@ def test_selector_evaluator_implements_github_value_semantics() -> None:
         _require(
             _Selector(expression, context).evaluate() == expected,
             f"{expression} must evaluate to {expected!r}",
+        )
+
+
+# --- Executing the caller's own shell ---------------------------------------
+#
+# The guards below run the workflow's step bodies with the same interpreter
+# invocation GitHub uses for `shell: bash`, so they measure what the runner does
+# instead of what a regular expression hopes the YAML says.
+
+BASH = shutil.which("bash")
+
+
+def _step_body(workflow: dict[Any, Any], job_id: str, step_name: str) -> str:
+    """Return one named bash run body, or fail; no silent text fallback."""
+    for step in _steps(workflow["jobs"][job_id]):
+        if step.get("name") != step_name:
+            continue
+        body = step.get("run")
+        _require(
+            isinstance(body, str) and bool(body.strip()),
+            f"{job_id}/{step_name} must be a run step with a body",
+        )
+        _require(
+            str(step.get("shell")) == "bash",
+            f"{job_id}/{step_name} must declare shell: bash",
+        )
+        return str(body)
+    pytest.fail(f"job {job_id!r} has no step named {step_name!r}")
+
+
+def _run_step_body(
+    body: str,
+    workdir: Path,
+    env: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
+    """Run one step body exactly as a GitHub runner would."""
+    if BASH is None:
+        pytest.skip("bash is unavailable on this host; the step body is a bash script")
+    script = workdir / "step.sh"
+    script.write_text(body, encoding="utf-8")
+    child_env = dict(os.environ)
+    child_env["PATH"] = os.pathsep.join(
+        [str(Path(sys.executable).parent), child_env.get("PATH", "")]
+    )
+    child_env["GITHUB_STEP_SUMMARY"] = str(workdir / "summary.md")
+    child_env["GITHUB_REPOSITORY"] = "D-sorganization/UpstreamDrift"
+    child_env["PR_NUMBER"] = "16960"
+    for key in PR_DATA_ENV:
+        child_env[key] = "contract test data"
+    child_env.update(env)
+    return subprocess.run(
+        [BASH, "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        cwd=str(workdir),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+
+
+def _summary(workdir: Path) -> str:
+    summary = workdir / "summary.md"
+    return summary.read_text(encoding="utf-8") if summary.is_file() else ""
+
+
+# --- Three base-file failures, three messages -------------------------------
+#
+# The caller used to write, for each vendored module:
+#
+#     if ! python3 -c "import shared_scripts.pr_closing_ref" 2>/dev/null; then
+#       echo "::warning::... is not on the base branch yet; report-only skip"
+#
+# One branch then covered three different states: the base commit genuinely has
+# no such file (a legitimate report-only skip), the file is on the base commit
+# but the interpreter cannot locate it as an installed module, and the module is
+# importable but raises while running. The last two are real breakage: each must
+# say which it is and attach the underlying error, because a skip that always
+# reads "not vendored yet" hides breakage behind an expected warning (#16960).
+
+MODULE_STEP_NAMES = {
+    "shared_scripts.pr_closing_ref": "Report closing-reference validation",
+    "shared_scripts.pr_closes_check": "Report closes-link check (feat/fix PRs)",
+}
+ABSENT_FROM_BASE = "is not on the base commit"
+NOT_IMPORTABLE = "cannot be found as an installed module"
+NO_INTERPRETER = "no python3 interpreter is available"
+RAISED_ON_IMPORT = "raised on import"
+
+
+def _fake_base_tree(workdir: Path, module: str, source: str | None) -> None:
+    """Lay out the checked-out base tree the step expects."""
+    package = workdir / "shared_scripts"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    if source is not None:
+        (package / f"{module.rpartition('.')[2]}.py").write_text(
+            source, encoding="utf-8"
+        )
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+def test_a_missing_base_file_says_the_base_file_is_missing(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+) -> None:
+    _fake_base_tree(tmp_path, module, None)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"an absent module must stay report-only: {reported}{result.stderr}",
+    )
+    _require(
+        ABSENT_FROM_BASE in reported and module in reported,
+        f"the absent-file branch must name the module and the base commit: {reported}",
+    )
+    for other in (NOT_IMPORTABLE, NO_INTERPRETER, RAISED_ON_IMPORT):
+        _require(
+            other not in reported,
+            f"a missing base file must not also claim {other!r}: {reported}",
+        )
+    _require(
+        ABSENT_FROM_BASE in _summary(tmp_path),
+        "the skip must reach the job summary, not only the step log",
+    )
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+def test_a_module_that_cannot_be_imported_says_so(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+) -> None:
+    """On disk, but not importable as an installed module: not a missing file."""
+    if sys.version_info < (3, 11):
+        pytest.skip("PYTHONSAFEPATH, which hides the checkout from sys.path, is 3.11+")
+    _fake_base_tree(tmp_path, module, 'print("MODULE RAN")\n')
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {"PYTHONSAFEPATH": "1"})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"an unimportable module must stay report-only: {reported}{result.stderr}",
+    )
+    _require(
+        NOT_IMPORTABLE in reported,
+        f"the step must say the installed script cannot be found: {reported}",
+    )
+    _require(
+        ABSENT_FROM_BASE not in reported,
+        f"the file is on the base commit; the absent-file branch may not fire: {reported}",
+    )
+    _require(
+        "ModuleNotFoundError" in reported,
+        f"the underlying import error must be attached: {reported}",
+    )
+
+
+@pytest.mark.parametrize(
+    "module,step_name,source,fingerprint",
+    [
+        (module, step, 'raise RuntimeError("boom")\n', "RuntimeError: boom")
+        for module, step in MODULE_STEP_NAMES.items()
+    ]
+    + [
+        (
+            module,
+            step,
+            "import a_dependency_that_is_not_installed\n",
+            "a_dependency_that_is_not_installed",
+        )
+        for module, step in MODULE_STEP_NAMES.items()
+    ],
+)
+def test_a_module_that_raises_on_import_says_that_instead(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+    source: str,
+    fingerprint: str,
+) -> None:
+    """A crashing module is breakage; it must never read as "not vendored yet"."""
+    _fake_base_tree(tmp_path, module, source)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"an import-time crash must stay report-only: {reported}{result.stderr}",
+    )
+    _require(
+        RAISED_ON_IMPORT in reported,
+        f"the step must say the module raised on import: {reported}",
+    )
+    _require(
+        fingerprint in reported,
+        f"the underlying error {fingerprint!r} must be attached: {reported}",
+    )
+    for other in (ABSENT_FROM_BASE, NOT_IMPORTABLE):
+        _require(
+            other not in reported,
+            f"a raising module must not be reported as {other!r}: {reported}",
+        )
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+def test_a_working_module_runs_and_reports_no_skip(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+) -> None:
+    """The happy path: the vendored lint runs and nothing is swallowed."""
+    _fake_base_tree(tmp_path, module, 'print("MODULE RAN")\n')
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 0,
+        f"the vendored module must run clean: {result.stdout}{result.stderr}",
+    )
+    _require(
+        "MODULE RAN" in result.stdout,
+        f"the module output must be shown: {result.stdout}",
+    )
+    _require(
+        "::warning::" not in result.stdout,
+        f"a working module must not skip: {result.stdout}",
+    )
+    _require(
+        "MODULE RAN" in _summary(tmp_path),
+        "the module output must reach the job summary",
+    )
+
+
+def test_a_failing_module_does_not_read_green(tmp_path: Path) -> None:
+    """pipefail stays: the module's own exit status is not swallowed by tee."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, "import sys\n\nsys.exit(7)\n")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 7,
+        f"the module's exit status must survive the tee pipe: {result.returncode} "
+        f"{result.stdout}{result.stderr}",
+    )
+
+
+def test_the_probe_never_discards_the_import_error() -> None:
+    """`2>/dev/null` on the import probe is what hid all three states."""
+    workflow = _load_workflow()
+    for step_name in MODULE_STEP_NAMES.values():
+        body = _step_body(workflow, "lint", step_name)
+        _require(
+            'python3 -c "import' not in body,
+            f"{step_name}: the swallow-everything import probe is back",
+        )
+        _require(
+            "2>/dev/null" not in body,
+            f"{step_name}: an error path in this step is silenced again",
+        )
+
+
+def test_the_two_module_steps_share_one_probe_body() -> None:
+    """One probe, two modules: the bodies may differ only by module name."""
+    workflow = _load_workflow()
+    normalised = [
+        _step_body(workflow, "lint", step_name).replace(module, "MODULE")
+        for module, step_name in MODULE_STEP_NAMES.items()
+    ]
+    _require(
+        normalised[0] == normalised[1],
+        "the two vendored-module steps drifted apart; one probe body must serve both",
+    )
+
+
+# --- Refusing an implicit runner selection ----------------------------------
+#
+# `runs-on` resolves before any step runs, so the selector itself cannot print a
+# refusal; it can only refuse to route hosted implicitly, which ROUTING_CASES
+# pin. What stayed silent was the operator's view: with CI_RUNNER_MODE unset, or
+# set to a value the selector does not know, the job quietly landed on the fleet
+# label with no record of the guess. The refusal step says so, names the accepted
+# values, and states the label actually used, without moving either branch to a
+# different runner (#16993 decision shape, #16960 review).
+
+REFUSAL_STEP = "Refuse an implicit runner selection"
+RUNNER_ACCEPTED_VALUES = ("hosted", "local")
+REFUSED_MODES: list[str | None] = [None, "", "auto", "public"]
+
+
+def _refusal_body(job_id: str) -> str:
+    return _step_body(_load_workflow(), job_id, REFUSAL_STEP)
+
+
+@pytest.mark.parametrize("job_id", RUNNER_JOBS)
+@pytest.mark.parametrize("mode", REFUSED_MODES)
+def test_an_unset_or_unknown_runner_selection_is_refused(
+    tmp_path: Path,
+    job_id: str,
+    mode: str | None,
+) -> None:
+    env = {} if mode is None else {"CI_RUNNER_MODE": mode}
+    result = _run_step_body(_refusal_body(job_id), tmp_path, env)
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a refusal must not turn a report-only check red: {reported}{result.stderr}",
+    )
+    _require(
+        "::warning::" in reported,
+        f"the refusal must be an annotation, not a quiet echo: {reported}",
+    )
+    _require("refus" in reported.lower(), f"the step must say it refuses: {reported}")
+    for value in RUNNER_ACCEPTED_VALUES:
+        _require(
+            value in reported,
+            f"the refusal must name the accepted value {value!r}: {reported}",
+        )
+    if mode is None or mode == "":
+        _require(
+            "unset" in reported.lower(),
+            f"an unset selection must be reported as unset: {reported}",
+        )
+    else:
+        _require(
+            mode in reported,
+            f"the refusal must name the rejected value {mode!r}: {reported}",
+        )
+    _require(
+        FLEET in reported,
+        f"the refusal must state the label the job really runs on: {reported}",
+    )
+    _require(
+        HOSTED not in reported,
+        f"a refusal must never announce the hosted label as selected: {reported}",
+    )
+    _require(
+        "refus" in _summary(tmp_path).lower(),
+        "the refusal must reach the job summary, not only the step log",
+    )
+
+
+@pytest.mark.parametrize("mode", list(RUNNER_ACCEPTED_VALUES))
+def test_an_explicit_runner_selection_is_not_refused(tmp_path: Path, mode: str) -> None:
+    result = _run_step_body(_refusal_body("lint"), tmp_path, {"CI_RUNNER_MODE": mode})
+    _require(
+        result.returncode == 0,
+        f"CI_RUNNER_MODE={mode!r} is a valid selection: {result.stdout}{result.stderr}",
+    )
+    _require(
+        "::warning::" not in result.stdout,
+        f"an explicit selection must not warn: {result.stdout}",
+    )
+
+
+def test_both_jobs_share_one_refusal_step() -> None:
+    bodies = {_refusal_body(job_id) for job_id in RUNNER_JOBS}
+    _require(
+        len(bodies) == 1,
+        "the two jobs must refuse an implicit selection identically",
+    )
+
+
+def test_a_refused_selection_never_resolves_to_the_hosted_runner() -> None:
+    """The refusal and the expression must agree: refused modes are fleet modes."""
+    workflow = _load_workflow()
+    for job_id in RUNNER_JOBS:
+        expression = _runs_on(workflow, job_id)
+        for mode in REFUSED_MODES:
+            for private in (False, True):
+                _require(
+                    _selected_runner(expression, private=private, mode=mode) == FLEET,
+                    f"{job_id}: refused selection {mode!r} (private={private}) "
+                    f"must not reach {HOSTED}",
+                )
+
+
+def test_a_runner_without_python3_reports_the_interpreter_not_the_base_file(
+    tmp_path: Path,
+) -> None:
+    """A step that cannot start python3 is its own state, and stays report-only."""
+    if BASH is None:
+        pytest.skip("bash is unavailable on this host")
+    tee = shutil.which("tee")
+    if tee is None:
+        pytest.skip("tee is unavailable, so a PATH without python3 cannot be built")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    try:
+        (bin_dir / "tee").symlink_to(tee)
+    except (OSError, NotImplementedError):
+        pytest.skip("this host cannot build the PATH fixture")
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("MODULE RAN")\n')
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"PATH": str(bin_dir)})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a runner without python3 must stay report-only: {reported}{result.stderr}",
+    )
+    _require(
+        NO_INTERPRETER in reported,
+        f"the step must say no interpreter is available: {reported}",
+    )
+    for other in (ABSENT_FROM_BASE, NOT_IMPORTABLE, RAISED_ON_IMPORT):
+        _require(
+            other not in reported,
+            f"a missing interpreter must not be reported as {other!r}: {reported}",
         )

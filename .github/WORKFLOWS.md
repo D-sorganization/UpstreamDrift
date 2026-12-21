@@ -16,8 +16,13 @@ is an explicit no-op job). It checks out only the PR **base** commit
 (`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
 that trusted tree, so PR head code never executes; PR title, body, labels and
 author reach the step as `env:` data. Read-only `contents` permission, no secrets,
-and every verdict is a warning, never a failing check. ✅ Safe (report-only;
-RM #2427, #16960).
+and every verdict is a warning, never a failing check. A base commit without the
+vendored module, a module the runner cannot locate and a module that raises on
+import are three different messages, each with the underlying error attached
+(#16960). Hosted execution is an explicit `CI_RUNNER_MODE=hosted` opt-in
+(#16993 decision shape); an unset or unknown value is refused in the job summary
+with the accepted values named instead of being guessed silently. ✅ Safe
+(report-only; RM #2427, #16960).
 
 **`anti-phantom-merge.yml`** — uses `pull_request` only (including `labeled` /
 `unlabeled`). It checks out trusted **base** SHA only and reads PR files/commits via
@@ -103,7 +108,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | pdf-size-guard.yml                   | pull_request                                              | @docs     | contents: read                                              | KEEP: PDF signature and repository-boundary guard.                                                     | n/a                      |
 | pr-size-gate.yml                     | pull_request/merge_group                                  | @infra    | contents: read / pull-requests: write                       | KEEP: advisory PR changed-line report vs 500 reference; notices/warnings, optional ``size:large`` label (#14741, RD #4118). | n/a                      |
 | pr-auto-labeler.yml                  | pull_request                                              | @triage   | pull-requests: write                                        | KEEP: PR labeling.                                                                                     | n/a                      |
-| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents: read                                              | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); does not block merge. | n/a                      |
+| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents: read                                              | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); hosted lane only on an explicit `CI_RUNNER_MODE=hosted`; does not block merge. | n/a                      |
 | quality-gate.yml                     | pull_request/workflow_dispatch                            | @core     | contents: read                                              | KEEP: blocking repo-wide Law-of-Demeter ratchet for production `src/` Python code.                     | n/a                      |
 | realtime-soak.yml                    | workflow_dispatch/schedule                                | @realtime | contents: read                                              | KEEP: nightly/manual Rust realtime WebSocket soak validation (#5235).                                  | n/a                      |
 | release.yml                          | push                                                      | @release  | contents: read; job-scoped release/attest                   | KEEP: exact-main companion artifacts and draft-first verified tag releases.                            | n/a                      |
