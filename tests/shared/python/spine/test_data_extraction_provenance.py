@@ -1494,7 +1494,8 @@ def test_json_owner_action_author_year_is_the_weak_tier(tmp_path: Path) -> None:
     )
     assert report.blocks[0].owner_action_match == OWNER_ACTION_AUTHOR_YEAR
     assert report.author_year_owner_action_keys == frozenset({key})
-    # A prose author-plus-year link never satisfies an exact-key requirement.
+    # The weak tier is never reported as an exact-key link; the key still lands
+    # in owner_action_keys, which is the ledger, not an exact-key demand.
     assert report.exact_owner_action_keys == frozenset()
     assert report.author_year_owner_action_keys.isdisjoint(
         report.exact_owner_action_keys
