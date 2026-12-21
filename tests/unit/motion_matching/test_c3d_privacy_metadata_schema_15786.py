@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import logging
 import math
 import os
 import traceback
@@ -443,6 +444,9 @@ SENTINEL_TRIAL = "ZzztqxSentinelTrial"
 SENTINEL_PATH = "/Volumes/ud-captures/ZzztqxSentinelbrook/alpha_driver_01.c3d"
 SENTINEL_FORBIDDEN_MARKER = f"/home/{SENTINEL_SUBJECT}/LASI"
 SENTINEL_FORGED_MARKER = "ZzztqxForgedMarker"
+# A caller-chosen keyword name: never a schema field, so it can only reach a
+# diagnostic through the resolver's own string interpolation.
+SENTINEL_FIELD_NAME = "ZzztqxSentinelbrookField"
 SENTINEL_NEEDLES: tuple[str, ...] = ("Zzztqx", "Sentinelbrook", "Sentinel")
 
 
@@ -531,6 +535,24 @@ def _probe_receipt_subject_hash() -> None:
     _receipt(subject_hash="anon_zzztqx_sentinelbrook")
 
 
+def _caller_key_kwargs() -> dict[str, Any]:
+    """Carrier for the caller-chosen keyword name.
+
+    Built here rather than inline at the call site: a traceback quotes the
+    source line of every frame it shows, so the sentinel must not be a literal
+    in the probe body.
+    """
+    return {SENTINEL_FIELD_NAME: "Synthetic Golfer Alpha"}
+
+
+def _probe_unknown_request_field_name() -> None:
+    sanitize_and_normalize_c3d_metadata(**_raw_fixture(), **_caller_key_kwargs())
+
+
+def _probe_incomplete_request_fields() -> None:
+    sanitize_and_normalize_c3d_metadata(height_m=1.82, mass_kg=82.5)
+
+
 REDACTION_PROBES: tuple[tuple[str, Callable[[], None], str], ...] = (
     (
         "marker_holding_subject_token",
@@ -543,6 +565,16 @@ REDACTION_PROBES: tuple[tuple[str, Callable[[], None], str], ...] = (
     ("unparsable_wire_reading", _probe_unparsable_wire_reading, "height_m"),
     ("generated_type_name", _probe_generated_type_name, "mass_kg"),
     ("non_string_request", _probe_non_string_request, "C3DMetadataRequest"),
+    (
+        "unknown_request_field_name",
+        _probe_unknown_request_field_name,
+        "request_unknown_fields",
+    ),
+    (
+        "incomplete_request_fields",
+        _probe_incomplete_request_fields,
+        "request_field_mismatch",
+    ),
     ("receipt_subject_hash", _probe_receipt_subject_hash, "subject_hash"),
 )
 
@@ -571,6 +603,68 @@ def test_rejected_values_never_reach_diagnostic_text(
         raise AssertionError(f"{name}: typed detail lost kind/token: {detail!r}")
     if info.value.value is not detail:
         raise AssertionError(f"{name}: stored value is not the redacted detail")
+
+
+def _operator_log_text(exc: BaseException) -> str:
+    """The exact line an operator log receives when this failure is logged."""
+    record = logging.LogRecord(
+        name="ud.c3d_intake",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=0,
+        msg="c3d metadata intake rejected",
+        args=(),
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return logging.Formatter("%(levelname)s %(name)s %(message)s").format(record)
+
+
+def test_resolver_reports_codes_and_counts_never_caller_keyword_names() -> None:
+    """#15786 echo residual: the resolver reproduces no caller keyword name.
+
+    Synthetic inputs only: the distinctive name is a caller-chosen keyword that
+    is not a schema field, so it can only surface through interpolation.
+    """
+    with pytest.raises(C3DMetadataTypeError) as unknown_info:
+        sanitize_and_normalize_c3d_metadata(**_raw_fixture(), **_caller_key_kwargs())
+    with pytest.raises(C3DMetadataTypeError) as mismatch_info:
+        sanitize_and_normalize_c3d_metadata(height_m=1.82, mass_kg=82.5)
+
+    for info in (unknown_info, mismatch_info):
+        exc = info.value
+        surfaces = (
+            str(exc),
+            repr(exc),
+            repr(exc.args),
+            repr(exc.value),
+            repr(exc.detail),
+            _diagnostic_text(exc),
+            _operator_log_text(exc),
+        )
+        for needle in (*SENTINEL_NEEDLES, SENTINEL_FIELD_NAME):
+            for text in surfaces:
+                if needle in text:
+                    raise AssertionError(
+                        f"resolver echoed caller keyword text {needle!r} into {text}"
+                    )
+        message = str(exc)
+        if "count:" not in message:
+            raise AssertionError(f"resolver message lost its count: {message}")
+
+    unknown_message = str(unknown_info.value)
+    if "request_unknown_fields" not in unknown_message:
+        raise AssertionError(f"unknown-field rule not identifiable: {unknown_message}")
+    if "count: 1" not in unknown_message:
+        raise AssertionError(f"unknown-field count wrong: {unknown_message}")
+    mismatch_message = str(mismatch_info.value)
+    if "request_field_mismatch" not in mismatch_message:
+        raise AssertionError(f"mismatch rule not identifiable: {mismatch_message}")
+    if "count: 2" not in mismatch_message:
+        raise AssertionError(f"mismatch count wrong: {mismatch_message}")
+    if "height_m" in mismatch_message or "mass_kg" in mismatch_message:
+        raise AssertionError(
+            f"resolver echoed supplied field names: {mismatch_message}"
+        )
 
 
 def test_capture_dir_errors_do_not_echo_the_raw_path(

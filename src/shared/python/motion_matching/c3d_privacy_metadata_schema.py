@@ -8,7 +8,9 @@ Two guarantees the rest of the module is written around:
 * Diagnostics are redacted. Every contract error reduces the rejected value to
   a :class:`RedactedValueDetail` (type, size, per-process correlation token), so
   a subject token, marker label or capture path cannot reach an operator log
-  through exception text, ``args`` or an exception chain.
+  through exception text, ``args`` or an exception chain. Caller-chosen keyword
+  names are caller data too: the request resolver reports a stable code and a
+  count instead of the names it was given.
 * Records are pseudonymous, not release-cleared. Marker labels are checked
   against the trusted capture-profile vocabulary at the receipt boundary and
   again at :meth:`SanitizedC3DMetadataV1.to_canonical_json`, and the 16-segment
@@ -977,6 +979,13 @@ class C3DMetadataRequest:
 
 _REQUEST_FIELDS = frozenset(C3DMetadataRequest.__dataclass_fields__)
 
+# Stable diagnostic codes for the resolver. Keyword names are caller data: an
+# intake caller chooses them, so they are reported as a code plus a count and
+# never interpolated into an error (see the module docstring's redaction
+# guarantee). Codes are part of the operator-facing contract: do not reword.
+_REQUEST_UNKNOWN_FIELDS_CODE = "request_unknown_fields"
+_REQUEST_FIELD_MISMATCH_CODE = "request_field_mismatch"
+
 
 def _resolve_request(
     request: C3DMetadataRequest | None, overrides: dict[str, object]
@@ -984,7 +993,9 @@ def _resolve_request(
     unknown = set(overrides) - _REQUEST_FIELDS
     if unknown:
         raise C3DMetadataTypeError(
-            f"unknown metadata fields: {sorted(unknown)}", unknown
+            f"unknown metadata fields (code: {_REQUEST_UNKNOWN_FIELDS_CODE}, "
+            f"count: {len(unknown)})",
+            unknown,
         )
     if request is not None and not isinstance(request, C3DMetadataRequest):
         raise C3DMetadataTypeError("request must be a C3DMetadataRequest", request)
@@ -1000,9 +1011,11 @@ def _resolve_request(
         resolved = None
     if resolved is None:
         # The interpreter text is dropped and the chain is closed outside the
-        # handler: only field names (never their values) may be echoed.
+        # handler: neither the names the caller supplied nor the ones it omitted
+        # may be echoed, only a code and a count.
         raise C3DMetadataTypeError(
-            f"request fields do not match C3DMetadataRequest: {sorted(overrides)}",
+            f"request fields do not match C3DMetadataRequest "
+            f"(code: {_REQUEST_FIELD_MISMATCH_CODE}, count: {len(overrides)})",
             overrides,
         ) from None
     return resolved
