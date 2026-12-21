@@ -115,6 +115,7 @@ class MuJoCoMeshcatAdapter:
     def update_net_power_colors(
         self, frame: Any | None, scale: ScalarColorScale
     ) -> None:
+        """Apply the frame's net-power scalars as MeshCat shading."""
         values = None if frame is None else getattr(frame, "values", None)
         if self._net_power_colors is not None:
             self._net_power_colors.apply(values, scale)
