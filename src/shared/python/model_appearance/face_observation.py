@@ -156,7 +156,8 @@ class AlignedView:
         points = _points("aligned view points", self.points)
         if not isinstance(self.pose, PoseAlignment):
             raise TypeError("pose must be a PoseAlignment")
-        if self.pose.anchor_rows.size and self.pose.anchor_rows.max() >= len(points):
+        anchors = self.pose.anchor_rows
+        if len(anchors) and anchors.max() >= len(points):
             raise ValueError("pose anchor rows index past the aligned view")
         object.__setattr__(self, "points", points)
 
