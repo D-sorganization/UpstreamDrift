@@ -10,9 +10,10 @@
 #
 # Validate before publishing: the interpreter is imported into a staging path,
 # executed there, and matched against scripts/ci/python_toolcache_seed_manifest.txt.
-# Only then is the tree renamed into place together with its completion marker,
-# so setup-python can never observe a partial tree, and no marker can exist for
-# an unverified tree.
+# Only then is the tree renamed into place and the sibling <arch>.complete
+# marker (which setup-python's tool cache requires before it trusts a cached
+# tool) published by a second rename, marker last, so setup-python can never
+# observe a partial tree or a marker for an unverified tree.
 #
 # Fail closed: every unmet prerequisite ends the step with a single
 # "PREREQUISITE MISSING (<reason>): ..." message naming what is missing. Errors
@@ -330,11 +331,17 @@ timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown')
   fail marker "cannot write the completion marker into ${staged_tree}"
 
 # --------------------------------------------------------------------------
-# Publish atomically.
+# Publish atomically: tree first, then the sibling <arch>.complete marker that
+# setup-python's tool cache checks before it trusts a cached tool. Marker last,
+# so a marker can never point at an absent or unverified tree.
 # --------------------------------------------------------------------------
 target="${dest_root}/Python/${resolved_version}/${approved_arch}"
+completion_marker="${dest_root}/Python/${resolved_version}/${approved_arch}.complete"
 if [ -e "${target}" ]; then
   fail destination-reuse "destination ${target} already exists; refusing to overwrite or reuse a tree this run did not verify"
+fi
+if [ -e "${completion_marker}" ]; then
+  fail destination-reuse "completion marker ${completion_marker} already exists; refusing to let setup-python trust a tree this run did not verify"
 fi
 if [ ! -d "${dest_root}/Python" ]; then
   mkdir -p -- "${dest_root}/Python" ||
@@ -349,13 +356,23 @@ if [ ! -d "${version_dir}" ]; then
 fi
 mv -- "${staged_tree}" "${target}" ||
   fail publish "atomic rename of ${staged_tree} to ${target} failed"
+marker_tmp="${completion_marker}.ud-seed-tmp"
+if ! printf '%s\n' "${resolved_version}" > "${marker_tmp}"; then
+  rm -rf -- "${target}"
+  fail marker "cannot write the completion marker ${marker_tmp}"
+fi
+if ! mv -- "${marker_tmp}" "${completion_marker}"; then
+  rm -f -- "${marker_tmp}"
+  rm -rf -- "${target}"
+  fail publish "atomic rename of ${marker_tmp} to ${completion_marker} failed"
+fi
 rm -rf -- "${staging_root}"
 staging_created=no
 t_publish=$(now_ms)
 
-printf 'UD-SEED published: %s method=%s source=%s version=%s arch=%s marker=%s\n' \
+printf 'UD-SEED published: %s method=%s source=%s version=%s arch=%s marker=%s sibling_marker=%s\n' \
   "${target}" "${copy_method}" "${origin}" "${resolved_version}" "${approved_arch}" \
-  "${target}/.ud-seed-complete"
+  "${target}/.ud-seed-complete" "${completion_marker}"
 printf 'UD-SEED timing: copy_ms=%s verify_ms=%s publish_ms=%s total_ms=%s\n' \
   "$((t_copy - t_start))" "$((t_verify - t_copy))" "$((t_publish - t_verify))" \
   "$((t_publish - t_start))"

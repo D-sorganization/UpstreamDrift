@@ -402,7 +402,8 @@ jobs:
       # lane it touches is this job. The script copies or reflinks the approved
       # interpreter into a staging path, runs it there against
       # scripts/ci/python_toolcache_seed_manifest.txt, and only then publishes
-      # the tree plus its completion marker with one atomic rename. It exits
+      # the tree and the completion marker setup-python reads, each by atomic
+      # rename (marker last). It exits
       # non-zero with a PREREQUISITE MISSING message instead of letting
       # setup-python fall back to a network download unnoticed. No hard links.
       - name: Seed job-local Python tool cache (canary)

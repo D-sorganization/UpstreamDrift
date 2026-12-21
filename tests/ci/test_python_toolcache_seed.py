@@ -292,6 +292,27 @@ def test_incomplete_destination_tree_is_not_trusted(tmp_path: Path) -> None:
     assert not (partial / ".ud-seed-complete").exists()
 
 
+def test_existing_sibling_marker_is_not_trusted(tmp_path: Path) -> None:
+    """A leftover <arch>.complete marker would make setup-python trust a tree
+    this run did not verify, so it is refused like an existing tree."""
+    source = tmp_path / "cache"
+    _origin_tree(source)
+    dest = tmp_path / "job" / "hostedtoolcache"
+    marker = dest / "Python" / "3.11.13" / "x64.complete"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("3.11.13\n", encoding="utf-8")
+    result = _run(
+        tmp_path,
+        source=source,
+        dest=dest,
+        manifest=_write_manifest(tmp_path / "m.txt"),
+    )
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (destination-reuse):" in result.stderr
+    assert str(marker) in result.stderr
+    assert not (dest / "Python" / "3.11.13" / "x64").exists()
+
+
 def test_reused_destination_path_is_refused(tmp_path: Path) -> None:
     source = tmp_path / "cache"
     _origin_tree(source)
@@ -398,6 +419,11 @@ def test_container_effective_destination_is_the_job_temp_cache(
     published = job_temp / "hostedtoolcache" / "Python" / "3.11.13" / "x64"
     assert (published / "bin" / "python3").is_file()
     assert (published / ".ud-seed-complete").is_file()
+    # setup-python's tool cache only trusts an installed tool when the sibling
+    # <arch>.complete marker exists next to the tool directory.
+    marker = job_temp / "hostedtoolcache" / "Python" / "3.11.13" / "x64.complete"
+    assert marker.is_file()
+    assert marker.read_text(encoding="utf-8").strip() == "3.11.13"
 
 
 def test_container_destination_without_runner_temp_fails_closed(
