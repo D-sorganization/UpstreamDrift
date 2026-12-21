@@ -253,6 +253,41 @@ def test_resume_refuses_a_remapped_camera(
     assert roles["cam_b"] == "OH"
 
 
+def test_resume_refuses_a_step2_camera_absent_from_the_saved_session(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL", cam_c="OH", cam_d="OH")
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {**_live_states(), "cam_d": CameraState.LIVE},
+    )
+    landed = simple.resume_capture(SavedSession("three_view", THREE))
+    assert landed is Step.ASSIGN
+    assert "cam_d" in simple.banner.details()
+    assert not simple.record_step.record_button.isEnabled()
+    roles = {row.camera_id: row.role for row in simple.assign_step.assignments()}
+    assert roles.get("cam_d") == "OH", "an assigned extra camera must keep its angle"
+
+
+def test_resume_back_to_step_two_keeps_an_extra_camera_angle(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL", cam_c="OH", cam_d="OH")
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {**_live_states(cam_b=CameraState.STALLED), "cam_d": CameraState.LIVE},
+    )
+    landed = simple.resume_capture(SavedSession("three_view", THREE))
+    assert landed is Step.ASSIGN
+    assert "cam_b" in simple.banner.details()
+    roles = {row.camera_id: row.role for row in simple.assign_step.assignments()}
+    assert roles.get("cam_d") == "OH", "Step 2 must not clear a chosen angle"
+
+
 def test_resume_keeps_the_saved_plan_of_an_ambiguous_catalog(
     rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, qtbot: QtBot
 ) -> None:

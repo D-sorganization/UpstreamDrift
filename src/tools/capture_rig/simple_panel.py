@@ -626,14 +626,24 @@ class SimplePanel(QWidget):
     def resume_capture(self, saved: SavedSession) -> Step:
         """Reopen a saved session at Record only when every camera re-verifies.
 
-        Step 2 is restored from ``saved`` without overwriting an angle the
-        operator already chose, so a remapped camera is refused (never
-        silently corrected). Returns the step landed on.
+        Step 2 keeps every camera it already shows and gains the saved ones, so
+        a camera assigned here but absent from ``saved`` stays visible and the
+        resume check refuses it instead of recording on a truncated plan. An
+        angle the operator already chose is never overwritten, so a remapped
+        camera is refused (never silently corrected). Returns the step landed on.
         """
         if not isinstance(saved, SavedSession):
             raise TypeError("saved must be a SavedSession")
         assign, record = self._require_assign_step(), self._require_record_step()
-        assign.set_cameras([item.device_id for item in saved.assignments])
+        shown = [row.camera_id for row in assign.assignments()]
+        assign.set_cameras(
+            shown
+            + [
+                item.device_id
+                for item in saved.assignments
+                if item.device_id not in shown
+            ]
+        )
         current = {row.camera_id: row.role for row in assign.assignments()}
         for item in saved.assignments:
             if item.angle is not None and current.get(item.device_id) is None:
@@ -643,11 +653,11 @@ class SimplePanel(QWidget):
         states = self.chips.states()
         cameras = tuple(
             CameraStatus(
-                item.device_id,
-                _CAMERA_HEALTH[states.get(item.device_id, CameraState.MISSING)],
-                current.get(item.device_id),
+                camera_id,
+                _CAMERA_HEALTH[states.get(camera_id, CameraState.MISSING)],
+                role,
             )
-            for item in saved.assignments
+            for camera_id, role in current.items()
         )
         # go_to(ASSIGN) repopulates Step 2 from the chips and would re-resolve
         # the plan; during resume the resume decision must win.
