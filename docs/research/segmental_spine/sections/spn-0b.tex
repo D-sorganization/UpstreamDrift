@@ -72,8 +72,10 @@ block as \texttt{units\_assumed}, listed in
 \texttt{DataExtractionAuditReport.assumed\_unit\_keys} and warned about at the
 default. An Owner Action link matched on author plus year is the weaker
 \texttt{author\_year} tier, distinct from the strong \texttt{exact\_key} tier,
-and it never satisfies a requirement for the exact
-\texttt{source\_id:table\_id} key. Parsed row counts and locator text are
+and it is never reported as an exact-key link; the pending-source ledger
+\texttt{owner\_action\_keys} records every unverified block's citation key
+whatever its tier, so the tier is the only distinction drawn there. Parsed row
+counts and locator text are
 internal-consistency evidence, not independent extraction verification, so
 \texttt{independent\_extraction\_verification} is always false even when
 \texttt{is\_spn0b\_fully\_verified} returns true.

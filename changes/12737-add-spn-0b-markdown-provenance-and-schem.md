@@ -14,8 +14,10 @@ Scope-and-labelling slice: the audit now states what it does not prove. An
 omitted JSON `unit` is reported as the dimensionless `ratio` assumption
 (`units_assumed`, `DataExtractionAuditReport.assumed_unit_keys`, and a
 `ProvenanceAssumptionWarning` at the default); the Owner Action link is tiered
-into `exact_key` and the weaker `author_year`, with the weak tier unable to
-satisfy an exact-key requirement; and `independent_extraction_verification` is
+into `exact_key` and the weaker `author_year`, which is never reported as an
+exact-key link while the `owner_action_keys` ledger records the citation key of
+every unverified block whatever its tier, so the tier is the only distinction
+drawn there; and `independent_extraction_verification` is
 always false, because parsed row counts and locator text are internal
 consistency, not verification against the primary source. The monolith register
 row was regenerated for the larger module.

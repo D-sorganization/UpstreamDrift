@@ -13,8 +13,10 @@ following three labels are part of the contract, not caveats:
   point the default is applied.
 - An Owner Action link is tiered. ``exact_key`` (the backticked source or
   citation key) is the strong tier; ``author_year`` (author and year as whole
-  words in prose) is a weaker tier and never satisfies a check that demands an
-  exact key. The tier is named on the block and in the report.
+  words in prose) is a weaker tier and is never reported as an exact-key link.
+  The ledger ``owner_action_keys`` records the citation key of every unverified
+  block whatever its tier, so the tier is the only distinction the report draws
+  there. The tier is named on the block and in the report.
 - ``DataExtractionAuditReport.independent_extraction_verification`` is always
   False, so a caller cannot read a passing verdict as source-level proof.
 """
@@ -166,9 +168,11 @@ class CitationBlockProvenance:
 class DataExtractionAuditReport:
     """Audit result across all citation blocks and the owner-action queue.
 
-    ``owner_action_keys`` is the pending-source ledger keyed by exact citation
-    key; how confidently each entry is *linked* to an Owner Action item is a
-    separate, weaker question and is reported by tier below.
+    ``owner_action_keys`` is the pending-source ledger: it holds the citation
+    key of every unverified block, whatever its Owner Action tier, so the tier
+    is the only distinction between an exact-key and an author-plus-year link.
+    How strongly each entry is *linked* to an Owner Action item is reported by
+    tier below.
     """
 
     blocks: tuple[CitationBlockProvenance, ...]
@@ -740,8 +744,9 @@ def _owner_action_match(
     Postconditions: ``OWNER_ACTION_EXACT_KEY`` only when an item carries the
     backticked ``source_id`` or ``citation_key`` verbatim,
     ``OWNER_ACTION_AUTHOR_YEAR`` only when the author and year both appear as
-    whole words, and None otherwise. The weak tier is reported as weak and
-    never satisfies a requirement for an exact key.
+    whole words, and None otherwise. The weak tier is reported as weak and is
+    never reported as an exact-key link; the ledger ``owner_action_keys``
+    records the block's citation key whatever the tier.
     """
     backticked = {tok for item in owner_items for tok in _OWNER_KEY_RE.findall(item)}
     if source_id in backticked or citation_key in backticked:

@@ -1466,7 +1466,21 @@ def test_live_document_unit_omissions_are_reported_as_assumptions() -> None:
     # The Bruno supplemental-coupling block is verified and carries 20 rows
     # under an assumed dimensionless unit, so the assumption must be visible.
     assert "bruno2015:B2_per_joint_coupling_supplemental_table_2" in assumed
-    assert assumed < all_keys
+    # Pinned exactly: a subset check cannot catch a drifted count, and both the
+    # .tex paragraph and the PR body quote the live numbers (8 of 13 blocks).
+    assert len(all_keys) == 13
+    assert assumed == frozenset(
+        {
+            "bruno2015:B1_regional_split",
+            "bruno2015:B2_per_joint_coupling_supplemental_table_2",
+            "bruno2015:B3_model_conventions",
+            "bruno2015:B4_validation_tasks",
+            "bruno2015:B5_model_outputs",
+            "hosea1990:G1_L3L4_loads",
+            "pearcy1984:P1_axial_rotation_coupled_bend",
+            "sugaya1999:C1_crunch_factor_definition",
+        }
+    )
     assert all(
         b.units == ("ratio",) for b in report.blocks if b.citation_key in assumed
     )
