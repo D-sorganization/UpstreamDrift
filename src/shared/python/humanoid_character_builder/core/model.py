@@ -268,8 +268,9 @@ class HumanoidModel:
     ) -> SupportPolygon:
         """Create the support polygon from 2D points through the shared contract.
 
-        Validation, hull construction and the hull-failure state all live in
-        :meth:`SupportPolygon.from_points`, so footprint points and directly
-        constructed vertices obey the same coordinate rule (#16997).
+        Validation and hull construction live in :class:`SupportPolygon`
+        itself (``from_points`` is only the validated iterable entry path), so
+        footprint points and directly constructed vertices obey the same
+        coordinate and ordering rules (#16997).
         """
         return SupportPolygon.from_points(points)

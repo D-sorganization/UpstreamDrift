@@ -23,7 +23,10 @@ from humanoid_character_builder.core.model import (
     HumanoidModel,
     SupportPolygon,
 )
-from humanoid_character_builder.core.support_polygon import SupportState
+from humanoid_character_builder.core.support_polygon import (
+    HullFailure,
+    SupportState,
+)
 from humanoid_character_builder.mesh.inertia_calculator import InertiaResult
 from humanoid_character_builder.validation.physics_validator import PhysicsValidator
 from scipy.spatial import QhullError
@@ -214,6 +217,37 @@ def test_thin_but_real_polygon_still_supports() -> None:
     polygon = SupportPolygon([(0.0, 0.0), (1.0, 0.0), (0.5, 1e-6)])
 
     assert polygon.contains((0.5, 5e-7)) is True
+
+
+def _thin_triangle(height: float) -> list[tuple[float, float]]:
+    """A genuine triangle with base 1: its normalised area is ``height / 2``."""
+    return [(0.0, 0.0), (1.0, 0.0), (0.5, height)]
+
+
+@pytest.mark.parametrize(
+    ("height", "expected"),
+    [
+        (math.nextafter(2e-12, 0.0), SupportState.DEGENERATE),
+        (2e-12, SupportState.DEGENERATE),
+        (math.nextafter(2e-12, math.inf), SupportState.SUPPORTING),
+    ],
+    ids=["just_below", "exactly_at", "just_above"],
+)
+def test_degeneracy_boundary_is_a_normalised_area(
+    height: float, expected: SupportState
+) -> None:
+    """The 1e-12 slack bounds ``area / extent**2``, not twice the area.
+
+    The triangle is non-collinear at every height (Qhull returns all three
+    vertices), so the verdict is the area convention, not a failed hull.
+    Exactly at the slack is not *above* it, hence DEGENERATE; the just-below
+    and exactly-at rows are red against a twice-area comparison, which would
+    call both SUPPORTING.
+    """
+    polygon = SupportPolygon(_thin_triangle(height))
+
+    assert len(polygon.vertices) == 3
+    assert polygon.state is expected
 
 
 @pytest.mark.parametrize(
@@ -480,6 +514,106 @@ def test_collinear_feet_give_a_typed_verdict() -> None:
     assert result.is_stable is False
     assert result.margin == -1.0
     assert result.tipping_angle == 0.0
+    assert result.support_state is SupportState.DEGENERATE
+    assert result.hull_failure is None
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (QhullError("forced hull failure"), HullFailure.QHULL_REJECTED),
+        (ValueError("forced bad points"), HullFailure.INVALID_POINTS),
+        (TypeError("forced bad points"), HullFailure.INVALID_POINTS),
+        (KeyError("forced bad points"), HullFailure.INVALID_POINTS),
+    ],
+    ids=["qhull", "value", "type", "key"],
+)
+def test_hull_failure_reason_is_typed(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, expected: HullFailure
+) -> None:
+    """A discarded hull carries its reason; it is not an anonymous empty list.
+
+    Pre-fix failure: ``hull_failure`` did not exist, so a Qhull rejection and
+    a deliberately declared unsupported polygon were indistinguishable.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise error
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+
+    polygon = SupportPolygon.from_points(SQUARE)
+
+    assert polygon.vertices == []
+    assert polygon.state is SupportState.NO_VERIFIED_HULL
+    assert polygon.hull_failure is expected
+
+
+def test_declared_unverified_hull_is_not_a_discarded_one() -> None:
+    """A caller's deliberate "unsupported" has its own reason, not a Qhull one."""
+    declared = SupportPolygon([], hull_verified=False)
+    discarded = SupportPolygon(
+        [], hull_verified=False, hull_failure=HullFailure.QHULL_REJECTED
+    )
+
+    assert declared.hull_failure is HullFailure.NOT_ATTEMPTED
+    assert discarded.hull_failure is HullFailure.QHULL_REJECTED
+    assert declared.hull_failure is not discarded.hull_failure
+
+
+def test_static_stability_surfaces_the_hull_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stability consumer carries "dropped evidence" to its caller.
+
+    Pre-fix failure: ``StabilityResult`` had no state, so a forced hull
+    failure and a truly flat footprint both reported only
+    ``is_stable=False, margin=-1.0``.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("forced hull failure")
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
+
+    result = PhysicsValidator().check_static_stability(model)
+
+    assert result.is_stable is False
+    assert result.support_state is SupportState.NO_VERIFIED_HULL
+    assert result.hull_failure is HullFailure.QHULL_REJECTED
+
+
+def test_direct_construction_is_the_hull_builder() -> None:
+    """An unordered set with an interior point cannot masquerade as a polygon.
+
+    Pre-fix failure: direct construction kept all five rows, including the
+    interior point, in the caller's order.
+    """
+    polygon = SupportPolygon(
+        [(1.0, 1.0), (0.0, 0.0), (0.5, 0.5), (1.0, 0.0), (0.0, 1.0)]
+    )
+
+    assert set(polygon.vertices) == {(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)}
+    assert polygon.state is SupportState.SUPPORTING
+    assert polygon.contains((0.5, 0.5)) is True
+
+
+def test_direct_construction_orders_a_self_intersecting_set() -> None:
+    """A bowtie order is stored as its convex hull, so shoelace area is real.
+
+    Pre-fix failure: the stored order was the caller's bowtie, whose shoelace
+    area is zero even though the four points span the unit square.
+    """
+    polygon = SupportPolygon([(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)])
+
+    twice_area = 0.0
+    for index, (x1, y1) in enumerate(polygon.vertices):
+        x2, y2 = polygon.vertices[(index + 1) % len(polygon.vertices)]
+        twice_area += x1 * y2 - x2 * y1
+
+    assert abs(twice_area) / 2.0 == pytest.approx(1.0)
+    assert polygon.state is SupportState.SUPPORTING
 
 
 @pytest.mark.parametrize(
@@ -507,20 +641,41 @@ def test_degenerate_slack_compares_area_not_twice_area(
     )
 
 
-def test_failed_hull_logs_the_discarded_footprint(
-    caplog: pytest.LogCaptureFixture,
+def test_collinear_hull_rejection_is_a_measured_degeneracy() -> None:
+    """A flat set Qhull refuses is DEGENERATE, not missing evidence.
+
+    The area rule can measure a collinear set without a hull, so a Qhull
+    refusal on flat input is not "we could not decide". This pins the
+    conflict resolution against the earlier expectation of
+    ``NO_VERIFIED_HULL`` for exactly collinear points.
+    """
+    polygon = SupportPolygon.from_points([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
+
+    assert polygon.state is SupportState.DEGENERATE
+    assert polygon.hull_failure is None
+
+
+def test_failed_hull_logs_a_bounded_diagnostic(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A Qhull-rejected footprint is discarded loudly, not silently (#16997).
+    """A discarded hull is loud, and the diagnostic is bounded (#16997).
 
     Qhull also refuses precision-failing sets whose hull does enclose area,
-    so the empty NO_VERIFIED_HULL result must leave a diagnostic naming the
-    discarded points instead of reading identically to a collinear footprint.
+    so the empty NO_VERIFIED_HULL result must leave a diagnostic instead of
+    reading identically to a deliberately unsupported polygon. The message
+    names the exception type and a truncated text, never the whole footprint.
     """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("forced hull failure " + "x" * 1000)
+
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
     with caplog.at_level(logging.WARNING, logger=support_polygon_module.__name__):
-        polygon = SupportPolygon.from_points([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
+        polygon = SupportPolygon.from_points(SQUARE)
 
     assert polygon.state is SupportState.NO_VERIFIED_HULL
+    messages = [record.getMessage() for record in caplog.records]
     assert any(
-        "hull" in record.getMessage().lower() and "(2.0, 0.0)" in record.getMessage()
-        for record in caplog.records
+        "hull" in message.lower() and "QhullError" in message for message in messages
     )
+    assert all(len(message) < 400 for message in messages)

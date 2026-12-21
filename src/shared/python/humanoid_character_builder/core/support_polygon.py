@@ -7,7 +7,8 @@ state, and its containment/distance queries, so the model graph in
 
 The finiteness, containment and distance rules are the shared ones from
 ``model_generation.core._support_geometry``; this module adds the support
-state and the signed-margin composition, not a second copy of the geometry.
+state, the hull-ordering precondition and the signed-margin composition, not
+a second copy of the geometry.
 """
 
 from __future__ import annotations
@@ -29,14 +30,27 @@ from src.shared.python.model_generation.core._support_geometry import (
 
 logger = logging.getLogger(__name__)
 
-#: Signed area at or below this slack encloses nothing. The value matches
-#: ``model_generation.core._support_geometry._DEGENERATE_SUPPORT_RTOL``; the
-#: convention does not — there it bounds a scaled distance, here an area (#16997).
-_DEGENERATE_SUPPORT_RTOL = 1e-12
+#: Relative *area* slack for the normalised support polygon: the compared
+#: quantity is ``area / extent**2`` (dimensionless), where ``extent`` is the
+#: larger bounding-box span, and a vertex set at or below it encloses nothing.
+#: Only the *number* matches
+#: ``model_generation.core._support_geometry._DEGENERATE_SUPPORT_RTOL``: there
+#: it is a dimensionless distance slack multiplied by a length in
+#: ``degenerate_stability``, and that module's ``hull_polygon`` uses an SVD
+#: singular-value ratio instead. The conventions are not shared (#16997).
+_DEGENERATE_SUPPORT_AREA_RTOL = 1e-12
+
+#: Numerical-rank slack for the post-Qhull collinearity fallback: the same
+#: rank rule as ``_support_geometry.hull_polygon``, applied to
+#: coordinate-scaled points so 1e308-scale vertices cannot overflow the SVD.
+_COLLINEAR_RANK_RTOL = 1e-12
 
 #: Outside margins are reported as exactly this sentinel: the polygon says
 #: "outside", never a precise distance it cannot vouch for (#16997).
 _MAX_OUTSIDE_MARGIN = 1.0
+
+#: Longest exception text kept in a hull-failure log line.
+_MAX_HULL_DIAGNOSTIC = 200
 
 
 class SupportState(StrEnum):
@@ -51,6 +65,20 @@ class SupportState(StrEnum):
     SUPPORTING = "supporting"
     DEGENERATE = "degenerate"
     NO_VERIFIED_HULL = "no_verified_hull"
+
+
+class HullFailure(StrEnum):
+    """Why a :class:`SupportPolygon` carries no verified hull (#16997).
+
+    ``NOT_ATTEMPTED`` is a caller-declared unverified polygon: nothing was
+    discarded. ``QHULL_REJECTED`` and ``INVALID_POINTS`` mean a hull was
+    attempted and its result was dropped; the polygon stays unsupported, but
+    the caller can now tell that drop apart from a deliberate declaration.
+    """
+
+    NOT_ATTEMPTED = "not_attempted"
+    QHULL_REJECTED = "qhull_rejected"
+    INVALID_POINTS = "invalid_points"
 
 
 def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
@@ -74,6 +102,90 @@ def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
     return (float(pair[0]), float(pair[1]))
 
 
+def _normalised_area(vertices: list[tuple[float, float]]) -> float:
+    """Return ``area / extent**2`` for *vertices*.
+
+    ``extent`` is the larger bounding-box span. Coordinates are rescaled by
+    their largest magnitude and re-centred on the bounding box first, so no
+    product can overflow for large-but-finite vertices, and the ratio is
+    invariant under translation and uniform scale.
+    """
+    if len(vertices) < 3:
+        return 0.0
+    scale = max(max(abs(x), abs(y)) for x, y in vertices)
+    if scale == 0.0:
+        return 0.0
+    scaled = [(x / scale, y / scale) for x, y in vertices]
+    min_x = min(x for x, _ in scaled)
+    min_y = min(y for _, y in scaled)
+    extent = max(
+        max(x for x, _ in scaled) - min_x,
+        max(y for _, y in scaled) - min_y,
+    )
+    if extent == 0.0:
+        return 0.0
+    normalised = [((x - min_x) / extent, (y - min_y) / extent) for x, y in scaled]
+    twice_area = 0.0
+    for index, (x1, y1) in enumerate(normalised):
+        x2, y2 = normalised[(index + 1) % len(normalised)]
+        twice_area += x1 * y2 - x2 * y1
+    return abs(twice_area) / 2.0
+
+
+def _spans_area(points: np.ndarray) -> bool:
+    """True when *points* have two-dimensional rank (not collinear/coincident).
+
+    *points* must already be coordinate-scaled to magnitude at most one; the
+    SVD then cannot overflow. Mirrors the rank rule of
+    ``_support_geometry.hull_polygon``.
+    """
+    distinct = np.unique(points, axis=0)
+    if len(distinct) < 3:
+        return False
+    centred = distinct - distinct[0]
+    singular = np.linalg.svd(centred, compute_uv=False)
+    return bool(singular[0] > 0.0 and singular[1] > _COLLINEAR_RANK_RTOL * singular[0])
+
+
+def _verified_hull(
+    vertices: list[tuple[float, float]],
+) -> tuple[list[tuple[float, float]], HullFailure | None]:
+    """Return the ordered hull of *vertices*, or a typed failure.
+
+    Postcondition: a success is an ordered (counter-clockwise) convex vertex
+    list; a ``QhullError`` on a set that spans no area keeps a canonical
+    (sorted, unique) flat list, because that is a measured zero area rather
+    than missing evidence; any other rejection returns ``([], failure)``.
+    """
+    if len(vertices) < 3:
+        return vertices, None
+    points = np.array(vertices, dtype=float)
+    scale = float(np.max(np.abs(points)))
+    scaled = points if scale == 0.0 else points / scale
+    try:
+        hull = ConvexHull(scaled)
+    except QhullError as exc:
+        if not _spans_area(scaled):
+            unique = np.unique(points, axis=0)
+            return [(float(x), float(y)) for x, y in unique], None
+        logger.warning(
+            "convex hull unavailable for %d support points (%s): %s",
+            len(vertices),
+            type(exc).__name__,
+            str(exc)[:_MAX_HULL_DIAGNOSTIC],
+        )
+        return [], HullFailure.QHULL_REJECTED
+    except (KeyError, ValueError, TypeError) as exc:
+        logger.warning(
+            "convex hull rejected %d support points (%s): %s",
+            len(vertices),
+            type(exc).__name__,
+            str(exc)[:_MAX_HULL_DIAGNOSTIC],
+        )
+        return [], HullFailure.INVALID_POINTS
+    return [(float(points[i][0]), float(points[i][1])) for i in hull.vertices], None
+
+
 @dataclass
 class SupportPolygon:
     """Represent the support polygon of the model.
@@ -82,8 +194,15 @@ class SupportPolygon:
 
     - Every vertex is a finite (x, y) pair per :func:`require_xy`; they are
       stored as plain floats.
-    - ``hull_verified`` is False only when a hull could not be computed. Such
-      a polygon carries no vertices: an unverified hull is not a vertex set.
+    - Construction is the hull builder: direct construction and
+      :meth:`from_points` both validate coordinates and then store the
+      ordered (counter-clockwise) convex hull of the validated vertices, so
+      an unordered point set cannot masquerade as a polygon. Fewer than
+      three vertices are kept as given (there is nothing to order).
+    - ``hull_verified`` is False only when a hull was attempted and could not
+      be computed. Such a polygon carries no vertices: an unverified hull is
+      not a vertex set. ``hull_failure`` names why, so a discarded hull never
+      looks like a caller's deliberate "unsupported".
     - :attr:`state` names the three cases (supporting, degenerate, no verified
       hull) instead of encoding "no evidence" as a zero area.
     - :meth:`contains` is the closed set (the boundary is inside) and is
@@ -95,9 +214,10 @@ class SupportPolygon:
 
     vertices: list[tuple[float, float]]  # (x, y) coordinates of vertices
     hull_verified: bool = True
+    hull_failure: HullFailure | None = None
 
     def __post_init__(self) -> None:
-        """Validate the vertex set once, through the shared coordinate rule."""
+        """Validate the vertex set, then normalise it to its convex hull."""
         if isinstance(self.vertices, (str, bytes)) or not isinstance(
             self.vertices, Iterable
         ):
@@ -109,10 +229,23 @@ class SupportPolygon:
             require_xy(vertex, role="support polygon vertex")
             for vertex in self.vertices
         ]
-        if not self.hull_verified and self.vertices:
+        if not self.hull_verified:
+            if self.vertices:
+                raise PreconditionError(
+                    "an unverified hull cannot carry vertices", self.vertices
+                )
+            if self.hull_failure is None:
+                self.hull_failure = HullFailure.NOT_ATTEMPTED
+            return
+        if self.hull_failure is not None:
             raise PreconditionError(
-                "an unverified hull cannot carry vertices", self.vertices
+                "a verified hull cannot carry a hull failure", self.hull_failure
             )
+        hull, failure = _verified_hull(self.vertices)
+        self.vertices = hull
+        if failure is not None:
+            self.hull_verified = False
+            self.hull_failure = failure
 
     @property
     def state(self) -> SupportState:
@@ -124,31 +257,14 @@ class SupportPolygon:
         return SupportState.SUPPORTING
 
     def _encloses_area(self) -> bool:
-        """True only when the vertices span area beyond the degenerate slack.
+        """True only when the normalised area exceeds the degenerate slack.
 
-        The extent is the bounding-box span of every vertex, so the verdict
-        does not depend on which vertex is listed first; coordinates are
-        scaled into the unit box before the shoelace products so no product
-        can overflow to inf for a large-but-finite vertex (#16987).
+        The boundary is in area units: the compared quantity is
+        ``area / extent**2`` (see :data:`_DEGENERATE_SUPPORT_AREA_RTOL`), not
+        twice the area and not a distance. The vertices are already an
+        ordered hull by construction, so the shoelace sum is their area.
         """
-        scale = float(max(max(abs(x), abs(y)) for x, y in self.vertices))
-        if scale == 0.0:
-            return False
-        scaled = [(float(x) / scale, float(y) / scale) for x, y in self.vertices]
-        min_x = min(x for x, _ in scaled)
-        min_y = min(y for _, y in scaled)
-        extent = max(
-            max(x for x, _ in scaled) - min_x,
-            max(y for _, y in scaled) - min_y,
-        )
-        if extent == 0.0:
-            return False
-        normalised = [((x - min_x) / extent, (y - min_y) / extent) for x, y in scaled]
-        twice_area = 0.0
-        for index, (x1, y1) in enumerate(normalised):
-            x2, y2 = normalised[(index + 1) % len(normalised)]
-            twice_area += x1 * y2 - x2 * y1
-        return 0.5 * abs(twice_area) > _DEGENERATE_SUPPORT_RTOL
+        return _normalised_area(self.vertices) > _DEGENERATE_SUPPORT_AREA_RTOL
 
     def contains(self, point: tuple[float, float]) -> bool:
         """Check if a point is inside the support polygon.
@@ -191,36 +307,18 @@ class SupportPolygon:
 
     @classmethod
     def from_points(cls, points: Iterable[object]) -> SupportPolygon:
-        """Build the convex hull of *points* through the same coordinate rule.
+        """Build the support polygon of *points* through the shared contract.
 
         Every point is validated by :func:`require_xy` before NumPy or Qhull
-        sees it. A hull that Qhull rejects yields a polygon in the
-        ``NO_VERIFIED_HULL`` state (no vertices), never the raw unordered
-        points and never a claim of zero physical area.
+        sees it. The constructor then owns the one hull rule, so this factory
+        and direct construction cannot disagree. A hull that Qhull rejects
+        yields a polygon in the ``NO_VERIFIED_HULL`` state (no vertices)
+        carrying a typed :class:`HullFailure`, never the raw unordered points
+        and never a claim of zero physical area.
         """
         if isinstance(points, (str, bytes)) or not isinstance(points, Iterable):
             raise PreconditionError(
                 "support points must be an iterable of (x, y) pairs", points
             )
         vertices = [require_xy(point, role="support point") for point in points]
-        if len(vertices) < 3:
-            return cls(vertices)
-
-        points_array = np.array(vertices)
-        try:
-            hull = ConvexHull(points_array)
-        except (KeyError, ValueError, TypeError, QhullError) as exc:
-            # QhullError is a RuntimeError, so it was not covered before (#16987).
-            # A refused hull is missing evidence, not a measured zero area, and
-            # Qhull also refuses precision-failing sets that enclose area, so
-            # the discarded footprint is logged rather than silently dropped.
-            logger.warning(
-                "support hull unavailable for points %s (%s: %s); "
-                "reporting NO_VERIFIED_HULL",
-                vertices,
-                type(exc).__name__,
-                exc,
-            )
-            return cls([], hull_verified=False)
-        hull_vertices = points_array[hull.vertices]
-        return cls([(float(x), float(y)) for x, y in hull_vertices])
+        return cls(vertices)

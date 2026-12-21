@@ -17,6 +17,10 @@ from src.shared.python.humanoid_character_builder.core.model import (  # noqa: E
     GeneratedLink,
     HumanoidModel,
 )
+from src.shared.python.humanoid_character_builder.core.support_polygon import (  # noqa: E402
+    HullFailure,
+    SupportState,
+)
 
 
 @dataclass
@@ -55,11 +59,19 @@ class ValidationResult:
 
 @dataclass
 class StabilityResult:
-    """Result of static stability analysis."""
+    """Result of static stability analysis.
+
+    ``support_state`` and ``hull_failure`` carry the support polygon's own
+    classification through to the caller, so "no area" (a bad pose) and
+    "no verified hull" (dropped evidence) do not both collapse into
+    ``is_stable=False`` with nothing to tell them apart (#16997).
+    """
 
     is_stable: bool
     margin: float
     tipping_angle: float  # radians
+    support_state: SupportState | None = None
+    hull_failure: HullFailure | None = None
 
 
 class PhysicsValidator:
@@ -142,7 +154,11 @@ class PhysicsValidator:
             tipping_angle = 0.0
 
         return StabilityResult(
-            is_stable=is_stable, margin=margin, tipping_angle=tipping_angle
+            is_stable=is_stable,
+            margin=margin,
+            tipping_angle=tipping_angle,
+            support_state=support.state,
+            hull_failure=support.hull_failure,
         )
 
     def check_self_collisions(self, model: HumanoidModel) -> list[str]:
