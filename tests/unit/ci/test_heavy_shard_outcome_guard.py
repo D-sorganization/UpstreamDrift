@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -28,8 +29,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Sequence
-import xml.etree.ElementTree as ET
 
+import defusedxml.ElementTree as ET
 import pytest
 import yaml
 
@@ -150,11 +151,22 @@ def _invoke_pytest(tmp_path: Path, source: str, *args: str) -> tuple[int, Path, 
 
 
 def pytester_run(tmp_path: Path, args: list[str]):
+    """Run pytest in a scratch tree with its coverage file pinned inside it.
+
+    ``merge_group`` CI exports ``COVERAGE_FILE=$RUNNER_TEMP/.coverage`` for the
+    full-suite lane; an inherited value sends the subprocess's data file outside
+    the scratch tree, so the fixtures' ``.coverage`` assertions only ever fail
+    on the merge group (#17002). Pinning it per scratch tree keeps the run
+    identical locally, on ``pull_request`` and on ``merge_group``.
+    """
     import subprocess
 
+    env = dict(os.environ)
+    env["COVERAGE_FILE"] = str(tmp_path / ".coverage")
     return subprocess.run(
         [sys.executable, "-m", "pytest", *args],
         cwd=tmp_path,
+        env=env,
         capture_output=True,
         text=True,
         timeout=300,
@@ -1010,6 +1022,57 @@ def test_every_guard_function_is_documented() -> None:
         and not ast.get_docstring(node)
     ]
     assert undocumented == [], f"undocumented functions: {undocumented}"
+
+
+def test_guard_and_fixtures_parse_junit_only_through_defusedxml() -> None:
+    """Semgrep blocking findings: use-defused-xml on the JUnit parses (#17002).
+
+    ``security-scans`` reddens ``xml.etree.ElementTree`` imports and their
+    ``ET.parse`` call sites in the guard script and in this file. The repo
+    convention is to parse through ``defusedxml.ElementTree`` and keep any
+    stdlib import type-only behind a nosemgrep suppression (see
+    ``src/shared/python/showcase/mjcf_guard.py``).
+    """
+    for path in (GUARD_SCRIPT, Path(__file__).resolve()):
+        source = path.read_text(encoding="utf-8")
+        assert "import defusedxml.ElementTree as ET" in source, (
+            f"{path.name} must import its JUnit parser from defusedxml "
+            "(Semgrep use-defused-xml, #17002)"
+        )
+        lines = source.splitlines()
+        for line_number, line in enumerate(lines, start=1):
+            stripped = line.lstrip()
+            if not stripped.startswith(("import xml.etree", "from xml.etree")):
+                continue
+            suppression = "nosemgrep: python.lang.security.use-defused-xml"
+            previous = lines[line_number - 2] if line_number > 1 else ""
+            assert suppression in line or suppression in previous, (
+                f"{path}:{line_number}: stdlib xml import without a suppression"
+            )
+            assert stripped.startswith("from xml.etree.ElementTree import Element"), (
+                f"{path}:{line_number}: only the Element type may come from stdlib xml"
+            )
+
+
+def test_entity_expansion_junit_fails_closed(tmp_path: Path) -> None:
+    """A JUnit report built on entity expansion must not parse into a verdict.
+
+    The stdlib parser resolves internal entity references — exactly the attack
+    ``use-defused-xml`` blocks — while defusedxml refuses them; the guard must
+    turn that refusal into ``process_crashed``, never a qualifying read.
+    """
+    guard = _load_guard()
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<?xml version="1.0"?><!DOCTYPE testsuites [<!ENTITY x "boom">]>'
+        '<testsuites><testsuite name="pytest" errors="0" failures="0" '
+        'skipped="0" tests="1" time="0"><testcase classname="c" name="&x;" '
+        'time="0.1"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    outcome = guard.classify_shard(junit_path=junit, pytest_exit_code=0)
+    assert not outcome.qualifying, outcome.reasons
+    assert PROCESS_CRASHED in outcome.reasons
 
 
 # ---------------------------------------------------------------------------

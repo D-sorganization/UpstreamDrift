@@ -54,7 +54,12 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
-import xml.etree.ElementTree as ET
+
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
+from xml.etree.ElementTree import Element  # type-only; all parsing is defused
+
+import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 COLLECTION_FAILED = "collection_failed"
 PROCESS_CRASHED = "process_crashed"
@@ -142,12 +147,12 @@ class AggregateFloor:
     source: str
 
 
-def _case_children(case: ET.Element) -> frozenset[str]:
+def _case_children(case: Element) -> frozenset[str]:
     """Result kinds recorded on a ``testcase`` element."""
     return frozenset(child.tag for child in case)
 
 
-def _case_identity(case: ET.Element) -> str:
+def _case_identity(case: Element) -> str:
     """The canonical JUnit identity of a case: ``classname::name``.
 
     This is the identity, not a pattern: an executed case that merely *contains* the
@@ -157,7 +162,7 @@ def _case_identity(case: ET.Element) -> str:
     return f"{case.get('classname', '')}::{case.get('name', '')}"
 
 
-def _int_attr(node: ET.Element, name: str) -> int:
+def _int_attr(node: Element, name: str) -> int:
     raw = node.get(name)
     if raw is None:
         return 0
@@ -361,7 +366,7 @@ def classify_shard(
         assert junit_path is not None
         try:
             counts = read_junit_counts(junit_path)
-        except ET.ParseError as exc:
+        except (ET.ParseError, DefusedXmlException) as exc:
             reasons.append(PROCESS_CRASHED)
             details.append(f"JUnit report is not parseable: {exc}")
 
