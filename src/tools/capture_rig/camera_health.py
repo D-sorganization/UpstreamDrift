@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import json
 import math
-from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 
 __all__ = [
     "UNAVAILABLE",
@@ -30,12 +30,10 @@ __all__ = [
     "HealthSettings",
     "HudThrottle",
     "Verdict",
-    "camera_verdict",
     "format_fps",
     "format_percent",
     "format_skew_ms",
     "load_health_settings",
-    "paired_skew_ms",
     "read_health",
     "timestamp_skew_ms",
     "verdict_for",
@@ -201,17 +199,9 @@ class CameraCounters:
         self._last = stamp
         self._frames += 1
 
-    def record_drop(self, count: int = 1) -> None:
-        """Count ``count`` frames the camera or pipeline lost (at least one)."""
-        if isinstance(count, bool) or not isinstance(count, int):
-            raise TypeError(f"count must be an int, got {count!r}")
-        if count < 1:
-            raise ValueError(f"count must be at least 1, got {count!r}")
-        self._drops += count
-
-    def recent_timestamps(self) -> tuple[float, ...]:
-        """The tracked frame timestamps, oldest first (a lock-free copy)."""
-        return tuple(sorted(stamp for stamp in list(self._ring) if stamp is not None))
+    def record_drop(self) -> None:
+        """Count one frame the camera or pipeline lost."""
+        self._drops += 1
 
     @property
     def last_timestamp_s(self) -> float | None:
@@ -243,33 +233,6 @@ def timestamp_skew_ms(latest_s: Mapping[str, float | None]) -> float | None:
     return (max(stamps) - min(stamps)) * MS_PER_S
 
 
-def _nearest(stamps: Sequence[float], anchor: float) -> float:
-    """The entry of ascending ``stamps`` closest to ``anchor``."""
-    at = bisect_left(stamps, anchor)
-    return min(stamps[max(at - 1, 0) : at + 1], key=lambda stamp: abs(stamp - anchor))
-
-
-def paired_skew_ms(stamps_s: Mapping[str, Sequence[float]]) -> float | None:
-    """Spread of the best-paired frames across cameras, in ms; else ``None``.
-
-    The newest frames of free-running cameras differ by up to a frame period
-    depending on the instant they are sampled, so their raw spread flickers.
-    Pairing each camera's frame nearest to the oldest "newest frame" gives the
-    spread a reconstruction would actually see, which is steady between reads.
-    A camera with no frame yet is left out; fewer than two leaves ``None``.
-    """
-    series = [
-        sorted(_real(stamp, f"timestamp[{view}]") for stamp in stamps)
-        for view, stamps in stamps_s.items()
-        if len(stamps)
-    ]
-    if len(series) < 2:
-        return None
-    anchor = min(stamps[-1] for stamps in series)
-    paired = [_nearest(stamps, anchor) for stamps in series]
-    return (max(paired) - min(paired)) * MS_PER_S
-
-
 def format_fps(fps: float | None) -> str:
     """HUD text for a frame rate."""
     return UNAVAILABLE if fps is None else f"{fps:.1f} fps"
@@ -283,6 +246,16 @@ def format_percent(fraction: float | None) -> str:
 def format_skew_ms(skew_ms: float | None) -> str:
     """HUD text for inter-camera skew."""
     return UNAVAILABLE if skew_ms is None else f"{skew_ms:.1f} ms"
+
+
+def _rate_level(fps: float | None, target_fps: float, s: HealthSettings) -> Verdict:
+    """Verdict of a frame rate alone against its target; unknown when ``None``."""
+    if fps is None:
+        return Verdict.UNKNOWN
+    ratio = fps / target_fps
+    if ratio < s.fps_fail_below:
+        return Verdict.NOT_READY
+    return Verdict.WARNING if ratio < s.fps_warn_below else Verdict.READY
 
 
 def _camera_level(
@@ -314,33 +287,6 @@ def _camera_level(
     return level
 
 
-def camera_verdict(
-    snapshot: CameraSnapshot, requested_fps: float, settings: HealthSettings
-) -> Verdict:
-    """Verdict of one camera against the rate it was asked for."""
-    return _camera_level(snapshot, _positive(requested_fps, "requested_fps"), settings)
-
-
-def _skew_level(skew_ms: float | None, settings: HealthSettings) -> Verdict:
-    """Verdict contributed by the inter-camera skew; unknown when it is ``None``."""
-    if skew_ms is None:
-        return Verdict.UNKNOWN
-    skew = _real(skew_ms, "skew_ms")
-    if skew < 0.0:
-        raise ValueError(f"skew_ms must not be negative, got {skew_ms!r}")
-    if skew > settings.skew_fail_ms:
-        return Verdict.NOT_READY
-    return Verdict.WARNING if skew > settings.skew_warn_ms else Verdict.READY
-
-
-def _worst(levels: Sequence[Verdict]) -> Verdict:
-    """Not ready beats warning beats unknown beats ready."""
-    for level in (Verdict.NOT_READY, Verdict.WARNING, Verdict.UNKNOWN):
-        if level in levels:
-            return level
-    return Verdict.READY
-
-
 def verdict_for(
     snapshots: Mapping[str, CameraSnapshot],
     skew_ms: float | None,
@@ -350,67 +296,99 @@ def verdict_for(
     """Live verdict: not ready beats warning beats unknown beats ready."""
     requested = _positive(requested_fps, "requested_fps")
     levels = [_camera_level(snap, requested, settings) for snap in snapshots.values()]
-    levels.append(_skew_level(skew_ms, settings))
+    if skew_ms is None:
+        levels.append(Verdict.UNKNOWN)
+    else:
+        skew = _real(skew_ms, "skew_ms")
+        if skew < 0.0:
+            raise ValueError(f"skew_ms must not be negative, got {skew_ms!r}")
+        levels.append(
+            Verdict.NOT_READY
+            if skew > settings.skew_fail_ms
+            else Verdict.WARNING
+            if skew > settings.skew_warn_ms
+            else Verdict.READY
+        )
     if not snapshots:
         return Verdict.UNKNOWN if Verdict.NOT_READY not in levels else Verdict.NOT_READY
-    return _worst(levels)
+    for level in (Verdict.NOT_READY, Verdict.WARNING, Verdict.UNKNOWN):
+        if level in levels:
+            return level
+    return Verdict.READY
 
 
 @dataclass(frozen=True)
 class CameraReading:
-    """What the HUD shows for one camera; ``None`` readings are unknown."""
+    """What the HUD shows for one camera.
+
+    ``fps`` is ``None`` while it cannot be known; ``target_fps`` is the rate
+    the camera's stream said it would deliver, ``None`` before it has opened.
+    """
 
     fps: float | None
-    drop_fraction: float | None
-    requested_fps: float
+    target_fps: float | None
     verdict: Verdict
 
 
 @dataclass(frozen=True)
 class HealthReading:
-    """One HUD repaint: every camera, the paired skew and the live verdict."""
+    """One HUD repaint: every planned camera (read-only) and the live verdict."""
 
     cameras: Mapping[str, CameraReading]
-    skew_ms: float | None
-    skew_verdict: Verdict
     verdict: Verdict
+
+
+def _camera_reading(
+    counter: CameraCounters | None,
+    target_fps: float | None,
+    now_s: float,
+    settings: HealthSettings,
+) -> CameraReading:
+    if counter is None:  # released or never opened: it delivers nothing
+        return CameraReading(None, target_fps, Verdict.NOT_READY)
+    fps = counter.snapshot(now_s, settings).fps
+    if target_fps is None:
+        return CameraReading(fps, None, Verdict.UNKNOWN)
+    return CameraReading(fps, target_fps, _rate_level(fps, target_fps, settings))
 
 
 def read_health(
     counters: Mapping[str, CameraCounters | None],
-    requested_fps: Mapping[str, float],
+    target_fps: Mapping[str, float | None],
     now_s: float,
     settings: HealthSettings,
 ) -> HealthReading:
-    """Gather one HUD repaint from the cameras' counters.
+    """Gather one HUD repaint from the cameras' frame counters.
 
-    Preconditions: ``requested_fps`` names every camera in ``counters`` with a
-    positive rate. A camera whose counters are ``None`` has been released or
-    never opened: it delivers nothing, so it reads Not ready, never unknown.
-    Postcondition: the verdict is the worst of every camera and the skew, and
-    is unknown when there is no camera at all.
+    The reading is frame rate only. Dropped frames and inter-camera skew are
+    deliberately absent: no frame source the rig ships can observe a dropped
+    frame (each numbers the frames it delivered), and the live view is a
+    re-timed low-rate stream whose arrival times say nothing about how well
+    the cameras line up at capture rate. Showing either would be a number the
+    hardware never measured, so :func:`verdict_for`, which needs both, is not
+    what the HUD uses.
+
+    Preconditions: ``target_fps`` names every camera in ``counters``; a rate
+    is positive, or ``None`` for a camera that has not opened yet. Counters of
+    ``None`` mean the camera was released or failed: it reads Not ready, never
+    unknown. Postcondition: the verdict is the worst camera's (not ready beats
+    warning beats unknown beats ready) and is unknown with no camera at all.
     """
     cameras: dict[str, CameraReading] = {}
-    stamps: dict[str, Sequence[float]] = {}
     for view, counter in counters.items():
-        if view not in requested_fps:
-            raise ValueError(f"no requested frame rate for camera {view!r}")
-        requested = _positive(requested_fps[view], f"requested_fps[{view}]")
-        if counter is None:
-            cameras[view] = CameraReading(None, None, requested, Verdict.NOT_READY)
-            continue
-        snap = counter.snapshot(now_s, settings)
-        level = _camera_level(snap, requested, settings)
-        cameras[view] = CameraReading(snap.fps, snap.drop_fraction, requested, level)
-        stamps[view] = counter.recent_timestamps()
-    skew_ms = paired_skew_ms(stamps)
-    skew_level = _skew_level(skew_ms, settings)
-    if not cameras:
-        return HealthReading(cameras, skew_ms, skew_level, Verdict.UNKNOWN)
+        if view not in target_fps:
+            raise ValueError(f"no target frame rate for camera {view!r}")
+        target = target_fps[view]
+        if target is not None:
+            target = _positive(target, f"target_fps[{view}]")
+        cameras[view] = _camera_reading(counter, target, now_s, settings)
     levels = [reading.verdict for reading in cameras.values()]
-    if len(cameras) > 1:  # one camera has no partner to be out of step with
-        levels.append(skew_level)
-    return HealthReading(cameras, skew_ms, skew_level, _worst(levels))
+    verdict = Verdict.UNKNOWN
+    for level in (Verdict.NOT_READY, Verdict.WARNING, Verdict.UNKNOWN, Verdict.READY):
+        if level in levels:
+            verdict = level
+            break
+    return HealthReading(MappingProxyType(cameras), verdict)
 
 
 class HudThrottle:

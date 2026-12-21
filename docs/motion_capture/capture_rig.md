@@ -242,31 +242,38 @@ Measured before/after metrics and visual layout captures:
 ### Live Camera HUD
 
 While the cameras preview, a row of chips sits over the live view and over the
-camera thumbnails of Simple mode's **Connect** step (#16851). It answers "can I
-record now?" without opening the log:
+camera thumbnails of Simple mode's **Connect** step (#16851). It answers "is
+every camera delivering?" without opening the log:
 
-| Chip           | Reads                                          | Meaning                                                                                                                                                    |
-| -------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Verdict        | `Ready`, `Warning`, `Not ready`, `Unavailable` | The worst of every reading below; green, amber, red or neutral.                                                                                            |
-| One per camera | `face_on · 59.9 fps · 0.0% dropped`            | Frame rate over the last 2 s against the rate the plan asked for, and the share of frames the camera skipped (gaps in its frame sequence) since it opened. |
-| Sync           | `Sync 2.0 ms`                                  | How far apart in time the best-matched frames of the cameras are. Shown with two or more cameras.                                                          |
+| Chip           | Reads                                          | Meaning                                                                                    |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Verdict        | `Ready`, `Warning`, `Not ready`, `Unavailable` | The worst camera below; green, amber, red or neutral.                                      |
+| One per camera | `face_on · 12.0 fps`                           | The live view's frame rate over the last 2 s, judged against the rate the stream promised. |
 
 A reading that cannot be known yet says `Unavailable`; it is never drawn as
 zero or as healthy. A planned camera that stalled or failed stays in the row as
 `No frames` and holds the verdict at `Not ready`, so the row cannot read Ready
-while a view the take needs is dark. Hover any chip for what it measures and
-its thresholds.
+while a view the take needs is dark. Hover a chip for what it measures.
 
-Sync is measured on paired frames, not on the newest frame of each camera:
-free-running cameras deliver their newest frames up to one frame period apart
-depending on the instant they are sampled, so the raw spread flickers between
-repaints. Pairing each camera's frame nearest to the oldest "newest frame" gives
-the spread a reconstruction would actually see, which is steady.
+What the row does not show, and why. The live view is not the recording: it is
+a lighter stream that ffmpeg re-times to a low fixed rate (12 fps on the lab
+rig), so each camera is judged against the rate its own stream said it would
+deliver, never against the plan's capture rate. For the same reason two
+readings are deliberately absent rather than guessed:
+
+- **Dropped frames.** Every frame source numbers the frames it delivered, so a
+  frame the camera lost leaves no gap to count.
+- **Inter-camera sync.** The arrival times of re-timed preview frames say
+  nothing about how well the cameras line up at capture rate.
+
+Both need per-frame timing from the capture path on the real rig and stay open
+on #16851. `camera_health.py` keeps the drop and skew arithmetic and its
+thresholds for that work; the row does not use them.
 
 The row repaints three times a second and costs one lock-free read per camera;
-the camera threads only store a timestamp and bump two counters per frame.
-Every threshold and the repaint rate live in `src/config/camera_health.json`,
-each with its stated basis. The logic is `src/tools/capture_rig/camera_health.py`
+a camera thread only stores a timestamp per frame. The repaint rate and the
+warning and failure fractions live in `src/config/camera_health.json`, each
+with its stated basis. The logic is `src/tools/capture_rig/camera_health.py`
 (no Qt), the row is `camera_hud.py`, and `PreviewPanel.health()` joins them.
 During a take the cameras belong to the recorder, so the row is hidden.
 

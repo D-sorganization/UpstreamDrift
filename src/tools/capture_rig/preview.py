@@ -32,7 +32,7 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from src.motion_capture.rig.plan import CaptureMode, RigPlan
-from src.motion_capture.rig.sources import Frame, FrameSource
+from src.motion_capture.rig.sources import FrameSource
 from src.shared.python.core.contracts import require
 from src.shared.python.core.process_safety import narrow_catch
 from src.shared.python.theme.layout_metrics import LayoutMetrics
@@ -228,7 +228,7 @@ class CameraWorker(QThread):
         self.view, self.source, self.mode = view, source, mode
         self.generation = generation
         self.counters = CameraCounters(health)  # written here, read by the HUD
-        self._last_seq: int | None = None
+        self.target_fps: float | None = None  # what the opened stream delivers
         self._stop = False
         self._closed = False
         self.frames = 0
@@ -255,13 +255,6 @@ class CameraWorker(QThread):
         ):
             self.source.close()
 
-    def _count(self, frame: Frame) -> None:
-        """Feed the HUD: this arrival, and any frames the sequence skipped."""
-        if self._last_seq is not None and frame.seq > self._last_seq + 1:
-            self.counters.record_drop(frame.seq - self._last_seq - 1)
-        self._last_seq = frame.seq
-        self.counters.record_frame(time.monotonic())
-
     def run(self) -> None:
         """Open the camera and stream its frames, or emit why it failed."""
         try:
@@ -269,6 +262,7 @@ class CameraWorker(QThread):
         except (ValueError, OSError, RuntimeError) as exc:
             self.failed.emit(self.view, str(exc))
             return
+        self.target_fps = float(effective.fps)
         self.opened.emit(
             self.view, f"{effective.width}x{effective.height}@{effective.fps}"
         )
@@ -286,7 +280,7 @@ class CameraWorker(QThread):
                     time.sleep(0.005)
                     continue
                 self.frames += 1
-                self._count(frame)
+                self.counters.record_frame(time.monotonic())
                 self.last_frame_ns = time.monotonic_ns()
                 now = time.monotonic()
                 if now - last >= DISPLAY_INTERVAL_S:
@@ -418,20 +412,20 @@ class PreviewPanel(QWidget):
         return CameraState.MISSING
 
     def health(self) -> HealthReading | None:
-        """Live frame rate, drops, sync and verdict; ``None`` while nothing streams.
+        """Each view's live frame rate and a verdict; ``None`` while nothing streams.
 
+        The rate is judged against what the opened stream said it delivers (the
+        live view is lighter than the recording), not the plan's capture rate.
         A planned view whose camera was released (stalled or failed) is still
         reported, as delivering no frames, so the verdict cannot read Ready
         while one of the views the take needs is dark.
         """
-        if not self._workers or self._plan is None:
+        if not self._workers:
             return None
-        workers = self._workers
-        counters = {
-            v: workers[v].counters if v in workers else None for v in self._views
-        }
-        requested = {c.view: float(c.mode.fps) for c in self._plan.cameras}
-        return read_health(counters, requested, time.monotonic(), self._health)
+        workers = {view: self._workers.get(view) for view in self._views}
+        counters = {v: w.counters if w else None for v, w in workers.items()}
+        targets = {v: w.target_fps if w else None for v, w in workers.items()}
+        return read_health(counters, targets, time.monotonic(), self._health)
 
     def new_hud(self) -> CameraHud:
         """A HUD row over :meth:`health` that runs while the preview streams."""

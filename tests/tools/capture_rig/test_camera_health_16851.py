@@ -18,12 +18,10 @@ from src.tools.capture_rig.camera_health import (
     HealthSettings,
     HudThrottle,
     Verdict,
-    camera_verdict,
     format_fps,
     format_percent,
     format_skew_ms,
     load_health_settings,
-    paired_skew_ms,
     read_health,
     timestamp_skew_ms,
     verdict_for,
@@ -301,80 +299,38 @@ def test_throttle_rejects_bad_clock_values(bad: Any) -> None:
         HudThrottle(SETTINGS).should_repaint(bad)
 
 
-# -- HUD reading: paired skew, bulk drops, per-camera verdicts (#16851 wiring) --
+# -- HUD reading: frame rate against the rate each stream promised (#16851) ----
 
 
-def test_bulk_drops_count_and_refuse_nonsense() -> None:
-    counters = CameraCounters(SETTINGS)
-    counters.record_frame(0.0)
-    counters.record_drop(3)
-    assert counters.snapshot(1.0, SETTINGS).drop_fraction == pytest.approx(0.75)
-    with pytest.raises(ValueError, match="at least 1"):
-        counters.record_drop(0)
-    with pytest.raises(TypeError):
-        counters.record_drop(True)
-
-
-def test_recent_timestamps_are_oldest_first_after_the_ring_wraps() -> None:
-    small = replace(SETTINGS, max_frames_tracked=4)
-    counters = CameraCounters(small)
-    for i in range(6):
-        counters.record_frame(float(i))
-    assert counters.recent_timestamps() == (2.0, 3.0, 4.0, 5.0)
-
-
-def test_paired_skew_ignores_the_sampling_instant() -> None:
-    """Two 60 fps cameras 2 ms out of phase read 2 ms whenever they are sampled."""
-    cam_a = [i / 60 for i in range(30)]
-    cam_b = [0.002 + i / 60 for i in range(30)]
-    late = paired_skew_ms({"a": cam_a, "b": cam_b})
-    early = paired_skew_ms({"a": cam_a, "b": cam_b[:-1]})  # b's frame not in yet
-    assert late == pytest.approx(2.0)
-    assert early == pytest.approx(2.0)
-    assert timestamp_skew_ms({"a": cam_a[-1], "b": cam_b[-2]}) == pytest.approx(
-        1000 / 60 - 2.0
-    )
-
-
-def test_paired_skew_is_unknown_below_two_cameras() -> None:
-    assert paired_skew_ms({}) is None
-    assert paired_skew_ms({"a": [0.0, 0.1], "b": []}) is None
-
-
-def test_camera_verdict_matches_the_rate_it_was_asked_for() -> None:
-    counters = CameraCounters(SETTINGS)
-    now = _feed(counters, 60.0, 3.0)
-    snap = counters.snapshot(now, SETTINGS)
-    assert camera_verdict(snap, 60.0, SETTINGS) is Verdict.READY
-    assert camera_verdict(snap, 120.0, SETTINGS) is Verdict.NOT_READY
-    with pytest.raises(ValueError):
-        camera_verdict(snap, 0.0, SETTINGS)
-
-
-def test_read_health_reports_each_camera_against_its_own_rate() -> None:
+def test_read_health_judges_each_camera_against_its_own_target() -> None:
     fast, slow = CameraCounters(SETTINGS), CameraCounters(SETTINGS)
     now = _feed(fast, 120.0, 3.0)
-    _feed(slow, 60.0, 3.0)
+    _feed(slow, 12.0, 3.0)
     reading = read_health(
-        {"cam_a": fast, "cam_b": slow}, {"cam_a": 120.0, "cam_b": 60.0}, now, SETTINGS
+        {"cam_a": fast, "cam_b": slow}, {"cam_a": 120.0, "cam_b": 12.0}, now, SETTINGS
     )
     assert reading.cameras["cam_a"].fps == pytest.approx(120.0, rel=0.02)
-    assert reading.cameras["cam_b"].requested_fps == 60.0
+    assert reading.cameras["cam_b"].target_fps == 12.0
     assert reading.cameras["cam_b"].verdict is Verdict.READY
-    assert reading.skew_ms is not None
     assert reading.verdict is Verdict.READY
 
 
-def test_read_health_names_the_slow_camera_not_ready() -> None:
-    good, bad = CameraCounters(SETTINGS), CameraCounters(SETTINGS)
-    now = _feed(good, 60.0, 3.0)
-    _feed(bad, 30.0, 3.0)
+@pytest.mark.parametrize(
+    ("delivered", "expected"),
+    [(12.0, Verdict.READY), (10.0, Verdict.WARNING), (6.0, Verdict.NOT_READY)],
+)
+def test_read_health_warns_then_fails_as_the_rate_falls(
+    delivered: float, expected: Verdict
+) -> None:
+    good, other = CameraCounters(SETTINGS), CameraCounters(SETTINGS)
+    now = _feed(good, 12.0, 4.0)
+    _feed(other, delivered, 4.0)
     reading = read_health(
-        {"cam_a": good, "cam_b": bad}, {"cam_a": 60.0, "cam_b": 60.0}, now, SETTINGS
+        {"cam_a": good, "cam_b": other}, {"cam_a": 12.0, "cam_b": 12.0}, now, SETTINGS
     )
     assert reading.cameras["cam_a"].verdict is Verdict.READY
-    assert reading.cameras["cam_b"].verdict is Verdict.NOT_READY
-    assert reading.verdict is Verdict.NOT_READY
+    assert reading.cameras["cam_b"].verdict is expected
+    assert reading.verdict is expected
 
 
 def test_a_released_camera_reads_not_ready_never_unknown() -> None:
@@ -383,28 +339,35 @@ def test_a_released_camera_reads_not_ready_never_unknown() -> None:
     reading = read_health(
         {"cam_a": live, "cam_b": None}, {"cam_a": 60.0, "cam_b": 60.0}, now, SETTINGS
     )
-    assert reading.cameras["cam_b"] == CameraReading(
-        None, None, 60.0, Verdict.NOT_READY
-    )
+    assert reading.cameras["cam_b"] == CameraReading(None, 60.0, Verdict.NOT_READY)
     assert reading.verdict is Verdict.NOT_READY
 
 
-def test_one_camera_alone_is_not_held_back_by_an_unknowable_skew() -> None:
-    only = CameraCounters(SETTINGS)
-    now = _feed(only, 60.0, 3.0)
-    reading = read_health({"cam_a": only}, {"cam_a": 60.0}, now, SETTINGS)
-    assert reading.skew_ms is None
-    assert reading.verdict is Verdict.READY
-
-
-def test_read_health_is_unknown_before_any_frame_and_with_no_camera() -> None:
-    idle = CameraCounters(SETTINGS)
-    waiting = read_health({"cam_a": idle}, {"cam_a": 60.0}, 1.0, SETTINGS)
-    assert waiting.cameras["cam_a"].fps is None
-    assert waiting.verdict is Verdict.UNKNOWN
+def test_a_camera_that_has_not_opened_is_unknown_not_healthy() -> None:
+    opening = CameraCounters(SETTINGS)
+    reading = read_health({"cam_a": opening}, {"cam_a": None}, 1.0, SETTINGS)
+    assert reading.cameras["cam_a"] == CameraReading(None, None, Verdict.UNKNOWN)
+    assert reading.verdict is Verdict.UNKNOWN
     assert read_health({}, {}, 1.0, SETTINGS).verdict is Verdict.UNKNOWN
 
 
-def test_read_health_refuses_a_camera_with_no_requested_rate() -> None:
-    with pytest.raises(ValueError, match="no requested frame rate"):
+def test_a_stalled_camera_falls_to_not_ready_within_the_window() -> None:
+    stalled = CameraCounters(SETTINGS)
+    last = _feed(stalled, 12.0, 3.0)
+    later = last + SETTINGS.fps_window_s + 0.5
+    reading = read_health({"cam_a": stalled}, {"cam_a": 12.0}, later, SETTINGS)
+    assert reading.cameras["cam_a"].fps == 0.0
+    assert reading.verdict is Verdict.NOT_READY
+
+
+def test_a_health_reading_cannot_be_edited() -> None:
+    reading = read_health({"cam_a": None}, {"cam_a": 12.0}, 1.0, SETTINGS)
+    with pytest.raises(TypeError):
+        reading.cameras["cam_b"] = reading.cameras["cam_a"]  # type: ignore[index]
+
+
+def test_read_health_refuses_a_missing_or_nonsense_target() -> None:
+    with pytest.raises(ValueError, match="no target frame rate"):
         read_health({"cam_a": CameraCounters(SETTINGS)}, {}, 1.0, SETTINGS)
+    with pytest.raises(ValueError):
+        read_health({"cam_a": None}, {"cam_a": 0.0}, 1.0, SETTINGS)

@@ -1,4 +1,4 @@
-"""Live camera HUD: frame rate, drops, sync and a verdict (#16851, capture_rig P1).
+"""Live camera HUD: per-camera frame rate and a verdict (#16851, capture_rig P1).
 
 A row of chips over the readings :mod:`.camera_health` computes. The widget
 owns nothing but the row: it asks a provider for one
@@ -25,8 +25,6 @@ from .camera_health import (
     HealthSettings,
     Verdict,
     format_fps,
-    format_percent,
-    format_skew_ms,
 )
 from .flow_layout import FlowLayout
 
@@ -35,7 +33,6 @@ __all__ = ["NO_FRAMES", "CameraHud", "HealthProvider", "camera_text"]
 HealthProvider = Callable[[], HealthReading | None]
 MS_PER_S = 1000
 NO_FRAMES = "No frames"
-SYNC_LABEL = "Sync"
 SEPARATOR = "  \N{MIDDLE DOT}  "
 _CHIP_KIND = {
     Verdict.READY: "ok",
@@ -44,21 +41,18 @@ _CHIP_KIND = {
     Verdict.UNKNOWN: "neutral",
 }
 _VERDICT_TIP = (
-    "Live check of every camera before you record.\n"
-    "Ready: each camera delivers the frame rate it was asked for, drops almost "
-    "nothing, and the views line up in time.\n"
-    "Warning: usable, but below target.\n"
-    "Not ready: a recording made now would be missing frames or mis-paired."
-)
-_SYNC_TIP = (
-    "How far apart in time the best-matched frames of the cameras are.\n"
-    "Warning above {warn:g} ms, not ready above {fail:g} ms: beyond that the "
-    "views show different instants of the swing."
+    "Live check of every camera in the plan.\n"
+    "Ready: each camera's live view arrives at the rate it should.\n"
+    "Warning: a live view is arriving slower than it should.\n"
+    "Not ready: a camera is delivering too few frames, or none.\n"
+    "This checks the live view only; it does not measure dropped frames or "
+    "how well the cameras line up in a recording."
 )
 _CAMERA_TIP = (
-    "{view}: asked for {requested:g} fps.\n"
-    "Frame rate is measured over the last {window:g} s; dropped is the share "
-    "of frames the camera skipped since it opened."
+    "{view}: live view, measured over the last {window:g} s; it should arrive "
+    "at {target}.\n"
+    "The live view is a lighter stream than the recording, so this shows the "
+    "camera is delivering, not the recording frame rate."
 )
 
 
@@ -67,19 +61,16 @@ def camera_text(view: str, reading: CameraReading) -> str:
 
     A camera with no counters at all (released or never opened) says
     :data:`NO_FRAMES`; one still waiting for its first frames says
-    ``Unavailable`` once, not once per reading.
+    ``Unavailable``, never a zero.
     """
-    if reading.fps is None and reading.drop_fraction is None:
+    if reading.fps is None:
         state = NO_FRAMES if reading.verdict is Verdict.NOT_READY else UNAVAILABLE
         return f"{view}{SEPARATOR}{state}"
-    dropped = f"{format_percent(reading.drop_fraction)} dropped"
-    if reading.drop_fraction is None:
-        dropped = f"drops {UNAVAILABLE.lower()}"
-    return SEPARATOR.join((view, format_fps(reading.fps), dropped))
+    return f"{view}{SEPARATOR}{format_fps(reading.fps)}"
 
 
 class CameraHud(QWidget):
-    """Verdict, per-camera and sync chips, repainted on a slow timer.
+    """A verdict chip and one chip per camera, repainted on a slow timer.
 
     Invariant: the row is hidden whenever the provider has no reading, so a
     stale number is never left on screen after the cameras are released.
@@ -98,9 +89,6 @@ class CameraHud(QWidget):
         self._flow = FlowLayout(self, spacing=LayoutMetrics.SPACING_SM)
         self._flow.setContentsMargins(0, 0, 0, 0)
         self.verdict = self._chip(_VERDICT_TIP)
-        self.sync = self._chip(
-            _SYNC_TIP.format(warn=settings.skew_warn_ms, fail=settings.skew_fail_ms)
-        )
         self._timer = QTimer(self)
         self._timer.setInterval(round(MS_PER_S / settings.hud_repaint_hz))
         self._timer.timeout.connect(self.refresh)
@@ -152,25 +140,17 @@ class CameraHud(QWidget):
             self._cameras[view].setToolTip(
                 _CAMERA_TIP.format(
                     view=view,
-                    requested=camera.requested_fps,
+                    target=format_fps(camera.target_fps).lower(),
                     window=self._settings.fps_window_s,
                 )
             )
         for view, chip in self._cameras.items():
             chip.setVisible(view in reading.cameras)
-        self._show_sync(reading)
         self.show()
-
-    def _show_sync(self, reading: HealthReading) -> None:
-        self.sync.setVisible(len(reading.cameras) > 1)
-        text = f"{SYNC_LABEL} {format_skew_ms(reading.skew_ms)}"
-        self._set(self.sync, text, reading.skew_verdict)
 
     def _camera_chip(self, view: str) -> QLabel:
         if view not in self._cameras:
             self._cameras[view] = self._chip("")
-            self._flow.removeWidget(self.sync)  # the sync chip stays last
-            self._flow.addWidget(self.sync)
         return self._cameras[view]
 
     @staticmethod

@@ -24,6 +24,7 @@ from src.tools.capture_rig.camera_health import (
     HealthReading,
     Verdict,
     load_health_settings,
+    read_health,
 )
 from src.tools.capture_rig.camera_hud import NO_FRAMES, CameraHud, camera_text
 from src.tools.capture_rig.commands import PlanSelection
@@ -46,17 +47,38 @@ def _app() -> QApplication:
     return _APP  # type: ignore[return-value]
 
 
-def _camera(fps: float | None, drop: float | None, verdict: Verdict) -> CameraReading:
-    return CameraReading(fps, drop, 60.0, verdict)
+def _camera(fps: float | None, verdict: Verdict) -> CameraReading:
+    return CameraReading(fps, 12.0, verdict)
 
 
 def _reading(
-    cameras: dict[str, CameraReading],
-    skew_ms: float | None = 2.0,
-    verdict: Verdict = Verdict.READY,
+    cameras: dict[str, CameraReading], verdict: Verdict = Verdict.READY
 ) -> HealthReading:
-    skew = Verdict.UNKNOWN if skew_ms is None else Verdict.READY
-    return HealthReading(cameras, skew_ms, skew, verdict)
+    return HealthReading(cameras, verdict)
+
+
+class LossySource:
+    """Delivers a frame on every second read, like a camera with nothing ready."""
+
+    def __init__(self, identity: str, fps: int = 12) -> None:
+        self._inner = SyntheticFrameSource(identity)
+        self._fps = fps
+        self._reads = 0
+
+    @property
+    def identity(self) -> str:
+        return self._inner.identity
+
+    def open(self, mode: CaptureMode, controls: object = None) -> CaptureMode:
+        self._inner.open(mode)
+        return CaptureMode(width=32, height=24, fps=self._fps, fourcc="BGR3")
+
+    def read(self) -> Frame | None:
+        self._reads += 1
+        return self._inner.read() if self._reads % 2 else None
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 def _plan(tmp_path: Path) -> Path:
@@ -87,25 +109,34 @@ def _pump(app: QApplication, until, timeout_s: float = 20.0) -> None:  # type: i
 # -- chip text ----------------------------------------------------------------
 
 
-def test_camera_text_shows_rate_and_drops_with_units() -> None:
-    text = camera_text("cam_a", _camera(59.94, 0.004, Verdict.READY))
-    assert text == "cam_a  \N{MIDDLE DOT}  59.9 fps  \N{MIDDLE DOT}  0.4% dropped"
+def test_camera_text_shows_the_rate_with_its_unit() -> None:
+    text = camera_text("cam_a", _camera(11.96, Verdict.READY))
+    assert text == "cam_a  \N{MIDDLE DOT}  12.0 fps"
 
 
 def test_an_unknown_reading_says_unavailable_never_zero() -> None:
-    text = camera_text("cam_a", _camera(None, None, Verdict.UNKNOWN))
+    text = camera_text("cam_a", _camera(None, Verdict.UNKNOWN))
     assert UNAVAILABLE in text
     assert "0" not in text.replace("cam_a", "")
 
 
 def test_a_released_camera_says_no_frames() -> None:
-    assert NO_FRAMES in camera_text("cam_b", _camera(None, None, Verdict.NOT_READY))
+    assert NO_FRAMES in camera_text("cam_b", _camera(None, Verdict.NOT_READY))
 
 
-def test_a_known_rate_with_unknown_drops_keeps_the_rate() -> None:
-    text = camera_text("cam_a", _camera(60.0, None, Verdict.UNKNOWN))
-    assert "60.0 fps" in text
-    assert UNAVAILABLE.lower() in text
+def test_the_chip_never_claims_a_drop_or_sync_reading() -> None:
+    """Neither can be observed from the live view, so neither is drawn."""
+    _app()
+    cameras = {
+        "cam_a": _camera(12.0, Verdict.READY),
+        "cam_b": _camera(12.0, Verdict.READY),
+    }
+    hud = CameraHud(lambda: _reading(cameras), SETTINGS)
+    hud.refresh()
+    shown = " ".join([hud.verdict.text(), *(hud.camera_text(v) for v in hud.views())])
+    assert "drop" not in shown.lower()
+    assert "sync" not in shown.lower()
+    assert "%" not in shown
 
 
 # -- the row ------------------------------------------------------------------
@@ -126,46 +157,33 @@ def test_the_hud_is_hidden_until_there_is_a_reading() -> None:
     assert hud.isHidden()
 
 
-def test_the_hud_shows_verdict_cameras_and_sync() -> None:
+def test_the_hud_shows_the_verdict_and_every_camera() -> None:
     _app()
     cameras = {
-        "cam_a": _camera(60.0, 0.0, Verdict.READY),
-        "cam_b": _camera(41.0, 0.0, Verdict.NOT_READY),
+        "cam_a": _camera(12.0, Verdict.READY),
+        "cam_b": _camera(7.0, Verdict.NOT_READY),
     }
-    hud = CameraHud(lambda: _reading(cameras, 2.0, Verdict.NOT_READY), SETTINGS)
+    hud = CameraHud(lambda: _reading(cameras, Verdict.NOT_READY), SETTINGS)
     hud.refresh()
     assert not hud.isHidden()
     assert hud.verdict.text() == Verdict.NOT_READY.value
     assert hud.views() == ("cam_a", "cam_b")
-    assert "41.0 fps" in hud.camera_text("cam_b")
-    assert hud.sync.text() == "Sync 2.0 ms"
+    assert "7.0 fps" in hud.camera_text("cam_b")
     assert hud.verdict.styleSheet() == styling.chip_style("record")
     assert hud._cameras["cam_a"].styleSheet() == styling.chip_style("ok")
 
 
-def test_one_camera_has_no_sync_chip() -> None:
-    _app()
-    only = {"cam_a": _camera(60.0, 0.0, Verdict.READY)}
-    hud = CameraHud(lambda: _reading(only, None), SETTINGS)
-    hud.refresh()
-    assert hud.sync.isHidden()
-    assert hud.verdict.text() == Verdict.READY.value
-
-
 def test_stopping_hides_the_row_and_drops_a_camera_that_left() -> None:
     _app()
-    state: dict[str, HealthReading | None] = {
-        "reading": _reading(
-            {
-                "cam_a": _camera(60.0, 0.0, Verdict.READY),
-                "cam_b": _camera(60.0, 0.0, Verdict.READY),
-            }
-        )
+    both = {
+        "cam_a": _camera(12.0, Verdict.READY),
+        "cam_b": _camera(12.0, Verdict.READY),
     }
+    state: dict[str, HealthReading | None] = {"reading": _reading(both)}
     hud = CameraHud(lambda: state["reading"], SETTINGS)
     hud.set_running(True)
     assert hud.views() == ("cam_a", "cam_b")
-    state["reading"] = _reading({"cam_a": _camera(60.0, 0.0, Verdict.READY)}, None)
+    state["reading"] = _reading({"cam_a": _camera(12.0, Verdict.READY)})
     hud.refresh()
     assert hud.views() == ("cam_a",)
     state["reading"] = None
@@ -174,32 +192,59 @@ def test_stopping_hides_the_row_and_drops_a_camera_that_left() -> None:
     assert hud.isHidden()
 
 
-def test_every_chip_explains_itself() -> None:
+def test_every_chip_explains_what_it_does_and_does_not_measure() -> None:
     _app()
-    hud = CameraHud(
-        lambda: _reading({"cam_a": _camera(60.0, 0.0, Verdict.READY)}), SETTINGS
-    )
+    hud = CameraHud(lambda: _reading({"cam_a": _camera(12.0, Verdict.READY)}), SETTINGS)
     hud.refresh()
-    assert "Not ready" in hud.verdict.toolTip()
-    assert f"{SETTINGS.skew_warn_ms:g} ms" in hud.sync.toolTip()
-    assert "60 fps" in hud._cameras["cam_a"].toolTip()
+    assert "does not measure dropped frames" in hud.verdict.toolTip()
+    tip = hud._cameras["cam_a"].toolTip()
+    assert "12.0 fps" in tip
+    assert "not the recording frame rate" in tip
 
 
 # -- the camera thread feeds the counters -------------------------------------
 
 
-def test_a_sequence_gap_counts_as_dropped_frames() -> None:
+def test_a_worker_is_judged_against_the_rate_its_stream_promised() -> None:
+    """A 12 fps live view of a 120 fps plan is healthy at 12, not failing at 120."""
     _app()
     worker = CameraWorker(
-        "cam_a", SyntheticFrameSource("x"), CaptureMode(), health=SETTINGS
+        "cam_a", LossySource("x"), CaptureMode(fps=120), health=SETTINGS
     )
-    blank = SyntheticFrameSource("y")
-    blank.open(CaptureMode())
-    image = blank.read().image  # type: ignore[union-attr]
-    for seq in (0, 1, 5, 6):
-        worker._count(Frame(image=image, seq=seq, t_ns=0))
-    snap = worker.counters.snapshot(time.monotonic(), SETTINGS)
-    assert snap.drop_fraction == pytest.approx(3 / 7)
+    assert worker.target_fps is None
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while worker.frames < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert worker.target_fps == 12.0
+    finally:
+        worker.stop()
+        worker.wait(3000)
+
+
+def test_reads_that_return_nothing_are_never_reported_as_drops() -> None:
+    """Half of this source's reads return ``None``; no drop figure is invented."""
+    _app()
+    worker = CameraWorker("cam_a", LossySource("x"), CaptureMode(), health=SETTINGS)
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while worker.frames < 20 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        reading = read_health(
+            {"cam_a": worker.counters},
+            {"cam_a": worker.target_fps},
+            time.monotonic(),
+            SETTINGS,
+        )
+    finally:
+        worker.stop()
+        worker.wait(3000)
+    assert worker.frames >= 20
+    assert reading.cameras["cam_a"].fps is not None
+    assert not hasattr(reading.cameras["cam_a"], "drop_fraction")
+    assert "drop" not in camera_text("cam_a", reading.cameras["cam_a"]).lower()
 
 
 def test_preview_health_is_none_until_the_cameras_stream(tmp_path: Path) -> None:
@@ -220,8 +265,7 @@ def test_preview_health_is_none_until_the_cameras_stream(tmp_path: Path) -> None
         reading = panel.health()
         assert reading is not None
         assert set(reading.cameras) == {"cam_a", "cam_b"}
-        assert reading.skew_ms is not None
-        assert all(c.drop_fraction == 0.0 for c in reading.cameras.values())
+        assert all(c.target_fps is not None for c in reading.cameras.values())
         assert panel.hud.running
         panel.hud.refresh()
         assert panel.hud.views() == ("cam_a", "cam_b")
