@@ -2,7 +2,9 @@
 
 Steps 2 and 3 logic (pure, Qt-free) resolves view assignments into display
 rows and calibration evidence into a verdict that never reports a preview or
-unknown pass state as a pass. Step 4 Record and Step 5 Review widgets show
+unknown pass state as a pass; ``calibration_evidence`` derives that evidence
+from a session's applied intrinsics document so Step 3 follows the calibration
+the operator actually ran. Step 4 Record and Step 5 Review widgets show
 :mod:`.plan_resolver` results: Record is enabled only when the resolver has
 selected exactly one plan, a shared view set gets a plan picker, and Review
 reuses :class:`~.playback.PlaybackPanel` with the take verdict. ``resume_session``
@@ -76,6 +78,7 @@ __all__ = [
     "SimpleStepsError",
     "SimpleStepsSettings",
     "assignment_rows",
+    "calibration_evidence",
     "duplicate_roles",
     "evidence_for_verdict",
     "load_capture_record",
@@ -395,6 +398,43 @@ class CaptureRecord:
                 for item in self.assignments
             ],
         }
+
+
+def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | None:
+    """Derive the Step 3 evidence from the session's applied intrinsics document.
+
+    ``None`` — no session, no intrinsics, an unreadable or malformed document,
+    or a non-finite RMS — means unknown: it resolves to ``PREVIEW_ONLY`` and
+    can never read as a pass. ``passed`` reuses :attr:`IntrinsicsRecord.ok`
+    (the shared frame-count and RMS standard), so the panel cannot drift from
+    the calibration CLI's own verdict and no new threshold lives here.
+    """
+    if media is not None and not isinstance(media, SessionMedia):
+        raise SimpleStepsError("media must be a SessionMedia or None")
+    path = media.intrinsics if media is not None else None
+    if path is None:
+        return None
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # unreadable file, bad encoding, bad JSON
+        return None
+    records = payload.get("cameras") if isinstance(payload, dict) else payload
+    if not isinstance(records, list) or not records:
+        return None
+    from src.motion_capture.reconstruct.intrinsics import IntrinsicsRecord
+
+    try:
+        parsed = [IntrinsicsRecord.model_validate(item) for item in records]
+    except (TypeError, ValueError):  # ValidationError subclasses ValueError
+        return None
+    errors = [float(record.rms_px) for record in parsed]
+    if any(not math.isfinite(value) or value < 0.0 for value in errors):
+        return None
+    return CalibrationEvidence(
+        is_preview=False,
+        passed=all(record.ok for record in parsed),
+        reprojection_error_px=max(errors),
+    )
 
 
 ASSIGNMENT_SUMMARY = "Check camera assignments"

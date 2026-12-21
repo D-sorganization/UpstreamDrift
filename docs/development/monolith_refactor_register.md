@@ -17,7 +17,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1591 | `src/shared/python/motion_matching/full_body_forward_dynamics.py` |
 | 1515 | `src/shared/python/motion_matching/acceptance.py` |
 | 1319 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/scripts/dataset_generator/runSimulation.m` |
-| 1200 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_widget.py` |
 | 1200 | `src/launchers/cross_engine_dashboard.py` |
 | 1200 | `src/tools/shot_pattern_analysis/matched_lean_control.py` |
 | 1199 | `src/api/services/simulation_service.py` |
@@ -25,6 +24,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1198 | `src/launchers/launcher_simulation.py` |
 | 1198 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1197 | `src/bunkershot3d/solvers/mpm/verification.py` |
+| 1197 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_widget.py` |
 | 1197 | `src/launchers/launcher_diagnostics.py` |
 | 1196 | `src/engines/physics_engines/opensim/python/tour_matching/native_moco_preparation.py` |
 | 1196 | `src/engines/simscape/adapter.py` |
@@ -60,10 +60,10 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1156 | `src/tools/bunker_shot_gui/model.py` |
 | 1154 | `src/shared/python/motion_pipeline/contracts.py` |
 | 1153 | `src/tools/motion_matching/gui.py` |
+| 1151 | `src/tools/capture_rig/gui.py` |
 | 1147 | `src/api/routes/launch_monitor_analytics.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/myohand_bilateral_adapter.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/native_direct_model_replay.py` |
-| 1146 | `src/tools/capture_rig/gui.py` |
 | 1146 | `src/tools/model_explorer/model_loader_dialog.py` |
 | 1136 | `src/engines/feedback_native_execution.py` |
 | 1136 | `src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py` |
@@ -168,6 +168,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 923 | `src/tools/bunker_shot_gui/export.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
 | 917 | `src/shared/python/workspace/necromatcher.py` |
+| 916 | `src/tools/capture_rig/simple_steps.py` |
 | 913 | `src/engines/physics_engines/opensim/python/tour_matching/native_diagnostic_contract.py` |
 | 913 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
 | 912 | `src/tools/model_explorer/gui.py` |
@@ -188,6 +189,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 887 | `src/shared/python/sidekick/process_calculators/syngas_compression_calculator.py` |
 | 887 | `src/tools/bunker_shot_gui/bridge.py` |
 | 885 | `src/shared/python/estimation/dime_report_integration.py` |
+| 885 | `src/tools/capture_rig/simple_panel.py` |
 | 884 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/grip_modelling_tab.py` |
 | 884 | `src/shared/python/estimation/dime_learned_initializers.py` |
 | 883 | `src/shared/python/model_generation/converters/mjcf_converter.py` |
@@ -195,7 +197,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 881 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
 | 879 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/2D GUI/visualization/SkeletonPlotter.m` |
 | 878 | `src/shared/python/grip_contact/simscape_grip_topology.py` |
-| 876 | `src/tools/capture_rig/simple_steps.py` |
 | 875 | `src/shared/python/sidekick/process_calculators/pressure_drop_calculator/pressure_drop_interface.py` |
 | 874 | `src/shared/python/tour_baselines/qualification.py` |
 | 873 | `src/shared/python/pendulum_simulator/gui/base_pendulum_widget.py` |
@@ -203,7 +204,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 870 | `src/shared/python/model_generation/cli/main.py` |
 | 869 | `src/tools/simulation_backends_launcher/gui.py` |
 | 868 | `src/api/routes/bunker_workbench.py` |
-| 868 | `src/tools/capture_rig/simple_panel.py` |
 | 867 | `src/api/services/chat_service.py` |
 | 867 | `src/tools/training_controller/gui.py` |
 | 866 | `src/engines/feedback_observation_qualification.py` |

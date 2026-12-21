@@ -21,6 +21,11 @@ from src.shared.python.contracts import ensure, require
 
 MAX_SI_MAGNITUDE: float = 1.0e150
 SYM_ATOL_KGM2: float = 1.0e-12
+# Non-widening maxima for caller-supplied verifier tolerances (#16988). Left
+# unbounded, the verifier proved only that the caller was generous: the audit
+# probe passed rtol=atol=1e6 and a forged mass verified clean.
+MAX_VERIFIER_RTOL: float = 1.0e-6
+MAX_VERIFIER_ATOL_KGM2: float = 1.0e-9
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -358,7 +363,12 @@ def verify_scaled_segment_consistency(
     rtol: float = 1.0e-9,
     atol_kgm2: float = 1.0e-12,
 ) -> None:
-    """Recompute the expected record from ``ref``; forged fields fail closed."""
+    """Recompute the expected record from ``ref``; forged fields fail closed.
+
+    ``rtol``/``atol_kgm2`` are bounded at this entry point: a caller cannot widen
+    them past :data:`MAX_VERIFIER_RTOL` / :data:`MAX_VERIFIER_ATOL_KGM2`, so an
+    oversized tolerance cannot make a forged record verify (#16988).
+    """
     alpha = _scalar(density_factor)
     rt = _scalar(rtol)
     atol = _scalar(atol_kgm2)
@@ -366,6 +376,8 @@ def verify_scaled_segment_consistency(
         raise InertiaPhysicalRealizabilityError("density_factor must be positive")
     if rt < 0.0 or atol < 0.0:
         raise InertiaNumericHygieneError("rtol/atol must be non-negative")
+    if rt > MAX_VERIFIER_RTOL or atol > MAX_VERIFIER_ATOL_KGM2:
+        raise InertiaNumericHygieneError("rtol/atol exceed non-widening maxima")
     validate_inertia_realizability(ref.mass_kg, ref.length_m, ref.inertia_com_kgm2)
     if cand.name != ref.name:
         raise InertiaScalingConsistencyError("segment name mismatch")
