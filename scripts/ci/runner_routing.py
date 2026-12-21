@@ -107,6 +107,12 @@ class _Parser:
         self._contexts = contexts
 
     def parse(self) -> Any:
+        """Return the value of the whole token stream.
+
+        Preconditions: the tokens were produced by ``_tokenize``.
+        Postcondition: every token is consumed; trailing tokens raise
+        ``ExpressionError`` rather than being ignored.
+        """
         value = self._or()
         if self._index != len(self._tokens):
             raise ExpressionError("trailing tokens after complete expression")
