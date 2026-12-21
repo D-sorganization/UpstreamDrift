@@ -285,6 +285,11 @@ def _report(label: str, outcome: Outcome) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Return the exit status the workflow asserts on.
+
+    Preconditions: ``argv`` is None (use ``sys.argv[1:]``) or a list of strings.
+    Postcondition: ``0`` qualifying, ``1`` nonqualifying, ``2`` unusable input.
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--label", default="shard")
     parser.add_argument("--junit", type=Path, default=None, help="pytest JUnit XML")

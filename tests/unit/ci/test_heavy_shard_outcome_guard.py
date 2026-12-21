@@ -18,6 +18,7 @@ it is cheap enough for the standard lane and it fails against main's masking.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -463,3 +464,24 @@ def test_workflow_yaml_is_parseable() -> None:
         "coverage-shard",
         "gl-render-coverage",
     } <= set(document["jobs"])
+
+
+def test_every_guard_function_is_documented() -> None:
+    """Every public module-level function carries a docstring.
+
+    ``scripts/ci/run_code_quality_check.py`` audits this script as product
+    Python on a pull request, and an undocumented ``main`` reddened
+    code-quality without any behavioural signal. The predicate mirrors
+    ``src/tools/code_quality_check._requires_docstring``: private helpers are
+    outside the gate. Parsing the file keeps the check importable in the unit
+    lane, where ``src.tools`` pulls the pinned Tools packages.
+    """
+    tree = ast.parse(GUARD_SCRIPT.read_text(encoding="utf-8"))
+    undocumented = [
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and not node.name.startswith(("_", "test_"))
+        and not ast.get_docstring(node)
+    ]
+    assert undocumented == [], f"undocumented functions: {undocumented}"
