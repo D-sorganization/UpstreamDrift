@@ -127,6 +127,15 @@ def test_declared_and_valid_receipt() -> None:
     a, tr, w = _arch(), _trigger(), _wrist()
     r = thq.evaluate_qualification(_CFG, arch=a, trigger=tr, wrist=w)
     assert r.passed and not r.failed_checks
+    declared = (
+        "config.source_doi",
+        "config.arch_empty",
+        "config.trigger_defaults",
+        "config.default_seat",
+        "config.wrist_sweep",
+        "config.wrist_blend_zero",
+    )
+    assert tuple(c.name for c in r.checks[: len(declared)]) == declared
     assert "eight_view_visual_score_gte_7" in r.unverified_gates
     assert '"trail-hand-qualification-v1"' in json.dumps(r.to_dict())
 
@@ -164,6 +173,49 @@ def test_negatives_matrix() -> None:
     for ba, bt, bw, exp in cases:
         r = thq.evaluate_qualification(_CFG, arch=ba, trigger=bt, wrist=bw)
         assert not r.passed and exp in r.failed_checks, exp
+
+
+def test_declared_constraints_rejected() -> None:
+    a, tr, w = _arch(), _trigger(), _wrist()
+    set_arch = _rep(
+        _CFG.arch,
+        hands=(
+            ("lead", ()),
+            ("trail", (("ring", (10.0, 5.0)),)),
+        ),
+    )
+    one_bend = _rep(_CFG.wrist_gate, wrist_bend_sweep_deg=(20.0,))
+    cases = (
+        (
+            _rep(_CFG, arch_source="https://example.org/no-doi"),
+            a,
+            tr,
+            w,
+            "config.source_doi",
+        ),
+        (_rep(_CFG, arch=set_arch), a, tr, w, "config.arch_empty"),
+        (
+            _rep(_CFG, trigger_spread_deg=(1.0, _CFG.trigger_spread_deg[1])),
+            a,
+            tr,
+            w,
+            "config.trigger_defaults",
+        ),
+        (_rep(_CFG, default_seat="covered_square"), a, tr, w, "config.default_seat"),
+        (
+            _rep(_CFG, wrist_gate=one_bend),
+            a,
+            tr,
+            _rep(w, cuff_metrics=(_cuff(20.0),)),
+            "config.wrist_sweep",
+        ),
+        (_rep(_CFG, default_blend_m=0.010), a, tr, w, "config.wrist_blend_zero"),
+        (_CFG, _rep(a, trail_active_rays=("thumb",)), tr, w, "arch.ray_names"),
+    )
+    for cfg, ba, bt, bw, exp in cases:
+        r = thq.evaluate_qualification(cfg, arch=ba, trigger=bt, wrist=bw)
+        assert not r.passed and exp in r.failed_checks, exp
+        assert {exp} == set(r.failed_checks), (exp, r.failed_checks)
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), True, np.True_, "1.0"])
