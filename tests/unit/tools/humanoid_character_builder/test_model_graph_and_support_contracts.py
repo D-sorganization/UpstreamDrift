@@ -11,7 +11,9 @@ numbers, and a Qhull-rejecting footprint must degrade to a typed verdict.
 
 from __future__ import annotations
 
-import humanoid_character_builder.core.model as model_module
+import math
+
+import humanoid_character_builder.core.support_polygon as support_polygon_module
 import numpy as np
 import pytest
 from humanoid_character_builder.core.model import (
@@ -20,6 +22,7 @@ from humanoid_character_builder.core.model import (
     HumanoidModel,
     SupportPolygon,
 )
+from humanoid_character_builder.core.support_polygon import SupportState
 from humanoid_character_builder.mesh.inertia_calculator import InertiaResult
 from humanoid_character_builder.validation.physics_validator import PhysicsValidator
 from scipy.spatial import QhullError
@@ -115,14 +118,16 @@ def test_tree_joint_graph_still_resolves() -> None:
 def test_non_finite_point_is_never_supported(point: tuple[float, float]) -> None:
     polygon = SupportPolygon(SQUARE)
 
-    with pytest.raises(ValueError, match="point must be finite"):
+    with pytest.raises(PreconditionError, match="point must be a finite number"):
         polygon.contains(point)
-    with pytest.raises(ValueError, match="point must be finite"):
+    with pytest.raises(PreconditionError, match="point must be a finite number"):
         polygon.distance_to_edge(point)
 
 
 def test_non_finite_vertices_are_rejected() -> None:
-    with pytest.raises(ValueError, match="vertices must be finite"):
+    with pytest.raises(
+        PreconditionError, match="support polygon vertex must be a finite number"
+    ):
         SupportPolygon([(0.0, 0.0), (1.0, 0.0), (NAN, 1.0)])
 
 
@@ -164,6 +169,7 @@ def test_degenerate_polygon_supports_nothing(
     """
     polygon = SupportPolygon(vertices)
 
+    assert polygon.state is SupportState.DEGENERATE
     assert polygon.contains(point) is False
     assert polygon.distance_to_edge(point) < 0.0
 
@@ -209,17 +215,55 @@ def test_thin_but_real_polygon_still_supports() -> None:
     assert polygon.contains((0.5, 5e-7)) is True
 
 
-@pytest.mark.parametrize("vertex", [(True, 0.0), ("0", 0.0), None])
-def test_non_numeric_vertices_are_rejected(vertex: object) -> None:
-    """``bool`` is an ``int`` subclass and passes a bare numeric check (#16987).
+@pytest.mark.parametrize(
+    "vertex",
+    [
+        None,
+        "0",
+        (True, 0.0),
+        (np.bool_(True), 0.0),
+        (NAN, 0.0),
+        (float("inf"), 0.0),
+        (1 + 0j, 0.0),
+        (0.0, 0.0, 0.0),
+        (0.0,),
+    ],
+    ids=[
+        "none",
+        "numeric_string",
+        "bool",
+        "numpy_bool",
+        "nan",
+        "inf",
+        "complex",
+        "three_coordinates",
+        "one_coordinate",
+    ],
+)
+def test_direct_construction_refuses_malformed_coordinates(vertex: object) -> None:
+    """Direct construction obeys the same coordinate contract as the factory.
 
-    Pre-fix failure: only the ``True`` id — ``math.isfinite(True)`` is true, so
-    a boolean vertex was accepted; ``"0"`` and ``None`` already raised.
+    ``bool`` is an ``int`` subclass, a numeric-looking string coerces silently,
+    and a wrong-length row would only fail later inside a query (#16987,
+    #16997). Every entry path must refuse it here, with the contract error.
     """
-    vertices = [vertex, (1.0, 0.0), (0.0, 1.0)]
+    with pytest.raises(PreconditionError, match="support polygon vertex"):
+        SupportPolygon([vertex, (1.0, 0.0), (0.0, 1.0)])  # type: ignore[list-item]
 
-    with pytest.raises((TypeError, ValueError)):
-        SupportPolygon(vertices)  # type: ignore[arg-type]
+
+@pytest.mark.parametrize(
+    "point",
+    [None, "0", (True, 0.5), (NAN, 0.5), (float("inf"), 0.5), (0.5, 0.5, 0.5)],
+    ids=["none", "numeric_string", "bool", "nan", "inf", "three_coordinates"],
+)
+def test_queries_refuse_malformed_coordinates(point: object) -> None:
+    """Query points pass the same contract as construction (#16997)."""
+    polygon = SupportPolygon(SQUARE)
+
+    with pytest.raises(PreconditionError, match="point"):
+        polygon.contains(point)  # type: ignore[arg-type]
+    with pytest.raises(PreconditionError, match="point"):
+        polygon.distance_to_edge(point)  # type: ignore[arg-type]
 
 
 def test_numeric_vertex_types_are_accepted() -> None:
@@ -265,17 +309,80 @@ def test_genuine_polygon_is_supported(
     assert polygon.distance_to_edge(point) > 0.0
 
 
-def test_large_but_finite_polygon_is_supported() -> None:
-    """1e308-scale coordinates must not overflow the area test to inf (#16997).
+def test_large_but_finite_polygon_answers_consistently() -> None:
+    """1e308-scale coordinates keep contains and distance on one rule (#16997).
 
     Pre-fix failure: the shoelace products and ``extent * extent`` both
     overflowed to inf, so ``inf > inf`` was False and a genuine square read as
-    degenerate.
+    degenerate; the distance products overflowed to nan.
     """
     scale = 1e308
-    square = [(scale * x, scale * y) for x, y in SQUARE]
+    polygon = SupportPolygon([(scale * x, scale * y) for x, y in SQUARE])
+    centre = (0.5 * scale, 0.5 * scale)
+    edge_midpoint = (scale, 0.5 * scale)
+    just_outside = (math.nextafter(scale, math.inf), 0.5 * scale)
 
-    assert SupportPolygon(square).contains((0.5 * scale, 0.5 * scale)) is True
+    assert polygon.contains(centre) is True
+    assert polygon.distance_to_edge(centre) == 0.5 * scale
+    assert polygon.contains(edge_midpoint) is True
+    assert polygon.distance_to_edge(edge_midpoint) == 0.0
+    assert polygon.contains(just_outside) is False
+    assert polygon.distance_to_edge(just_outside) == -1.0
+
+
+def test_boundary_is_closed_and_a_hair_outside_is_not() -> None:
+    """The boundary is inside; the margin's sign is the shared verdict (#16997)."""
+    polygon = SupportPolygon(SQUARE)
+    boundary = (1.0, 0.5)
+    outside = (1.0 + 1e-9, 0.5)
+
+    assert polygon.contains(boundary) is True
+    assert polygon.distance_to_edge(boundary) == 0.0
+    assert polygon.contains(outside) is False
+    assert polygon.distance_to_edge(outside) == -1.0
+
+
+def test_thin_sliver_is_classified_the_same_by_both_queries() -> None:
+    """A near-degenerate sliver above the area slack keeps one verdict (#16997)."""
+    sliver = SupportPolygon([(0.0, 0.0), (1.0, 0.0), (0.5, 1e-6)])
+
+    for point, expected in [
+        ((0.5, 2.5e-7), True),
+        ((0.5, 0.0), True),
+        ((0.5, -2.5e-7), False),
+        ((0.5, 1.5e-6), False),
+    ]:
+        assert sliver.contains(point) is expected, point
+        assert (sliver.distance_to_edge(point) >= 0.0) is expected, point
+
+
+def test_vertex_order_does_not_change_the_one_edge_rule() -> None:
+    """Rotating or reversing the vertices changes neither query (#16997).
+
+    Ordered, explicit expectations (not tolerance): every edge becomes the
+    first edge in some order, so a contains/distance pair with different edge
+    rules would disagree on at least one row.
+    """
+    triangle = [(0.0, 0.0), (4.0, 0.0), (2.0, 3.0)]
+    cases = [
+        ((2.0, 0.75), True),  # inside, nearest edge is the base
+        ((3.0, 1.5), True),  # exactly on the right edge
+        ((1.0, 1.0), True),  # inside, nearest edge is the left edge
+        ((2.0, -0.5), False),  # below the base
+        ((2.0, 3.5), False),  # beyond the apex
+        ((4.5, 0.0), False),  # beyond a vertex, on the base line
+    ]
+    rotations = [triangle[index:] + triangle[:index] for index in range(3)]
+    orders = rotations + [list(reversed(order)) for order in rotations]
+
+    for order in orders:
+        polygon = SupportPolygon(order)
+        for point, expected in cases:
+            assert polygon.contains(point) is expected, (order, point)
+            assert (polygon.distance_to_edge(point) >= 0.0) is expected, (
+                order,
+                point,
+            )
 
 
 @pytest.mark.parametrize(
@@ -312,7 +419,9 @@ def test_malformed_support_points_are_refused(points: list[object]) -> None:
         model._create_support_polygon_from_points(points)  # type: ignore[arg-type]
 
 
-def test_forced_hull_failure_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_forced_hull_failure_is_no_verified_hull(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A refusing hull yields no support, not the raw unordered points (#16997).
 
     The data stays a genuine square and only the hull call is forced to fail,
@@ -326,14 +435,35 @@ def test_forced_hull_failure_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> 
     def _refuse_hull(_points: np.ndarray) -> None:
         raise QhullError("forced hull failure")
 
-    monkeypatch.setattr(model_module, "ConvexHull", _refuse_hull)
+    monkeypatch.setattr(support_polygon_module, "ConvexHull", _refuse_hull)
     model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
 
     polygon = model._create_support_polygon_from_points(SQUARE)
 
     assert polygon.vertices == []
+    assert polygon.state is SupportState.NO_VERIFIED_HULL
     assert polygon.contains((0.5, 0.5)) is False
-    assert polygon.distance_to_edge((0.5, 0.5)) < 0.0
+    assert polygon.distance_to_edge((0.5, 0.5)) == -1.0
+
+
+def test_no_verified_hull_is_not_a_zero_area_polygon() -> None:
+    """Missing evidence and a measured zero area are different, named states.
+
+    A failed hull must not masquerade as a physically flat support set: the
+    first says "we could not decide", the second says "we decided: no area".
+    Both support nothing, but downstream code acts on them differently.
+    """
+    unverified = SupportPolygon([], hull_verified=False)
+    zero_area = SupportPolygon([])
+
+    assert unverified.state is SupportState.NO_VERIFIED_HULL
+    assert zero_area.state is SupportState.DEGENERATE
+    assert unverified.state is not zero_area.state
+    assert unverified.contains((0.0, 0.0)) is False
+    assert zero_area.contains((0.0, 0.0)) is False
+
+    with pytest.raises(PreconditionError, match="unverified hull"):
+        SupportPolygon([(0.0, 0.0)], hull_verified=False)
 
 
 def test_collinear_feet_give_a_typed_verdict() -> None:
