@@ -11,6 +11,7 @@ numbers, and a Qhull-rejecting footprint must degrade to a typed verdict.
 
 from __future__ import annotations
 
+import logging
 import math
 
 import humanoid_character_builder.core.support_polygon as support_polygon_module
@@ -479,3 +480,47 @@ def test_collinear_feet_give_a_typed_verdict() -> None:
     assert result.is_stable is False
     assert result.margin == -1.0
     assert result.tipping_angle == 0.0
+
+
+@pytest.mark.parametrize(
+    ("height", "expected_state"),
+    [
+        (1.9e-12, SupportState.DEGENERATE),
+        (2.1e-12, SupportState.SUPPORTING),
+    ],
+)
+def test_degenerate_slack_compares_area_not_twice_area(
+    height: float, expected_state: SupportState
+) -> None:
+    """The 1e-12 slack bounds the (signed) area, not twice the area (#16997).
+
+    A triangle on a unit base with height ``h`` has area ``h / 2`` (extent 1),
+    so ``h = 1.9e-12`` sits below the slack and must read degenerate while
+    ``h = 2.1e-12`` sits above it and must support. Comparing the shoelace
+    double area against the slack admits the first case permissively.
+    """
+    polygon = SupportPolygon([(0.0, 0.0), (1.0, 0.0), (0.5, height)])
+
+    assert polygon.state is expected_state
+    assert polygon.contains((0.5, height / 3.0)) is (
+        expected_state is SupportState.SUPPORTING
+    )
+
+
+def test_failed_hull_logs_the_discarded_footprint(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A Qhull-rejected footprint is discarded loudly, not silently (#16997).
+
+    Qhull also refuses precision-failing sets whose hull does enclose area,
+    so the empty NO_VERIFIED_HULL result must leave a diagnostic naming the
+    discarded points instead of reading identically to a collinear footprint.
+    """
+    with caplog.at_level(logging.WARNING, logger=support_polygon_module.__name__):
+        polygon = SupportPolygon.from_points([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])
+
+    assert polygon.state is SupportState.NO_VERIFIED_HULL
+    assert any(
+        "hull" in record.getMessage().lower() and "(2.0, 0.0)" in record.getMessage()
+        for record in caplog.records
+    )

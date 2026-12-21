@@ -12,6 +12,7 @@ state and the signed-margin composition, not a second copy of the geometry.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -26,8 +27,11 @@ from src.shared.python.model_generation.core._support_geometry import (
     require_finite_vector,
 )
 
-#: Signed area at or below this slack encloses nothing. Same value and convention
-#: as ``model_generation.core._support_geometry._DEGENERATE_SUPPORT_RTOL`` (#16987).
+logger = logging.getLogger(__name__)
+
+#: Signed area at or below this slack encloses nothing. The value matches
+#: ``model_generation.core._support_geometry._DEGENERATE_SUPPORT_RTOL``; the
+#: convention does not — there it bounds a scaled distance, here an area (#16997).
 _DEGENERATE_SUPPORT_RTOL = 1e-12
 
 #: Outside margins are reported as exactly this sentinel: the polygon says
@@ -144,7 +148,7 @@ class SupportPolygon:
         for index, (x1, y1) in enumerate(normalised):
             x2, y2 = normalised[(index + 1) % len(normalised)]
             twice_area += x1 * y2 - x2 * y1
-        return abs(twice_area) > _DEGENERATE_SUPPORT_RTOL
+        return 0.5 * abs(twice_area) > _DEGENERATE_SUPPORT_RTOL
 
     def contains(self, point: tuple[float, float]) -> bool:
         """Check if a point is inside the support polygon.
@@ -205,9 +209,18 @@ class SupportPolygon:
         points_array = np.array(vertices)
         try:
             hull = ConvexHull(points_array)
-        except (KeyError, ValueError, TypeError, QhullError):
+        except (KeyError, ValueError, TypeError, QhullError) as exc:
             # QhullError is a RuntimeError, so it was not covered before (#16987).
-            # A failed hull is missing evidence, not a measured zero area (#16997).
+            # A refused hull is missing evidence, not a measured zero area, and
+            # Qhull also refuses precision-failing sets that enclose area, so
+            # the discarded footprint is logged rather than silently dropped.
+            logger.warning(
+                "support hull unavailable for points %s (%s: %s); "
+                "reporting NO_VERIFIED_HULL",
+                vertices,
+                type(exc).__name__,
+                exc,
+            )
             return cls([], hull_verified=False)
         hull_vertices = points_array[hull.vertices]
         return cls([(float(x), float(y)) for x, y in hull_vertices])
