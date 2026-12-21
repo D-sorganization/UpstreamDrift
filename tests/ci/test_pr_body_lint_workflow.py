@@ -22,6 +22,8 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pr-body-lint.yml"
+#: The one shared startup/status layer both module steps invoke.
+PROBE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "pr_body_lint_status.py"
 # Recorded output of the Repository_Management closes-link parser.
 CONTRACT_FIXTURE = (
     REPO_ROOT / "tests" / "fixtures" / "ci" / "pr_closes_check_contract.json"
@@ -174,17 +176,15 @@ def test_pr_data_never_binds_a_logged_step_env_and_comes_from_the_event_path() -
         )
     # The probe reaches the data the only approved way: the event-bound,
     # read-only path, never a logged env: binding.
-    for step_name in MODULE_STEP_NAMES.values():
-        body = _step_body(workflow, "lint", step_name)
-        _require(
-            "GITHUB_EVENT_PATH" in body,
-            f"{step_name}: the probe must read PR data from the event-bound path",
-        )
-        _require(
-            'os.environ["PR_BODY_JSON"] = ' in body or 'PR_BODY_JSON"] =' in body,
-            f"{step_name}: the probe must inject the event-bound body into the "
-            f"module's process env",
-        )
+    probe_text = PROBE_SCRIPT.read_text(encoding="utf-8")
+    _require(
+        "GITHUB_EVENT_PATH" in probe_text,
+        "the probe must read PR data from the event-bound path",
+    )
+    _require(
+        '"PR_BODY_JSON": json.dumps' in probe_text,
+        "the probe must inject the event-bound body into the module's env",
+    )
 
 
 def test_caller_checks_out_only_the_trusted_base_revision() -> None:
@@ -262,9 +262,9 @@ def test_caller_stays_report_only_like_enforce_closes_false() -> None:
             f"an advisory probe must not print an error annotation: {block!r}",
         )
         _require(
-            'exit "$status"' in block,
-            f"a probe must end on the status it measured, not a hard-coded one: "
-            f"{block!r}",
+            "pr_body_lint_status" in block,
+            f"a probe must run through the shared status layer, which owns "
+            f"the exit status: {block!r}",
         )
     declared = [
         (step.get("env") or {})["ENFORCE_CLOSES"]
@@ -1050,7 +1050,12 @@ NOT_IMPORTABLE = "cannot be found as an installed module"
 NO_INTERPRETER = "no python3 interpreter is available"
 MISSING_DEPENDENCY = "a dependency it imports is missing from this runner"
 RAISED_ON_IMPORT = "raised on import"
+RAISED_AT_RUNTIME = "raised while running"
 NO_VERDICT_DATA = "finished without producing any verdict output"
+UNKNOWN_VERDICT = "an unrecognised run is not a pass"
+EVENT_INVALID = "not a usable pull_request event"
+EVENT_MISSING = "event payload path is not set"
+SYSTEM_EXIT_PAYLOAD = "non-integer payload"
 
 #: outcome token -> the phrase that must carry it. Every probe message names
 #: exactly one; two in one message is a state conflated again, and none is the
@@ -1063,7 +1068,12 @@ PROBE_OUTCOMES = {
     "unresolved_module": NOT_IMPORTABLE,
     "missing_dependency": MISSING_DEPENDENCY,
     "import_defect": RAISED_ON_IMPORT,
+    "runtime_defect": RAISED_AT_RUNTIME,
     "no_verdict_data": NO_VERDICT_DATA,
+    "unknown_verdict": UNKNOWN_VERDICT,
+    "event_invalid": EVENT_INVALID,
+    "event_missing": EVENT_MISSING,
+    "module_system_exit": SYSTEM_EXIT_PAYLOAD,
 }
 
 
@@ -1109,8 +1119,8 @@ def _assert_no_outcome(reported: str) -> None:
             f"a healthy module must not claim {outcome!r}: {reported}",
         )
     _require(
-        "state=available" in reported and "verdict=verdict" in reported,
-        f"a healthy module must report state=available verdict=verdict: {reported}",
+        "state=available" in reported and "verdict=pass" in reported,
+        f"a healthy module must report state=available verdict=pass: {reported}",
     )
 
 
@@ -1120,6 +1130,7 @@ def _fake_base_tree(
     source: str | None,
     *,
     init_source: str = "",
+    probe: bool = True,
 ) -> None:
     """Lay out the checked-out base tree the step expects.
 
@@ -1136,6 +1147,17 @@ def _fake_base_tree(
         (package / f"{module.rpartition('.')[2]}.py").write_text(
             source, encoding="utf-8"
         )
+    # The step runs the shared layer by module name, so the fake base tree
+    # carries it exactly as the trusted checkout would. ``probe=False`` models
+    # the pull request that introduces the layer: its base commit predates it.
+    if not probe:
+        return
+    for relative in ("scripts/__init__.py", "scripts/ci/__init__.py"):
+        marker = workdir / relative
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("", encoding="utf-8")
+    probe_path = workdir / "scripts" / "ci" / "pr_body_lint_status.py"
+    probe_path.write_bytes(PROBE_SCRIPT.read_bytes())
 
 
 @pytest.mark.parametrize(
@@ -1168,6 +1190,33 @@ def test_a_missing_base_file_says_the_base_file_is_missing(
         "validator_state=unavailable" in _outputs(tmp_path)
         and "validator_verdict=unverified" in _outputs(tmp_path),
         "a caller must be able to branch on the unavailable state",
+    )
+
+
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+def test_an_absent_shared_layer_is_a_visible_skip_not_a_crash(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+) -> None:
+    """The PR that introduces the layer runs before it is on its base commit."""
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n', probe=False)
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"the bootstrap gap must stay report-only: {reported}{result.stderr}",
+    )
+    _require(
+        "outcome=absent_from_base" in reported and module in reported,
+        f"the bootstrap skip must be typed and name the module: {reported}",
+    )
+    _require(
+        "PASS:" not in reported and "verdict=pass" not in reported,
+        f"the module must not be promoted when the layer is absent: {reported}",
     )
 
 
@@ -1289,35 +1338,44 @@ def test_a_missing_dependency_is_an_environment_fault_not_a_defect(
 
 
 #: The base module is on the base commit and its own code is what fails. That is
-#: a defect to fix, so it must never share a line with the expected skip.
+#: a defect to fix, so it must never share a line with the expected skip. An
+#: import defect is the package refusing to load (or unparsable source); a
+#: runtime defect is code that loaded and then raised. They are different
+#: states with different exit codes.
 IMPORT_DEFECT_FIXTURES = [
     pytest.param(
-        'raise RuntimeError("boom")\n', "RuntimeError: boom", id="raises-at-import"
+        'raise RuntimeError("boom at import")\n',
+        'print("PASS: never reached")\n',
+        "RuntimeError: boom at import",
+        id="package-raises",
     ),
-    pytest.param("def broken(\n", "SyntaxError", id="unparsable-source"),
+    pytest.param("", "def broken(\n", "SyntaxError", id="unparsable-source"),
 ]
 
 
 @pytest.mark.parametrize(
     "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
 )
-@pytest.mark.parametrize("source,fingerprint", IMPORT_DEFECT_FIXTURES)
+@pytest.mark.parametrize("init_source,source,fingerprint", IMPORT_DEFECT_FIXTURES)
 def test_a_module_that_raises_on_import_says_that_instead(
     tmp_path: Path,
     module: str,
     step_name: str,
+    init_source: str,
     source: str,
     fingerprint: str,
 ) -> None:
     """A crashing module is breakage; it must never read as "not vendored yet"."""
-    _fake_base_tree(tmp_path, module, source)
+    _fake_base_tree(tmp_path, module, source, init_source=init_source)
     body = _step_body(_load_workflow(), "lint", step_name)
     result = _run_step_body(body, tmp_path, {})
     reported = result.stdout
     # A crashing module is a fault: non-zero run, advisory verdict (#16960).
+    # The exit code is part of the contract, not only the message.
     _require(
-        result.returncode != 0,
-        f"an import-time crash must not exit 0: {reported}{result.stderr}",
+        result.returncode == 3,
+        f"an import-time crash must exit 3: {result.returncode} "
+        f"{reported}{result.stderr}",
     )
     _assert_only_outcome(reported, "import_defect")
     _require(
@@ -1330,13 +1388,41 @@ def test_a_module_that_raises_on_import_says_that_instead(
     )
 
 
+@pytest.mark.parametrize(
+    "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
+)
+def test_a_module_that_raises_at_runtime_is_a_distinct_nonzero_state(
+    tmp_path: Path,
+    module: str,
+    step_name: str,
+) -> None:
+    """Loaded, then raised: a runtime defect, not an import defect and not a pass."""
+    _fake_base_tree(tmp_path, module, 'raise RuntimeError("boom at runtime")\n')
+    body = _step_body(_load_workflow(), "lint", step_name)
+    result = _run_step_body(body, tmp_path, {})
+    reported = result.stdout
+    _require(
+        result.returncode == 5,
+        f"a runtime crash must exit 5: {result.returncode} {reported}{result.stderr}",
+    )
+    _assert_only_outcome(reported, "runtime_defect")
+    _require(
+        "RuntimeError: boom at runtime" not in reported,
+        f"the raw runtime error must stay out of the routine log: {reported}",
+    )
+    _require(
+        "RuntimeError: boom at runtime" in _detail(tmp_path, module),
+        "the runtime error must be kept locally",
+    )
+
+
 #: Positive controls. The new strictness must not be satisfiable by refusing
 #: everything: a module that imports cleanly -- with and without a resolvable
 #: dependency of its own -- runs, and the probe stays silent about it.
 HEALTHY_SOURCES = [
-    pytest.param('print("MODULE RAN")\n', id="no-imports"),
+    pytest.param('print("PASS: MODULE RAN")\n', id="no-imports"),
     pytest.param(
-        'import json\n\nprint("MODULE RAN", json.dumps({"verdict": "ok"}))\n',
+        'import json\n\nprint("PASS: MODULE RAN", json.dumps({"verdict": "ok"}))\n',
         id="resolvable-dependency",
     ),
 ]
@@ -1361,8 +1447,8 @@ def test_a_working_module_runs_and_reports_no_skip(
         f"the vendored module must run clean: {result.stdout}{result.stderr}",
     )
     _require(
-        "state=available" in result.stdout and "verdict=verdict" in result.stdout,
-        f"a working module's verdict data must read available/verdict: {result.stdout}",
+        "state=available" in result.stdout and "verdict=pass" in result.stdout,
+        f"a working module's verdict data must read available/pass: {result.stdout}",
     )
     # The module ran and produced verdict data, so the record is a verdict -- but
     # the module's raw output is payload and must be redacted from the log and
@@ -1444,8 +1530,8 @@ IMPORT_FAULTS = [
     pytest.param(
         "",
         'raise RuntimeError("boom")\n',
-        "import_defect",
-        id="import-defect",
+        "runtime_defect",
+        id="runtime-defect",
     ),
 ]
 
@@ -1483,24 +1569,26 @@ def test_an_import_fault_is_never_exit_zero(
     )
 
 
-#: The two run failures the shell can observe: the module ends the process with
-#: its own non-zero status, or the probe dies without writing a record.
+#: The two run failures the reporter can observe: the module ends the child with
+#: its own non-zero status, or the child dies silently and the reporter has to
+#: type the absence itself.
 RUN_FAILURES = [
-    pytest.param("import sys\n\nsys.exit(7)\n", "module_nonzero_exit", id="exit-7"),
-    pytest.param("import os\n\nos._exit(0)\n", "no_terminal_record", id="dead-probe"),
+    pytest.param("import sys\n\nsys.exit(7)\n", "module_nonzero_exit", 7, id="exit-7"),
+    pytest.param("import os\n\nos._exit(0)\n", "no_verdict_data", 3, id="dead-probe"),
 ]
 
 
 @pytest.mark.parametrize(
     "module,step_name", sorted(MODULE_STEP_NAMES.items()), ids=sorted(MODULE_STEP_NAMES)
 )
-@pytest.mark.parametrize("source,outcome", RUN_FAILURES)
+@pytest.mark.parametrize("source,outcome,exit_code", RUN_FAILURES)
 def test_a_run_failure_is_its_own_nonzero_record(
     tmp_path: Path,
     module: str,
     step_name: str,
     source: str,
     outcome: str,
+    exit_code: int,
 ) -> None:
     """A run that never produced a verdict is a failure, not a green silence."""
     _fake_base_tree(tmp_path, module, source)
@@ -1508,8 +1596,8 @@ def test_a_run_failure_is_its_own_nonzero_record(
     result = _run_step_body(body, tmp_path, {})
     record = _record_line(result.stdout)
     _require(
-        result.returncode != 0,
-        f"a run failure must not exit 0: {result.returncode} {record}",
+        result.returncode == exit_code,
+        f"a run failure must exit {exit_code}: {result.returncode} {record}",
     )
     _require(
         f"state=unavailable outcome={outcome} verdict=unverified" in record,
@@ -1517,7 +1605,7 @@ def test_a_run_failure_is_its_own_nonzero_record(
     )
     _require(
         "state=available" not in result.stdout
-        or "outcome=ran verdict=verdict" not in result.stdout,
+        or "outcome=ran verdict=pass" not in result.stdout,
         f"a run failure is never a verdict: {result.stdout}",
     )
 
@@ -1531,7 +1619,7 @@ def test_the_three_terminal_outcomes_are_three_distinct_records(
     body = _step_body(_load_workflow(), "lint", step_name)
 
     scenarios = {
-        "verdict": ("print('VERDICT DATA')\n", ""),
+        "verdict": ("print('PASS: VERDICT DATA')\n", ""),
         "fault": ('raise RuntimeError("boom")\n', ""),
         "run-failure": ("import os\n\nos._exit(0)\n", ""),
     }
@@ -1547,16 +1635,16 @@ def test_the_three_terminal_outcomes_are_three_distinct_records(
         f"two terminal outcomes share one record: {records}",
     )
     _require(
-        "state=available outcome=ran verdict=verdict" in records["verdict"],
-        f"the verdict record must be available/ran/verdict: {records['verdict']}",
+        "state=available outcome=ran verdict=pass" in records["verdict"],
+        f"the verdict record must be available/ran/pass: {records['verdict']}",
     )
     _require(
-        "state=unavailable outcome=import_defect verdict=unverified"
+        "state=unavailable outcome=runtime_defect verdict=unverified"
         in records["fault"],
         f"the fault record must be typed unavailable: {records['fault']}",
     )
     _require(
-        "state=unavailable outcome=no_terminal_record verdict=unverified"
+        "state=unavailable outcome=no_verdict_data verdict=unverified"
         in records["run-failure"],
         f"the run-failure record must be typed unavailable: {records['run-failure']}",
     )
@@ -1565,7 +1653,7 @@ def test_the_three_terminal_outcomes_are_three_distinct_records(
 def test_a_real_verdict_is_the_only_zero_exit(tmp_path: Path) -> None:
     """Positive control: the happy path stays green, so the rule is not 'fail'."""
     module = "shared_scripts.pr_closing_ref"
-    _fake_base_tree(tmp_path, module, 'print("VERDICT DATA")\n')
+    _fake_base_tree(tmp_path, module, 'print("PASS: VERDICT DATA")\n')
     body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
     result = _run_step_body(body, tmp_path, {})
     _require(
@@ -1573,8 +1661,8 @@ def test_a_real_verdict_is_the_only_zero_exit(tmp_path: Path) -> None:
         f"a real verdict must exit 0: {result.returncode} {result.stdout}",
     )
     _require(
-        "state=available outcome=ran verdict=verdict" in _record_line(result.stdout),
-        f"the happy path must read available/ran/verdict: {result.stdout}",
+        "state=available outcome=ran verdict=pass" in _record_line(result.stdout),
+        f"the happy path must read available/ran/pass: {result.stdout}",
     )
 
 
@@ -1599,58 +1687,65 @@ def test_availability_and_policy_are_two_labels_not_one(tmp_path: Path) -> None:
     )
 
 
-#: The readiness contract as it appears in the step body: a bash function, so
-#: the test executes the deployed text instead of restating its cases.
-_VERDICT_FOR = re.compile(r"verdict_for\(\) \{.*?\n\}", re.DOTALL)
-
-
-def _verdict_contract(tmp_path: Path, state: str) -> subprocess.CompletedProcess[str]:
-    if BASH is None:
-        pytest.skip("bash is unavailable on this host")
-    match = _VERDICT_FOR.search(_probe_body())
-    if match is None:
-        pytest.fail("the step body must define the readiness contract")
-    script = tmp_path / "contract.sh"
-    script.write_text(
-        f"set -e\n{match.group(0)}\nverdict_for '{state}'\n", encoding="utf-8"
-    )
-    return subprocess.run(
-        [BASH, "--noprofile", "--norc", "-e", str(script)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-
-def _probe_body() -> str:
+#: The verdict vocabulary is a contract: a recognised terminal line is the only
+#: shape that can promote a run, and PASS/REPORT are the only zero-exit labels.
+@pytest.mark.parametrize(
+    "output,verdict",
+    [("PASS: fine\n", "pass"), ("REPORT: advisory\n", "report")],
+)
+def test_a_recognised_verdict_is_typed(
+    tmp_path: Path, output: str, verdict: str
+) -> None:
     module = "shared_scripts.pr_closing_ref"
-    return _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    _fake_base_tree(tmp_path, module, f"print({output!r})\n")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 0,
+        f"a recognised verdict exits 0: {result.returncode} {result.stdout}",
+    )
+    _require(
+        f"state=available outcome=ran verdict={verdict}" in _record_line(result.stdout),
+        f"{output!r} must be typed {verdict}: {result.stdout}",
+    )
 
 
 @pytest.mark.parametrize(
-    "state,expected",
-    [("available", "verdict"), ("unavailable", "unverified")],
+    "source",
+    [
+        pytest.param('print("MAYBE: not a verdict")\n', id="unknown-label"),
+        pytest.param('print("PASS: one")\nprint("REPORT: two")\n', id="two-terminals"),
+        pytest.param('print("FAIL: no exit")\n', id="fail-without-its-exit"),
+    ],
 )
-def test_readiness_has_one_verdict_per_state(
-    tmp_path: Path, state: str, expected: str
+def test_nonblank_output_without_one_valid_verdict_is_unavailable(
+    tmp_path: Path, source: str
 ) -> None:
-    result = _verdict_contract(tmp_path, state)
+    """Nonblank text is not a verdict: the old rule promoted any output."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, source)
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
     _require(
-        result.returncode == 0 and result.stdout.strip() == expected,
-        f"{state} must be {expected!r}: {result.stdout}{result.stderr}",
+        result.returncode == 3,
+        f"an unrecognised run must exit 3: {result.returncode} {result.stdout}",
+    )
+    _require(
+        "state=available" not in result.stdout,
+        f"nonblank text must never be promoted to a verdict: {result.stdout}",
     )
 
 
-def test_an_unknown_readiness_state_is_an_error(tmp_path: Path) -> None:
-    result = _verdict_contract(tmp_path, "maybe")
+def test_a_fail_verdict_keeps_its_own_exit(tmp_path: Path) -> None:
+    """FAIL is a recognised verdict only together with its non-zero exit."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("FAIL: enforced")\nraise SystemExit(1)\n')
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(result.returncode == 1, f"FAIL's exit must survive: {result.stdout}")
     _require(
-        result.returncode != 0,
-        f"an unknown state must be an error, not a guessed verdict: {result.stdout}",
-    )
-    _require(
-        "unknown validator readiness state" in result.stderr,
-        f"the error must name the state: {result.stderr}",
+        "state=available outcome=ran verdict=fail" in _record_line(result.stdout),
+        f"FAIL with exit 1 is a typed verdict: {result.stdout}",
     )
 
 
@@ -1698,21 +1793,17 @@ def test_a_keyboard_interrupt_is_control_flow_not_a_swallowed_skip(
 
 def test_the_probe_catches_no_control_flow_exception() -> None:
     """`except BaseException` swallowed SystemExit/KeyboardInterrupt (#16960)."""
-    workflow = _load_workflow()
-    for step_name in MODULE_STEP_NAMES.values():
-        body = _step_body(workflow, "lint", step_name)
-        _require(
-            "except BaseException" not in body,
-            f"{step_name}: the probe must not catch BaseException, which "
-            f"swallows control flow",
-        )
-        # The only handled exceptions are ordinary probe faults (Exception) and
-        # a clean module exit; a non-zero SystemExit is re-raised so it is not
-        # disguised as success.
-        _require(
-            "except Exception" in body and "raise" in body,
-            f"{step_name}: control flow must propagate while faults are typed",
-        )
+    text = PROBE_SCRIPT.read_text(encoding="utf-8")
+    _require(
+        "except BaseException" not in text,
+        "the probe must not catch BaseException, which swallows control flow",
+    )
+    # SystemExit is read (clean exit vs typed payload) and ordinary faults are
+    # typed; KeyboardInterrupt is deliberately not caught.
+    _require(
+        "except SystemExit" in text and "except Exception" in text,
+        "the probe must type faults while leaving control flow visible",
+    )
 
 
 def test_pr_payload_and_runner_path_never_reach_the_routine_log(
@@ -1720,8 +1811,12 @@ def test_pr_payload_and_runner_path_never_reach_the_routine_log(
 ) -> None:
     """No path, payload or pull-request field may appear in the routine log."""
     module = "shared_scripts.pr_closing_ref"
-    # A verbose linter that echoes the PR body it was handed.
-    _fake_base_tree(tmp_path, module, 'import os\nprint(os.environ["PR_BODY_JSON"])\n')
+    # A verbose linter that echoes the PR body it was handed, as a verdict.
+    _fake_base_tree(
+        tmp_path,
+        module,
+        'import os\nprint("PASS: saw " + os.environ["PR_BODY_JSON"])\n',
+    )
     event = tmp_path / "canary-event.json"
     event.write_text(
         json.dumps(
@@ -1771,17 +1866,164 @@ def test_pr_payload_and_runner_path_never_reach_the_routine_log(
 
 def test_the_probe_never_discards_the_import_error() -> None:
     """`2>/dev/null` on the import probe is what hid all three states."""
+    text = PROBE_SCRIPT.read_text(encoding="utf-8")
+    _require(
+        'python3 -c "import' not in text,
+        "the swallow-everything import probe is back",
+    )
+    _require(
+        "2>/dev/null" not in text,
+        "an error path in the probe is silenced again",
+    )
+
+
+# --- Awkward inputs and the local-diagnostics boundary ---------------------
+
+
+def test_a_string_system_exit_payload_is_captured_and_redacted(
+    tmp_path: Path,
+) -> None:
+    """A non-integer SystemExit is payload: typed, local, never raw in the log."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'raise SystemExit("boom at " + __file__)\n')
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 4,
+        f"a non-integer SystemExit payload must exit 4: {result.returncode} "
+        f"{result.stdout}{result.stderr}",
+    )
+    _assert_only_outcome(result.stdout, "module_system_exit")
+    _require(
+        "boom at" not in result.stdout + _summary(tmp_path),
+        f"the payload must stay out of the log and summary: {result.stdout}",
+    )
+    detail = _detail(tmp_path, module)
+    _require("boom at" in detail, f"the payload must be kept locally: {detail}")
+    _require(
+        str(tmp_path) not in detail and "/pr-body-lint/" not in detail,
+        f"the local detail must not carry an absolute runner path: {detail}",
+    )
+
+
+def test_a_diagnostic_emitted_before_the_module_runs_is_captured(
+    tmp_path: Path,
+) -> None:
+    """Package-import diagnostics happen before the module body; capture them."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(
+        tmp_path,
+        module,
+        'print("PASS: ok")\n',
+        init_source=('import sys\nprint("EARLY DIAG " + __file__, file=sys.stderr)\n'),
+    )
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(
+        result.returncode == 0,
+        f"an early diagnostic is not a fault: {result.returncode} {result.stdout}",
+    )
+    _require(
+        "EARLY DIAG" not in result.stdout + _summary(tmp_path),
+        f"the early diagnostic must not reach the log: {result.stdout}",
+    )
+    detail = _detail(tmp_path, module)
+    _require(
+        "EARLY DIAG" in detail,
+        f"the early diagnostic must be captured locally: {detail}",
+    )
+    _require(
+        str(tmp_path) not in detail and "/pr-body-lint/" not in detail,
+        f"the captured diagnostic must be redacted: {detail}",
+    )
+
+
+@pytest.mark.parametrize(
+    "payload,outcome",
+    [
+        pytest.param(None, "event_missing", id="no-such-file"),
+        pytest.param("{not json", "event_invalid", id="malformed-json"),
+        pytest.param("{}", "event_invalid", id="empty-object"),
+        pytest.param('{"pull_request": []}', "event_invalid", id="wrong-shape"),
+    ],
+)
+def test_a_failed_event_read_is_an_error_not_an_empty_payload(
+    tmp_path: Path, payload: str | None, outcome: str
+) -> None:
+    """An empty event must not silently satisfy a check a real payload fails."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(
+        tmp_path,
+        module,
+        'import os\n\nassert os.environ["PR_BODY_JSON"]\nprint("PASS: ok")\n',
+    )
+    event = tmp_path / "payload.json"
+    if payload is None:
+        event = tmp_path / "missing.json"
+    else:
+        event.write_text(payload, encoding="utf-8")
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {"GITHUB_EVENT_PATH": str(event)})
+    _require(
+        result.returncode == 3,
+        f"an unusable event is a probe fault: {result.returncode} {result.stdout}",
+    )
+    _assert_only_outcome(result.stdout, outcome)
+
+
+def test_the_local_detail_file_is_bounded(tmp_path: Path) -> None:
+    """A chatty module cannot grow the runner workspace without a limit."""
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: " + "x" * (200 * 1024))\n')
+    body = _step_body(_load_workflow(), "lint", MODULE_STEP_NAMES[module])
+    result = _run_step_body(body, tmp_path, {})
+    _require(result.returncode == 0, f"the verdict still stands: {result.stdout}")
+    detail = _detail(tmp_path, module)
+    _require(
+        "detail truncated at" in detail,
+        "the detail file must say it was truncated",
+    )
+    _require(
+        len(detail.encode("utf-8")) < 70_000,
+        f"the detail file must stay near its 64 KiB bound: {len(detail)} chars",
+    )
+
+
+def _step(workflow: dict[Any, Any], job_id: str, step_name: str) -> dict[Any, Any]:
+    for step in _steps(workflow["jobs"][job_id]):
+        if step.get("name") == step_name:
+            return step
+    pytest.fail(f"job {job_id!r} has no step named {step_name!r}")
+
+
+def test_local_diagnostics_are_removed_at_the_end_of_the_job(
+    tmp_path: Path,
+) -> None:
+    """The retention boundary is explicit: job-scoped, then removed."""
     workflow = _load_workflow()
-    for step_name in MODULE_STEP_NAMES.values():
-        body = _step_body(workflow, "lint", step_name)
-        _require(
-            'python3 -c "import' not in body,
-            f"{step_name}: the swallow-everything import probe is back",
-        )
-        _require(
-            "2>/dev/null" not in body,
-            f"{step_name}: an error path in this step is silenced again",
-        )
+    module = "shared_scripts.pr_closing_ref"
+    _fake_base_tree(tmp_path, module, 'print("PASS: ok")\n')
+    probe = _step_body(workflow, "lint", MODULE_STEP_NAMES[module])
+    _run_step_body(probe, tmp_path, {})
+    detail_dir = tmp_path / "runner_temp" / "pr-body-lint"
+    _require(detail_dir.is_dir(), "the probe must have written local diagnostics")
+    cleanup = _step(workflow, "lint", "Remove local diagnostics")
+    _require(
+        str(cleanup.get("if")) == "always()",
+        "cleanup must run even when the probe failed",
+    )
+    result = _run_step_body(
+        _step_body(workflow, "lint", "Remove local diagnostics"), tmp_path, {}
+    )
+    _require(result.returncode == 0, f"cleanup must succeed: {result.stderr}")
+    _require(
+        not detail_dir.exists(),
+        "the local diagnostics must not outlive the job",
+    )
+    _require(
+        str(tmp_path) not in result.stdout + result.stderr,
+        f"cleanup must not echo the runner path: {result.stdout}{result.stderr}",
+    )
 
 
 def test_the_two_module_steps_share_one_probe_body() -> None:

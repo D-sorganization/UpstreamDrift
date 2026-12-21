@@ -21,18 +21,30 @@ it into the log; instead the probe reads them from `$GITHUB_EVENT_PATH` (the
 event-bound, read-only source) and injects them into the module's process env at
 runtime. Read-only `contents` permission, no secrets, and every validator verdict
 is a warning, never a failing check; the only failing step is the runner refusal
-below, before anything is checked out. Each module probe ends in a single terminal
-structured record and a separate policy line: `state=available verdict=verdict`
-only when the module actually ran **and produced verdict data**, otherwise
-`state=unavailable verdict=unverified` with one outcome code (`absent_from_base`
-for no file on the base commit, `no_interpreter`, `unresolved_module`,
-`missing_dependency`, `import_defect`, `no_verdict_data`). A module fault is
-typed unavailable, never success; a SystemExit or KeyboardInterrupt is control
-flow the probe re-raises rather than swallowing. Unavailable is never worded as a
-pass, and the runner-local path, the module's raw stdout/stderr and any exception
-text are kept only in a runner-local detail file — the log carries bounded,
-payload-free tokens and a stable `detail_ref=` basename, never the path or the
-pull-request fields (#16960). Hosted execution is an explicit
+below, before anything is checked out. The probe itself is one shared layer,
+`scripts/ci/pr_body_lint_status.py`, used by both module steps; it runs the
+module in a child process, so `os._exit`, a signal or a hang cannot take the
+reporter down, and the child's diagnostics are captured from process start.
+Each probe ends in a single terminal structured record and a separate policy
+line: `state=available outcome=ran verdict=pass|report` only for one recognised
+terminal `PASS:`/`REPORT:` line, otherwise `state=unavailable verdict=unverified`
+with one outcome code (`absent_from_base` for no file on the base commit,
+`no_interpreter`, `unresolved_module`, `missing_dependency`, `import_defect`,
+`runtime_defect`, `no_verdict_data`, `unknown_verdict`, `ambiguous_verdict`,
+`verdict_exit_mismatch`, `module_nonzero_exit`, `module_system_exit`,
+`event_missing`/`event_unreadable`/`event_invalid`, `unknown_validator`,
+`module_timeout`, `fault_record_invalid`). Nonblank output with no recognised
+verdict is `unknown_verdict`, never a pass; a `FAIL:` verdict is reported as
+`verdict=fail` with the module's own exit. Exit semantics: `0` for a recognised
+PASS/REPORT or an expected `absent_from_base` skip, the module's own non-zero
+status preserved, `3` probe fault, `4` non-integer SystemExit payload, `5`
+runtime defect, `6` timeout. Unavailable is never worded as a pass, and the
+runner-local path, the module's raw stdout/stderr and any exception text are kept
+only in `$RUNNER_TEMP/pr-body-lint`, bounded to 64 KiB per module; an
+`if: always()` cleanup step removes that directory at the end of the job and it
+is never uploaded as an artifact — the log carries bounded, payload-free tokens
+and a stable `detail_ref=` basename, never the path or the pull-request fields,
+so the payload lives for the lifetime of the job only (#16960). Hosted execution is an explicit
 `CI_RUNNER_MODE=hosted` opt-in (#16993 decision shape); an unset or unknown value
 fails the first step, before the checkout, naming the accepted values -- the
 selector never routes hosted implicitly. ✅ Safe (report-only validator;
