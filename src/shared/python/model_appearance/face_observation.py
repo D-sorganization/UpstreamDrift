@@ -25,10 +25,11 @@ per keypoint) and its declared checkpoint provenance travel with the wiring as
 :class:`DetectorTopology` and :class:`DetectorAsset`; readers ask for them
 instead of assuming the Face Landmarker default or re-deriving the pin later.
 Both are caller declarations — what the wiring says the detector was
-configured with — not receipts of what executed: the execution claim is the
-separate :class:`DetectorRunReceipt`, constructable only through
-:func:`bind_detector_run`, the ingress where a future detector run reports the
-artifact it actually loaded.
+configured with — not receipts of what executed. :class:`DetectorRunReceipt`
+records only that a declaration and caller-supplied observed metadata agree
+field-for-field (see :func:`bind_detector_run`); this module observed no
+detector execution, and direct construction of the receipt is possible and
+proves nothing beyond that agreement.
 
 No detector, image, checkpoint or GPL/AGPL code is imported or read: the
 caller's arrays are numeric observations, and every failure is a ``ValueError``
@@ -39,7 +40,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from numbers import Integral, Real
+from numbers import Integral, Rational, Real
 from typing import Sequence
 
 import numpy as np
@@ -206,6 +207,18 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
         if isinstance(element, Integral):
             integers.append(int(element))
             continue
+        if isinstance(element, Rational):
+            # Decide integrality on the exact value, never its float image:
+            # Fraction(2**53 + 1, 2**53) rounds to 1.0 in binary float.
+            if element.denominator != 1:
+                if not (-(2**63) <= element <= 2**63 - 1):
+                    raise ValueError(f"{name} holds a value outside the int64 range")
+                raise ValueError(
+                    f"{name} must be exactly integral; refusing to truncate "
+                    "a fractional element"
+                )
+            integers.append(int(element))
+            continue
         try:
             magnitude = float(element)
         except OverflowError as error:
@@ -262,9 +275,9 @@ class DetectorAsset:
     The wiring carries the declared artifact id, version pin and digest, so a
     reader knows which checkpoint the caller says produced the landmarks instead
     of re-inferring the pin later. A declaration is not an execution receipt: it
-    never proves which model actually ran. That claim belongs to
-    :class:`DetectorRunReceipt`, constructed only at the detector ingress by
-    :func:`bind_detector_run`.
+    never proves which model actually ran. :class:`DetectorRunReceipt`
+    records caller-supplied metadata agreement at :func:`bind_detector_run`;
+    it is not proof that any model ran.
     """
 
     artifact_id: str
@@ -307,13 +320,13 @@ def pinned_landmarker_asset() -> DetectorAsset:
 
 @dataclass(frozen=True)
 class ObservedDetectorArtifact:
-    """What a detector run itself reported about the artifact it loaded.
+    """Caller-supplied metadata claiming to report an artifact a run loaded.
 
-    The observed half of the declaration/receipt split. Built only at a
-    detector ingress, from the loaded bundle: the id and version the process
-    read and the sha256 of the bytes actually loaded. An observation is free to
-    name an artifact outside the canonical registry — refusing a declaration
-    that did not come true is exactly the receipt's job.
+    The observed half of the declaration/agreement split. This module did not
+    observe any run: callers fill these fields (id, version, sha256) with
+    whatever they supply, and nothing here verifies that a bundle was loaded.
+    An observation is free to name an artifact outside the canonical
+    registry — refusing a declaration it disagrees with is the receipt's job.
     """
 
     artifact_id: str
@@ -331,18 +344,20 @@ class ObservedDetectorArtifact:
             or not set(self.sha256) <= _SHA256_DIGITS
         ):
             raise ValueError(
-                "an observed artifact needs the sha256 of the bytes actually "
-                "read, as 64 lowercase hex digits"
+                "an observed artifact needs a caller-supplied sha256, "
+                "as 64 lowercase hex digits"
             )
 
 
 @dataclass(frozen=True)
 class DetectorRunReceipt:
-    """Proof, taken at a detector ingress, that a run loaded its declared asset.
+    """Record that a declaration and caller-supplied observed metadata agree.
 
-    The only carrier of the execution claim: ``observed`` must match every
-    field of ``declared``, digest included. A mismatch refusal names the
-    failed field and never echoes the raw ids or digests.
+    Not proof that any execution occurred or loaded anything: both halves are
+    caller-built dataclasses, direct construction is possible, and the
+    agreement checked here is field-for-field only — ``observed`` must match
+    every field of ``declared``, digest included. A mismatch refusal names
+    the failed field and never echoes the raw ids or digests.
     """
 
     declared: DetectorAsset
@@ -368,12 +383,12 @@ class DetectorRunReceipt:
 def bind_detector_run(
     declared: DetectorAsset, observed: ObservedDetectorArtifact
 ) -> DetectorRunReceipt:
-    """The detector-ingress seam where a declared asset can become a receipt.
+    """Record agreement between a declaration and caller-supplied metadata.
 
-    When the inference slice deferred by #16719 lands, the loader builds
-    ``observed`` from the bundle it actually loaded and calls this once per
-    detector construction. A declaration that cannot produce a receipt here
-    stays a declaration: nothing else in this module upgrades it.
+    The named seam a future detector ingress should call once per detector
+    construction; it performs no observation itself. Calling it (or
+    constructing :class:`DetectorRunReceipt` directly) proves only that the
+    two caller-built values agree field-for-field.
     """
     return DetectorRunReceipt(declared, observed)
 
@@ -469,7 +484,8 @@ class AlignedView:
     the detector was built from; it is carried from
     :class:`LandmarkCorrespondence`, not guessed from the packaged manifest
     here. It states what the wiring declares, not — by itself — what executed;
-    the execution claim is :class:`DetectorRunReceipt`, bound at the ingress.
+    :class:`DetectorRunReceipt` records only caller-supplied metadata
+    agreement, not an observed execution.
     """
 
     points: Array

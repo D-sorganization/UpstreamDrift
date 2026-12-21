@@ -522,6 +522,7 @@ def test_an_occluded_row_is_normalized_to_nan_by_every_reader(
         (np.array([0, 2, 4], dtype=np.int32), [0, 2, 4]),
         ([0, 2.0, 4.0], [0, 2, 4]),
         (np.array([0.0, 2.0, 4.0]), [0, 2, 4]),
+        ([0, Fraction(2, 1), 4], [0, 2, 4]),
     ],
 )
 def test_correspondence_accepts_exactly_integral_indices(indices, expected) -> None:
@@ -542,6 +543,10 @@ def test_correspondence_accepts_exactly_integral_indices(indices, expected) -> N
         ([0, "2", 4], "str"),
         (np.array([0, "2", 4]), "str"),
         ([0, Fraction(3, 2), 4], "integral"),
+        # Rounds to exactly 1.0 in binary float; exact integrality must refuse it.
+        ([0, Fraction(2**53 + 1, 2**53), 4], "integral"),
+        ([0, Fraction(10**17 + 1, 10**17), 4], "integral"),
+        ([0, Fraction(2**53 - 1, 2**53), 4], "integral"),
     ],
 )
 def test_correspondence_refuses_a_nonintegral_or_untyped_index(
@@ -777,3 +782,31 @@ def test_a_receipt_only_binds_the_two_halves_of_the_claim() -> None:
             DetectorAsset("mediapipe_face_landmarker", "pin-1", "b" * 64),
             ("mediapipe_face_landmarker", "pin-1", "b" * 64),
         )  # type: ignore[arg-type]
+
+
+def test_the_receipt_wording_claims_no_observed_execution() -> None:
+    """Forged-record guard: docs say caller-supplied agreement, never proof of a run.
+
+    Direct construction succeeds (both halves are caller-built), so no
+    wording may claim the receipt is constructable only through
+    ``bind_detector_run`` or proves a detector loaded anything.
+    """
+    import src.shared.python.model_appearance.face_observation as module
+
+    for doc in (
+        module.__doc__,
+        DetectorRunReceipt.__doc__,
+        ObservedDetectorArtifact.__doc__,
+        bind_detector_run.__doc__,
+    ):
+        text = (doc or "").lower()
+        assert "constructable only" not in text
+        assert "constructed only" not in text
+    assert "caller-supplied" in (DetectorRunReceipt.__doc__ or "").lower()
+    assert "not proof" in (DetectorRunReceipt.__doc__ or "").lower()
+    declared = DetectorAsset("mediapipe_face_landmarker", "pin-1", "b" * 64)
+    direct = DetectorRunReceipt(
+        declared,
+        ObservedDetectorArtifact("mediapipe_face_landmarker", "pin-1", "b" * 64),
+    )
+    assert direct.declared is declared
