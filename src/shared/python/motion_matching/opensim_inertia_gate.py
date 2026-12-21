@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 
@@ -43,6 +43,7 @@ _MAX_PEAK_M = 0.060
 _MAX_DEPTH = 8
 _SCALE_MIN = 0.5
 _SCALE_MAX = 2.0
+_LONG_AXES: tuple[str, str, str] = ("x", "y", "z")
 
 
 class OpenSimInertiaGateError(ValueError):
@@ -140,21 +141,36 @@ def _freeze(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def _long_axis_index(axis: object) -> int:
+    if not isinstance(axis, str) or axis not in _LONG_AXES:
+        raise InertiaNumericHygieneError(
+            f"long_axis must be one of {_LONG_AXES}, got {axis!r}"
+        )
+    return _LONG_AXES.index(axis)
+
+
 @dataclass(frozen=True, slots=True)
 class SegmentInertiaSpec:
-    """Reference (unscaled) segment. Arrays are copied and frozen."""
+    """Reference (unscaled) segment. Arrays are copied and frozen.
+
+    ``length_m`` is the segment extent along ``long_axis`` (default ``"z"``), so
+    scaling multiplies it by the scale factor of that axis, not always by
+    ``s[2]`` (#16985).
+    """
 
     name: str
     mass_kg: float
     length_m: float
     com_m: np.ndarray
     inertia_com_kgm2: np.ndarray
+    long_axis: Literal["x", "y", "z"] = "z"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "com_m", _array(self.com_m, (3,)))
         object.__setattr__(
             self, "inertia_com_kgm2", _array(self.inertia_com_kgm2, (3, 3))
         )
+        _long_axis_index(self.long_axis)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,11 +197,32 @@ class ScaledSegmentRecord:
 
 @dataclass(frozen=True, slots=True)
 class ScaledInertiaBundle:
+    """Scaled segments plus the whole-body aggregate (#16985).
+
+    ``model_com_m`` is the mass-weighted COM of the scaled segments,
+    ``model_com_drift_m`` is that COM minus the reference (unscaled) model COM,
+    and ``model_inertia_com_kgm2`` is the whole-body inertia about
+    ``model_com_m``. The aggregate is required: a bundle cannot be built without
+    it, and a non-finite or misshaped value is refused rather than stored.
+    """
+
     segments: tuple[ScaledSegmentRecord, ...]
     total_mass_kg: float
     density_factor: float
     frame_id: str
     receipt_sha256: str
+    model_com_m: np.ndarray
+    model_com_drift_m: np.ndarray
+    model_inertia_com_kgm2: np.ndarray
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "model_com_m", _array(self.model_com_m, (3,)))
+        object.__setattr__(
+            self, "model_com_drift_m", _array(self.model_com_drift_m, (3,))
+        )
+        object.__setattr__(
+            self, "model_inertia_com_kgm2", _array(self.model_inertia_com_kgm2, (3, 3))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +300,15 @@ def _scaled_inertia(
 def _steiner(inertia_com: np.ndarray, mass: float, com: np.ndarray) -> np.ndarray:
     term = float(com @ com) * np.eye(3) - np.outer(com, com)
     return _freeze(0.5 * ((inertia_com + mass * term) + (inertia_com + mass * term).T))
+
+
+def _steiner_to_com(
+    inertia_origin: np.ndarray, mass: float, com: np.ndarray
+) -> np.ndarray:
+    """Second Steiner step: move an about-origin inertia to ``com``."""
+    term = float(com @ com) * np.eye(3) - np.outer(com, com)
+    shifted = inertia_origin - mass * term
+    return _freeze(0.5 * (shifted + shifted.T))
 
 
 def _frame_units(
@@ -344,7 +390,8 @@ def scale_segments_mass_inertia(
             ScaledSegmentRecord(
                 name=ref.name,
                 mass_kg=mass,
-                length_m=float(ref.length_m) * float(s[2]),
+                length_m=float(ref.length_m)
+                * float(s[_long_axis_index(ref.long_axis)]),
                 scale_xyz=(float(s[0]), float(s[1]), float(s[2])),
                 com_m=com,
                 inertia_com_kgm2=inertia_com,
@@ -357,6 +404,19 @@ def scale_segments_mass_inertia(
             "scaled masses do not conserve target mass"
         )
     ensure(abs(total - target) <= 1e-9 * target, "mass conservation")
+    ref_moment = np.zeros(3, dtype=np.float64)
+    ref_mass = 0.0
+    for ref in refs:
+        ref_mass += float(ref.mass_kg)
+        ref_moment += float(ref.mass_kg) * np.asarray(ref.com_m, dtype=np.float64)
+    scaled_moment = np.zeros(3, dtype=np.float64)
+    origin_inertia = np.zeros((3, 3), dtype=np.float64)
+    for record in records:
+        scaled_moment += record.mass_kg * record.com_m
+        origin_inertia += record.inertia_origin_kgm2
+    model_com = _array(scaled_moment / total, (3,))
+    model_com_drift = _array(model_com - ref_moment / ref_mass, (3,))
+    model_inertia = _array(_steiner_to_com(origin_inertia, total, model_com), (3, 3))
     payload = [
         [
             r.name,
@@ -372,7 +432,16 @@ def scale_segments_mass_inertia(
     receipt = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return ScaledInertiaBundle(tuple(records), total, alpha, frame_id, receipt)
+    return ScaledInertiaBundle(
+        tuple(records),
+        total,
+        alpha,
+        frame_id,
+        receipt,
+        model_com_m=model_com,
+        model_com_drift_m=model_com_drift,
+        model_inertia_com_kgm2=model_inertia,
+    )
 
 
 def verify_scaled_segment_consistency(
@@ -423,7 +492,7 @@ def verify_scaled_segment_consistency(
         math.isclose(float(cand.mass_kg), exp_mass, rel_tol=rt, abs_tol=atol)
         and math.isclose(
             float(cand.length_m),
-            float(ref.length_m) * float(scale[2]),
+            float(ref.length_m) * float(scale[_long_axis_index(ref.long_axis)]),
             rel_tol=rt,
             abs_tol=atol,
         )
