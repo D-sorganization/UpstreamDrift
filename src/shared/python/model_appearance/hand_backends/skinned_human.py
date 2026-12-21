@@ -71,10 +71,12 @@ from src.shared.python.model_appearance.hand_backends.posing import (
     curl_to_contact,
     cylinder_distance,
     flat_hand_rotation,
+    inset_distance,
     rigid,
     SeatLimits,
     seat_on_obstacle,
     skin_distance,
+    tapered_grip_obstacle,
     wrap_to_contact,
 )
 from src.shared.python.model_appearance.hand_backends.skinned_targets import (
@@ -856,10 +858,15 @@ def _right_hand_setup(
     spec: GripSpec,
     side: HandSide,
     grip_radius_m: float,
+    below_butt_m: float,
     settings: SkinnedHumanSettings,
     pair: _Scene | None,
 ) -> _RightHandSetup:
-    """Size and arch the hand for ``side`` and build its grip obstacles."""
+    """Size and arch the hand for ``side`` and build its grip obstacles.
+
+    ``below_butt_m`` is where the hand origin sits below the butt, which
+    places the butt cap when the grip profile is the obstacle.
+    """
     paired = pair is not None
     size = spec.hand_size
     solve, skin = _sized_assets(size.length_m, size.breadth_m, settings)
@@ -873,7 +880,12 @@ def _right_hand_setup(
         raise ValueError("squeeze depth must be less than the grip radius")
 
     def bare(depth: float, **_: object) -> ObstacleDistance:
-        return cylinder_distance(grip_radius_m - depth, settings.grip_taper)
+        if settings.grip_profile is None:
+            return cylinder_distance(grip_radius_m - depth, settings.grip_taper)
+        return inset_distance(
+            tapered_grip_obstacle(settings.grip_profile, grip_radius_m, below_butt_m),
+            depth,
+        )
 
     scene = pair.distance if pair is not None else bare
     obstacle = scene(0.0)
@@ -906,6 +918,12 @@ def _right_hand_setup(
     )
 
 
+def _station_below_butt(spec: GripSpec, side: HandSide) -> float:
+    """Distance from a lone hand's origin down the grip to the butt."""
+    spacing = spec.hand_spacing_m if side == "trail" else 0.0
+    return spec.lead_below_butt_m + spacing
+
+
 def _solve_right_hand(
     spec: GripSpec,
     side: HandSide,
@@ -913,11 +931,13 @@ def _solve_right_hand(
     settings: SkinnedHumanSettings,
     given: Mapping[str, float] | None,
     pair: _Scene | None = None,
+    *,
+    below_butt_m: float,
 ) -> _SolvedHand:
     """Pose one hand as a right hand, around ``pair`` if it is one of a pair
-    (default: the bare grip)."""
+    (default: the bare grip), at ``below_butt_m`` below the butt."""
     paired = pair is not None
-    setup = _right_hand_setup(spec, side, grip_radius_m, settings, pair)
+    setup = _right_hand_setup(spec, side, grip_radius_m, below_butt_m, settings, pair)
     hand, settings, skin, targets = (
         setup.hand,
         setup.settings,
@@ -1014,7 +1034,12 @@ def solve_grip_joint_angles(
     """Curl-to-contact joint angles of one hand for this grip spec."""
     _check_inputs(grip_spec, side, grip_radius_m)
     solved = _solve_right_hand(
-        grip_spec, side, grip_radius_m, settings or default_settings(), None
+        grip_spec,
+        side,
+        grip_radius_m,
+        settings or default_settings(),
+        None,
+        below_butt_m=_station_below_butt(grip_spec, side),
     )
     return HandJointAngles.from_mapping(solved.angles)
 
@@ -1044,7 +1069,14 @@ def build_hand_visual(
     if skin_rgb is not None:
         settings = replace(settings, skin_rgb=skin_rgb)
     given = None if joint_angles is None else joint_angles.as_mapping()
-    solved = _solve_right_hand(grip_spec, side, grip_radius_m, settings, given)
+    solved = _solve_right_hand(
+        grip_spec,
+        side,
+        grip_radius_m,
+        settings,
+        given,
+        below_butt_m=_station_below_butt(grip_spec, side),
+    )
     return _result(solved, grip_spec, side, grip_radius_m, settings, 0.0)
 
 
