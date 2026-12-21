@@ -89,6 +89,167 @@ def test_mass_conservation_scale_ratio_and_steiner_consistency() -> None:
             )
 
 
+def _off_axis_segments() -> tuple[oig.SegmentInertiaSpec, ...]:
+    """Segments whose COMs are off every axis, so anisotropic scales move them."""
+    return (
+        oig.SegmentInertiaSpec(
+            name="pelvis",
+            mass_kg=11.2,
+            length_m=0.24,
+            com_m=np.array([0.02, -0.01, 0.09], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.092, 0.084, 0.110]),
+        ),
+        oig.SegmentInertiaSpec(
+            name="thigh_r",
+            mass_kg=9.8,
+            length_m=0.42,
+            com_m=np.array([-0.03, 0.04, -0.18], dtype=np.float64),
+            inertia_com_kgm2=np.array(
+                [[0.145, 0.004, 0.0], [0.004, 0.140, 0.0], [0.0, 0.0, 0.032]],
+                dtype=np.float64,
+            ),
+        ),
+    )
+
+
+def _direct_model_aggregate(
+    records: tuple[oig.ScaledSegmentRecord, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Independent parallel-axis definition of the whole-body COM and inertia."""
+    total = sum(r.mass_kg for r in records)
+    com = sum((r.mass_kg * r.com_m for r in records), np.zeros(3)) / total
+    inertia = np.zeros((3, 3))
+    for r in records:
+        d = r.com_m - com
+        inertia = (
+            inertia
+            + r.inertia_com_kgm2
+            + r.mass_kg * (float(d @ d) * np.eye(3) - np.outer(d, d))
+        )
+    return com, inertia
+
+
+def test_bundle_reports_model_com_whole_body_inertia_and_anisotropic_drift() -> None:
+    # F4: an anisotropic scale moves the model COM, so the bundle must carry the
+    # whole-body aggregate and the drift from the reference COM, not only the
+    # per-segment values about each segment COM and the model origin.
+    refs = _off_axis_segments()
+    scales = {"pelvis": (1.04, 0.96, 1.10), "thigh_r": (0.90, 1.08, 0.95)}
+    bundle = oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=23.10)
+    ref_mass = sum(r.mass_kg for r in refs)
+    ref_com = sum((r.mass_kg * r.com_m for r in refs), np.zeros(3)) / ref_mass
+    com, inertia = _direct_model_aggregate(bundle.segments)
+    assert bundle.model_com_m == pytest.approx(com, rel=1e-12, abs=1e-12)
+    assert bundle.model_com_drift_m == pytest.approx(
+        com - ref_com, rel=1e-12, abs=1e-12
+    )
+    assert float(np.linalg.norm(bundle.model_com_drift_m)) > 1.0e-3
+    assert bundle.model_inertia_com_kgm2 == pytest.approx(inertia, rel=1e-12, abs=1e-12)
+    # A real aggregate, not the per-segment sum of COM inertias.
+    plain_sum = sum((r.inertia_com_kgm2 for r in bundle.segments), np.zeros((3, 3)))
+    assert not np.allclose(bundle.model_inertia_com_kgm2, plain_sum)
+
+
+def test_bundle_aggregate_zero_drift_at_identity_and_origin_independent() -> None:
+    # Negative control: an identity scale must report no COM drift, and the
+    # central inertia must not change when every segment origin is shifted.
+    refs = _off_axis_segments()
+    identity = {r.name: (1.0, 1.0, 1.0) for r in refs}
+    bundle = oig.scale_segments_mass_inertia(refs, identity, target_total_mass_kg=21.0)
+    assert bundle.model_com_drift_m == pytest.approx(np.zeros(3), abs=1e-15)
+    com, inertia = _direct_model_aggregate(bundle.segments)
+    assert bundle.model_com_m == pytest.approx(com, rel=1e-12)
+    assert bundle.model_inertia_com_kgm2 == pytest.approx(inertia, rel=1e-12)
+    shift = np.array([0.4, -0.3, 0.25])
+    shifted = tuple(replace(r, com_m=r.com_m + shift) for r in refs)
+    moved = oig.scale_segments_mass_inertia(
+        shifted, identity, target_total_mass_kg=21.0
+    )
+    assert moved.model_com_m == pytest.approx(bundle.model_com_m + shift, rel=1e-12)
+    assert moved.model_inertia_com_kgm2 == pytest.approx(
+        bundle.model_inertia_com_kgm2, rel=1e-9, abs=1e-12
+    )
+
+
+def test_bundle_refuses_a_non_finite_or_misshaped_whole_body_aggregate() -> None:
+    refs = _off_axis_segments()
+    identity = {r.name: (1.0, 1.0, 1.0) for r in refs}
+    bundle = oig.scale_segments_mass_inertia(refs, identity, target_total_mass_kg=21.0)
+    for bad_vector in (np.full(3, np.nan), np.zeros(4)):
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            replace(bundle, model_com_m=bad_vector)
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            replace(bundle, model_com_drift_m=bad_vector)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        replace(bundle, model_inertia_com_kgm2=np.full((3, 3), np.inf))
+
+
+@pytest.mark.parametrize(
+    "axis, scale",
+    [
+        ("x", (2.0, 1.0, 1.0)),
+        ("y", (1.0, 0.5, 2.0)),
+        ("z", (1.0, 1.0, 1.5)),
+    ],
+)
+def test_length_scales_along_the_declared_long_axis(
+    axis: str, scale: tuple[float, float, float]
+) -> None:
+    # F5: length_m must follow the declared long axis, not always z.
+    ref = oig.SegmentInertiaSpec(
+        name="shank_r",
+        mass_kg=4.0,
+        length_m=0.40,
+        com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+        inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+        long_axis=axis,  # type: ignore[arg-type]
+    )
+    bundle = oig.scale_segments_mass_inertia(
+        (ref,), {"shank_r": scale}, target_total_mass_kg=4.0
+    )
+    record = bundle.segments[0]
+    index = "xyz".index(axis)
+    assert record.length_m == pytest.approx(0.40 * scale[index])
+    oig.verify_scaled_segment_consistency(
+        ref, record, density_factor=bundle.density_factor
+    )
+    wrong_axis = (index + 1) % 3
+    forged = replace(record, length_m=0.40 * scale[wrong_axis])
+    with pytest.raises(oig.InertiaScalingConsistencyError):
+        oig.verify_scaled_segment_consistency(
+            ref, forged, density_factor=bundle.density_factor
+        )
+
+
+def test_default_long_axis_is_z_so_existing_lengths_are_unchanged() -> None:
+    # Negative control: omitting long_axis keeps the pre-fix z behaviour.
+    ref = oig.SegmentInertiaSpec(
+        name="shank_r",
+        mass_kg=4.0,
+        length_m=0.40,
+        com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+        inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+    )
+    assert ref.long_axis == "z"
+    bundle = oig.scale_segments_mass_inertia(
+        (ref,), {"shank_r": (0.5, 0.5, 2.0)}, target_total_mass_kg=4.0
+    )
+    assert bundle.segments[0].length_m == pytest.approx(0.80)
+
+
+@pytest.mark.parametrize("bad_axis", ["w", "", None, 2])
+def test_invalid_long_axis_rejected(bad_axis: object) -> None:
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.SegmentInertiaSpec(
+            name="shank_r",
+            mass_kg=4.0,
+            length_m=0.40,
+            com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+            long_axis=bad_axis,  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.parametrize(
     "bad_tensor",
     [
