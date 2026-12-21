@@ -76,6 +76,14 @@
       "ratchet_on": "2027-01-01"
     }
   ],
+  "combined_report_aggregate": {
+    "pyproject_floor": 75,
+    "declared_in": "pyproject.toml [tool.coverage.report] fail_under",
+    "enforced": false,
+    "enforced_where": "ci-standard.yml 'Run Core Test Suite' (--cov=src with --cov-config=pyproject.toml)",
+    "reason": "pyproject's 75% aggregate floor is defined over source = [src, shared] for a full-suite run. coverage-combine-ratchet's union is measured over four --cov roots only (src/api, src/shared/python, src/engines, src/deployment), and its shards exclude the requires_gl, slow, live_simulation, e2e, requires_network and requires_mocap_fixtures marker classes, so the two denominators are not comparable: measured 41.6% (49909/120030 gated statements) on run 50777975578 at 9899c5091, with the heaviest single shard at 36.5%. Applying 75% there would be unreachable by construction rather than a measurement, exactly the mistake that made every shard exit 1 on --cov-fail-under=75 (#16701). The heavy union is therefore gated by the per-package floors in coverage_gates above, which the combine job does enforce, and the aggregate is printed with this policy state so it can never read as an implicit pass.",
+    "decided_by": "issue #16701, PR #17002"
+  },
   "exclusions": [
     {
       "path": "src/engines/Simscape_Multibody_Models/2D_Golf_Model",

@@ -22,9 +22,13 @@ import ast
 import importlib.util
 import json
 import re
+import shutil
+import sqlite3
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Sequence
+import xml.etree.ElementTree as ET
 
 import pytest
 import yaml
@@ -42,16 +46,40 @@ PROCESS_CRASHED = "process_crashed"
 NO_TESTS_SELECTED = "no_tests_selected"
 INCOMPLETE_COVERAGE = "incomplete_coverage"
 MISSING_EVIDENCE = "missing_evidence"
+UNREADABLE_ARTIFACT = "unreadable_artifact"
+AGGREGATE_BELOW_FLOOR = "aggregate_below_floor"
 
-# The data file each shard is contracted to leave behind: the four matrix shards
-# plus the isolated GL renderer worker.
-SHARD_DATA_NAMES = (
-    ".coverage.shared",
-    ".coverage.engines",
-    ".coverage.api",
-    ".coverage.deploy",
-    ".coverage.glrender",
+# The four matrix shards plus the isolated GL renderer worker. The combine gate
+# derives each shard's *exact* member set from these names, so the expectation is
+# known before a single artefact byte is read (#16701).
+SHARD_NAMES = ("api", "shared", "engines", "deploy", "glrender")
+
+# The data file each shard is contracted to leave behind, as it appears inside its
+# own artefact directory.
+SHARD_DATA_NAMES = tuple(f".coverage_shards/.coverage.{name}" for name in SHARD_NAMES)
+
+# (shard, member) for every contracted member of every shard: the exact input set the
+# combine gate declares before it reads anything.
+SHARD_MEMBER_PAIRS = tuple(
+    (name, member)
+    for name in SHARD_NAMES
+    for member in (
+        f".coverage_shards/.coverage.{name}",
+        f"coverage_junit_{name}.xml",
+        f"coverage_output_{name}.log",
+    )
 )
+
+# Where the combine job extracts artefacts, and the fresh directory it hands to
+# ``coverage combine``. Neither is the checkout root: merging downloads into ``.``
+# lets a shard overwrite tracked files and leaves ``coverage`` searching a tree that
+# also holds the repository itself (#16701).
+STAGING_DIRNAME = "coverage_staging"
+COMBINE_DIRNAME = "coverage_combine"
+ARTIFACT_PREFIX = "coverage-shard-"
+
+# The declared source roots whose presence in the combined report is required.
+REQUIRED_ROOTS = ("src/api", "src/shared/python", "src/engines", "src/deployment")
 
 RATCHET_SCRIPT = ROOT / "scripts" / "ci" / "package_coverage_ratchet.py"
 BUDGET_JSON = ROOT / "scripts" / "config" / "mypy_exclusion_budget.json"
@@ -228,15 +256,45 @@ def test_missing_coverage_data_is_nonqualifying(tmp_path: Path) -> None:
     assert INCOMPLETE_COVERAGE in outcome.reasons
 
 
+def _checkout(tmp_path: Path, roots: tuple[str, ...] = REQUIRED_ROOTS) -> Path:
+    """A directory that really is the checkout the gate binds to.
+
+    The root is verified on disk before a report is trusted: binding the matching
+    and the denominator to it is what stops a run from another working directory
+    measuring a different tree (#16701).
+    """
+    root = tmp_path / "checkout"
+    for rel in roots:
+        (root / rel).mkdir(parents=True, exist_ok=True)
+    (root / "pyproject.toml").write_text(
+        "[tool.coverage.report]\nfail_under = 75\n", encoding="utf-8"
+    )
+    return root
+
+
+def _report(tmp_path: Path, files: tuple[str, ...], root: Path | None = None) -> Path:
+    """Write a ``coverage json`` report keyed exactly as ``coverage`` keys it."""
+    payload: dict[str, object] = {
+        "meta": {},
+        "files": {str(f): {} for f in files},
+        "totals": {"percent_covered": 41.6, "num_statements": 120030},
+    }
+    if root is not None:
+        payload["files"] = {f"{root}/{f}": {} for f in files}
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
 def test_combined_coverage_missing_root_is_nonqualifying(tmp_path: Path) -> None:
     """The combine gate must reject coverage that lost a whole source root."""
     guard = _load_guard()
-    (tmp_path / "coverage.json").write_text(
-        '{"meta": {}, "files": {"src/engines/a.py": {}}}', encoding="utf-8"
-    )
+    root = _checkout(tmp_path)
+    report = _report(tmp_path, ("src/engines/a.py",), root)
     result = guard.classify_combined_coverage(
-        coverage_json_path=tmp_path / "coverage.json",
+        coverage_json_path=report,
         required_roots=("src/api", "src/engines"),
+        checkout_root=root,
     )
     assert not result.qualifying
     assert INCOMPLETE_COVERAGE in result.reasons
@@ -244,15 +302,136 @@ def test_combined_coverage_missing_root_is_nonqualifying(tmp_path: Path) -> None
 
 def test_combined_coverage_with_all_roots_qualifies(tmp_path: Path) -> None:
     guard = _load_guard()
-    (tmp_path / "coverage.json").write_text(
-        '{"meta": {}, "files": {"src/api/a.py": {}, "src/engines/b.py": {}}}',
-        encoding="utf-8",
-    )
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), root)
     result = guard.classify_combined_coverage(
-        coverage_json_path=tmp_path / "coverage.json",
+        coverage_json_path=report,
         required_roots=("src/api", "src/engines"),
+        checkout_root=root,
     )
     assert result.qualifying, result.reasons
+
+
+def test_combined_coverage_relative_keys_are_bound_to_the_checkout_root(
+    tmp_path: Path,
+) -> None:
+    """Relative report keys resolve *against* the bound root, never against cwd."""
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"))
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+    )
+    assert result.qualifying, result.reasons
+
+
+def test_combined_coverage_rejects_a_report_from_another_tree(tmp_path: Path) -> None:
+    """The wrong-root case: keys from a different checkout must not match.
+
+    Without binding, ``/home/runner/work/Other/Other/src/api/a.py`` satisfies a
+    ``src/api`` requirement, so the gate passes on a tree this job never built
+    while the denominator silently belongs to somebody else (#16701).
+    """
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    other = tmp_path / "other_checkout"
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), other)
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+    )
+    assert not result.qualifying
+    assert INCOMPLETE_COVERAGE in result.reasons
+    assert any("unbound" in d.lower() for d in result.details), result.details
+
+
+def test_combined_coverage_mixed_report_does_not_dilute_the_denominator(
+    tmp_path: Path,
+) -> None:
+    """One foreign file in the report is a defect, not a rounding error."""
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    foreign = str(tmp_path / "elsewhere" / "src" / "api" / "z.py")
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"))
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    payload["files"][foreign] = {}
+    report.write_text(json.dumps(payload), encoding="utf-8")
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+    )
+    assert not result.qualifying
+    assert INCOMPLETE_COVERAGE in result.reasons
+
+
+def test_combined_coverage_requires_the_root_on_disk(tmp_path: Path) -> None:
+    """A bound root must actually contain the declared roots.
+
+    Running the gate from a directory that is not this checkout (an empty temp
+    dir, a stale workspace) has to be refused rather than answered with
+    ``no measured file under: ...``, which reads like a coverage gap (#16701).
+    """
+    guard = _load_guard()
+    empty = tmp_path / "not_a_checkout"
+    empty.mkdir()
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), empty)
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=empty,
+    )
+    assert not result.qualifying
+    assert INCOMPLETE_COVERAGE in result.reasons
+    assert any("src/api" in d and "does not exist" in d for d in result.details), (
+        result.details
+    )
+
+
+def test_combined_coverage_reports_the_aggregate_against_the_source_floor(
+    tmp_path: Path,
+) -> None:
+    """The aggregate is stated, with its floor's source and its enforcement state.
+
+    The shards run ``--cov-fail-under=0``, so unless the combine gate names the
+    declared floor, where it comes from and whether it is enforced, a green
+    combine job reads as "75 % passed", which is the mask this issue is about.
+    """
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), root)
+    result = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+        pyproject_path=root / "pyproject.toml",
+    )
+    assert result.qualifying, result.reasons
+    aggregate = "\n".join(result.details)
+    assert "41.60" in aggregate, aggregate
+    assert "75" in aggregate, "the declared floor is not named"
+    assert "fail_under" in aggregate, "the floor's source is not named"
+    assert "not enforced" in aggregate.lower(), "the enforcement state is not stated"
+
+
+def test_combined_coverage_aggregate_floor_source_must_declare_a_floor(
+    tmp_path: Path,
+) -> None:
+    """An unreadable or floor-less pyproject is a gate error, not a silent skip."""
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    (root / "pyproject.toml").write_text("[tool.black]\n", encoding="utf-8")
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), root)
+    with pytest.raises(ValueError, match="fail_under"):
+        guard.classify_combined_coverage(
+            coverage_json_path=report,
+            required_roots=("src/api", "src/engines"),
+            checkout_root=root,
+            pyproject_path=root / "pyproject.toml",
+        )
 
 
 def _runner_report(tmp_path: Path, files: tuple[str, ...]) -> Path:
@@ -265,14 +444,19 @@ def _runner_report(tmp_path: Path, files: tuple[str, ...]) -> Path:
     src/deployment`` for a report in which the ratchet had just measured 120 030
     statements across exactly those roots.
     """
-    runner = "/home/runner/work/UpstreamDrift/UpstreamDrift"
+    root = _checkout(tmp_path)
+    path = tmp_path / "coverage.json"
     payload: dict[str, object] = {
         "meta": {},
-        "files": {f"{runner}/{f}": {} for f in files},
+        "files": {f"{root}/{f}": {} for f in files},
     }
-    path = tmp_path / "coverage.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
+
+
+def _runner_root(tmp_path: Path) -> Path:
+    """The checkout root ``_runner_report`` keyed its files to."""
+    return _checkout(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -297,6 +481,7 @@ def test_absolute_report_still_sees_every_root(tmp_path: Path, root: str) -> Non
             "src/engines",
             "src/deployment",
         ),
+        checkout_root=_runner_root(tmp_path),
     )
     assert result.qualifying, f"{root}: {result.details}"
 
@@ -314,6 +499,7 @@ def test_absolute_report_missing_one_root_is_nonqualifying(tmp_path: Path) -> No
             "src/engines",
             "src/deployment",
         ),
+        checkout_root=_runner_root(tmp_path),
     )
     assert not result.qualifying
     assert INCOMPLETE_COVERAGE in result.reasons
@@ -740,13 +926,22 @@ def test_all_skipped_shard_is_nonqualifying(tmp_path: Path) -> None:
 def test_executed_evidence_qualifies(tmp_path: Path) -> None:
     """The positive-evidence requirement is satisfiable by a node that ran."""
     guard = _load_guard()
-    exit_code, _junit, _cov = _invoke_pytest(
+    exit_code, junit, _cov = _invoke_pytest(
         tmp_path, "def test_pinned_renderer_node():\n    assert True\n"
     )
     outcome = _outcome(
-        guard, tmp_path, exit_code, require_executed=("test_pinned_renderer_node",)
+        guard, tmp_path, exit_code, require_nodes=(_passing_identity(junit),)
     )
     assert outcome.qualifying, outcome.reasons
+
+
+def _passing_identity(junit_path: Path) -> str:
+    """The canonical ``classname::name`` identity of the first passing case row."""
+    for case in ET.parse(junit_path).getroot().iter("testcase"):
+        children = {child.tag for child in case}
+        if not children & {"skipped", "failure", "error"}:
+            return f"{case.get('classname', '')}::{case.get('name', '')}"
+    raise AssertionError("fixture wrote no passing case row")
 
 
 def test_partial_evidence_shard_is_nonqualifying(tmp_path: Path) -> None:
@@ -770,11 +965,64 @@ def test_partial_evidence_shard_is_nonqualifying(tmp_path: Path) -> None:
         "the shard ran a test, so it must qualify on counts alone"
     )
     with_evidence = _outcome(
-        guard, tmp_path, exit_code, require_executed=("test_pinned_renderer_node",)
+        guard,
+        tmp_path,
+        exit_code,
+        require_nodes=("test_subject::test_pinned_renderer_node",),
     )
     assert not with_evidence.qualifying
     assert MISSING_EVIDENCE in with_evidence.reasons
     assert with_evidence.executed == 1
+
+
+@pytest.mark.parametrize("child", ["failure", "error"])
+def test_a_non_passing_case_row_is_not_required_evidence(
+    tmp_path: Path, child: str
+) -> None:
+    """Identity alone is not enough: the row has to be a *passing* case.
+
+    Matching ``classname::name`` against every row would let a renderer node that
+    failed its assertion satisfy the pinned-evidence requirement — the opposite of
+    what the GL worker exists to prove (#16701).
+    """
+    guard = _load_guard()
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<?xml version="1.0"?><testsuites><testsuite name="pytest" '
+        f'errors="{1 if child == "error" else 0}" '
+        f'failures="{1 if child == "failure" else 0}" skipped="0" tests="1" time="1">'
+        '<testcase classname="tests.unit.engines.mujoco.test_force_glyphs" '
+        'name="test_offscreen_pixel_test_renders_arrow_colour" time="0.1">'
+        f'<{child} message="boom">boom</{child}></testcase>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    outcome = guard.classify_shard(
+        junit_path=junit,
+        pytest_exit_code=1,
+        require_nodes=(
+            "tests.unit.engines.mujoco.test_force_glyphs::"
+            "test_offscreen_pixel_test_renders_arrow_colour",
+        ),
+    )
+    assert not outcome.qualifying
+    assert MISSING_EVIDENCE in outcome.reasons
+
+
+def test_a_substring_of_an_identity_is_not_an_identity(tmp_path: Path) -> None:
+    """A prefix pattern matches by accident; an exact identity cannot.
+
+    ``test_sim_widget_viewport`` matches the real node and any future node with the
+    same prefix, so the required set silently changes meaning as the suite grows.
+    """
+    guard = _load_guard()
+    outcome = guard.classify_shard(
+        junit_path=_renderer_junit(tmp_path),
+        pytest_exit_code=0,
+        require_nodes=("test_sim_widget_viewport",),
+    )
+    assert not outcome.qualifying
+    assert MISSING_EVIDENCE in outcome.reasons
 
 
 def test_gl_worker_demands_executed_renderer_proof() -> None:
@@ -786,171 +1034,736 @@ def test_gl_worker_demands_executed_renderer_proof() -> None:
     block = _run_block(
         "Run pinned renderer tests on a headless GL worker", "gl-render-coverage"
     )
-    assert "--require-executed" in block, (
+    assert "--require-node" in block, (
         "the GL worker accepts a shard in which every renderer case was skipped"
+    )
+    assert "--require-executed" not in block, (
+        "substring patterns are still the evidence mechanism"
     )
 
 
-def _required_evidence_patterns() -> list[str]:
+def _required_renderer_nodes() -> list[str]:
     block = _run_block(
         "Run pinned renderer tests on a headless GL worker", "gl-render-coverage"
     ).replace("\\\n", " ")
-    return re.findall(r"--require-executed\s+([^\s\\]+)", block)
+    return re.findall(r"--require-node\s+([^\s\\]+)", block)
 
 
 def _renderer_junit(tmp_path: Path) -> Path:
     """A JUnit report shaped exactly like the GL worker's real output.
 
-    Run 50766100923 writes ids as ``dotted.module::test_name`` — no ``.py`` — so
-    this fixture is the contract the workflow's patterns are checked against.
+    Mirrors run 50777975578's ``coverage_junit_glrender.xml``: the nine pinned
+    ``requires_gl`` renderer cases are passing rows, and the optional-engine modules
+    appear as ``<skipped>`` rows whose ``classname`` is empty. Ids are
+    ``dotted.module::test_name`` — never a ``.py`` path — which is why a ``.py``
+    suffixed pattern can never match.
     """
+    passing = (
+        (
+            "tests.unit.engines.mujoco.test_force_glyphs",
+            "test_rendered_arrow_reaches_the_same_height_as_a_capsule",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_force_glyphs",
+            "test_offscreen_pixel_test_renders_arrow_colour",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_force_glyphs_initgeom_11675",
+            "test_render_with_arrows_and_arcs_does_not_crash",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_footage_composite",
+            "test_mujoco_camera_from_pinhole_synthetic_reprojection",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_footage_composite",
+            "test_alpha_composite_background_untouched",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_footage_composite",
+            "test_distortion_policy_mesh_and_arrows_agree",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_footage_composite",
+            "test_composite_with_registration_loads_and_glyphs",
+        ),
+        (
+            "tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf."
+            "test_renderer_lifecycle_12884",
+            "test_released_renderer_does_not_blank_the_live_one",
+        ),
+        (
+            "tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf."
+            "test_renderer_lifecycle_12884",
+            "test_sim_widget_viewport_survives_a_second_model_load",
+        ),
+    )
+    rows = "".join(
+        f'<testcase classname="{cls}" name="{name}" time="0.1"/>'
+        for cls, name in passing
+    )
+    skipped = "".join(
+        '<testcase classname="" name="tests.unit.engines.'
+        f'{module}" time="0"><skipped message="missing engine"/></testcase>'
+        for module in (
+            "drake.test_drake_model",
+            "opensim.test_opensim_fk",
+            "pinocchio.test_pinocchio_force_torque",
+            "test_jaxsim_parameter_gradients",
+        )
+    )
     junit = tmp_path / "junit.xml"
     junit.write_text(
         '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="0" '
-        'failures="0" skipped="0" tests="3" time="1">'
-        '<testcase classname="tests.unit.engines.mujoco.test_force_glyphs" '
-        'name="test_offscreen_pixel_test_renders_arrow_colour" time="0.1"/>'
-        '<testcase classname="tests.unit.engines.mujoco.test_force_glyphs" '
-        'name="test_rendered_arrow_reaches_the_same_height_as_a_capsule" time="0.1"/>'
-        '<testcase classname="tests.unit.engines.physics_engines.mujoco.'
-        'mujoco_humanoid_golf.test_renderer_lifecycle_12884" '
-        'name="test_sim_widget_viewport_survives_a_second_model_load" time="0.1"/>'
-        "</testsuite></testsuites>",
+        f'failures="0" skipped="4" tests="{len(passing) + 4}" time="1">'
+        f"{rows}{skipped}</testsuite></testsuites>",
         encoding="utf-8",
     )
     return junit
 
 
-def test_required_evidence_patterns_are_satisfiable(tmp_path: Path) -> None:
-    """The workflow's own patterns must match a real renderer report.
+def test_required_renderer_identities_are_satisfiable(tmp_path: Path) -> None:
+    """The workflow's own identities must match a real renderer report.
 
-    A pattern that can never match turns the GL worker permanently red: fail-closed
-    but useless as a receipt. A ``.py`` suffix is the trap, because pytest's
-    ``classname`` is a dotted module path.
+    An identity that can never match turns the GL worker permanently red:
+    fail-closed but useless as a receipt.
     """
     guard = _load_guard()
-    patterns = _required_evidence_patterns()
-    assert patterns, "the GL worker names no required evidence"
-    for pattern in patterns:
-        assert not pattern.endswith(".py"), (
-            f"--require-executed {pattern} can never match a JUnit testcase id "
-            "(classname is a dotted module path, not a file)"
+    nodes = _required_renderer_nodes()
+    assert nodes, "the GL worker names no required renderer node"
+    identity = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+::[A-Za-z0-9_]+$")
+    for node in nodes:
+        assert identity.match(node), (
+            f"--require-node {node!r} is not a canonical JUnit case identity: a "
+            "dotted module path, then '::', then the case name"
         )
     outcome = guard.classify_shard(
         junit_path=_renderer_junit(tmp_path),
         pytest_exit_code=0,
         coverage_file=None,
-        require_executed=tuple(patterns),
+        require_nodes=tuple(nodes),
     )
     assert outcome.qualifying, f"{outcome.reasons}: {outcome.details}"
 
 
-def test_unexecuted_evidence_fails_closed_on_a_real_report(tmp_path: Path) -> None:
-    """Any evidence the shard cannot point at an executed case for fails."""
+def test_unmet_identity_fails_closed_on_a_real_report(tmp_path: Path) -> None:
+    """Any identity the shard cannot point a passing case row at fails."""
     guard = _load_guard()
     outcome = guard.classify_shard(
         junit_path=_renderer_junit(tmp_path),
         pytest_exit_code=0,
         coverage_file=None,
-        require_executed=("test_a_renderer_module_that_never_ran",),
+        require_nodes=("tests.unit.engines.mujoco.test_never_collected::test_absent",),
     )
     assert not outcome.qualifying
     assert MISSING_EVIDENCE in outcome.reasons
 
 
+def test_required_renderer_nodes_exist_in_the_repo() -> None:
+    """Each identity is a real ``requires_gl`` node, not an invented string.
+
+    A gate is only as strong as its tie to the code it measures: bind every
+    required identity to a module in the tree, to a top-level test function defined
+    there, and to the ``requires_gl`` marker the GL worker selects on. A drifted
+    name would otherwise keep the lane green while proving nothing (#16701).
+    """
+    for node in _required_renderer_nodes():
+        module_path, _, case_name = node.partition("::")
+        assert case_name, f"{node!r} is not a canonical identity"
+        relative = module_path.replace(".", "/") + ".py"
+        source = ROOT / relative
+        assert source.is_file(), f"{node} names no module in the tree: {relative}"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        defined = {fn.name: fn for fn in tree.body if isinstance(fn, ast.FunctionDef)}
+        assert case_name in defined, f"{node} is not defined in {relative}"
+        decorators = {
+            _marker_name(decorator) for decorator in defined[case_name].decorator_list
+        }
+        assert "requires_gl" in decorators, (
+            f"{relative}::{case_name} is not marked requires_gl, so the GL worker's "
+            f"selection never runs it; markers found: {sorted(decorators)}"
+        )
+
+
+def _marker_name(decorator: ast.expr) -> str:
+    """The marker name of a ``@pytest.mark.<name>`` decorator, else ``""``.
+
+    ``@pytest.mark.requires_gl`` parses as ``Attribute(attr='requires_gl',
+    value=Attribute(attr='mark', ...))``, so the outermost ``attr`` — collected first —
+    is the marker name.
+    """
+    names: list[str] = []
+    cursor: ast.AST = decorator
+    while isinstance(cursor, (ast.Attribute, ast.Call)):
+        if isinstance(cursor, ast.Call):
+            cursor = cursor.func
+            continue
+        names.append(cursor.attr)
+        cursor = cursor.value
+    return names[0] if names else ""
+
+
 # ---------------------------------------------------------------------------
-# The combine input set: five named shard files, not one directory.
+# The combine input set: a fresh staging directory, an exact member set per shard,
+# and a row count per shard — not "a file existed somewhere".
 # ---------------------------------------------------------------------------
 
 
-def _shard_dir(tmp_path: Path, names: tuple[str, ...]) -> Path:
-    shard_dir = tmp_path / ".coverage_shards"
-    shard_dir.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        (shard_dir / name).write_text("coverage-data", encoding="utf-8")
-    return shard_dir
+@pytest.fixture(scope="module")
+def coverage_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A genuine ``coverage`` data file, written by coverage itself.
 
-
-def test_all_five_shard_data_files_qualify(tmp_path: Path) -> None:
-    guard = _load_guard()
-    shard_dir = _shard_dir(tmp_path, SHARD_DATA_NAMES)
-    outcome = guard.classify_coverage_shard_files(
-        shard_dir=shard_dir, required_files=SHARD_DATA_NAMES
+    Hand-writing the schema would freeze coverage 7.18's table names
+    (``coverage_schema``, ``file``, ``line_bits``, ``arc``) into the test; asking
+    coverage to produce the artefact keeps the fixture honest about what the gate
+    has to open (#16701).
+    """
+    probe = tmp_path_factory.mktemp("covprobe")
+    (probe / "mod.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (probe / "test_mod.py").write_text(
+        "import mod\n\n\ndef test_a():\n    assert mod.f() == 1\n", encoding="utf-8"
     )
-    assert outcome.qualifying, outcome.reasons
+    result = pytester_run(probe, ["-q", "--cov=mod", "--cov-report="])
+    assert result.returncode == 0, result.stdout + result.stderr
+    data = probe / ".coverage"
+    assert data.is_file() and data.stat().st_size > 0, "coverage wrote no data file"
+    return data
 
 
-@pytest.mark.parametrize("missing", SHARD_DATA_NAMES)
-def test_missing_any_one_shard_data_file_is_nonqualifying(
-    tmp_path: Path, missing: str
+def _write_db(dest: Path, source: Path, *, hollow: bool) -> None:
+    """Copy a real coverage data file, optionally stripping every measured row."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+    if not hollow:
+        return
+    conn = sqlite3.connect(dest)
+    try:
+        for table in ("line_bits", "arc", "context", "file"):
+            try:
+                conn.execute(f"DELETE FROM {table}")
+            except sqlite3.OperationalError:
+                continue
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _populate_staging(
+    tmp_path: Path,
+    source_db: Path,
+    shards: Sequence[str] = SHARD_NAMES,
+    *,
+    drop: tuple[tuple[str, str], ...] = (),
+    hollow: Sequence[str] = (),
+    corrupt: Sequence[str] = (),
+    extra: str | None = None,
+    leftover: str | None = None,
+) -> Path:
+    """Lay out the staging directory the way ``download-artifact`` leaves it.
+
+    Each artefact keeps its own subdirectory and its own ``.coverage_shards/``
+    prefix, which is precisely what the combine gate must resolve its exact
+    expected member set against before it opens anything.
+    """
+    stage = tmp_path / STAGING_DIRNAME
+    guard = _load_guard()
+    for shard in shards:
+        root = stage / f"{ARTIFACT_PREFIX}{shard}"
+        for member in guard.shard_members(shard):
+            if (shard, member) in drop:
+                continue
+            target = root / member
+            if member == guard.shard_data_member(shard):
+                if shard in corrupt:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("coverage-data", encoding="utf-8")
+                else:
+                    _write_db(target, source_db, hollow=shard in hollow)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    '<?xml version="1.0"?><testsuite name="pytest" tests="1"/>\n'
+                    if member.endswith(".xml")
+                    else "1 passed in 0.01s\n",
+                    encoding="utf-8",
+                )
+    if extra is not None:
+        (stage / extra).mkdir(parents=True, exist_ok=True)
+        (stage / extra / "stray.txt").write_text("x", encoding="utf-8")
+    if leftover is not None:
+        stage.mkdir(parents=True, exist_ok=True)
+        (stage / leftover).write_text("x", encoding="utf-8")
+    return stage
+
+
+def test_staged_shards_qualify_with_a_row_proof_per_shard(
+    tmp_path: Path, coverage_db: Path
 ) -> None:
-    """``coverage combine`` happily merges whatever arrived (#16701).
+    """Every shard must show rows, not just a file name.
 
-    A root-level presence check cannot see this: the directory exists, four of
-    five files exist, and the combined report is silently partial.
+    The receipt this produces is what the PR body quotes: one line per shard with
+    the measured-file and hit-row counts read out of that shard's own archive.
     """
     guard = _load_guard()
-    present = tuple(n for n in SHARD_DATA_NAMES if n != missing)
-    shard_dir = _shard_dir(tmp_path, present)
-    outcome = guard.classify_coverage_shard_files(
-        shard_dir=shard_dir, required_files=SHARD_DATA_NAMES
+    stage = _populate_staging(tmp_path, coverage_db)
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
     )
-    assert not outcome.qualifying
-    assert INCOMPLETE_COVERAGE in outcome.reasons
-    assert missing in outcome.details[0]
+    assert outcome.qualifying, f"{outcome.reasons}: {outcome.details}"
+    joined = "\n".join(outcome.details)
+    for shard in SHARD_NAMES:
+        assert f"{ARTIFACT_PREFIX}{shard}" in joined, joined
+        assert "1 measured file(s)" in joined, joined
 
 
-def test_empty_shard_directory_is_nonqualifying(tmp_path: Path) -> None:
-    guard = _load_guard()
-    (tmp_path / ".coverage_shards").mkdir()
-    outcome = guard.classify_coverage_shard_files(
-        shard_dir=tmp_path / ".coverage_shards", required_files=SHARD_DATA_NAMES
-    )
-    assert not outcome.qualifying
-    assert INCOMPLETE_COVERAGE in outcome.reasons
+def test_staging_must_be_empty_before_the_download(tmp_path: Path) -> None:
+    """The empty-staging case: a dirty staging dir is refused before reading.
 
-
-def test_truncated_shard_data_file_is_nonqualifying(tmp_path: Path) -> None:
-    """A zero-byte data file is a shard that died before saving coverage."""
-    guard = _load_guard()
-    shard_dir = _shard_dir(tmp_path, SHARD_DATA_NAMES)
-    (shard_dir / ".coverage.engines").write_text("", encoding="utf-8")
-    outcome = guard.classify_coverage_shard_files(
-        shard_dir=shard_dir, required_files=SHARD_DATA_NAMES
-    )
-    assert not outcome.qualifying
-    assert INCOMPLETE_COVERAGE in outcome.reasons
-
-
-def test_downloaded_shards_land_where_the_gate_looks() -> None:
-    """The artifact set carries its own ``.coverage_shards/`` prefix (#16701).
-
-    Measured on run 50774347278: all five ``.coverage.*`` files were in the
-    artifacts (``coverage-shard-api/.coverage_shards/.coverage.api`` and so on), yet
-    the gate reported ``0/5 declared shard data file(s) present under
-    .coverage_shards`` — because ``path: .coverage_shards`` plus
-    ``merge-multiple: true`` nests them one directory deeper, where neither the gate
-    nor ``coverage combine`` can see them. main's combine step was broken the same
-    way and simply never got the chance to say so.
+    Combining over a directory that already holds data files merges rows from a run
+    this job never produced, so the aggregate is neither this head's nor
+    reproducible (#16701).
     """
-    step = _step("Download all coverage shards", "coverage-combine-ratchet")
-    body = step.get("with") or {}
-    assert str(body.get("path", "")).strip() in {".", "./"}, (
-        "merging the artifacts into a subdirectory nests their own "
-        f".coverage_shards/ prefix: path={body.get('path')!r}"
+    guard = _load_guard()
+    clean = tmp_path / STAGING_DIRNAME
+    assert guard.classify_staged_shards(
+        staging_dir=clean, shards=(), expect_empty=True
+    ).qualifying, "an absent staging dir is trivially fresh"
+    clean.mkdir()
+    assert guard.classify_staged_shards(
+        staging_dir=clean, shards=(), expect_empty=True
+    ).qualifying, "an empty staging dir is fresh"
+    (clean / ".coverage.api").write_text("stale", encoding="utf-8")
+    stale = guard.classify_staged_shards(
+        staging_dir=clean, shards=(), expect_empty=True
     )
-    assert body.get("merge-multiple") is True, (
-        "without merge-multiple each shard lands in its own artifact-named directory"
+    assert not stale.qualifying
+    assert INCOMPLETE_COVERAGE in stale.reasons
+    assert ".coverage.api" in stale.details[0]
+
+
+def test_missing_staging_directory_is_nonqualifying(tmp_path: Path) -> None:
+    guard = _load_guard()
+    outcome = guard.classify_staged_shards(
+        staging_dir=tmp_path / STAGING_DIRNAME, shards=SHARD_NAMES
     )
+    assert not outcome.qualifying
+    assert INCOMPLETE_COVERAGE in outcome.reasons
+
+
+@pytest.mark.parametrize(("shard", "member"), SHARD_MEMBER_PAIRS)
+def test_missing_any_contracted_member_is_nonqualifying(
+    tmp_path: Path, coverage_db: Path, shard: str, member: str
+) -> None:
+    """The gate knows each shard's member set, so an absent member is a defect.
+
+    ``coverage combine`` merges whatever arrived: a shard that lost its junit, log
+    or data file would otherwise shrink the input set in silence, which is how
+    #16701 stayed hidden.
+    """
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, drop=((shard, member),))
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
+    )
+    assert not outcome.qualifying
+    assert INCOMPLETE_COVERAGE in outcome.reasons
+    assert any(member in d and shard in d for d in outcome.details), outcome.details
+
+
+def test_unreadable_shard_archive_is_nonqualifying(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    """The unreadable-shard case: a member that exists but is not coverage data.
+
+    A placeholder or truncated sqlite file satisfies every presence and size check,
+    then contributes nothing to the union. Only opening it says so.
+    """
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, corrupt=("engines",))
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
+    )
+    assert not outcome.qualifying
+    assert UNREADABLE_ARTIFACT in outcome.reasons
+    assert any(".coverage.engines" in d for d in outcome.details), outcome.details
+
+
+def test_shard_archive_without_rows_is_nonqualifying(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    """A shard that measured nothing must not dilute the denominator unnoticed."""
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, hollow=("deploy",))
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
+    )
+    assert not outcome.qualifying
+    assert UNREADABLE_ARTIFACT in outcome.reasons
+    assert any("no measured" in d for d in outcome.details), outcome.details
+
+
+def test_a_shard_that_never_uploaded_is_nonqualifying(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, shards=("api", "shared"))
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
+    )
+    assert not outcome.qualifying
+    assert INCOMPLETE_COVERAGE in outcome.reasons
+    assert any("coverage-shard-engines" in d for d in outcome.details), outcome.details
+
+
+def test_unexpected_staging_entry_is_nonqualifying(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    """The expected member set is exact, so a stray artefact is not silently read."""
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, extra="coverage-shard-leftover")
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage, shards=SHARD_NAMES, artifact_prefix=ARTIFACT_PREFIX
+    )
+    assert not outcome.qualifying
+    assert INCOMPLETE_COVERAGE in outcome.reasons
+
+
+def test_verified_members_are_staged_into_a_fresh_combine_dir(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    """``coverage combine`` reads only what this gate just verified."""
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db)
+    combine_dir = tmp_path / COMBINE_DIRNAME
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage,
+        shards=SHARD_NAMES,
+        artifact_prefix=ARTIFACT_PREFIX,
+        combine_dir=combine_dir,
+    )
+    assert outcome.qualifying, outcome.details
+    staged = sorted(p.name for p in combine_dir.iterdir())
+    assert staged == sorted(f".coverage.{name}" for name in SHARD_NAMES), staged
+
+
+def test_nothing_reaches_the_combine_dir_unless_every_shard_is_verified(
+    tmp_path: Path, coverage_db: Path
+) -> None:
+    guard = _load_guard()
+    stage = _populate_staging(tmp_path, coverage_db, corrupt=("api",))
+    combine_dir = tmp_path / COMBINE_DIRNAME
+    outcome = guard.classify_staged_shards(
+        staging_dir=stage,
+        shards=SHARD_NAMES,
+        artifact_prefix=ARTIFACT_PREFIX,
+        combine_dir=combine_dir,
+    )
+    assert not outcome.qualifying
+    assert not combine_dir.exists() or not list(combine_dir.iterdir())
+
+
+def test_declared_upload_paths_satisfy_the_member_contract() -> None:
+    """The shard jobs upload exactly the member set the combine gate expects.
+
+    One naming rule, asserted from both ends: if a shard renames its junit or data
+    file, the gate reports a missing member on a run that was actually fine.
+    """
+    guard = _load_guard()
+    for job_id, step_name, shard_token in (
+        ("coverage-shard", "Upload coverage shard", "${{ matrix.shard }}"),
+        ("gl-render-coverage", "Upload GL renderer coverage shard", "glrender"),
+    ):
+        step = _step(step_name, job_id)
+        paths = str(step.get("with", {}).get("path", ""))
+        assert ".coverage_shards/.coverage." in paths, (
+            f"{job_id} uploads no coverage data file for {shard_token}"
+        )
+        for member in guard.shard_members(shard_token):
+            if member.endswith((".xml", ".log")):
+                assert member in paths, f"{job_id} does not upload {member}: {paths}"
+        assert step.get("with", {}).get("include-hidden-files") is True, (
+            f"{job_id} cannot upload the dot-prefixed coverage data file"
+        )
+        assert step.get("with", {}).get("if-no-files-found") == "error", (
+            f"{job_id} uploads an empty artefact set happily"
+        )
+
+
+def test_combine_downloads_only_into_the_fresh_staging_dir() -> None:
+    """Artifacts never land in the checkout root.
+
+    Merging five artifacts into ``.`` writes the shards' own ``.coverage_shards/``
+    prefix over the workspace, where ``coverage`` searches upward for its config and
+    where a stray member can shadow a tracked file. The gate reads a dedicated
+    directory it proved empty first (#16701).
+    """
+    download = _step("Download all coverage shards", "coverage-combine-ratchet")
+    body = download.get("with") or {}
+    staging_target = str(body.get("path", "")).strip()
+    assert staging_target == STAGING_DIRNAME, (
+        f"artifacts must land in the fresh {STAGING_DIRNAME}/ dir, not "
+        f"{staging_target!r}"
+    )
+    assert body.get("merge-multiple") is False, (
+        "merging artifacts into one directory destroys the per-shard identity the "
+        "contribution proof needs"
+    )
+    assert str(body.get("pattern")) == "coverage-shard-*"
+    names = [str(s.get("name", "")) for s in _steps("coverage-combine-ratchet")]
+    fresh_at = next(i for i, n in enumerate(names) if "fresh" in n.lower())
+    assert fresh_at < names.index("Download all coverage shards"), (
+        "the staging dir must be proved fresh before anything is downloaded into it"
+    )
+    assert "--expect-empty" in str(
+        _steps("coverage-combine-ratchet")[fresh_at].get("run", "")
+    ), "the freshness step does not run the guard"
+
+
+def test_combine_gate_names_every_expected_shard_before_reading() -> None:
+    """The expectation is declared, not discovered from whatever arrived."""
+    block = _run_block(
+        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+    ).replace("\\\n", " ")
+    assert "--staging-dir" in block and "--combine-dir" in block
+    declared = re.findall(r"--expected-shard\s+([^\s\\]+)", block)
+    assert sorted(declared) == sorted(SHARD_NAMES), declared
+    assert block.index("check_heavy_shard_outcome.py") < block.index("coverage combine")
+    assert "--coverage-dir" not in block, (
+        "the presence-only mode was replaced by the staging contract"
+    )
+
+
+def test_combine_runs_from_the_bound_checkout_root() -> None:
+    """No ``cd`` into the data directory: the root has to stay fixed.
+
+    ``coverage`` resolves relative paths and finds its config from the working
+    directory, so a step that ``cd``-s into a data directory binds the denominator to
+    a different tree than the checkout (#16701).
+    """
     block = _run_block(
         "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
     )
-    assert "--coverage-dir .coverage_shards" in block, (
-        "the gate must look in the directory the merged layout actually produces"
+    assert not re.search(r"^\s*cd ", block, re.MULTILINE), (
+        f"the combine step changes the working directory:\n{block}"
+    )
+    assert 'COVERAGE_FILE="$GITHUB_WORKSPACE/' in block, (
+        "the combined data file is not bound to the checkout root"
+    )
+    assert "--checkout-root" in block
+
+
+def test_root_and_ratchet_steps_bind_the_checkout_root() -> None:
+    """Both denominator owners take the root explicitly, from the workspace var."""
+    names = [str(s.get("name", "")) for s in _steps("coverage-combine-ratchet")]
+    root_step = next(n for n in names if "declared source root" in n.lower())
+    block = _run_block(root_step, "coverage-combine-ratchet").replace("\\\n", " ")
+    assert '--checkout-root "$GITHUB_WORKSPACE"' in block, block
+    assert "--pyproject-fail-under pyproject.toml" in block, (
+        "the aggregate floor is not read from its declared source"
+    )
+    ratchet_at = next(
+        i
+        for i, s in enumerate(_steps("coverage-combine-ratchet"))
+        if "package_coverage_ratchet.py" in str(s.get("run", ""))
+    )
+    ratchet_block = str(_steps("coverage-combine-ratchet")[ratchet_at].get("run", ""))
+    assert "--checkout-root" in ratchet_block, (
+        "the ratchet denominator is bound to wherever the step happened to run"
     )
 
 
-def test_combine_step_checks_the_named_shard_files_before_combining() -> None:
+# ---------------------------------------------------------------------------
+# The aggregate decision is explicit, in the config and in the receipt.
+# ---------------------------------------------------------------------------
+
+
+def test_budget_declares_the_aggregate_coverage_policy() -> None:
+    """The 75 % aggregate is a stated decision, never an implied pass.
+
+    ``--cov-fail-under=0`` on a shard silences a threshold; if nothing then names the
+    floor, its source, its denominator and where it is enforced, a green combine job
+    reads as "75 % met", which is the mask #16701 is about. The record must agree with
+    the number pyproject still declares.
+    """
+    budget = json.loads(BUDGET_JSON.read_text(encoding="utf-8"))
+    record = budget.get("combined_report_aggregate")
+    assert isinstance(record, dict), "no combined_report_aggregate policy record"
+    pyproject = PYPROJECT.read_text(encoding="utf-8")
+    declared = re.search(r"^\s*fail_under\s*=\s*([0-9.]+)", pyproject, re.MULTILINE)
+    assert declared, "pyproject declares no fail_under"
+    assert record["pyproject_floor"] == float(declared.group(1)), (
+        "the policy record's floor is not the floor pyproject still declares: the "
+        "aggregate was quietly changed rather than documented"
+    )
+    assert isinstance(record["enforced"], bool)
+    assert record["reason"], "the decision is not explained"
+    assert record["enforced_where"], (
+        "the record does not name where the floor is enforced"
+    )
+
+
+def test_enforced_aggregate_shortfall_is_nonqualifying(tmp_path: Path) -> None:
+    """The same gate reddens the moment the policy says the floor is enforced.
+
+    Enforcement is a config decision, not a code change, so the branch has to be
+    exercised: a below-floor report under ``enforced: true`` must fail with its own
+    reason code instead of printing a number and passing.
+    """
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), root)
+    outcome = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+        pyproject_path=root / "pyproject.toml",
+        aggregate_policy={"enforced": True, "declared_in": "test"},
+    )
+    assert not outcome.qualifying
+    assert AGGREGATE_BELOW_FLOOR in outcome.reasons
+
+
+def test_advisory_aggregate_shortfall_still_qualifies(tmp_path: Path) -> None:
+    """The documented state: reported, named, and not a gate on this denominator."""
+    guard = _load_guard()
+    root = _checkout(tmp_path, ("src/api", "src/engines"))
+    report = _report(tmp_path, ("src/api/a.py", "src/engines/b.py"), root)
+    outcome = guard.classify_combined_coverage(
+        coverage_json_path=report,
+        required_roots=("src/api", "src/engines"),
+        checkout_root=root,
+        pyproject_path=root / "pyproject.toml",
+        aggregate_policy={
+            "enforced": False,
+            "declared_in": "budget",
+            "enforced_where": "ci-standard",
+        },
+    )
+    assert outcome.qualifying, outcome.reasons
+    line = "\n".join(outcome.details)
+    assert "not enforced" in line.lower() and "ci-standard" in line, line
+
+
+def test_ratchet_refuses_keys_outside_the_bound_root(tmp_path: Path) -> None:
+    """A report naming another tree fails the ratchet instead of averaging it in."""
+    ratchet = _load_ratchet()
+    root = _checkout(tmp_path, ("src/api",))
+    report = tmp_path / "coverage.json"
+    report.write_text(
+        json.dumps(
+            {
+                "meta": {"timestamp": "2026-12-21T00:00:00"},
+                "files": {
+                    f"{root}/src/api/a.py": {
+                        "summary": {"covered_lines": 90, "num_statements": 100}
+                    },
+                    "/home/runner/work/Other/Other/src/api/b.py": {
+                        "summary": {"covered_lines": 0, "num_statements": 5000}
+                    },
+                },
+                "totals": {"percent_covered": 1.8},
+            }
+        ),
+        encoding="utf-8",
+    )
+    budget = _budget(tmp_path, 84.3)
+    assert (
+        ratchet.main(
+            [
+                "--coverage-json",
+                str(report),
+                "--budget-json",
+                str(budget),
+                "--checkout-root",
+                str(root),
+            ]
+        )
+        == 1
+    )
+
+
+def test_ratchet_binds_absolute_runner_keys_to_the_root(tmp_path: Path) -> None:
+    """The CI report shape: absolute keys under the workspace root must measure."""
+    ratchet = _load_ratchet()
+    root = _checkout(tmp_path, ("src/api",))
+    report = tmp_path / "coverage.json"
+    report.write_text(
+        json.dumps(
+            {
+                "meta": {"timestamp": "2026-12-21T00:00:00"},
+                "files": {
+                    f"{root}/src/api/routes/a.py": {
+                        "summary": {"covered_lines": 90, "num_statements": 100}
+                    }
+                },
+                "totals": {"percent_covered": 90.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        ratchet.main(
+            [
+                "--coverage-json",
+                str(report),
+                "--budget-json",
+                str(_budget(tmp_path, 84.3)),
+                "--checkout-root",
+                str(root),
+            ]
+        )
+        == 0
+    )
+
+
+def test_ratchet_requires_a_directory_as_its_root(tmp_path: Path) -> None:
+    ratchet = _load_ratchet()
+    report = tmp_path / "coverage.json"
+    _write_report(report, 90.0)
+    assert (
+        ratchet.main(
+            [
+                "--coverage-json",
+                str(report),
+                "--budget-json",
+                str(_budget(tmp_path, 84.3)),
+                "--checkout-root",
+                str(tmp_path / "nope"),
+            ]
+        )
+        == 2
+    )
+
+
+def test_nesting_the_download_hides_every_shard_file() -> None:
+    """The layout trap that kept #16701 invisible, stated as a contract.
+
+    Measured on run 50774347278: all five ``.coverage.*`` files were in the artifacts
+    (``coverage-shard-api/.coverage_shards/.coverage.api`` and so on), yet the gate
+    reported ``0/5 declared shard data file(s) present under .coverage_shards`` —
+    because the download target plus ``merge-multiple`` nests the artifacts one level
+    deeper than the directory the gate reads. Each shard therefore keeps its own
+    artifact-named subdirectory and the gate resolves members from that root.
+    """
+    download = _step("Download all coverage shards", "coverage-combine-ratchet")
+    block = _run_block(
+        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+    )
+    assert STAGING_DIRNAME in str(download.get("with", {}).get("path", ""))
+    assert f"--staging-dir $GITHUB_WORKSPACE/{STAGING_DIRNAME}" in block, (
+        "the gate must resolve the staging dir from the checkout root, not from a "
+        "path that nests the artifacts out of sight"
+    )
+
+
+def test_combine_step_derives_the_member_contract_from_the_guard() -> None:
+    """The gate names shards; the guard decides what a shard must have carried.
+
+    Hard-coding data paths in the workflow let the expectation drift from what the
+    shard jobs actually write — the ``0/5 declared shard data file(s)`` report on run
+    50774347278 was that drift made visible, five days late (#16701).
+    """
+    guard = _load_guard()
     block = _run_block(
         "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
     )
@@ -964,8 +1777,12 @@ def test_combine_step_checks_the_named_shard_files_before_combining() -> None:
         "the shard data files must be verified before `coverage combine` merges a "
         "partial input set"
     )
-    for name in SHARD_DATA_NAMES:
-        assert name in block, f"combine step does not require the shard file {name}"
+    assert ".coverage_shards" not in block, (
+        "the combine gate hard-codes shard data paths instead of declaring shards"
+    )
+    for name in SHARD_NAMES:
+        assert guard.shard_data_member(name) == f".coverage_shards/.coverage.{name}"
+        assert name in block, f"combine step does not declare the {name} shard"
 
 
 # ---------------------------------------------------------------------------

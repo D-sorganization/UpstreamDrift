@@ -640,18 +640,29 @@ jobs:
           # Positive proof, not a count: this worker exists to run the pinned
           # mujoco.Renderer nodes, so a session in which every one of them was
           # skipped is a failure even though pytest exits 0 for it (#16701).
-          # Patterns match pytest's JUnit id, `dotted.module::test_name` — a ".py"
-          # suffix could never match. Run 50766100923 executed 9 of the 28 cases
-          # this worker writes, including tests.unit.engines.mujoco.test_force_glyphs
-          # and ...mujoco_humanoid_golf.test_renderer_lifecycle_12884.
+          # Required by canonical JUnit identity (`classname::name`) backed by a
+          # passing case row, never by a name pattern: a pattern also matches anything
+          # sharing the prefix, and a row that ran and lost proves nothing about the
+          # renderer. All nine identities are the complete `requires_gl` set over the
+          # four shard paths, and run 50777975578's coverage_junit_glrender.xml records
+          # every one of them as a passing row (28 rows: 9 passed, 19 optional-engine
+          # modules skipped). tests/unit/ci/test_heavy_shard_outcome_guard.py binds
+          # each identity to a real requires_gl node in this tree.
           python scripts/ci/check_heavy_shard_outcome.py \
             --label "glrender coverage shard" \
             --junit coverage_junit_glrender.xml \
             --pytest-exit-code "$pytest_status" \
             --coverage-file .coverage_shards/.coverage.glrender \
             --log-file coverage_output_glrender.log \
-            --require-executed test_force_glyphs \
-            --require-executed test_renderer_lifecycle_12884
+            --require-node tests.unit.engines.mujoco.test_force_glyphs::test_rendered_arrow_reaches_the_same_height_as_a_capsule \
+            --require-node tests.unit.engines.mujoco.test_force_glyphs::test_offscreen_pixel_test_renders_arrow_colour \
+            --require-node tests.unit.engines.mujoco.test_force_glyphs_initgeom_11675::test_render_with_arrows_and_arcs_does_not_crash \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_mujoco_camera_from_pinhole_synthetic_reprojection \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_alpha_composite_background_untouched \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_distortion_policy_mesh_and_arrows_agree \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_composite_with_registration_loads_and_glyphs \
+            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_released_renderer_does_not_blank_the_live_one \
+            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_sim_widget_viewport_survives_a_second_model_load
       - name: Upload GL renderer coverage shard
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -694,44 +705,60 @@ jobs:
               echo "nonqualifying=true" >> "$GITHUB_OUTPUT"
             fi
           done
-      # Each shard artifact carries the job's own `.coverage_shards/` prefix, so
-      # merging into `path: .` restores the exact workspace layout the shards wrote.
-      # Downloading into `.coverage_shards` instead nests the data one level deeper
-      # (`.coverage_shards/.coverage_shards/.coverage.*`), where neither this gate
-      # nor `coverage combine` can see it — measured on run 50774347278, which
-      # reported "0/5 declared shard data file(s) present" for five files that were
-      # all in the artifact set (#16701).
+      # Each shard artifact carries the job's own `.coverage_shards/` prefix, so the
+      # artifacts stay in their own directories under a fresh staging root instead of
+      # being merged into the checkout: a merged download can overwrite tracked files
+      # and hands `coverage combine` a directory that also holds the repository.
+      - name: Create a fresh empty staging directory
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/coverage_staging"
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "combine staging" \
+            --staging-dir "$GITHUB_WORKSPACE/coverage_staging" \
+            --expect-empty
       - name: Download all coverage shards
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: coverage-shard-*
-          path: .
-          merge-multiple: true
-      # `coverage combine` merges whatever arrived, so a directory-level presence
-      # test cannot see a partial input set. Five named shard data files are
-      # required, decided by the same guard the shards use so the evidence logic is
-      # not written twice (#16701).
+          path: coverage_staging
+          merge-multiple: false
+      # `coverage combine` merges whatever arrived, so a directory-level presence test
+      # cannot see a partial input set. Each shard's exact contracted member set is
+      # declared before anything is read, every archive is opened and must show measured
+      # rows, and only verified files reach the combine directory (#16701).
       - name: Combine coverage and evaluate ratchet
         run: |
           pip install coverage
           python scripts/ci/check_heavy_shard_outcome.py \
-            --label "shard data files" \
-            --coverage-dir .coverage_shards \
-            --required-coverage-name .coverage.shared \
-            --required-coverage-name .coverage.engines \
-            --required-coverage-name .coverage.api \
-            --required-coverage-name .coverage.deploy \
-            --required-coverage-name .coverage.glrender
-          cd .coverage_shards && coverage combine && coverage json -o ../coverage.json && cd ..
-          python scripts/ci/package_coverage_ratchet.py --coverage-json coverage.json --budget-json scripts/config/mypy_exclusion_budget.json
-      # Partial coverage is its own nonqualifying outcome: a combined report that
-      # lost an entire declared source root means one shard stopped contributing,
-      # which is exactly how #16701 stayed hidden.
+            --label "shard staging" \
+            --staging-dir $GITHUB_WORKSPACE/coverage_staging \
+            --combine-dir $GITHUB_WORKSPACE/coverage_combine \
+            --expected-shard api \
+            --expected-shard shared \
+            --expected-shard engines \
+            --expected-shard deploy \
+            --expected-shard glrender
+          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
+            coverage combine --keep
+          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
+            coverage json -o "$GITHUB_WORKSPACE/coverage.json"
+          python scripts/ci/package_coverage_ratchet.py \
+            --coverage-json coverage.json \
+            --budget-json scripts/config/mypy_exclusion_budget.json \
+            --checkout-root "$GITHUB_WORKSPACE"
+      # Partial coverage is its own nonqualifying outcome: a combined report that lost an
+      # entire declared source root means one shard stopped contributing, which is exactly
+      # how #16701 stayed hidden. The keys are bound to the checkout root, so a report
+      # from another tree cannot satisfy them, and the aggregate is stated together with
+      # the file that declares the floor and its enforcement state.
       - name: Assert every declared source root is covered
         run: |
           python scripts/ci/check_heavy_shard_outcome.py \
             --label "combined coverage" \
             --coverage-json coverage.json \
+            --checkout-root "$GITHUB_WORKSPACE" \
+            --pyproject-fail-under pyproject.toml \
+            --aggregate-policy scripts/config/mypy_exclusion_budget.json \
             --required-root src/api \
             --required-root src/shared/python \
             --required-root src/engines \

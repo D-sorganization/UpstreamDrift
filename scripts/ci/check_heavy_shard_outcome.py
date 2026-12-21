@@ -17,19 +17,27 @@ names its cause:
 ``process_crashed``       the interpreter died (signal, interrupt, or no JUnit)
 ``no_tests_selected``     no case *executed* — selected-but-skipped work does not
                           count, so an all-skipped shard fails here
-``incomplete_coverage``   coverage data, a declared source root, or a named shard
-                          data file is missing or empty
-``missing_evidence``      a node the caller declared as required proof never
-                          executed (e.g. the pinned ``mujoco.Renderer`` case)
+``incomplete_coverage``   coverage data, a declared source root, a contracted shard
+                          member, or the bound checkout root is missing or empty
+``missing_evidence``      a node the caller declared as required proof has no
+                          *passing* case row (``classname::name``, exact)
+``unreadable_artifact``   a shard archive that exists but cannot be opened as
+                          coverage data, or opens and carries no measured rows
 
 Plain test failures are nonqualifying too (``test_failure``); the exit status of
 pytest is never discarded here.
 
 A shard therefore *qualifies* only when the session ended normally, at least
 ``--min-tests`` cases actually executed rather than skipped, every
-``--require-executed`` pattern matched an executed case, no case failed or
-errored, and the coverage data file is present and non-empty. Anything less
-fails closed.
+``--require-node`` identity matched a passing case row, no case failed or errored,
+and the coverage data file is present and non-empty. Anything less fails closed.
+
+The combine gate adds two more contracts. Shard artifacts are read only from a
+fresh staging directory whose expected member set is declared up front
+(``--staging-dir`` / ``--expected-shard`` / ``--expect-empty``), and every path
+decision is bound to an existing checkout root (``--checkout-root``), so neither
+the root matching nor the coverage denominator can shift with the working
+directory (#16701).
 
 Exit codes: ``0`` qualifying, ``1`` nonqualifying, ``2`` the guard itself could
 not be run (bad arguments / unreadable input).
@@ -39,6 +47,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,7 +61,35 @@ PROCESS_CRASHED = "process_crashed"
 NO_TESTS_SELECTED = "no_tests_selected"
 INCOMPLETE_COVERAGE = "incomplete_coverage"
 MISSING_EVIDENCE = "missing_evidence"
+UNREADABLE_ARTIFACT = "unreadable_artifact"
+AGGREGATE_BELOW_FLOOR = "aggregate_below_floor"
 TEST_FAILURE = "test_failure"
+
+# The one naming rule a shard job and the combine gate share: a shard called
+# ``api`` produces these three artefacts, and the combine gate refuses the input set
+# unless all three arrived (#16701).
+SHARD_COVERAGE_DIR = ".coverage_shards"
+DEFAULT_ARTIFACT_PREFIX = "coverage-shard-"
+
+
+def shard_data_member(shard: str) -> str:
+    """Path of the coverage data file a shard writes, inside its own artifact."""
+    return f"{SHARD_COVERAGE_DIR}/.coverage.{shard}"
+
+
+def shard_members(shard: str) -> tuple[str, ...]:
+    """The exact member set one shard artifact is contracted to carry."""
+    return (
+        shard_data_member(shard),
+        f"coverage_junit_{shard}.xml",
+        f"coverage_output_{shard}.log",
+    )
+
+
+def _combined_data_name(shard: str) -> str:
+    """Name the verified data file is staged under for ``coverage combine``."""
+    return f".coverage.{shard}"
+
 
 # pytest's documented exit codes. 2/3/4 mean the session never reached a normal
 # end (interrupted / internal error / usage error), 5 means nothing was
@@ -79,6 +118,7 @@ class JunitCounts:
     skipped: int = 0
     collection_errors: int = 0
     executed_ids: tuple[str, ...] = ()
+    passed_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +134,29 @@ class Outcome:
     details: tuple[str, ...] = field(default_factory=tuple)
 
 
+@dataclass(frozen=True)
+class AggregateFloor:
+    """The aggregate coverage floor, read from the file that declares it."""
+
+    percent: float
+    source: str
+
+
+def _case_children(case: ET.Element) -> frozenset[str]:
+    """Result kinds recorded on a ``testcase`` element."""
+    return frozenset(child.tag for child in case)
+
+
+def _case_identity(case: ET.Element) -> str:
+    """The canonical JUnit identity of a case: ``classname::name``.
+
+    This is the identity, not a pattern: an executed case that merely *contains* the
+    required text does not satisfy it, so the required set cannot drift as the suite
+    grows (#16701).
+    """
+    return f"{case.get('classname', '')}::{case.get('name', '')}"
+
+
 def _int_attr(node: ET.Element, name: str) -> int:
     raw = node.get(name)
     if raw is None:
@@ -104,9 +167,9 @@ def _int_attr(node: ET.Element, name: str) -> int:
         return 0
 
 
-def _case_id(case: ET.Element) -> str:
-    """``classname::name`` of a ``testcase`` element."""
-    return f"{case.get('classname', '')}::{case.get('name', '')}"
+# A case row with one of these children did not pass, so it proves nothing as
+# required evidence (#16701).
+_NON_PASSING_RESULTS = frozenset({"skipped", "failure", "error"})
 
 
 def read_junit_counts(junit_path: Path) -> JunitCounts:
@@ -118,8 +181,10 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
     crash then reports zero cases instead of a plausible-looking total.
 
     ``executed_ids`` lists the cases that reached the call phase — a
-    ``<skipped>`` child is not execution — and is the only positive evidence a
-    shard can offer that a named node really ran.
+    ``<skipped>`` child is not execution. ``passed_ids`` is stricter: a case counts
+    as evidence only when it carries no ``skipped``, ``failure`` or ``error`` child,
+    so a required renderer node cannot be satisfied by a row that ran and lost
+    (#16701).
     """
     root = ET.parse(junit_path).getroot()
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
@@ -131,9 +196,14 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
             continue
         if _COLLECTION_FAILURE_TEXT in f"{error.get('message', '')} {error.text or ''}":
             collection_errors += 1
-    skipped_cases = [case for case in cases if case.find("skipped") is not None]
+    skipped_cases = [case for case in cases if "skipped" in _case_children(case)]
     executed_ids = tuple(
-        _case_id(case) for case in cases if case.find("skipped") is None
+        _case_identity(case) for case in cases if "skipped" not in _case_children(case)
+    )
+    passed_ids = tuple(
+        _case_identity(case)
+        for case in cases
+        if not _case_children(case) & _NON_PASSING_RESULTS
     )
     if not suites:
         return JunitCounts(
@@ -141,6 +211,7 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
             skipped=len(skipped_cases),
             collection_errors=collection_errors,
             executed_ids=executed_ids,
+            passed_ids=passed_ids,
         )
     return JunitCounts(
         tests=max(sum(_int_attr(s, "tests") for s in suites), len(cases)),
@@ -149,6 +220,7 @@ def read_junit_counts(junit_path: Path) -> JunitCounts:
         skipped=max(sum(_int_attr(s, "skipped") for s in suites), len(skipped_cases)),
         collection_errors=collection_errors,
         executed_ids=executed_ids,
+        passed_ids=passed_ids,
     )
 
 
@@ -209,13 +281,14 @@ def _selection_findings(
     junit_present: bool,
     pytest_exit_code: int,
     min_tests: int,
-    require_executed: Sequence[str],
+    require_nodes: Sequence[str],
 ) -> tuple[list[str], list[str], int]:
     """The ``no_tests_selected`` / ``missing_evidence`` findings and the count.
 
     Skipped cases are subtracted before the floor is applied: pytest exits ``0``
     for a session in which everything skipped, and that is not a shard that
-    measured anything.
+    measured anything. A required node is satisfied only by an exact
+    ``classname::name`` row that passed.
     """
     reasons: list[str] = []
     details: list[str] = []
@@ -229,18 +302,14 @@ def _selection_findings(
             f"({counts.skipped} skipped), minimum qualifying is {min_tests} executed"
         )
     if junit_present:
-        unmet = [
-            pattern
-            for pattern in require_executed
-            if not any(pattern in case_id for case_id in counts.executed_ids)
-        ]
+        unmet = [node for node in require_nodes if node not in counts.passed_ids]
         if unmet:
             reasons.append(MISSING_EVIDENCE)
             details.append(
-                "no executed case matches: "
+                "no passing case row for: "
                 + ", ".join(unmet)
-                + f" ({len(counts.executed_ids)} case(s) executed, "
-                f"{counts.skipped} skipped)"
+                + f" ({len(counts.passed_ids)} passing case(s) of "
+                f"{len(counts.executed_ids)} executed, {counts.skipped} skipped)"
             )
     return reasons, details, executed
 
@@ -252,15 +321,15 @@ def classify_shard(
     coverage_file: Path | None = None,
     log_text: str | None = None,
     min_tests: int = 1,
-    require_executed: Sequence[str] = (),
+    require_nodes: Sequence[str] = (),
 ) -> Outcome:
     """Return the qualifying decision for one shard run.
 
     ``min_tests`` is the floor of *executed* cases a shard must reach to count —
     selected-but-skipped cases are subtracted, because a shard that skipped the
-    work it exists to measure proved nothing. ``require_executed`` names node
-    patterns (substring of ``classname::name``) that must appear among the
-    executed cases; an unmet pattern is ``missing_evidence``, never a pass.
+    work it exists to measure proved nothing. ``require_nodes`` names canonical
+    ``classname::name`` identities that must appear among the *passing* case rows;
+    an unmet identity is ``missing_evidence``, never a pass.
     """
     reasons: list[str] = []
     details: list[str] = []
@@ -294,7 +363,7 @@ def classify_shard(
         junit_present=junit_present,
         pytest_exit_code=pytest_exit_code,
         min_tests=min_tests,
-        require_executed=require_executed,
+        require_nodes=require_nodes,
     )
     reasons.extend(selection_reasons)
     details.extend(selection_details)
@@ -325,80 +394,337 @@ def classify_shard(
     )
 
 
-def classify_coverage_shard_files(
-    *, shard_dir: Path, required_files: Sequence[str]
-) -> Outcome:
-    """Require every named shard data file before anything is combined.
+def _contribution(data_file: Path) -> tuple[int, int, str]:
+    """Read (measured files, hit rows, verdict) out of one shard's coverage archive.
 
-    A directory-level presence test cannot see a partial input set: ``coverage
-    combine`` merges whatever arrived and the report looks complete. Each file
-    must exist and be non-empty, so a shard that died before saving coverage is
-    refused here rather than silently shrinking the denominator.
+    Presence and size cannot tell a shard that measured 40 000 statements from one
+    that wrote an empty or truncated database, yet both combine into a report that
+    looks complete. Opening the archive read-only and counting rows is the only
+    per-shard proof that it contributed anything (#16701).
+
+    ``coverage`` stores its data as SQLite with a ``file`` table; the hit table is
+    ``line_bits`` on coverage 7.18 and ``line`` on older releases, so whichever is
+    present is counted.
     """
-    if not shard_dir.is_dir():
+    try:
+        conn = sqlite3.connect(f"file:{data_file}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        return 0, 0, f"cannot be opened ({exc})"
+    try:
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        except sqlite3.DatabaseError as exc:
+            return 0, 0, f"is not a coverage database ({exc})"
+        if "file" not in tables:
+            return 0, 0, "has no 'file' table, so it was never written by coverage"
+        measured = conn.execute("SELECT COUNT(*) FROM file").fetchone()[0]
+        hits = 0
+        for table in ("line_bits", "line", "arc"):
+            if table in tables:
+                hits += conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        return measured, hits, ""
+    finally:
+        conn.close()
+
+
+def classify_staged_shards(
+    *,
+    staging_dir: Path,
+    shards: Sequence[str],
+    artifact_prefix: str = DEFAULT_ARTIFACT_PREFIX,
+    expect_empty: bool = False,
+    combine_dir: Path | None = None,
+) -> Outcome:
+    """Verify the combine input set from its declared shape, then stage it.
+
+    Preconditions: ``staging_dir`` is the directory the shard artifacts were
+    downloaded into, one subdirectory per artifact; ``shards`` is the *exact* set of
+    shards the run must contain, so the expectation exists before a byte is read.
+
+    Postconditions: with ``expect_empty`` the call only asserts the directory is
+    absent or empty — that is the freshness contract checked BEFORE the download,
+    because combining over a directory that already holds data merges rows from a run
+    this job never produced. Otherwise each shard must be present as a readable,
+    non-empty directory carrying every contracted member, and its coverage archive
+    must open and carry at least one measured file and one hit row; a
+    ``combine_dir`` is populated only after all shards pass, so ``coverage combine``
+    can never see an unverified file.
+
+    Failure modes: absent/unreadable shard directory, absent shard, unexpected
+    artifact directory, missing or empty member → ``incomplete_coverage``; an archive
+    that is not coverage data or measures nothing → ``unreadable_artifact``.
+    """
+    if expect_empty:
+        if not staging_dir.exists():
+            return Outcome(
+                qualifying=True,
+                details=(
+                    f"{staging_dir.name} does not exist yet: nothing to contaminate",
+                ),
+            )
+        if not staging_dir.is_dir():
+            return Outcome(
+                qualifying=False,
+                reasons=(INCOMPLETE_COVERAGE,),
+                details=(f"{staging_dir} exists and is not a directory",),
+            )
+        leftover = sorted(p.name for p in staging_dir.iterdir())
+        if leftover:
+            return Outcome(
+                qualifying=False,
+                reasons=(INCOMPLETE_COVERAGE,),
+                details=(
+                    f"{staging_dir.name} is not fresh, refusing to combine over it: "
+                    + ", ".join(leftover[:10]),
+                ),
+            )
+        return Outcome(
+            qualifying=True, details=(f"{staging_dir.name} is empty and fresh",)
+        )
+
+    if not shards:
         return Outcome(
             qualifying=False,
             reasons=(INCOMPLETE_COVERAGE,),
-            details=(f"shard directory {shard_dir} does not exist",),
+            details=("no shard was declared, so nothing could be required",),
         )
-    absent = [
-        name for name in required_files if _data_is_missing_or_empty(shard_dir / name)
-    ]
-    if absent:
+    if not staging_dir.is_dir():
         return Outcome(
             qualifying=False,
             reasons=(INCOMPLETE_COVERAGE,),
-            details=(
-                f"{len(required_files) - len(absent)}/{len(required_files)} declared "
-                f"shard data file(s) present under {shard_dir}; missing or empty: "
-                + ", ".join(absent),
-            ),
+            details=(f"staging directory {staging_dir} does not exist",),
         )
-    return Outcome(
-        qualifying=True,
-        details=(
-            f"all {len(required_files)} declared shard data file(s) present under "
-            f"{shard_dir}",
-        ),
-    )
+    try:
+        arrived = sorted(p.name for p in staging_dir.iterdir())
+    except OSError as exc:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"staging directory {staging_dir} is not readable: {exc}",),
+        )
+    expected_dirs = [f"{artifact_prefix}{shard}" for shard in shards]
+    unexpected = [name for name in arrived if name not in expected_dirs]
+    absent = [name for name in expected_dirs if name not in arrived]
+    if unexpected or absent:
+        notes: list[str] = []
+        if absent:
+            notes.append("no artifact directory: " + ", ".join(absent))
+        if unexpected:
+            notes.append("unexpected artifact directory: " + ", ".join(unexpected))
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=("; ".join(notes),),
+        )
+
+    details: list[str] = []
+    reasons: list[str] = []
+    staged: list[tuple[Path, str]] = []
+    for shard in shards:
+        root = staging_dir / f"{artifact_prefix}{shard}"
+        members = shard_members(shard)
+        missing: list[str] = []
+        for member in members:
+            target = root / member
+            if _data_is_missing_or_empty(target):
+                missing.append(member)
+        if missing:
+            reasons.append(INCOMPLETE_COVERAGE)
+            details.append(
+                f"{artifact_prefix}{shard}: {len(members) - len(missing)}/{len(members)} "
+                f"contracted member(s) arrived; missing or empty: " + ", ".join(missing)
+            )
+            continue
+        data_file = root / shard_data_member(shard)
+        measured, hits, error = _contribution(data_file)
+        if error:
+            reasons.append(UNREADABLE_ARTIFACT)
+            details.append(
+                f"{artifact_prefix}{shard}: {shard_data_member(shard)} {error}"
+            )
+            continue
+        if measured < 1 or hits < 1:
+            reasons.append(UNREADABLE_ARTIFACT)
+            details.append(
+                f"{artifact_prefix}{shard}: .coverage.{shard} carries no measured "
+                f"rows ({measured} file row(s), {hits} hit row(s))"
+            )
+            continue
+        details.append(
+            f"{artifact_prefix}{shard}: {len(members)}/{len(members)} member(s), "
+            f".coverage.{shard} contributed {measured} measured file(s) and "
+            f"{hits} hit row(s)"
+        )
+        staged.append((data_file, _combined_data_name(shard)))
+
+    if reasons:
+        return Outcome(qualifying=False, reasons=tuple(reasons), details=tuple(details))
+
+    if combine_dir is not None:
+        if combine_dir.exists() and any(combine_dir.iterdir()):
+            return Outcome(
+                qualifying=False,
+                reasons=(INCOMPLETE_COVERAGE,),
+                details=(
+                    f"combine directory {combine_dir} is not fresh; refusing to mix "
+                    "verified shards with unknown data",
+                ),
+            )
+        combine_dir.mkdir(parents=True, exist_ok=True)
+        for source, name in staged:
+            shutil.copyfile(source, combine_dir / name)
+        details.append(
+            f"staged {len(staged)} verified data file(s) into {combine_dir.name}/"
+        )
+    return Outcome(qualifying=True, details=tuple(details))
 
 
-def _root_measured(path: str, root: str) -> bool:
-    """Whether a report key lies under ``root``, relative or absolute.
+def _lies_under(path: str, root: str) -> bool:
+    """Whether a checkout-relative report key sits under root at a segment boundary.
 
-    ``coverage json`` keys files by the name pytest-cov stored, which is absolute
-    on a runner, so a ``startswith("src/api")`` test reported every declared root as
-    unmeasured on a report that had just measured 120,030 statements across exactly
-    those roots (#16701). Anchoring with a leading ``/`` keeps ``src/api`` from
-    matching a sibling such as ``src/apidocs``.
+    Anchoring on a segment keeps 'src/api' from matching a sibling such as
+    'src/apidocs'. The keys reaching this predicate are already bound to the checkout
+    root, so no absolute-path leniency belongs here (#16701).
     """
     if not root:
         return False
-    anchored = f"{root.rstrip('/')}/"
-    if path == root or path.startswith(anchored):
-        return True
-    return f"/{anchored}" in f"/{path}"
+    anchored = root.rstrip("/")
+    return path == anchored or path.startswith(anchored + "/")
+
+
+def read_pyproject_fail_under(pyproject_path: Path) -> AggregateFloor:
+    """Read the aggregate coverage floor from the file that declares it.
+
+    The number comes from ``pyproject.toml`` rather than a literal in the gate, so the
+    report always names the floor its denominator was agreed against (#16701).
+    """
+    text = pyproject_path.read_text(encoding="utf-8")
+    match = re.search(r"^\s*fail_under\s*=\s*([0-9]+(?:\.[0-9]+)?)", text, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"no fail_under declared in {pyproject_path}")
+    return AggregateFloor(float(match.group(1)), str(pyproject_path))
+
+
+def _bound_key(raw: str, checkout_root: Path) -> str | None:
+    """The report key made relative to ``checkout_root``, or None if it is foreign.
+
+    ``coverage json`` keys files by the name pytest-cov stored: absolute on a runner,
+    relative when the report was written from the checkout. Both spellings resolve to
+    one tree here, and a key that resolves outside ``checkout_root`` is refused rather
+    than matched — otherwise a sibling checkout satisfies the root test while the
+    denominator quietly belongs to that other tree (#16701).
+    """
+    candidate = Path(str(raw).replace("\\", "/"))
+    try:
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (checkout_root / candidate).resolve()
+        )
+        return resolved.relative_to(checkout_root).as_posix()
+    except (ValueError, OSError):
+        return None
 
 
 def classify_combined_coverage(
-    *, coverage_json_path: Path, required_roots: Sequence[str]
+    *,
+    coverage_json_path: Path,
+    required_roots: Sequence[str],
+    checkout_root: Path,
+    pyproject_path: Path | None = None,
+    aggregate_policy: dict[str, object] | None = None,
 ) -> Outcome:
-    """Reject a combined report that lost a whole declared source root."""
-    details: list[str] = []
+    """Reject a combined report that lost a root, or belongs to another tree.
+
+    Every path decision is made after resolving the key against ``checkout_root``,
+    which is verified to exist and to contain each declared root, so the gate cannot
+    be pointed at an arbitrary working directory. When ``pyproject_path`` is given the
+    report also carries the aggregate receipt — the measured total, the declared
+    ``fail_under``, its source and its enforcement state — and
+    ``aggregate_policy['enforced']`` decides whether that floor reddens the job.
+    """
     if not coverage_json_path.is_file():
         return Outcome(
             qualifying=False,
             reasons=(INCOMPLETE_COVERAGE,),
             details=(f"{coverage_json_path.name} was not produced by `coverage json`",),
         )
+    root = Path(checkout_root)
+    if not root.is_dir():
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(f"checkout root {root} is not a directory",),
+        )
+    resolved_root = root.resolve()
+    absent = [r for r in required_roots if not (resolved_root / r).is_dir()]
+    if absent:
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE,),
+            details=(
+                f"declared root(s) {', '.join(absent)} does not exist under the bound "
+                f"checkout root {resolved_root}, so this is not the tree the report "
+                "was measured on",
+            ),
+        )
+
     payload = json.loads(coverage_json_path.read_text(encoding="utf-8"))
-    measured = {str(name).replace("\\", "/") for name in payload.get("files", {})}
+    raw_keys = {str(name) for name in payload.get("files", {})}
+    bound = sorted(
+        key
+        for key in (_bound_key(raw, resolved_root) for raw in raw_keys)
+        if key is not None
+    )
+    unbound = sorted(raw for raw in raw_keys if _bound_key(raw, resolved_root) is None)
+    details: list[str] = []
+    reasons: list[str] = []
+    totals = payload.get("totals", {})
+    total = totals.get("percent_covered") if isinstance(totals, dict) else None
+    statements = totals.get("num_statements") if isinstance(totals, dict) else None
+    if pyproject_path is not None:
+        floor = read_pyproject_fail_under(pyproject_path)
+        measured = f"{total:.2f}%" if isinstance(total, (int, float)) else "unknown"
+        enforced = bool((aggregate_policy or {}).get("enforced", False))
+        declared_in = str(
+            (aggregate_policy or {}).get("declared_in", "combined_report_aggregate")
+        )
+        state = (
+            "ENFORCED here"
+            if enforced
+            else "NOT ENFORCED on this denominator by design; policy: "
+            + str(declared_in)
+            + "; enforced in "
+            + str((aggregate_policy or {}).get("enforced_where", "the full-suite lane"))
+        )
+        details.append(
+            f"aggregate coverage {measured} over {statements} statement(s) against "
+            f"{floor.source} fail_under = {floor.percent:g}: {state}"
+        )
+        if enforced and isinstance(total, (int, float)) and total < floor.percent:
+            reasons.append(AGGREGATE_BELOW_FLOOR)
+    if unbound:
+        details.append(
+            f"{len(unbound)} unbound measured file(s) lie outside the checkout root "
+            f"{resolved_root}; first: {unbound[0]}"
+        )
+        return Outcome(
+            qualifying=False,
+            reasons=(INCOMPLETE_COVERAGE, *reasons),
+            details=tuple(details),
+        )
+    if reasons:
+        return Outcome(qualifying=False, reasons=tuple(reasons), details=tuple(details))
     missing = [
-        root
-        for root in required_roots
-        if not any(_root_measured(path, root) for path in measured)
+        root_name
+        for root_name in required_roots
+        if not any(_lies_under(path, root_name) for path in bound)
     ]
-    total = payload.get("totals", {}).get("percent_covered")
     if missing:
         details.append(
             "no measured file under: "
@@ -408,15 +734,20 @@ def classify_combined_coverage(
         return Outcome(
             qualifying=False, reasons=(INCOMPLETE_COVERAGE,), details=tuple(details)
         )
-    return Outcome(
-        qualifying=True,
-        details=(
-            f"{len(measured)} measured file(s) across {len(required_roots)} root(s)",
-        ),
+    details.append(
+        f"{len(bound)} measured file(s) across {len(required_roots)} root(s), all "
+        f"bound to {resolved_root}"
     )
+    return Outcome(qualifying=True, details=tuple(details))
 
 
 def _report(label: str, outcome: Outcome) -> None:
+    """Print the verdict, and every detail the receipt needs.
+
+    A qualifying outcome still prints all of its details: the combine gate's
+    per-shard contribution counts and the aggregate line are the evidence the PR
+    body quotes, and a green step that says nothing cannot be re-checked (#16701).
+    """
     if outcome.qualifying:
         head = (
             f"{label}: qualifying ({outcome.executed} executed of {outcome.tests} "
@@ -424,7 +755,9 @@ def _report(label: str, outcome: Outcome) -> None:
             if outcome.tests
             else f"{label}: qualifying"
         )
-        print(head + (f" — {outcome.details[0]}" if outcome.details else ""))
+        print(head)
+        for detail in outcome.details:
+            print(f"  - {detail}")
         return
     print(
         f"::error::{label} is NONQUALIFYING ({', '.join(outcome.reasons)})",
@@ -448,10 +781,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-file", type=Path, default=None)
     parser.add_argument("--min-tests", type=int, default=1)
     parser.add_argument(
-        "--require-executed",
+        "--require-node",
         action="append",
         default=[],
-        help="Node pattern that must appear among the executed cases "
+        help="Canonical 'classname::name' identity that must have a passing case row "
         "(repeatable); unmet means missing_evidence",
     )
     parser.add_argument("--coverage-json", type=Path, default=None)
@@ -462,29 +795,62 @@ def main(argv: list[str] | None = None) -> int:
         help="Source root that must appear in the combined coverage report",
     )
     parser.add_argument(
-        "--coverage-dir",
+        "--checkout-root",
         type=Path,
         default=None,
-        help="Directory holding the downloaded shard data files",
+        help="Checkout the report is bound to; required with --coverage-json",
     )
     parser.add_argument(
-        "--required-coverage-name",
+        "--pyproject-fail-under",
+        type=Path,
+        default=None,
+        help="File declaring the aggregate fail_under floor, reported with its "
+        "source and enforcement state",
+    )
+    parser.add_argument(
+        "--aggregate-policy",
+        type=Path,
+        default=None,
+        help="Budget config whose combined_report_aggregate record states whether the "
+        "aggregate floor is enforced on this report",
+    )
+    parser.add_argument(
+        "--staging-dir",
+        type=Path,
+        default=None,
+        help="Fresh directory the shard artifacts were downloaded into",
+    )
+    parser.add_argument(
+        "--expected-shard",
         action="append",
         default=[],
-        help="Shard data file that must exist under --coverage-dir (repeatable)",
+        help="Shard whose exact member set must be in the staging dir (repeatable)",
+    )
+    parser.add_argument(
+        "--artifact-prefix",
+        default=DEFAULT_ARTIFACT_PREFIX,
+        help="Prefix of each shard artifact directory",
+    )
+    parser.add_argument(
+        "--combine-dir",
+        type=Path,
+        default=None,
+        help="Empty directory to stage the verified shard data files into",
+    )
+    parser.add_argument(
+        "--expect-empty",
+        action="store_true",
+        help="Only assert that --staging-dir is absent or empty (before the download)",
     )
     args = parser.parse_args(argv)
 
-    if args.coverage_dir is not None:
-        if not args.required_coverage_name:
-            print(
-                "::error::--coverage-dir needs at least one --required-coverage-name",
-                file=sys.stderr,
-            )
-            return 2
-        outcome = classify_coverage_shard_files(
-            shard_dir=args.coverage_dir,
-            required_files=tuple(args.required_coverage_name),
+    if args.staging_dir is not None:
+        outcome = classify_staged_shards(
+            staging_dir=args.staging_dir,
+            shards=tuple(args.expected_shard),
+            artifact_prefix=args.artifact_prefix,
+            expect_empty=args.expect_empty,
+            combine_dir=args.combine_dir,
         )
         _report(args.label, outcome)
         return 0 if outcome.qualifying else 1
@@ -496,9 +862,25 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if args.checkout_root is None:
+            print(
+                "::error::--coverage-json needs --checkout-root, otherwise the root "
+                "matching and the denominator follow the working directory (#16701)",
+                file=sys.stderr,
+            )
+            return 2
+        policy: dict[str, object] | None = None
+        if args.aggregate_policy is not None:
+            budget = json.loads(args.aggregate_policy.read_text(encoding="utf-8"))
+            record = budget.get("combined_report_aggregate")
+            policy = record if isinstance(record, dict) else {}
+            policy.setdefault("declared_in", str(args.aggregate_policy))
         outcome = classify_combined_coverage(
             coverage_json_path=args.coverage_json,
             required_roots=tuple(args.required_root),
+            checkout_root=args.checkout_root,
+            pyproject_path=args.pyproject_fail_under,
+            aggregate_policy=policy,
         )
         _report(args.label, outcome)
         return 0 if outcome.qualifying else 1
@@ -506,7 +888,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.junit is None or args.pytest_exit_code is None:
         print(
             "::error::shard mode needs --junit and --pytest-exit-code "
-            "(or use --coverage-json for the combine gate)",
+            "(or --staging-dir / --coverage-json for the combine gate)",
             file=sys.stderr,
         )
         return 2
@@ -522,7 +904,7 @@ def main(argv: list[str] | None = None) -> int:
         coverage_file=args.coverage_file,
         log_text=log_text,
         min_tests=args.min_tests,
-        require_executed=tuple(args.require_executed),
+        require_nodes=tuple(args.require_node),
     )
     _report(args.label, outcome)
     return 0 if outcome.qualifying else 1
