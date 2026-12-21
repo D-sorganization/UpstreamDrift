@@ -91,9 +91,9 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
 
 def test_exact_axisymmetric_planar_tensor_accepted() -> None:
     # diag(1, 1, 2) obeys the perpendicular-axis equality 1 + 1 == 2: an
-    # axisymmetric planar lamina. It is not the centre-of-mass inertia of an
-    # ideal straight-line rod, whose zero axial moment would fail SPD and stay
-    # outside the gate (#16982).
+    # axisymmetric planar lamina under SPD constraints, with no exact axis of
+    # symmetry or exact rotational behaviour assumed. Acceptance is within a
+    # numerical tolerance, not a proof of physical validity (#16982).
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0]))
     assert lam == (1.0, 1.0, 2.0)
 
@@ -160,6 +160,20 @@ def test_exact_equality_accepted_at_every_scale(scale: float) -> None:
     )
     assert axisym == pytest.approx((scale, scale, 2.0 * scale), rel=1e-12)
     assert plate == pytest.approx((scale, 2.0 * scale, 3.0 * scale), rel=1e-12)
+
+
+@pytest.mark.parametrize("scale", [1.0e-3, 1.0, 2.5e2])
+def test_tolerance_band_pinned_across_scales(scale: float) -> None:
+    # The slack is a numerical tolerance, not a physical bound, and its exact
+    # edge is not representable in binary floating point: pin either side of it.
+    tol = oig.STRICT_TRIANGLE_REL_MIN
+    inside = 2.0 * scale * (1.0 + 0.9 * tol)
+    assert oig.validate_inertia_realizability(
+        1.0, 0.3, np.diag([scale, scale, inside])
+    ) == pytest.approx((scale, scale, inside), rel=1e-12)
+    outside = 2.0 * scale * (1.0 + 1.1 * tol)
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(1.0, 0.3, np.diag([scale, scale, outside]))
 
 
 def test_strict_slender_body_still_accepted() -> None:

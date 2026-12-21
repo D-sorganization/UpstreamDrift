@@ -26,8 +26,10 @@ SYM_ATOL_KGM2: float = 1.0e-12
 # probe passed rtol=atol=1e6 and a forged mass verified clean.
 MAX_VERIFIER_RTOL: float = 1.0e-6
 MAX_VERIFIER_ATOL_KGM2: float = 1.0e-9
-# Dimensionless slack on the triangle inequality, applied relative to lam[2]
-# (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in kg*m^2.
+# Dimensionless numerical tolerance on the triangle inequality, applied
+# relative to lam[2] (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in
+# kg*m^2. It bounds floating-point roundoff in the deficit; it is not a
+# physical-validity bound.
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -215,14 +217,15 @@ def validate_inertia_realizability(
 ) -> tuple[float, float, float]:
     """Return sorted principal moments, enforcing SPD + triangle inequality.
 
-    Exact equality (``lam[0] + lam[1] == lam[2]``) is the planar-lamina case of
-    the perpendicular-axis theorem: an axisymmetric example such as
-    ``diag(1, 1, 2)`` or a general flat plate such as ``diag(1, 2, 3)`` is
-    physically realizable, so only a deficit beyond the roundoff slack
-    ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected (#16982). It is *not* the
-    centre-of-mass inertia of an ideal straight-line rod — that rod has a zero
-    axial principal moment, so it fails the ``lam[0] > 0`` SPD check and
-    correctly stays outside the gate.
+    The tensor is required to be symmetric positive definite with sorted
+    principal moments; no exact axis of symmetry or exact rotational behaviour
+    is assumed. Exact triangle equality (``lam[0] + lam[1] == lam[2]``) is the
+    planar-lamina case of the perpendicular-axis theorem under those SPD
+    constraints: an axisymmetric lamina such as ``diag(1, 1, 2)`` or a general
+    flat plate such as ``diag(1, 2, 3)`` satisfies it. Only a deficit beyond the
+    numerical tolerance ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected
+    (#16982). That tolerance bounds floating-point roundoff; it is not a
+    physical-validity bound, so passing it does not prove a physical law.
     """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
