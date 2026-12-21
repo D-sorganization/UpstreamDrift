@@ -461,43 +461,73 @@ def test_companion_job_refuses_a_dirtied_checkout_before_publication(
 # --------------------------------------------------------------------------
 
 
+def _gate_git(repo: Path, *args: str) -> str:
+    """Run ``git`` inside ``repo`` and return its trimmed stdout."""
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout.strip()
+
+
+def _seed_gate_repo(tmp_path: Path) -> Path:
+    """Return a committed, clean checkout to exercise the publication gate in.
+
+    The gate refuses a checkout whose commit is not the ambient ``GITHUB_SHA``
+    *before* it looks at the tree, so a fixture that leaves that variable to the
+    runner asserts whichever refusal the environment happens to arm. Each gate
+    test below pins it explicitly; see ``_pin_gate_identity``.
+    """
+    if shutil.which("git") is None:
+        pytest.skip("git is required to exercise the publication gate")
+    pytest.importorskip("jsonschema")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _gate_git(repo, "init", "-q")
+    _gate_git(repo, "config", "user.email", "gate-test@example.invalid")
+    _gate_git(repo, "config", "user.name", "gate test")
+    _gate_git(repo, "commit", "-q", "--allow-empty", "-m", "seed")
+    return repo
+
+
+def _pin_gate_identity(monkeypatch: pytest.MonkeyPatch, repo: Path) -> str:
+    """Set ``GITHUB_SHA`` to ``repo``'s own commit and return that commit.
+
+    Postcondition: the commit-identity guard passes, so whatever refusal the
+    caller observes is the one the caller deliberately armed.
+    """
+    commit = _gate_git(repo, "rev-parse", "HEAD")
+    monkeypatch.setenv("GITHUB_SHA", commit)
+    return commit
+
+
+def _dirty_gate_checkout(repo: Path) -> Path:
+    """Add an untracked in-checkout venv of the kind #16994 removed."""
+    in_tree = repo / ".companion-publication-venv"
+    (in_tree / "bin").mkdir(parents=True)
+    (in_tree / "bin" / "python").write_text("# stub\n", encoding="utf-8")
+    return in_tree
+
+
 def test_publication_gate_refuses_a_dirty_worktree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An in-checkout venv dirties the tree and the build gate refuses it.
 
-    The same environment moved outside the tree passes the clean check, so the
+    The identity guard is satisfied against this fixture's own commit first, so
+    the refusal asserted here can only be the clean-tree one. The same
+    environment moved outside the tree stops refusing on the tree, so the
     refusal is caused by the location — exactly the #16994 regression this
     module must never allow back into the workflow.
     """
-    if shutil.which("git") is None:
-        pytest.skip("git is required to exercise the clean-tree gate")
-    pytest.importorskip("jsonschema")
     from scripts import companion_catalog
 
-    # The throwaway repo below is not the Actions checkout, so a leaked
-    # runner GITHUB_SHA would trip the exact-commit check before the
-    # clean-tree gate this test exercises.
-    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    repo = _seed_gate_repo(tmp_path)
+    _pin_gate_identity(monkeypatch, repo)
 
-    repo = tmp_path / "repo"
-    repo.mkdir()
-
-    def _git(*args: str) -> None:
-        subprocess.run(
-            ["git", "-C", str(repo), *args],
-            check=True,
-            capture_output=True,
-        )
-
-    _git("init", "-q")
-    _git("config", "user.email", "gate-test@example.invalid")
-    _git("config", "user.name", "gate test")
-    _git("commit", "-q", "--allow-empty", "-m", "seed")
-
-    in_tree = repo / ".companion-publication-venv"
-    (in_tree / "bin").mkdir(parents=True)
-    (in_tree / "bin" / "python").write_text("# stub\n", encoding="utf-8")
+    in_tree = _dirty_gate_checkout(repo)
     with pytest.raises(companion_catalog.CatalogAuthorityError, match="clean tree"):
         companion_catalog.build_payload_set(repo, require_clean=True)
 
@@ -507,6 +537,59 @@ def test_publication_gate_refuses_a_dirty_worktree(
     assert "clean tree" not in str(excinfo.value), (
         f"an out-of-tree environment still dirties the checkout: {excinfo.value}"
     )
+
+
+def test_publication_gate_refuses_a_mismatched_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean checkout at the wrong commit is refused on identity alone.
+
+    The tree is deliberately clean, so this refusal cannot be the clean-tree
+    one; the two guards are pinned independently, each armed by its own
+    condition.
+    """
+    from scripts import companion_catalog
+
+    repo = _seed_gate_repo(tmp_path)
+    monkeypatch.setenv("GITHUB_SHA", "0" * 40)
+
+    with pytest.raises(
+        companion_catalog.CatalogAuthorityError,
+        match="does not match checked-out commit",
+    ) as excinfo:
+        companion_catalog.build_payload_set(repo, require_clean=True)
+    assert "clean tree" not in str(excinfo.value), (
+        f"the identity refusal was conflated with the tree refusal: {excinfo.value}"
+    )
+
+
+def test_publication_gate_reports_commit_identity_before_tree_dirt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both conditions armed at once: commit identity is the refusal that wins.
+
+    This is the documented ordering, not an accident of check order: a checkout
+    that is neither the published commit nor clean is reported as the identity
+    fault, and the clean-tree refusal only becomes observable once the identity
+    is pinned. Reordering the guards in ``scripts.companion_catalog`` fails this
+    test on purpose.
+    """
+    from scripts import companion_catalog
+
+    repo = _seed_gate_repo(tmp_path)
+    _dirty_gate_checkout(repo)
+    monkeypatch.setenv("GITHUB_SHA", "0" * 40)
+
+    with pytest.raises(
+        companion_catalog.CatalogAuthorityError,
+        match="does not match checked-out commit",
+    ) as excinfo:
+        companion_catalog.build_payload_set(repo, require_clean=True)
+    assert "clean tree" not in str(excinfo.value)
+
+    _pin_gate_identity(monkeypatch, repo)
+    with pytest.raises(companion_catalog.CatalogAuthorityError, match="clean tree"):
+        companion_catalog.build_payload_set(repo, require_clean=True)
 
 
 # --------------------------------------------------------------------------
