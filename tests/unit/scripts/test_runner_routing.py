@@ -10,7 +10,7 @@ pytestmark = pytest.mark.unit
 
 OPT_IN = (
     "${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' "
-    "&& 'ubuntu-latest' || 'd-sorg-fleet-docker' }}"
+    "&& 'ubuntu-24.04' || 'd-sorg-fleet-docker' }}"
 )
 
 
@@ -28,7 +28,7 @@ def test_opt_in_expression_reaches_hosted_only_on_explicit_hosted(
     private: bool, mode: str
 ) -> None:
     assert (
-        resolve_runner(OPT_IN, private=private, ci_runner_mode=mode) == "ubuntu-latest"
+        resolve_runner(OPT_IN, private=private, ci_runner_mode=mode) == "ubuntu-24.04"
     )
 
 
@@ -57,8 +57,8 @@ def test_plain_literal_passes_through() -> None:
 
 
 def test_literal_hosted_label_passes_through() -> None:
-    assert resolve_runner("ubuntu-latest", private=False, ci_runner_mode="local") == (
-        "ubuntu-latest"
+    assert resolve_runner("ubuntu-24.04", private=False, ci_runner_mode="local") == (
+        "ubuntu-24.04"
     )
 
 
@@ -67,10 +67,10 @@ def test_equality_comparison_ignores_case_for_two_strings() -> None:
     # strings." The evaluator must reproduce that, not invent case-sensitive
     # equality that GitHub does not have.
     assert resolve_runner(OPT_IN, private=False, ci_runner_mode="HOSTED") == (
-        "ubuntu-latest"
+        "ubuntu-24.04"
     )
     assert resolve_runner(OPT_IN, private=False, ci_runner_mode="Hosted") == (
-        "ubuntu-latest"
+        "ubuntu-24.04"
     )
 
 

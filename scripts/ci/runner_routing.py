@@ -14,7 +14,7 @@ GitHub operator semantics reproduced here:
 
 * ``&&`` returns its right operand when the left is truthy, else the left;
   ``||`` returns its left operand when truthy, else the right (so
-  ``cond && 'ubuntu-latest' || 'd-sorg-fleet-docker'`` yields a label).
+  ``cond && 'ubuntu-24.04' || 'd-sorg-fleet-docker'`` yields a label).
 * Falsy values are ``false``, ``0``, ``''`` and ``null``.
 
 Usage: ``resolve_runner("d-sorg-fleet-docker")`` and

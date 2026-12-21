@@ -81,7 +81,7 @@ def test_architecture_map_contract_uses_approved_fleet_runner() -> None:
     # all resolve to the approved fleet label.
     assert (
         resolve_runner(job["runs-on"], private=False, ci_runner_mode="hosted")
-        == "ubuntu-latest"
+        == "ubuntu-24.04"
     )
     for private, ci_runner_mode in (
         (False, None),

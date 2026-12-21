@@ -1,7 +1,7 @@
 """CI runner routing: explicit hosted opt-in, sensitive jobs stay local.
 
 Every job this lane routes resolves through the *opt-in* expression: a run
-lands on ``ubuntu-latest`` only when the repository is public **and**
+lands on ``ubuntu-24.04`` only when the repository is public **and**
 ``vars.CI_RUNNER_MODE`` equals ``hosted`` (GitHub string comparison ignores
 case, so any casing of that value is the same opt-in). Unset, unknown,
 ``local`` and
@@ -42,7 +42,9 @@ PROVENANCE = (
 )
 
 FLEET_DOCKER = "d-sorg-fleet-docker"
-HOSTED_UBUNTU = "ubuntu-latest"
+#: DL-#14398: the CI standard hosted image is pinned to ubuntu-24.04 because
+#: the ubuntu-latest 26.04 rollout ejected merge groups.
+HOSTED_UBUNTU = "ubuntu-24.04"
 
 #: Read-only validation jobs on the opt-in hosted lane: contents:read only,
 #: no secrets, no issue/PR/artifact writes.
@@ -330,7 +332,7 @@ def test_local_only_runner_guard_rejects_a_hosted_pinned_job_and_accepts_the_lan
     accepted.write_text(
         "name: synthetic\non: push\njobs:\n  gate:\n    runs-on: ${{ "
         "!github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' "
-        "&& 'ubuntu-latest' || 'd-sorg-fleet-docker' }}\n"
+        "&& 'ubuntu-24.04' || 'd-sorg-fleet-docker' }}\n"
         "    steps:\n      - run: echo ok\n",
         encoding="utf-8",
     )
