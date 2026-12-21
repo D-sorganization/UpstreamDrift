@@ -5,8 +5,8 @@ Panels over one session directory, driven by the workflow step model
 
 * **Workflow** — the :class:`~.step_rail.StepRail` naming every step, where
   the operator is and the one obvious action to press next, over
-  :class:`WorkflowPanel` with the current step's purpose, requirements and
-  instructions.
+  :class:`~.workflow_panel.WorkflowPanel` with the current step's purpose,
+  requirements and instructions.
 * **Capture** — plan file, capture mode, view subset, UVC controls, duration,
   or an import of existing files; single or multi-camera alike.
 * **Process** — estimator with its settings, comparison, reliability, joint
@@ -24,7 +24,10 @@ that toggle and the pane layout bar; the action buttons sit in
 and style comes from :mod:`.styling`, which follows the application theme.
 
 Every command is built by :mod:`.commands`; every file is found by
-:mod:`.session`. This module only arranges widgets and forwards clicks.
+:mod:`.session`. The Simple page's take rules (launch, the recorder's own
+acknowledgement, finalizing Review, resuming a saved session) live in
+:mod:`.simple_take`; this module arranges widgets, owns the recorder process
+and forwards clicks.
 """
 
 from __future__ import annotations
@@ -55,7 +58,6 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -87,21 +89,14 @@ from .panes import LOG_KEY, TileParts, build_host
 from .responsive import LayoutMode, apply_responsive_mode, resolve_layout_mode
 from .match_panel import MatchPanel, fit_model_args, reconstruct_args
 from .playback import PlaybackPanel as PlaybackPanel  # re-export (moved, #9816)
-from .plan_resolver import TakeVerdict
 from .preview import PreviewPanel
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
-from .simple_panel import ModeShell, SimplePanel, Step
-from .simple_steps import (
-    CalibrationVerdict,
-    CaptureRecord,
-    SimpleStepsError,
-    evidence_for_verdict,
-    load_capture_record,
-    save_capture_record,
-)
+from .simple_panel import ModeShell, SimplePanel
+from .simple_take import SimpleTakeController
 from .step_rail import StepRail
+from .workflow_panel import WorkflowPanel
 from .estimator_settings import EstimatorSettings
 from .session import SessionMedia, flatten_numbers, load_session
 
@@ -113,9 +108,6 @@ AUTO_EXPOSURE_CHOICES = ("camera default", "on", "off")
 ALWAYS_ENABLED = frozenset({"stop", "load", "preview"})
 DEFAULT_EXPORT_LAYOUT = "three_across"  # a sensible default for the lab rig
 WINDOW_SIZE = (1600, 900)
-#: ``rig.recorder.record_all`` logs this once every recorder is streaming;
-#: it is the recorder's own acknowledgement of a started take.
-RECORDER_STREAMING_MARKER = "recorders streaming after"
 
 
 def _optional_float(text: str) -> float | None:
@@ -126,59 +118,6 @@ def _optional_float(text: str) -> float | None:
 
 def _csv(text: str) -> tuple[str, ...]:
     return tuple(v.strip() for v in text.split(",") if v.strip())
-
-
-class WorkflowPanel(QGroupBox):
-    """The current step's purpose, requirements and instructions.
-
-    The navigating is the :class:`~.step_rail.StepRail`'s job (#9845): this
-    panel sits under the rail in the same dock and spells out the step the
-    rail marks as current, so the two never show the same thing twice.
-    """
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Step details", parent)
-        self.guidance = QTextBrowser()
-        self.guidance.setOpenExternalLinks(False)
-        self._states: tuple[workflow.StepState, ...] = ()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-        )
-        layout.addWidget(self.guidance, 1)
-
-    def refresh(self, states: tuple[workflow.StepState, ...]) -> None:
-        """Show the guidance for the current step of ``states``.
-
-        Postcondition: :meth:`statuses` reports exactly ``states``.
-        """
-        self._states = states
-        current = workflow.current(states)
-        self._show(states.index(current) if current is not None else 0)
-
-    def _show(self, row: int) -> None:
-        if not (0 <= row < len(self._states)):
-            self.guidance.clear()
-            return
-        state = self._states[row]
-        step = state.step
-        html = [f"<h3>{step.title}</h3><p>{step.purpose}</p>"]
-        html.append(f"<p><b>Status:</b> {state.status.value}")
-        if state.reason:
-            html.append(f" &mdash; {state.reason}")
-        html.append("</p><p><b>You need</b></p><ul>")
-        html.extend(f"<li>{r}</li>" for r in step.requirements)
-        html.append("</ul><p><b>Do</b></p><ol>")
-        html.extend(f"<li>{s}</li>" for s in step.instructions)
-        html.append("</ol>")
-        self.guidance.setHtml("".join(html))
-
-    def statuses(self) -> dict[str, workflow.Status]:
-        """``{step key: status}`` of every workflow step shown in the panel."""
-        return {s.step.key: s.status for s in self._states}
 
 
 def live_dir(session: Path) -> Path:
@@ -589,8 +528,15 @@ class CaptureRigWidget(QWidget):
         self.runner.output.connect(self._append_log)
         self.runner.finished.connect(self._on_command_finished)
         self._take_running = False
-        self._simple_take: CaptureRecord | None = None
-        self._take_streaming = False
+        self.simple_take = SimpleTakeController(
+            panel=lambda: self.simple,
+            busy=lambda: self.runner.busy,
+            launch=self._launch_recording,
+            append_log=self._append_log,
+            stop_path=lambda: stop_file(self.capture.session_dir()),
+            refresh_session=self.refresh_session,
+            media=lambda: self.media,
+        )
         self.buttons = self._buttons()
         self.media: SessionMedia | None = None
         self.library_actions = LibraryActions(
@@ -691,7 +637,7 @@ class CaptureRigWidget(QWidget):
         layout.setSpacing(LayoutMetrics.SPACING_SM)
         layout.addWidget(self.header)
         self.mode_shell = ModeShell(self, advanced=(self.journey, self.panes))
-        self.simple.connect_take(self.start_simple_take, self.stop_take)
+        self.simple.connect_take(self.simple_take.start, self.stop_take)
         layout.addWidget(self.mode_shell, 1)
 
     @property
@@ -952,9 +898,7 @@ class CaptureRigWidget(QWidget):
         self.library_actions.command_finished(code)
         self.journey.set_capture(self.media)
         self.journey_actions.complete(code)
-        record, self._simple_take = self._simple_take, None
-        if record is not None:
-            self._finish_simple_take(record, code)
+        self.simple_take.finish(code)
 
     # -- recording ------------------------------------------------------------
     def start_take(self) -> bool:
@@ -1004,78 +948,9 @@ class CaptureRigWidget(QWidget):
             # The record bar owns the takes it armed; a Simple take never arms it.
             self.record_bar.recording_started()
 
-    def start_simple_take(self, plan_id: str) -> None:
-        """Launch the recorder for the Simple page's take, REC waiting for its ack.
-
-        Precondition: ``plan_id`` is the plan Record resolved. The panel is
-        told why when the take cannot start, and its REC indicator stays off
-        until the recorder itself reports that every camera is streaming.
-        """
-        simple = self.simple
-        if self.runner.busy:
-            simple.take_aborted(
-                "Cannot record: a command is still running; press Stop first."
-            )
-            return
-        try:
-            record = simple.capture_record()
-            require(
-                record.plan_id == plan_id,
-                "the requested plan is not the selected plan",
-                plan_id,
-            )
-            self._simple_take, self._take_streaming = record, False
-            self._launch_recording()
-        except (ValueError, TypeError, OSError) as exc:
-            self._simple_take = None
-            simple.take_aborted(f"Cannot record: {exc}")
-            self._append_log(f"cannot record: {exc}\n")
-
-    def _finish_simple_take(self, record: CaptureRecord, code: int) -> None:
-        """Finalize a Simple-mode take: persist its record, then open Review.
-
-        Postcondition: Review is shown only for a session that reloads with a
-        playable view and whose capture record was written; anything else is
-        reported in the banner and stays on Record.
-        """
-        simple = self.simple
-        media = self.media
-        playable = media is not None and any(
-            view.playable is not None for view in media.views
-        )
-        if code != 0:
-            reason = f"the recorder exited {code}"
-        elif not self._take_streaming:
-            reason = "the recorder never reported that its cameras were streaming"
-        elif not playable:
-            reason = "its session has no playable recording"
-        else:
-            reason = ""
-        if reason:
-            simple.take_aborted(f"Recording failed: {reason}. Press Record to retry.")
-            return
-        assert media is not None  # `playable` already proved it
-        try:
-            path = save_capture_record(media.root, record)
-        except (OSError, ValueError) as exc:
-            simple.take_aborted(
-                f"Recording finished but its capture record could not be saved: {exc}"
-            )
-            return
-        self._append_log(f"capture record {path}\n")
-        verdict = (
-            TakeVerdict.CALIBRATED
-            if record.verdict is CalibrationVerdict.PASS
-            else TakeVerdict.PREVIEW_ONLY
-        )
-        simple.take_finalized(media, verdict)
-
     def stop_take(self) -> None:
         """End the running take early (the recorder sees the stop file)."""
-        try:
-            stop_file(self.capture.session_dir()).write_text("stop", encoding="utf-8")
-        except (ValueError, OSError) as exc:
-            self._append_log(f"cannot stop the take: {exc}\n")
+        self.simple_take.stop()
 
     def toggle_preview(self, on: bool | None = None) -> None:
         """Start (or stop) the live preview of the Capture panel's plan."""
@@ -1105,15 +980,7 @@ class CaptureRigWidget(QWidget):
     def _append_log(self, text: str) -> None:
         self.log.moveCursor(self.log.textCursor().MoveOperation.End)
         self.log.insertPlainText(text)
-        if (
-            self._simple_take is not None
-            and not self._take_streaming
-            and RECORDER_STREAMING_MARKER in text
-        ):
-            # The recorder's own acknowledgement (rig.recorder.record_all):
-            # this is the only thing allowed to light the Simple REC chip.
-            self._take_streaming = True
-            self.simple.take_acknowledged()
+        self.simple_take.on_output(text)
 
     # -- session ------------------------------------------------------------
     def _open_library_capture(self, root: Path) -> None:
@@ -1124,33 +991,11 @@ class CaptureRigWidget(QWidget):
         """Load the session folder and resume Simple mode where it belongs.
 
         One path reads the bundle (:meth:`refresh_session`), so Playback and
-        resume never read the session twice. A session whose capture record is
-        missing or invalid is refused in the banner, never skipped silently.
+        resume never read the session twice; the Simple controller refuses a
+        session whose capture record is missing or invalid in the banner
+        rather than skipping it silently.
         """
-        media = self.refresh_session()
-        if media is not None:
-            self.resume_simple_session(media)
-        return media
-
-    def resume_simple_session(self, media: SessionMedia) -> Step | None:
-        """Land Simple mode on the step the session's capture record names.
-
-        The saved verdict is restored *before* navigation, so the Record
-        admission rule sees it. Returns the step landed on, or ``None`` when
-        the record is missing or invalid (the banner says why).
-        """
-        simple = self.simple
-        try:
-            record = load_capture_record(media.root)
-        except (OSError, ValueError) as exc:
-            simple.report_error("Cannot resume this session", str(exc))
-            return None
-        try:
-            simple.set_calibration_evidence(evidence_for_verdict(record.verdict))
-            return simple.resume_capture(record.saved())
-        except (ValueError, TypeError, OSError) as exc:
-            simple.report_error("Cannot resume this session", str(exc))
-            return None
+        return self.simple_take.open_session()
 
     def _import_library_videos(self, target: Path) -> None:
         self.capture.choose_import_files()
