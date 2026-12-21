@@ -98,6 +98,12 @@ class QualificationConfig:
     def from_configs(
         cls, s: Mapping[str, Any], q: Mapping[str, Any]
     ) -> QualificationConfig:
+        """Build the qualification config from hand and quality mappings.
+
+        Preconditions: ``s`` is the skinned-hand settings mapping and ``q``
+        the hand visual-quality mapping, both fully populated.
+        Postcondition: the returned config satisfies every field contract.
+        """
         ar, sc, sp = (
             s["metacarpal_arch"],
             s["side_close"],
@@ -130,6 +136,10 @@ class QualificationConfig:
 
 
 def load_qualification_config() -> QualificationConfig:
+    """Load the shipped hand configs into a qualification config.
+
+    Postcondition: ``arch_source`` cites the shipped declarative source.
+    """
     return QualificationConfig.from_configs(
         skinned_settings.load_settings_mapping(), qa.load_hand_visual_quality()
     )
@@ -208,10 +218,16 @@ class QualificationReceipt:
     unverified_gates: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Return a JSON-serializable view of the receipt."""
         return asdict(self)
 
 
 def validate_declared_constraints(cfg: QualificationConfig) -> tuple[CheckResult, ...]:
+    """Check the declared constraints of ``cfg`` against their contracts.
+
+    Postcondition: one ``CheckResult`` per declared constraint, in a fixed
+    order, with ``passed`` false for every violated contract.
+    """
     ar, sw, (l0, t0) = (
         cfg.arch,
         cfg.wrist_gate.wrist_bend_sweep_deg,
