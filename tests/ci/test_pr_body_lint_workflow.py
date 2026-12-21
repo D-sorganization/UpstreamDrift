@@ -796,7 +796,9 @@ FAKE_GH = '''#!/usr/bin/env python3
 import json
 import os
 import sys
+from pathlib import Path
 
+Path(__file__).with_name("answered").touch()
 args = sys.argv[1:]
 if not args or args[0] != "api":
     sys.exit(2)
@@ -839,6 +841,40 @@ elif rest and rest[0] == "graphql":
 else:
     sys.exit(2)
 '''
+
+#: A `gh` that exists but cannot reach GitHub, like an unauthenticated run.
+UNREACHABLE_GH = """#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+Path(__file__).with_name("answered").touch()
+sys.exit("could not resolve host: api.github.com")
+"""
+
+#: Startup hook that runs the first fake `gh` on PATH with this interpreter.
+#: Windows' `CreateProcess` cannot execute a shebang script and never reads
+#: PATHEXT, so a bare `gh` would reach the host's real gh.exe there (#17007).
+#: Hooking the test child keeps the vendored module byte-identical to its source.
+GH_LAUNCHER = """import os
+import subprocess
+import sys
+from pathlib import Path
+
+_start = subprocess.Popen.__init__
+
+
+def _start_fake_gh(self, args, *rest, **options):
+    if isinstance(args, (list, tuple)) and args and args[0] == "gh":
+        for entry in os.environ.get("PATH", "").split(os.pathsep):
+            script = Path(entry) / "gh"
+            if script.is_file():
+                args = [sys.executable, str(script), *args[1:]]
+                break
+    _start(self, args, *rest, **options)
+
+
+subprocess.Popen.__init__ = _start_fake_gh
+"""
 
 
 def _real_event(
@@ -899,27 +935,38 @@ def _run_real_probe(
     )
 
 
-def _fake_gh(bin_dir: Path) -> None:
+def _install_gh(bin_dir: Path, source: str) -> None:
+    """Put ``source`` on disk as a `gh` every platform can find and run."""
     bin_dir.mkdir(parents=True, exist_ok=True)
     script = bin_dir / "gh"
-    script.write_text(FAKE_GH, encoding="utf-8")
+    script.write_text(source, encoding="utf-8")
     script.chmod(0o755)
+    # `shutil.which` needs a PATHEXT name on Windows to see that gh exists; the
+    # launcher, not this file, is what runs the fake.
+    (bin_dir / "gh.cmd").write_text("@exit /b 1\n", encoding="utf-8")
+    (bin_dir / "sitecustomize.py").write_text(GH_LAUNCHER, encoding="utf-8")
+
+
+def _fake_gh(bin_dir: Path) -> None:
+    _install_gh(bin_dir, FAKE_GH)
 
 
 def _unreachable_gh(bin_dir: Path) -> None:
-    """A `gh` that exists but cannot reach GitHub, like an unauthenticated run."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    script = bin_dir / "gh"
-    script.write_text(
-        "#!/bin/sh\necho 'could not resolve host: api.github.com' >&2\nexit 1\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+    _install_gh(bin_dir, UNREACHABLE_GH)
 
 
 def _gh_env(*bin_dirs: Path) -> dict[str, str]:
     """Child env whose `gh` is the first fake found along ``bin_dirs``."""
-    return {"PATH": os.pathsep.join(str(path) for path in bin_dirs)}
+    search_path = os.pathsep.join(str(path) for path in bin_dirs)
+    return {"PATH": search_path, "PYTHONPATH": str(bin_dirs[0])}
+
+
+def _require_answered(bin_dir: Path) -> None:
+    """A verdict only counts when the installed fake, not another gh, ran."""
+    _require(
+        (bin_dir / "answered").is_file(),
+        f"the fake gh in {bin_dir} never ran, so this verdict is not its answer",
+    )
 
 
 @pytest.mark.parametrize(
@@ -996,12 +1043,13 @@ def test_the_vendored_closing_ref_resolves_a_closes_link(
         event,
         tmp_path,
         extra_env={
-            "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]),
+            **_gh_env(bin_dir),
             "FAKE_GH_ISSUE_STATE": issue_state,
             "FAKE_GH_RECOGNIZED": recognized,
             "FAKE_GH_CLOSES_NUMBER": "16925",
         },
     )
+    _require_answered(bin_dir)
     reported = result.stdout
     _require(
         result.returncode == 0,
@@ -1078,8 +1126,9 @@ def test_an_interrupted_lookup_is_typed_not_reported_as_a_negative(
         "shared_scripts.pr_closing_ref",
         event,
         tmp_path,
-        extra_env={"PATH": str(bin_dir)},
+        extra_env=_gh_env(bin_dir),
     )
+    _require_answered(bin_dir)
     reported = result.stdout
     _require(
         "validator=shared_scripts.pr_closing_ref state=unavailable "
