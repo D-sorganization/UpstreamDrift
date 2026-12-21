@@ -255,6 +255,55 @@ def test_only_the_closing_reference_probe_holds_the_token() -> None:
     )
 
 
+def test_workflow_inventory_matches_permissions_token_and_outcomes() -> None:
+    """WORKFLOWS.md must not describe an older posture than the workflow.
+
+    Recomputed, not transcribed: permissions and the token holder come from
+    the workflow YAML, the outcome vocabulary from the status layer itself,
+    so a forged or stale inventory row cannot pass by matching a copy of
+    itself (#16960 review).
+    """
+    inventory = (REPO_ROOT / ".github" / "WORKFLOWS.md").read_text(encoding="utf-8")
+    section = inventory.split("**`pr-body-lint.yml`**", 1)[1].split(
+        "**`anti-phantom-merge.yml`**", 1
+    )[0]
+    workflow = _load_workflow()
+    permissions = workflow["permissions"]
+    _require(
+        all(value == "read" for value in permissions.values()),
+        f"inventory check assumes read-only scopes, got {permissions!r}",
+    )
+    row = next(
+        line for line in inventory.splitlines() if line.startswith("| pr-body-lint.yml")
+    )
+    expected_cell = "/".join(permissions) + ": read"
+    _require(
+        row.split("|")[4].strip() == expected_cell,
+        f"inventory row must declare {expected_cell!r} from the workflow, "
+        f"got {row.split('|')[4].strip()!r}",
+    )
+    for scope in permissions:
+        _require(
+            f"`{scope}: read`" in section or f"{scope}: read" in section,
+            f"prose must name the {scope!r} read scope the workflow grants",
+        )
+    _require(
+        "Read-only `contents` permission, no secrets" not in section,
+        "stale prose claims a contents-only, token-free job",
+    )
+    flat_section = " ".join(section.split())
+    _require(
+        "closing-reference step" in flat_section and "job token" in flat_section,
+        "prose must say only the closing-reference step receives the job token",
+    )
+    layer = _status_layer()
+    missing = [o for o in layer.OUTCOME_SENTENCES if f"`{o}`" not in section]
+    _require(
+        not missing,
+        f"inventory outcome vocabulary omits status-layer outcomes: {missing!r}",
+    )
+
+
 def test_absent_vendored_module_is_a_visible_skip_never_a_silent_pass() -> None:
     """Until the linter is vendored, the honest output is a warning, not a tick."""
     workflow = _load_workflow()

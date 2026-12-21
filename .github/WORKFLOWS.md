@@ -23,9 +23,12 @@ runtime. That read is a typed envelope, not a defaulting one: every field the
 validators consume (`title`, `body`, `labels`, `user.login`) must be present and
 usable, so an empty or wrongly-typed `pull_request` object is `event_invalid`
 with a non-zero run, never a payload quietly filled with empty strings that a
-check could pass. Read-only `contents` permission, no secrets, and every validator
-verdict is a warning, never a failing check; the only steps that fail on purpose
-before a probe runs are the runner refusal below and a probe's own fault status.
+check could pass. Read-only permissions (`contents: read`, `issues: read`,
+`pull-requests: read`), no repository secrets, and only the closing-reference
+step receives the job token (`GH_TOKEN`) for its read-only GitHub lookup; every
+validator verdict is a warning, never a failing check; the only steps that fail
+on purpose before a probe runs are the runner refusal below and a probe's own
+fault status.
 The probe itself is one shared layer, `scripts/ci/pr_body_lint_status.py`, used by
 both module steps; it runs the module in a child process, so `os._exit`, a signal
 or a hang cannot take the reporter down, and the child's diagnostics are captured
@@ -41,7 +44,8 @@ terminal `PASS:`/`REPORT:` line on the module's stdout, otherwise
 (`absent_from_base` for no file on the base commit,
 `no_interpreter`, `unresolved_module`, `missing_dependency`, `import_defect`,
 `runtime_defect`, `no_verdict_data`, `unknown_verdict`, `ambiguous_verdict`,
-`verdict_exit_mismatch`, `module_nonzero_exit`, `module_system_exit`,
+`verdict_exit_mismatch`, `lookup_unavailable`, `module_nonzero_exit`,
+`module_system_exit`,
 `event_missing`/`event_unreadable`/`event_invalid`, `unknown_validator`,
 `module_timeout`, `fault_record_invalid`, `probe_defect`). Merged stdout and
 stderr that is merely nonblank but holds no recognised verdict is
@@ -152,7 +156,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | pdf-size-guard.yml                   | pull_request                                              | @docs     | contents: read                                              | KEEP: PDF signature and repository-boundary guard.                                                     | n/a                      |
 | pr-size-gate.yml                     | pull_request/merge_group                                  | @infra    | contents: read / pull-requests: write                       | KEEP: advisory PR changed-line report vs 500 reference; notices/warnings, optional ``size:large`` label (#14741, RD #4118). | n/a                      |
 | pr-auto-labeler.yml                  | pull_request                                              | @triage   | pull-requests: write                                        | KEEP: PR labeling.                                                                                     | n/a                      |
-| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents: read                                              | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); hosted lane only on an explicit `CI_RUNNER_MODE=hosted`; does not block merge. | n/a                      |
+| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents/issues/pull-requests: read                         | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); hosted lane only on an explicit `CI_RUNNER_MODE=hosted`; does not block merge. | n/a                      |
 | quality-gate.yml                     | pull_request/workflow_dispatch                            | @core     | contents: read                                              | KEEP: blocking repo-wide Law-of-Demeter ratchet for production `src/` Python code.                     | n/a                      |
 | realtime-soak.yml                    | workflow_dispatch/schedule                                | @realtime | contents: read                                              | KEEP: nightly/manual Rust realtime WebSocket soak validation (#5235).                                  | n/a                      |
 | release.yml                          | push                                                      | @release  | contents: read; job-scoped release/attest                   | KEEP: exact-main companion artifacts and draft-first verified tag releases.                            | n/a                      |
