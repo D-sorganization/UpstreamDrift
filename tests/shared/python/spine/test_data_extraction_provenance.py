@@ -1354,6 +1354,56 @@ def test_json_locator_attached_token_continuation_fails_closed(
 
 
 @pytest.mark.parametrize(
+    "locator",
+    [
+        "Table 1, p. 4 5",
+        "Table 1, p. 4\t5",
+        "Table 1, p. 4\u00a05",
+        "Table 1, p. 4'5",
+        "Table 1, p. 4|5",
+        "Table 1, p. 4\u22125",
+    ],
+)
+def test_json_locator_any_space_or_punctuation_attached_digit_fails_closed(
+    locator: str, tmp_path: Path
+) -> None:
+    block = _json_block(locator=locator)
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "locator", ["Table 1, p. 4 5", "Table 1, p. 4|5", "Table 1, p. 4\u00a05"]
+)
+def test_forged_report_any_space_or_punctuation_attached_digit_fails_closed(
+    locator: str,
+) -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        locator,
+        ("N",),
+        True,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "locator", ["Table I, p. 207 (full text)", "Table 1, pp. 4-5 Table 2"]
+)
+def test_json_locator_word_terminated_page_token_is_accepted(
+    locator: str, tmp_path: Path
+) -> None:
+    report = audit_repo_data_extraction(
+        _write_json_doc(tmp_path, _json_block(locator=locator))
+    )
+    assert report.blocks[0].has_page_level_locator is True
+
+
+@pytest.mark.parametrize(
     "locator", ["Table 1, p. 4%5", "Table 1, p. 4a5", "Table 1, pp. 4-5%6"]
 )
 def test_forged_report_attached_token_continuation_fails_closed(locator: str) -> None:

@@ -70,6 +70,7 @@ _PAGE_RE = re.compile(r"(?i)(?:\bp{1,2}\.\s*\d+|\bpages?\s+\d+)")
 _PAGE_NUM_RE = re.compile(
     r"(?i)\b(?:p{1,2}\.|pages?)\s*(\d+)(?:\s*[-\u2010-\u2014]\s*(\d+))?"
 )
+_TOKEN_TAIL_RE = re.compile(r"[\W_]+")
 _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
@@ -167,21 +168,20 @@ def _is_page_loc(loc: str) -> bool:
     for match in matches:
         # A decimal page token ("p. 4.5" / "p. 4,5") is not an integer
         # printed page; the regex captures only its integer head, so reject
-        # an attached token continuation at the match end: an alphanumeric
-        # character (``p. 4a5``, ``p. 4e``), or a separator run
-        # ('.', ',', '_', ':', '/', '%', '*', '+', ';', '~') immediately
-        # followed by a digit (``p. 4%5``, ``p. 4..5``). A separator
-        # followed by a space or the end of the locator still terminates
-        # the token. Page digits must be ASCII: ``\d``/``int()`` also
+        # any attached token continuation at the match end: an alphanumeric
+        # character (``p. 4a5``, ``p. 4e``), or any run of non-alphanumeric
+        # characters (punctuation, ASCII or Unicode space) immediately
+        # followed by a digit (``p. 4%5``, ``p. 4 5``, ``p. 4\xa05``). Only
+        # an intervening word or the end of the locator terminates the
+        # token, which is why the rule is positive instead of a separator
+        # blocklist. Page digits must be ASCII: ``\d``/``int()`` also
         # accept non-ASCII decimal digits, which never appear in a
         # printed locator.
         rest = loc[match.end() :]
         if rest and rest[0].isalnum():
             return False
-        sep_end = 0
-        while sep_end < len(rest) and rest[sep_end] in ".,_:/%*+;~":
-            sep_end += 1
-        if sep_end and sep_end < len(rest) and rest[sep_end].isdigit():
+        tail = _TOKEN_TAIL_RE.match(rest)
+        if tail is not None and tail.end() < len(rest) and rest[tail.end()].isdigit():
             return False
         start_s, end_s = match.groups()
         if not start_s.isascii() or (end_s is not None and not end_s.isascii()):
