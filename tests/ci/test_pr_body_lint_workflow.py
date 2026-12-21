@@ -917,6 +917,11 @@ def _unreachable_gh(bin_dir: Path) -> None:
     script.chmod(0o755)
 
 
+def _gh_env(*bin_dirs: Path) -> dict[str, str]:
+    """Child env whose `gh` is the first fake found along ``bin_dirs``."""
+    return {"PATH": os.pathsep.join(str(path) for path in bin_dirs)}
+
+
 @pytest.mark.parametrize(
     "title,body,labels,verdict",
     [
@@ -1011,6 +1016,40 @@ def test_the_vendored_closing_ref_resolves_a_closes_link(
         f"state=available outcome=ran verdict={verdict}" in reported,
         f"a Closes link to an issue (state={issue_state!r}, recognised={recognized}) "
         f"must yield verdict={verdict}: {reported}",
+    )
+
+
+def test_the_fake_gh_answers_where_the_os_cannot_execute_a_script(
+    tmp_path: Path,
+) -> None:
+    """The fake must win even when process creation skips a shebang file (#17007).
+
+    Windows' `CreateProcess` passes over an extension-less script and runs the
+    next `gh` on `PATH`. Dropping the execute bits makes a POSIX host skip the
+    file the same way, so this reproduces the Windows failure on Linux: a
+    second `gh` that cannot reach GitHub answers in the fake's place.
+    """
+    event = _real_event(
+        tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
+    )
+    fake, real = tmp_path / "bin", tmp_path / "real-gh"
+    _fake_gh(fake)
+    _unreachable_gh(real)
+    (fake / "gh").chmod(0o644)
+    result = _run_real_probe(
+        "shared_scripts.pr_closing_ref",
+        event,
+        tmp_path,
+        extra_env={
+            **_gh_env(fake, real),
+            "FAKE_GH_ISSUE_STATE": "open",
+            "FAKE_GH_RECOGNIZED": "1",
+            "FAKE_GH_CLOSES_NUMBER": "16925",
+        },
+    )
+    _require(
+        "state=available outcome=ran verdict=pass" in result.stdout,
+        f"the fake gh was bypassed for another gh on PATH: {result.stdout}",
     )
 
 
