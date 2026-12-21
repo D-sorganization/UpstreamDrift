@@ -20,7 +20,7 @@ pytestmark = pytest.mark.unit
 
 def _argv(tmp_path: Path, *extra: str) -> list[str]:
     plan = RigPlan(
-        name="hm-cli",
+        name="wrist-imu-cli",
         cameras=(
             CameraBinding(view="face_on", serial="cam-a", mode=CaptureMode(fps=30)),
         ),

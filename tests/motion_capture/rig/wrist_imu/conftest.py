@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -34,7 +35,7 @@ class FakeSidecar:
     pidfile: Path
     log: Path
 
-    def command(self, *silent: str) -> list[str]:
+    def command(self, *silent: str, aliases: Sequence[str] | None = None) -> list[str]:
         cmd = [
             sys.executable,
             str(FAKE),
@@ -47,6 +48,8 @@ class FakeSidecar:
         ]
         for alias in silent:
             cmd += ["--silent", alias]
+        for alias in aliases or ():
+            cmd += ["--alias", alias]
         return cmd
 
     def pid(self) -> int:

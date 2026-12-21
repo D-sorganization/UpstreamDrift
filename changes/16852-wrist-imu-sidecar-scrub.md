@@ -24,6 +24,15 @@ scrub.
 - `sidecar_module` defaults to the generic entry point `wrist_imu_sidecar.app`, and
   `expected_wrists` defaults to the operator's own labels `wrist_lead` / `wrist_trail` instead of
   hardware aliases.
+- Wrist names are paired, not assumed equal. At launch the rig reads the sensor names the app
+  reports on `/v1/health`: exact matches to the labels win, and any remaining names are paired with
+  the remaining labels in report order. Taps and records are keyed by the operator's label, so a
+  sidecar that still reports its own transport names records a complete take with anchored taps
+  instead of silently dropping every tap. A one-line notice names both sets so the operator can
+  set `expected_wrists` to the app's names. Unreadable or duplicated sensor entries fail loudly.
+- `HmClient` becomes `WristImuClient`, and the test fixtures lose the `hm` abbreviation. The
+  manifest's `api_schema` value stays `hm.v1`: it is the sidecar's own wire schema id, carried by
+  its responses, and records which API produced the data; a comment at the constant says so.
 - Operator CLI: `record --wrist-imu` replaces the vendor-named flag. Help text, module
   docstrings, `docs/help/capture_rig.md`, `SPEC.md` and `DEVELOPMENT_LOG.md` follow.
 - `src/tools/capture_rig/exposure_and_labels.py`: the label deny-list no longer spells out a vendor

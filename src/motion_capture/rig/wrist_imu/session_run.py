@@ -27,7 +27,7 @@ from uuid import uuid4
 
 from ..bundle import MANIFEST_FILE
 from ..session import SessionManifest
-from .client import HmClient, SidecarError
+from .client import SidecarError, WristImuClient
 from .settings import WristImuSettings, load_wrist_imu_settings
 from .sidecar import PortCollisionError, Sidecar
 from .summary import CAMERAS_ONLY_QUESTION, StopSummary, missing_sensor_message
@@ -35,6 +35,9 @@ from .timing import TapWindowDetector, assess_timing
 
 TAP_PROMPT = "Tap the two wrist sensors together now."
 IMU_BLOCK_SCHEMA = "capture-rig-wrist-imu-block/1"
+# The sidecar's own wire schema id, carried by its responses and recorded in the
+# manifest so a reader knows which API produced the data. It is a protocol
+# identifier pinned by the sidecar contract, not a vendor brand reference.
 API_SCHEMA = "hm.v1"
 _YES = frozenset({"y", "yes"})
 _NS_PER_S = 1_000_000_000
@@ -62,17 +65,91 @@ class Console:
         return cls(say=_write_line, ask=input)
 
 
-def missing_wrists(health: Mapping[str, Any], settings: WristImuSettings) -> list[str]:
-    """Expected wrists whose ``/v1/health`` light is not a present light."""
+@dataclass(frozen=True)
+class WristPairing:
+    """The app's reported sensor aliases paired with the rig's wrist labels.
+
+    The settings name the two wrists with the operator's own labels; the app
+    names its sensors on the wire. The wire name is not something this public
+    tree spells out, so when the reported names share nothing with the labels
+    the rig pairs them by position instead of silently dropping every tap.
+    Taps and records are then keyed by label, and the manifest stays label-only.
+    """
+
+    labels: tuple[str, ...]
+    by_wire: Mapping[str, str]
+    reported: tuple[str, ...]
+
+    @property
+    def renamed(self) -> bool:
+        """Whether any reported alias differs from the label paired with it."""
+        return any(wire != label for wire, label in self.by_wire.items())
+
+
+def _sensors(health: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The health report's sensors, each with a distinct non-empty string alias."""
     sensors = health.get("sensors")
     if not isinstance(sensors, list):
         raise SidecarError("The wrist app sent an unreadable health report.")
+    out: list[dict[str, Any]] = []
+    for sensor in sensors:
+        alias = sensor.get("alias") if isinstance(sensor, dict) else None
+        if not isinstance(alias, str) or not alias:
+            raise SidecarError("The wrist app sent an unreadable health report.")
+        if any(seen["alias"] == alias for seen in out):
+            raise SidecarError(f"The wrist app reported the sensor {alias!r} twice.")
+        out.append(sensor)
+    return out
+
+
+def _pair_aliases(
+    reported: tuple[str, ...], settings: WristImuSettings
+) -> WristPairing:
+    labels = settings.expected_wrists
+    by_wire = {a: a for a in reported if a in labels}
+    unpaired_wire = [a for a in reported if a not in by_wire]
+    unpaired_labels = [label for label in labels if label not in by_wire.values()]
+    if len(unpaired_wire) == len(unpaired_labels):
+        by_wire.update(zip(unpaired_wire, unpaired_labels, strict=True))
+    else:
+        by_wire.update({a: a for a in unpaired_wire})
+    return WristPairing(labels, by_wire, reported)
+
+
+def pair_wrists(health: Mapping[str, Any], settings: WristImuSettings) -> WristPairing:
+    """Pair every reported sensor alias with a configured wrist label.
+
+    Exact name matches win. Remaining names are paired with remaining labels
+    in report order, so a sidecar that reports its own transport names still
+    yields a working take instead of a take with every tap dropped.
+    """
+    return _pair_aliases(tuple(s["alias"] for s in _sensors(health)), settings)
+
+
+def alias_notice(pairing: WristPairing) -> str:
+    """One plain line naming both sides when the app's sensor names differ."""
+    pairs = ", ".join(
+        f"{wire} as {label}" for wire, label in pairing.by_wire.items() if wire != label
+    )
+    return (
+        f"The wrist app reports sensor names {', '.join(pairing.reported)}; "
+        f"the rig settings expect {', '.join(pairing.labels)}. "
+        f"Matching {pairs}. Set expected_wrists to the app's names to silence this."
+    )
+
+
+def missing_wrists(
+    health: Mapping[str, Any], settings: WristImuSettings
+) -> tuple[WristPairing, list[str]]:
+    """The pairing, and expected wrists whose health light is not a present light."""
+    sensors = _sensors(health)
+    pairing = _pair_aliases(tuple(s["alias"] for s in sensors), settings)
     present = {
-        s.get("alias")
+        pairing.by_wire.get(s["alias"], s["alias"])
         for s in sensors
-        if isinstance(s, dict) and s.get("light") in settings.present_lights
+        if s.get("light") in settings.present_lights
     }
-    return [w for w in settings.expected_wrists if w not in present]
+    return pairing, [w for w in pairing.labels if w not in present]
 
 
 def _base_block(settings: WristImuSettings) -> dict[str, Any]:
@@ -103,17 +180,20 @@ class ImuRun:
 
     def __init__(
         self,
-        client: HmClient,
+        client: WristImuClient,
         settings: WristImuSettings,
         console: Console,
         clock: Callable[[], int] = time.perf_counter_ns,
+        pairing: WristPairing | None = None,
     ) -> None:
         self._client = client
         self._settings = settings
         self._console = console
         self._clock = clock
         self._tap = settings.tap
-        self._detector = TapWindowDetector(settings.expected_wrists, settings.tap)
+        self._wrists = settings.expected_wrists if pairing is None else pairing.labels
+        self._by_wire = {} if pairing is None else dict(pairing.by_wire)
+        self._detector = TapWindowDetector(self._wrists, settings.tap)
         self._lock = threading.Lock()
         self._present: set[str] = set()
         self._reasons: list[str] = []
@@ -139,10 +219,14 @@ class ImuRun:
         except SidecarError as exc:
             self._degrade(f"{what}: {exc}")
 
+    def _label(self, alias: object) -> object:
+        """The operator's label for a wire alias (unchanged when unknown)."""
+        return self._by_wire.get(alias, alias) if isinstance(alias, str) else alias
+
     def _on_event(self, event: Mapping[str, Any]) -> None:
-        wrists = self._settings.expected_wrists
+        wrists = self._wrists
         if event.get("type") == "tap":
-            alias, t_ns = event.get("alias"), event.get("rx_host_ns")
+            alias, t_ns = self._label(event.get("alias")), event.get("rx_host_ns")
             if alias in wrists and isinstance(t_ns, int) and not isinstance(t_ns, bool):
                 self._detector.offer(str(alias), t_ns)
             else:
@@ -152,7 +236,7 @@ class ImuRun:
         records = event.get("records")
         for record in records if isinstance(records, list) else ():
             if isinstance(record, dict) and record.get("session_id") == session:
-                alias = record.get("alias")
+                alias = self._label(record.get("alias"))
                 if alias in wrists:
                     with self._lock:
                         self._present.add(str(alias))
@@ -208,12 +292,13 @@ class ImuRun:
 
 
 def _record_imu(
-    client: HmClient,
+    client: WristImuClient,
     settings: WristImuSettings,
     console: Console,
     take: Callable[[], SessionManifest],
+    pairing: WristPairing | None = None,
 ) -> tuple[SessionManifest, dict[str, Any]]:
-    run = ImuRun(client, settings, console)
+    run = ImuRun(client, settings, console, pairing=pairing)
     try:
         run.tap_window()
         run.mark_swing()
@@ -226,15 +311,18 @@ def _record_imu(
 
 def _missing_at_launch(
     sidecar: Sidecar, settings: WristImuSettings, console: Console
-) -> tuple[HmClient | None, list[str]]:
+) -> tuple[WristImuClient | None, list[str], WristPairing | None]:
     try:
         client = sidecar.start()
-        return client, missing_wrists(client.health(), settings)
+        pairing, missing = missing_wrists(client.health(), settings)
+        if pairing.renamed:
+            console.say(alias_notice(pairing))
+        return client, missing, pairing
     except PortCollisionError:
         raise
     except SidecarError as exc:
         console.say(str(exc))
-        return None, list(settings.expected_wrists)
+        return None, list(settings.expected_wrists), None
 
 
 def record_with_wrist_imu(
@@ -253,7 +341,7 @@ def record_with_wrist_imu(
             record cameras only (nothing recorded).
     """
     try:
-        client, missing = _missing_at_launch(sidecar, settings, console)
+        client, missing, pairing = _missing_at_launch(sidecar, settings, console)
         if missing or client is None:
             sidecar.stop()
             console.say(missing_sensor_message(missing))
@@ -261,7 +349,7 @@ def record_with_wrist_imu(
                 raise RecordingCancelled("Recording cancelled; no take was recorded.")
             manifest, block = take(), cameras_only_block(settings, missing)
         else:
-            manifest, block = _record_imu(client, settings, console, take)
+            manifest, block = _record_imu(client, settings, console, take, pairing)
     finally:
         sidecar.stop()
     final = manifest.model_copy(update={"imu": block})

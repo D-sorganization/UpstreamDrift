@@ -22,7 +22,7 @@ def _raw() -> dict[str, Any]:
 
 
 def _write(tmp_path: Path, raw: object) -> Path:
-    path = tmp_path / "hm.json"
+    path = tmp_path / "wrist_imu.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
     return path
 
@@ -70,10 +70,10 @@ def test_bad_settings_are_rejected(
 def test_missing_setting_names_the_file_and_field(tmp_path: Path, key: str) -> None:
     raw = _raw()
     del raw[key]
-    with pytest.raises(ValueError, match=f"hm.json.*{key}"):
+    with pytest.raises(ValueError, match=f"wrist_imu.json.*{key}"):
         load_wrist_imu_settings(_write(tmp_path, raw))
 
 
 def test_non_object_settings_are_rejected(tmp_path: Path) -> None:
-    with pytest.raises(TypeError, match="hm.json"):
+    with pytest.raises(TypeError, match="wrist_imu.json"):
         load_wrist_imu_settings(_write(tmp_path, []))

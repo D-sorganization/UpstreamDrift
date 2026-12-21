@@ -23,7 +23,7 @@ from typing import IO, Any
 
 from src.shared.python.core.process_safety import managed_popen
 
-from .client import HmClient, SidecarError
+from .client import SidecarError, WristImuClient
 from .guard import (
     assign_kill_on_close_job,
     close_job,
@@ -97,7 +97,7 @@ class Sidecar:
         self._token = new_token(settings)
         self._stack = contextlib.ExitStack()
         self._proc: subprocess.Popen[Any] | None = None
-        self._client: HmClient | None = None
+        self._client: WristImuClient | None = None
 
     @property
     def token(self) -> str:
@@ -113,7 +113,7 @@ class Sidecar:
         """Whether the guarded sidecar process is still running."""
         return self._proc is not None and self._proc.poll() is None
 
-    def start(self) -> HmClient:
+    def start(self) -> WristImuClient:
         """Spawn, guard, hand over the token, wait for the API, open the page.
 
         Raises:
@@ -135,7 +135,7 @@ class Sidecar:
         try:
             self._attach_job(proc.pid)
             self._send_token(proc.stdin)
-            self._client = HmClient(self._settings, self._token)
+            self._client = WristImuClient(self._settings, self._token)
             self._wait_ready(self._client)
         except (SidecarError, OSError):
             self.stop()
@@ -158,7 +158,7 @@ class Sidecar:
         with stdin:
             stdin.write(f"{self._token}\n".encode())
 
-    def _wait_ready(self, client: HmClient) -> None:
+    def _wait_ready(self, client: WristImuClient) -> None:
         deadline = time.monotonic() + self._settings.startup_timeout_s
         while True:
             proc = self._proc

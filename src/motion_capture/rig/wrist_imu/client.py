@@ -33,7 +33,7 @@ def _require_uuid(value: object, name: str) -> str:
     return str(value)
 
 
-class HmClient:
+class WristImuClient:
     """Token-authenticated calls to one running sidecar."""
 
     def __init__(self, settings: WristImuSettings, token: str) -> None:

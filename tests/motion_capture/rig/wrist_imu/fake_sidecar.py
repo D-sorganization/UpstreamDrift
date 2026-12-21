@@ -29,7 +29,9 @@ TICK_S = 0.05
 MIN_TOKEN_CHARS = 32
 
 
-def build_app(token: str, silent: set[str], log: Path | None) -> Starlette:
+def build_app(
+    token: str, silent: set[str], log: Path | None, aliases: tuple[str, ...] = ALIASES
+) -> Starlette:
     state: dict[str, Any] = {"session": None, "swing": None, "taps": []}
 
     def authed(request: Request) -> bool:
@@ -45,7 +47,7 @@ def build_app(token: str, silent: set[str], log: Path | None) -> Starlette:
             return JSONResponse({"detail": "missing or invalid token"}, 401)
         sensors = [
             {"alias": a, "light": "red" if a in silent else "green", "message": a}
-            for a in ALIASES
+            for a in aliases
         ]
         return JSONResponse({"schema": "hm.v1", "sensors": sensors})
 
@@ -66,7 +68,7 @@ def build_app(token: str, silent: set[str], log: Path | None) -> Starlette:
     async def tap(request: Request) -> JSONResponse:
         body = await request.json()
         now = time.perf_counter_ns()
-        for alias in ALIASES:
+        for alias in aliases:
             skew = int(body.get("skew_ns", {}).get(alias, 0))
             state["taps"].append(
                 {
@@ -76,7 +78,7 @@ def build_app(token: str, silent: set[str], log: Path | None) -> Starlette:
                     "rx_host_ns": now + skew,
                 }
             )
-        return JSONResponse({"queued": len(ALIASES)})
+        return JSONResponse({"queued": len(aliases)})
 
     async def events(ws: WebSocket) -> None:
         await ws.accept()
@@ -94,7 +96,7 @@ def build_app(token: str, silent: set[str], log: Path | None) -> Starlette:
                         "swing_id": state["swing"],
                         "alias": a,
                     }
-                    for a in ALIASES
+                    for a in aliases
                     if a not in silent and state["session"] is not None
                 ]
                 await ws.send_json(
@@ -120,13 +122,14 @@ def main() -> int:
     parser.add_argument("--pidfile", type=Path, required=True)
     parser.add_argument("--log", type=Path, default=None)
     parser.add_argument("--silent", action="append", default=[])
+    parser.add_argument("--alias", action="append", default=[])
     args = parser.parse_args()
     token = sys.stdin.readline().strip()
     if len(token) < MIN_TOKEN_CHARS:
         sys.stderr.write("stdin token must be at least 32 characters\n")
         return 2
     args.pidfile.write_text(str(os.getpid()), encoding="utf-8")
-    app = build_app(token, set(args.silent), args.log)
+    app = build_app(token, set(args.silent), args.log, tuple(args.alias) or ALIASES)
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
