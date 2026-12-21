@@ -1,14 +1,24 @@
-"""Every scheduled/CI workflow must route through the reversible hosted fast lane.
+"""CI runner routing: explicit hosted opt-in, sensitive jobs stay local.
 
-The fleet Docker label is only reachable when ``vars.CI_RUNNER_MODE`` says so, so
-a job that hardcodes the label queues forever whenever the local fleet hosts are
-offline. ``local-only-runner-guard.yml`` accepts either an approved local route or
-the reversible expression; this pins the second half — that no job silently pins
-itself to the fleet.
+Every job this lane routes resolves through the *opt-in* expression: a run
+lands on ``ubuntu-latest`` only when the repository is public **and**
+``vars.CI_RUNNER_MODE`` is exactly ``hosted``. Unset, unknown, ``local`` and
+private-repo runs all resolve to the approved local lane
+(``d-sorg-fleet-docker``), so merging a routing change can never move a job
+off the fleet by default; setting the repository variable to ``hosted`` is
+the opt-in and clearing it (or setting any other value) is the revert.
 
-Two exemptions are asserted as a closed set so neither can grow: Sidekick packaging,
-which is under an owner hold, and the digest-pinned vendored copy of
-Repository_Management's admission publisher, whose routing must change upstream.
+Jobs that publish artifacts or reports, file incidents, hold credentials, or
+are owner-pinned (issue #14698 for ``lighthouse-mobile``; the Sidekick
+packaging hold; the digest-pinned vendored admission publisher) keep their
+hardcoded fleet label: they stay local until the owner authorises hosted
+execution and confirms hosted eligibility, secret scope, trusted checkout and
+output equivalence for each of them.
+
+The assertions below resolve each job's parsed ``runs-on`` through
+``scripts.ci.runner_routing.resolve_runner`` — the same branch logic GitHub
+evaluates — instead of matching the expression text, so a passing assertion
+states which runner the job gets in that branch.
 """
 
 from __future__ import annotations
@@ -21,106 +31,264 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.ci.runner_routing import ExpressionError, resolve_runner
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 PROVENANCE = (
     REPO_ROOT / "scripts/config/development_admission_publisher_provenance.json"
 )
 
-# Guard's own canary allowlist (see local-only-runner-guard.yml).
-GUARD_ALLOWLIST_FILES = frozenset(
+FLEET_DOCKER = "d-sorg-fleet-docker"
+HOSTED_UBUNTU = "ubuntu-latest"
+
+#: Read-only validation jobs on the opt-in hosted lane: contents:read only,
+#: no secrets, no issue/PR/artifact writes.
+OPT_IN_ROUTED_JOBS: dict[str, tuple[str, ...]] = {
+    "architecture-map-contract.yml": ("validate-map",),
+    "ci-engine-models.yml": ("drake-urdf-drift",),
+    "jaxsim-upgrade-guard.yml": ("jaxsim-upgrade-guard",),
+    "maturin-movement-optimizer.yml": ("movement-optimizer-rust-parity",),
+    "motion-matching-leaderboard.yml": ("check-leaderboard",),
+}
+
+#: Credentials- or write-scoped jobs this lane deliberately keeps local:
+#: publication jobs (contents/pull-requests writes), incident reporters
+#: (issues: write), and the credentialed Fleet Policy Gate (app private key).
+SENSITIVE_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
+    "Verify-Issue-Closure.yml": ("verify-closure",),
+    "ci-requires-opensim.yml": ("report-nightly",),
+    "cross-engine-equivalence.yml": ("report-nightly",),
+    "cross-engine-leaderboard-publish.yml": ("publish",),
+    "cross-engine-leaderboard.yml": ("regenerate",),
+    "divergence-inventory-artifact.yml": ("publish",),
+    "docker-security-scan.yml": ("trivy-scan",),
+    "fleet-policy-gate.yml": ("fleet-policy-gate",),
+    "issue-closure-policy.yml": ("validate",),
+}
+
+#: Owner pin: issue #14698 (approved 2026-11-05) forbids hosted runners for
+#: the Lighthouse receipt job; the in-file comment above the job records it.
+OWNER_PINNED_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
+    "ci-standard.yml": ("lighthouse-mobile",),
+}
+
+#: Sidekick packaging hold: never re-route here while the hold stands.
+SIDECAR_HOLD_JOBS: dict[str, tuple[str, ...]] = {
+    "package-standalone-sidekick.yml": ("build-wheel", "smoke-test-wheel"),
+    "release-sidekick-binary.yml": ("build-linux", "attach-to-release"),
+}
+
+#: Byte-identical vendored copy of a Repository_Management workflow whose
+#: SHA-256 is pinned in PROVENANCE; its routing changes upstream and is
+#: re-vendored, never patched here.
+VENDORED_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
+    "reusable-admission-report-publisher.yml": ("publish-admission-report",),
+}
+
+#: Guard canaries: allowed to stay hosted-pinned so they run when the fleet
+#: is down (they publish the routing verdict itself).
+GUARD_CANARY_FILES = frozenset(
     {
         "local-only-runner-guard.yml",
         "runner-health-alert.yml",
     }
 )
-# Sidekick packaging hold: hardcoded fleet label is intentional.
-SIDECAR_HOLD_FILES = frozenset(
-    {
-        "package-standalone-sidekick.yml",
-        "release-sidekick-binary.yml",
-    }
-)
-# Byte-identical vendored copy of a Repository_Management workflow whose SHA-256 is
-# pinned in scripts/config/development_admission_publisher_provenance.json and bound
-# to a provider commit. Re-routing it here would break that provenance binding, so it
-# has to change upstream in Repository_Management first.
-VENDORED_DIGEST_PINNED_FILES = frozenset({"reusable-admission-report-publisher.yml"})
 
-EXEMPT_FILES = SIDECAR_HOLD_FILES | VENDORED_DIGEST_PINNED_FILES
-
-FLEET_DOCKER = "d-sorg-fleet-docker"
-REVERSIBLE_MARKER = "CI_RUNNER_MODE"
-# Jobs that resolve the label at runtime from a dispatcher step.
-PICK_RUNNER_MARKER = "pick-runner"
+#: (private, CI_RUNNER_MODE) branches that must ALL stay on the local lane.
+#: Only public + exactly ``hosted`` may take the hosted branch.
+_STAY_LOCAL_MATRIX: list[tuple[bool, str | None]] = [
+    (False, None),
+    (False, ""),
+    (False, "local"),
+    (False, "auto"),
+    (False, "Hosted"),
+    (False, "HOSTED"),
+    (False, "hosted-but-typoed"),
+    (True, None),
+    (True, "local"),
+    (True, "hosted"),
+]
 
 pytestmark = pytest.mark.unit
 
 
-def _workflow_paths() -> list[Path]:
+def _jobs(workflow_file: str) -> dict[str, Any]:
+    data: Any = (WORKFLOW_DIR / workflow_file).read_text(encoding="utf-8")
+    return (yaml.safe_load(data) or {}).get("jobs") or {}
+
+
+def _all_workflow_paths() -> list[Path]:
     paths = sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml"))
     assert paths, f"no workflows found under {WORKFLOW_DIR}"
     return paths
 
 
-def _hardcoded_fleet_jobs(path: Path) -> list[str]:
-    """Return ``job-id: runs-on`` for jobs pinned to the fleet Docker label."""
-    data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
+def _job_labels(job: dict[str, Any]) -> list[Any]:
+    """The job's ``runs-on`` value(s); a list stays one composite value."""
+    runs_on = job.get("runs-on")
+    if runs_on is None:
         return []
-    offenders: list[str] = []
-    for job_id, job in (data.get("jobs") or {}).items():
-        if not isinstance(job, dict) or "runs-on" not in job:
-            continue
-        runs_on = job["runs-on"]
-        values = runs_on if isinstance(runs_on, list) else [runs_on]
-        for value in values:
-            text = str(value)
-            if FLEET_DOCKER not in text:
-                continue
-            if REVERSIBLE_MARKER in text or PICK_RUNNER_MARKER in text:
-                continue
-            offenders.append(f"{job_id}: {text}")
-    return offenders
+    return [runs_on]
 
 
-def test_no_workflow_hardcodes_the_fleet_docker_runner_label() -> None:
-    """Only the guard canaries, the Sidekick hold and vendored copies may pin it."""
-    offenders = [
-        f"{path.name}::{detail}"
-        for path in _workflow_paths()
-        if path.name not in GUARD_ALLOWLIST_FILES | EXEMPT_FILES
-        for detail in _hardcoded_fleet_jobs(path)
-    ]
+def test_public_hosted_opt_in_routes_the_opt_in_jobs_to_hosted() -> None:
+    """The one hosted branch: public repository AND CI_RUNNER_MODE == 'hosted'."""
+    for workflow_file, job_ids in OPT_IN_ROUTED_JOBS.items():
+        jobs = _jobs(workflow_file)
+        for job_id in job_ids:
+            resolved = resolve_runner(
+                jobs[job_id]["runs-on"], private=False, ci_runner_mode="hosted"
+            )
+            assert resolved == HOSTED_UBUNTU, (
+                f"{workflow_file}::{job_id} resolved {resolved!r} on the "
+                "explicit hosted opt-in"
+            )
 
-    assert not offenders, (
-        "workflows pin jobs to the fleet Docker runner instead of the reversible "
-        "CI_RUNNER_MODE hosted fast lane: " + "; ".join(offenders)
+
+@pytest.mark.parametrize("private, ci_runner_mode", _STAY_LOCAL_MATRIX)
+def test_unset_unknown_local_and_private_runs_stay_on_the_local_lane(
+    private: bool, ci_runner_mode: str | None
+) -> None:
+    """Every non-opt-in branch keeps each routed job on the fleet label."""
+    for workflow_file, job_ids in OPT_IN_ROUTED_JOBS.items():
+        jobs = _jobs(workflow_file)
+        for job_id in job_ids:
+            resolved = resolve_runner(
+                jobs[job_id]["runs-on"], private=private, ci_runner_mode=ci_runner_mode
+            )
+            assert resolved == FLEET_DOCKER, (
+                f"{workflow_file}::{job_id} leaks to {resolved!r} when "
+                f"private={private} and CI_RUNNER_MODE={ci_runner_mode!r}"
+            )
+
+
+@pytest.mark.parametrize(
+    "private, ci_runner_mode", (*_STAY_LOCAL_MATRIX, (False, "hosted"))
+)
+def test_sensitive_and_pinned_jobs_never_leave_the_local_lane(
+    private: bool, ci_runner_mode: str | None
+) -> None:
+    """Publication, incident-reporting, credentialed, pinned and hold jobs.
+
+    Their runner resolves to the local fleet label in every context,
+    including the explicit hosted opt-in — they are not in the offload.
+    """
+    for table in (
+        SENSITIVE_LOCAL_JOBS,
+        OWNER_PINNED_LOCAL_JOBS,
+        SIDECAR_HOLD_JOBS,
+        VENDORED_LOCAL_JOBS,
+    ):
+        for workflow_file, job_ids in table.items():
+            jobs = _jobs(workflow_file)
+            for job_id in job_ids:
+                for value in _job_labels(jobs[job_id]):
+                    assert _is_local_label(value, private, ci_runner_mode), (
+                        f"{workflow_file}::{job_id} leaves the local lane when "
+                        f"private={private} and CI_RUNNER_MODE={ci_runner_mode!r}"
+                    )
+
+
+def _is_local_label(value: Any, private: bool, ci_runner_mode: str | None) -> bool:
+    if isinstance(value, (list, tuple)):
+        return FLEET_DOCKER in [str(item) for item in value]
+    return (
+        resolve_runner(value, private=private, ci_runner_mode=ci_runner_mode)
+        == FLEET_DOCKER
     )
 
 
-def test_the_fleet_docker_exemptions_are_exactly_the_hold_and_the_vendored_copy() -> (
-    None
-):
-    """The exemption set above is load-bearing and closed.
+def test_the_explicit_hosted_opt_in_lane_is_exactly_the_named_jobs() -> None:
+    """Closed set over the whole tree, decided purely by resolved outcomes.
 
-    Each exempt file must still hardcode the label — otherwise it should be dropped
-    from the exemption — and no other non-canary workflow may hardcode it.
+    A job counts as hosted-eligible only if it resolves to a hosted label on
+    (public, 'hosted') *and* to the fleet label on (public, unset). Jobs on
+    the pre-existing default-hosted (``!= 'local'``) routing resolve hosted
+    with the variable unset, so they are not opt-in and are excluded;
+    literals and canaries fail the first half. Exactly the five named
+    read-only gates may take the hosted branch through the opt-in lane, and
+    no workflow may add that branch silently.
+    """
+    opt_in_lane: set[str] = set()
+    for path in _all_workflow_paths():
+        if path.name in GUARD_CANARY_FILES:
+            continue
+        for job_id, job in _jobs(path.name).items():
+            if not isinstance(job, dict):
+                continue
+            for value in _job_labels(job):
+                if not isinstance(value, str):
+                    continue
+                try:
+                    on_opt_in = resolve_runner(
+                        value, private=False, ci_runner_mode="hosted"
+                    )
+                    on_unset = resolve_runner(value, private=False, ci_runner_mode=None)
+                except ExpressionError:
+                    # Runtime-resolved routing (pick-runner / matrix.os):
+                    # no static branch outcome to claim here.
+                    continue
+                if on_opt_in == HOSTED_UBUNTU and on_unset == FLEET_DOCKER:
+                    opt_in_lane.add(f"{path.name}::{job_id}")
+    expected = {
+        f"{workflow_file}::{job_id}"
+        for workflow_file, job_ids in OPT_IN_ROUTED_JOBS.items()
+        for job_id in job_ids
+    }
+    assert opt_in_lane == expected
+
+
+def test_fleet_docker_hardcodes_are_exactly_the_named_local_set() -> None:
+    """The hardcoded-label jobs form a closed, per-file-named set.
+
+    Publication, incident-reporting, credentialed, owner-pinned, hold and
+    vendored jobs stay literal. If any of them is later swapped for even the
+    opt-in expression, test_sensitive_and_pinned_jobs_never_leave_the_local_lane
+    fails on the (public, 'hosted') branch, so neither drift is silent.
     """
     hardcoding = {
-        path.name
-        for path in _workflow_paths()
-        if path.name not in GUARD_ALLOWLIST_FILES and _hardcoded_fleet_jobs(path)
+        f"{path.name}::{job_id}"
+        for path in _all_workflow_paths()
+        if path.name not in GUARD_CANARY_FILES
+        for job_id, job in _jobs(path.name).items()
+        if isinstance(job, dict)
+        for value in _job_labels(job)
+        if _hardcodes_fleet_docker(value)
     }
-    assert hardcoding == set(EXEMPT_FILES)
+    expected = {
+        f"{workflow_file}::{job_id}"
+        for table in (
+            SENSITIVE_LOCAL_JOBS,
+            OWNER_PINNED_LOCAL_JOBS,
+            SIDECAR_HOLD_JOBS,
+            VENDORED_LOCAL_JOBS,
+        )
+        for workflow_file, job_ids in table.items()
+        for job_id in job_ids
+    }
+    assert hardcoding == expected
+
+
+def _hardcodes_fleet_docker(value: Any) -> bool:
+    if isinstance(value, (list, tuple)):
+        return FLEET_DOCKER in [str(item) for item in value]
+    if not isinstance(value, str):
+        return False
+    return (
+        FLEET_DOCKER in value
+        and "CI_RUNNER_MODE" not in value
+        and "pick-runner" not in value
+    )
 
 
 def test_vendored_admission_publisher_stays_bound_to_its_pinned_digest() -> None:
-    """Protects the exemption above from being edited away by accident.
+    """Protects the byte-identical vendored copy from edits in this repo.
 
-    ``reusable-admission-report-publisher.yml`` is a vendored mirror of a
-    Repository_Management workflow, so its bytes are contractual: routing there must
-    change upstream and be re-vendored, never patched in this repo.
+    ``reusable-admission-report-publisher.yml`` mirrors a
+    Repository_Management workflow; its published bytes are contractual. A
+    byte change here breaks the provenance binding, so routing changes
+    upstream and is re-vendored instead — never patched in place.
     """
     manifest = json.loads(PROVENANCE.read_text(encoding="utf-8"))
     digest = hashlib.sha256(
@@ -133,18 +301,36 @@ def test_vendored_admission_publisher_stays_bound_to_its_pinned_digest() -> None
     )
 
 
-def test_local_only_runner_guard_still_accepts_the_routing_of_every_workflow() -> None:
-    """The repo's own routing gate reports no hosted leakage on this tree.
+def test_local_only_runner_guard_rejects_a_hosted_pinned_job_and_accepts_the_lane(
+    tmp_path: Path,
+) -> None:
+    """The routing gate has teeth: a literally hosted-pinned job fails it.
 
-    Exercised per file rather than through the script's ``main`` so the check does
-    not depend on the pull-request environment variables CI sets.
+    The guard classifies fleet-bound routing by the ``d-sorg-fleet``
+    substring, so asserting only that it accepts the current tree would
+    prove nothing. A synthetic hosted-pinned workflow must be rejected, and
+    a synthetic job on this lane's opt-in expression must be accepted.
     """
     from scripts.check_local_only_workflows import _workflow_failures
 
-    failures = [
-        failure for path in _workflow_paths() for failure in _workflow_failures(path)
-    ]
-
-    assert not failures, "local-only runner guard rejects the tree: " + "; ".join(
-        failures
+    workflow_dir = tmp_path / ".github" / "workflows"
+    workflow_dir.mkdir(parents=True)
+    offender = workflow_dir / "synthetic-hosted-offender.yml"
+    offender.write_text(
+        "name: synthetic\non: push\njobs:\n  leak:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo leak\n",
+        encoding="utf-8",
     )
+    assert any(
+        "hosted runner" in failure for failure in _workflow_failures(offender)
+    ), "the local-only guard no longer rejects a hosted-pinned job"
+
+    accepted = workflow_dir / "synthetic-opt-in.yml"
+    accepted.write_text(
+        "name: synthetic\non: push\njobs:\n  gate:\n    runs-on: ${{ "
+        "!github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' "
+        "&& 'ubuntu-latest' || 'd-sorg-fleet-docker' }}\n"
+        "    steps:\n      - run: echo ok\n",
+        encoding="utf-8",
+    )
+    assert _workflow_failures(accepted) == []

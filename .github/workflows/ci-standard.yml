@@ -3400,7 +3400,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) &&
       github.event_name == 'pull_request' &&
       needs.frontend-tests.outputs.ui-changed == 'true'
-    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    runs-on: d-sorg-fleet-docker
     timeout-minutes: 20
     defaults:
       run:

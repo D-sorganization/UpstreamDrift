@@ -1,11 +1,9 @@
 """Lighthouse mobile baseline runs in its own fleet job (#14698, follow-up of #14270).
 
 ``frontend-tests`` follows ``pick-runner``, which routes public-repo runs to a
-hosted image, so the Lighthouse steps live in their own ``lighthouse-mobile`` job
-behind the fork-PR guard (RM#1989). The job routes through the reversible
-``CI_RUNNER_MODE`` expression, so a public repo takes the hosted fast lane instead
-of waiting on offline fleet hosts (Refs #16986). Scores stay informational: the job
-never feeds ``quality-gate``.
+hosted image, so the Lighthouse steps live in ``lighthouse-mobile`` pinned to
+``d-sorg-fleet-docker`` behind the fork-PR guard (RM#1989). Scores stay
+informational: the job never feeds ``quality-gate``.
 """
 
 from __future__ import annotations
@@ -35,10 +33,8 @@ def _lighthouse_steps(job: dict[str, Any]) -> list[str]:
     ]
 
 
-def test_lighthouse_job_routes_through_the_reversible_fleet_lane() -> None:
-    route = _jobs()[JOB]["runs-on"]
-    assert "vars.CI_RUNNER_MODE != 'local'" in route
-    assert "d-sorg-fleet-docker" in route
+def test_lighthouse_job_is_pinned_to_the_fleet_docker_runner() -> None:
+    assert _jobs()[JOB]["runs-on"] == "d-sorg-fleet-docker"
 
 
 def test_lighthouse_job_keeps_fork_prs_off_the_fleet_and_runs_on_prs_only() -> None:

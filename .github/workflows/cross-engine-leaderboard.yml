@@ -45,7 +45,7 @@ jobs:
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository)
     name: regenerate cross-engine leaderboard
-    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    runs-on: d-sorg-fleet-docker
     # Successful runs used the full 15-minute cap in upload/post cleanup and
     # were cancelled anyway (run 47624228545, PR #16308); keep headroom.
     # PR #16521 run 48912790784 then hit this 30-minute cap during

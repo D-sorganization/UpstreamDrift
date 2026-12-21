@@ -190,9 +190,7 @@ def test_policy_job_skips_fork_prs_and_actual_guard_accepts_workflow(
     for event, head_repository, expected in cases:
         assert _evaluate_fork_skip(job_if, event, head_repository) is expected
 
-    gate_route = workflow["jobs"]["fleet-policy-gate"]["runs-on"]
-    assert "vars.CI_RUNNER_MODE != 'local'" in gate_route
-    assert "d-sorg-fleet-docker" in gate_route
+    assert workflow["jobs"]["fleet-policy-gate"]["runs-on"] == "d-sorg-fleet-docker"
     assert workflow["jobs"]["fleet-policy-gate"]["steps"]
 
 

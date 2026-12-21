@@ -52,7 +52,7 @@ jobs:
     # budgets used by docker-size-gates (90) and docker-smoke (120).
     timeout-minutes: 90
     name: Trivy Container Scan
-    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    runs-on: d-sorg-fleet-docker
     # Per-run tag: concurrent refs on one host must not share upstreamdrift:ci (#13761).
     env:
       IMAGE: upstreamdrift:ci-${{ github.run_id }}-${{ github.run_attempt }}
