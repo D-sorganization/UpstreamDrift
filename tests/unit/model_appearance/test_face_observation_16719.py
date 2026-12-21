@@ -62,7 +62,9 @@ def basis(bind) -> FaceBasis:
 @pytest.fixture(scope="module")
 def correspondence(basis) -> LandmarkCorrespondence:
     """A distinct face-mesh index for every canonical basis landmark row."""
-    return LandmarkCorrespondence(np.arange(0, 2 * len(basis.vertex_indices), 2))
+    return LandmarkCorrespondence(
+        np.arange(0, 2 * len(basis.vertex_indices), 2), basis.vertex_indices
+    )
 
 
 def _rotation(rng: np.random.Generator) -> np.ndarray:
@@ -115,6 +117,31 @@ def test_mediapipe_points_keep_an_occluded_row_absent() -> None:
     assert np.isnan(points[1]).all()
 
 
+def test_mediapipe_points_report_a_wholly_nonfinite_row_only_as_absent() -> None:
+    """Occlusion policy: non-finite in every component in, wholly NaN out."""
+    normalized = np.array(
+        [[np.nan, np.nan, np.nan], [np.inf, np.inf, np.inf], [-np.inf] * 3]
+    )
+    points = mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+    assert np.isnan(points).all()
+
+
+def test_mediapipe_points_refuse_a_finite_row_that_lifts_past_the_float_range() -> None:
+    """A finite input must never become a non-finite observed coordinate."""
+    normalized = np.array([[np.finfo(float).max, 0.0, 0.0]])
+    with pytest.raises(ValueError, match="float range"):
+        mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+
+
+def test_mediapipe_points_keep_a_large_finite_row_finite() -> None:
+    normalized = np.array([[1e300, -1e300, 1e300]])
+    points = mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+    assert np.isfinite(points).all()
+    np.testing.assert_allclose(
+        points[0], [1e300 * WIDTH, -1e300 * HEIGHT, 1e300 * WIDTH]
+    )
+
+
 @pytest.mark.parametrize(
     ("normalized", "message"),
     [
@@ -128,6 +155,36 @@ def test_mediapipe_points_reject_a_partial_row_and_a_wrong_shape(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+
+
+@pytest.mark.parametrize(
+    "normalized",
+    [
+        np.array([[True, False, False]]),
+        np.array([["0.1", "0.2", "0.3"]]),
+        np.array([[1.0, 2.0, 3.0]], dtype=complex),
+        [[True, 0.5, 0.5]],
+        [["0.1", "0.2", "0.3"]],
+        [1.0, "2.0", 3.0],
+        "0.1 0.2 0.3",
+        {"x": 0.1},
+    ],
+)
+def test_mediapipe_points_reject_untyped_input(normalized) -> None:
+    """A bool, a numeric-looking string or a non-array is refused, never cast."""
+    with pytest.raises(ValueError, match="real numbers"):
+        mediapipe_points(normalized, image_width=WIDTH, image_height=HEIGHT)
+
+
+def test_mediapipe_points_reject_a_scalar_container() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        mediapipe_points(1.0, image_width=WIDTH, image_height=HEIGHT)
+
+
+def test_gather_rejects_untyped_landmarks(correspondence) -> None:
+    strings = np.array([["1", "2", "3"]] * MEDIAPIPE_FACE_LANDMARKER_LANDMARKS)
+    with pytest.raises(ValueError, match="real numbers"):
+        correspondence.gather(strings)
 
 
 @pytest.mark.parametrize(
@@ -156,8 +213,9 @@ def test_mediapipe_points_require_a_positive_integer_pixel_size(kwargs) -> None:
     ],
 )
 def test_correspondence_rejects_a_malformed_index_map(indices, message) -> None:
+    rows = np.arange(np.asarray(indices).size)
     with pytest.raises(ValueError, match=message):
-        LandmarkCorrespondence(indices)
+        LandmarkCorrespondence(indices, rows)
 
 
 @pytest.mark.parametrize(
@@ -165,14 +223,45 @@ def test_correspondence_rejects_a_malformed_index_map(indices, message) -> None:
 )
 def test_iris_landmarks_have_no_canonical_head_vertex(index) -> None:
     with pytest.raises(ValueError, match="iris"):
-        LandmarkCorrespondence(np.array([0, 1, index]))
-    LandmarkCorrespondence(np.array([0, 1, FACE_MESH_LANDMARKS - 1]))
+        LandmarkCorrespondence(np.array([0, 1, index]), np.array([0, 1, 2]))
+    LandmarkCorrespondence(
+        np.array([0, 1, FACE_MESH_LANDMARKS - 1]), np.array([0, 1, 2])
+    )
 
 
 @pytest.mark.parametrize("count", [0, -1, True, 478.0])
 def test_correspondence_requires_a_positive_integer_detector_count(count) -> None:
     with pytest.raises(ValueError, match="detector_count"):
-        LandmarkCorrespondence(np.array([0, 1]), detector_count=count)
+        LandmarkCorrespondence(np.array([0, 1]), np.array([0, 1]), detector_count=count)
+
+
+def test_correspondence_needs_one_detector_index_per_basis_row() -> None:
+    with pytest.raises(ValueError, match="one detector index per basis row"):
+        LandmarkCorrespondence(np.array([0, 1]), np.array([0, 1, 2]))
+
+
+def test_correspondence_basis_rows_are_unique_and_nonnegative() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        LandmarkCorrespondence(np.array([0, 1]), np.array([3, 3]))
+    with pytest.raises(ValueError, match="non-negative"):
+        LandmarkCorrespondence(np.array([0, 1]), np.array([-1, 3]))
+
+
+def test_correspondence_index_arrays_are_sealed(correspondence) -> None:
+    """A caller cannot write through the mapping into its own state."""
+    for sealed in (correspondence.detector_indices, correspondence.basis_rows):
+        assert not sealed.flags.writeable
+        with pytest.raises(ValueError, match="read-only"):
+            sealed[0] = 1
+
+
+def test_correspondence_owns_its_index_arrays() -> None:
+    detector, rows = np.array([0, 2, 4]), np.array([7, 8, 9])
+    correspondence = LandmarkCorrespondence(detector, rows)
+    detector[0] = 99
+    rows[0] = 99
+    np.testing.assert_array_equal(correspondence.detector_indices, [0, 2, 4])
+    np.testing.assert_array_equal(correspondence.basis_rows, [7, 8, 9])
 
 
 def test_gather_selects_the_mapped_rows_in_canonical_order(correspondence) -> None:
@@ -249,10 +338,34 @@ def test_a_mirrored_photo_is_refused_by_the_map(basis, correspondence) -> None:
 
 
 def test_a_map_that_does_not_cover_the_basis_is_refused(basis, correspondence) -> None:
-    short = LandmarkCorrespondence(correspondence.detector_indices[:-1])
+    short = LandmarkCorrespondence(
+        correspondence.detector_indices[:-1], correspondence.basis_rows[:-1]
+    )
     photo = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3))
     with pytest.raises(ValueError, match="correspondence maps"):
         align_face_photos(basis, short, [photo])
+
+
+def test_a_map_pinned_to_a_different_basis_row_set_is_refused(
+    basis, correspondence
+) -> None:
+    """Same length, different rows: the row identity is pinned, not just the count."""
+    other = basis.vertex_indices.copy()
+    other[-1] = int(other.max()) + 1
+    wrong = LandmarkCorrespondence(correspondence.detector_indices, other)
+    photo = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3))
+    with pytest.raises(ValueError, match="different basis rows"):
+        align_face_photos(basis, wrong, [photo])
+
+
+def test_a_map_with_permuted_basis_rows_is_refused(basis, correspondence) -> None:
+    """The same row set in another order is refused: the map is row-ordered."""
+    wrong = LandmarkCorrespondence(
+        correspondence.detector_indices, basis.vertex_indices[::-1]
+    )
+    photo = np.zeros((MEDIAPIPE_FACE_LANDMARKER_LANDMARKS, 3))
+    with pytest.raises(ValueError, match="out of basis order"):
+        align_face_photos(basis, wrong, [photo])
 
 
 def test_alignment_needs_at_least_one_photo(basis, correspondence) -> None:
@@ -298,4 +411,4 @@ def test_observation_stage_imports_no_detector_or_copyleft_code() -> None:
             roots.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             roots.add(node.module.split(".")[0])
-    assert roots <= {"__future__", "dataclasses", "typing", "numpy", "src"}
+    assert roots <= {"__future__", "dataclasses", "numbers", "typing", "numpy", "src"}

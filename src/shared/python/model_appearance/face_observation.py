@@ -24,6 +24,7 @@ naming the contract it broke. Output is bitwise repeatable for fixed inputs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Real
 from typing import Sequence
 
 import numpy as np
@@ -39,9 +40,43 @@ MEDIAPIPE_FACE_LANDMARKER_LANDMARKS = 478
 IRIS_LANDMARKS = range(FACE_MESH_LANDMARKS, MEDIAPIPE_FACE_LANDMARKER_LANDMARKS)
 
 
+def _real_elements(name: str, value: object) -> None:
+    """Refuse bools, strings and other non-real elements before any coercion."""
+    try:
+        elements = np.asarray(value, dtype=object).flat
+    except ValueError as error:
+        raise ValueError(
+            f"{name} must be a rectangular array of real numbers"
+        ) from error
+    for element in elements:
+        if isinstance(element, (bool, np.bool_)) or not isinstance(element, Real):
+            raise ValueError(
+                f"{name} must contain real numbers, got "
+                f"{type(element).__name__} {element!r}"
+            )
+
+
 def _points(name: str, value: object) -> Array:
-    """A float (N, 3) array; non-finite rows are allowed and mean occluded."""
-    out = np.asarray(value, dtype=float)
+    """A float (N, 3) array; non-finite rows are allowed and mean occluded.
+
+    Element types are validated before any coercion: a bool where a number is
+    expected, a string that merely looks numeric, or a non-array container is
+    refused rather than silently cast.
+    """
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind not in "iuf":
+            raise ValueError(
+                f"{name} must be an array of real numbers, got dtype {value.dtype}"
+            )
+        out = np.array(value, dtype=float)
+    else:
+        _real_elements(name, value)
+        try:
+            out = np.array(value, dtype=float)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(
+                f"{name} must be a rectangular array of real numbers"
+            ) from error
     if out.ndim != 2 or out.shape[1] != 3 or len(out) == 0:
         raise ValueError(f"{name} must have shape (N, 3), got {out.shape}")
     return out
@@ -61,22 +96,49 @@ def mediapipe_points(
 
     MediaPipe reports x and y in normalized image coordinates and z at roughly
     the same scale as x with the head centre as origin, so the lift is
-    ``x * image_width``, ``y * image_height``, ``z * image_width``. A wholly
-    non-finite row is an occluded landmark and stays NaN; a row with only some
-    non-finite components is a malformed detection and is refused.
+    ``x * image_width``, ``y * image_height``, ``z * image_width``.
+
+    Occlusion policy: a landmark row whose every component is non-finite is
+    occluded; it is returned wholly NaN and never as an observed coordinate. A
+    row that is only partly non-finite is a malformed detection and is refused.
+    A finite row must stay finite after the lift, so a row that overflows the
+    float range at this image size is refused rather than reported as an
+    infinite observation.
     """
     width = _pixels(image_width, "image_width")
     height = _pixels(image_height, "image_height")
     points = _points("normalized landmarks", normalized)
     finite = np.isfinite(points).all(axis=1)
-    if not np.all(finite | (~np.isfinite(points)).all(axis=1)):
+    occluded = ~np.isfinite(points).any(axis=1)
+    if not np.all(finite | occluded):
         raise ValueError(
             "a landmark row must be wholly finite or wholly non-finite "
             "(occluded), not partly observed"
         )
-    lifted = points * np.array([width, height, width], dtype=float)
-    lifted[~finite] = np.nan
+    lifted = np.full_like(points, np.nan)
+    with np.errstate(over="ignore", invalid="ignore"):
+        lifted[finite] = points[finite] * np.array([width, height, width], dtype=float)
+    if not np.isfinite(lifted[finite]).all():
+        raise ValueError(
+            f"a finite landmark overflows the float range when lifted to "
+            f"{width}x{height} pixels; refusing to report it as observed"
+        )
     return lifted
+
+
+def _index(name: str, value: object) -> NDArray[np.int64]:
+    """A non-empty one-dimensional integer index array, as a sealed copy."""
+    index = np.asarray(value)
+    if index.ndim != 1 or index.size == 0:
+        raise ValueError(
+            f"{name} must be a non-empty one-dimensional integer array, "
+            f"got shape {index.shape}"
+        )
+    if not np.issubdtype(index.dtype, np.integer):
+        raise ValueError(f"{name} must be an integer array, got dtype {index.dtype}")
+    sealed = np.array(index, dtype=np.int64)
+    sealed.flags.writeable = False
+    return sealed
 
 
 @dataclass(frozen=True)
@@ -84,12 +146,15 @@ class LandmarkCorrespondence:
     """Per canonical basis landmark row, the Face Landmarker index observing it.
 
     Preconditions: a positive integer ``detector_count``; unique in-range
-    face-mesh indices (below :data:`FACE_MESH_LANDMARKS`), never an iris row,
-    because the canonical head has no eyeball vertex. Row order is the basis
-    order :func:`~face_fit.morph_basis` was built with.
+    face-mesh ``detector_indices`` (below :data:`FACE_MESH_LANDMARKS`), never an
+    iris row, because the canonical head has no eyeball vertex; ``basis_rows``
+    the canonical basis landmark rows this map was built for, unique,
+    non-negative, in basis row order, one per detector index. Both index arrays
+    are sealed read-only copies.
     """
 
     detector_indices: NDArray[np.int64]
+    basis_rows: NDArray[np.int64]
     detector_count: int = MEDIAPIPE_FACE_LANDMARKER_LANDMARKS
 
     def __post_init__(self) -> None:
@@ -101,17 +166,7 @@ class LandmarkCorrespondence:
             raise ValueError(
                 f"detector_count must be a positive integer, got {self.detector_count!r}"
             )
-        index = np.asarray(self.detector_indices)
-        if index.ndim != 1 or index.size == 0:
-            raise ValueError(
-                "correspondence indices must be a non-empty one-dimensional "
-                f"integer array, got shape {index.shape}"
-            )
-        if not np.issubdtype(index.dtype, np.integer):
-            raise ValueError(
-                "correspondence indices must be an integer array, "
-                f"got dtype {index.dtype}"
-            )
+        index = _index("correspondence indices", self.detector_indices)
         if len(np.unique(index)) != len(index):
             raise ValueError(
                 f"correspondence indices must be unique, got {index.tolist()}"
@@ -128,7 +183,23 @@ class LandmarkCorrespondence:
                 f"({FACE_MESH_LANDMARKS}..{MEDIAPIPE_FACE_LANDMARKER_LANDMARKS - 1}); "
                 "the canonical head has no eyeball vertex to bind it to"
             )
-        object.__setattr__(self, "detector_indices", index.astype(np.int64))
+        rows = _index("correspondence basis rows", self.basis_rows)
+        if len(np.unique(rows)) != len(rows):
+            raise ValueError(
+                f"correspondence basis rows must be unique, got {rows.tolist()}"
+            )
+        if np.any(rows < 0):
+            raise ValueError(
+                "correspondence basis rows must be non-negative, got "
+                f"{rows[rows < 0].tolist()}"
+            )
+        if len(rows) != len(index):
+            raise ValueError(
+                "correspondence needs one detector index per basis row, got "
+                f"{len(index)} indices for {len(rows)} rows"
+            )
+        object.__setattr__(self, "detector_indices", index)
+        object.__setattr__(self, "basis_rows", rows)
 
     def gather(self, landmarks: object) -> Array:
         """The detector landmarks for this map's rows, in canonical order.
@@ -170,19 +241,30 @@ def align_face_photos(
     """Gather each photo's mapped landmarks and pose-align it into the canonical frame.
 
     Preconditions: ``correspondence`` maps one Face Landmarker index per basis
-    landmark row; at least one photo; every photo has ``detector_count`` (N, 3)
-    rows with non-finite rows occluded. Postconditions: one :class:`AlignedView`
-    per photo, in photo order, bitwise repeatable for fixed inputs; the mirror,
+    landmark row, pinned to exactly this basis's rows in basis row order; at
+    least one photo; every photo has ``detector_count`` (N, 3) rows with
+    non-finite rows occluded. Postconditions: one :class:`AlignedView` per
+    photo, in photo order, bitwise repeatable for fixed inputs; the mirror,
     collinearity and too-few-anchor refusals of :func:`~face_pose.align_view`
     propagate unchanged.
     """
     if not isinstance(correspondence, LandmarkCorrespondence):
         raise TypeError("correspondence must be a LandmarkCorrespondence")
-    rows = int(basis.vertex_indices.size)
-    if len(correspondence.detector_indices) != rows:
+    expected = basis.vertex_indices
+    pinned = correspondence.basis_rows
+    if len(pinned) != len(expected):
         raise ValueError(
-            f"correspondence maps {len(correspondence.detector_indices)} canonical "
-            f"rows, the basis has {rows}"
+            f"correspondence maps {len(pinned)} canonical rows, "
+            f"the basis has {len(expected)}"
+        )
+    if not np.array_equal(pinned, expected):
+        if np.array_equal(np.sort(pinned), np.sort(expected)):
+            raise ValueError(
+                "correspondence rows are out of basis order: row i of the map "
+                "must be basis row i"
+            )
+        raise ValueError(
+            "correspondence was pinned to different basis rows than this basis"
         )
     batch = tuple(photos)
     if not batch:
