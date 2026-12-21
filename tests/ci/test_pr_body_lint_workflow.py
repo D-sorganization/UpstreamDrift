@@ -575,7 +575,10 @@ def _git_blob_sha(path: Path) -> str:
     """Return the git blob id of a file's exact bytes."""
     data = path.read_bytes()
     header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+    # Git object ids are SHA-1 by definition. This value is only compared with
+    # `git hash-object`, never used as a signature, so the Semgrep insecure-hash
+    # rule is suppressed here deliberately.
+    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()  # nosemgrep
 
 
 #: git blob ids of fixed bytes, cross-checked with `git hash-object --no-filters`.
