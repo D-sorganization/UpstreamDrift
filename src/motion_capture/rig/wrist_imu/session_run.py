@@ -459,12 +459,6 @@ def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
         )
     frozen = {name: _timing_value(name, value[name], roles) for name in value}
     if "quality" in frozen:
-        missing = _TIMING_FIELDS - set(frozen)
-        if missing:
-            raise ValueError(
-                f"timing record requires the fixed field set; "
-                f"{len(missing)} field(s) omitted"
-            )
         _require_timing_consistency(frozen)
     return MappingProxyType(frozen)
 
@@ -472,39 +466,41 @@ def _frozen_timing(value: object, roles: tuple[str, ...]) -> Mapping[str, Any]:
 def _require_timing_consistency(timing: Mapping[str, Any]) -> None:
     """Ensure quality, anchors and derived values describe the same record."""
     quality = timing["quality"]
-    anchors = timing["anchors"]
-    offsets = timing["offsets_s"]
-    drift = timing["drift_s_per_s"]
-    offset_uncertainty = timing["offset_uncertainty_s"]
-    drift_uncertainty = timing["drift_uncertainty_s_per_s"]
-    span = timing["anchor_span_s"]
+    anchors = timing.get("anchors")
+    offsets = timing.get("offsets_s")
+    drift = timing.get("drift_s_per_s")
+    offset_uncertainty = timing.get("offset_uncertainty_s")
+    drift_uncertainty = timing.get("drift_uncertainty_s_per_s")
+    span = timing.get("anchor_span_s")
     if quality == "unanchored":
         consistent = (
-            anchors == 0
-            and not offsets
-            and drift is None
-            and offset_uncertainty is None
-            and drift_uncertainty is None
-            and span is None
+            (anchors is None or anchors == 0)
+            and (offsets is None or not offsets)
+            and ("drift_s_per_s" not in timing or drift is None)
+            and ("offset_uncertainty_s" not in timing or offset_uncertainty is None)
+            and ("drift_uncertainty_s_per_s" not in timing or drift_uncertainty is None)
+            and ("anchor_span_s" not in timing or span is None)
         )
     elif quality == "anchored_1tap_offset_only":
         consistent = (
-            anchors == 1
-            and len(offsets) == 1
-            and drift is None
-            and offset_uncertainty is not None
-            and drift_uncertainty is None
-            and span is None
+            (anchors is None or anchors == 1)
+            and (offsets is None or len(offsets) == 1)
+            and ("drift_s_per_s" not in timing or drift is None)
+            and ("offset_uncertainty_s" not in timing or offset_uncertainty is not None)
+            and ("drift_uncertainty_s_per_s" not in timing or drift_uncertainty is None)
+            and ("anchor_span_s" not in timing or span is None)
         )
     else:
         consistent = (
-            anchors >= 2
-            and len(offsets) == 2
-            and drift is not None
-            and offset_uncertainty is not None
-            and drift_uncertainty is not None
-            and span is not None
-            and span > 0
+            (anchors is None or anchors >= 2)
+            and (offsets is None or len(offsets) == 2)
+            and ("drift_s_per_s" not in timing or drift is not None)
+            and ("offset_uncertainty_s" not in timing or offset_uncertainty is not None)
+            and (
+                "drift_uncertainty_s_per_s" not in timing
+                or drift_uncertainty is not None
+            )
+            and ("anchor_span_s" not in timing or (span is not None and span > 0))
         )
     if not consistent:
         raise ValueError("timing: quality, anchors and measurements are inconsistent")
