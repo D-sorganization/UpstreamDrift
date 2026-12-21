@@ -517,6 +517,13 @@ jobs:
       # coverage-combine-ratchet. A single shard can never reach it (deploy
       # measured 36.5%), and that threshold would otherwise be the only thing
       # that reddens the step, hiding the real cause.
+      #
+      # --timeout=300: pyproject sets a global `timeout = 60` with
+      # `timeout_method = "thread"`, and the thread method cannot interrupt a
+      # native call — it dumps stacks and kills the process, destroying the JUnit
+      # report and the coverage file together. tests/unit/engines contains mujoco
+      # `mj_step` simulations that exceed 60s, which is what made the engines
+      # shard unusable. 300s is the budget the engine lanes already declare.
       - name: Measure and save coverage shard
         shell: bash
         env:
@@ -534,6 +541,7 @@ jobs:
               -m "not requires_gl" \
               --continue-on-collection-errors \
               --cov-fail-under=0 \
+              --timeout=300 \
               --junit-xml="coverage_junit_${{ matrix.shard }}.xml" \
             | tee "coverage_output_${{ matrix.shard }}.log"
           pytest_status=${PIPESTATUS[0]}
@@ -604,6 +612,7 @@ jobs:
               -m requires_gl \
               --continue-on-collection-errors \
               --cov-fail-under=0 \
+              --timeout=300 \
               --junit-xml=coverage_junit_glrender.xml \
               --cov=src/api --cov=src/shared/python \
               --cov=src/engines --cov=src/deployment \

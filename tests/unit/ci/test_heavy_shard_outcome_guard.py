@@ -330,6 +330,13 @@ def test_shard_thresholds_are_owned_by_the_combine_gate() -> None:
                 f"{job_id} lets the combined 75 % threshold redden a single shard, "
                 "masking the real outcome"
             )
+            # pyproject's global `timeout = 60` uses timeout_method = "thread",
+            # which cannot interrupt mujoco's native mj_step: it kills the
+            # process, taking the JUnit report and the coverage file with it.
+            assert "--timeout=300" in statement, (
+                f"{job_id} inherits the 60 s thread-method timeout and loses both "
+                "the JUnit report and the coverage file on a slow native call"
+            )
 
 
 def test_shard_and_gl_worker_together_cover_every_node_id() -> None:
