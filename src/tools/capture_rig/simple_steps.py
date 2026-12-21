@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -39,6 +39,9 @@ from PyQt6.QtWidgets import (
 )
 
 from src.shared.python.theme.layout_metrics import LayoutMetrics
+
+if TYPE_CHECKING:
+    from src.motion_capture.reconstruct.intrinsics import IntrinsicsRecord
 
 from . import styling
 from .layout_presets import LayoutStore
@@ -64,6 +67,7 @@ from .session import SessionMedia
 __all__ = [
     "SETTINGS_PATH",
     "CalibrationEvidence",
+    "CalibrationRefusal",
     "CalibrationVerdict",
     "CameraAssignment",
     "AssignmentRow",
@@ -143,12 +147,53 @@ class AssignmentRow:
 
 
 @dataclass(frozen=True)
+class CalibrationRefusal:
+    """One camera's calibration refused, with the reason the operator can act on."""
+
+    camera_id: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.camera_id, str) or not self.camera_id.strip():
+            raise SimpleStepsError(
+                f"refusal camera_id must be a non-empty string, got {self.camera_id!r}"
+            )
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise SimpleStepsError(
+                f"refusal reason must be a non-empty string, got {self.reason!r}"
+            )
+
+    def __str__(self) -> str:
+        return f"{self.camera_id}: {self.reason}"
+
+
+@dataclass(frozen=True)
 class CalibrationEvidence:
-    """What is known about a calibration; ``passed`` ``None`` means unknown."""
+    """What is known about a calibration; ``passed`` ``None`` means unknown.
+
+    ``refusals`` names every camera whose calibration is not admissible for
+    this session. A refused calibration never carries a pass.
+    """
 
     is_preview: bool
     passed: bool | None
     reprojection_error_px: float | None = None
+    refusals: tuple[CalibrationRefusal, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.refusals, tuple) or not all(
+            isinstance(refusal, CalibrationRefusal) for refusal in self.refusals
+        ):
+            raise SimpleStepsError("refusals must be a tuple of CalibrationRefusal")
+        if self.refusals and self.passed is not False:
+            raise SimpleStepsError(
+                f"a refused calibration cannot carry passed={self.passed!r}"
+            )
+
+    @property
+    def refusal_text(self) -> str:
+        """Every refusal as ``camera: reason``, joined for the operator."""
+        return "; ".join(str(refusal) for refusal in self.refusals)
 
 
 def _text(container: Mapping[str, Any], key: str, where: str) -> str:
@@ -325,14 +370,58 @@ def verdict_label(verdict: CalibrationVerdict, settings: SimpleStepsSettings) ->
     return settings.verdict_labels[_checked_verdict(verdict).value]
 
 
+def _frame_size(size: object) -> tuple[int, int] | None:
+    """``size`` as a positive ``(width, height)`` int pair, or ``None``."""
+    if (
+        isinstance(size, tuple)
+        and len(size) == 2
+        and all(
+            isinstance(value, int) and not isinstance(value, bool) and value > 0
+            for value in size
+        )
+    ):
+        return size
+    return None
+
+
+def _refuse_camera(
+    camera_id: str,
+    records: Sequence[IntrinsicsRecord],
+    frame_size: object,
+) -> CalibrationRefusal | None:
+    """Why ``camera_id`` has no admissible record in this session, if it does not."""
+    if not records:
+        return CalibrationRefusal(
+            camera_id, "no intrinsics record for this session camera"
+        )
+    if len(records) > 1:
+        return CalibrationRefusal(
+            camera_id,
+            f"{len(records)} intrinsics records for one camera; "
+            "exactly one is admissible",
+        )
+    size = _frame_size(frame_size)
+    if size is None:
+        return CalibrationRefusal(
+            camera_id,
+            f"captured frame size {frame_size!r} is unknown; "
+            "the calibration cannot be verified",
+        )
+    reason = records[0].refusal(size)
+    return None if reason is None else CalibrationRefusal(camera_id, reason)
+
+
 def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | None:
     """Derive the Step 3 evidence from the session's applied intrinsics document.
 
-    ``None`` — no session, no intrinsics, an unreadable or malformed document,
-    or a non-finite RMS — means unknown: it resolves to ``PREVIEW_ONLY`` and
-    can never read as a pass. ``passed`` reuses :attr:`IntrinsicsRecord.ok`
-    (the shared frame-count and RMS standard), so the panel cannot drift from
-    the calibration CLI's own verdict and no new threshold lives here.
+    ``None`` -- no session, no intrinsics, an unreadable or malformed
+    document, or no active camera to verify -- means unknown: it resolves to
+    ``PREVIEW_ONLY`` and can never read as a pass. The records must match this
+    session's active cameras (views with a usable recording) one-to-one by
+    camera id, and each record must be admissible for the captured frame size
+    (:meth:`IntrinsicsRecord.refusal`, which also carries the shared
+    frame-count and RMS standard). A missing, duplicated, stale or unusable
+    record is a named refusal, never a pass.
     """
     if media is not None and not isinstance(media, SessionMedia):
         raise SimpleStepsError("media must be a SessionMedia or None")
@@ -352,13 +441,38 @@ def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | No
         parsed = [IntrinsicsRecord.model_validate(item) for item in records]
     except (TypeError, ValueError):  # ValidationError subclasses ValueError
         return None
-    errors = [float(record.rms_px) for record in parsed]
-    if any(not math.isfinite(value) or value < 0.0 for value in errors):
+    assert media is not None  # a session is needed to know the active cameras
+    required = {
+        view.view: view.frame_size for view in media.views if view.recording is not None
+    }
+    if not required:
         return None
+    by_camera: dict[str, list[IntrinsicsRecord]] = {}
+    for record in parsed:
+        by_camera.setdefault(record.camera_id, []).append(record)
+    refusals = [
+        refusal
+        for camera_id, size in required.items()
+        if (refusal := _refuse_camera(camera_id, by_camera.get(camera_id, ()), size))
+        is not None
+    ]
+    refusals.extend(
+        CalibrationRefusal(
+            camera_id, "record is for a camera that is not active in this session"
+        )
+        for camera_id in sorted(set(by_camera) - set(required))
+    )
+    errors = [
+        record.rms_px
+        for camera_id in required
+        for record in by_camera.get(camera_id, ())
+        if math.isfinite(record.rms_px) and record.rms_px >= 0.0
+    ]
     return CalibrationEvidence(
         is_preview=False,
-        passed=all(record.ok for record in parsed),
-        reprojection_error_px=max(errors),
+        passed=not refusals,
+        reprojection_error_px=max(errors, default=None),
+        refusals=tuple(refusals),
     )
 
 

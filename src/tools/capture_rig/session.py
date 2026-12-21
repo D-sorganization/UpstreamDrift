@@ -39,6 +39,9 @@ class ViewMedia:
     observations: Path | None
     fps: float | None
     observation_sets: dict[str, Path] | None = None  # {set dir name: view file}
+    #: Probed ``(width, height)`` of the recording, or ``None`` when there is
+    #: no usable recording or the probe could not read its frames.
+    frame_size: tuple[int, int] | None = None
 
     @property
     def playable(self) -> Path | None:
@@ -191,6 +194,11 @@ def load_session(root: Path) -> SessionMedia:
                     if entry.view in files
                 }
                 or None,
+                frame_size=(
+                    (entry.width, entry.height)
+                    if entry.ok and entry.width and entry.height
+                    else None
+                ),
             )
         )
     recon = root / RECONSTRUCT_DIR

@@ -404,6 +404,7 @@ class CalibrateStep(QWidget):
         self._verdict = resolve_calibration_verdict(evidence)
         self.status.setText(verdict_label(self._verdict, self._settings))
         self.status.setStyleSheet(styling.chip_style(_VERDICT_CHIP[self._verdict]))
+        self.status.setToolTip("" if evidence is None else evidence.refusal_text)
         self.continue_button.setEnabled(self._verdict is not CalibrationVerdict.FAIL)
 
     def verdict(self) -> CalibrationVerdict:

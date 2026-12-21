@@ -16,9 +16,11 @@ calibrate.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Sequence
+import math
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -33,6 +35,13 @@ logger = get_logger(__name__)
 
 MIN_FRAMES = 8
 MAX_RMS_PX = 1.0
+
+#: OpenCV pinhole distortion layouts by model family. The coefficient count
+#: declares the model: Brown-Conrady is ``k1, k2, p1, p2 [, k3]``; the rational
+#: family adds ``k4-k6`` (8), then the thin-prism (12) and tilted (14) terms.
+DISTORTION_MODELS: Mapping[str, frozenset[int]] = MappingProxyType(
+    {"brown-conrady": frozenset({4, 5}), "rational": frozenset({8, 12, 14})}
+)
 
 
 @dataclass(frozen=True)
@@ -143,6 +152,86 @@ class IntrinsicsRecord(BaseModel):
     @property
     def ok(self) -> bool:
         return self.frames_used >= MIN_FRAMES and self.rms_px <= MAX_RMS_PX
+
+    @property
+    def distortion_model(self) -> str | None:
+        """The OpenCV pinhole model the stored coefficients declare, or ``None``."""
+        count = len(self.distortion)
+        return next(
+            (name for name, counts in DISTORTION_MODELS.items() if count in counts),
+            None,
+        )
+
+    def refusal(self, image_size_px: tuple[int, int]) -> str | None:
+        """Why this record cannot be used for frames of ``image_size_px``.
+
+        Precondition (asserted here): ``image_size_px`` is a ``(width,
+        height)`` pair of positive ints -- the size of the frames actually
+        captured. The record itself is untrusted document data, so its
+        defects come back as one reason naming the field, never raised.
+
+        A record is admissible for a capture when it is :attr:`ok` (the shared
+        frame-count and RMS standard) and its stored data is usable: a finite
+        3x3 camera matrix with positive focal lengths and a ``[0, 0, 1]``
+        bottom row; a finite distortion vector whose length fits a declared
+        OpenCV pinhole model (:data:`DISTORTION_MODELS`); a finite,
+        non-negative RMS; and an image size equal to the captured frames --
+        a silent resize is refused, not accepted. ``None`` admits the record.
+        """
+        require(
+            isinstance(image_size_px, tuple)
+            and len(image_size_px) == 2
+            and all(
+                isinstance(value, int) and not isinstance(value, bool) and value > 0
+                for value in image_size_px
+            ),
+            "image_size_px must be a positive (width, height) int pair",
+            image_size_px,
+        )
+        try:
+            matrix = np.asarray(self.matrix, dtype=float)
+        except ValueError:  # ragged rows: numpy cannot build a rectangle
+            return f"camera matrix is ragged: {self.matrix!r}"
+        if matrix.shape != (3, 3):
+            return f"camera matrix is {matrix.shape}, expected (3, 3)"
+        if not np.isfinite(matrix).all():
+            return "camera matrix has a non-finite element"
+        if matrix[0, 0] <= 0.0 or matrix[1, 1] <= 0.0:
+            return "camera matrix focal lengths must be positive"
+        if not np.allclose(matrix[2], [0.0, 0.0, 1.0]):
+            return (
+                f"camera matrix bottom row is {matrix[2].tolist()}, expected [0, 0, 1]"
+            )
+        model = self.distortion_model
+        if model is None:
+            counts = sorted(
+                {n for values in DISTORTION_MODELS.values() for n in values}
+            )
+            return (
+                f"distortion has {len(self.distortion)} coefficients; "
+                f"no OpenCV pinhole model fits (use {counts})"
+            )
+        if not np.isfinite(np.asarray(self.distortion, dtype=float)).all():
+            return f"distortion for the {model} model has a non-finite coefficient"
+        size = tuple(self.image_size_px)
+        if len(size) != 2 or any(
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            for value in size
+        ):
+            return f"stored image size {size!r} is not a positive (width, height) pair"
+        if size != image_size_px:
+            return (
+                f"calibration image size is {size[0]}x{size[1]}, captured frames "
+                f"are {image_size_px[0]}x{image_size_px[1]}"
+            )
+        if not math.isfinite(self.rms_px) or self.rms_px < 0.0:
+            return f"reprojection RMS {self.rms_px!r} is not finite and non-negative"
+        if not self.ok:
+            return (
+                f"{self.frames_used} frames (minimum {MIN_FRAMES}) at "
+                f"{self.rms_px:.3g} px RMS (maximum {MAX_RMS_PX:g})"
+            )
+        return None
 
 
 def find_corners(image_bgr: Array, board: Chessboard) -> Array | None:
