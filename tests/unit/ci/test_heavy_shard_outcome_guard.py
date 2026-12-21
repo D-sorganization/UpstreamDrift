@@ -1499,10 +1499,13 @@ def test_contribution_counts_only_the_allowlisted_hit_tables(tmp_path: Path) -> 
 
     The fourth table is the part that is easy to over-read. Its name,
     ``drop table x``, is not valid SQL unless quoted, but nothing ever hands it to
-    the parser: ``_contribution`` counts a *fixed* tuple of literal names, so it
-    never reads the database's own table list. The decoy therefore guards a
-    hypothetical future regression — a loop that starts iterating ``tables`` — and
-    not the reverted f-string, which interpolated a name that was already a literal.
+    the parser: the counted name always comes from the literal tuple, and the
+    database's own table list is read only for a membership test
+    (``if table in tables``), so a name read out of ``sqlite_master`` is never
+    composed into SQL. The decoy therefore guards a hypothetical future
+    regression — a loop that starts iterating ``tables`` and builds statements
+    from those names — and not the reverted f-string, which interpolated a name
+    that was already a literal.
     ``test_contribution_never_interpolates_a_table_name`` is what keeps that reading
     true (#16701, #17011).
     """
