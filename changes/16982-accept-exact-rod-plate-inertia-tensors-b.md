@@ -1,6 +1,6 @@
 ---
 issue: 16982
-summary: "Accept exact rod/plate inertia tensors by rejecting only triangle-equality deficits beyond the roundoff slack in the opensim inertia gate"
+summary: "Accept exact axisymmetric-planar and flat-plate inertia tensors by rejecting only triangle-equality deficits beyond the roundoff slack in the opensim inertia gate"
 dl_state: "in_review"
 next_step: "Merge this slice; symmetry tolerance remains with #16983"
 title: "Accept Exact Triangle-Equality Inertia Tensors"

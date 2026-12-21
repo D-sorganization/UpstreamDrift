@@ -210,9 +210,14 @@ def validate_inertia_realizability(
 ) -> tuple[float, float, float]:
     """Return sorted principal moments, enforcing SPD + triangle inequality.
 
-    Exact equality (``lam[0] + lam[1] == lam[2]``) is the thin-rod or flat-plate
-    tensor and is physically realizable, so only a deficit beyond the roundoff
-    slack ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected (#16982).
+    Exact equality (``lam[0] + lam[1] == lam[2]``) is the planar-lamina case of
+    the perpendicular-axis theorem: an axisymmetric example such as
+    ``diag(1, 1, 2)`` or a general flat plate such as ``diag(1, 2, 3)`` is
+    physically realizable, so only a deficit beyond the roundoff slack
+    ``STRICT_TRIANGLE_REL_MIN * lam[2]`` is rejected (#16982). It is *not* the
+    centre-of-mass inertia of an ideal straight-line rod — that rod has a zero
+    axial principal moment, so it fails the ``lam[0] > 0`` SPD check and
+    correctly stays outside the gate.
     """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)

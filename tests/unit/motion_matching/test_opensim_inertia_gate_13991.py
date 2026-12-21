@@ -89,7 +89,11 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
         oig.validate_inertia_realizability(5.0, 0.30, bad_tensor)
 
 
-def test_exact_rod_tensor_accepted() -> None:
+def test_exact_axisymmetric_planar_tensor_accepted() -> None:
+    # diag(1, 1, 2) obeys the perpendicular-axis equality 1 + 1 == 2: an
+    # axisymmetric planar lamina. It is not the centre-of-mass inertia of an
+    # ideal straight-line rod, whose zero axial moment would fail SPD and stay
+    # outside the gate (#16982).
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0]))
     assert lam == (1.0, 1.0, 2.0)
 
@@ -97,6 +101,30 @@ def test_exact_rod_tensor_accepted() -> None:
 def test_exact_plate_tensor_accepted() -> None:
     lam = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 2.0, 3.0]))
     assert lam == (1.0, 2.0, 3.0)
+
+
+def test_non_diagonal_rotated_planar_tensor_exact_verdict() -> None:
+    # A planar lamina (principal moments 1, 2, 3; 1 + 2 == 3) rotated 45 deg
+    # about its own axis. An orthogonal similarity leaves the principal moments
+    # invariant but makes the tensor non-diagonal, so the off-diagonal terms are
+    # genuinely non-zero. The gate must return exactly the diagonal plate's
+    # verdict for this rotated, off-diagonal tensor (#16982).
+    cos45 = np.cos(np.pi / 4.0)
+    sin45 = np.sin(np.pi / 4.0)
+    rot_axis = np.array(
+        [[cos45, -sin45, 0.0], [sin45, cos45, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    plate = np.diag([1.0, 2.0, 3.0])
+    tensor = rot_axis @ plate @ rot_axis.T
+    tensor = 0.5 * (tensor + tensor.T)
+    # Non-diagonal and rotated: off-diagonal coupling is present and the tensor
+    # is no longer its own principal-basis diagonal form.
+    assert tensor[0, 1] == pytest.approx(-0.5)
+    assert tensor[1, 0] == pytest.approx(-0.5)
+    assert not np.allclose(tensor, plate)
+    lam = oig.validate_inertia_realizability(1.0, 0.3, tensor)
+    assert lam == pytest.approx((1.0, 2.0, 3.0), rel=1e-12)
 
 
 def test_triangle_violation_still_rejected() -> None:
@@ -124,13 +152,13 @@ def test_deficit_beyond_roundoff_margin_rejected() -> None:
 
 @pytest.mark.parametrize("scale", [1.0e-3, 1.0, 2.5e2])
 def test_exact_equality_accepted_at_every_scale(scale: float) -> None:
-    rod = oig.validate_inertia_realizability(
+    axisym = oig.validate_inertia_realizability(
         1.0, 0.3, np.diag([scale, scale, 2.0 * scale])
     )
     plate = oig.validate_inertia_realizability(
         1.0, 0.3, np.diag([scale, 2.0 * scale, 3.0 * scale])
     )
-    assert rod == pytest.approx((scale, scale, 2.0 * scale), rel=1e-12)
+    assert axisym == pytest.approx((scale, scale, 2.0 * scale), rel=1e-12)
     assert plate == pytest.approx((scale, 2.0 * scale, 3.0 * scale), rel=1e-12)
 
 
@@ -167,27 +195,39 @@ def test_over_max_depth_nesting_rejected_without_recursion_error() -> None:
         oig.validate_inertia_realizability(1.0, 0.3, deep)
 
 
-def test_extreme_magnitude_tensors_raise_typed_errors_not_floating_point_error() -> (
+def test_extreme_magnitude_tensors_assert_exact_verdict_not_floating_point_error() -> (
     None
 ):
-    bound = oig.MAX_SI_MAGNITUDE
     # Entries stay inside the _walk bound, so eigvalsh runs under the module's
-    # np.errstate(over="raise"); no raw FloatingPointError may escape.
-    for tensor in (
-        np.diag([bound / 4.0, bound / 4.0, bound / 2.0]),
-        np.array(
-            [
-                [bound / 3.0, bound / 3.0, 0.0],
-                [bound / 3.0, bound / 3.0, 0.0],
-                [0.0, 0.0, bound / 3.0],
-            ]
-        ),
-        np.diag([bound / 4.0, bound / 4.0, bound]),
-    ):
-        try:
-            oig.validate_inertia_realizability(1.0, 0.3, tensor)
-        except oig.OpenSimInertiaGateError:
-            pass
+    # np.errstate(over="raise"); no raw FloatingPointError may escape. Each
+    # fixture asserts its own exact verdict: the previous "accept success or the
+    # typed exception" loop could never fail.
+    bound = oig.MAX_SI_MAGNITUDE
+    # Axisymmetric planar lamina at extreme magnitude: the triangle deficit is
+    # exactly zero, so it is accepted and the moments pass through unchanged
+    # (pre-fix the exact-equality tensor was wrongly rejected).
+    planar = oig.validate_inertia_realizability(
+        1.0, 0.3, np.diag([bound / 4.0, bound / 4.0, bound / 2.0])
+    )
+    assert planar == (bound / 4.0, bound / 4.0, bound / 2.0)
+    # Rank-deficient coupling block: eigenvalues {0, bound/3, 2*bound/3}, so the
+    # zero smallest moment fails SPD and the typed realizability error is raised.
+    off = bound / 3.0
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(
+            1.0,
+            0.3,
+            np.array(
+                [[off, off, 0.0], [off, off, 0.0], [0.0, 0.0, off]],
+                dtype=np.float64,
+            ),
+        )
+    # Genuine triangle violation: bound/4 + bound/4 < bound, far beyond the
+    # roundoff slack, so the typed realizability error is raised.
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError):
+        oig.validate_inertia_realizability(
+            1.0, 0.3, np.diag([bound / 4.0, bound / 4.0, bound])
+        )
 
 
 def test_boundary_verdicts_do_not_depend_on_contract_helpers(
