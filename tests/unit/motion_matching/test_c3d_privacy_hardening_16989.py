@@ -1,0 +1,155 @@
+"""Hardening regressions for the C3D privacy metadata schema (#16989)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
+from src.shared.python.motion_matching import c3d_privacy_metadata_schema as mod
+
+pytestmark = pytest.mark.unit
+
+DE_LEVA_ROWS: dict[str, str] = {
+    "head": "head_vert_midg",
+    "trunk_upper": "upt_supr_xyph",
+    "trunk_lower": "mpt_xyph_omph",
+    "pelvis": "lpt_omph_midh",
+    "upper_arm": "upper_arm_sjc_ejc",
+    "forearm": "forearm_ejc_wjc",
+    "hand": "hand_wjc_met3",
+    "thigh": "thigh_hjc_kjc",
+    "shank": "shank_kjc_lmal",
+    "foot": "foot_heel_ttip",
+}
+
+
+def _sanitize(**overrides: object) -> mod.SanitizedC3DMetadataV1:
+    fields: dict[str, Any] = {
+        "raw_subject_token": "Synthetic Golfer Alpha",
+        "capture_cohort": "cmu_subject_64",
+        "baseline_id": "capture-A",
+        "trial_id": "64_07",
+        "height_m": 1.82,
+        "mass_kg": 82.5,
+        "frame_rate_hz": 120.0,
+        "marker_labels": ("LASI", "RASI"),
+        "required_markers": ("LASI",),
+        "anon_salt": "synthetic_unit_test_salt_0123456789",
+    }
+    fields.update(overrides)
+    return mod.sanitize_and_normalize_c3d_metadata(**fields)
+
+
+def test_segment_fractions_match_the_canonical_de_leva_table() -> None:
+    raw_total = 0.0
+    for name, actual in zip(
+        mod.SEGMENT_NAMES_16, mod.SEGMENT_MASS_FRACTIONS_16, strict=True
+    ):
+        segment = name.removeprefix("left_").removeprefix("right_")
+        expected = table4_row(DE_LEVA_ROWS[segment], "male").mass_fraction
+        raw_total += expected
+        if not math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-9):
+            raise AssertionError(f"{name}: {actual} != de Leva {expected}")
+    if not math.isclose(raw_total, 1.0, rel_tol=0.0, abs_tol=1e-9):
+        raise AssertionError(f"de Leva partition sums to {raw_total}, not 1")
+
+
+def test_tour_baselines_declare_that_their_values_are_unsourced() -> None:
+    for baseline in mod.TOUR_AVERAGE_BASELINES.values():
+        if "no measured or published source" not in baseline.provenance:
+            raise AssertionError(f"{baseline.baseline_id} hides its provenance")
+
+
+@pytest.mark.parametrize("key", ("SUBJECTS:NAMES", "notes", "vendor_extension"))
+def test_cycle_under_any_header_key_is_rejected(key: str) -> None:
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    with pytest.raises(mod.C3DMetadataContractError, match="cyclic"):
+        _sanitize(raw_c3d_headers={key: cyclic})
+
+
+def test_unknown_header_content_never_changes_the_record() -> None:
+    noisy = _sanitize(raw_c3d_headers={"vendor_extension": ["Synthetic Golfer"]})
+    if noisy != _sanitize():
+        raise AssertionError("raw headers must be validated, never retained")
+
+
+def test_marker_labels_differing_only_by_case_are_duplicates() -> None:
+    with pytest.raises(mod.MarkerSchemaError, match="duplicate"):
+        _sanitize(marker_labels=("LASI", "lasi"))
+
+
+def test_fullwidth_marker_label_is_rejected() -> None:
+    with pytest.raises(mod.MarkerSchemaError):
+        _sanitize(marker_labels=("LASI", "\uff2c\uff21\uff33\uff29"))
+
+
+def test_newline_bearing_type_name_degrades_to_object() -> None:
+    carrier = type("Sentinelbrook\n", (), {})
+    kind = mod._redact(carrier()).kind
+    if kind != "object":
+        raise AssertionError(f"caller-chosen type name was echoed: {kind!r}")
+
+
+@pytest.mark.parametrize("field", ("subject_hash", "trial_tag"))
+def test_receipt_identifiers_reject_a_trailing_newline(field: str) -> None:
+    fields: dict[str, Any] = {
+        "subject_hash": "anon_" + "a" * 64,
+        "capture_cohort": "private_optical",
+        "baseline_id": "capture-A",
+        "trial_tag": "trial_12345678",
+        "height_m": 1.8,
+        "mass_kg": 80.0,
+        "frame_rate_hz": 120.0,
+        "marker_labels": ("LASI",),
+        "stature_scale": 1.0,
+        "mass_scale": 1.0,
+    }
+    mod.SanitizedC3DMetadataV1(**fields)
+    fields[field] += "\n"
+    with pytest.raises(mod.C3DMetadataContractError, match=field):
+        mod.SanitizedC3DMetadataV1(**fields)
+
+
+def test_unresolvable_repo_root_fails_closed(tmp_path: Path) -> None:
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    with pytest.raises(mod.CaptureDataDirError, match="repo_root"):
+        mod.resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": str(captures)}, repo_root=tmp_path / "absent"
+        )
+
+
+def test_private_optical_end_to_end(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    captures = tmp_path / "captures"
+    repo_root.mkdir()
+    captures.mkdir()
+    request: dict[str, Any] = {
+        "capture_cohort": "private_optical",
+        "trial_id": "Synthetic Golfer Alpha driver 1",
+        "repo_root": repo_root,
+    }
+    record = _sanitize(**request, env={"CAPTURE_DATA_DIR": str(captures)})
+    text = record.to_canonical_json()
+    if not json.loads(text)["trial_tag"].startswith("trial_"):
+        raise AssertionError("private trial id was not made opaque")
+    if "Synthetic" in text or str(tmp_path) in text:
+        raise AssertionError("private record leaked its subject or path")
+    in_repo_link = tmp_path / "link"
+    in_repo_link.symlink_to(repo_root, target_is_directory=True)
+    for refused in (f"file://{captures}", str(in_repo_link)):
+        with pytest.raises(mod.CaptureDataDirError):
+            _sanitize(**request, env={"CAPTURE_DATA_DIR": refused})
+
+
+def test_export_detects_a_record_tampered_after_sealing() -> None:
+    record = _sanitize()
+    object.__setattr__(record, "height_m", 1.9)
+    with pytest.raises(mod.C3DMetadataContractError, match="digest mismatch"):
+        record.to_canonical_json()
