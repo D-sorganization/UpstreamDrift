@@ -21,6 +21,15 @@ from src.shared.python.contracts import ensure, require
 
 MAX_SI_MAGNITUDE: float = 1.0e150
 SYM_ATOL_KGM2: float = 1.0e-12
+# Non-widening maxima for caller-supplied verifier tolerances (#16988). Left
+# unbounded, the verifier proved only that the caller was generous: the audit
+# probe passed rtol=atol=1e6 and a forged mass verified clean.
+MAX_VERIFIER_RTOL: float = 1.0e-6
+MAX_VERIFIER_ATOL_KGM2: float = 1.0e-9
+# Dimensionless numerical tolerance on the triangle inequality, applied
+# relative to lam[2] (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in
+# kg*m^2. It bounds floating-point roundoff in the deficit; it is not a
+# physical-validity bound.
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -206,7 +215,22 @@ class MarkerGateVerdict:
 def validate_inertia_realizability(
     mass_kg: float, length_m: float, inertia_com_kgm2: object
 ) -> tuple[float, float, float]:
-    """Return sorted principal moments, enforcing SPD + strict triangle inequality."""
+    """Return sorted principal moments, enforcing SPD + triangle inequality.
+
+    The tensor is required to be symmetric positive definite with sorted
+    principal moments; no exact axis of symmetry or exact rotational behaviour
+    is assumed. The exact statement is the perpendicular-axis equality
+    ``lam[0] + lam[1] == lam[2]`` (real arithmetic; exact in double precision
+    for dyadic moments such as ``diag(1, 1, 2)`` or ``diag(1, 2, 3)``, not for
+    decimal ones: ``0.10 + 0.20 != 0.30``). The accept rule is a tolerance
+    comparison, ``deficit >= -STRICT_TRIANGLE_REL_MIN * lam[2]`` with
+    ``deficit = (lam[0] + lam[1]) - lam[2]``; the code never tests float ``==``.
+    ``STRICT_TRIANGLE_REL_MIN`` is a numerical roundoff bound, not a
+    physical-validity bound, so passing it does not prove a physical law.
+    Whether a near-edge value lands inside or outside the band after rounding
+    is an empirical observation, pinned by tests at several magnitudes
+    (#16982).
+    """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
     tensor = _array(inertia_com_kgm2, (3, 3))
@@ -218,9 +242,10 @@ def validate_inertia_realizability(
     with np.errstate(over="raise", invalid="raise"):
         eig = np.linalg.eigvalsh(tensor)
     lam = tuple(float(v) for v in eig)
-    if lam[0] <= 0.0 or (lam[0] + lam[1]) - lam[2] <= STRICT_TRIANGLE_REL_MIN * lam[2]:
+    deficit = (lam[0] + lam[1]) - lam[2]
+    if lam[0] <= 0.0 or deficit < -STRICT_TRIANGLE_REL_MIN * lam[2]:
         raise InertiaPhysicalRealizabilityError(
-            "principal moments violate strict triangle inequality"
+            "principal moments violate triangle inequality"
         )
     ensure(lam[0] > 0.0 and lam[0] <= lam[1] <= lam[2], "sorted positive moments")
     return cast("tuple[float, float, float]", lam)
@@ -358,7 +383,12 @@ def verify_scaled_segment_consistency(
     rtol: float = 1.0e-9,
     atol_kgm2: float = 1.0e-12,
 ) -> None:
-    """Recompute the expected record from ``ref``; forged fields fail closed."""
+    """Recompute the expected record from ``ref``; forged fields fail closed.
+
+    ``rtol``/``atol_kgm2`` are bounded at this entry point: a caller cannot widen
+    them past :data:`MAX_VERIFIER_RTOL` / :data:`MAX_VERIFIER_ATOL_KGM2`, so an
+    oversized tolerance cannot make a forged record verify (#16988).
+    """
     alpha = _scalar(density_factor)
     rt = _scalar(rtol)
     atol = _scalar(atol_kgm2)
@@ -366,6 +396,8 @@ def verify_scaled_segment_consistency(
         raise InertiaPhysicalRealizabilityError("density_factor must be positive")
     if rt < 0.0 or atol < 0.0:
         raise InertiaNumericHygieneError("rtol/atol must be non-negative")
+    if rt > MAX_VERIFIER_RTOL or atol > MAX_VERIFIER_ATOL_KGM2:
+        raise InertiaNumericHygieneError("rtol/atol exceed non-widening maxima")
     validate_inertia_realizability(ref.mass_kg, ref.length_m, ref.inertia_com_kgm2)
     if cand.name != ref.name:
         raise InertiaScalingConsistencyError("segment name mismatch")
