@@ -60,6 +60,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1162 | `src/tools/capture_rig/gui.py` |
 | 1156 | `src/tools/bunker_shot_gui/model.py` |
 | 1154 | `src/shared/python/motion_pipeline/contracts.py` |
+| 1153 | `src/shared/python/motion_matching/c3d_privacy_metadata_schema.py` |
 | 1153 | `src/tools/motion_matching/gui.py` |
 | 1147 | `src/api/routes/launch_monitor_analytics.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/myohand_bilateral_adapter.py` |
