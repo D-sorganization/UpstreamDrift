@@ -809,6 +809,11 @@ def test_failed_hull_logs_a_typed_bounded_reason(
     assert "points=4" in message
     assert "forced" not in message
     assert "xxxx" not in message and "yyyy" not in message
+    raw_text = str(error)
+    assert raw_text not in message and repr(error) not in message
+    # The pre-fix line embedded ``str(error)[:200]``: the truncation window
+    # itself must be absent, not just the text beyond it.
+    assert raw_text[:200] not in message
     assert "QhullError" not in message and "ValueError" not in message
     assert "0.0" not in message and "1.0" not in message
     assert len(message) < 120
