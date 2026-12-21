@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import ast
 import json
+import warnings
 from pathlib import Path
 
 import pytest
 
 from src.shared.python.spine.data_extraction_provenance import (
+    OWNER_ACTION_AUTHOR_YEAR,
+    OWNER_ACTION_EXACT_KEY,
     CitationBlockProvenance,
     DataExtractionAuditReport,
+    ProvenanceAssumptionWarning,
     ProvenanceValidationError,
     SilentPromotionError,
     audit_repo_data_extraction,
@@ -782,6 +786,17 @@ def test_json_no_doi_only_for_book_chapter_sources(tmp_path: Path) -> None:
         audit_repo_data_extraction(doc)
 
 
+_MANDATORY_SOURCE_DOIS = {
+    "bruno2015": "10.1115/1.4030408",
+    "pearcy1984": "10.1097/00007632-198409000-00008",
+    "fujii2007": "10.1007/s00586-007-0373-3",
+    "wilke1999": "10.1097/00007632-199904150-00005",
+    "hosea1990": "NO_DOI_BOOK_CHAPTER",
+    "lim2012": "10.1080/14763141.2012.670662",
+    "sugaya1999": "NO_DOI_BOOK_CHAPTER",
+}
+
+
 def test_fully_verified_requires_every_mandatory_source() -> None:
     block = CitationBlockProvenance(
         "lim2012:t1",
@@ -809,15 +824,7 @@ def test_fully_verified_requires_every_mandatory_source() -> None:
 
 
 def test_forged_report_no_doi_on_journal_source_fails_closed() -> None:
-    valid_dois = {
-        "bruno2015": "10.1115/1.4030408",
-        "pearcy1984": "10.1097/00007632-198409000-00008",
-        "fujii2007": "10.1007/s00586-007-0373-3",
-        "wilke1999": "10.1097/00007632-199904150-00005",
-        "hosea1990": "NO_DOI_BOOK_CHAPTER",
-        "lim2012": "10.1080/14763141.2012.670662",
-        "sugaya1999": "NO_DOI_BOOK_CHAPTER",
-    }
+    valid_dois = _MANDATORY_SOURCE_DOIS
     valid_blocks = tuple(
         CitationBlockProvenance(f"{s}:t1", d, "Table 1, p. 1", ("N",), True, 1, True)
         for s, d in valid_dois.items()
@@ -1425,3 +1432,170 @@ def test_json_pages_non_ascii_digits_fail_closed(pages: str, tmp_path: Path) -> 
     block = _json_block(pages=pages)
     with pytest.raises(ProvenanceValidationError, match="pages"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+# --- honest labelling: unit default, Owner Action tier, evidence class -------
+
+
+def test_json_omitted_unit_is_labelled_as_an_assumed_ratio(tmp_path: Path) -> None:
+    with pytest.warns(
+        ProvenanceAssumptionWarning, match="omitted unit is an assumption"
+    ):
+        report = audit_repo_data_extraction(
+            _write_json_doc(tmp_path, _json_block(unit=None))
+        )
+    block = report.blocks[0]
+    assert block.units == ("ratio",)
+    assert block.units_assumed is True
+    assert report.assumed_unit_keys == frozenset({block.citation_key})
+
+    declared = _write_json_doc(tmp_path, _json_block(unit="MPa"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        report = audit_repo_data_extraction(declared)
+    assert report.blocks[0].units_assumed is False
+    assert report.assumed_unit_keys == frozenset()
+
+
+def test_live_document_unit_omissions_are_reported_as_assumptions() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ProvenanceAssumptionWarning)
+        report = audit_repo_data_extraction(LIVE_DOC)
+    assumed = report.assumed_unit_keys
+    all_keys = {b.citation_key for b in report.blocks}
+    # The Bruno supplemental-coupling block is verified and carries 20 rows
+    # under an assumed dimensionless unit, so the assumption must be visible.
+    assert "bruno2015:B2_per_joint_coupling_supplemental_table_2" in assumed
+    assert assumed < all_keys
+    assert all(
+        b.units == ("ratio",) for b in report.blocks if b.citation_key in assumed
+    )
+    assert "wilke1999:W1_intradiscal_pressure_L4L5" not in assumed
+
+
+def test_json_owner_action_author_year_is_the_weak_tier(tmp_path: Path) -> None:
+    key = "lim2012:G2_L4L5_loads_table_I"
+    report = audit_repo_data_extraction(
+        _owner_doc(tmp_path, "- Re-check the Lim paper from 2012 appendix.\n")
+    )
+    assert report.blocks[0].owner_action_match == OWNER_ACTION_AUTHOR_YEAR
+    assert report.author_year_owner_action_keys == frozenset({key})
+    # A prose author-plus-year link never satisfies an exact-key requirement.
+    assert report.exact_owner_action_keys == frozenset()
+    assert report.author_year_owner_action_keys.isdisjoint(
+        report.exact_owner_action_keys
+    )
+
+
+def test_json_owner_action_backticked_key_is_the_strong_tier(tmp_path: Path) -> None:
+    key = "lim2012:G2_L4L5_loads_table_I"
+    report = audit_repo_data_extraction(
+        _owner_doc(tmp_path, f"- `{key}`: supply the PDF.\n")
+    )
+    assert report.blocks[0].owner_action_match == OWNER_ACTION_EXACT_KEY
+    assert report.exact_owner_action_keys == frozenset({key})
+    assert report.author_year_owner_action_keys == frozenset()
+
+
+def test_json_verified_block_carries_no_owner_action_tier(tmp_path: Path) -> None:
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, _json_block()))
+    assert report.blocks[0].verified_from_primary is True
+    assert report.blocks[0].owner_action_match is None
+    assert report.exact_owner_action_keys == frozenset()
+    assert report.author_year_owner_action_keys == frozenset()
+
+
+def _forged_labelled_block(
+    units_assumed: object = False, owner_action_match: object = None
+) -> CitationBlockProvenance:
+    return CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        "Table 1, p. 1",
+        ("MPa",),
+        True,
+        1,
+        True,
+        units_assumed=units_assumed,  # type: ignore[arg-type]
+        owner_action_match=owner_action_match,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    "units_assumed,owner_action_match",
+    [
+        # An assumption cannot be claimed on a unit the block declared.
+        (True, None),
+        (1, None),
+        # Neither tier can be attached to a verified claim, and an
+        # unrecognised tier label is itself a forgery.
+        (False, OWNER_ACTION_AUTHOR_YEAR),
+        (False, OWNER_ACTION_EXACT_KEY),
+        (False, "exact"),
+        (False, 2),
+    ],
+)
+def test_forged_report_unit_or_tier_labels_fail_closed(
+    units_assumed: object, owner_action_match: object
+) -> None:
+    block = _forged_labelled_block(units_assumed, owner_action_match)
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+def test_forged_unverified_block_without_tier_fails_closed() -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        "Table 1, p. 1",
+        ("N",),
+        False,
+        1,
+        True,
+    )
+    with pytest.raises(ProvenanceValidationError, match="link tier"):
+        is_spn0b_fully_verified(
+            DataExtractionAuditReport((block,), frozenset({"lim2012:T1"}))
+        )
+
+
+def test_markdown_owner_action_link_is_always_the_exact_key_tier() -> None:
+    report = parse_and_validate_data_extraction(VALID_FIXTURE_MD)
+    assert report.exact_owner_action_keys == frozenset({"Pearcy1984", "Hosea1990"})
+    assert report.author_year_owner_action_keys == frozenset()
+    assert report.assumed_unit_keys == frozenset()
+    assert all(not b.units_assumed for b in report.blocks)
+
+
+def test_report_never_claims_independent_extraction_verification() -> None:
+    blocks = tuple(
+        CitationBlockProvenance(
+            f"{source}:t1", doi, "Table 1, p. 1", ("N",), True, 1, True
+        )
+        for source, doi in _MANDATORY_SOURCE_DOIS.items()
+    )
+    report = DataExtractionAuditReport(blocks, frozenset())
+    assert is_spn0b_fully_verified(report) is True
+    assert report.independent_extraction_verification is False
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ProvenanceAssumptionWarning)
+        live = audit_repo_data_extraction(LIVE_DOC)
+    assert live.independent_extraction_verification is False
+    assert (
+        parse_and_validate_data_extraction(
+            VALID_FIXTURE_MD
+        ).independent_extraction_verification
+        is False
+    )
+
+
+def test_live_document_owner_action_links_are_tiered_not_verified() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ProvenanceAssumptionWarning)
+        report = audit_repo_data_extraction(LIVE_DOC)
+    # Every live Owner Action item is prose, so none of the pending sources is
+    # linked by an exact key; the report must say so rather than imply it.
+    assert report.owner_action_keys == report.author_year_owner_action_keys
+    assert report.exact_owner_action_keys == frozenset()
+    assert is_spn0b_fully_verified(report) is False

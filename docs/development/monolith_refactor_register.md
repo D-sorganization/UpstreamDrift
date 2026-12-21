@@ -87,6 +87,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1089 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 1089 | `src/shared/python/physics/flight_models.py` |
 | 1078 | `src/engines/physics_engines/drake/python/full_body_model.py` |
+| 1078 | `src/shared/python/spine/data_extraction_provenance.py` |
 | 1073 | `src/shared/python/sidekick/calculators/thermo/steam_engine.py` |
 | 1072 | `src/shared/python/grip_contact/binding.py` |
 | 1071 | `src/tools/bunker_shot_gui/viewport_widgets.py` |
@@ -195,7 +196,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 881 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
 | 879 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/2D GUI/visualization/SkeletonPlotter.m` |
 | 878 | `src/shared/python/grip_contact/simscape_grip_topology.py` |
-| 876 | `src/shared/python/spine/data_extraction_provenance.py` |
 | 875 | `src/shared/python/sidekick/process_calculators/pressure_drop_calculator/pressure_drop_interface.py` |
 | 874 | `src/shared/python/tour_baselines/qualification.py` |
 | 873 | `src/shared/python/pendulum_simulator/gui/base_pendulum_widget.py` |

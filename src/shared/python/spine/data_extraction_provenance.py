@@ -1,10 +1,30 @@
-"""Markdown provenance & schema audit for UpstreamDrift#12737 (SPN-0b)."""
+"""Markdown provenance & schema audit for UpstreamDrift#12737 (SPN-0b).
+
+This module establishes document-internal consistency of *declared*
+provenance. It is not independent extraction verification: every count and
+flag below is parsed out of the Markdown or JSON text of the extraction
+document (or of a sibling file it delegates rows to), so none of it can
+confirm that a number was read correctly from the primary publication. The
+following three labels are part of the contract, not caveats:
+
+- An omitted ``unit`` is not a neutral omission: it is the dimensionless
+  ``ratio`` assumption, recorded per block as ``units_assumed``, listed in
+  ``DataExtractionAuditReport.assumed_unit_keys`` and warned about at the
+  point the default is applied.
+- An Owner Action link is tiered. ``exact_key`` (the backticked source or
+  citation key) is the strong tier; ``author_year`` (author and year as whole
+  words in prose) is a weaker tier and never satisfies a check that demands an
+  exact key. The tier is named on the block and in the report.
+- ``DataExtractionAuditReport.independent_extraction_verification`` is always
+  False, so a caller cannot read a passing verdict as source-level proof.
+"""
 
 from __future__ import annotations
 
 import json
 import math
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
@@ -83,7 +103,28 @@ _PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
     {"primary_html_full_text", "primary_abstract"}
 )
 _BULLET_RE = re.compile(r"^-\s+\*\*([a-z_]+):\*\*\s*(.+?)\s*$", re.MULTILINE)
-_OWNER_KEY_RE = re.compile(r"`([A-Za-z0-9_]+)`")
+# Backticked ledger tokens may be a bare ``source_id`` or a full
+# ``source_id:table_id`` citation key; both are exact keys, which is what the
+# strong Owner Action tier requires.
+_OWNER_KEY_RE = re.compile(r"`([A-Za-z0-9_:]+)`")
+
+#: Unit applied when a JSON block omits ``unit``. An omission is an
+#: assumption of dimensionlessness, never an unknown left open.
+DEFAULT_UNIT_ASSUMPTION = "ratio"
+
+#: Strong Owner Action tier: an item carries the backticked source or
+#: citation key verbatim.
+OWNER_ACTION_EXACT_KEY = "exact_key"
+#: Weak Owner Action tier: author and year appear as whole words in prose,
+#: which any text mentioning "Lim ... 2012" also satisfies.
+OWNER_ACTION_AUTHOR_YEAR = "author_year"
+OWNER_ACTION_MATCH_TIERS: frozenset[str] = frozenset(
+    {OWNER_ACTION_EXACT_KEY, OWNER_ACTION_AUTHOR_YEAR}
+)
+
+
+class ProvenanceAssumptionWarning(UserWarning):
+    """Emitted where the audit substitutes a declared value it was not given."""
 
 
 class ProvenanceValidationError(ContractViolationError, ValueError):
@@ -99,7 +140,16 @@ class SilentPromotionError(ProvenanceValidationError):
 
 @dataclass(frozen=True, slots=True)
 class CitationBlockProvenance:
-    """Immutable provenance summary for one extracted citation block."""
+    """Immutable provenance summary for one extracted citation block.
+
+    ``numeric_row_count`` and ``has_page_level_locator`` are derived from the
+    document's own text (a delegated ``rows_in`` sibling is also parsed text),
+    so they describe what the document records, not whether the numbers were
+    read correctly from the primary source. ``units_assumed`` is True when the
+    block omitted ``unit`` and the dimensionless ``ratio`` was assumed.
+    ``owner_action_match`` names the tier of the Owner Action link for an
+    unverified block and is None for a verified one.
+    """
 
     citation_key: str
     doi: str
@@ -108,11 +158,18 @@ class CitationBlockProvenance:
     verified_from_primary: bool
     numeric_row_count: int
     has_page_level_locator: bool
+    units_assumed: bool = False
+    owner_action_match: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class DataExtractionAuditReport:
-    """Audit result across all citation blocks and the owner-action queue."""
+    """Audit result across all citation blocks and the owner-action queue.
+
+    ``owner_action_keys`` is the pending-source ledger keyed by exact citation
+    key; how confidently each entry is *linked* to an Owner Action item is a
+    separate, weaker question and is reported by tier below.
+    """
 
     blocks: tuple[CitationBlockProvenance, ...]
     owner_action_keys: frozenset[str]
@@ -123,6 +180,40 @@ class DataExtractionAuditReport:
         return frozenset(
             b.citation_key for b in self.blocks if not b.verified_from_primary
         )
+
+    @property
+    def assumed_unit_keys(self) -> frozenset[str]:
+        """Citation keys whose unit was assumed, not declared, by the block."""
+        return frozenset(b.citation_key for b in self.blocks if b.units_assumed)
+
+    @property
+    def exact_owner_action_keys(self) -> frozenset[str]:
+        """Citation keys whose Owner Action item names the exact key."""
+        return frozenset(
+            b.citation_key
+            for b in self.blocks
+            if b.owner_action_match == OWNER_ACTION_EXACT_KEY
+        )
+
+    @property
+    def author_year_owner_action_keys(self) -> frozenset[str]:
+        """Citation keys linked only by the weaker author-plus-year tier."""
+        return frozenset(
+            b.citation_key
+            for b in self.blocks
+            if b.owner_action_match == OWNER_ACTION_AUTHOR_YEAR
+        )
+
+    @property
+    def independent_extraction_verification(self) -> bool:
+        """Always False: no primary source is re-read here.
+
+        Row counts and locator flags are parsed from the document, so they
+        provide schema and internal-consistency evidence only; a passing
+        ``is_spn0b_fully_verified`` verdict never proves a value was
+        extracted correctly from the publication.
+        """
+        return False
 
 
 def _check(
@@ -325,7 +416,13 @@ def _rows_in_numeric_count(
     source_id: str,
     doc_path: Path | None,
 ) -> int:
-    """Count numeric table rows in the confined sibling file named by ``rows_in``."""
+    """Count numeric table rows in the confined sibling file named by ``rows_in``.
+
+    The sibling-identity link is the weak author-token tier (a mention of the
+    source author's leading name), and the count is parsed from that file's
+    Markdown table text, so this is delegation bookkeeping, not proof that the
+    sibling transcribed the primary source correctly.
+    """
     if not isinstance(name, str) or not name.strip():
         return 0
     _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
@@ -363,22 +460,6 @@ def _rows_in_numeric_count(
     )
     _check(count > 0, f"{key}: rows_in {name!r} carries no numbers")
     return count
-
-
-def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
-    """Return True when one Owner Action item names ``source_id``."""
-    name = _author_token(source_id)
-    year_match = re.search(r"(?<!\d)(\d{4})$", source_id)
-    year = year_match.group(1) if year_match else ""
-    if len(name) < 2:
-        return any(source_id in _OWNER_KEY_RE.findall(item) for item in owner_items)
-    pats = [re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)]
-    if year:
-        pats.append(re.compile(rf"\b{re.escape(year)}\b"))
-    return any(
-        source_id in _OWNER_KEY_RE.findall(item) or all(p.search(item) for p in pats)
-        for item in owner_items
-    )
 
 
 def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAuditReport:
@@ -449,7 +530,20 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
             )
             _check(key in owner_keys, f"{key}: missing from Owner Action", post=True)
         blocks.append(
-            CitationBlockProvenance(key, doi, loc, units, verified, nrows, has_loc)
+            CitationBlockProvenance(
+                key,
+                doi,
+                loc,
+                units,
+                verified,
+                nrows,
+                has_loc,
+                # The Markdown schema requires a units bullet, so no unit is
+                # assumed on this path; the ledger check above demands the
+                # backticked key, i.e. the strong tier only.
+                units_assumed=False,
+                owner_action_match=None if verified else OWNER_ACTION_EXACT_KEY,
+            )
         )
     return DataExtractionAuditReport(blocks=tuple(blocks), owner_action_keys=owner_keys)
 
@@ -607,13 +701,27 @@ def _check_optional_block_meta(
         )
 
 
-def _block_units(data: dict[str, Any], key: str) -> tuple[str, ...]:
-    """Return the block's canonical units; an absent unit means ``ratio``."""
+def _block_units(data: dict[str, Any], key: str) -> tuple[tuple[str, ...], bool]:
+    """Return the block's canonical units and whether the unit was assumed.
+
+    Postconditions: the second element is True only for the documented
+    default, in which case the units are ``(DEFAULT_UNIT_ASSUMPTION,)``.
+    """
     if "unit" not in data:
-        # Absent unit means dimensionless by design (mixed-unit blocks such
-        # as Bruno B1-B5 carry per-row quantities); an explicit null unit
-        # or a typo'd key is a fabrication and fails closed below.
-        return ("ratio",)
+        # An omitted unit is not a neutral omission and not an unknown left
+        # open: the quantity is assumed dimensionless (live mixed-unit blocks
+        # such as Bruno B1-B5 carry per-row quantities instead). The
+        # assumption is labelled here -- on the block as ``units_assumed``, in
+        # the report as ``assumed_unit_keys`` and in this warning. An explicit
+        # null unit or a typo'd key is a fabrication and fails closed below.
+        warnings.warn(
+            f"{key}: no 'unit' declared; assuming the dimensionless "
+            f"{DEFAULT_UNIT_ASSUMPTION!r}. An omitted unit is an assumption, "
+            "not a neutral omission.",
+            ProvenanceAssumptionWarning,
+            stacklevel=4,
+        )
+        return (DEFAULT_UNIT_ASSUMPTION,), True
     raw_unit = data.get("unit")
     _check(raw_unit is not None, f"{key}: unit must not be null")
     _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
@@ -621,7 +729,33 @@ def _block_units(data: dict[str, Any], key: str) -> tuple[str, ...]:
     # must fail closed rather than be silently stripped into one.
     utok = str(raw_unit)
     _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
-    return (utok,)
+    return (utok,), False
+
+
+def _owner_action_match(
+    owner_items: list[str], source_id: str, citation_key: str
+) -> str | None:
+    """Return the strongest Owner Action link tier for a source, or None.
+
+    Postconditions: ``OWNER_ACTION_EXACT_KEY`` only when an item carries the
+    backticked ``source_id`` or ``citation_key`` verbatim,
+    ``OWNER_ACTION_AUTHOR_YEAR`` only when the author and year both appear as
+    whole words, and None otherwise. The weak tier is reported as weak and
+    never satisfies a requirement for an exact key.
+    """
+    backticked = {tok for item in owner_items for tok in _OWNER_KEY_RE.findall(item)}
+    if source_id in backticked or citation_key in backticked:
+        return OWNER_ACTION_EXACT_KEY
+    name = _author_token(source_id)
+    year_match = re.search(r"(?<!\d)(\d{4})$", source_id)
+    year = year_match.group(1) if year_match else ""
+    if len(name) < 2 or not year:
+        return None
+    author_re = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+    year_re = re.compile(rf"\b{re.escape(year)}\b")
+    if any(author_re.search(item) and year_re.search(item) for item in owner_items):
+        return OWNER_ACTION_AUTHOR_YEAR
+    return None
 
 
 def _require_finite_row_numbers(rows: list[Any], key: str) -> None:
@@ -670,11 +804,12 @@ def _audit_one_json_block(
     if not isinstance(rows, list):
         raise ProvenanceValidationError(f"{key}: rows must be a list")
     _check_optional_block_meta(data, key, bool(verified), rows)
-    units = _block_units(data, key)
+    units, units_assumed = _block_units(data, key)
     channel = data.get("access_channel", "")
     _check(isinstance(channel, str), f"{key}: access_channel must be a string")
     _require_finite_row_numbers(rows, key)
     owner_key: str | None = None
+    owner_match: str | None = None
     numeric_row_count = len(rows)
     if not verified:
         owner_key = key
@@ -689,8 +824,9 @@ def _audit_one_json_block(
                 f"{key}: secondary rows must not contain nulls",
                 post=True,
             )
+        owner_match = _owner_action_match(owner_items, sid, key)
         _check(
-            _owner_action_names(owner_items, sid),
+            owner_match is not None,
             f"{key}: missing Owner Action",
             post=True,
         )
@@ -722,7 +858,15 @@ def _audit_one_json_block(
             )
     return (
         CitationBlockProvenance(
-            key, doi, loc, units, bool(verified), numeric_row_count, _is_page_loc(loc)
+            key,
+            doi,
+            loc,
+            units,
+            bool(verified),
+            numeric_row_count,
+            _is_page_loc(loc),
+            units_assumed=units_assumed,
+            owner_action_match=owner_match,
         ),
         owner_key,
     )
@@ -792,7 +936,12 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
 
 
 def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> None:
-    """Validate one reported block's types, fields and locator consistency."""
+    """Validate one reported block's types, fields and self-consistency.
+
+    Every check below compares fields of the report against each other or
+    against the locator text it carries; no primary source is consulted, so a
+    clean record is consistency evidence, never extraction verification.
+    """
     _check(isinstance(block, CitationBlockProvenance), "bad report block type")
     ck = block.citation_key
     _check(isinstance(ck, str) and bool(ck.strip()), f"{ck!r}: empty citation_key")
@@ -839,6 +988,28 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
         block.has_page_level_locator == _is_page_loc(block.locator),
         f"{ck}: forged page-locator flag",
     )
+    _check(type(block.units_assumed) is bool, f"{ck}: units_assumed must be bool")
+    _check(
+        not block.units_assumed or block.units == (DEFAULT_UNIT_ASSUMPTION,),
+        f"{ck}: unit assumption claimed for a declared unit {block.units!r}",
+    )
+    _check(
+        block.owner_action_match is None
+        or block.owner_action_match in OWNER_ACTION_MATCH_TIERS,
+        f"{ck}: unknown Owner Action match tier {block.owner_action_match!r}",
+    )
+    # An Owner Action link exists only for a block the document declares
+    # unverified, and the weak author-plus-year tier can never be attached to
+    # a verified claim as a substitute for an exact key.
+    _check(
+        block.owner_action_match is None or not block.verified_from_primary,
+        f"{ck}: Owner Action link tier recorded on a verified block",
+    )
+    if not block.verified_from_primary:
+        _check(
+            block.owner_action_match is not None,
+            f"{ck}: unverified block without an Owner Action link tier",
+        )
     if block.verified_from_primary:
         _check(
             block.numeric_row_count >= 1,
@@ -865,16 +1036,25 @@ def _spn0b_verdict(report: DataExtractionAuditReport) -> bool:
 
 
 def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
-    """Return True iff every citation block is primary-verified and queue is empty.
+    """Return True iff the report is self-consistent and all blocks claim verification.
 
     Preconditions: ``report`` is a ``DataExtractionAuditReport``.
     Postconditions: the verdict is recomputed from the report's own fields
-    (DOI shape, canonical units, locator/page-flag consistency, exact field
-    types, and the unverified-key set), so a hand-forged record whose fields
-    disagree with each other fails closed instead of reading as verified.
-    A delegated ``rows_in`` block records the sibling file's numeric row
-    count, so a verified block always carries ``numeric_row_count >= 1``.
-    Deleting a mandatory SPN-0b source makes the verdict False, never True.
+    (DOI shape, canonical units, locator/page-flag consistency, unit-assumption
+    and Owner Action tier labelling, exact field types, and the unverified-key
+    set), so a hand-forged record whose fields disagree with each other fails
+    closed instead of reading as verified. A delegated ``rows_in`` block records
+    the sibling file's numeric row count, so a verified block always carries
+    ``numeric_row_count >= 1``. Deleting a mandatory SPN-0b source makes the
+    verdict False, never True.
+
+    What the verdict is *not*: it is a schema and internal-consistency check on
+    provenance the document declares about itself. ``numeric_row_count`` counts
+    parsed rows and ``has_page_level_locator`` is derived from locator text, so
+    neither is independent evidence that a value was extracted correctly from
+    the primary publication; that needs the PDF reads still pending under
+    #12737. Read ``report.independent_extraction_verification`` (always False)
+    with this verdict.
     """
     _check(isinstance(report, DataExtractionAuditReport), "bad report type")
     _check(type(report.blocks) is tuple, "bad report type: blocks must be a tuple")

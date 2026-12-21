@@ -10,3 +10,13 @@ The validator crossed the 800-LOC monolith threshold, so the generated
 `docs/development/monolith_refactor_register.md` row was regenerated with
 `scripts/gen_monolith_register.py --write`.
 
+Scope-and-labelling slice: the audit now states what it does not prove. An
+omitted JSON `unit` is reported as the dimensionless `ratio` assumption
+(`units_assumed`, `DataExtractionAuditReport.assumed_unit_keys`, and a
+`ProvenanceAssumptionWarning` at the default); the Owner Action link is tiered
+into `exact_key` and the weaker `author_year`, with the weak tier unable to
+satisfy an exact-key requirement; and `independent_extraction_verification` is
+always false, because parsed row counts and locator text are internal
+consistency, not verification against the primary source. The monolith register
+row was regenerated for the larger module.
+

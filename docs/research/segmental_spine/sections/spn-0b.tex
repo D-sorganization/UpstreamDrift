@@ -63,3 +63,17 @@ The primary Wilke PDF text was extracted with \texttt{pdftotext -layout}.
 Fujii Table 1 was read from the PMC HTML; the PDF download interstitial
 was not bypassed. Schema and anti-silent-promotion invariants are enforced
 by \texttt{src/shared/python/spine/data\_extraction\_provenance.py}.
+
+\paragraph{Provenance Audit Limits.}
+The validator checks the extraction document against itself, never against the
+publication. Three labels are part of that contract. An omitted \texttt{unit}
+is not neutral: it is the dimensionless \texttt{ratio} assumption, recorded per
+block as \texttt{units\_assumed}, listed in
+\texttt{DataExtractionAuditReport.assumed\_unit\_keys} and warned about at the
+default. An Owner Action link matched on author plus year is the weaker
+\texttt{author\_year} tier, distinct from the strong \texttt{exact\_key} tier,
+and it never satisfies a requirement for the exact
+\texttt{source\_id:table\_id} key. Parsed row counts and locator text are
+internal-consistency evidence, not independent extraction verification, so
+\texttt{independent\_extraction\_verification} is always false even when
+\texttt{is\_spn0b\_fully\_verified} returns true.
