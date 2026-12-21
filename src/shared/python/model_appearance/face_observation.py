@@ -210,8 +210,8 @@ def _index(name: str, value: object) -> NDArray[np.int64]:
         if isinstance(element, Rational):
             # Decide integrality on the exact value, never its float image:
             # Fraction(2**53 + 1, 2**53) rounds to 1.0 in binary float.
-            numerator = element.numerator
-            denominator = element.denominator
+            numerator = int(element.numerator)
+            denominator = int(element.denominator)
             if denominator != 1:
                 if (
                     numerator > (2**63 - 1) * denominator
