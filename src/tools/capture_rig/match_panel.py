@@ -61,6 +61,7 @@ class MatchSelection:
 
     @property
     def image_space(self) -> bool:
+        """Whether this match fits the model to 2-D joints, not triangulated ones."""
         return self.source == IMAGE_SPACE
 
 
@@ -167,6 +168,7 @@ class MatchPanel(QGroupBox):
         self.summary.setText("\n".join(lines) or "none yet")
 
     def set_selection(self, selection: MatchSelection) -> None:
+        """Show ``selection`` in the form; no ticked views means all of them."""
         self.name_edit.setText(selection.name)
         for name, check in self.view_checks.items():
             check.setChecked(name in selection.views or not selection.views)

@@ -68,25 +68,31 @@ class VariantOverlayBox(QWidget):
 
     @property
     def force_scale(self) -> float:
+        """Drawing scale of forces and torques (1.0 at the slider's midpoint of 100)."""
         return float(self.scale_slider.value()) / 100.0
 
     @property
     def joint_torques_enabled(self) -> bool:
+        """Whether joint torques are drawn."""
         return self.joint_torques.isChecked()
 
     @property
     def forces_enabled(self) -> bool:
+        """Whether forces are drawn."""
         return self.forces.isChecked()
 
     @property
     def torques_enabled(self) -> bool:
+        """Whether torques are drawn."""
         return self.torques.isChecked()
 
     @property
     def legend_enabled(self) -> bool:
+        """Whether the legend is drawn."""
         return self.legend.isChecked()
 
     def load(self, media: SessionMedia | None) -> None:
+        """Offer one checkbox per variant of ``media`` that has something to draw."""
         for check in self._checks.values():
             self._layout.removeWidget(check)
             check.deleteLater()
@@ -106,9 +112,11 @@ class VariantOverlayBox(QWidget):
             insert_idx += 1
 
     def selected(self) -> tuple[str, ...]:
+        """Names of the ticked variants."""
         return tuple(n for n, c in self._checks.items() if c.isChecked())
 
     def select(self, names: tuple[str, ...]) -> None:
+        """Tick exactly the variants in ``names``."""
         for name, check in self._checks.items():
             check.setChecked(name in names)
 
