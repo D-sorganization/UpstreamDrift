@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -28,8 +29,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Sequence
-import xml.etree.ElementTree as ET
 
+import defusedxml.ElementTree as ET
 import pytest
 import yaml
 
@@ -152,12 +153,22 @@ def _invoke_pytest(tmp_path: Path, source: str, *args: str) -> tuple[int, Path, 
 def pytester_run(tmp_path: Path, args: list[str]):
     import subprocess
 
+    # The merge_group "Run Core Test Suite" step exports
+    # COVERAGE_FILE="$RUNNER_TEMP/.coverage" into every step's environment
+    # (ci-standard.yml), and coverage prefers that variable over the data file a
+    # nested run would otherwise write to its cwd — the shard fixtures then
+    # found no .coverage beside them. Pin the child's COVERAGE_FILE to the same
+    # per-test directory the assertions read, so the nested run is isolated from
+    # any ambient coverage destination (#16701).
+    env = dict(os.environ)
+    env["COVERAGE_FILE"] = str(tmp_path / ".coverage")
     return subprocess.run(
         [sys.executable, "-m", "pytest", *args],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         timeout=300,
+        env=env,
     )
 
 
@@ -1093,6 +1104,31 @@ def test_partial_evidence_shard_is_nonqualifying(tmp_path: Path) -> None:
     assert with_evidence.executed == 1
 
 
+def test_pytester_run_pins_coverage_file_under_tmp_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ambient COVERAGE_FILE must not capture the nested runs' archives.
+
+    The merge_group "Run Core Test Suite" step exports
+    ``COVERAGE_FILE="$RUNNER_TEMP/.coverage"`` (ci-standard.yml), and at head
+    cec0360fd that leaked into every nested pytest these fixtures launch:
+    coverage wrote its archive to the runner temp path, and the shard fixtures
+    asserted "coverage wrote no data file" (#16701).
+    """
+    leak = tmp_path / "runner-temp"
+    leak.mkdir()
+    monkeypatch.setenv("COVERAGE_FILE", str(leak / ".coverage"))
+    exit_code, _junit, cov = _invoke_pytest(
+        tmp_path, "def test_a():\n    assert True\n"
+    )
+    assert exit_code == 0
+    assert cov.is_file() and cov.stat().st_size > 0, (
+        "the child wrote its coverage archive outside the per-test directory"
+    )
+    stray = [p.name for p in leak.iterdir() if p.name.startswith(".coverage")]
+    assert not stray, f"nested run leaked a coverage file into {leak}: {stray}"
+
+
 @pytest.mark.parametrize("child", ["failure", "error"])
 def test_a_non_passing_case_row_is_not_required_evidence(
     tmp_path: Path, child: str
@@ -1356,9 +1392,17 @@ def _write_db(dest: Path, source: Path, *, hollow: bool) -> None:
         return
     conn = sqlite3.connect(dest)
     try:
-        for table in ("line_bits", "arc", "context", "file"):
+        # Literal statements, one per allowlisted table (Bandit B608): a name is
+        # never interpolated into SQL, and one missing from this coverage build
+        # stays an OperationalError that is skipped, exactly as before.
+        for delete_statement in (
+            "DELETE FROM line_bits",
+            "DELETE FROM arc",
+            "DELETE FROM context",
+            "DELETE FROM file",
+        ):
             try:
-                conn.execute(f"DELETE FROM {table}")
+                conn.execute(delete_statement)
             except sqlite3.OperationalError:
                 continue
         conn.commit()
@@ -1432,6 +1476,38 @@ def test_staged_shards_qualify_with_a_row_proof_per_shard(
     for shard in SHARD_NAMES:
         assert f"{ARTIFACT_PREFIX}{shard}" in joined, joined
         assert "1 measured file(s)" in joined, joined
+
+
+def test_contribution_counts_only_the_allowlisted_hit_tables(tmp_path: Path) -> None:
+    """The three pinned hit tables are counted by literal; nothing else executes.
+
+    Bandit flagged the f-string that built these COUNT queries (B608). The names
+    were already a fixed tuple, so the literals change no behaviour — this pins
+    both halves of the contract: ``line_bits``, ``line`` and ``arc`` contribute
+    their row counts, and a fourth table whose unquoted name is invalid SQL is
+    ignored rather than executed — had it been interpolated, the probe below
+    would raise instead of returning (#16701).
+    """
+    guard = _load_guard()
+    db = tmp_path / ".coverage.pinned"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("CREATE TABLE file (id INTEGER PRIMARY KEY, path TEXT)")
+        conn.execute("INSERT INTO file (path) VALUES ('mod.py')")
+        conn.execute("CREATE TABLE line_bits (file_id INTEGER, bits BLOB)")
+        conn.execute("CREATE TABLE line (file_id INTEGER, lineno INTEGER)")
+        conn.execute("CREATE TABLE arc (file_id INTEGER, fromno INTEGER, tono INTEGER)")
+        conn.execute("INSERT INTO line_bits VALUES (1, x'80')")
+        conn.executemany("INSERT INTO line VALUES (?, ?)", [(1, 2), (1, 3)])
+        conn.execute("INSERT INTO arc VALUES (1, 2, 3)")
+        conn.execute('CREATE TABLE "drop table x" (payload TEXT)')
+        conn.commit()
+    finally:
+        conn.close()
+    measured, hits, verdict = guard._contribution(db)
+    assert verdict == "", verdict
+    assert measured == 1
+    assert hits == 4, "only line_bits + line + arc rows may count"
 
 
 def test_staging_must_be_empty_before_the_download(tmp_path: Path) -> None:

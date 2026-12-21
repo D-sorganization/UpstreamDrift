@@ -54,7 +54,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
+from xml.etree.ElementTree import Element  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - typing only; parsing is defused
 
 COLLECTION_FAILED = "collection_failed"
 PROCESS_CRASHED = "process_crashed"
@@ -142,12 +143,12 @@ class AggregateFloor:
     source: str
 
 
-def _case_children(case: ET.Element) -> frozenset[str]:
+def _case_children(case: Element) -> frozenset[str]:
     """Result kinds recorded on a ``testcase`` element."""
     return frozenset(child.tag for child in case)
 
 
-def _case_identity(case: ET.Element) -> str:
+def _case_identity(case: Element) -> str:
     """The canonical JUnit identity of a case: ``classname::name``.
 
     This is the identity, not a pattern: an executed case that merely *contains* the
@@ -157,7 +158,7 @@ def _case_identity(case: ET.Element) -> str:
     return f"{case.get('classname', '')}::{case.get('name', '')}"
 
 
-def _int_attr(node: ET.Element, name: str) -> int:
+def _int_attr(node: Element, name: str) -> int:
     raw = node.get(name)
     if raw is None:
         return 0
@@ -445,9 +446,16 @@ def _contribution(data_file: Path) -> tuple[int, int, str]:
             return 0, 0, "has no 'file' table, so it was never written by coverage"
         measured = conn.execute("SELECT COUNT(*) FROM file").fetchone()[0]
         hits = 0
-        for table in ("line_bits", "line", "arc"):
+        # One fixed literal per allowlisted hit table: no name — this tuple's or a
+        # hostile one inside the database — is ever interpolated into SQL, so an
+        # unknown table is skipped rather than executed (#16701, Bandit B608).
+        for table, count_query in (
+            ("line_bits", "SELECT COUNT(*) FROM line_bits"),
+            ("line", "SELECT COUNT(*) FROM line"),
+            ("arc", "SELECT COUNT(*) FROM arc"),
+        ):
             if table in tables:
-                hits += conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                hits += conn.execute(count_query).fetchone()[0]
         return measured, hits, ""
     finally:
         conn.close()
