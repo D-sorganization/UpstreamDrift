@@ -20,7 +20,7 @@ pytest.importorskip("cv2")
 
 from pytestqt.qtbot import QtBot
 
-from src.tools.capture_rig import styling
+from src.tools.capture_rig import simple_steps, styling
 from src.tools.capture_rig.layout_presets import LayoutStore
 from src.tools.capture_rig.plan_resolver import (
     ANGLES,
@@ -390,6 +390,50 @@ def test_a_record_with_an_unknown_verdict_is_refused(tmp_path: Path) -> None:
     (tmp_path / CAPTURE_RECORD_FILE).write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(SimpleStepsError, match="calibration_verdict"):
         load_capture_record(tmp_path)
+
+
+def test_capture_record_publish_is_atomic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#17000: a save that cannot move its validated payload publishes nothing."""
+    folder = tmp_path / "session"
+    folder.mkdir()
+    first = _record_for(CalibrationVerdict.PASS)
+    save_capture_record(folder, first)
+
+    def no_move(_src: object, _dst: object, *_args: object) -> None:
+        raise OSError("replace refused")
+
+    monkeypatch.setattr(simple_steps.os, "replace", no_move)
+    with pytest.raises(OSError, match="replace refused"):
+        save_capture_record(folder, _record_for(CalibrationVerdict.FAIL))
+    monkeypatch.undo()
+
+    assert load_capture_record(folder) == first
+    assert [path.name for path in folder.iterdir()] == [CAPTURE_RECORD_FILE], (
+        "no staging artefact survives a refused publication"
+    )
+
+
+def test_record_validation_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#17000: the payload is validated before publication, never after."""
+    folder = tmp_path / "session"
+    folder.mkdir()
+    good = _record_for(CalibrationVerdict.PASS)
+    save_capture_record(folder, good)
+
+    def lying(_path: object) -> CaptureRecord:
+        return _record_for(CalibrationVerdict.FAIL)
+
+    monkeypatch.setattr(simple_steps, "_read_record_payload", lying)
+    with pytest.raises(SimpleStepsError, match="did not read back"):
+        save_capture_record(folder, _record_for(CalibrationVerdict.PREVIEW_ONLY))
+    monkeypatch.undo()
+
+    assert load_capture_record(folder) == good
+    assert [path.name for path in folder.iterdir()] == [CAPTURE_RECORD_FILE]
 
 
 # -- settings -------------------------------------------------------------------

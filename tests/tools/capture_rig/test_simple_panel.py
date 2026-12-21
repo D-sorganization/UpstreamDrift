@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,6 +26,7 @@ from src.motion_capture.rig.plan import (  # noqa: E402
 from src.motion_capture.rig.probe import RecordingProbe  # noqa: E402
 from src.motion_capture.rig.recorder import RecordingResult  # noqa: E402
 from src.tools.capture_rig import simple_panel  # noqa: E402
+from src.tools.capture_rig import simple_take as simple_take_module  # noqa: E402
 from src.tools.capture_rig.commands import PlanSelection  # noqa: E402
 from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.plan_resolver import (  # noqa: E402
@@ -55,6 +57,9 @@ from tests.motion_capture.rig.test_ingest import (  # noqa: E402
     N,
     W,
     _write_video,
+)
+from tests.tools.capture_rig.test_calibration_followup_16854 import (  # noqa: E402
+    _record as _intrinsics_record,
 )
 from tests.tools.capture_rig.test_preview_stall import (  # noqa: E402
     StallingSource,
@@ -322,7 +327,7 @@ def test_resume_keeps_the_saved_plan_of_an_ambiguous_catalog(
 
 
 # -- the real shell: recorder acknowledgement, finalization and resume ----------
-def _take_bundle(root: Path) -> Path:
+def _take_bundle(root: Path, views: tuple[str, ...] = ("cam_a", "cam_b")) -> Path:
     """The bundle the stub recorder leaves in the take's session folder."""
     root.mkdir(parents=True, exist_ok=True)
     plan = RigPlan(
@@ -330,10 +335,10 @@ def _take_bundle(root: Path) -> Path:
         cameras=tuple(
             CameraBinding(
                 view=view,
-                serial=serial,
+                serial=str(index + 1),
                 mode=CaptureMode(width=W, height=H, fps=30),
             )
-            for view, serial in (("cam_a", "1"), ("cam_b", "2"))
+            for index, view in enumerate(views)
         ),
     )
     results = []
@@ -499,7 +504,7 @@ def test_resume_refuses_a_corrupt_capture_record(
     assert simple.current_step() is Step.CONNECT
 
 
-def test_resume_opens_the_saved_session_at_record_with_its_verdict(
+def test_resume_opens_the_saved_session_at_record_with_its_plan_not_its_pass(
     rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     simple = rig.mode_shell.simple
@@ -522,8 +527,271 @@ def test_resume_opens_the_saved_session_at_record_with_its_verdict(
     assert rig.open_session() is not None
 
     assert simple.current_step() is Step.RECORD
-    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
-    assert simple.preview_only is False
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY, (
+        "#17000: the stored PASS describes the take, it never admits the next one"
+    )
+    assert simple.preview_only is True
     assert rig.playback.view_combo.count() == 2, "one session path feeds playback"
     roles = {row.camera_id: row.role for row in simple.assign_step.assignments()}
     assert roles == {"cam_a": "FO", "cam_b": "DTL"}
+
+
+# -- one take, one session, one plan (#17000 production honesty) -----------------
+
+
+def _captured_take(
+    rig: CaptureRigWidget,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    **roles: str,
+) -> tuple[Path, list[list[str]]]:
+    """Arm a Simple take whose recorder argv is captured instead of run."""
+    root = _arm_simple_take(rig, monkeypatch, tmp_path, **roles)
+    argvs: list[list[str]] = []
+    monkeypatch.setattr(rig.runner, "run", lambda argv: argvs.append(list(argv)))
+    return root, argvs
+
+
+def test_launch_records_the_admitted_plan_cameras(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The launch is bound to the plan and cameras Record actually admitted."""
+    simple = rig.mode_shell.simple
+    root, argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+
+    simple.record_step.record_button.click()
+
+    assert argvs, "the take launched through the rig's one path"
+    argv = argvs[-1]
+    assert argv[argv.index("--views") + 1] == "cam_a,cam_b", (
+        "the recorder takes the admitted cameras, not the Capture field"
+    )
+    assert rig.simple_take.take_session == root
+
+
+def test_selection_mismatch_refuses_the_launch_with_a_stable_code(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    _root, argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    rig.capture.views_edit.setText("cam_a")
+
+    simple.record_step.record_button.click()
+
+    assert argvs == [], "a contradicting Capture selection is refused, not recorded"
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert simple.current_step() is Step.RECORD
+    assert "UDCAP-SELECTION-MISMATCH" in simple.banner.text()
+    log = rig.log.toPlainText()
+    assert "UDCAP-SELECTION-MISMATCH" in log
+    assert str(tmp_path) not in log, "the log export carries no filesystem path"
+
+
+def test_stop_and_completion_follow_the_take_after_a_session_change(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Stop and completion read the take's session, not the panel's mutable one."""
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+
+    other = _take_bundle(tmp_path / "other")
+    rig.capture.set_session_path(other)
+    simple.record_step.stop_button.click()
+
+    assert (root / ".stop").exists(), "the stop file lands in the take's session"
+    assert not (other / ".stop").exists()
+
+    _take_bundle(root)
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.REVIEW
+    assert rig.media is not None and rig.media.root == root
+    assert (root / CAPTURE_RECORD_FILE).exists()
+    assert not (other / CAPTURE_RECORD_FILE).exists()
+
+
+def test_completion_refuses_media_that_is_not_the_take_session(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+
+    other = _take_bundle(tmp_path / "other")
+    rig.capture.set_session_path(other)
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.RECORD, (
+        "another session's playable media never becomes this take's Review"
+    )
+    assert "UDCAP-TAKE-SESSION" in simple.banner.text()
+    assert not (other / CAPTURE_RECORD_FILE).exists()
+    assert not (root / CAPTURE_RECORD_FILE).exists()
+
+
+def test_completion_requires_a_view_of_the_take_itself(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`finish` checks the take's own views, not merely any playable view."""
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+    _take_bundle(root, views=("cam_x", "cam_y"))
+
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.RECORD
+    assert "UDCAP-NO-RECORDING" in simple.banner.text()
+
+
+def test_failed_launch_restores_the_previous_preview(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    _assign(simple, cam_a="FO", cam_b="DTL")
+    rig.capture.plan_edit.setText(str(_plan_file(tmp_path)))
+    rig.capture.set_session_path(tmp_path / "session")
+    monkeypatch.setattr(type(rig.preview), "active", property(lambda _self: True))
+
+    def boom(_argv: object) -> None:
+        raise OSError("ffmpeg at /secret/bin/ffmpeg could not start")
+
+    monkeypatch.setattr(rig.runner, "run", boom)
+    resumed: list[bool] = []
+    monkeypatch.setattr(
+        rig, "toggle_preview", lambda *_a, **k: resumed.append(bool(k.get("on")))
+    )
+    simple.go_to(Step.RECORD)
+
+    simple.record_step.record_button.click()
+
+    assert resumed == [True], "the dead preview of a broken launch is restored"
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert simple.current_step() is Step.RECORD
+    assert "UDCAP-LAUNCH" in simple.banner.text()
+    log = rig.log.toPlainText()
+    assert "/secret/bin" not in log and str(tmp_path) not in log
+    assert "/secret/bin" not in simple.banner.details()
+
+
+def test_a_later_marker_cannot_light_rec_of_a_finished_take(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.finished.emit(1)  # refused; the take slot is free again
+    rig.capture.set_session_path(root)
+
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+
+    assert not simple.record_step.rec_indicator.isVisible()
+    assert not simple.record_step.recording
+
+
+def test_publish_failure_is_a_bounded_refusal(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root, _argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    rig.runner.output.emit("INFO all 2 recorders streaming after 0.20 s\n")
+    _take_bundle(root)
+
+    def boom(_root: object, _record: object) -> Path:
+        raise OSError("/mnt/videos/simple_capture.json: disk full")
+
+    monkeypatch.setattr(simple_take_module, "save_capture_record", boom)
+    rig.runner.finished.emit(0)
+
+    assert simple.current_step() is Step.RECORD
+    assert "UDCAP-RECORD-PUBLISH" in simple.banner.text()
+    log = rig.log.toPlainText()
+    assert "disk full" not in log and "/mnt/videos" not in log
+    assert "disk full" not in simple.banner.details()
+
+
+# -- a reopened PASS never admits the next take (#17000) -------------------------
+
+
+def _saved_pass_session(tmp_path: Path) -> Path:
+    """A bundle whose stored capture record claims a calibration PASS."""
+    root = _take_bundle(tmp_path / "saved")
+    save_capture_record(
+        root,
+        CaptureRecord(
+            "face_on_dtl",
+            CalibrationVerdict.PASS,
+            tuple(PlanCameraAssignment(a.device_id, a.angle) for a in THREE[:2]),
+        ),
+    )
+    return root
+
+
+def test_reopened_historical_pass_does_not_admit_the_next_take(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _saved_pass_session(tmp_path)
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {"cam_a": CameraState.LIVE, "cam_b": CameraState.LIVE},
+    )
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.current_step() is Step.RECORD
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY, (
+        "the reopened PASS admits nothing without current proof"
+    )
+    assert simple.preview_only is True
+    assert simple.capture_record().verdict is CalibrationVerdict.PREVIEW_ONLY
+    assert "UDCAP-STALE-PASS" in simple.banner.text()
+
+
+def test_resume_refuses_record_when_current_evidence_failed(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _saved_pass_session(tmp_path)
+    (root / "intrinsics.json").write_text(
+        json.dumps([_intrinsics_record("cam_a", rms_px=3.0)]), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {"cam_a": CameraState.LIVE, "cam_b": CameraState.LIVE},
+    )
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.current_step() is not Step.RECORD, (
+        "changed (failing) current evidence refuses a stored PASS"
+    )
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.FAIL
+
+
+def test_failed_resume_leaves_no_historical_pass(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    simple = rig.mode_shell.simple
+    root = _saved_pass_session(tmp_path)
+    monkeypatch.setattr(
+        simple.chips,
+        "states",
+        lambda: {"cam_a": CameraState.LIVE, "cam_b": CameraState.STALLED},
+    )
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.current_step() is Step.ASSIGN
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    assert simple.preview_only is True

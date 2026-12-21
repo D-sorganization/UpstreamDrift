@@ -4,14 +4,20 @@
 :class:`~.simple_panel.SimplePanel` owns the five steps. This module is the
 seam between them, holding only the rules the Simple page needs:
 
-* a take starts through the rig's one launch path, and the panel is told why
-  when it cannot start;
+* one take, one session, one plan: the recorder is launched against exactly
+  the plan and cameras Record admitted, the take owns its session folder, and
+  the streaming acknowledgement, Stop, the completion reload and the expected
+  playable views all read that take -- never the panel's mutable selection
+  (#17000);
 * REC is lit only by the recorder's own streaming line
   (:data:`RECORDER_STREAMING_MARKER`), never by the click that requested it;
-* Review opens only on a session that reloads with a playable recording and
-  whose capture record was written;
-* a reopened session is resumed through the same load path Playback uses, so
-  the bundle is read once.
+* Review opens only on the take's own reloaded session with a playable view
+  of this take, and only after its capture record was published there;
+* a reopened session is resumed through the same load path Playback uses,
+  and a stored PASS never admits the next take -- only live evidence does;
+* every refusal is a stable ``UDCAP-*`` code with fixed operator text; the
+  banner and the log export never receive a raw exception string or a
+  filesystem path.
 
 The rig is reached only through the narrow callables injected below, so this
 module never reads through the widget and importing it never pulls in ``gui``.
@@ -20,17 +26,19 @@ module never reads through the widget and importing it never pulls in ``gui``.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-
-from src.shared.python.core.contracts import require
 
 from .plan_resolver import TakeVerdict
 from .simple_panel import SimplePanel, Step
 from .simple_steps import (
     CalibrationVerdict,
     CaptureRecord,
+    SimpleStepsError,
+    calibration_evidence,
     evidence_for_verdict,
     load_capture_record,
+    resolve_calibration_verdict,
     save_capture_record,
 )
 from .session import SessionMedia
@@ -39,20 +47,128 @@ from .session import SessionMedia
 #: it is the recorder's own acknowledgement of a started take, and the only
 #: thing allowed to light the Simple REC chip.
 RECORDER_STREAMING_MARKER = "recorders streaming after"
-BUSY_TEXT = "Cannot record: a command is still running; press Stop first."
-NEVER_STREAMED = "the recorder never reported that its cameras were streaming"
-NO_PLAYABLE = "its session has no playable recording"
-RETRY_SUFFIX = ". Press Record to retry."
-RESUME_REFUSAL = "Cannot resume this session"
+
+
+@dataclass(frozen=True)
+class OperatorError:
+    """A bounded operator-facing refusal: stable code, fixed text, no payload.
+
+    ``banner`` is what the Simple banner shows and ``log_line`` what the log
+    export receives; neither can carry an exception string or a path.
+    """
+
+    code: str
+    text: str
+
+    @property
+    def banner(self) -> str:
+        """The banner line: fixed sentence plus the stable code."""
+        return f"{self.text} [{self.code}]"
+
+    @property
+    def log_line(self) -> str:
+        """The log-export line: the same bounded sentence, never a payload."""
+        return f"{self.text} [{self.code}]\n"
+
+
+BUSY = OperatorError(
+    "UDCAP-BUSY", "Cannot record: a command is still running; press Stop first."
+)
+NO_PLAN = OperatorError("UDCAP-NO-PLAN", "Cannot record: no plan is selected.")
+PLAN_CHANGED = OperatorError(
+    "UDCAP-PLAN-CHANGED",
+    "Cannot record: the selected plan changed after Record was pressed.",
+)
+SELECTION_MISMATCH = OperatorError(
+    "UDCAP-SELECTION-MISMATCH",
+    "Cannot record: the Capture selection is not the camera set of the plan.",
+)
+LAUNCH_FAILED = OperatorError(
+    "UDCAP-LAUNCH", "Cannot record: the recorder could not be started."
+)
+NEVER_ACKNOWLEDGED = OperatorError(
+    "UDCAP-NEVER-STREAMED",
+    "Recording failed: the recorder never reported that its cameras were "
+    "streaming. Press Record to retry.",
+)
+TAKE_SESSION_MOVED = OperatorError(
+    "UDCAP-TAKE-SESSION",
+    "Recording failed: the session the rig loaded is not the folder this "
+    "take records. Press Record to retry.",
+)
+NO_TAKE_RECORDING = OperatorError(
+    "UDCAP-NO-RECORDING",
+    "Recording failed: none of this take's views produced a playable "
+    "recording. Press Record to retry.",
+)
+RECORD_UNPUBLISHED = OperatorError(
+    "UDCAP-RECORD-PUBLISH",
+    "Recording finished but its capture record could not be published. "
+    "Press Record to retry.",
+)
+STOP_UNWRITABLE = OperatorError(
+    "UDCAP-STOP-FAILED",
+    "The stop request could not be written; the take runs to its duration.",
+)
+RESUME_REFUSAL = OperatorError("UDCAP-RESUME", "Cannot resume this session")
+STALE_PASS = OperatorError(
+    "UDCAP-STALE-PASS",
+    "The saved take was recorded calibrated, but the session's current "
+    "calibration does not confirm it; new takes stay preview-only.",
+)
+UNREADABLE_RECORD = "the capture record could not be read"
+
+
+class TakeRefusal(Exception):
+    """A take rule refused before the recorder moved.
+
+    The exception argument is the stable code only, so even an interpolating
+    handler cannot leak a path or a raw failure into banner or log.
+    """
+
+    error = LAUNCH_FAILED
+
+    def __init__(self, error: OperatorError | None = None) -> None:
+        """Carry ``error`` (or the class default) and expose only its code."""
+        self.error = error or type(self).error
+        super().__init__(self.error.code)
+
+
+class SelectionMismatch(TakeRefusal):
+    """The Capture panel contradicts the cameras the plan admitted."""
+
+    error = SELECTION_MISMATCH
+
+
+def refusal_for(exc: Exception) -> OperatorError:
+    """The one operator-facing error ``exc`` may show: bounded, never raw."""
+    return exc.error if isinstance(exc, TakeRefusal) else LAUNCH_FAILED
+
+
+@dataclass(frozen=True)
+class LaunchedTake:
+    """The facts of one started take, immutable for as long as it runs.
+
+    ``record`` is the capture record admission produced (plan, verdict,
+    cameras); ``session`` is the folder the recorder was launched against;
+    ``views`` are exactly the cameras this take records. Stop, completion and
+    the expected playable views read these, never the mutable panel.
+    """
+
+    record: CaptureRecord
+    session: Path
+    views: tuple[str, ...]
 
 
 class SimpleTakeController:
     """Drives one Simple-mode take from Record's request to Review's artefact.
 
-    Invariants: at most one take is pending at a time; ``streaming`` only ever
-    becomes true from the recorder's own output line; a take that was not
-    acknowledged, exited non-zero or produced nothing playable is reported and
-    left on Record, never handed to Review.
+    Invariants: at most one take exists at a time and it carries its plan,
+    record and session as immutable facts; ``streaming`` only ever becomes
+    true from the recorder's own output line while that take is current; a
+    take that was not acknowledged, exited non-zero, or produced no playable
+    view of its own is refused with a stable code and left on Record, never
+    handed to Review.
     """
 
     def __init__(
@@ -60,9 +176,10 @@ class SimpleTakeController:
         *,
         panel: Callable[[], SimplePanel],
         busy: Callable[[], bool],
-        launch: Callable[[], None],
+        launch: Callable[[CaptureRecord], tuple[Path, tuple[str, ...]]],
         append_log: Callable[[str], None],
-        stop_path: Callable[[], Path],
+        stop_file: Callable[[Path], Path],
+        current_session: Callable[[], Path],
         refresh_session: Callable[[], SessionMedia | None],
         media: Callable[[], SessionMedia | None],
     ) -> None:
@@ -71,41 +188,58 @@ class SimpleTakeController:
         self._busy = busy
         self._launch = launch
         self._append_log = append_log
-        self._stop_path = stop_path
+        self._stop_file = stop_file
+        self._current_session = current_session
         self._refresh_session = refresh_session
         self._media = media
-        self.pending: CaptureRecord | None = None
+        self._take: LaunchedTake | None = None
         self.streaming = False
 
+    @property
+    def take_session(self) -> Path | None:
+        """The session folder of the Simple take in flight, if any."""
+        return None if self._take is None else self._take.session
+
     def start(self, plan_id: str) -> None:
-        """Ask the rig to launch the take Record resolved to ``plan_id``.
+        """Ask the rig to launch exactly the take Record admitted.
 
         Precondition: ``plan_id`` is the plan Record selected. REC stays off
-        until :meth:`on_output` sees the recorder's own acknowledgement; a
-        refusal clears the pending take and reports the reason.
+        until :meth:`on_output` sees the recorder's own acknowledgement for
+        this take; a refusal clears the take and reports a bounded code.
         """
         panel = self._panel()
         if self._busy():
-            panel.take_aborted(BUSY_TEXT)
+            self._refuse(panel, BUSY)
             return
         try:
             record = panel.capture_record()
-            require(
-                record.plan_id == plan_id,
-                "the requested plan is not the selected plan",
-                plan_id,
-            )
-            self.pending, self.streaming = record, False
-            self._launch()
-        except (ValueError, TypeError, OSError) as exc:
-            self.pending = None
-            panel.take_aborted(f"Cannot record: {exc}")
-            self._append_log(f"cannot record: {exc}\n")
+        except (ValueError, TypeError):
+            self._refuse(panel, NO_PLAN)
+            return
+        if record.plan_id != plan_id:
+            self._refuse(panel, PLAN_CHANGED)
+            return
+        try:
+            session, views = self._launch(record)
+        except TakeRefusal as exc:
+            self._refuse(panel, exc.error)
+            return
+        except (ValueError, TypeError, OSError):
+            self._refuse(panel, LAUNCH_FAILED)
+            return
+        self._take, self.streaming = LaunchedTake(record, session, views), False
+
+    def _refuse(self, panel: SimplePanel, error: OperatorError) -> None:
+        """Report ``error`` in banner and log; nothing raw is ever shown."""
+        self._take = None
+        self.streaming = False
+        panel.take_aborted(error.banner)
+        self._append_log(error.log_line)
 
     def on_output(self, text: str) -> None:
-        """Watch recorder output; acknowledge a pending take exactly once."""
+        """Watch recorder output; acknowledge the current take exactly once."""
         if (
-            self.pending is not None
+            self._take is not None
             and not self.streaming
             and RECORDER_STREAMING_MARKER in text
         ):
@@ -113,49 +247,67 @@ class SimpleTakeController:
             self._panel().take_acknowledged()
 
     def stop(self) -> None:
-        """Ask the recorder to end the take now; the process still has to exit."""
+        """Ask the recorder to end the take now; the process still has to exit.
+
+        The stop file lands in the take's own session even after the operator
+        moved the Capture selection; without a Simple take in flight (an
+        Advanced-mode stop) the currently selected folder stands in.
+        """
         try:
-            self._stop_path().write_text("stop", encoding="utf-8")
-        except (ValueError, OSError) as exc:
-            self._append_log(f"cannot stop the take: {exc}\n")
+            take = self._take
+            session = take.session if take is not None else self._current_session()
+            self._stop_file(session).write_text("stop", encoding="utf-8")
+        except (ValueError, TypeError, OSError):
+            self._append_log(STOP_UNWRITABLE.log_line)
 
     def finish(self, code: int) -> None:
         """Finalize the pending take after its recorder exited ``code``.
 
-        Postcondition: Review is shown only when the session reloads with a
-        playable recording and its capture record was written; every other
-        outcome is reported and leaves the panel on Record with REC off. A
-        call with no pending take (an Advanced-mode command) does nothing.
+        Postcondition: Review is shown only when the take's own session
+        reloads with a playable view of this take and its capture record was
+        published there; every other outcome is refused with a stable code
+        and leaves the panel on Record with REC off. A call with no pending
+        take (an Advanced-mode command) does nothing.
         """
-        record, self.pending = self.pending, None
-        if record is None:
+        take, self._take = self._take, None
+        if take is None:
             return
         panel = self._panel()
+        streamed, self.streaming = self.streaming, False
         media = self._media()
-        reason = self._refusal(code, media)
-        if reason:
-            panel.take_aborted(f"Recording failed: {reason}{RETRY_SUFFIX}")
+        error = self._refusal(code, streamed, take, media)
+        if error is not None:
+            self._refuse(panel, error)
             return
-        assert media is not None  # `_refusal` only clears on a playable session
+        assert media is not None  # `_refusal` cleared any missing or moved session
         try:
-            path = save_capture_record(media.root, record)
-        except (OSError, ValueError) as exc:
-            panel.take_aborted(
-                f"Recording finished but its capture record could not be saved: {exc}"
-            )
+            save_capture_record(take.session, take.record)
+        except (OSError, ValueError, TypeError):
+            self._refuse(panel, RECORD_UNPUBLISHED)
             return
-        self._append_log(f"capture record {path}\n")
-        panel.take_finalized(media, self._verdict(record))
+        panel.take_finalized(media, self._verdict(take.record))
 
-    def _refusal(self, code: int, media: SessionMedia | None) -> str:
-        """Why this take is not reviewable, or ``""`` when it is."""
+    def _refusal(
+        self,
+        code: int,
+        streamed: bool,
+        take: LaunchedTake,
+        media: SessionMedia | None,
+    ) -> OperatorError | None:
+        """Why this take is not reviewable, or ``None`` when it is."""
         if code != 0:
-            return f"the recorder exited {code}"
-        if not self.streaming:
-            return NEVER_STREAMED
-        if media is None or not any(view.playable is not None for view in media.views):
-            return NO_PLAYABLE
-        return ""
+            return OperatorError(
+                "UDCAP-RECORDER-EXIT",
+                f"Recording failed: the recorder exited {code}. Press Record to retry.",
+            )
+        if not streamed:
+            return NEVER_ACKNOWLEDGED
+        if media is None or media.root != take.session:
+            return TAKE_SESSION_MOVED
+        playable = {view.view for view in media.views if view.playable is not None}
+        if not playable.intersection(take.views):
+            return NO_TAKE_RECORDING
+        return None
 
     @staticmethod
     def _verdict(record: CaptureRecord) -> TakeVerdict:
@@ -178,22 +330,58 @@ class SimpleTakeController:
     def resume(self, media: SessionMedia) -> Step | None:
         """Land Simple mode on the step the session's capture record names.
 
-        The saved verdict is restored *before* navigation, so Record's
-        admission rule sees it. Returns the step landed on, or ``None`` with
-        the reason in the banner when the record is missing or invalid.
+        The record restores the saved plan, cameras and angle choices -- never
+        the pass state. The next take's calibration stamp comes from the
+        evidence the session shows now: a stored PASS with no current proof
+        keeps new takes preview-only and says so, a stored FAIL stays refused
+        until the live intrinsics pass (#17000). Returns the step landed on,
+        or ``None`` with the bounded reason in the banner when the record is
+        missing or invalid.
         """
         panel = self._panel()
         try:
             record = load_capture_record(media.root)
         except (OSError, ValueError) as exc:
-            panel.report_error(RESUME_REFUSAL, str(exc))
+            panel.report_error(RESUME_REFUSAL.banner, _resume_details(exc))
             return None
+        live = calibration_evidence(media)
+        live_verdict = resolve_calibration_verdict(live)
+        if (
+            record.verdict is CalibrationVerdict.FAIL
+            and live_verdict is not CalibrationVerdict.PASS
+        ):
+            panel.set_calibration_evidence(
+                evidence_for_verdict(CalibrationVerdict.FAIL)
+            )
+        else:
+            panel.set_calibration_evidence(live)
         try:
-            panel.set_calibration_evidence(evidence_for_verdict(record.verdict))
-            return panel.resume_capture(record.saved())
+            landed = panel.resume_capture(record.saved())
         except (ValueError, TypeError, OSError) as exc:
-            panel.report_error(RESUME_REFUSAL, str(exc))
+            panel.report_error(RESUME_REFUSAL.banner, _resume_details(exc))
             return None
+        if (
+            landed is Step.RECORD
+            and record.verdict is CalibrationVerdict.PASS
+            and live_verdict is not CalibrationVerdict.PASS
+        ):
+            panel.report_error(STALE_PASS.banner)
+        return landed
 
 
-__all__ = ["RECORDER_STREAMING_MARKER", "SimpleTakeController"]
+def _resume_details(exc: Exception) -> str:
+    """Bounded detail for a resume refusal: record names, never paths."""
+    if isinstance(exc, SimpleStepsError):
+        return str(exc)
+    return UNREADABLE_RECORD
+
+
+__all__ = [
+    "RECORDER_STREAMING_MARKER",
+    "LaunchedTake",
+    "OperatorError",
+    "SelectionMismatch",
+    "SimpleTakeController",
+    "TakeRefusal",
+    "refusal_for",
+]

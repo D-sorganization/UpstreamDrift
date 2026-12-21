@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +95,12 @@ from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
 from .simple_panel import ModeShell, SimplePanel
-from .simple_take import SimpleTakeController
+from .simple_steps import CaptureRecord
+from .simple_take import (
+    SelectionMismatch,
+    SimpleTakeController,
+    refusal_for,
+)
 from .step_rail import StepRail
 from .workflow_panel import WorkflowPanel
 from .estimator_settings import EstimatorSettings
@@ -533,7 +539,8 @@ class CaptureRigWidget(QWidget):
             busy=lambda: self.runner.busy,
             launch=self._launch_recording,
             append_log=self._append_log,
-            stop_path=lambda: stop_file(self.capture.session_dir()),
+            stop_file=stop_file,
+            current_session=self.capture.session_dir,
             refresh_session=self.refresh_session,
             media=lambda: self.media,
         )
@@ -731,13 +738,19 @@ class CaptureRigWidget(QWidget):
         return pane
 
     # -- commands -----------------------------------------------------------
-    def command_for(self, action: str) -> list[str]:
-        """The argv an action would run; raises on missing inputs."""
+    def command_for(self, action: str, views: Sequence[str] | None = None) -> list[str]:
+        """The argv an action would run; raises on missing inputs.
+
+        ``views`` binds ``record`` to an explicit camera set (the admitted
+        plan), overriding the panel's Views field; other actions ignore it.
+        """
         session = self.capture.session_dir()
         builder = {
             "plan_check": lambda: commands.plan_check_command(self.capture.selection()),
             "record": lambda: commands.record_command(
-                self.capture.selection(),
+                self.capture.selection()
+                if views is None
+                else replace(self.capture.selection(), views=tuple(views)),
                 session,
                 duration_s=self.record_bar.duration_s(),
                 dry_run=self.capture.dry_run(),
@@ -884,12 +897,15 @@ class CaptureRigWidget(QWidget):
         self.journey_actions.trigger(action)
 
     def _on_command_finished(self, code: int) -> None:
+        take_session = self.simple_take.take_session
         if self._take_running:
             self._take_running = False
             self.status_strip.set_last_take(code)
         if code == 0:
             self.capture.pending_import = []
-            self.refresh_session()
+            # A finished take refreshes its own folder, not whatever the
+            # operator has selected meanwhile (#17000).
+            self.refresh_session(take_session)
         self.preview.stop_watching()
         self.record_bar.recording_finished()
         if self._resume_preview:
@@ -914,39 +930,62 @@ class CaptureRigWidget(QWidget):
         try:
             self._launch_recording()
         except (ValueError, TypeError, OSError) as exc:
-            self.journey.notice(f"Cannot record: {exc}", retry="record")
-            self._append_log(f"cannot record: {exc}\n")
+            error = refusal_for(exc)
+            self.journey.notice(error.text, retry="record")
+            self._append_log(error.log_line)
             self.record_bar.recording_finished()
             return False
         return True
 
-    def _launch_recording(self) -> None:
+    def _launch_recording(
+        self, record: CaptureRecord | None = None
+    ) -> tuple[Path, tuple[str, ...]]:
         """Prepare the session and start the recorder; raises when it cannot.
 
-        Precondition: no rig command is running. Postcondition: on return the
-        recorder is running and the take is registered; a raise leaves
-        nothing started, the preview untouched and the record bar unchanged.
+        Precondition: no rig command is running. With ``record`` (a Simple
+        take) the recorder is bound to exactly that admission: the Views the
+        take records, a contradicting Views field in the Capture panel is a
+        typed :class:`SelectionMismatch`, and the returned folder is the one
+        the take owns from then on. Postcondition: on return the recorder is
+        running; a raise leaves nothing started -- the preview this call took
+        down is restored before the exception reaches the caller.
         """
         require(not self.runner.busy, "a rig command is already running")
-        self.capture.selection()  # raises when the plan or session is missing
+        selection = self.capture.selection()  # raises when the plan is missing
+        admitted: tuple[str, ...] | None = None
+        if record is not None:
+            admitted = tuple(item.device_id for item in record.assignments)
+            if selection.views and set(selection.views) != set(admitted):
+                raise SelectionMismatch
         target = self.library_actions.recording_destination(self.capture.session_dir())
         self.capture.set_session_path(target)
-        argv = self.command_for("record")
+        argv = self.command_for("record", views=admitted)
         session = self.capture.session_dir()
-        views = self.preview.views() or tuple(self.capture.selection().views)
+        views = admitted or self.preview.views() or tuple(selection.views)
         live_dir(session).mkdir(parents=True, exist_ok=True)
         stop_file(session).unlink(missing_ok=True)
 
-        self._resume_preview = self.preview.active or not views
+        was_active = self.preview.active
+        self._resume_preview = was_active or not views
         self.preview.stop()
-        if views:
-            self.preview.watch_snapshots(live_dir(session), views)
-        self.runner.run(argv)
+        try:
+            if views:
+                self.preview.watch_snapshots(live_dir(session), views)
+            self.runner.run(argv)
+        except (ValueError, TypeError, OSError):
+            # A launch that died after the teardown must not leave the
+            # operator looking at a dead preview (#17000).
+            self.preview.stop_watching()
+            if was_active:
+                self._resume_preview = False
+                self.toggle_preview(on=True)
+            raise
         self._take_running = True
         self.journey_actions.begin("record")
         if self.record_bar.phase is not Phase.IDLE:
             # The record bar owns the takes it armed; a Simple take never arms it.
             self.record_bar.recording_started()
+        return session, tuple(views)
 
     def stop_take(self) -> None:
         """End the running take early (the recorder sees the stop file)."""
@@ -1003,10 +1042,12 @@ class CaptureRigWidget(QWidget):
             self.capture.set_session_path(target)
             self.trigger("import")
 
-    def refresh_session(self) -> SessionMedia | None:
-        """Re-read the session folder and refresh every panel."""
+    def refresh_session(self, session: Path | None = None) -> SessionMedia | None:
+        """Re-read ``session`` (default: the chosen folder) and refresh every panel."""
         try:
-            media = load_session(self.capture.session_dir())
+            media = load_session(
+                self.capture.session_dir() if session is None else session
+            )
         except (ValueError, TypeError, OSError) as exc:
             self.media = None
             self.journey_actions.clear_capture(str(exc))

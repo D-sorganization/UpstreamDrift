@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import numbers
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -829,10 +830,14 @@ def resume_session(
 
 
 def save_capture_record(root: Path, record: CaptureRecord) -> Path:
-    """Persist ``record`` in the session folder ``root``; return the file.
+    """Publish ``record`` in the session folder ``root`` atomically.
 
-    Postcondition: :func:`load_capture_record` reads back exactly ``record``,
-    so resume never loads a session the writer could not describe. Raises
+    Publication is all-or-nothing (#17000): the payload goes to a staging
+    file, is validated by parsing that file back, and only then is moved onto
+    the record name with :func:`os.replace`. A failure at any step publishes
+    nothing and leaves a previously saved record intact. Postcondition:
+    :func:`load_capture_record` reads back exactly ``record``, so resume
+    never loads a session the writer could not describe. Raises
     ``TypeError``/``SimpleStepsError``/``OSError`` on a violation.
     """
     if not isinstance(record, CaptureRecord):
@@ -841,12 +846,17 @@ def save_capture_record(root: Path, record: CaptureRecord) -> Path:
     if not folder.is_dir():
         raise SimpleStepsError(f"{folder} is not a session folder")
     path = folder / CAPTURE_RECORD_FILE
-    path.write_text(
-        json.dumps(record.to_json(), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    if load_capture_record(folder) != record:
-        raise SimpleStepsError(f"{path.name}: did not read back as written")
+    stage = folder / f".{path.name}.staging"
+    try:
+        stage.write_text(
+            json.dumps(record.to_json(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        if _read_record_payload(stage) != record:
+            raise SimpleStepsError(f"{path.name}: did not read back as written")
+        os.replace(stage, path)
+    finally:
+        stage.unlink(missing_ok=True)
     return path
 
 
@@ -877,14 +887,14 @@ def _assignments_from_json(raw: object, where: str) -> tuple[PlanCameraAssignmen
     return tuple(rows)
 
 
-def load_capture_record(root: Path) -> CaptureRecord:
-    """Read the record a finalized take wrote in ``root``.
+def _read_record_payload(path: Path) -> CaptureRecord:
+    """Parse and validate the capture record stored at ``path``.
 
-    Raises ``SimpleStepsError`` naming the file when it is missing, is not the
-    agreed schema, or breaks :class:`CaptureRecord`'s invariants: resume must
-    be refused with a reason, never skipped silently.
+    Failure messages name the file, never a directory: they reach the
+    operator banner (bounded, #17000). Raises ``SimpleStepsError`` when the
+    file is missing, unreadable, not the agreed schema, or breaks
+    :class:`CaptureRecord`'s invariants.
     """
-    path = Path(root) / CAPTURE_RECORD_FILE
     where = path.name
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -894,9 +904,9 @@ def load_capture_record(root: Path) -> CaptureRecord:
             "Simple mode first"
         ) from exc
     except OSError as exc:
-        raise SimpleStepsError(f"{where}: cannot be read ({exc})") from exc
+        raise SimpleStepsError(f"{where}: cannot be read") from exc
     except json.JSONDecodeError as exc:
-        raise SimpleStepsError(f"{where}: not valid JSON ({exc})") from exc
+        raise SimpleStepsError(f"{where}: not valid JSON") from exc
     if not isinstance(raw, dict):
         raise SimpleStepsError(f"{where}: must be a JSON object")
     if raw.get("schema_version") != _CAPTURE_SCHEMA:
@@ -914,3 +924,13 @@ def load_capture_record(root: Path) -> CaptureRecord:
         verdict=verdict,
         assignments=_assignments_from_json(raw.get(_ASSIGNMENTS_KEY), where),
     )
+
+
+def load_capture_record(root: Path) -> CaptureRecord:
+    """Read the record a finalized take wrote in ``root``.
+
+    Raises ``SimpleStepsError`` naming the file when it is missing, is not the
+    agreed schema, or breaks :class:`CaptureRecord`'s invariants: resume must
+    be refused with a reason, never skipped silently.
+    """
+    return _read_record_payload(Path(root) / CAPTURE_RECORD_FILE)
