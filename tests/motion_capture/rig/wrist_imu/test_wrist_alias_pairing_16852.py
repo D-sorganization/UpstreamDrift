@@ -42,7 +42,7 @@ def _settings(**aliases: str) -> Any:
 
 
 def _health(*aliases: str, light: str = "green") -> dict[str, Any]:
-    return {"sensors": [{"alias": a, "light": light, "message": a} for a in aliases]}
+    return {"sensors": [{"alias": a, "light": light} for a in aliases]}
 
 
 def test_reported_names_equal_labels_keep_their_identity() -> None:

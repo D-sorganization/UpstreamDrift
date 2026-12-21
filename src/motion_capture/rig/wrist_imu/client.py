@@ -21,10 +21,73 @@ from .settings import WristImuSettings
 
 EventHandler = Callable[[Mapping[str, Any]], None]
 LostHandler = Callable[[str], None]
+# The sidecar's own wire schema id, carried by its responses and events. It is
+# the internal record's identity, pinned by the sidecar contract, and is never
+# written into the scrubbed export (the manifest block has its own schema).
+SIDECAR_PROTOCOL_SCHEMA = "hm.v1"
+# Export-safe reason code reported when the event stream is lost.
+EVENT_STREAM_LOST = "event_stream_lost"
+
+_EVENT_FIELDS: dict[str, frozenset[str]] = {
+    "tap": frozenset({"schema", "type", "alias", "rx_host_ns"}),
+    "tick": frozenset({"schema", "type", "records"}),
+}
+_RECORD_FIELDS = frozenset({"session_id", "swing_id", "alias"})
 
 
 class SidecarError(RuntimeError):
     """The wrist app could not be started or stopped answering."""
+
+
+def protocol_document(value: object, what: str) -> Mapping[str, Any]:
+    """The sidecar's internal record document: an object with its protocol id.
+
+    This is not the scrubbed export. A different or missing schema id is
+    refused, and neither the id nor the document is echoed, since both are wire
+    text the rig does not own.
+    """
+    if not isinstance(value, dict):
+        raise SidecarError(f"The wrist app sent an unreadable {what}.")
+    if value.get("schema") != SIDECAR_PROTOCOL_SCHEMA:
+        raise SidecarError(f"The wrist app sent an unexpected {what} schema.")
+    return value
+
+
+def _require_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def event_document(value: object) -> Mapping[str, Any]:
+    """One validated ``/v1/events`` message, or :class:`SidecarError`.
+
+    Only a known event type with exactly its contracted fields passes. An
+    unexpected field, type or shape fails closed, and no wire value is echoed
+    into the message (the local diagnostics sink is where raw text may go).
+    """
+    event = protocol_document(value, "event")
+    kind = event.get("type")
+    fields = _EVENT_FIELDS.get(kind) if isinstance(kind, str) else None
+    if fields is None:
+        raise SidecarError("The wrist app sent an unknown event type.")
+    if set(event) != fields:
+        raise SidecarError("The wrist app sent an unreadable event.")
+    if kind == "tap":
+        if not isinstance(event.get("alias"), str) or not _require_int(
+            event.get("rx_host_ns")
+        ):
+            raise SidecarError("The wrist app sent an unreadable event.")
+        return event
+    records = event.get("records")
+    if not isinstance(records, list):
+        raise SidecarError("The wrist app sent an unreadable event.")
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or set(record) != _RECORD_FIELDS
+            or not isinstance(record.get("alias"), str)
+        ):
+            raise SidecarError("The wrist app sent an unreadable event.")
+    return event
 
 
 def _require_uuid(value: object, name: str) -> str:
@@ -56,7 +119,13 @@ class WristImuClient:
             raise SidecarError(
                 f"The wrist app refused {path} (HTTP {response.status_code})."
             )
-        return response.json()
+        try:
+            document = response.json()
+        except ValueError as exc:
+            raise SidecarError(
+                f"The wrist app sent an unreadable response to {path}."
+            ) from exc
+        return protocol_document(document, f"response to {path}")
 
     def health(self) -> Mapping[str, Any]:
         """``GET /v1/health``: one light per wrist sensor."""
@@ -83,9 +152,20 @@ class WristImuClient:
         }
         self._call("POST", "/v1/mark-swing", body)
 
-    def follow(self, on_event: EventHandler, on_lost: LostHandler) -> EventFollower:
-        """Start following ``WS /v1/events`` on a daemon thread."""
-        follower = EventFollower(self._settings, self._token, on_event, on_lost)
+    def follow(
+        self,
+        on_event: EventHandler,
+        on_lost: LostHandler,
+        on_detail: Callable[[str], None] | None = None,
+    ) -> EventFollower:
+        """Start following ``WS /v1/events`` on a daemon thread.
+
+        ``on_detail`` receives raw wire text for the local diagnostics sink
+        only; the lost reason is always a fixed code.
+        """
+        follower = EventFollower(
+            self._settings, self._token, on_event, on_lost, on_detail
+        )
         follower.start()
         return follower
 
@@ -103,18 +183,23 @@ class EventFollower(threading.Thread):
         token: str,
         on_event: EventHandler,
         on_lost: LostHandler,
+        on_detail: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(name="wrist-imu-events", daemon=True)
         self._settings = settings
         self._token = token
         self._on_event = on_event
         self._on_lost = on_lost
+        self._on_detail = on_detail
         self._stopping = threading.Event()
         self._ws: ClientConnection | None = None
 
+    def _detail(self, text: str) -> None:
+        if self._on_detail is not None:
+            self._on_detail(text)
+
     def run(self) -> None:
         """Follow the event stream until it closes; report a loss unless stopped."""
-        reason = "the wrist app closed its event stream"
         try:
             ws = connect(
                 self._settings.events_url, open_timeout=self._settings.http_timeout_s
@@ -125,13 +210,18 @@ class EventFollower(threading.Thread):
                     return
                 ws.send(json.dumps({"token": self._token}))
                 for message in ws:
-                    event = json.loads(message)
-                    if isinstance(event, dict):
-                        self._on_event(event)
-        except (OSError, WebSocketException, json.JSONDecodeError) as exc:
-            reason = f"the wrist app's event stream was lost ({type(exc).__name__})"
+                    try:
+                        event = event_document(json.loads(message))
+                    except (json.JSONDecodeError, SidecarError):
+                        # Raw wire text is local-diagnostics only; the reason
+                        # reported outward is a fixed code.
+                        self._detail(f"event stream document rejected: {message!r}")
+                        break
+                    self._on_event(event)
+        except (OSError, WebSocketException) as exc:
+            self._detail(f"event stream error: {type(exc).__name__}: {exc}")
         if not self._stopping.is_set():
-            self._on_lost(reason)
+            self._on_lost(EVENT_STREAM_LOST)
 
     def stop(self) -> None:
         """Close the stream without reporting it as lost."""

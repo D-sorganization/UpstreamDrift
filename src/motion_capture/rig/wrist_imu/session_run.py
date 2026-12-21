@@ -13,9 +13,12 @@ UpstreamDrift owns the session and swing UUIDs. The prompted tap windows
 before and after the take decide the ADR-0041 timing quality.
 
 Output boundary: operator notices, exception text and the saved manifest name
-only the configured wrist roles (``expected_wrists``) and counts. The app's raw
-sensor names go to the opt-in local diagnostics file
-(:class:`LocalDiagnostics`), never to an exportable string.
+only the configured wrist roles (``expected_wrists``, a closed export-safe
+vocabulary) and counts. The app's raw sensor names and the operator's hardware
+labels go to the opt-in local diagnostics file (:class:`LocalDiagnostics`),
+never to an exportable string. The saved IMU block is a
+:class:`WristImuExportBlock`: a different document from the sidecar's internal
+record, with its own schema and an allowlisted field set.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import argparse
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,9 +35,15 @@ from uuid import uuid4
 
 from ..bundle import MANIFEST_FILE
 from ..session import SessionManifest
-from .client import SidecarError, WristImuClient
+from .client import (
+    EVENT_STREAM_LOST,
+    SidecarError,
+    WristImuClient,
+)
 from .settings import (
     ALIASES_ENV_VAR,
+    EXPORTABLE_ROLES,
+    WRIST_ROLES,
     WristImuSettings,
     load_wrist_imu_settings,
     local_diagnostics_path,
@@ -45,11 +54,39 @@ from .summary import CAMERAS_ONLY_QUESTION, StopSummary, missing_sensor_message
 from .timing import TapWindowDetector, assess_timing
 
 TAP_PROMPT = "Tap the two wrist sensors together now."
-IMU_BLOCK_SCHEMA = "capture-rig-wrist-imu-block/1"
-# The sidecar's own wire schema id, carried by its responses and recorded in the
-# manifest so a reader knows which API produced the data. It is a protocol
-# identifier pinned by the sidecar contract, not a vendor brand reference.
-API_SCHEMA = "hm.v1"
+# Schema of the scrubbed export block saved in the session manifest. It is not
+# the sidecar's wire identity (that stays in the internal record, see
+# ``client.SIDECAR_PROTOCOL_SCHEMA``).
+WRIST_IMU_EXPORT_SCHEMA = "capture-rig-wrist-imu-block/1"
+ISSUE_REF = "#16853"
+# Export-safe reason codes. The human detail behind a code goes to the local
+# diagnostics sink only.
+REASON_CODES = frozenset(
+    {
+        "sidecar_start_failed",
+        "sidecar_stop_failed",
+        "mark_swing_failed",
+        EVENT_STREAM_LOST,
+        "wrist_missing_at_launch",
+    }
+)
+_SENSOR_FIELDS = frozenset({"alias", "light"})
+_TIMING_FIELDS = frozenset(
+    {
+        "quality",
+        "anchors",
+        "offsets_s",
+        "drift_s_per_s",
+        "offset_uncertainty_s",
+        "drift_uncertainty_s_per_s",
+        "anchor_span_s",
+        "clock_domain",
+        "arrival_is_exposure",
+        "rejected_taps",
+        "malformed_tap_events",
+    }
+)
+_VERDICTS = frozenset({"complete", "partial_imu", "cameras_only"})
 _YES = frozenset({"y", "yes"})
 _NS_PER_S = 1_000_000_000
 
@@ -110,16 +147,16 @@ def _sink(local: LocalDiagnostics | None) -> LocalDiagnostics:
 
 @dataclass(frozen=True)
 class WristPairing:
-    """The app's reported sensor aliases paired with the rig's wrist labels.
+    """The app's reported sensor aliases paired with the rig's wrist roles.
 
-    The settings name the two wrists with the operator's own labels; the app
-    names its sensors on the wire. The wire name is not something this public
-    tree spells out, so an operator who sees different names configures an
-    explicit alias map (``wrist_aliases``). Nothing is paired by report order:
-    a guess would label the wrong wrist and misreport the timing quality.
+    The settings name the two wrists with export-safe roles; the app names its
+    sensors on the wire. The wire name is not something this public tree spells
+    out, so an operator who sees different names configures an explicit alias
+    map (``wrist_aliases``). Nothing is paired by report order: a guess would
+    label the wrong wrist and misreport the timing quality.
 
     The raw fields are excluded from ``repr``: the pairing is logged as a whole
-    in some call sites, and only the configured labels may travel.
+    in some call sites, and only the configured roles may travel.
     """
 
     labels: tuple[str, ...]
@@ -144,14 +181,26 @@ class WristAliasMismatch(RuntimeError):
 def _sensors(
     health: Mapping[str, Any], local: LocalDiagnostics
 ) -> list[dict[str, Any]]:
-    """The health report's sensors, each with a distinct non-empty string alias."""
+    """The health report's sensors, each with exactly ``alias`` and ``light``.
+
+    An entry with an unexpected field fails closed instead of being passed
+    through: the raw entry goes to the local sink, the message stays generic.
+    """
     sensors = health.get("sensors")
     if not isinstance(sensors, list):
         raise SidecarError("The wrist app sent an unreadable health report.")
     out: list[dict[str, Any]] = []
     for sensor in sensors:
-        alias = sensor.get("alias") if isinstance(sensor, dict) else None
-        if not isinstance(alias, str) or not alias:
+        if not isinstance(sensor, dict) or set(sensor) != _SENSOR_FIELDS:
+            local.note(f"unreadable wrist sensor entry: {sensor!r}")
+            raise SidecarError("The wrist app sent an unreadable health report.")
+        alias = sensor.get("alias")
+        if (
+            not isinstance(alias, str)
+            or not alias
+            or not isinstance(sensor.get("light"), str)
+        ):
+            local.note(f"unreadable wrist sensor entry: {sensor!r}")
             raise SidecarError("The wrist app sent an unreadable health report.")
         if any(seen["alias"] == alias for seen in out):
             local.note(f"duplicate wrist sensor name reported: {alias!r}")
@@ -284,27 +333,104 @@ def missing_wrists(
     return pairing, [w for w in pairing.labels if w not in present]
 
 
-def _base_block(settings: WristImuSettings) -> dict[str, Any]:
-    return {
-        "schema": IMU_BLOCK_SCHEMA,
-        "api_schema": API_SCHEMA,
-        "issue_ref": "#16853",
-        "wrists": {"expected": list(settings.expected_wrists), "present": []},
-    }
+def _require_roles(values: Sequence[str], *, allow_empty: bool = False) -> None:
+    """Every wrist name in an outward document is an export-safe role."""
+    if (not values and not allow_empty) or len(set(values)) != len(values):
+        raise ValueError("wrist roles must be non-empty and distinct")
+    unknown = sum(1 for value in values if value not in EXPORTABLE_ROLES)
+    if unknown:
+        plural = "y" if unknown == 1 else "ies"
+        raise ValueError(
+            f"wrist roles must be export-safe {list(WRIST_ROLES)}; "
+            f"refused {unknown} unknown entr{plural}"
+        )
+
+
+@dataclass(frozen=True)
+class WristImuExportBlock:
+    """The scrubbed IMU document saved in the session manifest.
+
+    This is not the sidecar's internal record (``client.protocol_document``):
+    it has its own schema, and every field is export-safe. The constructor
+    refuses anything outside the contract, so a caller cannot smuggle an
+    operator label or a wire name into shareable evidence.
+    """
+
+    verdict: str
+    expected: tuple[str, ...]
+    reasons: tuple[str, ...] = ()
+    present: tuple[str, ...] = ()
+    timing: Mapping[str, Any] = field(default_factory=dict)
+    session_id: str | None = None
+    swing_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_roles(self.expected)
+        _require_roles(self.present, allow_empty=True)
+        if not set(self.present) <= set(self.expected):
+            raise ValueError("present wrists must be a subset of expected wrists")
+        if self.verdict not in _VERDICTS:
+            raise ValueError("verdict is outside the wrist-IMU contract")
+        unknown = set(self.reasons) - REASON_CODES
+        if unknown:
+            raise ValueError(
+                f"reasons must be export-safe codes {sorted(REASON_CODES)}; "
+                f"refused {len(unknown)} unknown code(s)"
+            )
+        unexpected = set(self.timing) - _TIMING_FIELDS
+        if unexpected:
+            raise ValueError(
+                f"timing must carry only {sorted(_TIMING_FIELDS)}; "
+                f"refused {len(unexpected)} unexpected field(s)"
+            )
+
+    @property
+    def missing(self) -> tuple[str, ...]:
+        """Expected roles that were not present (roles are export-safe)."""
+        return tuple(role for role in self.expected if role not in self.present)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The allowlisted export document (never the internal record)."""
+        return {
+            "schema": WRIST_IMU_EXPORT_SCHEMA,
+            "issue_ref": ISSUE_REF,
+            "wrists": {
+                "expected": list(self.expected),
+                "present": sorted(self.present),
+                "missing": list(self.missing),
+            },
+            "verdict": self.verdict,
+            "reasons": list(self.reasons),
+            "session_id": self.session_id,
+            "swing_ids": list(self.swing_ids),
+            "timing": dict(self.timing),
+        }
+
+
+def _timing_export(
+    settings: WristImuSettings,
+    anchors: Sequence[Any],
+    rejected_taps: int,
+    malformed_tap_events: int,
+) -> dict[str, Any]:
+    timing = assess_timing(anchors, settings.tap).to_dict()
+    timing["rejected_taps"] = rejected_taps
+    timing["malformed_tap_events"] = malformed_tap_events
+    return timing
 
 
 def cameras_only_block(
     settings: WristImuSettings, missing: list[str]
 ) -> dict[str, Any]:
     """Manifest block for a take recorded without the wrist sensors."""
-    timing = assess_timing((), settings.tap).to_dict() | {"rejected_taps": 0}
-    return _base_block(settings) | {
-        "verdict": "cameras_only",
-        "reasons": [f"wrist sensor missing at launch: {', '.join(missing)}"],
-        "session_id": None,
-        "swing_ids": [],
-        "timing": timing,
-    }
+    present = tuple(role for role in settings.expected_wrists if role not in missing)
+    return WristImuExportBlock(
+        verdict="cameras_only",
+        expected=settings.expected_wrists,
+        present=present,
+        reasons=("wrist_missing_at_launch",),
+        timing=_timing_export(settings, (), 0, 0),
+    ).to_dict()
 
 
 class ImuRun:
@@ -317,11 +443,13 @@ class ImuRun:
         console: Console,
         clock: Callable[[], int] = time.perf_counter_ns,
         pairing: WristPairing | None = None,
+        local: LocalDiagnostics | None = None,
     ) -> None:
         self._client = client
         self._settings = settings
         self._console = console
         self._clock = clock
+        self._local = _sink(local)
         self._tap = settings.tap
         self._wrists = settings.expected_wrists if pairing is None else pairing.labels
         self._by_wire = {} if pairing is None else dict(pairing.by_wire)
@@ -332,8 +460,8 @@ class ImuRun:
         self._malformed = 0
         self.session_id = uuid4()
         self.swing_ids: list[str] = []
-        self._calling("/v1/start", lambda: client.start(self.session_id))
-        self._follower = client.follow(self._on_event, self._degrade)
+        self._calling("sidecar_start_failed", lambda: client.start(self.session_id))
+        self._follower = client.follow(self._on_event, self._degrade, self._local.note)
 
     @property
     def lost(self) -> bool:
@@ -341,15 +469,19 @@ class ImuRun:
         with self._lock:
             return bool(self._reasons)
 
-    def _degrade(self, reason: str) -> None:
+    def _degrade(self, code: str) -> None:
+        """Record one export-safe reason code (detail goes to the local sink)."""
+        if code not in REASON_CODES:
+            raise ValueError("reason code is outside the wrist-IMU contract")
         with self._lock:
-            self._reasons.append(reason)
+            self._reasons.append(code)
 
-    def _calling(self, what: str, call: Callable[[], None]) -> None:
+    def _calling(self, code: str, call: Callable[[], None]) -> None:
         try:
             call()
         except SidecarError as exc:
-            self._degrade(f"{what}: {exc}")
+            self._local.note(f"{code}: {exc}")
+            self._degrade(code)
 
     def _label(self, alias: object) -> object:
         """The operator's label for a wire alias (unchanged when unknown)."""
@@ -395,32 +527,37 @@ class ImuRun:
         swing_id = uuid4()
         self.swing_ids.append(str(swing_id))
         self._calling(
-            "/v1/mark-swing", lambda: self._client.mark_swing(self.session_id, swing_id)
+            "mark_swing_failed",
+            lambda: self._client.mark_swing(self.session_id, swing_id),
         )
 
     def finish(self) -> None:
         """Stop the wrist session (if the sidecar still answers) and the stream."""
         if not self.lost:
-            self._calling("/v1/stop", lambda: self._client.stop(self.session_id))
+            self._calling(
+                "sidecar_stop_failed", lambda: self._client.stop(self.session_id)
+            )
         self._follower.stop()
 
     def block(self) -> dict[str, Any]:
-        """Manifest block; ``partial_imu`` once anything was lost."""
+        """The scrubbed export block; ``partial_imu`` once anything was lost."""
         with self._lock:
-            reasons = list(self._reasons)
-            present = sorted(self._present)
-        timing = assess_timing(self._detector.anchors, self._tap).to_dict()
-        timing["rejected_taps"] = self._detector.rejected_taps
-        timing["malformed_tap_events"] = self._malformed
-        block = _base_block(self._settings) | {
-            "verdict": "partial_imu" if reasons else "complete",
-            "reasons": reasons,
-            "session_id": str(self.session_id),
-            "swing_ids": list(self.swing_ids),
-            "timing": timing,
-        }
-        block["wrists"]["present"] = present
-        return block
+            reasons = tuple(self._reasons)
+            present = tuple(sorted(self._present))
+        return WristImuExportBlock(
+            verdict="partial_imu" if reasons else "complete",
+            expected=self._settings.expected_wrists,
+            present=present,
+            reasons=reasons,
+            timing=_timing_export(
+                self._settings,
+                self._detector.anchors,
+                self._detector.rejected_taps,
+                self._malformed,
+            ),
+            session_id=str(self.session_id),
+            swing_ids=tuple(self.swing_ids),
+        ).to_dict()
 
 
 def _record_imu(
@@ -429,8 +566,9 @@ def _record_imu(
     console: Console,
     take: Callable[[], SessionManifest],
     pairing: WristPairing | None = None,
+    local: LocalDiagnostics | None = None,
 ) -> tuple[SessionManifest, dict[str, Any]]:
-    run = ImuRun(client, settings, console, pairing=pairing)
+    run = ImuRun(client, settings, console, pairing=pairing, local=local)
     try:
         run.tap_window()
         run.mark_swing()
@@ -498,7 +636,9 @@ def record_with_wrist_imu(
                 raise RecordingCancelled("Recording cancelled; no take was recorded.")
             manifest, block = take(), cameras_only_block(settings, missing)
         else:
-            manifest, block = _record_imu(client, settings, console, take, pairing)
+            manifest, block = _record_imu(
+                client, settings, console, take, pairing, local
+            )
     finally:
         sidecar.stop()
     final = manifest.model_copy(update={"imu": block})

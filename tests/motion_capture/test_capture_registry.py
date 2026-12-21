@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -12,9 +13,11 @@ from src.motion_capture.capture_registry import (
     CaptureDataUnavailable,
     CaptureInfo,
     CaptureIntegrityError,
+    CaptureRegistryError,
     UnknownCaptureError,
     capture_info,
     list_captures,
+    register_capture,
     require_capture,
     resolve_capture,
 )
@@ -230,3 +233,62 @@ def test_register_capture(tmp_path: Path) -> None:
     assert loaded.id == "capture-O-video/cov-test"
     assert loaded.kind == "video"
     assert loaded.sample_rate_hz == 60.0
+
+
+def test_from_dict_refuses_an_unexpected_field() -> None:
+    """A capture entry is a closed document: refuse, never drop, unknown fields."""
+    data = {
+        "id": "capture-A",
+        "where": "public",
+        "relative_path": "data/C3D_TA_Driver.c3d",
+        "sha256": "0" * 64,
+        "bytes": 1,
+        "private_name": "Dr Jane Example",
+    }
+    with pytest.raises(CaptureRegistryError) as raised:
+        CaptureInfo.from_dict(data)
+    assert "Dr Jane Example" not in str(raised.value)
+
+
+def test_from_dict_refuses_a_non_object_entry() -> None:
+    with pytest.raises(CaptureRegistryError):
+        CaptureInfo.from_dict(["capture-A"])  # type: ignore[arg-type]
+
+
+def test_register_capture_refuses_to_persist_an_unexpected_field(
+    tmp_path: Path,
+) -> None:
+    """An unknown field in the manifest is refused, not round-tripped."""
+    repo_dir = tmp_path / "repo"
+    data_dir = repo_dir / "data"
+    data_dir.mkdir(parents=True)
+    manifest_file = data_dir / "capture_registry.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "capture-A": {
+                    "id": "capture-A",
+                    "where": "public",
+                    "relative_path": "data/C3D_TA_Driver.c3d",
+                    "sha256": "0" * 64,
+                    "bytes": 1,
+                    "private_name": "Dr Jane Example",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    info = CaptureInfo(
+        id="capture-B",
+        where="public",
+        relative_path="data/C3D_TA_Iron.c3d",
+        sha256="1" * 64,
+        bytes=2,
+    )
+    before = manifest_file.read_text(encoding="utf-8")
+    with pytest.raises(CaptureRegistryError):
+        register_capture(info, repo_root=repo_dir)
+    # Refused means nothing was written: the entry was neither normalized
+    # (which would keep the private label) nor persisted under a new id.
+    assert manifest_file.read_text(encoding="utf-8") == before
+    assert "capture-B" not in before

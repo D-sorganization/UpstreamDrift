@@ -39,6 +39,30 @@ scrub.
   stays on the operator's machine and is never attached to a report. A sentinel test proves both
   directions on success and failure: the planted name is absent from every outward string, and
   present in the local log.
+- The export boundary is a closed contract, not a convention. `expected_wrists` must come from the
+  fixed role vocabulary (`wrist_lead`, `wrist_trail`) because it is serialized into notices and the
+  manifest; an operator's own display or hardware names stay local in the alias map. The `imu`
+  block has its own schema id `capture-rig-wrist-imu-block/1`, a fixed reason-code set, an exact
+  timing key set and wrists `{expected, present, missing}` derived from `expected`.
+  `WristImuExportBlock` checks that contract in `__post_init__` and emits it in `to_dict`, so an
+  unexpected role, field or reason code is refused rather than dropped.
+- The sidecar's `hm.v1` stays the internal wire identity. `protocol_document` and `event_document`
+  treat every response, event and health sensor as a closed document (exact field sets and
+  shapes), so an unknown field or type fails closed, and rejected wire text goes only to the local
+  diagnostics sink. A test asserts that a scrubbed export and a sidecar protocol record are
+  different documents, not one type under two names.
+- Settings errors carry field codes instead of values: `WristImuSettingsError(field, code)`
+  renders `field: code`, keeps detail only when the local diagnostics sink is enabled, and
+  suppresses the chained cause otherwise. Alias-file failures are `wrist_alias_file:
+  unreadable|invalid_json|invalid_mapping`, plus `conflicting_entry` for contradicting map entries;
+  `export_fields()` marks the detail as local-only.
+- `CaptureInfo.from_dict` refuses a non-object entry and any field outside the dataclass contract
+  without echoing its value, and `register_capture` re-validates every existing entry through it
+  before writing normalized entries, so a private label in the manifest is never round-tripped.
+- Three leak paths are covered by tests written red first, each failing closed on an unexpected
+  field: transport (`test_transport_contract_16852.py`), mismatched aliases
+  (`test_operator_alias_settings_16852.py`, rewritten for field codes) and native capture
+  (`test_capture_registry.py`, `test_export_contract_16852.py`).
 - `AdvancedLabelCatalog.__init__` re-checks the private-token deny-list over every entry field, so
   a hand-built catalog cannot bypass the rule that the JSON loader applies to raw file text.
 - The operator alias map rejects a blank wrist label and reports invalid JSON as a typed
@@ -48,8 +72,9 @@ scrub.
   it, and it does not stop a repository name in free text. It is a regression tripwire, not a
   general de-identification guarantee.
 - `HmClient` becomes `WristImuClient`, and the test fixtures lose the `hm` abbreviation. The
-  manifest's `api_schema` value stays `hm.v1`: it is the sidecar's own wire schema id, carried by
-  its responses, and records which API produced the data; a comment at the constant says so.
+  sidecar's own wire schema id stays `hm.v1` as `SIDECAR_PROTOCOL_SCHEMA`: it identifies the
+  internal record the app sends, is never written into the scrubbed export, and a comment at the
+  constant says so.
 - Operator CLI: `record --wrist-imu` replaces the vendor-named flag. Help text, module
   docstrings, `docs/help/capture_rig.md`, `SPEC.md` and `DEVELOPMENT_LOG.md` follow.
 - `src/tools/capture_rig/exposure_and_labels.py`: the label deny-list no longer spells out a vendor

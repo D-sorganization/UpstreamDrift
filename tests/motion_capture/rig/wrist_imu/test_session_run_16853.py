@@ -347,7 +347,15 @@ def test_unreadable_sensor_report_fails_loudly() -> None:
     with pytest.raises(SidecarError, match="unreadable health report"):
         missing_wrists({"sensors": [{"alias": 3}]}, settings)
     with pytest.raises(SidecarError, match="twice"):
-        missing_wrists({"sensors": [{"alias": "a"}, {"alias": "a"}]}, settings)
+        missing_wrists(
+            {
+                "sensors": [
+                    {"alias": "a", "light": "green"},
+                    {"alias": "a", "light": "green"},
+                ]
+            },
+            settings,
+        )
 
 
 def test_port_collision_fails_loudly_before_any_take(

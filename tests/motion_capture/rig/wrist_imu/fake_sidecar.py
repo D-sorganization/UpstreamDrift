@@ -46,8 +46,7 @@ def build_app(
         if not authed(request):
             return JSONResponse({"detail": "missing or invalid token"}, 401)
         sensors = [
-            {"alias": a, "light": "red" if a in silent else "green", "message": a}
-            for a in aliases
+            {"alias": a, "light": "red" if a in silent else "green"} for a in aliases
         ]
         return JSONResponse({"schema": "hm.v1", "sensors": sensors})
 

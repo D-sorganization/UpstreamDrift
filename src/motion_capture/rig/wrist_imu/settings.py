@@ -28,15 +28,44 @@ WRIST_IMU_SETTINGS_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "capture_rig_wrist_imu.json"
 )
 SCHEMA_VERSION = "capture-rig-wrist-imu/1"
-# Operator-owned alias map, outside this repository: {"label": "reported name"}.
+# Operator-owned alias map, outside this repository: {"role": "reported name"}.
 ALIASES_ENV_VAR = "UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES"
 # Explicitly local diagnostics file; its lines may carry the app's raw names.
 LOCAL_DIAGNOSTICS_ENV_VAR = "UPSTREAMDRIFT_CAPTURE_RIG_LOCAL_DIAGNOSTICS"
+# Export-safe wrist roles. Every outward document (manifest block, notice,
+# exception text) may name only these; an operator's display label or the app's
+# hardware name stays local (``wrist_aliases``, local diagnostics).
+WRIST_ROLES: tuple[str, ...] = ("wrist_lead", "wrist_trail")
+EXPORTABLE_ROLES = frozenset(WRIST_ROLES)
+# Field code for the operator alias file; its local basename is never a message.
+ALIAS_FILE_FIELD = "wrist_alias_file"
 _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
 
 
 class WristImuSettingsError(ValueError):
-    """The wrist-IMU settings or the operator alias map violate their contract."""
+    """The wrist-IMU settings or the operator alias map violate their contract.
+
+    The message carries a field code only. ``detail`` holds the full
+    diagnostic text and is appended to the message only when the local
+    diagnostics sink is enabled; it is never part of an exported record.
+    """
+
+    def __init__(self, field: str, code: str, detail: str | None = None) -> None:
+        self.field = field
+        self.code = code
+        self.detail = detail
+        text = f"{field}: {code}"
+        if detail and local_diagnostics_path() is not None:
+            text = f"{text} ({detail})"
+        super().__init__(text)
+
+    def export_fields(self) -> dict[str, str]:
+        """The allowlisted fields for any shareable record (never the detail)."""
+        return {
+            "field": self.field,
+            "code": self.code,
+            "detail_location": "local_diagnostics_only",
+        }
 
 
 @dataclass(frozen=True)
@@ -69,9 +98,23 @@ class WristImuSettings:
     tap: TapSettings
     wrist_aliases: tuple[tuple[str, str], ...] = ()
 
+    def __post_init__(self) -> None:
+        """Every constructed value, not only a loaded one, is export-safe.
+
+        The loader is not the only way to build a settings object
+        (``dataclasses.replace`` in tests and callers is another), so the role
+        vocabulary and the alias keys are invariants of the type itself.
+        """
+        _require_export_roles(self.expected_wrists, "expected_wrists")
+        for role, alias in self.wrist_aliases:
+            if role not in self.expected_wrists:
+                raise ValueError("wrist_aliases names a role outside expected_wrists")
+            if not isinstance(alias, str) or not alias:
+                raise ValueError("wrist_aliases entries must be non-empty strings")
+
     @property
     def aliases_by_label(self) -> dict[str, str]:
-        """The operator's label → app sensor name map, as a plain dict."""
+        """The operator's role → app sensor name map, as a plain dict."""
         return dict(self.wrist_aliases)
 
     @property
@@ -118,13 +161,37 @@ def _text(value: object, name: str) -> str:
 
 
 def _distinct(value: object, name: str) -> tuple[str, ...]:
+    """A non-empty list of distinct non-blank strings.
+
+    The messages never echo ``value``: this also validates operator text, and
+    an echoed entry could carry a private identifier into a public log.
+    """
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise TypeError(f"{name} must be a list of strings")
     if not value or len(set(value)) != len(value):
-        raise ValueError(f"{name} must be non-empty and distinct, got {value}")
+        raise ValueError(f"{name} must be non-empty and distinct")
     if any(not v.strip() for v in value):
-        raise ValueError(f"{name} entries must be non-empty strings, got {value}")
+        raise ValueError(f"{name} entries must be non-blank strings")
     return tuple(value)
+
+
+def _require_export_roles(values: tuple[str, ...], name: str) -> None:
+    """Every name that can leave the machine must be an export-safe role."""
+    if not values or len(set(values)) != len(values):
+        raise ValueError(f"{name} must be non-empty and distinct")
+    unknown = sum(1 for v in values if v not in EXPORTABLE_ROLES)
+    if unknown:
+        plural = "y" if unknown == 1 else "ies"
+        raise ValueError(
+            f"{name} must name export-safe wrist roles {list(WRIST_ROLES)}; "
+            f"refused {unknown} unknown entr{plural}"
+        )
+
+
+def _roles(value: object, name: str) -> tuple[str, ...]:
+    roles = _distinct(value, name)
+    _require_export_roles(roles, name)
+    return roles
 
 
 def _loopback(value: object) -> str:
@@ -148,7 +215,11 @@ def _tap(raw: object, where: str) -> TapSettings:
 def _aliases(
     value: object, labels: tuple[str, ...], where: str
 ) -> tuple[tuple[str, str], ...]:
-    """Validate an operator alias map: every label known, every name distinct."""
+    """Validate an operator alias map: every role known, every name distinct.
+
+    Messages name the field and the rule, never the entry: the reported name is
+    the app's hardware name and the key may be operator text.
+    """
     if value is None:
         return ()
     if not isinstance(value, dict):
@@ -159,8 +230,7 @@ def _aliases(
             raise TypeError(f"{where}: wrist_aliases entries must be non-empty strings")
         if label not in labels:
             raise ValueError(
-                f"{where}: wrist_aliases names {label!r}, which is not one of "
-                f"expected_wrists {list(labels)}"
+                f"{where}: wrist_aliases names a role outside expected_wrists"
             )
         pairs.append((label, alias))
     aliases = [alias for _, alias in pairs]
@@ -172,15 +242,12 @@ def _aliases(
 def _merge_aliases(
     base: tuple[tuple[str, str], ...],
     extra: tuple[tuple[str, str], ...],
-    where: str,
 ) -> tuple[tuple[str, str], ...]:
     """The operator file's entries, refusing to silently override the settings."""
     merged = dict(base)
     for label, alias in extra:
         if merged.get(label, alias) != alias:
-            raise ValueError(
-                f"{where}: wrist_aliases for {label!r} contradicts the settings file"
-            )
+            raise WristImuSettingsError(ALIAS_FILE_FIELD, "conflicting_entry")
         merged[label] = alias
     return tuple(merged.items())
 
@@ -199,19 +266,45 @@ def local_diagnostics_path(env: Mapping[str, str] | None = None) -> Path | None:
     return Path(raw) if raw else None
 
 
+def _visible_cause(exc: Exception) -> Exception | None:
+    """Chain the underlying error only where the local sink is enabled."""
+    return exc if local_diagnostics_path() is not None else None
+
+
+def _alias_file_error(code: str, exc: Exception) -> WristImuSettingsError:
+    """A field-coded error whose full detail is local-diagnostics only."""
+    return WristImuSettingsError(ALIAS_FILE_FIELD, code, f"{type(exc).__name__}: {exc}")
+
+
 def _read_aliases(path: Path, labels: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
-    where = Path(path).name
+    """The operator alias map, read without naming the local file outward.
+
+    Every failure is a field code (``wrist_alias_file: <code>``). The local
+    basename and the chained parser or I/O error are kept only when the local
+    diagnostics sink is enabled; otherwise the chain is suppressed entirely.
+    """
+    text: str | None = None
+    failure: Exception | None = None
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
-        raise WristImuSettingsError(
-            f"{where}: cannot read the wrist alias map ({exc.strerror})"
-        ) from exc
+        failure = exc
+    if failure is not None:
+        raise _alias_file_error("unreadable", failure) from _visible_cause(failure)
+
+    raw: object = None
+    try:
+        raw = json.loads("" if text is None else text)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise WristImuSettingsError(
-            f"{where}: the wrist alias map is not valid JSON ({exc})"
-        ) from exc
-    return _aliases(raw, labels, where)
+        failure = exc
+    if failure is not None:
+        raise _alias_file_error("invalid_json", failure) from _visible_cause(failure)
+
+    try:
+        return _aliases(raw, labels, ALIAS_FILE_FIELD)
+    except (TypeError, ValueError) as exc:
+        failure = exc
+    raise _alias_file_error("invalid_mapping", failure) from _visible_cause(failure)
 
 
 def load_wrist_imu_settings(
@@ -244,15 +337,12 @@ def load_wrist_imu_settings(
     path_text = _text(_field(raw, "diagnostics_path", where), "diagnostics_path")
     if not path_text.startswith("/"):
         raise ValueError(f"diagnostics_path must start with '/', got {path_text!r}")
-    expected_wrists = _distinct(
-        _field(raw, "expected_wrists", where), "expected_wrists"
-    )
+    expected_wrists = _roles(_field(raw, "expected_wrists", where), "expected_wrists")
     wrist_aliases = _aliases(raw.get("wrist_aliases"), expected_wrists, where)
     if aliases_path is not None:
         wrist_aliases = _merge_aliases(
             wrist_aliases,
             _read_aliases(aliases_path, expected_wrists),
-            f"{where} + {Path(aliases_path).name}",
         )
     return WristImuSettings(
         host=_loopback(_field(raw, "host", where)),
