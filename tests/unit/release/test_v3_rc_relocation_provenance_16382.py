@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
 from pathlib import Path
 
@@ -357,6 +358,51 @@ def test_record_rows_above_site_packages_are_out_of_scope(tmp_path: Path) -> Non
     )
     count, anchors = verify_native_binary_provenance(bundle)
     assert count == 5
+    assert anchors == frozenset({"mujoco", "PyQt6"})
+
+
+def test_runtime_manifest_must_stay_inside_bundle(tmp_path: Path) -> None:
+    """The runtime manifest is bundle-local: an escaping path is rejected, never read."""
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    manifest = outside / "RELEASE_MANIFEST.json"
+    manifest.write_text(json.dumps({"native_binaries": []}), encoding="utf-8")
+    scripts = bundle / "python" / "Scripts"
+    scripts.mkdir()
+    (scripts / "pip.exe").write_bytes(b"MZ\x90\x00PIP_LAUNCHER_EXE")
+    for escaping in ("../outside/RELEASE_MANIFEST.json", str(manifest)):
+        with pytest.raises(RelocationProvenanceError) as exc_info:
+            verify_native_binary_provenance(bundle, runtime_manifest_rel=escaping)
+        assert exc_info.value.code == "INVALID_RUNTIME_MANIFEST"
+
+
+def test_default_required_anchors_are_mujoco_and_pyqt6() -> None:
+    """The default anchor list is the one documentation must name: mujoco, PyQt6."""
+    default = (
+        inspect.signature(verify_native_binary_provenance)
+        .parameters["required_anchors"]
+        .default
+    )
+    assert default == ("mujoco", "PyQt6")
+
+
+def test_pyqt6_qt6_distribution_is_attributed_to_the_pyqt6_anchor(
+    tmp_path: Path,
+) -> None:
+    """``PyQt6_Qt6`` is covered by the ``PyQt6`` prefix anchor, not required itself."""
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    site_pkgs = bundle / "python" / "Lib" / "site-packages"
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_native_binary_provenance(
+            bundle, required_anchors=("mujoco", "PyQt6_Qt6")
+        )
+    assert exc_info.value.code == "MISSING_NATIVE_BINARY"
+    (site_pkgs / "PyQt6-6.7.1.dist-info").rename(
+        site_pkgs / "PyQt6_Qt6-6.7.1.dist-info"
+    )
+    count, anchors = verify_native_binary_provenance(bundle)
+    assert count == 4
     assert anchors == frozenset({"mujoco", "PyQt6"})
 
 

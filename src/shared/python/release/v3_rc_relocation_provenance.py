@@ -1,4 +1,12 @@
-"""Extracted locked-env v3.0-rc relocation & native binary provenance verifier."""
+"""Extracted locked-env v3.0-rc relocation verifier and bundle-internal consistency check.
+
+Native binary digests are compared with the PEP 376 ``RECORD`` and the
+``RELEASE_MANIFEST.json`` shipped inside the same bundle. Those hashes are a
+consistency check between parts of one bundle, not independent proof of
+provenance: a forged bundle can ship a matching RECORD. What the module does
+establish is that nothing in the extracted tree points back at a build host and
+that every recorded binary matches the file next to it.
+"""
 
 from __future__ import annotations
 
@@ -79,7 +87,7 @@ _ASSET = "MISSING_MODEL_ASSET"
 
 
 class RelocationProvenanceError(ValueError):
-    """Fail-closed contract error for extracted v3.0-rc bundle relocation & provenance."""
+    """Fail-closed contract error for v3.0-rc bundle relocation and internal consistency."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"[{code}] {message}")
@@ -492,7 +500,16 @@ def _runtime_manifest_provenance(
     cap: int,
     provenance: dict[str, tuple[str, str, int]],
 ) -> None:
-    manifest_path = root / runtime_manifest_rel
+    """Cross-check out-of-site-packages binaries against the bundle manifest.
+
+    ``runtime_manifest_rel`` is resolved strictly inside ``root``: absolute
+    paths and ``..`` escapes are rejected before any file is read. The manifest
+    ships in the same bundle as the binaries it lists, so the digest comparison
+    is an internal consistency check, not independent proof of provenance.
+    """
+    manifest_path = _resolve_inside_bundle(
+        root, runtime_manifest_rel, code="INVALID_RUNTIME_MANIFEST"
+    )
     if not manifest_path.is_file():
         return
     try:
@@ -570,7 +587,12 @@ def _collect_record_provenance(
     required_anchors: Sequence[str],
     cap: int,
 ) -> tuple[dict[str, tuple[str, str, int]], dict[str, str | None]]:
-    """Collect PEP 376 RECORD provenance for native binaries under site-packages."""
+    """Collect bundle-local PEP 376 RECORD entries for native binaries under site-packages.
+
+    The RECORD lives in the same bundle as the binaries, so the returned digests
+    are consistency data between two parts of one bundle, not provenance of
+    their origin.
+    """
     provenance: dict[str, tuple[str, str, int]] = {}
     anchor_by_folded: dict[str, str | None] = {}
     record_files: list[Path] = []
@@ -630,7 +652,18 @@ def verify_native_binary_provenance(
     max_binary_bytes: int = _DEFAULT_MAX_BINARY_BYTES,
     runtime_manifest_rel: str = "RELEASE_MANIFEST.json",
 ) -> tuple[int, frozenset[str]]:
-    """Verify bijective native-binary coverage and PEP 376 SHA-256 parity."""
+    """Verify bijective native-binary coverage and SHA-256 consistency.
+
+    Digests are compared against the bundle's own PEP 376 ``RECORD`` (and the
+    bundle-local runtime manifest for binaries outside ``site-packages``). This
+    is a consistency check between parts of one bundle, not independent proof
+    of the binaries' provenance.
+
+    Required distribution anchors default to ``("mujoco", "PyQt6")``. Each
+    anchor matches a distribution by exact name or by ``<anchor>_`` prefix, so
+    ``PyQt6_Qt6`` is attributed to the ``PyQt6`` anchor rather than required as
+    its own anchor.
+    """
     root = _require_bundle_dir(bundle_root)
     cap = _require_non_bool_int("max_binary_bytes", max_binary_bytes)
     valid_anchors = (
@@ -893,7 +926,7 @@ def verify_bundled_model_assets(
 def audit_extracted_rc_bundle(
     bundle_root: Path, *, max_scan_bytes: int = 8_388_608
 ) -> BundleRelocationReport:
-    """Run all relocation and provenance checks on an extracted v3.0-rc bundle."""
+    """Run all relocation and bundle-internal consistency checks on a v3.0-rc bundle."""
     scanned = verify_zero_dev_path_leakage(bundle_root, max_scan_bytes=max_scan_bytes)
     verify_launcher_relocatability(bundle_root)
     native_count, anchors = verify_native_binary_provenance(bundle_root)
