@@ -142,14 +142,14 @@ def _spans_area(points: np.ndarray) -> bool:
     """True when *points* have two-dimensional rank (not collinear/coincident).
 
     *points* must already be coordinate-scaled to magnitude at most one; the
-    SVD then cannot overflow. Mirrors the rank rule of
-    ``_support_geometry.hull_polygon``.
+    SVD then cannot overflow.
 
     This is a tolerance-based numerical rank, not an exact collinearity
     test: the singular values of the centred coordinates are taken and the set
-    is flat when the second is at most ``_COLLINEAR_RANK_RTOL`` times the
-    first. A nearly-collinear set inside that slack is treated as spanning
-    area, and one just outside it as flat. "Rank deficient" here always means
+    is flat — it does *not* span area — when the second is at most
+    ``_COLLINEAR_RANK_RTOL`` times the first (the ratio rule of
+    ``model_generation.core._support_geometry.hull_polygon``, 1e-12 there);
+    above that slack the set spans area. "Rank deficient" here always means
     "below the numerical tolerance", never "exactly singular".
 
     Raises:

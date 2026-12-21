@@ -776,13 +776,11 @@ def test_rank_probe_answering_flat_is_measured_not_absent(
 
     Counterpart to :func:`test_svd_rank_probe_failure_is_typed_unverified`:
     both inject the same Qhull refusal, and only the rank probe's answer
-    differs. Flat is a geometric conclusion (the vertex set is kept as a
-    canonical flat list and the area rule reads it), so the polygon must not
-    be filed under missing evidence; unanswerable is not a conclusion.
-
-    The rank decision is numerical at ``_COLLINEAR_RANK_RTOL``, not a proof of
-    exact collinearity — that is why an answered probe and a failed one are
-    different outcomes.
+    differs. An answered probe is a conclusion — a numerical rank decision at
+    ``_COLLINEAR_RANK_RTOL``, not a proof of exact collinearity — and the
+    vertex set is kept as a canonical flat list the area rule reads, so the
+    polygon must not be filed under missing evidence; unanswerable is not an
+    answer.
     """
 
     def _refuse_hull(_points: np.ndarray) -> None:
