@@ -398,6 +398,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+      # Canary for #17003: this is the only workflow that seeds, and the only
+      # lane it touches is this job. The script copies or reflinks the approved
+      # interpreter into a staging path, runs it there against
+      # scripts/ci/python_toolcache_seed_manifest.txt, and only then publishes
+      # the tree and the completion marker setup-python reads, each by atomic
+      # rename (marker last). It exits
+      # non-zero with a PREREQUISITE MISSING message instead of letting
+      # setup-python fall back to a network download unnoticed. No hard links.
+      - name: Seed job-local Python tool cache (canary)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/ci/seed_python_tool_cache.sh
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
