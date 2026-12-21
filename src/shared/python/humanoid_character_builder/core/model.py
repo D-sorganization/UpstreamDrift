@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +18,7 @@ import numpy as np
 from scipy.spatial import ConvexHull, QhullError
 from scipy.spatial.transform import Rotation as R
 
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.humanoid_character_builder.contracts import precondition
 from src.shared.python.humanoid_character_builder.mesh.inertia_calculator import (
     InertiaResult,
@@ -68,6 +70,49 @@ _REAL_VERTEX_TYPES = (int, float, np.integer, np.floating)
 _DEGENERATE_SUPPORT_RTOL = 1e-12
 
 
+def _require_finite_vertex(vertex: object) -> tuple[float, float]:
+    """Return *vertex* as a finite (x, y) pair, refusing anything else.
+
+    Runs before NumPy or Qhull see the coordinates: ``bool`` is an ``int``
+    subclass, a numeric-looking string coerces silently, and a non-finite or
+    wrong-length row would reach the hull as a malformed array (#16987).
+    """
+    if isinstance(vertex, np.ndarray):
+        items: list[object] = list(vertex.ravel())
+    elif isinstance(vertex, (str, bytes)) or not isinstance(vertex, Iterable):
+        raise PreconditionError(
+            f"support point must be an (x, y) pair, got {vertex!r}", vertex
+        )
+    else:
+        items = list(vertex)
+    if len(items) != 2:
+        raise PreconditionError(
+            f"support point must have exactly two coordinates, got {vertex!r}",
+            vertex,
+        )
+    coordinates: list[float] = []
+    for coordinate in items:
+        if isinstance(coordinate, (bool, np.bool_)) or not isinstance(
+            coordinate, _REAL_VERTEX_TYPES
+        ):
+            raise PreconditionError(
+                f"support point coordinate must be a real number, got {coordinate!r}",
+                vertex,
+            )
+        try:
+            number = float(coordinate)
+        except OverflowError:
+            raise PreconditionError(
+                f"support point must be finite, got {vertex!r}", vertex
+            ) from None
+        if not math.isfinite(number):
+            raise PreconditionError(
+                f"support point must be finite, got {vertex!r}", vertex
+            )
+        coordinates.append(number)
+    return (coordinates[0], coordinates[1])
+
+
 @dataclass
 class SupportPolygon:
     """Represents the support polygon of the model."""
@@ -86,17 +131,31 @@ class SupportPolygon:
             raise ValueError("support polygon vertices must be finite")
 
     def _encloses_area(self) -> bool:
-        """False when the shoelace area is within the degenerate slack; the
-        recentring keeps that test translation-invariant (#16987).
+        """True only when the vertices span area beyond the degenerate slack.
+
+        The extent is the bounding-box span of every vertex, so the verdict
+        does not depend on which vertex is listed first; coordinates are
+        scaled into the unit box before the shoelace products so no product
+        can overflow to inf for a large-but-finite vertex (#16987).
         """
-        x0, y0 = self.vertices[0]
-        centred = [(x - x0, y - y0) for x, y in self.vertices]
-        extent = max(max(abs(x), abs(y)) for x, y in centred)
+        scale = float(max(max(abs(x), abs(y)) for x, y in self.vertices))
+        if scale == 0.0:
+            return False
+        scaled = [(float(x) / scale, float(y) / scale) for x, y in self.vertices]
+        min_x = min(x for x, _ in scaled)
+        min_y = min(y for _, y in scaled)
+        extent = max(
+            max(x for x, _ in scaled) - min_x,
+            max(y for _, y in scaled) - min_y,
+        )
+        if extent == 0.0:
+            return False
+        normalised = [((x - min_x) / extent, (y - min_y) / extent) for x, y in scaled]
         twice_area = 0.0
-        for index, (x1, y1) in enumerate(centred):
-            x2, y2 = centred[(index + 1) % len(centred)]
+        for index, (x1, y1) in enumerate(normalised):
+            x2, y2 = normalised[(index + 1) % len(normalised)]
             twice_area += x1 * y2 - x2 * y1
-        return abs(twice_area) > _DEGENERATE_SUPPORT_RTOL * extent * extent
+        return abs(twice_area) > _DEGENERATE_SUPPORT_RTOL
 
     def contains(self, point: tuple[float, float]) -> bool:
         """Check if a point is inside the support polygon.
@@ -383,16 +442,18 @@ class HumanoidModel:
         """Create support polygon from 2D points using convex hull."""
         if points is None:
             raise ValueError("points must be provided")
-        if len(points) < 3:
-            return SupportPolygon(points)
+        vertices = [_require_finite_vertex(point) for point in points]
+        if len(vertices) < 3:
+            return SupportPolygon(vertices)
 
-        points_array = np.array(points)
+        points_array = np.array(vertices)
         try:
             hull = ConvexHull(points_array)
-            vertices = points_array[hull.vertices]
-            return SupportPolygon([tuple(p) for p in vertices])
+            hull_vertices = points_array[hull.vertices]
+            return SupportPolygon([tuple(p) for p in hull_vertices])
         except (KeyError, ValueError, TypeError, QhullError):
             # QhullError is a RuntimeError, so it was not covered before (#16987).
-            # The raw points stand in for the hull; a set spanning no area is then
-            # reported as unsupported by SupportPolygon.contains.
-            return SupportPolygon(points)
+            # A failed hull means the footprint spans no area: report it as
+            # unsupported (no vertices) instead of handing the raw unordered
+            # points to a convex containment walk that assumes hull order.
+            return SupportPolygon([])

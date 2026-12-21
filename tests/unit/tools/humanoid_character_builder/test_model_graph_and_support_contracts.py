@@ -11,6 +11,7 @@ numbers, and a Qhull-rejecting footprint must degrade to a typed verdict.
 
 from __future__ import annotations
 
+import humanoid_character_builder.core.model as model_module
 import numpy as np
 import pytest
 from humanoid_character_builder.core.model import (
@@ -21,6 +22,8 @@ from humanoid_character_builder.core.model import (
 )
 from humanoid_character_builder.mesh.inertia_calculator import InertiaResult
 from humanoid_character_builder.validation.physics_validator import PhysicsValidator
+from scipy.spatial import QhullError
+from src.shared.python.contracts import PreconditionError
 
 pytestmark = pytest.mark.unit
 
@@ -224,6 +227,113 @@ def test_numeric_vertex_types_are_accepted() -> None:
     polygon = SupportPolygon([(0, 0), (np.int64(1), 0.0), (0.5, np.float64(1.0))])
 
     assert polygon.contains((0.5, 0.5)) is True
+
+
+def test_winding_order_does_not_change_the_verdict() -> None:
+    """The span must not depend on which vertex happens to be first (#16997).
+
+    Pre-fix failure: the span was measured from ``vertices[0]``, so rotating
+    the triangle to start at (5, 5e-12) halved it (and the degeneracy
+    threshold with it) and the same polygon read supported in one order and
+    unsupported in another.
+    """
+    vertices = [(0.0, 0.0), (10.0, 0.0), (5.0, 5e-12)]
+    point = (5.0, 1e-12)
+    rotations = [vertices[index:] + vertices[:index] for index in range(3)]
+    orders = rotations + [list(reversed(order)) for order in rotations]
+
+    verdicts = {SupportPolygon(order).contains(point) for order in orders}
+
+    assert len(verdicts) == 1
+
+
+@pytest.mark.parametrize(
+    ("vertices", "point"),
+    [
+        ([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)], (1.0, 1.0)),
+        (SQUARE, (0.5, 0.5)),
+    ],
+    ids=["triangle", "square"],
+)
+def test_genuine_polygon_is_supported(
+    vertices: list[tuple[float, float]], point: tuple[float, float]
+) -> None:
+    """A well-conditioned polygon must stay supported (guard against over-rejection)."""
+    polygon = SupportPolygon(vertices)
+
+    assert polygon.contains(point) is True
+    assert polygon.distance_to_edge(point) > 0.0
+
+
+def test_large_but_finite_polygon_is_supported() -> None:
+    """1e308-scale coordinates must not overflow the area test to inf (#16997).
+
+    Pre-fix failure: the shoelace products and ``extent * extent`` both
+    overflowed to inf, so ``inf > inf`` was False and a genuine square read as
+    degenerate.
+    """
+    scale = 1e308
+    square = [(scale * x, scale * y) for x, y in SQUARE]
+
+    assert SupportPolygon(square).contains((0.5 * scale, 0.5 * scale)) is True
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [(NAN, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        [(float("inf"), 0.0), (1.0, 0.0), (0.0, 1.0)],
+        [(True, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        [(np.bool_(True), 0.0), (1.0, 0.0), (0.0, 1.0)],
+        [("0", 0.0), (1.0, 0.0), (0.0, 1.0)],
+        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+        [(0.0,), (1.0, 0.0), (0.0, 1.0)],
+    ],
+    ids=[
+        "nan",
+        "inf",
+        "bool",
+        "numpy_bool",
+        "numeric_string",
+        "three_coordinates",
+        "one_coordinate",
+    ],
+)
+def test_malformed_support_points_are_refused(points: list[object]) -> None:
+    """Coordinates are screened before NumPy or Qhull can coerce them (#16997).
+
+    Pre-fix failure: a bool row hulled as 1.0, a 3-coordinate row hulled as a
+    3D simplex and came back as a "2D" polygon, and the rest raised a bare
+    ValueError/TypeError from a later stage instead of the contract error.
+    """
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
+
+    with pytest.raises(PreconditionError):
+        model._create_support_polygon_from_points(points)  # type: ignore[arg-type]
+
+
+def test_forced_hull_failure_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusing hull yields no support, not the raw unordered points (#16997).
+
+    The data stays a genuine square and only the hull call is forced to fail,
+    so the control proves the guard rather than the data.
+
+    Pre-fix failure: the ``except`` returned ``SupportPolygon(points)`` with the
+    raw square, so ``contains`` answered True from a point set that was never a
+    hull.
+    """
+
+    def _refuse_hull(_points: np.ndarray) -> None:
+        raise QhullError("forced hull failure")
+
+    monkeypatch.setattr(model_module, "ConvexHull", _refuse_hull)
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")])
+
+    polygon = model._create_support_polygon_from_points(SQUARE)
+
+    assert polygon.vertices == []
+    assert polygon.contains((0.5, 0.5)) is False
+    assert polygon.distance_to_edge((0.5, 0.5)) < 0.0
 
 
 def test_collinear_feet_give_a_typed_verdict() -> None:
