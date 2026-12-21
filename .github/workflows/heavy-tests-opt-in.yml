@@ -749,6 +749,14 @@ jobs:
           # combined_report_aggregate in the budget config.
           COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
             coverage json --fail-under=0 -o "$GITHUB_WORKSPACE/coverage.json"
+      # The two budget judgements are separate steps, each `if: always()`, because either
+      # one exiting 1 used to hide the other: with the ratchet inside the combine step, a
+      # dropped package floor skipped the root gate, so the bound denominator and the
+      # aggregate receipt silently stopped being produced — the same no-op #16701 is about
+      # (#16701).
+      - name: Evaluate the per-package coverage ratchet
+        if: always()
+        run: |
           python scripts/ci/package_coverage_ratchet.py \
             --coverage-json coverage.json \
             --budget-json scripts/config/mypy_exclusion_budget.json \
@@ -759,6 +767,7 @@ jobs:
       # from another tree cannot satisfy them, and the aggregate is stated together with
       # the file that declares the floor and its enforcement state.
       - name: Assert every declared source root is covered
+        if: always()
         run: |
           python scripts/ci/check_heavy_shard_outcome.py \
             --label "combined coverage" \

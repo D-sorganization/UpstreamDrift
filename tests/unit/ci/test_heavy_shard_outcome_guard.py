@@ -1598,7 +1598,12 @@ def test_combine_runs_from_the_bound_checkout_root() -> None:
     assert 'COVERAGE_FILE="$GITHUB_WORKSPACE/' in block, (
         "the combined data file is not bound to the checkout root"
     )
-    assert "--checkout-root" in block
+    job_block = "\n".join(
+        str(step.get("run", "")) for step in _steps("coverage-combine-ratchet")
+    )
+    assert "--checkout-root" in job_block, (
+        "no denominator owner in the combine job names the checkout root"
+    )
 
 
 def test_root_and_ratchet_steps_bind_the_checkout_root() -> None:
@@ -2007,13 +2012,45 @@ def test_ratchet_rejects_a_report_that_loses_a_package(tmp_path: Path) -> None:
 def test_combine_step_runs_the_ratchet_unmasked() -> None:
     """A ratchet behind ``|| true`` is a disabled ratchet."""
     block = _run_block(
-        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+        "Evaluate the per-package coverage ratchet", "coverage-combine-ratchet"
     )
     assert "package_coverage_ratchet.py" in block
     assert "--budget-json" in block
     assert "|| true" not in block, "the combined ratchet verdict is discarded"
-    assert "coverage combine" in block, (
+    combine_block = _run_block(
+        "Combine coverage and evaluate ratchet", "coverage-combine-ratchet"
+    )
+    assert "coverage combine" in combine_block, (
         "the shard files are never combined into one report before the budget check"
+    )
+
+
+def test_both_budget_judgements_run_regardless_of_the_other() -> None:
+    """Neither the ratchet nor the root gate may be skipped by the other's exit.
+
+    Measured on run 50785520464: the ratchet shared a step with the combine, so that
+    step's own exit status decided whether the bound-root gate and the aggregate receipt
+    ever ran — a dropped package floor silently removed the other judgement, which is
+    the no-op this issue exists to eliminate (#16701).
+    """
+    for name in (
+        "Evaluate the per-package coverage ratchet",
+        "Assert every declared source root is covered",
+    ):
+        step = _step(name, "coverage-combine-ratchet")
+        assert _runs_after_a_red_step(step), (
+            f"{name} is skipped once an earlier step in the job exits nonzero, so its "
+            "verdict stops existing"
+        )
+    ratchet = _run_block(
+        "Evaluate the per-package coverage ratchet", "coverage-combine-ratchet"
+    )
+    assert "--checkout-root" in ratchet, "the ratchet denominator is not bound"
+    root = _run_block(
+        "Assert every declared source root is covered", "coverage-combine-ratchet"
+    ).replace("\\\n", " ")
+    assert "--aggregate-policy" in root and "--pyproject-fail-under" in root, (
+        "the aggregate receipt is not produced by the always-run gate"
     )
 
 
