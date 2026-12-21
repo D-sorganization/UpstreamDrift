@@ -135,6 +135,13 @@ def _spans_area(points: np.ndarray) -> bool:
     *points* must already be coordinate-scaled to magnitude at most one; the
     SVD then cannot overflow. Mirrors the rank rule of
     ``_support_geometry.hull_polygon``.
+
+    This is a tolerance-based numerical rank, not an exact collinearity
+    test: the set is flat when the second singular value is at most
+    ``_COLLINEAR_RANK_RTOL`` times the first. A nearly-collinear set inside
+    that slack is treated as spanning area, and one just outside it as flat.
+    "Rank deficient" here always means "below the numerical tolerance",
+    never "exactly singular".
     """
     distinct = np.unique(points, axis=0)
     if len(distinct) < 3:
