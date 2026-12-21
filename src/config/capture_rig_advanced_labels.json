@@ -1,15 +1,55 @@
 {
   "schema_version": "1.0.0",
   "labels": {
-    "mode": {"jargon_term": "Mode", "plain_label": "Capture Workflow", "tooltip": "Choose guided Simple setup or full Advanced camera controls."},
-    "views": {"jargon_term": "Views", "plain_label": "Camera Angles", "tooltip": "Select which synchronized camera angles appear in the live preview."},
-    "gain": {"jargon_term": "Gain", "plain_label": "Sensor Brightness (dB)", "tooltip": "Amplifies sensor brightness in decibels (dB); higher dB adds image noise."},
-    "auto_exposure": {"jargon_term": "Auto-exposure", "plain_label": "Auto Shutter Speed", "tooltip": "Automatically adjusts shutter time (ms / us); turn off for fixed manual shutter."},
-    "proxies": {"jargon_term": "Proxies", "plain_label": "Preview Clips", "tooltip": "Lightweight lower-resolution video copies used for fast scrubbing and review."},
-    "ingest": {"jargon_term": "Ingest", "plain_label": "Import & Sync", "tooltip": "Copy recorded camera files into the session folder and align timestamps."},
-    "plan": {"jargon_term": "Plan", "plain_label": "Session Setup", "tooltip": "Define the camera count, frame rate, and calibration targets before recording."},
-    "reconstruct": {"jargon_term": "Reconstruct", "plain_label": "Build 3D Motion", "tooltip": "Triangulate 2D camera detections into 3D body and club trajectories."},
-    "kinetics": {"jargon_term": "Kinetics", "plain_label": "Forces & Torques", "tooltip": "Compute joint moments, ground reaction forces, and energy transfer metrics."},
-    "provenance": {"jargon_term": "Provenance", "plain_label": "Audit Trail", "tooltip": "Record software versions, calibration hashes, and settings used for this take."}
+    "mode": {
+      "jargon_term": "Mode",
+      "plain_label": "Resolution and Frame Rate",
+      "tooltip": "Picture size and frames per second every camera records at. 'Plan default' uses what the rig plan says."
+    },
+    "views": {
+      "jargon_term": "Views",
+      "plain_label": "Camera Angles",
+      "tooltip": "Limit the camera commands to these angles from the rig plan, separated by commas. Leave empty to use every angle."
+    },
+    "gain": {
+      "jargon_term": "Gain",
+      "plain_label": "Sensor Amplification",
+      "tooltip": "How much the sensor boosts the picture: higher is brighter and noisier. The number is in the camera driver's own steps, not dB. Leave empty for the camera default."
+    },
+    "auto_exposure": {
+      "jargon_term": "Auto-exposure",
+      "plain_label": "Automatic Shutter Time",
+      "tooltip": "Whether the camera picks its own shutter time. Turn it off to hold the fixed shutter value, which keeps a swing sharp; that value is in the driver's own steps, not ms."
+    },
+    "proxies": {
+      "jargon_term": "Proxies",
+      "plain_label": "Make Preview Clips",
+      "tooltip": "Write lightweight copies of large recordings so playback and scrubbing stay smooth. The original recordings are left untouched."
+    },
+    "ingest": {
+      "jargon_term": "Ingest",
+      "plain_label": "Detect Poses",
+      "tooltip": "Run the chosen pose estimator on every camera angle and save the 2-D joints of each frame as an observation set."
+    },
+    "plan": {
+      "jargon_term": "Plan",
+      "plain_label": "Check Camera Assignments",
+      "tooltip": "Confirm that every camera angle in the rig plan resolves to a connected camera before you record."
+    },
+    "reconstruct": {
+      "jargon_term": "Reconstruct",
+      "plain_label": "Build 3-D Motion",
+      "tooltip": "Combine the detected 2-D joints of two or more camera angles into 3-D joint paths."
+    },
+    "kinetics": {
+      "jargon_term": "Kinetics",
+      "plain_label": "Joint Torques",
+      "tooltip": "The torques that produce the fitted motion (inverse dynamics), with a replay check of how far they drift from it."
+    },
+    "provenance": {
+      "jargon_term": "Provenance",
+      "plain_label": "Audit Trail",
+      "tooltip": "Which recordings, settings and software versions produced each result of this take."
+    }
   }
 }

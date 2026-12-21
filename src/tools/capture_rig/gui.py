@@ -65,7 +65,7 @@ from src.motion_capture.rig.plan import CameraControls, CaptureMode
 from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
-from . import commands, styling, workflow
+from . import advanced_labels, commands, styling, workflow
 from .action_grid import ActionGrid
 from .control_tips import tip_panels
 from .annotate_widget import AnnotateDialog, BaseSet
@@ -208,11 +208,7 @@ class CapturePanel(QGroupBox):
         form.addRow(
             "Session folder", self._with_browse(self.session_edit, self._pick_session)
         )
-        form.addRow("Mode", self.mode_combo)
-        form.addRow("Views", self.views_edit)
-        form.addRow("Exposure", self.exposure_edit)
-        form.addRow("Gain", self.gain_edit)
-        form.addRow("Auto-exposure", self.auto_exposure_combo)
+        advanced_labels.add_capture_rows(form, self)
         form.addRow(self.dry_run_check)
 
     def _with_browse(self, edit: QLineEdit, on_click: Callable[[], None]) -> QWidget:
@@ -504,28 +500,30 @@ def _grade(score: float) -> str:
 class CaptureRigWidget(QWidget):
     """The whole tool; embeddable in the launcher or shown in its own window."""
 
-    _ACTIONS: tuple[tuple[str, str], ...] = (
-        ("plan_check", "Plan check"),
-        ("preview", "Preview cameras"),
-        ("record", "Record"),
-        ("import", "Import videos"),
-        ("proxy", "Proxies"),
-        ("ingest", "Ingest"),
-        ("compare", "Compare"),
-        ("reliability", "Reliability"),
-        ("calibrate", "Calibrate intrinsics"),
-        ("reconstruct", "Reconstruct"),
-        ("fit_model", "Fit model"),
-        ("kinetics", "Kinetics"),
-        ("compare_models", "Compare models"),
-        ("analyze", "Analyze 2-D"),
-        ("export", "Export"),
-        ("clip", "Export clip"),
-        ("multipicture", "Export multiview"),
-        ("compare_takes", "Compare takes"),
-        ("annotate", "Annotate / edit points"),
-        ("stop", "Stop"),
-        ("load", "Load session"),
+    _ACTIONS: tuple[tuple[str, str], ...] = advanced_labels.plain_actions(
+        (
+            ("plan_check", "Plan check"),
+            ("preview", "Preview cameras"),
+            ("record", "Record"),
+            ("import", "Import videos"),
+            ("proxy", "Proxies"),
+            ("ingest", "Ingest"),
+            ("compare", "Compare"),
+            ("reliability", "Reliability"),
+            ("calibrate", "Calibrate intrinsics"),
+            ("reconstruct", "Reconstruct"),
+            ("fit_model", "Fit model"),
+            ("kinetics", "Kinetics"),
+            ("compare_models", "Compare models"),
+            ("analyze", "Analyze 2-D"),
+            ("export", "Export"),
+            ("clip", "Export clip"),
+            ("multipicture", "Export multiview"),
+            ("compare_takes", "Compare takes"),
+            ("annotate", "Annotate / edit points"),
+            ("stop", "Stop"),
+            ("load", "Load session"),
+        )
     )
 
     def open_in_inspect_targets(self) -> None:
@@ -562,9 +560,9 @@ class CaptureRigWidget(QWidget):
         self.results.addTab(self.reliability_table, "Reliability")
         self.kinetics_table = SourcedTable()
         self.results.addTab(self.model_table, "Model fit")
-        self.results.addTab(self.kinetics_table, "Kinetics")
+        advanced_labels.add_tab(self.results, self.kinetics_table, "kinetics")
         self.provenance = ProvenanceTab()
-        self.results.addTab(self.provenance, "Provenance")
+        advanced_labels.add_tab(self.results, self.provenance, "provenance")
         for table in (
             self.swing_table,
             self.analysis_table,
@@ -1090,7 +1088,7 @@ class CaptureRigWidget(QWidget):
         self.rail.set_states(states, enabled=enabled, hints=hints)
         for action, button in self.buttons.items():
             button.setEnabled(action in enabled)
-            button.setToolTip(hints.get(action, ""))
+            button.setToolTip(advanced_labels.action_tip(action, hints))
 
     def enabled_actions(self) -> frozenset[str]:
         """Names of the action buttons that are enabled now."""
