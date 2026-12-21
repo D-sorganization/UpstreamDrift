@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import os
+import subprocess
+import sys
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +17,22 @@ import pytest
 from src.shared.python.motion_matching import opensim_inertia_gate as oig
 
 pytestmark = pytest.mark.unit
+
+# Records validations that actually executed, so the python -O parity probe can
+# tell "accepted" apart from "never checked".
+BAND_CHECKS: list[str] = []
+
+
+def _require(check: bool, detail: str) -> None:
+    """Validate from ordinary code rather than a bare ``assert``.
+
+    At -O (optimize >= 1) Python deletes assert statements together with their
+    test expressions, so a gate call nested inside one never runs and the accept
+    path would report success without having been exercised.
+    """
+    BAND_CHECKS.append(detail)
+    if not check:
+        raise AssertionError(detail)
 
 
 def _fixture_segments() -> tuple[oig.SegmentInertiaSpec, ...]:
@@ -192,15 +211,60 @@ def test_tolerance_band_pinned_across_scales(scale: float) -> None:
     # definite side (2.0*scale*(1.0 + tol) is rejected at all three scales,
     # because rounding gives a deficit of about -1.0001x rather than -1.0x the
     # margin), and the 0.9x/1.1x pins here are what is actually observed inside
-    # and outside the band at 1e-3, 1.0 and 2.5e2.
+    # and outside the band at 1e-3, 1.0 and 2.5e2. The accept check runs through
+    # ``_require`` so an ``-O`` run cannot delete it along with the call.
     tol = oig.STRICT_TRIANGLE_REL_MIN
     inside = 2.0 * scale * (1.0 + 0.9 * tol)
-    assert oig.validate_inertia_realizability(
+    accepted = oig.validate_inertia_realizability(
         1.0, 0.3, np.diag([scale, scale, inside])
-    ) == pytest.approx((scale, scale, inside), rel=1e-12)
+    )
+    _require(
+        accepted == pytest.approx((scale, scale, inside), rel=1e-12),
+        f"inside-band moments not accepted at scale {scale}: {accepted!r}",
+    )
     outside = 2.0 * scale * (1.0 + 1.1 * tol)
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):
         oig.validate_inertia_realizability(1.0, 0.3, np.diag([scale, scale, outside]))
+
+
+_O_BAND_PROBE = """
+import sys
+import tests.unit.motion_matching.test_opensim_inertia_gate_13991 as gate_tests
+
+for scale in (1.0e-3, 1.0, 2.5e2):
+    gate_tests.test_tolerance_band_pinned_across_scales(scale)
+print(sys.flags.optimize, len(gate_tests.BAND_CHECKS))
+"""
+
+
+def test_band_accept_path_verdicts_are_identical_under_python_O() -> None:
+    # The band pin is the accept path, so the optimized run must exercise it too,
+    # not just the default one. The probe imports this module in a fresh
+    # interpreter and prints "<optimize> <validations executed>". Equal non-zero
+    # counts separate a real accept receipt from a skipped check; a zero count is
+    # exactly what a bare assert wrapping the call produces at -O.
+    root = str(Path(__file__).resolve().parents[3])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    reports: list[list[str]] = []
+    for flags in ([], ["-O"]):
+        probe = subprocess.run(
+            [sys.executable, *flags, "-c", _O_BAND_PROBE],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if probe.returncode != 0:
+            raise AssertionError(f"probe {flags} failed: {probe.stderr[-400:]}")
+        report = probe.stdout.strip()
+        reports.append(report.splitlines()[-1].split())
+    if [entry[0] for entry in reports] != ["0", "1"]:
+        raise AssertionError(f"probe did not run both modes: {reports}")
+    if reports[0][1] == "0" or reports[0][1] != reports[1][1]:
+        raise AssertionError(f"accept path diverges under -O: {reports}")
 
 
 def test_strict_slender_body_still_accepted() -> None:
@@ -276,13 +340,15 @@ def test_boundary_verdicts_do_not_depend_on_contract_helpers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # python -O disables require/ensure; the reject branch is a real raise, so the
-    # triangle-equality verdict must be identical either way.
+    # triangle-equality verdict must be identical either way. The accept half is
+    # checked through ``_require`` for the same reason: a bare assert around the
+    # call would remove the call itself from an optimized run.
     monkeypatch.setattr(oig, "require", lambda *args, **kwargs: None)
     monkeypatch.setattr(oig, "ensure", lambda *args, **kwargs: None)
-    assert oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0])) == (
-        1.0,
-        1.0,
-        2.0,
+    accepted = oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 2.0]))
+    _require(
+        accepted == (1.0, 1.0, 2.0),
+        f"contract-free accept verdict changed: {accepted!r}",
     )
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):
         oig.validate_inertia_realizability(1.0, 0.3, np.diag([1.0, 1.0, 3.0]))
@@ -294,16 +360,22 @@ def test_planar_equality_and_verifier_tolerance_clamp_hold_together() -> None:
     # is the one call site where the two intents meet. Pre-merge main rejected the
     # exact-planar reference inside the verifier; the pre-merge branch head had no
     # tolerance cap, so a forged record verified clean at rtol=atol=1e6. Only the
-    # resolved union passes. The reference uses dyadic moments so the planar
-    # equality is exact in double precision: 0.25 + 0.50 == 0.75. (Decimal moments
-    # would not be: 0.10 + 0.20 == 0.30 is False, one ulp above 0.30.)
+    # resolved union passes. The reference moments are dyadic, so the planar
+    # equality is exact in double precision; the pin below checks that instead of
+    # claiming it in prose. Decimal moments would not be exact: 0.10 + 0.20 differs
+    # from 0.30 by one ulp, so no decimal triple is used here.
+    ref_moments = (0.25, 0.50, 0.75)
+    _require(
+        ref_moments[0] + ref_moments[1] == ref_moments[2],
+        "fixture lost exact binary representability: 0.25 + 0.50 != 0.75",
+    )
     refs = (
         oig.SegmentInertiaSpec(
             name="forearm_r",
             mass_kg=10.0,
             length_m=0.40,
             com_m=np.array([0.0, 0.0, -0.16], dtype=np.float64),
-            inertia_com_kgm2=np.diag([0.25, 0.50, 0.75]),  # 0.25 + 0.50 == 0.75
+            inertia_com_kgm2=np.diag(ref_moments),
         ),
     )
     bundle = oig.scale_segments_mass_inertia(
