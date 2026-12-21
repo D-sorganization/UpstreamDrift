@@ -26,6 +26,10 @@ SYM_ATOL_KGM2: float = 1.0e-12
 # probe passed rtol=atol=1e6 and a forged mass verified clean.
 MAX_VERIFIER_RTOL: float = 1.0e-6
 MAX_VERIFIER_ATOL_KGM2: float = 1.0e-9
+# Dimensionless numerical tolerance on the triangle inequality, applied
+# relative to lam[2] (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in
+# kg*m^2. It bounds floating-point roundoff in the deficit; it is not a
+# physical-validity bound.
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -211,7 +215,22 @@ class MarkerGateVerdict:
 def validate_inertia_realizability(
     mass_kg: float, length_m: float, inertia_com_kgm2: object
 ) -> tuple[float, float, float]:
-    """Return sorted principal moments, enforcing SPD + strict triangle inequality."""
+    """Return sorted principal moments, enforcing SPD + triangle inequality.
+
+    The tensor is required to be symmetric positive definite with sorted
+    principal moments; no exact axis of symmetry or exact rotational behaviour
+    is assumed. The exact statement is the perpendicular-axis equality
+    ``lam[0] + lam[1] == lam[2]`` (real arithmetic; exact in double precision
+    for dyadic moments such as ``diag(1, 1, 2)`` or ``diag(1, 2, 3)``, not for
+    decimal ones: ``0.10 + 0.20 != 0.30``). The accept rule is a tolerance
+    comparison, ``deficit >= -STRICT_TRIANGLE_REL_MIN * lam[2]`` with
+    ``deficit = (lam[0] + lam[1]) - lam[2]``; the code never tests float ``==``.
+    ``STRICT_TRIANGLE_REL_MIN`` is a numerical roundoff bound, not a
+    physical-validity bound, so passing it does not prove a physical law.
+    Whether a near-edge value lands inside or outside the band after rounding
+    is an empirical observation, pinned by tests at several magnitudes
+    (#16982).
+    """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
     tensor = _array(inertia_com_kgm2, (3, 3))
@@ -223,9 +242,10 @@ def validate_inertia_realizability(
     with np.errstate(over="raise", invalid="raise"):
         eig = np.linalg.eigvalsh(tensor)
     lam = tuple(float(v) for v in eig)
-    if lam[0] <= 0.0 or (lam[0] + lam[1]) - lam[2] <= STRICT_TRIANGLE_REL_MIN * lam[2]:
+    deficit = (lam[0] + lam[1]) - lam[2]
+    if lam[0] <= 0.0 or deficit < -STRICT_TRIANGLE_REL_MIN * lam[2]:
         raise InertiaPhysicalRealizabilityError(
-            "principal moments violate strict triangle inequality"
+            "principal moments violate triangle inequality"
         )
     ensure(lam[0] > 0.0 and lam[0] <= lam[1] <= lam[2], "sorted positive moments")
     return cast("tuple[float, float, float]", lam)
