@@ -37,7 +37,11 @@ jobs:
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
       github.event_name == 'pull_request'
-    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    # Runner routing is an explicit hosted opt-in (shared decision shape with
+    # #16993): only `CI_RUNNER_MODE=hosted` on a public repository selects
+    # `ubuntu-latest`. An unset, unknown or `local` mode -- or any private
+    # repository -- selects `d-sorg-fleet-docker`.
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 5
     steps:
       - name: Checkout trusted base
@@ -83,7 +87,8 @@ jobs:
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
       github.event_name == 'merge_group'
-    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    # Same explicit hosted opt-in as the lint job above.
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 1
     permissions: {}
     steps:

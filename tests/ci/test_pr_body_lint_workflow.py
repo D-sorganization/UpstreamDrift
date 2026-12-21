@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -626,3 +627,221 @@ def test_ud_rm_source_without_the_parser_fails_instead_of_skipping(
 ) -> None:
     with pytest.raises(pytest.fail.Exception):
         _load_pinned_parser(tmp_path, _recorded_parser_blob(), monkeypatch)
+
+
+# --- Runner routing: explicit hosted opt-in ---------------------------------
+#
+# Hosted execution is a deliberate opt-in (#16993 decision shape): only
+# `CI_RUNNER_MODE=hosted` on a public repository may select ubuntu-latest.
+# An unset, unknown or `local` mode -- or any private repository -- must stay on
+# the fleet. These tests evaluate the workflow's own `runs-on` expressions for
+# each branch instead of matching their text, so a reordered, negated or
+# dropped arm cannot pass by looking familiar.
+
+RUNNER_JOBS = ("lint", "merge-group-noop")
+HOSTED = "ubuntu-latest"
+FLEET = "d-sorg-fleet-docker"
+
+
+def _runs_on(workflow: dict[Any, Any], job_id: str) -> str:
+    value = workflow["jobs"][job_id].get("runs-on")
+    _require(
+        isinstance(value, str) and value.strip().startswith("${{"),
+        f"{job_id}: expected one routing expression, got {value!r}",
+    )
+    return value
+
+
+def _truthy(value: Any) -> bool:
+    """GitHub truthiness: false, null, 0, '' and NaN are false, the rest true."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, str):
+        return value != ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0 and value == value
+    return True
+
+
+def _equal(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return left == right
+
+
+_TOKEN = re.compile(
+    r"\s*(?:"
+    r"(?P<string>'(?:[^']|'')*')"
+    r"|(?P<operator>\|\||&&|==|!=|!|\(|\))"
+    r"|(?P<path>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)"
+    r")"
+)
+
+
+def _tokens(expression: str) -> list[str]:
+    body = expression.strip()
+    _require(
+        body.startswith("${{") and body.endswith("}}"),
+        f"not a workflow expression: {expression!r}",
+    )
+    body = body[3:-2]
+    tokens: list[str] = []
+    position = 0
+    while position < len(body) and body[position:].strip():
+        match = _TOKEN.match(body, position)
+        if match is None:
+            raise ValueError(f"unsupported token at {body[position:]!r}")
+        tokens.append(match.group(match.lastgroup or 0))
+        position = match.end()
+    _require(bool(tokens), "selector expression has no tokens")
+    return tokens
+
+
+class _Selector:
+    """Evaluate the GitHub expression subset used by `runs-on` selectors.
+
+    GitHub's boolean operators return their operands, not a boolean, which is
+    what makes the trailing ``&& 'ubuntu-latest' || 'd-sorg-fleet-docker'``
+    fallback work; this evaluator keeps those value semantics.
+    """
+
+    def __init__(self, expression: str, context: dict[str, Any]) -> None:
+        self._tokens = _tokens(expression)
+        self._position = 0
+        self._context = context
+
+    def evaluate(self) -> Any:
+        value = self._or()
+        _require(
+            self._position == len(self._tokens),
+            f"trailing tokens in selector: {self._tokens[self._position :]!r}",
+        )
+        return value
+
+    def _peek(self) -> str | None:
+        if self._position == len(self._tokens):
+            return None
+        return self._tokens[self._position]
+
+    def _take(self) -> str:
+        token = self._peek()
+        if token is None:
+            raise ValueError("unexpected end of selector expression")
+        self._position += 1
+        return token
+
+    def _or(self) -> Any:
+        value = self._and()
+        while self._peek() == "||":
+            self._take()
+            right = self._and()
+            value = value if _truthy(value) else right
+        return value
+
+    def _and(self) -> Any:
+        value = self._comparison()
+        while self._peek() == "&&":
+            self._take()
+            right = self._comparison()
+            value = right if _truthy(value) else value
+        return value
+
+    def _comparison(self) -> Any:
+        value = self._unary()
+        while self._peek() in ("==", "!="):
+            operator = self._take()
+            right = self._unary()
+            equal = _equal(value, right)
+            value = equal if operator == "==" else not equal
+        return value
+
+    def _unary(self) -> Any:
+        if self._peek() == "!":
+            self._take()
+            return not _truthy(self._unary())
+        return self._primary()
+
+    def _primary(self) -> Any:
+        token = self._take()
+        if token == "(":
+            value = self._or()
+            _require(self._take() == ")", "unbalanced parenthesis in selector")
+            return value
+        if token.startswith("'"):
+            return token[1:-1].replace("''", "'")
+        return self._resolve(token)
+
+    def _resolve(self, path: str) -> Any:
+        value: Any = self._context
+        for part in path.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return None
+            value = value[part]
+        return value
+
+
+def _selected_runner(expression: str, *, private: bool, mode: str | None) -> Any:
+    context = {
+        "github": {"event": {"repository": {"private": private}}},
+        "vars": {} if mode is None else {"CI_RUNNER_MODE": mode},
+    }
+    return _Selector(expression, context).evaluate()
+
+
+ROUTING_CASES = [
+    # Hosted is reachable only by an explicit opt-in on a public repository.
+    pytest.param(False, "hosted", HOSTED, id="public-hosted"),
+    pytest.param(False, None, FLEET, id="public-unset"),
+    pytest.param(False, "", FLEET, id="public-empty"),
+    pytest.param(False, "local", FLEET, id="public-local"),
+    pytest.param(False, "public", FLEET, id="public-mode-public"),
+    pytest.param(False, "unknown", FLEET, id="public-unknown"),
+    pytest.param(True, "hosted", FLEET, id="private-hosted"),
+    pytest.param(True, None, FLEET, id="private-unset"),
+]
+
+
+@pytest.mark.parametrize("job_id", RUNNER_JOBS)
+@pytest.mark.parametrize("private, mode, expected", ROUTING_CASES)
+def test_runner_selection_is_an_explicit_hosted_opt_in(
+    job_id: str,
+    private: bool,
+    mode: str | None,
+    expected: str,
+) -> None:
+    _require(
+        _selected_runner(_runs_on(_load_workflow(), job_id), private=private, mode=mode)
+        == expected,
+        f"{job_id}: private={private} CI_RUNNER_MODE={mode!r} must select {expected}",
+    )
+
+
+def test_both_jobs_share_one_runner_decision() -> None:
+    workflow = _load_workflow()
+    _require(
+        _runs_on(workflow, "lint") == _runs_on(workflow, "merge-group-noop"),
+        "the lint and merge_group no-op jobs must not drift apart",
+    )
+
+
+def test_selector_evaluator_implements_github_value_semantics() -> None:
+    """The evaluator must behave like GitHub, or the routing tests prove nothing."""
+    context = {
+        "github": {"event": {"repository": {"private": False}}},
+        "vars": {"CI_RUNNER_MODE": "local"},
+    }
+    cases = {
+        "${{ 'a' || 'b' }}": "a",
+        "${{ '' || 'b' }}": "b",
+        "${{ 'a' && 'b' }}": "b",
+        "${{ '' && 'b' }}": "",
+        "${{ !github.event.repository.private && 'a' || 'b' }}": "a",
+        "${{ vars.CI_RUNNER_MODE == 'hosted' && 'a' || 'b' }}": "b",
+        "${{ (github.event.repository.private || vars.CI_RUNNER_MODE == 'local') && 'a' || 'b' }}": "a",
+        "${{ vars.MISSING == 'hosted' && 'a' || 'b' }}": "b",
+    }
+    for expression, expected in cases.items():
+        _require(
+            _Selector(expression, context).evaluate() == expected,
+            f"{expression} must evaluate to {expected!r}",
+        )
