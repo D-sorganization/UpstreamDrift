@@ -251,6 +251,16 @@ def test_torque_receipt_from_another_chain_index_alone_is_stale() -> None:
     assert _reasons(_sub("mujoco"), _sub("drake"), _tau(idx=4)) == STALE
 
 
+def test_torque_frame_truncation_alone() -> None:
+    assert _reasons(_sub("mujoco"), _sub("drake"), _tau(tot=10, ev=6, cap=6)) == TRUNC
+
+
+def test_torque_gate_failure_alone() -> None:
+    assert _reasons(_sub("mujoco"), _sub("drake"), _tau(ok=False)) == {
+        "TORQUE_GATE_FAILED_16812"
+    }
+
+
 def test_torque_summary_rejects_an_engine_outside_the_allowlist() -> None:
     with pytest.raises(g.LineageAdmissionContextError):
         _tau(eng="bogus")
