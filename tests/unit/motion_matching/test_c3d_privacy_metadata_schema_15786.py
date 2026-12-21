@@ -221,6 +221,125 @@ def test_normalized_anthropometry_rejects_negative_segments() -> None:
         _anthropometry(segment_masses_kg=tuple(segments))
 
 
+FREETEXT_MARKER_LABELS: tuple[str, ...] = (
+    "Synthetic Golfer Alpha LASI",
+    "SyntheticGolferAlpha_LASI",
+    "Synthetic Golfer Alpha|LASI",
+    "golfer.alpha%40example.invalid",
+    "LASI\nINJECT",
+)
+
+
+@pytest.mark.parametrize("label", FREETEXT_MARKER_LABELS)
+def test_free_text_or_subject_named_marker_labels_are_rejected(label: str) -> None:
+    with pytest.raises(MarkerSchemaError):
+        sanitize_and_normalize_c3d_metadata(
+            **_raw_fixture(
+                marker_labels=(label,),
+                required_markers=(label,),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "label",
+    (
+        "Synthetic Golfer Alpha LASI",
+        "Synthetic Golfer Alpha|LASI",
+        "golfer.alpha%40example.invalid",
+        "LASI\nINJECT",
+    ),
+)
+def test_direct_sealed_record_rejects_free_text_marker_labels(label: str) -> None:
+    with pytest.raises(MarkerSchemaError):
+        mod.SanitizedC3DMetadataV1(
+            subject_hash="anon_" + "a" * 64,
+            capture_cohort="private_optical",
+            baseline_id="capture-A",
+            trial_tag="trial_12345678",
+            height_m=1.8,
+            mass_kg=80.0,
+            frame_rate_hz=120.0,
+            marker_labels=(label,),
+            stature_scale=1.0,
+            mass_scale=1.0,
+        )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"capture_cohort": ["cmu_subject_64"]},
+        {"baseline_id": ["capture-A"]},
+        {"baseline_id": {"x": 1}},
+    ],
+)
+def test_container_types_at_public_boundary_raise_contract_error(
+    overrides: dict[str, object],
+) -> None:
+    with pytest.raises(C3DMetadataTypeError):
+        sanitize_and_normalize_c3d_metadata(**_raw_fixture(**overrides))
+
+
+def test_non_request_object_without_overrides_raises_contract_error() -> None:
+    with pytest.raises(C3DMetadataTypeError):
+        sanitize_and_normalize_c3d_metadata({"raw_subject_token": "a"})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("cohort", "baseline"),
+    [
+        ("tour_baseline_capture_a_driver", "capture-B"),
+        ("tour_baseline_capture_b_iron", "capture-A"),
+    ],
+)
+def test_tour_cohort_requires_matching_baseline(cohort: str, baseline: str) -> None:
+    with pytest.raises(C3DMetadataContractError):
+        sanitize_and_normalize_c3d_metadata(
+            **_raw_fixture(capture_cohort=cohort, baseline_id=baseline)
+        )
+    with pytest.raises(C3DMetadataContractError):
+        mod.SanitizedC3DMetadataV1(
+            subject_hash="anon_" + "a" * 64,
+            capture_cohort=cohort,  # type: ignore[arg-type]
+            baseline_id=baseline,  # type: ignore[arg-type]
+            trial_tag="trial_12345678",
+            height_m=1.8,
+            mass_kg=80.0,
+            frame_rate_hz=120.0,
+            marker_labels=("LASI",),
+            stature_scale=1.0,
+            mass_scale=1.0,
+        )
+
+
+def test_normalized_anthropometry_rejects_out_of_range_and_non_finite_scales() -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    with pytest.raises(NumericBoundsError):
+        dataclasses.replace(base, height_m=99.0, stature_scale=99.0 / 1.80)
+    with pytest.raises(NumericBoundsError):
+        dataclasses.replace(base, stature_scale=float("inf"))
+    with pytest.raises(NumericBoundsError):
+        dataclasses.replace(base, mass_scale=float("nan"))
+
+
+def test_private_capture_dir_rejects_relative_and_repo_containing_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    (repo_root / "data").mkdir(parents=True)
+    (tmp_path / "relative_captures").mkdir()
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(CaptureDataDirError):
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": "relative_captures"}, repo_root=repo_root
+        )
+    with pytest.raises(CaptureDataDirError):
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": str(tmp_path)}, repo_root=repo_root
+        )
+
+
 def test_module_contains_zero_bare_asserts_or_prints() -> None:
     tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]

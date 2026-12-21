@@ -12,7 +12,8 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+import unicodedata
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -38,6 +39,10 @@ _COHORTS = frozenset(
 )
 _SUBJECT_HASH_RE = re.compile(r"^anon_[0-9a-f]{64}$")
 _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})$")
+# Marker names are short identifiers; free text, encodings and separators are
+# rejected so no subject name can ride into the canonical JSON.
+_MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+_SUBJECT_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
 _FORBIDDEN_MARKER_TOKENS = (
     "@",
     ".c3d",
@@ -180,7 +185,36 @@ def _bounded(value: object, field: str, lo: float, hi: float) -> float:
     return result
 
 
-def _clean_marker(label: object) -> str:
+def _literal_member(value: object, allowed: Container[str], field: str) -> str:
+    if not isinstance(value, str):
+        raise C3DMetadataTypeError(f"{field} must be a string", value)
+    if value not in allowed:
+        raise C3DMetadataContractError(f"unknown {field}", value)
+    return value
+
+
+_COHORT_BASELINE: Mapping[str, str] = MappingProxyType(
+    {
+        "tour_baseline_capture_a_driver": "capture-A",
+        "tour_baseline_capture_b_iron": "capture-B",
+    }
+)
+
+
+def _check_cohort_baseline(cohort: str, baseline_id: str) -> None:
+    expected = _COHORT_BASELINE.get(cohort)
+    if expected is not None and baseline_id != expected:
+        raise C3DMetadataContractError(
+            f"capture_cohort {cohort} requires baseline_id {expected}", baseline_id
+        )
+
+
+def _subject_tokens(subject_token: str) -> tuple[str, ...]:
+    folded = unicodedata.normalize("NFKC", subject_token).casefold()
+    return tuple(t for t in _SUBJECT_TOKEN_SPLIT_RE.split(folded) if len(t) >= 2)
+
+
+def _clean_marker(label: object, subject_token: str | None = None) -> str:
     if not isinstance(label, str):
         raise MarkerSchemaError("marker labels must be strings", label)
     raw = label.strip()
@@ -197,17 +231,29 @@ def _clean_marker(label: object) -> str:
         raise MarkerSchemaError(
             "marker label contains a forbidden PII/path token", label
         )
+    if not _MARKER_LABEL_RE.match(cleaned):
+        raise MarkerSchemaError(
+            "marker label must be a short alphanumeric marker name", label
+        )
+    if subject_token is not None:
+        folded = unicodedata.normalize("NFKC", cleaned).casefold()
+        if any(token in folded for token in _subject_tokens(subject_token)):
+            raise MarkerSchemaError(
+                "marker label contains the raw subject token", label
+            )
     return cleaned
 
 
-def _clean_markers(values: object, field: str) -> tuple[str, ...]:
+def _clean_markers(
+    values: object, field: str, subject_token: str | None = None
+) -> tuple[str, ...]:
     if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
         raise C3DMetadataTypeError(
             f"{field} must be a non-string sequence of strings", values
         )
     if len(values) < 1:
         raise MarkerSchemaError(f"{field} must contain at least one label")
-    cleaned = tuple(_clean_marker(item) for item in values)
+    cleaned = tuple(_clean_marker(item, subject_token) for item in values)
     if len(set(cleaned)) != len(cleaned):
         raise MarkerSchemaError(
             f"{field} contains duplicate labels after stripping", cleaned
@@ -252,12 +298,20 @@ def resolve_private_capture_dir(
     raw = source.get("CAPTURE_DATA_DIR")
     if raw is None or not isinstance(raw, str) or not raw.strip():
         raise CaptureDataDirError("CAPTURE_DATA_DIR is not set")
-    if raw.strip().lower().startswith("file://") or "file://" in raw.strip().lower():
+    raw_text = raw.strip()
+    if raw_text.lower().startswith("file://") or "file://" in raw_text.lower():
         raise CaptureDataDirError("CAPTURE_DATA_DIR must not be a file:// URI", raw)
     root = Path(__file__).resolve().parents[4] if repo_root is None else Path(repo_root)
     resolved_root = root.resolve()
-    resolved = Path(raw.strip()).expanduser().resolve()
-    if resolved == resolved_root or resolved.is_relative_to(resolved_root):
+    candidate = Path(raw_text).expanduser()
+    if not candidate.is_absolute():
+        raise CaptureDataDirError("CAPTURE_DATA_DIR must be an absolute path", raw)
+    resolved = candidate.resolve()
+    if (
+        resolved == resolved_root
+        or resolved.is_relative_to(resolved_root)
+        or resolved_root.is_relative_to(resolved)
+    ):
         raise CaptureDataDirError(
             "CAPTURE_DATA_DIR must resolve outside repo_root", resolved
         )
@@ -280,24 +334,27 @@ class NormalizedAnthropometryV1:
     segment_masses_kg: tuple[float, ...]
 
     def __post_init__(self) -> None:
-        if self.baseline_id not in TOUR_AVERAGE_BASELINES:
-            raise C3DMetadataContractError("unknown baseline_id", self.baseline_id)
-        baseline = TOUR_AVERAGE_BASELINES[self.baseline_id]
-        expected_stature = self.height_m / baseline.reference_height_m
-        expected_mass = self.mass_kg / baseline.reference_mass_kg
-        if not (self.stature_scale > 0.0 and self.mass_scale > 0.0):
+        baseline_id = _literal_member(
+            self.baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id"
+        )
+        baseline = TOUR_AVERAGE_BASELINES[baseline_id]
+        height = _bounded(self.height_m, "height_m", 1.20, 2.30)
+        mass = _bounded(self.mass_kg, "mass_kg", 35.0, 180.0)
+        stature_scale = _finite_float(self.stature_scale, "stature_scale")
+        mass_scale = _finite_float(self.mass_scale, "mass_scale")
+        if not (stature_scale > 0.0 and mass_scale > 0.0):
             raise C3DMetadataContractError("anthropometry scales must be positive")
+        expected_stature = height / baseline.reference_height_m
+        expected_mass = mass / baseline.reference_mass_kg
         if not math.isclose(
-            self.stature_scale, expected_stature, rel_tol=1e-12, abs_tol=1e-15
+            stature_scale, expected_stature, rel_tol=1e-12, abs_tol=1e-15
         ):
             raise C3DMetadataContractError(
-                "stature_scale does not match baseline", self.stature_scale
+                "stature_scale does not match baseline", stature_scale
             )
-        if not math.isclose(
-            self.mass_scale, expected_mass, rel_tol=1e-12, abs_tol=1e-15
-        ):
+        if not math.isclose(mass_scale, expected_mass, rel_tol=1e-12, abs_tol=1e-15):
             raise C3DMetadataContractError(
-                "mass_scale does not match baseline", self.mass_scale
+                "mass_scale does not match baseline", mass_scale
             )
         if len(self.segment_masses_kg) != 16:
             raise C3DMetadataContractError("segment_masses_kg must have 16 entries")
@@ -310,7 +367,7 @@ class NormalizedAnthropometryV1:
                 raise NumericBoundsError(
                     f"segment_masses_kg[{index}] must be positive", segment
                 )
-        if abs(math.fsum(segments) - self.mass_kg) > 1e-9:
+        if not math.isclose(math.fsum(segments), mass, rel_tol=0.0, abs_tol=1e-9):
             raise C3DMetadataContractError("segment masses must sum to mass_kg")
 
 
@@ -318,13 +375,10 @@ def normalize_anthropometry(
     height_m: object, mass_kg: object, baseline_id: object = "capture-A"
 ) -> NormalizedAnthropometryV1:
     """Normalize height/mass against a Tour baseline (DbC-validated)."""
-    if baseline_id not in TOUR_AVERAGE_BASELINES:
-        raise C3DMetadataContractError(
-            "baseline_id must be capture-A or capture-B", baseline_id
-        )
+    baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
     height = _bounded(height_m, "height_m", 1.20, 2.30)
     mass = _bounded(mass_kg, "mass_kg", 35.0, 180.0)
-    baseline = TOUR_AVERAGE_BASELINES[str(baseline_id)]
+    baseline = TOUR_AVERAGE_BASELINES[baseline_key]
     masses = tuple(fraction * mass for fraction in SEGMENT_MASS_FRACTIONS_16[:-1])
     masses += (mass - math.fsum(masses),)
     return NormalizedAnthropometryV1(
@@ -360,14 +414,11 @@ class SanitizedC3DMetadataV1:
             raise C3DMetadataContractError(
                 "subject_hash must match anon_<64 lowercase hex>", self.subject_hash
             )
-        if self.capture_cohort not in _COHORTS:
-            raise C3DMetadataContractError(
-                "unknown capture_cohort", self.capture_cohort
-            )
-        if self.baseline_id not in TOUR_AVERAGE_BASELINES:
-            raise C3DMetadataContractError(
-                "baseline_id must be capture-A or capture-B", self.baseline_id
-            )
+        cohort = _literal_member(self.capture_cohort, _COHORTS, "capture_cohort")
+        baseline_key = _literal_member(
+            self.baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id"
+        )
+        _check_cohort_baseline(cohort, baseline_key)
         if self.frame_id != "z_up_rh" or self.units != "SI":
             raise C3DMetadataContractError("frame_id must be z_up_rh and units SI")
         if not _TRIAL_TAG_RE.match(self.trial_tag or ""):
@@ -395,7 +446,7 @@ class SanitizedC3DMetadataV1:
         )
         cleaned = _clean_markers(self.marker_labels, "marker_labels")
         object.__setattr__(self, "marker_labels", cleaned)
-        baseline = TOUR_AVERAGE_BASELINES[self.baseline_id]
+        baseline = TOUR_AVERAGE_BASELINES[baseline_key]
         stature = self.height_m / baseline.reference_height_m
         mass_scale = self.mass_kg / baseline.reference_mass_kg
         if not (self.stature_scale > 0.0 and self.mass_scale > 0.0):
@@ -453,17 +504,21 @@ class SanitizedC3DMetadataV1:
         text = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
+        lowered_text = text.lower()
         for leaked in (
             "@",
             ".c3d",
-            "/Users/",
+            "/users/",
             "/home/",
-            "C:\\",
+            "\\users\\",
+            "\\home\\",
+            "c:\\",
             "\\",
             "file://",
+            "%40",
             "-0.0",
         ):
-            if leaked in text:
+            if leaked in lowered_text:
                 raise C3DMetadataContractError(
                     f"canonical JSON contains forbidden token: {leaked}"
                 )
@@ -507,6 +562,8 @@ def _resolve_request(
         raise C3DMetadataTypeError(
             f"unknown metadata fields: {sorted(unknown)}", unknown
         )
+    if request is not None and not isinstance(request, C3DMetadataRequest):
+        raise C3DMetadataTypeError("request must be a C3DMetadataRequest", request)
     try:
         if request is None:
             return C3DMetadataRequest(**overrides)  # type: ignore[arg-type]
@@ -553,18 +610,15 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
         raise C3DMetadataContractError(
             "raw_subject_token must be a non-empty string", raw_subject_token
         )
-    if capture_cohort not in _COHORTS:
-        raise C3DMetadataContractError("unknown capture_cohort", capture_cohort)
-    if baseline_id not in TOUR_AVERAGE_BASELINES:
-        raise C3DMetadataContractError(
-            "baseline_id must be capture-A or capture-B", baseline_id
-        )
+    cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
+    baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
+    _check_cohort_baseline(cohort, baseline_key)
     if frame_id != "z_up_rh" or units != "SI":
         raise C3DMetadataContractError("frame_id must be z_up_rh and units SI")
     height = _bounded(height_m, "height_m", 1.20, 2.30)
     mass = _bounded(mass_kg, "mass_kg", 35.0, 180.0)
     rate = _bounded(frame_rate_hz, "frame_rate_hz", 30.0, 2000.0)
-    cleaned = _clean_markers(marker_labels, "marker_labels")
+    cleaned = _clean_markers(marker_labels, "marker_labels", raw_subject_token)
     required = _clean_markers(required_markers, "required_markers")
     if not set(required).issubset(set(cleaned)):
         raise MarkerSchemaError(
@@ -580,7 +634,7 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
         ).hexdigest()
     )
     raw_trial = trial_tag if trial_tag is not None else trial_id
-    if capture_cohort == "cmu_subject_64":
+    if cohort == "cmu_subject_64":
         if raw_trial not in CMU_SUBJECT_64_TRIAL_IDS:
             raise C3DMetadataContractError(
                 "CMU Subject 64 trial_id must be 64_01..64_15", raw_trial
@@ -590,7 +644,7 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
                 "CMU Subject 64 requires frame_rate_hz == 120.0", rate
             )
         resolved_trial = str(raw_trial)
-    elif capture_cohort == "private_optical":
+    elif cohort == "private_optical":
         resolve_private_capture_dir(env=env, repo_root=repo_root)
         resolved_trial = _opaque_trial(
             str(raw_trial) if raw_trial is not None else None, subject_hash
@@ -599,11 +653,11 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
         resolved_trial = _opaque_trial(
             str(raw_trial) if raw_trial is not None else None, subject_hash
         )
-    anthro = normalize_anthropometry(height, mass, baseline_id)
+    anthro = normalize_anthropometry(height, mass, baseline_key)
     return SanitizedC3DMetadataV1(
         subject_hash=subject_hash,
-        capture_cohort=str(capture_cohort),  # type: ignore[arg-type]
-        baseline_id=str(baseline_id),  # type: ignore[arg-type]
+        capture_cohort=cast(CaptureCohort, cohort),
+        baseline_id=cast(BaselineId, baseline_key),
         trial_tag=resolved_trial,
         height_m=height,
         mass_kg=mass,
