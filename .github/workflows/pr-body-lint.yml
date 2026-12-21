@@ -1,39 +1,87 @@
 name: PR Body Lint
 
-# Report-only caller for the fleet reusable PR body linter (RM #2427).
-# pull_request_target runs the trusted default-branch workflow copy and must
-# not check out or execute PR head code in this file.
-# Closes-link check (#16925): requested report-only via enforce_closes below.
-# At this pin the reusable still checks its validator source out at 385c85bc,
-# which predates shared_scripts/pr_closes_check.py, so the step skips with a
-# warning and evaluates no title. The recorded parser contract and the
-# remediation live in tests/fixtures/ci/pr_closes_check_contract.json
-# (`validator_checkout`); bumping that ref is a Repository_Management change.
-# The reusable exempts chore:/docs:/ci:/meta: and no-ops on merge_group once
-# the parser is reachable; this caller never triggers on merge_group.
-# Flipping enforce_closes to true stays a separate owner-gated step, and the
-# caller must re-pin and drop this skip note when RM lands the bump.
+# Report-only PR body lint (RM #2427, #16925), run from this repository's own
+# base commit. The fleet reusable lives in the private Repository_Management,
+# which GitHub will not expand into a public run, so the linter is vendored
+# into shared_scripts/ and executed from the trusted BASE revision: this job
+# never checks out or runs PR head code. PR title/body/labels/author arrive
+# through `env:` and are parsed as data. Every verdict is a warning plus a job
+# summary line; making the closes-link check required stays owner-gated.
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
+      - synchronize
+      - reopened
+      # a waiver label change must re-lint instead of keeping the old verdict
+      - labeled
+      - unlabeled
+      - ready_for_review
+  merge_group:
 
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
 
 concurrency:
-  group: pr-body-lint-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-body-lint-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
-    uses: D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml@4124237d25c8e16b8a92f1a6243400769b5337fe
-    with:
-      pr_number: ${{ github.event.pull_request.number }}
-      repo_owner: ${{ github.event.repository.owner.login }}
-      repo_name: ${{ github.event.repository.name }}
-      enforce_closes: false
+    name: PR Body Lint
+    # Fork PRs never run on the self-hosted fleet (RM#1989), and merge_group
+    # has no PR body to lint.
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      github.event_name == 'pull_request'
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Report closing-reference validation
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if ! python3 -c "import shared_scripts.pr_closing_ref" 2>/dev/null; then
+            echo "::warning::shared_scripts.pr_closing_ref is not on the base branch yet; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -m shared_scripts.pr_closing_ref | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Report closes-link check (feat/fix PRs)
+        env:
+          ENFORCE_CLOSES: "false"
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY_JSON: ${{ toJSON(github.event.pull_request.body || '') }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if ! python3 -c "import shared_scripts.pr_closes_check" 2>/dev/null; then
+            echo "::warning::shared_scripts.pr_closes_check is not on the base branch yet; report-only skip" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -m shared_scripts.pr_closes_check | tee -a "$GITHUB_STEP_SUMMARY"
+  merge-group-noop:
+    name: PR Body Lint (merge_group no-op)
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      github.event_name == 'merge_group'
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: No-op on merge_group
+        run: echo "merge_group no-op success"

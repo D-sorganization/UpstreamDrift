@@ -9,12 +9,15 @@ owners validate low-risk removals.
 ## Security Audit: `pull_request_target` Workflows (Issue #5915)
 
 Audited 2026-10-24 (RM `docs/security/public-repo-exposure-audit-2026-10.md`).
-One workflow uses `pull_request_target`:
+No workflow uses `pull_request_target`; the last one was retired in #16960.
 
-**`pr-body-lint.yml`** — trigger covers `opened/edited`. The job calls the
-SHA-pinned `Repository_Management` reusable workflow with read-only permissions
-and `report_only: true`; this caller file does not check out PR head code. ✅ Safe
-(report-only; RM #2427).
+**`pr-body-lint.yml`** — triggers on `pull_request` (plus `merge_group`, where it
+is an explicit no-op job). It checks out only the PR **base** commit
+(`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
+that trusted tree, so PR head code never executes; PR title, body, labels and
+author reach the step as `env:` data. Read-only `contents` permission, no secrets,
+and every verdict is a warning, never a failing check. ✅ Safe (report-only;
+RM #2427, #16960).
 
 **`anti-phantom-merge.yml`** — uses `pull_request` only (including `labeled` /
 `unlabeled`). It checks out trusted **base** SHA only and reads PR files/commits via
@@ -100,7 +103,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | pdf-size-guard.yml                   | pull_request                                              | @docs     | contents: read                                              | KEEP: PDF signature and repository-boundary guard.                                                     | n/a                      |
 | pr-size-gate.yml                     | pull_request/merge_group                                  | @infra    | contents: read / pull-requests: write                       | KEEP: advisory PR changed-line report vs 500 reference; notices/warnings, optional ``size:large`` label (#14741, RD #4118). | n/a                      |
 | pr-auto-labeler.yml                  | pull_request                                              | @triage   | pull-requests: write                                        | KEEP: PR labeling.                                                                                     | n/a                      |
-| pr-body-lint.yml                     | pull_request_target                                       | @infra    | contents/issues/pull-requests: read                         | KEEP: report-only PR body closing-reference lint (RM #2427); does not block merge.                     | n/a                      |
+| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents: read                                              | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); does not block merge. | n/a                      |
 | quality-gate.yml                     | pull_request/workflow_dispatch                            | @core     | contents: read                                              | KEEP: blocking repo-wide Law-of-Demeter ratchet for production `src/` Python code.                     | n/a                      |
 | realtime-soak.yml                    | workflow_dispatch/schedule                                | @realtime | contents: read                                              | KEEP: nightly/manual Rust realtime WebSocket soak validation (#5235).                                  | n/a                      |
 | release.yml                          | push                                                      | @release  | contents: read; job-scoped release/attest                   | KEEP: exact-main companion artifacts and draft-first verified tag releases.                            | n/a                      |

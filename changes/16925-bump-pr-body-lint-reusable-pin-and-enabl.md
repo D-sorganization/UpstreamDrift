@@ -1,7 +1,7 @@
 ---
 issue: 16925
-summary: "Bump PR body lint reusable pin and enable closes-link check report-only"
+summary: "Replace the private reusable PR body lint call with a vendored base-commit caller"
 dl_state: "in_review"
-next_step: "RM must bump the reusable validator checkout ref to >=4f709454 and UD re-pin; then owner-gated flip to required after baseline."
+next_step: "Vendor shared_scripts/pr_closing_ref.py and shared_scripts/pr_closes_check.py onto main, then a real run must report verdicts (including a negative case) before #16925 closes; the owner-gated flip to required follows the measured baseline."
 branch: "feat/upstreamdrift-16925-slice-3044"
 ---

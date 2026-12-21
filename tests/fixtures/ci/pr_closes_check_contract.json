@@ -1,8 +1,8 @@
 {
-  "description": "Closes-link contract cases recorded by running the Repository_Management parser shared_scripts/pr_closes_check.py (issue #16925, RM #3281). Regenerate by replaying each case through evaluate_closes_link at the pinned source.",
+  "description": "Closes-link contract cases recorded by running the Repository_Management parser shared_scripts/pr_closes_check.py (issue #16925, RM #3281). Regenerate by replaying each case through evaluate_closes_link at the recorded source. UpstreamDrift's caller (.github/workflows/pr-body-lint.yml) runs vendored shared_scripts modules from the PR base commit instead: a public repository cannot expand a private reusable workflow (#16960).",
   "provenance": {
-    "reusable_workflow": "D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml",
-    "reusable_pin": "4124237d25c8e16b8a92f1a6243400769b5337fe",
+    "recorded_from_repository": "D-sorganization/Repository_Management",
+    "recorded_from_commit": "4124237d25c8e16b8a92f1a6243400769b5337fe",
     "parser_path": "shared_scripts/pr_closes_check.py",
     "parser_source_ref": "4124237d25c8e16b8a92f1a6243400769b5337fe",
     "parser_blob_sha": "984f03e92251a048edc9b71f218ef1d59da938b0",
@@ -10,9 +10,9 @@
     "recorded": "2026-12-20"
   },
   "validator_checkout": {
-    "ref_in_reusable_at_pin": "385c85bcccc8011b948f998309d6982857225052",
+    "ref_in_reusable_at_recorded_commit": "385c85bcccc8011b948f998309d6982857225052",
     "parser_present_at_ref": false,
-    "note": "The reusable at the pin checks out its validator at a ref that predates pr_closes_check.py, so the closes-link step skips with a warning. Needed in Repository_Management: bump that checkout ref to 4f70945452a4e6843b12310d1c4dcc46e760999e or later, then re-pin this caller to the commit that makes that bump."
+    "note": "The reusable at the recorded commit checks its validator out at a ref that predates pr_closes_check.py, so that run only emitted a report-only skip. UpstreamDrift no longer calls it (#16960); the follow-up that vendors shared_scripts/pr_closing_ref.py and shared_scripts/pr_closes_check.py onto this main branch is what makes #16925 produce a real verdict, and these cases are its acceptance contract."
   },
   "exempt_prefixes": [
     "chore",

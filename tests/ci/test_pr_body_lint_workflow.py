@@ -1,4 +1,4 @@
-"""Contracts for the report-only PR body lint reusable caller (RM #2427, #16925)."""
+"""Contracts for the report-only PR body lint caller (#16960, RM #2427, #16925)."""
 
 from __future__ import annotations
 
@@ -19,15 +19,18 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pr-body-lint.yml"
-# Recorded output of the pinned Repository_Management closes-link parser.
+# Recorded output of the Repository_Management closes-link parser.
 CONTRACT_FIXTURE = (
     REPO_ROOT / "tests" / "fixtures" / "ci" / "pr_closes_check_contract.json"
 )
-# A public action pin, not a credential. Do not add `pragma: allowlist
+# Repository_Management commit the contract was recorded from. It is
+# provenance, not a call target: UpstreamDrift is public and GitHub will not
+# expand a private reusable workflow into its runs.
+# A public commit SHA, not a credential. Do not add `pragma: allowlist
 # secret`: `detect-secrets scan --only-allowlisted` disables the allowlist
 # filter to verify pragma'd lines, so a pragma here turns the public SHA
 # into a reported finding and fails the whole-tree merge_group step.
-PINNED_SHA = "4124237d25c8e16b8a92f1a6243400769b5337fe"
+RM_RECORDING_SHA = "4124237d25c8e16b8a92f1a6243400769b5337fe"
 # The issue (#16925) names these prefixes explicitly.
 REQUIRED_EXEMPT_PREFIXES = ("chore", "docs", "ci", "meta")
 
@@ -62,53 +65,253 @@ def _cases(contract: dict[str, Any], *, merge_group: bool) -> list[dict[str, Any
     return [c for c in contract["cases"] if c["is_merge_group"] is merge_group]
 
 
-def test_pr_body_lint_is_a_report_only_pull_request_target_caller() -> None:
-    workflow = _load_workflow()
-    target = _triggers(workflow)["pull_request_target"]
-    _require(set(target["types"]) == {"opened", "edited"}, "unexpected types")
-    _require(
-        workflow["permissions"]
-        == {"contents": "read", "issues": "read", "pull-requests": "read"},
-        "permissions must stay read-only",
-    )
+# --- Caller shape (the #16960 fix) -----------------------------------------
+#
+# UpstreamDrift is a PUBLIC repository and the Repository_Management reusable is
+# private, so GitHub refuses the call before it creates a single job: run
+# 50727653955 completed with jobs = 0 and no logs to read. `pull_request_target`
+# is additionally restricted on public repos. The supported shape (Tools #6472,
+# Runner_Dashboard #5203) is a vendored linter executed from the trusted BASE
+# commit under a plain `pull_request` trigger. These tests pin that shape.
+
+WORKFLOWS_DIR = WORKFLOW.parent
+PRIVATE_RM_PATH = "D-sorganization/Repository_Management"
+BASE_CHECKOUT_REF = "${{ github.event.pull_request.base.sha }}"
+#: Modules the follow-up vendoring PR must add; the caller stays report-only
+#: until they exist on the base branch, so their absence must be visible.
+VENDORED_MODULES = ("shared_scripts.pr_closing_ref", "shared_scripts.pr_closes_check")
+#: PR fields the caller hands to the vendored lint modules as data.
+PR_DATA_ENV = ("PR_TITLE", "PR_BODY_JSON", "PR_LABELS_JSON", "PR_AUTHOR")
+
+
+def _lint_job(workflow: dict[Any, Any]) -> dict[Any, Any]:
     job = workflow["jobs"]["lint"]
-    _require("runs-on" not in job, "caller must not define runs-on")
-    _require(PINNED_SHA in str(job["uses"]), "reusable pin drifted")
-    _require(
-        set(job["with"]) == {"pr_number", "repo_owner", "repo_name", "enforce_closes"},
-        f"unexpected inputs: {sorted(job['with'])}",
-    )
-    # Closes-link check (#16925) stays report-only until the baseline is
-    # measured; flipping to required is a separate owner-gated step.
-    enforce = job["with"]["enforce_closes"]
-    _require(type(enforce) is bool and enforce is False, "enforce_closes must be false")
-    _require(
-        "steps" not in job,
-        "a reusable-call job cannot run steps, so it cannot check out PR code",
-    )
-    _require(
-        "actions/checkout" not in WORKFLOW.read_text(encoding="utf-8").lower(),
-        "caller must not check out PR code",
-    )
+    _require(isinstance(job, dict), "lint job must be a mapping")
+    return job
 
 
-def test_pr_body_lint_never_runs_on_merge_group() -> None:
+def _steps(job: dict[Any, Any]) -> list[dict[Any, Any]]:
+    steps: list[Any] = job.get("steps") or []
+    _require(bool(steps), "lint job must run steps, not a reusable call")
+    return [s for s in steps if isinstance(s, dict)]
+
+
+def _run_blocks(workflow: dict[Any, Any]) -> list[str]:
+    blocks: list[str] = []
+    for job in workflow["jobs"].values():
+        for step in (job or {}).get("steps") or []:
+            if isinstance(step, dict) and "run" in step:
+                blocks.append(str(step["run"]))
+    _require(bool(blocks), "every workflow must contain at least one run step")
+    return blocks
+
+
+def test_caller_does_not_reference_the_private_reusable_workflow() -> None:
+    """A public repo cannot expand a private reusable; nothing may reference it."""
+    _require(
+        PRIVATE_RM_PATH not in WORKFLOW.read_text(encoding="utf-8"),
+        f"caller must not name {PRIVATE_RM_PATH}: the call dies with zero jobs",
+    )
+    for job_id, job in _load_workflow()["jobs"].items():
+        _require(
+            "uses" not in job,
+            f"job {job_id} must run steps locally, not call a reusable workflow",
+        )
+
+
+def test_caller_triggers_on_pull_request_never_pull_request_target() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
     on = _triggers(_load_workflow())
-    # merge_group payloads carry no PR body; the check must be a no-op
-    # there (handled inside the reusable), never a trigger here.
-    _require("merge_group" not in on, "caller must not trigger on merge_group")
-    _require(set(on) == {"pull_request_target"}, f"unexpected triggers: {set(on)}")
+    _require(
+        "pull_request_target" not in text,
+        "pull_request_target must be gone: it runs the base workflow copy against "
+        "PR-head data and is restricted on public repositories",
+    )
+    _require(
+        set(on["pull_request"]["types"])
+        == {
+            "opened",
+            "edited",
+            "synchronize",
+            "reopened",
+            "labeled",
+            "unlabeled",
+            "ready_for_review",
+        },
+        "waiver label changes and ready_for_review must re-lint",
+    )
 
 
-def test_contract_fixture_was_recorded_at_the_caller_pin() -> None:
+def test_caller_reads_pr_data_from_env_not_shell_interpolation() -> None:
+    """The PR body is untrusted text; it may only reach the step as env data."""
+    workflow = _load_workflow()
+    for block in _run_blocks(workflow):
+        _require(
+            "${{" not in block,
+            f"run block interpolates workflow context into a shell command: {block!r}",
+        )
+    for step in _steps(_lint_job(workflow)):
+        if "run" not in step:
+            continue
+        env = step.get("env") or {}
+        _require(
+            set(PR_DATA_ENV) <= set(env),
+            f"step {step.get('name')!r} must pass PR fields via env:, got {sorted(env)}",
+        )
+        for key in PR_DATA_ENV:
+            _require(
+                "github.event.pull_request." in str(env[key]),
+                f"{key} must come from the event payload, got {env[key]!r}",
+            )
+
+
+def test_caller_checks_out_only_the_trusted_base_revision() -> None:
+    workflow = _load_workflow()
+    text = WORKFLOW.read_text(encoding="utf-8")
+    checkouts = [
+        step
+        for step in _steps(_lint_job(workflow))
+        if "actions/checkout" in str(step.get("uses", ""))
+    ]
+    _require(len(checkouts) == 1, "the lint job needs exactly one checkout")
+    with_args = checkouts[0].get("with") or {}
+    _require(
+        with_args.get("ref") == BASE_CHECKOUT_REF,
+        "checkout must be pinned to the PR base sha, never the head",
+    )
+    _require(
+        with_args.get("persist-credentials") is False,
+        "checkout must not leave write credentials in the workspace",
+    )
+    _require(
+        "head.sha" not in text and "github.head_ref" not in text,
+        "the caller must never check out PR head code",
+    )
+
+
+def test_caller_is_read_only_and_hands_over_no_secrets() -> None:
+    workflow = _load_workflow()
+    _require(
+        workflow["permissions"] == {"contents": "read"},
+        "a vendored caller needs contents: read and nothing else",
+    )
+    _require(
+        "secrets." not in WORKFLOW.read_text(encoding="utf-8"),
+        "report-only lint must not receive any secret, including the job token",
+    )
+
+
+def test_absent_vendored_module_is_a_visible_skip_never_a_silent_pass() -> None:
+    """Until the linter is vendored, the honest output is a warning, not a tick."""
+    workflow = _load_workflow()
+    blocks = _run_blocks(workflow)
+    lint_runs = "\n".join(
+        str(step["run"]) for step in _steps(_lint_job(workflow)) if "run" in step
+    )
+    for module in VENDORED_MODULES:
+        _require(module in lint_runs, f"caller must run the vendored {module}")
+    for block in blocks:
+        if "exit 0" not in block:
+            continue
+        _require(
+            "::warning::" in block and "$GITHUB_STEP_SUMMARY" in block,
+            f"a skip branch must annotate and write a summary line: {block!r}",
+        )
+
+
+def test_caller_stays_report_only_like_enforce_closes_false() -> None:
+    """Flipping the closes-link check to required is an owner-gated step (#16925)."""
+    workflow = _load_workflow()
+    for block in _run_blocks(workflow):
+        _require(
+            "exit 1" not in block and "::error::" not in block,
+            f"report-only caller must never fail the run: {block!r}",
+        )
+    declared = [
+        (step.get("env") or {})["ENFORCE_CLOSES"]
+        for step in _steps(_lint_job(workflow))
+        if "run" in step and "ENFORCE_CLOSES" in (step.get("env") or {})
+    ]
+    _require(bool(declared), "the caller must state ENFORCE_CLOSES explicitly")
+    _require(
+        all(str(value).lower() == "false" for value in declared),
+        f"enforcement must stay off, got {declared}",
+    )
+    # Binding the flag to the recorded state: with no parser this repository can
+    # actually run, required mode would only manufacture red checks.
+    checkout = _load_contract()["validator_checkout"]
+    vendored = all(
+        (REPO_ROOT / "shared_scripts" / name).is_file()
+        for name in ("pr_closing_ref.py", "pr_closes_check.py")
+    )
+    if not (checkout["parser_present_at_ref"] or vendored):
+        _require(
+            declared == ["false"] * len(declared),
+            "no reachable parser: ENFORCE_CLOSES cannot be true yet",
+        )
+
+
+def test_merge_group_reports_a_no_op_success() -> None:
+    """Merge-queue behaviour must stay unchanged: a job, not a zero-job run."""
+    workflow = _load_workflow()
+    on = _triggers(workflow)
+    _require("merge_group" in on, "the check must still report inside the merge queue")
+    noop_ids = [
+        job_id
+        for job_id, job in workflow["jobs"].items()
+        if "merge_group" in str((job or {}).get("if", ""))
+    ]
+    _require(len(noop_ids) == 1, f"exactly one merge_group job expected: {noop_ids}")
+    noop = workflow["jobs"][noop_ids[0]]
+    _require(
+        "timeout-minutes" in noop and int(noop["timeout-minutes"]) <= 1,
+        "the no-op job must be cheap",
+    )
+    _require(
+        not any(
+            "actions/checkout" in str(step.get("uses", ""))
+            for step in noop.get("steps") or []
+        ),
+        "merge_group has no PR body to lint, so it must not check anything out",
+    )
+    _require(
+        "no-op success" in " ".join(str(s.get("run", "")) for s in noop["steps"]),
+        "the merge_group job must announce that it is a no-op",
+    )
+    _require(
+        "github.event_name == 'pull_request'" in str(_lint_job(workflow).get("if", "")),
+        "the lint job must be gated to pull_request so merge_group never lints",
+    )
+
+
+def test_caller_passes_the_fleet_workflow_gates() -> None:
+    """Reuse the repo's own gates instead of restating their rules here."""
+    from scripts.ci.audit_workflow_cancellation_semantics import audit_workflow_file
+    from scripts.fork_pr_runner_guard import find_violations
+
+    data = _load_workflow()
+    _require(
+        audit_workflow_file(WORKFLOW, data) == [],
+        "cancel-in-progress must stay PR-scoped once merge_group is a trigger",
+    )
+    violations = [
+        line for line in find_violations(WORKFLOWS_DIR) if WORKFLOW.name in line
+    ]
+    _require(
+        violations == [],
+        f"fork PRs must not reach a self-hosted runner: {violations}",
+    )
+
+
+def test_contract_fixture_is_bound_to_its_recorded_source() -> None:
     provenance = _load_contract()["provenance"]
     _require(
-        provenance["reusable_pin"] == PINNED_SHA,
-        "re-record pr_closes_check_contract.json when the reusable pin moves",
+        provenance["recorded_from_commit"] == RM_RECORDING_SHA,
+        "re-record pr_closes_check_contract.json when the recorded source moves",
     )
     _require(
-        provenance["parser_source_ref"] == PINNED_SHA,
-        "fixture must be recorded from the parser at the pinned ref",
+        provenance["parser_source_ref"] == RM_RECORDING_SHA,
+        "fixture must be recorded from the parser at that commit",
     )
     # The replay proves source identity against this blob; a blank or short
     # value would silently switch that guard off.
@@ -159,39 +362,29 @@ def test_feat_fix_prs_without_closing_link_are_reported() -> None:
     )
 
 
-def test_enforcement_stays_off_while_pinned_validator_lacks_the_parser() -> None:
-    # The reusable errors when enforce_closes is true and the validator ref
-    # has no pr_closes_check.py, so enforcement must wait for the RM bump.
-    checkout = _load_contract()["validator_checkout"]
-    enforce = _load_workflow()["jobs"]["lint"]["with"]["enforce_closes"]
-    if checkout["parser_present_at_ref"] is False:
-        _require(enforce is False, "cannot enforce: validator ref lacks the parser")
+def test_contract_fixture_describes_the_vendored_caller() -> None:
+    """The recorded guidance must match the caller that runs today.
 
-
-def test_caller_documents_the_recorded_validator_checkout_state() -> None:
-    """The caller comment must match what the pinned reusable can do.
-
-    Review 6431147207 (finding 1) read the old comment as "the reusable
-    exempts chore:/docs:/ci:/meta: today". At this pin the reusable still
-    checks out a validator ref that predates the parser, so the step emits
-    only a report-only skip; the comment has to say so until RM bumps it.
+    Review 6431147207 accepted the caller because its notes described what the
+    pinned reusable really did. Once the reusable call is gone (#16960), any
+    text that still tells this repository to re-pin a caller pin is stale and
+    would send the next lane back down the zero-job path.
     """
-    checkout = _load_contract()["validator_checkout"]
-    text = WORKFLOW.read_text(encoding="utf-8")
+    contract = _load_contract()
+    fixture_text = CONTRACT_FIXTURE.read_text(encoding="utf-8").lower()
+    workflow_text = WORKFLOW.read_text(encoding="utf-8").lower()
     _require(
-        checkout["ref_in_reusable_at_pin"][:8] in text,
-        "caller must name the stale validator ref it is describing",
+        "re-pin this caller" not in fixture_text,
+        "fixture still instructs a reusable re-pin this caller no longer has",
     )
-    if checkout["parser_present_at_ref"]:
-        _require(
-            "skips" not in text.lower(),
-            "drop the validator skip note once the pin carries the parser",
-        )
-    else:
-        _require(
-            "skips" in text.lower(),
-            "caller must state that the closes-link step skips at this pin",
-        )
+    _require(
+        "vendors" in contract["validator_checkout"]["note"],
+        "fixture must point at the vendoring follow-up that makes #16925 real",
+    )
+    _require(
+        "pull_request_target" not in workflow_text,
+        "caller text must not describe pull_request_target behaviour",
+    )
 
 
 def test_contract_fixture_replays_against_pinned_parser(
