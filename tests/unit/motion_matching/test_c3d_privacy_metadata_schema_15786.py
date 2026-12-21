@@ -593,11 +593,15 @@ def test_capture_dir_errors_do_not_echo_the_raw_path(
                 raise AssertionError(f"resolver diagnostics leaked {needle!r}: {text}")
         if "CAPTURE_DATA_DIR" not in str(info.value):
             raise AssertionError("resolver diagnostic lost the variable name")
-        if info.value.detail.kind not in ("str", "PosixPath"):
-            raise AssertionError(
-                f"expected typed kind for the raw value: {info.value.detail!r}"
-            )
-    if uri_info.value.detail.kind != "str":
+        detail = info.value.detail
+        if not isinstance(detail, mod.RedactedValueDetail):
+            raise AssertionError(f"expected typed value detail, got {detail!r}")
+        if detail.kind not in ("str", "PosixPath"):
+            raise AssertionError(f"expected typed kind for the raw value: {detail!r}")
+    uri_detail = uri_info.value.detail
+    if not isinstance(uri_detail, mod.RedactedValueDetail):
+        raise AssertionError(f"expected typed value detail, got {uri_detail!r}")
+    if uri_detail.kind != "str":
         raise AssertionError("the file:// branch lost its typed value detail")
 
 
