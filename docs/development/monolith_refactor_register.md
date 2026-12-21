@@ -114,6 +114,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1020 | `src/tools/bunker_shot_gui/render3d_vtk.py` |
 | 1018 | `src/tools/bunker_shot_gui/widgets.py` |
 | 1017 | `src/shared/python/shadow_tracker/contracts.py` |
+| 1016 | `src/shared/python/motion_matching/c3d_privacy_metadata_schema.py` |
 | 1016 | `src/tools/native_viewer_export/overlay.py` |
 | 1015 | `src/shared/python/motion_matching/gs3dx_variants.py` |
 | 1011 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
@@ -163,6 +164,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 936 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
+| 932 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 924 | `src/research/differentiable/engine.py` |
 | 923 | `src/tools/bunker_shot_gui/export.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
@@ -171,7 +173,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 913 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
 | 912 | `src/tools/model_explorer/gui.py` |
 | 911 | `src/tools/qc_gates/pixel_flicker_gate.py` |
-| 909 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |
 | 907 | `src/shared/python/model_appearance/body_meshes.py` |
 | 907 | `src/unreal_integration/mesh_loader.py` |
