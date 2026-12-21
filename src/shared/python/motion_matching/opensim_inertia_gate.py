@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 
@@ -21,6 +21,15 @@ from src.shared.python.contracts import ensure, require
 
 MAX_SI_MAGNITUDE: float = 1.0e150
 SYM_ATOL_KGM2: float = 1.0e-12
+# Non-widening maxima for caller-supplied verifier tolerances (#16988). Left
+# unbounded, the verifier proved only that the caller was generous: the audit
+# probe passed rtol=atol=1e6 and a forged mass verified clean.
+MAX_VERIFIER_RTOL: float = 1.0e-6
+MAX_VERIFIER_ATOL_KGM2: float = 1.0e-9
+# Dimensionless numerical tolerance on the triangle inequality, applied
+# relative to lam[2] (kg*m^2), so STRICT_TRIANGLE_REL_MIN * lam[2] is in
+# kg*m^2. It bounds floating-point roundoff in the deficit; it is not a
+# physical-validity bound.
 STRICT_TRIANGLE_REL_MIN: float = 1.0e-12
 DEFAULT_EVENT_LIMITS_M: tuple[tuple[str, float], ...] = (
     ("address", 0.012),
@@ -34,6 +43,7 @@ _MAX_PEAK_M = 0.060
 _MAX_DEPTH = 8
 _SCALE_MIN = 0.5
 _SCALE_MAX = 2.0
+_LONG_AXES: tuple[str, str, str] = ("x", "y", "z")
 
 
 class OpenSimInertiaGateError(ValueError):
@@ -131,21 +141,36 @@ def _freeze(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def _long_axis_index(axis: object) -> int:
+    if not isinstance(axis, str) or axis not in _LONG_AXES:
+        raise InertiaNumericHygieneError(
+            f"long_axis must be one of {_LONG_AXES}, got {axis!r}"
+        )
+    return _LONG_AXES.index(axis)
+
+
 @dataclass(frozen=True, slots=True)
 class SegmentInertiaSpec:
-    """Reference (unscaled) segment. Arrays are copied and frozen."""
+    """Reference (unscaled) segment. Arrays are copied and frozen.
+
+    ``length_m`` is the segment extent along ``long_axis`` (default ``"z"``), so
+    scaling multiplies it by the scale factor of that axis, not always by
+    ``s[2]`` (#16985).
+    """
 
     name: str
     mass_kg: float
     length_m: float
     com_m: np.ndarray
     inertia_com_kgm2: np.ndarray
+    long_axis: Literal["x", "y", "z"] = "z"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "com_m", _array(self.com_m, (3,)))
         object.__setattr__(
             self, "inertia_com_kgm2", _array(self.inertia_com_kgm2, (3, 3))
         )
+        _long_axis_index(self.long_axis)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,11 +197,32 @@ class ScaledSegmentRecord:
 
 @dataclass(frozen=True, slots=True)
 class ScaledInertiaBundle:
+    """Scaled segments plus the whole-body aggregate (#16985).
+
+    ``model_com_m`` is the mass-weighted COM of the scaled segments,
+    ``model_com_drift_m`` is that COM minus the reference (unscaled) model COM,
+    and ``model_inertia_com_kgm2`` is the whole-body inertia about
+    ``model_com_m``. The aggregate is required: a bundle cannot be built without
+    it, and a non-finite or misshaped value is refused rather than stored.
+    """
+
     segments: tuple[ScaledSegmentRecord, ...]
     total_mass_kg: float
     density_factor: float
     frame_id: str
     receipt_sha256: str
+    model_com_m: np.ndarray
+    model_com_drift_m: np.ndarray
+    model_inertia_com_kgm2: np.ndarray
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "model_com_m", _array(self.model_com_m, (3,)))
+        object.__setattr__(
+            self, "model_com_drift_m", _array(self.model_com_drift_m, (3,))
+        )
+        object.__setattr__(
+            self, "model_inertia_com_kgm2", _array(self.model_inertia_com_kgm2, (3, 3))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +252,22 @@ class MarkerGateVerdict:
 def validate_inertia_realizability(
     mass_kg: float, length_m: float, inertia_com_kgm2: object
 ) -> tuple[float, float, float]:
-    """Return sorted principal moments, enforcing SPD + strict triangle inequality."""
+    """Return sorted principal moments, enforcing SPD + triangle inequality.
+
+    The tensor is required to be symmetric positive definite with sorted
+    principal moments; no exact axis of symmetry or exact rotational behaviour
+    is assumed. The exact statement is the perpendicular-axis equality
+    ``lam[0] + lam[1] == lam[2]`` (real arithmetic; exact in double precision
+    for dyadic moments such as ``diag(1, 1, 2)`` or ``diag(1, 2, 3)``, not for
+    decimal ones: ``0.10 + 0.20 != 0.30``). The accept rule is a tolerance
+    comparison, ``deficit >= -STRICT_TRIANGLE_REL_MIN * lam[2]`` with
+    ``deficit = (lam[0] + lam[1]) - lam[2]``; the code never tests float ``==``.
+    ``STRICT_TRIANGLE_REL_MIN`` is a numerical roundoff bound, not a
+    physical-validity bound, so passing it does not prove a physical law.
+    Whether a near-edge value lands inside or outside the band after rounding
+    is an empirical observation, pinned by tests at several magnitudes
+    (#16982).
+    """
     mass = _scalar(mass_kg)
     length = _scalar(length_m)
     tensor = _array(inertia_com_kgm2, (3, 3))
@@ -218,9 +279,10 @@ def validate_inertia_realizability(
     with np.errstate(over="raise", invalid="raise"):
         eig = np.linalg.eigvalsh(tensor)
     lam = tuple(float(v) for v in eig)
-    if lam[0] <= 0.0 or (lam[0] + lam[1]) - lam[2] <= STRICT_TRIANGLE_REL_MIN * lam[2]:
+    deficit = (lam[0] + lam[1]) - lam[2]
+    if lam[0] <= 0.0 or deficit < -STRICT_TRIANGLE_REL_MIN * lam[2]:
         raise InertiaPhysicalRealizabilityError(
-            "principal moments violate strict triangle inequality"
+            "principal moments violate triangle inequality"
         )
     ensure(lam[0] > 0.0 and lam[0] <= lam[1] <= lam[2], "sorted positive moments")
     return cast("tuple[float, float, float]", lam)
@@ -238,6 +300,15 @@ def _scaled_inertia(
 def _steiner(inertia_com: np.ndarray, mass: float, com: np.ndarray) -> np.ndarray:
     term = float(com @ com) * np.eye(3) - np.outer(com, com)
     return _freeze(0.5 * ((inertia_com + mass * term) + (inertia_com + mass * term).T))
+
+
+def _steiner_to_com(
+    inertia_origin: np.ndarray, mass: float, com: np.ndarray
+) -> np.ndarray:
+    """Second Steiner step: move an about-origin inertia to ``com``."""
+    term = float(com @ com) * np.eye(3) - np.outer(com, com)
+    shifted = inertia_origin - mass * term
+    return _freeze(0.5 * (shifted + shifted.T))
 
 
 def _frame_units(
@@ -319,7 +390,8 @@ def scale_segments_mass_inertia(
             ScaledSegmentRecord(
                 name=ref.name,
                 mass_kg=mass,
-                length_m=float(ref.length_m) * float(s[2]),
+                length_m=float(ref.length_m)
+                * float(s[_long_axis_index(ref.long_axis)]),
                 scale_xyz=(float(s[0]), float(s[1]), float(s[2])),
                 com_m=com,
                 inertia_com_kgm2=inertia_com,
@@ -332,6 +404,19 @@ def scale_segments_mass_inertia(
             "scaled masses do not conserve target mass"
         )
     ensure(abs(total - target) <= 1e-9 * target, "mass conservation")
+    ref_moment = np.zeros(3, dtype=np.float64)
+    ref_mass = 0.0
+    for ref in refs:
+        ref_mass += float(ref.mass_kg)
+        ref_moment += float(ref.mass_kg) * np.asarray(ref.com_m, dtype=np.float64)
+    scaled_moment = np.zeros(3, dtype=np.float64)
+    origin_inertia = np.zeros((3, 3), dtype=np.float64)
+    for record in records:
+        scaled_moment += record.mass_kg * record.com_m
+        origin_inertia += record.inertia_origin_kgm2
+    model_com = _array(scaled_moment / total, (3,))
+    model_com_drift = _array(model_com - ref_moment / ref_mass, (3,))
+    model_inertia = _array(_steiner_to_com(origin_inertia, total, model_com), (3, 3))
     payload = [
         [
             r.name,
@@ -347,7 +432,16 @@ def scale_segments_mass_inertia(
     receipt = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return ScaledInertiaBundle(tuple(records), total, alpha, frame_id, receipt)
+    return ScaledInertiaBundle(
+        tuple(records),
+        total,
+        alpha,
+        frame_id,
+        receipt,
+        model_com_m=model_com,
+        model_com_drift_m=model_com_drift,
+        model_inertia_com_kgm2=model_inertia,
+    )
 
 
 def verify_scaled_segment_consistency(
@@ -358,7 +452,12 @@ def verify_scaled_segment_consistency(
     rtol: float = 1.0e-9,
     atol_kgm2: float = 1.0e-12,
 ) -> None:
-    """Recompute the expected record from ``ref``; forged fields fail closed."""
+    """Recompute the expected record from ``ref``; forged fields fail closed.
+
+    ``rtol``/``atol_kgm2`` are bounded at this entry point: a caller cannot widen
+    them past :data:`MAX_VERIFIER_RTOL` / :data:`MAX_VERIFIER_ATOL_KGM2`, so an
+    oversized tolerance cannot make a forged record verify (#16988).
+    """
     alpha = _scalar(density_factor)
     rt = _scalar(rtol)
     atol = _scalar(atol_kgm2)
@@ -366,6 +465,8 @@ def verify_scaled_segment_consistency(
         raise InertiaPhysicalRealizabilityError("density_factor must be positive")
     if rt < 0.0 or atol < 0.0:
         raise InertiaNumericHygieneError("rtol/atol must be non-negative")
+    if rt > MAX_VERIFIER_RTOL or atol > MAX_VERIFIER_ATOL_KGM2:
+        raise InertiaNumericHygieneError("rtol/atol exceed non-widening maxima")
     validate_inertia_realizability(ref.mass_kg, ref.length_m, ref.inertia_com_kgm2)
     if cand.name != ref.name:
         raise InertiaScalingConsistencyError("segment name mismatch")
@@ -391,7 +492,7 @@ def verify_scaled_segment_consistency(
         math.isclose(float(cand.mass_kg), exp_mass, rel_tol=rt, abs_tol=atol)
         and math.isclose(
             float(cand.length_m),
-            float(ref.length_m) * float(scale[2]),
+            float(ref.length_m) * float(scale[_long_axis_index(ref.long_axis)]),
             rel_tol=rt,
             abs_tol=atol,
         )

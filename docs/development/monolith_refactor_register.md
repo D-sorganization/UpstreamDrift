@@ -163,6 +163,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 936 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
+| 932 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 924 | `src/research/differentiable/engine.py` |
 | 923 | `src/tools/bunker_shot_gui/export.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
@@ -171,7 +172,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 913 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
 | 912 | `src/tools/model_explorer/gui.py` |
 | 911 | `src/tools/qc_gates/pixel_flicker_gate.py` |
-| 909 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |
 | 907 | `src/shared/python/model_appearance/body_meshes.py` |
 | 907 | `src/unreal_integration/mesh_loader.py` |
@@ -181,6 +181,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 896 | `src/bunkershot3d/solvers/mpm/ballreach.py` |
 | 896 | `src/launchers/launcher_layout_manager.py` |
 | 892 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/2D GUI/visualization/SkeletonPlotter.m` |
+| 892 | `src/motion_capture/rig/wrist_imu/session_run.py` |
 | 890 | `src/shared/python/sidekick/process_calculators/scrubber_calculator.py` |
 | 889 | `src/bunkershot3d/io/schema.py` |
 | 889 | `src/motion_capture/opencap_ingest/augmenter.py` |

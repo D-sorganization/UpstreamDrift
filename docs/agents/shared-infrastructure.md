@@ -63,4 +63,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Flight and Rollout Unit Gate
 3. [Part 3: AffineDrift Comparison Fixtures](shared-infrastructure/part-03-affinedrift-comparison-fixtures.md)
    - AffineDrift Comparison Fixtures
+   - Support Polygon Geometry
    - CI Runner Routing Evaluator
