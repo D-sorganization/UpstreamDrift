@@ -794,6 +794,90 @@ def test_segment_partition_provenance_is_declared_and_guarded() -> None:
         dataclasses.replace(base, segment_partition_id=untyped_none)
 
 
+def test_named_partition_rejects_masses_it_did_not_produce() -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    masses = list(base.segment_masses_kg)
+    moved = masses[0] * 0.5
+    masses[0] -= moved
+    masses[1] += moved
+    foreign = tuple(masses)
+    if not math.isclose(math.fsum(foreign), base.mass_kg, rel_tol=0.0, abs_tol=1e-9):
+        raise AssertionError("the probe must keep the mass closure")
+    # Same check on both entry points: dataclasses.replace runs the record
+    # constructor, so the factory-produced base and a direct call must agree.
+    with pytest.raises(C3DMetadataContractError):
+        _anthropometry(segment_masses_kg=foreign)
+    with pytest.raises(C3DMetadataContractError):
+        mod.NormalizedAnthropometryV1(
+            baseline_id=base.baseline_id,
+            height_m=base.height_m,
+            mass_kg=base.mass_kg,
+            stature_scale=base.stature_scale,
+            mass_scale=base.mass_scale,
+            segment_masses_kg=foreign,
+            segment_partition_id=mod.SEGMENT_PARTITION_ID,
+        )
+
+
+def test_named_partition_accepts_masses_derived_from_its_fractions() -> None:
+    mass = 82.5
+    first = tuple(fraction * mass for fraction in mod.SEGMENT_MASS_FRACTIONS_16[:-1])
+    masses = first + (mass - math.fsum(first),)
+    record = mod.NormalizedAnthropometryV1(
+        baseline_id="capture-A",
+        height_m=1.82,
+        mass_kg=mass,
+        stature_scale=1.82 / 1.80,
+        mass_scale=mass / 80.0,
+        segment_masses_kg=masses,
+    )
+    if record.segment_partition.partition_id != mod.SEGMENT_PARTITION_ID:
+        raise AssertionError("a declared-fraction record lost its partition id")
+
+
+@pytest.mark.parametrize(
+    "bad_segments",
+    (
+        None,
+        dict.fromkeys(range(16), 1.0),
+        "0123456789abcdef",
+        b"0123456789abcdef",
+    ),
+)
+def test_segment_container_is_type_checked_before_use(bad_segments: object) -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    with pytest.raises(C3DMetadataTypeError):
+        dataclasses.replace(base, segment_masses_kg=bad_segments)  # type: ignore[arg-type]
+
+
+def test_capture_dir_resolution_failure_is_typed_and_redacted(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    loop = tmp_path / "capture_loop"
+    loop.symlink_to(loop)
+    with pytest.raises(CaptureDataDirError) as loop_info:
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": str(loop)}, repo_root=repo_root
+        )
+    with pytest.raises(CaptureDataDirError) as root_info:
+        resolve_private_capture_dir(
+            env={"CAPTURE_DATA_DIR": str(captures)}, repo_root=loop
+        )
+    for info in (loop_info, root_info):
+        text = _diagnostic_text(info.value)
+        for needle in ("capture_loop", str(tmp_path)):
+            if needle in text:
+                raise AssertionError(
+                    f"resolution failure leaked the path {needle!r}: {text}"
+                )
+        if info.value.detail is None:
+            raise AssertionError("resolution failure lost its typed value detail")
+
+
 def test_validated_segment_storage_stays_immutable() -> None:
     mass = 82.5
     fractions = mod.SEGMENT_MASS_FRACTIONS_16

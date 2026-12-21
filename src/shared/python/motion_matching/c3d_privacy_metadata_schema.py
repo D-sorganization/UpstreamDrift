@@ -223,6 +223,7 @@ class SegmentPartitionProvenance:
     source: str
     method: str
     segment_count: int
+    mass_fractions: tuple[float, ...]
     raw_fraction_total: float
     caveats: tuple[str, ...]
 
@@ -242,6 +243,7 @@ SEGMENT_PARTITION_PROVENANCE: Mapping[str, SegmentPartitionProvenance] = (
                     "to the last slot"
                 ),
                 segment_count=len(SEGMENT_NAMES_16),
+                mass_fractions=SEGMENT_MASS_FRACTIONS_16,
                 raw_fraction_total=_raw_fraction_total,
                 caveats=(
                     "residual-on-last-slot assigns right_foot the accumulated "
@@ -569,6 +571,25 @@ def _scrub_headers(raw: object) -> None:
                 stack.append((child, depth + 1, next_ancestors))
 
 
+def _resolved_path(path: Path, field: str) -> Path:
+    """Resolve a path, turning filesystem failures into a typed redacted error.
+
+    ``OSError``/``RuntimeError``/``ValueError`` texts quote the path (a symlink
+    loop names its target), so the interpreter message is dropped and the path
+    is reduced to a :class:`RedactedValueDetail` like every other rejected
+    value. Raised outside the handler, so the original error never becomes
+    ``__context__`` of the contract error.
+    """
+    resolved: Path | None = None
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        resolved = None
+    if resolved is None:
+        raise CaptureDataDirError(f"{field} could not be resolved", path)
+    return resolved
+
+
 def resolve_private_capture_dir(
     env: Mapping[str, str] | None = None, repo_root: Path | None = None
 ) -> Path:
@@ -582,12 +603,21 @@ def resolve_private_capture_dir(
     raw_text = raw.strip()
     if raw_text.lower().startswith("file://") or "file://" in raw_text.lower():
         raise CaptureDataDirError("CAPTURE_DATA_DIR must not be a file:// URI", raw)
-    root = Path(__file__).resolve().parents[4] if repo_root is None else Path(repo_root)
-    resolved_root = root.resolve()
-    candidate = Path(raw_text).expanduser()
+    root = Path(__file__) if repo_root is None else Path(repo_root)
+    resolved_root = _resolved_path(root, "repo_root")
+    if repo_root is None:
+        resolved_root = resolved_root.parents[4]
+    expanded: Path | None = None
+    try:
+        expanded = Path(raw_text).expanduser()
+    except (OSError, RuntimeError, ValueError):
+        expanded = None
+    if expanded is None:
+        raise CaptureDataDirError("CAPTURE_DATA_DIR could not be expanded", raw)
+    candidate = expanded
     if not candidate.is_absolute():
         raise CaptureDataDirError("CAPTURE_DATA_DIR must be an absolute path", raw)
-    resolved = candidate.resolve()
+    resolved = _resolved_path(candidate, "CAPTURE_DATA_DIR")
     if (
         resolved == resolved_root
         or resolved.is_relative_to(resolved_root)
@@ -603,9 +633,52 @@ def resolve_private_capture_dir(
     return resolved
 
 
+# Rounding budget for a named partition: wide enough for any summation order of
+# the declared fractions, far narrower than a kilogram of segment mass.
+_PARTITION_REL_TOL = 1e-9
+_PARTITION_ABS_TOL = 1e-9
+
+
+def _check_named_partition(
+    provenance: SegmentPartitionProvenance,
+    segments: tuple[float, ...],
+    mass_kg: float,
+) -> None:
+    """Refuse masses a named partition did not produce (DBC-15786-PARTITION).
+
+    A partition id is a claim about the numbers, not a label: every segment
+    must equal its declared fraction of ``mass_kg`` within the rounding
+    budget, with the arithmetic residual on the last slot. The factory and
+    direct construction both run this one check through ``__post_init__``.
+    """
+    declared = provenance.mass_fractions
+    if len(declared) != provenance.segment_count or len(segments) != len(declared):
+        raise C3DMetadataContractError(
+            f"segment partition {provenance.partition_id} is internally inconsistent"
+        )
+    expected = [fraction * mass_kg for fraction in declared[:-1]]
+    expected.append(mass_kg - math.fsum(expected))
+    for index, (actual, wanted) in enumerate(zip(segments, expected, strict=True)):
+        if not math.isclose(
+            actual, wanted, rel_tol=_PARTITION_REL_TOL, abs_tol=_PARTITION_ABS_TOL
+        ):
+            raise C3DMetadataContractError(
+                f"segment_masses_kg[{index}] is not the declared share for "
+                f"segment_partition_id {provenance.partition_id}",
+                actual,
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class NormalizedAnthropometryV1:
-    """Dimensionless scales plus 16-segment masses summing to mass_kg."""
+    """Dimensionless scales plus 16-segment masses summing to mass_kg.
+
+    Invariant: ``segment_partition_id`` names the table that produced
+    ``segment_masses_kg``. A record may only carry a named partition when
+    every mass is that partition's declared fraction of ``mass_kg`` within a
+    rounding budget (the last slot holds the arithmetic residual), so the
+    provenance is a guarantee rather than a caller-supplied label.
+    """
 
     baseline_id: BaselineId
     height_m: float
@@ -638,21 +711,29 @@ class NormalizedAnthropometryV1:
             raise C3DMetadataContractError(
                 "mass_scale does not match baseline", mass_scale
             )
+        raw_segments = self.segment_masses_kg
+        if isinstance(raw_segments, (str, bytes, bytearray, Mapping)) or not isinstance(
+            raw_segments, Sequence
+        ):
+            raise C3DMetadataTypeError(
+                "segment_masses_kg must be a non-string sequence of numbers",
+                raw_segments,
+            )
         partition = _literal_member(
             self.segment_partition_id, _SEGMENT_PARTITIONS, "segment_partition_id"
         )
         provenance = SEGMENT_PARTITION_PROVENANCE[partition]
-        if provenance.segment_count != len(self.segment_masses_kg):
+        if provenance.segment_count != len(raw_segments):
             raise C3DMetadataContractError(
                 f"segment_partition_id {partition} declares "
                 f"{provenance.segment_count} segments",
-                self.segment_masses_kg,
+                raw_segments,
             )
-        if len(self.segment_masses_kg) != 16:
+        if len(raw_segments) != 16:
             raise C3DMetadataContractError("segment_masses_kg must have 16 entries")
         segments = tuple(
             _finite_float(segment, f"segment_masses_kg[{index}]")
-            for index, segment in enumerate(self.segment_masses_kg)
+            for index, segment in enumerate(raw_segments)
         )
         for index, segment in enumerate(segments):
             if not segment > 0.0:
@@ -661,6 +742,7 @@ class NormalizedAnthropometryV1:
                 )
         if not math.isclose(math.fsum(segments), mass, rel_tol=0.0, abs_tol=1e-9):
             raise C3DMetadataContractError("segment masses must sum to mass_kg")
+        _check_named_partition(provenance, segments, mass)
         # Freeze what was validated: keeping the caller's own sequence would let
         # it mutate a validated record (and its mass closure) after the fact.
         object.__setattr__(self, "height_m", height)
