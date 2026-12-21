@@ -35,6 +35,7 @@ from src.tools.capture_rig.simple_steps import (  # noqa: E402
     calibration_evidence,
     resolve_calibration_verdict,
 )
+from tests.tools.capture_rig.test_core import _bundle  # noqa: E402
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
 
@@ -60,21 +61,24 @@ def _record(
     }
 
 
-def _media(tmp_path: Path, intrinsics: Path | None) -> SessionMedia:
-    views = (
+def _media(
+    tmp_path: Path, intrinsics: Path | None, *, views: tuple[str, ...] = ("cam_a",)
+) -> SessionMedia:
+    view_media = tuple(
         ViewMedia(
-            view="cam_a",
-            identity="1",
+            view=view,
+            identity=str(index),
             recording=None,
             proxy=None,
             observations=None,
             fps=None,
-        ),
+        )
+        for index, view in enumerate(views, start=1)
     )
     return SessionMedia(
         root=tmp_path,
         plan_name="plan",
-        views=views,
+        views=view_media,
         swing_summary=None,
         reconstruction=None,
         problems=(),
@@ -253,3 +257,94 @@ def test_refresh_is_inert_when_the_steps_page_is_unavailable(
 def test_garbage_media_is_a_contract_error() -> None:
     with pytest.raises(SimpleStepsError):
         calibration_evidence("not-a-session")
+
+
+def test_passed_judges_the_document_not_the_views(tmp_path: Path) -> None:
+    """Pinned intent: a partial document passes, exactly like the CLI.
+
+    ``calibrate-intrinsics`` skips unusable recordings and exits 0 when every
+    record it wrote is ok, so requiring coverage of ``media.views`` here would
+    make the panel stricter than the command it reports on. Do not "fix" this
+    without changing the CLI's exit rule too.
+    """
+    path = _write_intrinsics(tmp_path / "intrinsics.json", [_record("cam_a")])
+    evidence = calibration_evidence(_media(tmp_path, path, views=("cam_a", "cam_b")))
+    assert evidence is not None
+    assert evidence.passed is True  # cam_b has no record; that is the CLI's rule
+
+
+def _loaded_rig(rig: CaptureRigWidget, tmp_path: Path) -> Path:
+    """Point ``rig`` at a real bundle session and refresh it."""
+    root = tmp_path / "take"
+    root.mkdir()
+    _bundle(root)
+    rig.capture.set_session_path(root)
+    rig.refresh_session()
+    return root
+
+
+def test_applying_a_start_file_updates_the_calibration_step3_reads(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """The saved revision a control shows is the calibration the step reads."""
+    _loaded_rig(rig, tmp_path)
+    simple = rig.mode_shell.simple
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+
+    good = _write_intrinsics(tmp_path / "intrinsics-applied.json", [_record("cam_a")])
+    rig._apply_calibration_revision(good)
+    assert rig.process.start_edit.text() == str(good)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert simple.preview_only is False
+
+    bad = _write_intrinsics(
+        tmp_path / "intrinsics-worse.json", [_record("cam_a", rms_px=3.0)]
+    )
+    rig._apply_calibration_revision(bad)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.FAIL
+    assert simple.preview_only is True
+    assert not simple.calibrate_step.continue_button.isEnabled()
+
+
+def test_step3_consumes_the_calibration_last_applied(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """Invariant: a later workflow refresh cannot revert the applied revision."""
+    _loaded_rig(rig, tmp_path)
+    simple = rig.mode_shell.simple
+    good = _write_intrinsics(tmp_path / "intrinsics-applied.json", [_record("cam_a")])
+    rig._apply_calibration_revision(good)
+
+    rig._apply_workflow(rig.media)  # a command begins or ends, or a panel changes
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert simple.preview_only is False
+
+
+def test_a_failed_calibration_refuses_and_a_later_success_advances(
+    rig: CaptureRigWidget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exit 1 reads FAIL (never PASS), and the next attempt recovers unaided.
+
+    ``calibrate-intrinsics`` writes intrinsics.json before exiting 1 when a
+    record is below standard, so the tile must re-read the session instead of
+    holding a stale PREVIEW_ONLY until the application is reloaded.
+    """
+    root = _loaded_rig(rig, tmp_path)
+    simple = rig.mode_shell.simple
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PREVIEW_ONLY
+    monkeypatch.setattr(rig, "command_for", lambda action: ["fake", action])
+    monkeypatch.setattr(rig.runner, "run", lambda argv: None)
+
+    _write_intrinsics(root / "intrinsics.json", [_record("cam_a", rms_px=3.0)])
+    rig.trigger("calibrate")
+    rig._on_command_finished(1)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.FAIL
+    assert simple.preview_only is True
+    assert not simple.calibrate_step.continue_button.isEnabled()
+
+    _write_intrinsics(root / "intrinsics.json", [_record("cam_a")])
+    rig.trigger("calibrate")
+    rig._on_command_finished(0)
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert simple.preview_only is False
+    assert simple.calibrate_step.continue_button.isEnabled()

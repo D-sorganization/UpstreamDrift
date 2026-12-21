@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -408,6 +409,17 @@ class ProcessPanel(QGroupBox):
         if intrinsics is not None and not self.start_edit.text().strip():
             self.start_edit.setText(str(intrinsics))
 
+    def start_intrinsics(self) -> Path | None:
+        """The intrinsics the next command starts from, or ``None`` when unnamed.
+
+        A ``reconstruction.json`` start is a cameras file, so it is not
+        intrinsics (see :meth:`start_file`).
+        """
+        if not self.start_edit.text().strip():
+            return None
+        _cameras, intrinsics = self.start_file()
+        return intrinsics
+
     def use_start_file(self, path: Path) -> None:
         """Apply an explicitly reviewed calibration revision."""
         self.start_edit.setText(str(path))
@@ -598,7 +610,7 @@ class CaptureRigWidget(QWidget):
             selection=self.capture.selection,
             session=lambda: self.media.root if self.media else None,
             library_root=lambda: self.library_actions.library().root,
-            apply=self.process.use_start_file,
+            apply=self._apply_calibration_revision,
             recalibrate=self._recalibrate_board,
             busy=lambda: self.runner.busy or self.record_bar.phase is not Phase.IDLE,
         )
@@ -918,11 +930,17 @@ class CaptureRigWidget(QWidget):
         self.journey_actions.trigger(action)
 
     def _on_command_finished(self, code: int) -> None:
+        action = self.journey_actions.active_action
         if self._take_running:
             self._take_running = False
             self.status_strip.set_last_take(code)
         if code == 0:
             self.capture.pending_import = []
+            self.refresh_session()
+        elif action == "calibrate":
+            # calibrate-intrinsics writes intrinsics.json before exiting 1 when
+            # a record is below standard, so re-read it: Step 3 turns FAIL
+            # (never PASS) and the next attempt recovers without a reload.
             self.refresh_session()
         self.preview.stop_watching()
         self.record_bar.recording_finished()
@@ -1065,12 +1083,34 @@ class CaptureRigWidget(QWidget):
         if self.media is not None and self.media.root == path:
             self.trigger("calibrate")
 
+    def _apply_calibration_revision(self, path: Path) -> None:
+        """Apply a reviewed calibration revision and re-derive Step 3 from it.
+
+        Postcondition: the start file names ``path`` and Step 3 reads it, so a
+        control cannot show a saved revision the step does not consume.
+        """
+        self.process.use_start_file(path)
+        self._apply_workflow(self.media)
+
+    def _calibration_media(self, media: SessionMedia | None) -> SessionMedia | None:
+        """The session as Step 3 must read it: the calibration last applied wins.
+
+        ``process.start_file`` is what the next reconstruct consumes, so when
+        one is named Step 3 reads that document instead of the session's own.
+        With no session loaded nothing consumes it yet, and it applies as soon
+        as one is opened.
+        """
+        applied = self.process.start_intrinsics()
+        if applied is None or media is None or media.intrinsics == applied:
+            return media
+        return replace(media, intrinsics=applied)
+
     def _apply_workflow(self, media: SessionMedia | None) -> None:
         self.library_actions.refresh()
         self.equipment_actions.refresh()
         self.calibration_actions.refresh()
         # Step 3 follows the calibration actually applied to this session (#16854).
-        self.mode_shell.refresh_calibration(media)
+        self.mode_shell.refresh_calibration(self._calibration_media(media))
         states = workflow.evaluate(media)
         self.workflow.refresh(states)
         enabled = workflow.enabled_actions(states) | ALWAYS_ENABLED

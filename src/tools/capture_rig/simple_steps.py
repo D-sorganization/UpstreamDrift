@@ -355,6 +355,11 @@ def calibration_evidence(media: SessionMedia | None) -> CalibrationEvidence | No
     errors = [float(record.rms_px) for record in parsed]
     if any(not math.isfinite(value) or value < 0.0 for value in errors):
         return None
+    # Deliberate: ``passed`` judges the records this document holds, not
+    # coverage of ``media.views``. That is the calibration CLI's own exit rule
+    # (``cmd_calibrate_intrinsics`` skips unusable recordings and exits 0 when
+    # every written record is ok), and the panel must not be stricter than the
+    # command it reports on. A coverage check belongs in the CLI first.
     return CalibrationEvidence(
         is_preview=False,
         passed=all(record.ok for record in parsed),
