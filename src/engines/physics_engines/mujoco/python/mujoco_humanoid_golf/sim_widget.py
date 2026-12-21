@@ -265,12 +265,11 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         self.engine.data = value
 
     def open_meshcat_browser(self) -> bool:
-        """Open the Meshcat URL in the browser; return False when no adapter exists."""
+        """Open the adapter's Meshcat URL; True only if the browser actually opened."""
         if self.meshcat_adapter is None:
             logger.warning("Meshcat adapter not initialized")
             return False
-        self.meshcat_adapter.open_browser()
-        return True
+        return self.meshcat_adapter.open_browser()
 
     # -------- MuJoCo setup --------
 

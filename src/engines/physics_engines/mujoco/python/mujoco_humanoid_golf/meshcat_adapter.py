@@ -4,7 +4,6 @@ Provides a browser-based 3D visualization backend via MeshCat,
 wrapping MuJoCo model data for interactive display.
 """
 
-import os
 import webbrowser
 from typing import Any
 
@@ -45,9 +44,12 @@ class MuJoCoMeshcatAdapter:
         self._stored_ke_colors: MeshcatScalarColors | None = None
         self._net_power_colors: MeshcatScalarColors | None = None
         self._glyph_renderer: MeshcatGlyphRenderer | None = None
+        self.model = model
+        self.vis = None
+        self.url: str | None = None
+        self.is_open = False
         if meshcat is None:
             logger.warning("Meshcat not installed. Visualization disabled.")
-            self.vis = None
             return
 
         # Initialize Visualizer
@@ -58,28 +60,19 @@ class MuJoCoMeshcatAdapter:
         # For now, standard init.
         self.vis = meshcat.Visualizer()
 
-        self.model = model
-        self.is_open = True
-
         # Log URL
         self.url = self.vis.url()
+        self.is_open = True
         logger.info(f"Meshcat initialized at {self.url}")
-
-        # Determine host-accessible URL if in Docker
-        if os.environ.get("MESHCAT_HOST") == "0.0.0.0":  # nosec B104 - comparing env var value, not binding to an address
-            try:
-                port = self.url.split(":")[-1].split("/")[0]
-                host_url = f"http://127.0.0.1:{port}/static/"
-                logger.info(f"Host Meshcat URL: {host_url}")
-            except (IndexError, ValueError):
-                pass
 
         self.load_model_geometry()
 
-    def open_browser(self) -> None:
-        """Open the Meshcat visualization URL in the default browser."""
-        if self.vis is not None:
-            webbrowser.open(self.vis.url())
+    def open_browser(self) -> bool:
+        """Open the visualizer's own URL; True only if the launcher accepted it."""
+        if self.vis is None or not self.url:
+            logger.warning("Meshcat visualizer unavailable: no URL to open")
+            return False
+        return webbrowser.open(self.url)
 
     def load_model_geometry(self) -> None:
         """Parse MuJoCo geoms into MeshCat visuals and colour-binding tables."""

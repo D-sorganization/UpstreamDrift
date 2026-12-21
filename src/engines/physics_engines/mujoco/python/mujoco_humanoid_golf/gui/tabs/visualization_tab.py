@@ -903,16 +903,11 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_open_meshcat(self) -> None:
-        """Open the Meshcat visualizer in the default browser."""
+        """Open the Meshcat visualizer and report a failed or unavailable open."""
         require(self.sim_widget is not None, "sim_widget is set")
-        if (
-            hasattr(self.sim_widget, "meshcat_adapter")
-            and self.sim_widget.meshcat_adapter
-        ):  # noqa: E501
-            self.sim_widget.open_meshcat_browser()
-        else:
+        if not self.sim_widget.open_meshcat_browser():
             QtWidgets.QMessageBox.warning(
-                self, "Meshcat", "Meshcat adapter not initialized or not available."
+                self, "Meshcat", "Meshcat viewer is unavailable or did not open."
             )
 
     def on_show_torques_changed(self, state: int) -> None:
