@@ -41,7 +41,7 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
 
 Requires adequate spatial coverage and non-coplanar views. Extreme wide-angle or fisheye lenses require specialized distortion modeling.
 
-Wrist timestamps are host arrival times, not exposure times. Only taps inside a prompted window count, and a take stays `unanchored` until the wrist app reports tap events. If the wrist app stops mid-take, the cameras keep recording and the manifest keeps a `partial_imu` verdict. When the app names its sensors differently from `expected_wrists`, the rig pairs them in report order, says so on the console, and still records; set `expected_wrists` to the app's names to silence the notice.
+Wrist timestamps are host arrival times, not exposure times. Only taps inside a prompted window count, and a take stays `unanchored` until the wrist app reports tap events. If the wrist app stops mid-take, the cameras keep recording and the manifest keeps a `partial_imu` verdict. When the app names its sensors differently from `expected_wrists`, the rig does not guess a pairing: it stops before anything is recorded and names both sides. Declare the mapping explicitly in `wrist_aliases` in the settings file, or in the JSON object named by `UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES` so the app's names stay out of this tree.
 
 ## See Also
 

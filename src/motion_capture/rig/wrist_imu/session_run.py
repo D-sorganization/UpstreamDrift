@@ -28,7 +28,12 @@ from uuid import uuid4
 from ..bundle import MANIFEST_FILE
 from ..session import SessionManifest
 from .client import SidecarError, WristImuClient
-from .settings import WristImuSettings, load_wrist_imu_settings
+from .settings import (
+    ALIASES_ENV_VAR,
+    WristImuSettings,
+    load_wrist_imu_settings,
+    operator_aliases_path,
+)
 from .sidecar import PortCollisionError, Sidecar
 from .summary import CAMERAS_ONLY_QUESTION, StopSummary, missing_sensor_message
 from .timing import TapWindowDetector, assess_timing
@@ -71,9 +76,9 @@ class WristPairing:
 
     The settings name the two wrists with the operator's own labels; the app
     names its sensors on the wire. The wire name is not something this public
-    tree spells out, so when the reported names share nothing with the labels
-    the rig pairs them by position instead of silently dropping every tap.
-    Taps and records are then keyed by label, and the manifest stays label-only.
+    tree spells out, so an operator who sees different names configures an
+    explicit alias map (``wrist_aliases``). Nothing is paired by report order:
+    a guess would label the wrong wrist and misreport the timing quality.
     """
 
     labels: tuple[str, ...]
@@ -81,9 +86,18 @@ class WristPairing:
     reported: tuple[str, ...]
 
     @property
-    def renamed(self) -> bool:
-        """Whether any reported alias differs from the label paired with it."""
+    def mapped(self) -> bool:
+        """Whether a label was matched through the configured alias map."""
         return any(wire != label for wire, label in self.by_wire.items())
+
+
+class WristAliasMismatch(RuntimeError):
+    """The app's sensor names cannot be paired with ``expected_wrists``.
+
+    Raised before anything is recorded, with the names on both sides and the
+    two ways to declare the mapping, so the operator fixes the settings rather
+    than reading a take that quietly labelled the wrong wrist.
+    """
 
 
 def _sensors(health: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -102,39 +116,70 @@ def _sensors(health: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _mismatch_message(
+    reported: tuple[str, ...],
+    labels: tuple[str, ...],
+    unpaired: list[str],
+    extra: list[str],
+) -> str:
+    names = ", ".join(reported) or "none"
+    return (
+        f"The wrist app reports sensor names {names}; the rig settings expect "
+        f"{', '.join(labels)}. Unpaired wrists: {', '.join(unpaired) or 'none'}; "
+        f"unexpected sensors: {', '.join(extra) or 'none'}. "
+        "Declare the mapping in the settings file under wrist_aliases, or point "
+        f"{ALIASES_ENV_VAR} at a JSON object of label to reported name. "
+        "Nothing was recorded."
+    )
+
+
 def _pair_aliases(
     reported: tuple[str, ...], settings: WristImuSettings
 ) -> WristPairing:
     labels = settings.expected_wrists
-    by_wire = {a: a for a in reported if a in labels}
-    unpaired_wire = [a for a in reported if a not in by_wire]
-    unpaired_labels = [label for label in labels if label not in by_wire.values()]
-    if len(unpaired_wire) == len(unpaired_labels):
-        by_wire.update(zip(unpaired_wire, unpaired_labels, strict=True))
-    else:
-        by_wire.update({a: a for a in unpaired_wire})
+    mapped = settings.aliases_by_label
+    by_wire: dict[str, str] = {}
+    for label in labels:
+        alias = mapped.get(label)
+        if label in reported:
+            if alias is not None and alias != label:
+                raise WristAliasMismatch(
+                    f"{_mismatch_message(reported, labels, [label], [])} "
+                    f"The settings map {label!r} to {alias!r} while the app also "
+                    f"reports {label!r}; remove the conflicting wrist_aliases entry."
+                )
+            by_wire[label] = label
+        elif alias is not None and alias in reported and alias not in by_wire:
+            by_wire[alias] = label
+    unpaired = [label for label in labels if label not in by_wire.values()]
+    extra = [wire for wire in reported if wire not in by_wire]
+    if unpaired or extra:
+        raise WristAliasMismatch(_mismatch_message(reported, labels, unpaired, extra))
     return WristPairing(labels, by_wire, reported)
 
 
 def pair_wrists(health: Mapping[str, Any], settings: WristImuSettings) -> WristPairing:
     """Pair every reported sensor alias with a configured wrist label.
 
-    Exact name matches win. Remaining names are paired with remaining labels
-    in report order, so a sidecar that reports its own transport names still
-    yields a working take instead of a take with every tap dropped.
+    An exact name match wins; otherwise the operator's ``wrist_aliases`` entry
+    for that label must name the reported sensor. Anything else is a typed
+    :class:`WristAliasMismatch`, never a positional fallback.
+
+    Raises:
+        SidecarError: The health report is unreadable or names a sensor twice.
+        WristAliasMismatch: The reported names cannot be paired without guessing.
     """
     return _pair_aliases(tuple(s["alias"] for s in _sensors(health)), settings)
 
 
 def alias_notice(pairing: WristPairing) -> str:
-    """One plain line naming both sides when the app's sensor names differ."""
+    """One plain line naming the mapping in effect when the names differ."""
     pairs = ", ".join(
         f"{wire} as {label}" for wire, label in pairing.by_wire.items() if wire != label
     )
     return (
-        f"The wrist app reports sensor names {', '.join(pairing.reported)}; "
-        f"the rig settings expect {', '.join(pairing.labels)}. "
-        f"Matching {pairs}. Set expected_wrists to the app's names to silence this."
+        f"The wrist app reports {', '.join(pairing.reported)}; recording with the "
+        f"configured wrist_aliases mapping ({pairs})."
     )
 
 
@@ -315,7 +360,7 @@ def _missing_at_launch(
     try:
         client = sidecar.start()
         pairing, missing = missing_wrists(client.health(), settings)
-        if pairing.renamed:
+        if pairing.mapped:
             console.say(alias_notice(pairing))
         return client, missing, pairing
     except PortCollisionError:
@@ -337,6 +382,8 @@ def record_with_wrist_imu(
 
     Raises:
         PortCollisionError: The sidecar's port is in use (nothing recorded).
+        WristAliasMismatch: The app's sensor names cannot be paired with
+            ``expected_wrists`` without guessing (nothing recorded).
         RecordingCancelled: A wrist was missing and the operator declined to
             record cameras only (nothing recorded).
     """
@@ -366,12 +413,13 @@ def run_cli_take(
     """``record --wrist-imu``: one supervised take for the operator CLI.
 
     Raises:
-        SystemExit: ``--repeat`` is not 1, the port is in use, or the operator
-            cancelled. The message says which, in plain words.
+        SystemExit: ``--repeat`` is not 1, the port is in use, the app's sensor
+            names cannot be paired, or the operator cancelled. The message says
+            which, in plain words.
     """
     if args.repeat != 1:
         raise SystemExit("--wrist-imu records one take at a time; drop --repeat.")
-    settings = load_wrist_imu_settings()
+    settings = load_wrist_imu_settings(aliases_path=operator_aliases_path())
     try:
         return record_with_wrist_imu(
             take,
@@ -380,5 +428,5 @@ def run_cli_take(
             sidecar=Sidecar(settings),
             console=Console.terminal(),
         )
-    except (PortCollisionError, RecordingCancelled) as exc:
+    except (PortCollisionError, RecordingCancelled, WristAliasMismatch) as exc:
         raise SystemExit(str(exc)) from exc

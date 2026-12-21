@@ -4,6 +4,11 @@ The file is ``src/config/capture_rig_wrist_imu.json``. Every check raises
 explicitly (never ``assert``), so the contracts still hold under ``python -O``.
 A malformed file names itself and the bad field; it never escapes as a bare
 ``KeyError``.
+
+The app's sensor names are not spelled out in this public tree. When they differ
+from ``expected_wrists`` the operator supplies an explicit alias map, either as
+``wrist_aliases`` in the settings file or as a JSON object named by
+:data:`ALIASES_ENV_VAR`; the rig never pairs wrists by report order.
 """
 
 from __future__ import annotations
@@ -11,6 +16,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +28,8 @@ WRIST_IMU_SETTINGS_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "capture_rig_wrist_imu.json"
 )
 SCHEMA_VERSION = "capture-rig-wrist-imu/1"
+# Operator-owned alias map, outside this repository: {"label": "reported name"}.
+ALIASES_ENV_VAR = "UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES"
 _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
 
 
@@ -52,6 +61,12 @@ class WristImuSettings:
     present_lights: frozenset[str]
     summary_max_lines: int
     tap: TapSettings
+    wrist_aliases: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def aliases_by_label(self) -> dict[str, str]:
+        """The operator's label → app sensor name map, as a plain dict."""
+        return dict(self.wrist_aliases)
 
     @property
     def base_url(self) -> str:
@@ -122,14 +137,77 @@ def _tap(raw: object, where: str) -> TapSettings:
     )
 
 
+def _aliases(
+    value: object, labels: tuple[str, ...], where: str
+) -> tuple[tuple[str, str], ...]:
+    """Validate an operator alias map: every label known, every name distinct."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise TypeError(f"{where}: wrist_aliases must be a JSON object")
+    pairs: list[tuple[str, str]] = []
+    for label, alias in value.items():
+        if not isinstance(label, str) or not isinstance(alias, str) or not alias:
+            raise TypeError(f"{where}: wrist_aliases entries must be non-empty strings")
+        if label not in labels:
+            raise ValueError(
+                f"{where}: wrist_aliases names {label!r}, which is not one of "
+                f"expected_wrists {list(labels)}"
+            )
+        pairs.append((label, alias))
+    aliases = [alias for _, alias in pairs]
+    if len(set(aliases)) != len(aliases):
+        raise ValueError(f"{where}: wrist_aliases maps two wrists to one sensor name")
+    return tuple(pairs)
+
+
+def _merge_aliases(
+    base: tuple[tuple[str, str], ...],
+    extra: tuple[tuple[str, str], ...],
+    where: str,
+) -> tuple[tuple[str, str], ...]:
+    """The operator file's entries, refusing to silently override the settings."""
+    merged = dict(base)
+    for label, alias in extra:
+        if merged.get(label, alias) != alias:
+            raise ValueError(
+                f"{where}: wrist_aliases for {label!r} contradicts the settings file"
+            )
+        merged[label] = alias
+    return tuple(merged.items())
+
+
+def operator_aliases_path(env: Mapping[str, str] | None = None) -> Path | None:
+    """The operator-owned alias map file named by the environment, if any."""
+    raw = (os.environ if env is None else env).get(ALIASES_ENV_VAR, "").strip()
+    return Path(raw) if raw else None
+
+
+def _read_aliases(path: Path, labels: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    where = Path(path).name
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(
+            f"{where}: cannot read the wrist alias map ({exc.strerror})"
+        ) from exc
+    return _aliases(raw, labels, where)
+
+
 def load_wrist_imu_settings(
     path: Path = WRIST_IMU_SETTINGS_PATH,
+    aliases_path: Path | None = None,
 ) -> WristImuSettings:
     """Load and validate the ``--wrist-imu`` settings.
 
+    Args:
+        path: The settings JSON file.
+        aliases_path: An operator-owned alias map merged over ``wrist_aliases``.
+
     Raises:
         TypeError: A field has the wrong type, or the file is not a JSON object.
-        ValueError: A field is missing or out of range, or the schema differs.
+        ValueError: A field is missing or out of range, the schema differs, or
+            the alias map conflicts with the settings.
     """
     where = Path(path).name
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -146,6 +224,16 @@ def load_wrist_imu_settings(
     path_text = _text(_field(raw, "diagnostics_path", where), "diagnostics_path")
     if not path_text.startswith("/"):
         raise ValueError(f"diagnostics_path must start with '/', got {path_text!r}")
+    expected_wrists = _distinct(
+        _field(raw, "expected_wrists", where), "expected_wrists"
+    )
+    wrist_aliases = _aliases(raw.get("wrist_aliases"), expected_wrists, where)
+    if aliases_path is not None:
+        wrist_aliases = _merge_aliases(
+            wrist_aliases,
+            _read_aliases(aliases_path, expected_wrists),
+            f"{where} + {Path(aliases_path).name}",
+        )
     return WristImuSettings(
         host=_loopback(_field(raw, "host", where)),
         port=_count(_field(raw, "port", where), "port", _MAX_PORT),
@@ -158,9 +246,7 @@ def load_wrist_imu_settings(
         ready_poll_s=positive("ready_poll_s"),
         watchdog_poll_s=positive("watchdog_poll_s"),
         shutdown_grace_s=positive("shutdown_grace_s"),
-        expected_wrists=_distinct(
-            _field(raw, "expected_wrists", where), "expected_wrists"
-        ),
+        expected_wrists=expected_wrists,
         present_lights=frozenset(
             _distinct(_field(raw, "present_lights", where), "present_lights")
         ),
@@ -168,4 +254,5 @@ def load_wrist_imu_settings(
             _field(raw, "summary_max_lines", where), "summary_max_lines"
         ),
         tap=_tap(_field(raw, "tap", where), where),
+        wrist_aliases=wrist_aliases,
     )

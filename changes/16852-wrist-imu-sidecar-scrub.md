@@ -24,12 +24,16 @@ scrub.
 - `sidecar_module` defaults to the generic entry point `wrist_imu_sidecar.app`, and
   `expected_wrists` defaults to the operator's own labels `wrist_lead` / `wrist_trail` instead of
   hardware aliases.
-- Wrist names are paired, not assumed equal. At launch the rig reads the sensor names the app
-  reports on `/v1/health`: exact matches to the labels win, and any remaining names are paired with
-  the remaining labels in report order. Taps and records are keyed by the operator's label, so a
-  sidecar that still reports its own transport names records a complete take with anchored taps
-  instead of silently dropping every tap. A one-line notice names both sets so the operator can
-  set `expected_wrists` to the app's names. Unreadable or duplicated sensor entries fail loudly.
+- Wrist names are declared, never guessed. At launch the rig reads the sensor names the app
+  reports on `/v1/health`: an exact match to a label wins, and any other name must appear in the
+  operator's explicit alias map — `wrist_aliases` in the settings file, or the JSON object named by
+  `UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES` so the app's transport names stay out of this public
+  tree. An unpaired or unexpected name, or a map entry that contradicts a reported name, stops the
+  take before anything is recorded and names both sides in a typed `WristAliasMismatch`. Report
+  order is never used as a pairing rule: a positional guess would label the wrong wrist and report
+  the wrong timing quality while still writing a manifest. Unreadable or duplicated sensor entries
+  fail loudly. The shipped settings file carries `"wrist_aliases": {}` and a basis string saying
+  why.
 - `HmClient` becomes `WristImuClient`, and the test fixtures lose the `hm` abbreviation. The
   manifest's `api_schema` value stays `hm.v1`: it is the sidecar's own wire schema id, carried by
   its responses, and records which API produced the data; a comment at the constant says so.
@@ -67,6 +71,13 @@ of the CLI flag is the operator.
 
 `python -m pytest tests/motion_capture/rig tests/tools/capture_rig/test_exposure_and_labels_16851.py`
 runs green, and `ruff check` is clean on the touched paths.
+
+Synthetic controls cover the pairing rules without depending on any sidecar build: preserved
+identity, reversed report order with and without a declared map, an exact name outranking a map
+entry, a partial report, a contradictory map, an extra reported sensor, a duplicated alias, and a
+mapped take that never sees a tap (`unanchored`). The scrub guard's failure text is asserted to
+carry paths and per-file counts only, so a red scan cannot re-publish an identifier in a public CI
+log.
 
 ## Refs
 

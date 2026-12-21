@@ -8,7 +8,7 @@ import signal
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -20,6 +20,7 @@ from src.motion_capture.rig.wrist_imu.session_run import (
     TAP_PROMPT,
     Console,
     RecordingCancelled,
+    WristAliasMismatch,
     missing_wrists,
     record_with_wrist_imu,
 )
@@ -220,46 +221,121 @@ def test_renamed_sidecar_sensors_are_paired_and_notice_names_both_sides(
     fake: FakeSidecar, tmp_path: Path
 ) -> None:
     wire = ("pod_one", "pod_two")
+    settings = replace(
+        fake.settings,
+        wrist_aliases=tuple(zip(fake.settings.expected_wrists, wire, strict=True)),
+    )
     operator = Operator(fake)
     sidecar = Sidecar(
-        fake.settings, command=fake.command(aliases=wire), open_page=lambda _: None
+        settings, command=fake.command(aliases=wire), open_page=lambda _: None
     )
     manifest = record_with_wrist_imu(
         _manifest,
         tmp_path / "session_manifest.json",
-        fake.settings,
+        settings,
         sidecar=sidecar,
         console=operator.console(),
     )
     notice = next(s for s in operator.said if wire[0] in s)
-    for label in fake.settings.expected_wrists:
+    for label in settings.expected_wrists:
         assert label in notice
     assert manifest.imu["verdict"] == "complete"
     assert manifest.imu["timing"]["malformed_tap_events"] == 0
-    assert manifest.imu["wrists"]["present"] == sorted(fake.settings.expected_wrists)
+    assert manifest.imu["wrists"]["present"] == sorted(settings.expected_wrists)
+
+
+def test_reversed_wire_order_with_a_declared_map_still_records_every_tap(
+    fake: FakeSidecar, tmp_path: Path
+) -> None:
+    wire = ("pod_two", "pod_one")
+    settings = replace(
+        fake.settings,
+        wrist_aliases=tuple(
+            zip(fake.settings.expected_wrists, ("pod_one", "pod_two"), strict=True)
+        ),
+    )
+    operator = Operator(fake)
+    sidecar = Sidecar(
+        settings, command=fake.command(aliases=wire), open_page=lambda _: None
+    )
+    manifest = record_with_wrist_imu(
+        _manifest,
+        tmp_path / "session_manifest.json",
+        settings,
+        sidecar=sidecar,
+        console=operator.console(),
+    )
+    assert manifest.imu["verdict"] == "complete"
+    assert manifest.imu["timing"]["quality"] == "anchored_2tap"
+    assert manifest.imu["wrists"]["present"] == sorted(settings.expected_wrists)
+    assert "pod_two" not in json.dumps(manifest.imu)
+
+
+def test_mapped_aliases_without_a_tap_report_unanchored_timing(
+    fake: FakeSidecar, tmp_path: Path
+) -> None:
+    wire = ("pod_one", "pod_two")
+    settings = replace(
+        fake.settings,
+        wrist_aliases=tuple(zip(fake.settings.expected_wrists, wire, strict=True)),
+    )
+    sidecar = Sidecar(
+        settings, command=fake.command(aliases=wire), open_page=lambda _: None
+    )
+    manifest = record_with_wrist_imu(
+        _manifest,
+        tmp_path / "session_manifest.json",
+        settings,
+        sidecar=sidecar,
+        console=Operator(fake, tap_on_prompt=False).console(),
+    )
+    assert manifest.imu["verdict"] == "complete"
+    assert manifest.imu["timing"]["quality"] == "unanchored"
+
+
+def test_unmapped_sensor_names_stop_the_take_before_recording(
+    fake: FakeSidecar, tmp_path: Path
+) -> None:
+    wire = ("pod_one", "pod_two")
+    sidecar = Sidecar(
+        fake.settings, command=fake.command(aliases=wire), open_page=lambda _: None
+    )
+    with pytest.raises(WristAliasMismatch, match="Nothing was recorded"):
+        record_with_wrist_imu(
+            _manifest,
+            tmp_path / "session_manifest.json",
+            fake.settings,
+            sidecar=sidecar,
+            console=Operator(fake).console(),
+        )
+    assert not (tmp_path / "session_manifest.json").exists()
+    assert not is_pid_alive(fake.pid())
 
 
 def test_renamed_sidecar_sensor_with_a_red_light_still_offers_cameras_only(
     fake: FakeSidecar, tmp_path: Path
 ) -> None:
     wire = ("pod_one", "pod_two")
+    settings = replace(
+        fake.settings,
+        wrist_aliases=tuple(zip(fake.settings.expected_wrists, wire, strict=True)),
+    )
     operator = Operator(fake, answer="y")
     sidecar = Sidecar(
-        fake.settings,
+        settings,
         command=fake.command(wire[1], aliases=wire),
         open_page=lambda _: None,
     )
     manifest = record_with_wrist_imu(
         _manifest,
         tmp_path / "session_manifest.json",
-        fake.settings,
+        settings,
         sidecar=sidecar,
         console=operator.console(),
     )
     assert operator.asked == [CAMERAS_ONLY_QUESTION]
     assert any(
-        fake.settings.expected_wrists[-1] in s and "not detected" in s
-        for s in operator.said
+        settings.expected_wrists[-1] in s and "not detected" in s for s in operator.said
     )
     assert manifest.imu["verdict"] == "cameras_only"
 

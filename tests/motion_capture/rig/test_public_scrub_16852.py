@@ -10,6 +10,9 @@ Contract (Design by Contract):
   output directories, so binary assets and third-party trees cannot cause a
   false alarm.
 * Postcondition: every scanned file is free of the forbidden identifiers.
+* Failure report: the assertion text carries repository paths and per-file
+  counts only. A red scan is read in public CI logs, so printing the match would
+  re-publish the disclosure the guard exists to prevent.
 * The forbidden identifiers are assembled from fragments so that this module
   does not itself contain them; a scanner that read this file would otherwise
   fail on its own source.
@@ -113,7 +116,13 @@ def _label(path: Path) -> str:
 
 
 def _offenders(files: Iterable[Path] | None = None) -> list[str]:
-    """One ``relative/path:token`` entry per forbidden identifier occurrence."""
+    """One ``relative/path: N forbidden identifier(s)`` entry per offending file.
+
+    The report carries no identifier text on purpose: a red scan is usually read
+    in a public CI log, and printing the match would re-publish exactly the
+    disclosure this guard exists to prevent. Paths and counts locate the file;
+    the guard's own list says what was looked for.
+    """
     found: list[str] = []
     for path in _scanned_files() if files is None else files:
         try:
@@ -121,20 +130,42 @@ def _offenders(files: Iterable[Path] | None = None) -> list[str]:
         except OSError:
             continue
         rel = _label(path)
+        hits = 0
         for token in FORBIDDEN:
             if token == _PRIVATE_REPO and rel in PRODUCT_ANALYSIS_ALLOWLIST:
                 continue
             if token in text:
-                found.append(f"{rel}: {token}")
+                hits += 1
+        if hits:
+            found.append(f"{rel}: {hits} forbidden identifier(s)")
     return found
+
+
+def _report(offenders: Iterable[str]) -> str:
+    """Failure text built from sanitized paths and counts only."""
+    lines = list(offenders)
+    return f"{len(lines)} file(s) carry a private identifier:\n" + "\n".join(lines[:40])
 
 
 def test_public_tree_names_no_private_wrist_imu_vendor() -> None:
     """No scanned file may contain a private partner identifier."""
     offenders = _offenders()
-    assert not offenders, "private identifiers in the public tree:\n" + "\n".join(
-        offenders[:40]
+    assert not offenders, _report(offenders)
+
+
+def test_failed_scan_reports_sanitized_paths_and_counts(tmp_path: Path) -> None:
+    """A red scan in a public log names the file and the count, never the token."""
+    planted = tmp_path / "regressed.md"
+    planted.write_text(
+        f"see {_PRIVATE_MODULE} and {_SENSOR_ALIASES[0]} here\n", encoding="utf-8"
     )
+    offenders = _offenders([planted])
+    assert len(offenders) == 1, offenders
+    assert "regressed.md" in offenders[0]
+    assert offenders[0].endswith(": 2 forbidden identifier(s)")
+    report = _report(offenders).lower()
+    for token in FORBIDDEN:
+        assert token.lower() not in report, "the failure text re-publishes a token"
 
 
 def test_guard_detects_the_vendor_repo_slug_in_prose(tmp_path: Path) -> None:
@@ -191,5 +222,6 @@ def test_generic_sidecar_contract_is_named_in_settings() -> None:
         "diagnostics_basis",
         "token_basis",
         "wrists_basis",
+        "wrist_aliases_basis",
     ):
         assert raw[basis_field].strip()

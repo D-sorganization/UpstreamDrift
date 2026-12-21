@@ -18,6 +18,8 @@
   "expected_wrists": ["wrist_lead", "wrist_trail"],
   "present_lights": ["green", "amber"],
   "wrists_basis": "Wrist identifiers are the operator's own labels for the two wrist sensors; a red light means no frames for over 1 s, so that wrist counts as missing.",
+  "wrist_aliases": {},
+  "wrist_aliases_basis": "Empty here because the app's sensor names are not published in this tree. An operator whose app reports other names declares the explicit label to reported-name map either in this object or in the JSON object named by UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES; the rig never pairs wrists by report order, and an unpaired name stops the take before anything is recorded.",
   "summary_max_lines": 12,
   "tap": {
     "window_s": 6.0,
