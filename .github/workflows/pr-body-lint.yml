@@ -171,7 +171,7 @@ jobs:
           # The detail stays local: the caller logs the outcome code and the
           # module name, never an exception message or a payload.
           def record(outcome, detail):
-              outcome_file.write_text(f"{outcome}\n{detail}\n", encoding="utf-8")
+              outcome_file.write_bytes(f"{outcome}\n{detail}\n".encode("utf-8"))  # bytes: text mode writes CRLF on Windows, bash would read a trailing CR
 
           # The target or one of its parents -> the target itself is unresolved;
           # any other missing name -> a dependency is missing from this runner;
@@ -204,6 +204,7 @@ jobs:
           cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
           if [ -s "$outcome_file" ]; then
             { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
+            outcome=${outcome%$'\r'}; detail=${detail%$'\r'}
             case "$outcome" in
               unresolved_module)
                 unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
@@ -312,7 +313,7 @@ jobs:
           # The detail stays local: the caller logs the outcome code and the
           # module name, never an exception message or a payload.
           def record(outcome, detail):
-              outcome_file.write_text(f"{outcome}\n{detail}\n", encoding="utf-8")
+              outcome_file.write_bytes(f"{outcome}\n{detail}\n".encode("utf-8"))  # bytes: text mode writes CRLF on Windows, bash would read a trailing CR
 
           # The target or one of its parents -> the target itself is unresolved;
           # any other missing name -> a dependency is missing from this runner;
@@ -345,6 +346,7 @@ jobs:
           cat "$probe_log" >> "$GITHUB_STEP_SUMMARY"
           if [ -s "$outcome_file" ]; then
             { IFS= read -r outcome; IFS= read -r detail; } < "$outcome_file"
+            outcome=${outcome%$'\r'}; detail=${detail%$'\r'}
             case "$outcome" in
               unresolved_module)
                 unavailable "$outcome" "cannot be found as an installed module on this runner: the file is present, but the interpreter's module path does not resolve it" "$detail"
