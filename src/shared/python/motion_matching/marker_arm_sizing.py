@@ -117,6 +117,35 @@ def _scale_range(
     return min(scales), max(scales)
 
 
+def arm_marker_columns(
+    points: Array,
+    mask: NDArray[np.bool_],
+    labels: Sequence[str],
+    settings: ArmMarkerSettings,
+) -> dict[str, NDArray[np.intp]]:
+    """Shoulder, elbow and wrist marker columns per side, in that order.
+
+    Preconditions: ``points`` is ``(frames, markers, 3)`` and ``mask``
+    ``(frames, markers)`` in ``labels`` order, and the six arm markers are
+    present (``ValueError`` otherwise).
+    """
+    if points.shape != (*mask.shape, 3) or mask.shape[1:] != (len(labels),):
+        raise ValueError("points, valid and labels disagree in shape")
+    s = settings
+    trio = {
+        side: [side + n for n in (s.shoulder_marker, s.elbow_marker, s.wrist_marker)]
+        for side in SIDES
+    }
+    missing = [name for names in trio.values() for name in names if name not in labels]
+    if missing:
+        raise ValueError(f"capture lacks arm markers: {missing}")
+    order = list(labels)
+    return {
+        side: np.array([order.index(name) for name in trio[side]], dtype=np.intp)
+        for side in SIDES
+    }
+
+
 def arm_scale_from_markers(
     points_m: Array,
     valid: NDArray[np.bool_],
@@ -137,22 +166,12 @@ def arm_scale_from_markers(
     """
     s = settings or ArmMarkerSettings()
     points, mask = np.asarray(points_m, dtype=float), np.asarray(valid, dtype=bool)
-    if points.shape != (*mask.shape, 3) or mask.shape[1:] != (len(labels),):
-        raise ValueError("points, valid and labels disagree in shape")
-    trio = {
-        side: [side + n for n in (s.shoulder_marker, s.elbow_marker, s.wrist_marker)]
-        for side in SIDES
-    }
-    missing = [name for names in trio.values() for name in names if name not in labels]
-    if missing:
-        raise ValueError(f"capture lacks arm markers: {missing}")
-    names = [n for side in SIDES for n in trio[side]]
-    index = {name: list(labels).index(name) for name in names}
+    columns = arm_marker_columns(points, mask, labels, s)
     distances: dict[str, tuple[float, float]] = {}
     frames_used: dict[str, int] = {}
     spread: dict[str, tuple[float, float]] = {}
     for side in SIDES:
-        cols = np.array([index[name] for name in trio[side]])
+        cols = columns[side]
         frames = mask[:, cols].all(axis=1)
         if not frames.any():
             raise ValueError(f"no frame has the {side} arm markers valid")

@@ -1,0 +1,30 @@
+{
+  "schema_version": "capture-rig-wrist-imu/1",
+  "issue_ref": "#16853",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "api_basis": "Local wrist-IMU sidecar API v1 binds 127.0.0.1:8765 only and fails loudly when the port is taken; the rig must use the same fixed port and never hop.",
+  "sidecar_module": "wrist_imu_sidecar.app",
+  "diagnostics_path": "/",
+  "diagnostics_basis": "The sidecar serves its read-only diagnostics page from its own origin; the operator opens it without a token.",
+  "token_bytes": 32,
+  "min_token_chars": 32,
+  "token_basis": "Wrist-IMU sidecar API v1 reads a token of at least 32 characters from the first stdin line; secrets.token_urlsafe(32) yields 43.",
+  "startup_timeout_s": 20.0,
+  "http_timeout_s": 2.0,
+  "ready_poll_s": 0.2,
+  "watchdog_poll_s": 0.25,
+  "shutdown_grace_s": 3.0,
+  "expected_wrists": ["wrist_lead", "wrist_trail"],
+  "present_lights": ["green", "amber"],
+  "wrists_basis": "Wrist roles are a closed, export-safe vocabulary (wrist_lead, wrist_trail) because they are written into notices and the saved manifest; an operator's own display or hardware names stay local in the alias map. A red light means no frames for over 1 s, so that wrist counts as missing.",
+  "wrist_aliases": {},
+  "wrist_aliases_basis": "Empty here because the app's sensor names are not published in this tree. An operator whose app reports other names declares the explicit label to reported-name map either in this object or in the JSON object named by UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES; the rig never pairs wrists by report order, and an unpaired name stops the take before anything is recorded.",
+  "summary_max_lines": 12,
+  "tap": {
+    "window_s": 6.0,
+    "max_pair_gap_s": 0.1,
+    "timing_uncertainty_s": 0.01,
+    "basis": "A prompted window long enough to tap both wrists together once; the pair gap bounds two simultaneous taps; the per-tap uncertainty is one 100 Hz sample period of arrival time, which is not exposure time (ADR-0041)."
+  }
+}
