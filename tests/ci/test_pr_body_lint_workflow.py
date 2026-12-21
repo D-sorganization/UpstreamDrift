@@ -906,6 +906,17 @@ def _fake_gh(bin_dir: Path) -> None:
     script.chmod(0o755)
 
 
+def _unreachable_gh(bin_dir: Path) -> None:
+    """A `gh` that exists but cannot reach GitHub, like an unauthenticated run."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    script = bin_dir / "gh"
+    script.write_text(
+        "#!/bin/sh\necho 'could not resolve host: api.github.com' >&2\nexit 1\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
 @pytest.mark.parametrize(
     "title,body,labels,verdict",
     [
@@ -1019,14 +1030,16 @@ def test_an_interrupted_lookup_is_typed_not_reported_as_a_negative(
     event = _real_event(
         tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
     )
-    # No `gh` on PATH: the same end state as an unauthenticated hosted runner.
-    empty_bin = tmp_path / "empty-bin"
-    empty_bin.mkdir()
+    # A `gh` that exists but cannot reach GitHub: the unauthenticated hosted
+    # runner's end state. (A runner without `gh` at all is a capability gap,
+    # typed separately below, #17009.)
+    bin_dir = tmp_path / "bin"
+    _unreachable_gh(bin_dir)
     result = _run_real_probe(
         "shared_scripts.pr_closing_ref",
         event,
         tmp_path,
-        extra_env={"PATH": str(empty_bin)},
+        extra_env={"PATH": str(bin_dir)},
     )
     reported = result.stdout
     _require(
@@ -1042,6 +1055,115 @@ def test_an_interrupted_lookup_is_typed_not_reported_as_a_negative(
     _require(
         "could not reach GitHub" in reported,
         f"the operator must be told GitHub was never queried: {reported}",
+    )
+
+
+def test_a_runner_without_gh_is_a_capability_skip_not_a_lookup_fault(
+    tmp_path: Path,
+) -> None:
+    """No `gh` on the host is the same class of gap as no `python3` (#17009).
+
+    The status layer could not tell "no gh on this host" from "GitHub
+    unreachable" -- both arrive as the module retry marker -- so the missing
+    CLI kept the report-only job red as `lookup_unavailable` while a missing
+    interpreter was an expected skip. The layer now checks the capability
+    before running the module: a runner that simply lacks `gh` measured
+    nothing and is typed `no_gh_cli` at exit 0, while a `gh` that exists but
+    cannot reach GitHub stays `lookup_unavailable` at exit 3 (pinned above).
+    """
+    event = _real_event(
+        tmp_path / "event.json", title="feat: add a probe", body="Closes #16925"
+    )
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    result = _run_real_probe(
+        "shared_scripts.pr_closing_ref",
+        event,
+        tmp_path,
+        extra_env={"PATH": str(empty_bin)},
+    )
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a capability gap must stay report-only, like no_interpreter: "
+        f"{result.returncode} {reported}{result.stderr}",
+    )
+    _assert_only_outcome(reported, "no_gh_cli")
+    _require(
+        "lookup_unavailable" not in reported,
+        f"a missing CLI must not be reported as a failed lookup: {reported}",
+    )
+    _require(
+        "outcome=no_gh_cli" in _summary(tmp_path),
+        "the capability skip must reach the job summary, not only the step log",
+    )
+
+
+def test_a_runner_without_gh_still_runs_the_parser_that_needs_none(
+    tmp_path: Path,
+) -> None:
+    """The capability check is per validator: the closes parser never calls gh."""
+    event = _real_event(tmp_path / "event.json", title="ci: housekeeping", body="")
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    result = _run_real_probe(
+        "shared_scripts.pr_closes_check",
+        event,
+        tmp_path,
+        extra_env={"PATH": str(empty_bin)},
+    )
+    reported = result.stdout
+    _require(
+        result.returncode == 0,
+        f"a report-only parser must still run: {reported}{result.stderr}",
+    )
+    _require(
+        "state=available outcome=ran" in reported and "no_gh_cli" not in reported,
+        f"a missing gh must not skip a validator that does not use it: {reported}",
+    )
+
+
+def test_a_fault_outcome_is_not_worded_as_a_skip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A red probe is a fault, not a skip; only exit 0 is a skip (#17009).
+
+    The shared sentence footer said "this skip is not a pass" for every
+    unavailable outcome, including the exit-3 ones -- a red step described as
+    a skip. The wording now follows the exit semantics: an expected skip says
+    so, a non-zero fault says it is a fault.
+    """
+    layer = _status_layer()
+    detail = tmp_path / "shared_scripts.pr_closing_ref.detail.log"
+    skipped = layer.ProbeResult(
+        "shared_scripts.pr_closing_ref",
+        "unavailable",
+        "absent_from_base",
+        "unverified",
+        0,
+        "the base commit has neither the module nor its package",
+    )
+    _require(layer._report(skipped, detail) == 0, "an expected skip exits 0")
+    skip_text = capsys.readouterr().out
+    _require("skip" in skip_text, f"an exit-0 gap is a skip: {skip_text}")
+
+    faulted = layer.ProbeResult(
+        "shared_scripts.pr_closing_ref",
+        "unavailable",
+        "lookup_unavailable",
+        "unverified",
+        3,
+        "the lookup was interrupted",
+    )
+    _require(layer._report(faulted, detail) == 3, "a probe fault exits 3")
+    fault_text = capsys.readouterr().out
+    _require(
+        "skip" not in fault_text,
+        f"an exit-3 outcome must not be worded as a skip: {fault_text}",
+    )
+    _require(
+        "not a pass" in fault_text,
+        f"the fault wording must still say it is not a pass: {fault_text}",
     )
 
 
@@ -1406,6 +1528,7 @@ MODULE_STEP_NAMES = {
 ABSENT_FROM_BASE = "is not on the base commit"
 NOT_IMPORTABLE = "cannot be found as an installed module"
 NO_INTERPRETER = "no python3 interpreter is available"
+NO_GH_CLI = "requires the gh CLI"
 MISSING_DEPENDENCY = "a dependency it imports is missing from this runner"
 RAISED_ON_IMPORT = "raised on import"
 RAISED_AT_RUNTIME = "raised while running"
@@ -1425,6 +1548,7 @@ PROBE_DEFECT = "status layer itself faulted"
 PROBE_OUTCOMES = {
     "absent_from_base": ABSENT_FROM_BASE,
     "no_interpreter": NO_INTERPRETER,
+    "no_gh_cli": NO_GH_CLI,
     "unresolved_module": NOT_IMPORTABLE,
     "missing_dependency": MISSING_DEPENDENCY,
     "import_defect": RAISED_ON_IMPORT,
