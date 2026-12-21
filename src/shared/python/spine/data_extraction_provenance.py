@@ -167,19 +167,22 @@ def _is_page_loc(loc: str) -> bool:
     for match in matches:
         # A decimal page token ("p. 4.5" / "p. 4,5") is not an integer
         # printed page; the regex captures only its integer head, so reject
-        # a digit immediately following a numeric-token continuation
-        # ('.', ',', '_', ':', '/', or a scientific 'e'/'E') at the match end. Page
-        # digits must be ASCII: ``\d``/``int()`` also accept non-ASCII
-        # decimal digits, which never appear in a printed locator.
+        # an attached token continuation at the match end: an alphanumeric
+        # character (``p. 4a5``, ``p. 4e``), or a separator run
+        # ('.', ',', '_', ':', '/', '%', '*', '+', ';', '~') immediately
+        # followed by a digit (``p. 4%5``, ``p. 4..5``). A separator
+        # followed by a space or the end of the locator still terminates
+        # the token. Page digits must be ASCII: ``\d``/``int()`` also
+        # accept non-ASCII decimal digits, which never appear in a
+        # printed locator.
         rest = loc[match.end() :]
-        if rest:
-            head, nxt = rest[0], rest[1] if len(rest) > 1 else ""
-            if head in ".,_:/" and nxt.isdigit():
-                return False
-            if head in "eE" and (
-                nxt.isdigit() or (nxt in "+-" and len(rest) > 2 and rest[2].isdigit())
-            ):
-                return False
+        if rest and rest[0].isalnum():
+            return False
+        sep_end = 0
+        while sep_end < len(rest) and rest[sep_end] in ".,_:/%*+;~":
+            sep_end += 1
+        if sep_end and sep_end < len(rest) and rest[sep_end].isdigit():
+            return False
         start_s, end_s = match.groups()
         if not start_s.isascii() or (end_s is not None and not end_s.isascii()):
             return False
