@@ -573,6 +573,10 @@ class ModeShell(QWidget):
         saved = str(self._settings.value(MODE_KEY, DEFAULT_MODE.value))
         self.set_mode(Mode(saved) if saved in {m.value for m in Mode} else DEFAULT_MODE)
 
+    def refresh_calibration(self, media: SessionMedia | None) -> None:
+        """Forward the session's applied calibration to the Simple page."""
+        self.simple.refresh_calibration(media)
+
     def mode(self) -> Mode:
         """Which mode, Simple or Advanced, is shown."""
         return Mode.SIMPLE if self.stack.currentIndex() == 0 else Mode.ADVANCED

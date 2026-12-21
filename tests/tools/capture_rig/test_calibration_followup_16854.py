@@ -191,6 +191,23 @@ def test_refresh_clears_preview_only_only_on_a_pass(
     assert simple.preview_only is True  # losing the calibration re-stamps
 
 
+def test_mode_shell_forwards_the_calibration_refresh(
+    rig: CaptureRigWidget, tmp_path: Path
+) -> None:
+    """The tile reaches Step 3 through the shell, not a three-deep chain."""
+    shell = rig.mode_shell
+    assert shell.simple.preview_only is True
+
+    good = _write_intrinsics(tmp_path / "intrinsics.json", [_record("cam_a")])
+    shell.refresh_calibration(_media(tmp_path, good))
+    assert shell.simple.calibrate_step is not None
+    assert shell.simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert shell.simple.preview_only is False
+
+    shell.refresh_calibration(None)
+    assert shell.simple.preview_only is True
+
+
 def test_refresh_bad_calibration_blocks_continue(
     rig: CaptureRigWidget, tmp_path: Path
 ) -> None:

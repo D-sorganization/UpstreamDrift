@@ -1070,7 +1070,7 @@ class CaptureRigWidget(QWidget):
         self.equipment_actions.refresh()
         self.calibration_actions.refresh()
         # Step 3 follows the calibration actually applied to this session (#16854).
-        self.mode_shell.simple.refresh_calibration(media)
+        self.mode_shell.refresh_calibration(media)
         states = workflow.evaluate(media)
         self.workflow.refresh(states)
         enabled = workflow.enabled_actions(states) | ALWAYS_ENABLED
