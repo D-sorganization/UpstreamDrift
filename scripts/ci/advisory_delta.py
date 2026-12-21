@@ -5,13 +5,21 @@ Live ``npm audit`` is non-deterministic (outages UD#11594, UD#16130), so this ga
 audits the base and head lockfiles in one run, keys findings by ``(advisory ID,
 package)`` and fails only on findings new at head at or above ``--fail-on``.
 
+Both sides are read from the commits the event names — ``--base-sha`` and
+``--head-sha`` resolved through ``git rev-parse``, never from the working tree.
+A not-applicable verdict is emitted only when git *proves* it: an absent
+``package.json``/``package-lock.json`` pair, or equal blob ids on both sides. An
+unresolvable revision, a failed ``git`` read or half a pair is a contract
+violation, never an empty base audit.
+
 Run as ``python3 -m scripts.ci.advisory_delta --ecosystem npm --base-sha <sha>``.
-Exit 0 pass or skipped, 1 new blocking finding, 2 contract violation.
+Exit 0 pass or not applicable, 1 new blocking finding, 2 contract violation.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -19,6 +27,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -34,18 +43,55 @@ DEFAULT_WAIVER_FILE = Path("scripts/config/npm_advisory_waivers.json")
 AUDIT_TIMEOUT_S = 300
 AUDIT_MAX_RETRIES = 2
 AUDIT_RETRY_DELAY_S = 5.0
+GIT_TIMEOUT_S = 60
+AUDIT_REPORT_VERSION = 2
+ABSENT_DIGEST = "absent"
+PROVENANCE_KEYS = frozenset({"commit", "lockfile_sha256"})
 _TRANSIENT_RE = re.compile(
     r"ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|"
     r"\b5\d\d\b|network",
     re.IGNORECASE,
 )
-_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+_REV_RE = re.compile(r"^(?:[0-9a-fA-F]{7,40}|[A-Za-z0-9._/][A-Za-z0-9._/-]*)$")
 
 Finding = tuple[str, str]  # (advisory id, package)
 
 
 class AdvisoryDeltaError(ValueError):
     """An input broke the gate's contract; the gate must fail closed."""
+
+
+@dataclass(frozen=True)
+class Blob:
+    """One file read out of a commit; ``sha`` is the git blob id."""
+
+    sha: str
+    data: bytes
+
+    @property
+    def text(self) -> str:
+        try:
+            return self.data.decode(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise AdvisoryDeltaError(f"blob {self.sha} is not UTF-8: {exc}") from exc
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.data).hexdigest()
+
+
+@dataclass(frozen=True)
+class Pair:
+    """The ``package.json``/``package-lock.json`` pair at one commit."""
+
+    manifest: Blob
+    lock: Blob
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        """Blob ids of the pair: equal ids prove byte-identical content."""
+        return (self.manifest.sha, self.lock.sha)
 
 
 def _rank(severity: str) -> int:
@@ -63,36 +109,77 @@ def _advisory_id(via: dict[str, Any]) -> str:
     raise AdvisoryDeltaError(f"advisory without id or url: {via!r}")
 
 
+def _entry_findings(name: str, entry: object, findings: dict[Finding, str]) -> None:
+    """Merge one ``vulnerabilities`` entry into ``findings`` in place."""
+    if not isinstance(entry, dict):
+        raise AdvisoryDeltaError(f"vulnerability entry for {name!r} is invalid")
+    vias = entry.get("via")
+    if not isinstance(vias, list):
+        raise AdvisoryDeltaError(f"vulnerability entry for {name!r} has no 'via' list")
+    for via in vias:
+        if not isinstance(via, dict):
+            continue
+        severity = str(via.get("severity", "")).lower()
+        if severity not in SEVERITIES:
+            raise AdvisoryDeltaError(f"unknown severity {severity!r} for {name!r}")
+        key = (_advisory_id(via), str(via.get("name") or name))
+        known = findings.get(key)
+        if known is None or _rank(severity) > _rank(known):
+            findings[key] = severity
+
+
+def _check_report_header(raw: object) -> dict[str, Any]:
+    """Reject an empty, errored or versioned-unknown audit document."""
+    if not isinstance(raw, dict):
+        raise AdvisoryDeltaError("audit report must be a JSON object")
+    if not raw:
+        raise AdvisoryDeltaError("audit report is empty")
+    if "error" in raw:
+        raise AdvisoryDeltaError(f"npm audit reported an error: {raw['error']!r}")
+    version = raw.get("auditReportVersion")
+    if version is not None and version != AUDIT_REPORT_VERSION:
+        raise AdvisoryDeltaError(f"unknown auditReportVersion {version!r}")
+    vulnerabilities = raw.get("vulnerabilities")
+    if not isinstance(vulnerabilities, dict):
+        raise AdvisoryDeltaError("audit report has no 'vulnerabilities' object")
+    return vulnerabilities
+
+
 def parse_audit_report(raw: object) -> dict[Finding, str]:
     """Map ``(advisory id, package)`` to its highest severity in one report.
 
     Postconditions: string ``via`` entries point at another package's own entry
-    and are skipped. A non-audit report, an ``error`` payload or an unknown
-    severity raises instead of passing as "no findings".
+    and are skipped. An empty document, a non-audit report, an ``error`` payload,
+    an unknown report version, a ``via`` that is not a list, an unknown severity,
+    or entries that yield no resolvable advisory raise instead of passing as "no
+    findings".
     """
-    if not isinstance(raw, dict):
-        raise AdvisoryDeltaError("audit report must be a JSON object")
-    if "error" in raw:
-        raise AdvisoryDeltaError(f"npm audit reported an error: {raw['error']!r}")
-    vulnerabilities = raw.get("vulnerabilities")
-    if not isinstance(vulnerabilities, dict):
-        raise AdvisoryDeltaError("audit report has no 'vulnerabilities' object")
-
+    vulnerabilities = _check_report_header(raw)
     findings: dict[Finding, str] = {}
     for name, entry in vulnerabilities.items():
-        if not isinstance(entry, dict):
-            raise AdvisoryDeltaError(f"vulnerability entry for {name!r} is invalid")
-        for via in entry.get("via") or []:
-            if not isinstance(via, dict):
-                continue
-            severity = str(via.get("severity", "")).lower()
-            if severity not in SEVERITIES:
-                raise AdvisoryDeltaError(f"unknown severity {severity!r} for {name!r}")
-            key = (_advisory_id(via), str(via.get("name") or name))
-            known = findings.get(key)
-            if known is None or _rank(severity) > _rank(known):
-                findings[key] = severity
+        _entry_findings(str(name), entry, findings)
+    if vulnerabilities and not findings:
+        raise AdvisoryDeltaError(
+            "audit report lists vulnerabilities but no resolvable advisory"
+        )
     return findings
+
+
+def _json_object(text: str, label: str) -> dict[str, Any]:
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AdvisoryDeltaError(f"{label} is not JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise AdvisoryDeltaError(f"{label} must be a JSON object")
+    return raw
+
+
+def parse_audit_text(text: str) -> dict[Finding, str]:
+    """Parse one ``npm audit --json`` document; empty output is not a pass."""
+    if not text.strip():
+        raise AdvisoryDeltaError("audit report is empty")
+    return parse_audit_report(_json_object(text, "audit report"))
 
 
 def new_findings(
@@ -124,16 +211,102 @@ def blocking_findings(
     )
 
 
-def _git_show(repo: Path, rev: str, path: str) -> str | None:
-    """Return ``path`` at ``rev``, or None when it does not exist there."""
-    result = subprocess.run(
-        ["git", "show", f"{rev}:{path}"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """Run one read-only git command; an unexecutable git fails the gate."""
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            capture_output=True,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AdvisoryDeltaError(f"cannot run git {' '.join(args[:2])}: {exc}") from exc
+
+
+def _text(payload: bytes) -> str:
+    return payload.decode(encoding="utf-8", errors="replace")
+
+
+def _diagnostic(result: subprocess.CompletedProcess[bytes]) -> str:
+    """Return the last stderr line of a failed git command, or a placeholder."""
+    lines = _text(result.stderr).strip().splitlines()
+    return lines[-1] if lines else "no diagnostic"
+
+
+def _qualify_commit(repo: Path, rev: str, label: str) -> str:
+    """Resolve an event-bound revision to the full commit id it names.
+
+    Preconditions: ``rev`` is a single git revision token, never an option.
+    Postconditions: the return value is a 40-hex id of a commit in ``repo``.
+    """
+    if not rev or rev != rev.strip() or not _REV_RE.fullmatch(rev):
+        raise AdvisoryDeltaError(f"{label} is not a git revision: {rev!r}")
+    result = _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    resolved = _text(result.stdout).strip()
+    if result.returncode != 0 or not _COMMIT_RE.fullmatch(resolved):
+        raise AdvisoryDeltaError(
+            f"{label} {rev!r} does not resolve to a commit in {repo}"
+        )
+    return resolved
+
+
+def _blob_at(repo: Path, rev: str, path: str) -> Blob | None:
+    """Return ``path`` as a blob at ``rev``, or None when git proves it absent.
+
+    ``ls-tree`` on an already-resolved commit succeeding with no entry is proof
+    of absence; a failed listing, an ambiguous pathspec or a non-blob entry is a
+    contract violation rather than a silent "not there".
+    """
+    listing = _git(repo, "ls-tree", "-z", "--full-tree", rev, "--", path)
+    if listing.returncode != 0:
+        raise AdvisoryDeltaError(
+            f"cannot list {path!r} at {rev}: {_diagnostic(listing)}"
+        )
+    entries = [entry for entry in _text(listing.stdout).split("\0") if entry]
+    if not entries:
+        return None
+    if len(entries) > 1:
+        raise AdvisoryDeltaError(
+            f"{path!r} at {rev} is ambiguous: {len(entries)} entries"
+        )
+    meta, _, found = entries[0].partition("\t")
+    fields = meta.split()
+    if len(fields) != 3 or found != path:
+        raise AdvisoryDeltaError(f"{path!r} at {rev} resolved to {entries[0]!r}")
+    _mode, kind, sha = fields
+    if kind != "blob":
+        raise AdvisoryDeltaError(f"{path!r} at {rev} is a {kind}, not a file")
+    payload = _git(repo, "cat-file", "blob", sha)
+    if payload.returncode != 0:
+        raise AdvisoryDeltaError(f"cannot read blob {sha}: {_diagnostic(payload)}")
+    return Blob(sha=sha, data=payload.stdout)
+
+
+def _read_pair(repo: Path, rev: str, ui: str) -> Pair | None:
+    """Return the qualified manifest/lockfile pair at ``rev``, or None.
+
+    Both files must be present and usable, or neither: half a pair is a contract
+    violation, because which side to audit would be a guess.
+    """
+    manifest = _blob_at(repo, rev, f"{ui}/package.json")
+    lock = _blob_at(repo, rev, f"{ui}/package-lock.json")
+    if manifest is None and lock is None:
+        return None
+    if manifest is None or lock is None:
+        missing = "package-lock.json" if manifest is not None else "package.json"
+        raise AdvisoryDeltaError(
+            f"{ui}/ pair at {rev} is half present: {missing} absent"
+        )
+    _json_object(manifest.text, f"{ui}/package.json at {rev}")
+    lock_doc = _json_object(lock.text, f"{ui}/package-lock.json at {rev}")
+    version = lock_doc.get("lockfileVersion")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise AdvisoryDeltaError(
+            f"{ui}/package-lock.json at {rev} has no usable lockfileVersion"
+        )
+    return Pair(manifest=manifest, lock=lock)
 
 
 def _audit_with_retries(root: Path) -> subprocess.CompletedProcess[str]:
@@ -149,6 +322,8 @@ def _audit_with_retries(root: Path) -> subprocess.CompletedProcess[str]:
         except subprocess.TimeoutExpired as exc:
             msg = f"npm audit timed out after {AUDIT_TIMEOUT_S}s"
             raise AdvisoryDeltaError(msg) from exc
+        except OSError as exc:
+            raise AdvisoryDeltaError(f"cannot run npm audit: {exc}") from exc
         transient = not result.stdout.strip() and _TRANSIENT_RE.search(result.stderr)
         if not transient or attempt == AUDIT_MAX_RETRIES:
             break
@@ -168,17 +343,63 @@ def _run_npm_audit(package_json: str, lockfile: str) -> dict[Finding, str]:
             f"npm audit produced no JSON (exit {result.returncode}): "
             f"{result.stderr.strip()[-300:]}"
         )
-    try:
-        return parse_audit_report(json.loads(result.stdout))
-    except json.JSONDecodeError as exc:
-        raise AdvisoryDeltaError(f"npm audit output is not JSON: {exc}") from exc
+    return parse_audit_text(result.stdout)
 
 
-def _load_report(path: Path) -> dict[Finding, str]:
+def _provenance(
+    envelope: dict[str, Any], side: str, rev: str, pair: Pair | None
+) -> None:
+    """Require provenance that binds this report to ``rev`` and its lockfile."""
+    provenance = envelope.get("provenance")
+    if not isinstance(provenance, dict):
+        raise AdvisoryDeltaError(f"{side} audit report carries no provenance object")
+    unknown = sorted(set(envelope) - {"provenance", "report"})
+    if unknown:
+        raise AdvisoryDeltaError(f"{side} audit report has unknown keys: {unknown}")
+    extra = sorted(set(provenance) - PROVENANCE_KEYS)
+    if extra:
+        raise AdvisoryDeltaError(f"{side} provenance has unknown keys: {extra}")
+    if provenance.get("commit") != rev:
+        raise AdvisoryDeltaError(
+            f"{side} audit report is bound to commit "
+            f"{provenance.get('commit')!r}, not {rev}"
+        )
+    expected = ABSENT_DIGEST if pair is None else pair.lock.digest
+    if provenance.get("lockfile_sha256") != expected:
+        raise AdvisoryDeltaError(
+            f"{side} provenance lockfile_sha256 "
+            f"{provenance.get('lockfile_sha256')!r} does not match {expected}"
+        )
+
+
+def _load_precomputed(
+    path: Path, side: str, rev: str, pair: Pair | None
+) -> dict[Finding, str]:
+    """Load one precomputed report whose provenance is bound to ``rev``.
+
+    The envelope is ``{"provenance": {"commit", "lockfile_sha256"}, "report"}``;
+    the digest is the lockfile blob read out of ``rev``, so a report computed for
+    another commit or another lockfile cannot be replayed through this gate.
+    """
     try:
-        return parse_audit_report(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise AdvisoryDeltaError(f"cannot read audit report {path}: {exc}") from exc
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AdvisoryDeltaError(
+            f"cannot read {side} audit report {path}: {exc}"
+        ) from exc
+    envelope = _json_object(text, f"{side} audit report")
+    _provenance(envelope, side, rev, pair)
+    report = envelope.get("report")
+    findings = (
+        parse_audit_text(report)
+        if isinstance(report, str)
+        else parse_audit_report(report)
+    )
+    if pair is None and findings:
+        raise AdvisoryDeltaError(
+            f"{side} audit report claims findings for an absent lockfile"
+        )
+    return findings
 
 
 def _load_waivers(path: Path) -> list[Waiver]:
@@ -190,37 +411,82 @@ def _load_waivers(path: Path) -> list[Waiver]:
         raise AdvisoryDeltaError(f"invalid waiver file {path}: {exc}") from exc
 
 
+def _not_applicable(reason: str) -> None:
+    _emit(f"advisory-delta: not applicable: {reason}")
+
+
 def _collect(
-    args: argparse.Namespace, repo: Path
+    args: argparse.Namespace,
+    repo: Path,
+    ui: str,
+    base_rev: str,
+    head_rev: str,
 ) -> tuple[dict[Finding, str], dict[Finding, str]] | None:
-    """Return ``(base, head)`` findings, or None when the lockfile is unchanged."""
-    if args.base_audit and args.head_audit:
-        return _load_report(args.base_audit), _load_report(args.head_audit)
-    ui = args.ui_dir.as_posix()
-    head_lock = (repo / ui / "package-lock.json").read_text(encoding="utf-8")
-    head_manifest = (repo / ui / "package.json").read_text(encoding="utf-8")
-    base_lock = _git_show(repo, args.base_sha, f"{ui}/package-lock.json")
-    if base_lock == head_lock:
+    """Return ``(base, head)`` findings, or None for a proven not-applicable run."""
+    base12, head12 = base_rev[:12], head_rev[:12]
+    base_pair = _read_pair(repo, base_rev, ui)
+    head_pair = _read_pair(repo, head_rev, ui)
+    if head_pair is None:
+        _not_applicable(
+            f"{ui}/package.json and {ui}/package-lock.json are both absent "
+            f"at head {head12}"
+        )
         return None
-    base_manifest = _git_show(repo, args.base_sha, f"{ui}/package.json")
-    if base_lock is None or base_manifest is None:
-        base: dict[Finding, str] = {}  # nothing existed to audit at base
-    else:
-        base = _run_npm_audit(base_manifest, base_lock)
-    return base, _run_npm_audit(head_manifest, head_lock)
+    if base_pair is not None and base_pair.identity == head_pair.identity:
+        _not_applicable(
+            f"{ui}/package.json and {ui}/package-lock.json are byte-identical "
+            f"at base {base12} and head {head12}"
+        )
+        return None
+    if args.base_audit is not None or args.head_audit is not None:
+        base = _load_precomputed(args.base_audit, "base", base_rev, base_pair)
+        head = _load_precomputed(args.head_audit, "head", head_rev, head_pair)
+        _emit(f"advisory-delta: report source=precomputed base={base12} head={head12}")
+        return base, head
+    if base_pair is None:
+        _emit(
+            f"advisory-delta: {ui} pair absent at base {base12} (proven by git); "
+            "every head advisory counts as new"
+        )
+        return {}, _run_npm_audit(head_pair.manifest.text, head_pair.lock.text)
+    return (
+        _run_npm_audit(base_pair.manifest.text, base_pair.lock.text),
+        _run_npm_audit(head_pair.manifest.text, head_pair.lock.text),
+    )
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--ecosystem", required=True, choices=["npm"])
     parser.add_argument("--base-sha", required=True)
+    parser.add_argument("--head-sha", default="HEAD")
     parser.add_argument("--fail-on", default="high", choices=SEVERITIES)
     parser.add_argument("--ui-dir", type=Path, default=Path("ui"))
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--waiver-file", type=Path, default=None)
-    parser.add_argument("--base-audit", type=Path, help="offline audit JSON (tests)")
-    parser.add_argument("--head-audit", type=Path, help="offline audit JSON (tests)")
+    parser.add_argument(
+        "--base-audit", type=Path, help="precomputed base audit with provenance"
+    )
+    parser.add_argument(
+        "--head-audit", type=Path, help="precomputed head audit with provenance"
+    )
     return parser.parse_args(argv)
+
+
+def _repo_root(path: Path) -> Path:
+    root = path.resolve()
+    if not (root / ".git").exists():
+        raise AdvisoryDeltaError(f"--repo-root {root} is not a git checkout")
+    return root
+
+
+def _ui_dir(path: Path) -> str:
+    posix = path.as_posix()
+    if path.is_absolute() or ".." in path.parts or posix in ("", "."):
+        raise AdvisoryDeltaError(
+            f"--ui-dir must be a relative path inside the repo: {posix!r}"
+        )
+    return posix
 
 
 def _emit(line: str) -> None:
@@ -231,14 +497,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the gate; see the module docstring for the exit-code contract."""
     args = _parse_args(argv)
     try:
-        if not _SHA_RE.fullmatch(args.base_sha.lower()):
-            raise AdvisoryDeltaError(f"--base-sha is not a git SHA: {args.base_sha!r}")
-        repo = args.repo_root.resolve()
-        waiver_file = args.waiver_file or repo / DEFAULT_WAIVER_FILE
-        waivers = _load_waivers(waiver_file)
-        collected = _collect(args, repo)
+        repo = _repo_root(args.repo_root)
+        ui = _ui_dir(args.ui_dir)
+        base_rev = _qualify_commit(repo, args.base_sha, "--base-sha")
+        head_rev = _qualify_commit(repo, args.head_sha, "--head-sha")
+        if (args.base_audit is None) != (args.head_audit is None):
+            raise AdvisoryDeltaError(
+                "--base-audit and --head-audit must be supplied together"
+            )
+        waivers = _load_waivers(args.waiver_file or repo / DEFAULT_WAIVER_FILE)
+        collected = _collect(args, repo, ui, base_rev, head_rev)
         if collected is None:
-            _emit("advisory-delta: lockfile unchanged since base; nothing to audit")
             return 0
         base, head = collected
         introduced = new_findings(base, head)
