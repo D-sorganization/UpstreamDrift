@@ -20,6 +20,12 @@ Contract (Design by Contract):
 Why a guard test: the leak was prose and identifiers spread over twenty files.
 A single regression in any of them re-publishes the private repo name, and only
 a whole-tree check catches that.
+
+Known limits (a fast follow, not protection): this is a plain substring scan
+over lowercased text, so separator variants, percent-encoding, Unicode
+normalisation and a name split across string literals pass it, and the path
+rules do not stop a repository name in free text. It is a regression tripwire
+for the exact forms that leaked, not a general de-identification guarantee.
 """
 
 from __future__ import annotations

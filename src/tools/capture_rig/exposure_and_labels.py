@@ -481,6 +481,8 @@ class AdvancedLabelCatalog:
             fields = (entry.jargon_term, entry.plain_label, entry.tooltip)
             if entry.key != key or not all(isinstance(field, str) for field in fields):
                 raise ExposureContractError(f"invalid label entry for {key!r}")
+            if any(tok in field.casefold() for field in fields for tok in _BAD_TOKENS):
+                raise ExposureContractError("forbidden private token in label catalog")
             jargon, plain, tip = (field.strip() for field in fields)
             if (
                 not jargon

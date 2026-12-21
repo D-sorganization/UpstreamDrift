@@ -11,6 +11,11 @@ only ever degrades:
 
 UpstreamDrift owns the session and swing UUIDs. The prompted tap windows
 before and after the take decide the ADR-0041 timing quality.
+
+Output boundary: operator notices, exception text and the saved manifest name
+only the configured wrist roles (``expected_wrists``) and counts. The app's raw
+sensor names go to the opt-in local diagnostics file
+(:class:`LocalDiagnostics`), never to an exportable string.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,6 +37,7 @@ from .settings import (
     ALIASES_ENV_VAR,
     WristImuSettings,
     load_wrist_imu_settings,
+    local_diagnostics_path,
     operator_aliases_path,
 )
 from .sidecar import PortCollisionError, Sidecar
@@ -71,6 +77,38 @@ class Console:
 
 
 @dataclass(frozen=True)
+class LocalDiagnostics:
+    """Opt-in local sink for the app's raw names (never exportable).
+
+    Disabled unless the operator points ``LOCAL_DIAGNOSTICS_ENV_VAR`` at a
+    file. Lines written there may name the sensors exactly as the app reports
+    them, so the file is local by contract and is never a manifest field, a
+    notice or an exception message. A sink failure never stops a take.
+    """
+
+    path: Path | None = None
+
+    @classmethod
+    def from_environment(cls) -> LocalDiagnostics:
+        """The sink configured by the environment (disabled by default)."""
+        return cls(local_diagnostics_path())
+
+    def note(self, text: str) -> None:
+        """Append one line when enabled; an unwritable sink is ignored."""
+        if self.path is None:
+            return
+        try:
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(f"{text}\n")
+        except OSError:
+            return
+
+
+def _sink(local: LocalDiagnostics | None) -> LocalDiagnostics:
+    return LocalDiagnostics() if local is None else local
+
+
+@dataclass(frozen=True)
 class WristPairing:
     """The app's reported sensor aliases paired with the rig's wrist labels.
 
@@ -79,11 +117,14 @@ class WristPairing:
     tree spells out, so an operator who sees different names configures an
     explicit alias map (``wrist_aliases``). Nothing is paired by report order:
     a guess would label the wrong wrist and misreport the timing quality.
+
+    The raw fields are excluded from ``repr``: the pairing is logged as a whole
+    in some call sites, and only the configured labels may travel.
     """
 
     labels: tuple[str, ...]
-    by_wire: Mapping[str, str]
-    reported: tuple[str, ...]
+    by_wire: Mapping[str, str] = field(repr=False)
+    reported: tuple[str, ...] = field(repr=False)
 
     @property
     def mapped(self) -> bool:
@@ -100,7 +141,9 @@ class WristAliasMismatch(RuntimeError):
     """
 
 
-def _sensors(health: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _sensors(
+    health: Mapping[str, Any], local: LocalDiagnostics
+) -> list[dict[str, Any]]:
     """The health report's sensors, each with a distinct non-empty string alias."""
     sensors = health.get("sensors")
     if not isinstance(sensors, list):
@@ -111,7 +154,8 @@ def _sensors(health: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(alias, str) or not alias:
             raise SidecarError("The wrist app sent an unreadable health report.")
         if any(seen["alias"] == alias for seen in out):
-            raise SidecarError(f"The wrist app reported the sensor {alias!r} twice.")
+            local.note(f"duplicate wrist sensor name reported: {alias!r}")
+            raise SidecarError("The wrist app reported the same sensor name twice.")
         out.append(sensor)
     return out
 
@@ -122,19 +166,37 @@ def _mismatch_message(
     unpaired: list[str],
     extra: list[str],
 ) -> str:
-    names = ", ".join(reported) or "none"
     return (
-        f"The wrist app reports sensor names {names}; the rig settings expect "
-        f"{', '.join(labels)}. Unpaired wrists: {', '.join(unpaired) or 'none'}; "
-        f"unexpected sensors: {', '.join(extra) or 'none'}. "
+        "The wrist app reports sensor names that do not match the rig settings. "
+        f"Expected wrists: {', '.join(labels)}. "
+        f"Reported sensors: {len(reported)}; paired wrists: "
+        f"{len(labels) - len(unpaired)}; unpaired wrists: "
+        f"{', '.join(unpaired) or 'none'}; unexpected sensors: {len(extra)}. "
         "Declare the mapping in the settings file under wrist_aliases, or point "
         f"{ALIASES_ENV_VAR} at a JSON object of label to reported name. "
+        "The raw sensor names are available only in the local diagnostics. "
         "Nothing was recorded."
     )
 
 
+def _note_mismatch(
+    local: LocalDiagnostics,
+    reported: tuple[str, ...],
+    labels: tuple[str, ...],
+    unpaired: list[str],
+    extra: list[str],
+) -> None:
+    local.note(
+        "wrist alias mismatch: "
+        f"reported={list(reported)!r} expected={list(labels)!r} "
+        f"unpaired={unpaired!r} unexpected={extra!r}"
+    )
+
+
 def _pair_aliases(
-    reported: tuple[str, ...], settings: WristImuSettings
+    reported: tuple[str, ...],
+    settings: WristImuSettings,
+    local: LocalDiagnostics,
 ) -> WristPairing:
     labels = settings.expected_wrists
     mapped = settings.aliases_by_label
@@ -143,10 +205,12 @@ def _pair_aliases(
         alias = mapped.get(label)
         if label in reported:
             if alias is not None and alias != label:
+                _note_mismatch(local, reported, labels, [label], [])
                 raise WristAliasMismatch(
                     f"{_mismatch_message(reported, labels, [label], [])} "
-                    f"The settings map {label!r} to {alias!r} while the app also "
-                    f"reports {label!r}; remove the conflicting wrist_aliases entry."
+                    f"The settings map {label!r} to a sensor name that the app "
+                    f"also reports as {label!r}; remove the conflicting "
+                    "wrist_aliases entry."
                 )
             by_wire[label] = label
         elif alias is not None and alias in reported and alias not in by_wire:
@@ -154,41 +218,64 @@ def _pair_aliases(
     unpaired = [label for label in labels if label not in by_wire.values()]
     extra = [wire for wire in reported if wire not in by_wire]
     if unpaired or extra:
+        _note_mismatch(local, reported, labels, unpaired, extra)
         raise WristAliasMismatch(_mismatch_message(reported, labels, unpaired, extra))
-    return WristPairing(labels, by_wire, reported)
+    pairing = WristPairing(labels, by_wire, reported)
+    for wire, label in pairing.by_wire.items():
+        if wire != label:
+            local.note(f"wrist alias in effect: {wire!r} -> {label!r}")
+    return pairing
 
 
-def pair_wrists(health: Mapping[str, Any], settings: WristImuSettings) -> WristPairing:
+def pair_wrists(
+    health: Mapping[str, Any],
+    settings: WristImuSettings,
+    *,
+    local: LocalDiagnostics | None = None,
+) -> WristPairing:
     """Pair every reported sensor alias with a configured wrist label.
 
     An exact name match wins; otherwise the operator's ``wrist_aliases`` entry
     for that label must name the reported sensor. Anything else is a typed
     :class:`WristAliasMismatch`, never a positional fallback.
 
+    Args:
+        health: The sidecar's ``/v1/health`` report.
+        settings: The validated wrist-IMU settings.
+        local: The opt-in local diagnostics sink for the app's raw names. The
+            exception and notice text never carries them.
+
     Raises:
         SidecarError: The health report is unreadable or names a sensor twice.
         WristAliasMismatch: The reported names cannot be paired without guessing.
     """
-    return _pair_aliases(tuple(s["alias"] for s in _sensors(health)), settings)
+    sink = _sink(local)
+    return _pair_aliases(
+        tuple(s["alias"] for s in _sensors(health, sink)), settings, sink
+    )
 
 
 def alias_notice(pairing: WristPairing) -> str:
-    """One plain line naming the mapping in effect when the names differ."""
-    pairs = ", ".join(
-        f"{wire} as {label}" for wire, label in pairing.by_wire.items() if wire != label
+    """One plain line naming the role mapping in effect when the names differ."""
+    mapped = ", ".join(
+        label for wire, label in pairing.by_wire.items() if wire != label
     )
     return (
-        f"The wrist app reports {', '.join(pairing.reported)}; recording with the "
-        f"configured wrist_aliases mapping ({pairs})."
+        "The wrist app reports sensor names that differ from the rig settings; "
+        f"recording with the configured wrist_aliases mapping for {mapped}."
     )
 
 
 def missing_wrists(
-    health: Mapping[str, Any], settings: WristImuSettings
+    health: Mapping[str, Any],
+    settings: WristImuSettings,
+    *,
+    local: LocalDiagnostics | None = None,
 ) -> tuple[WristPairing, list[str]]:
     """The pairing, and expected wrists whose health light is not a present light."""
-    sensors = _sensors(health)
-    pairing = _pair_aliases(tuple(s["alias"] for s in sensors), settings)
+    sink = _sink(local)
+    sensors = _sensors(health, sink)
+    pairing = _pair_aliases(tuple(s["alias"] for s in sensors), settings, sink)
     present = {
         pairing.by_wire.get(s["alias"], s["alias"])
         for s in sensors
@@ -355,17 +442,21 @@ def _record_imu(
 
 
 def _missing_at_launch(
-    sidecar: Sidecar, settings: WristImuSettings, console: Console
+    sidecar: Sidecar,
+    settings: WristImuSettings,
+    console: Console,
+    local: LocalDiagnostics,
 ) -> tuple[WristImuClient | None, list[str], WristPairing | None]:
     try:
         client = sidecar.start()
-        pairing, missing = missing_wrists(client.health(), settings)
+        pairing, missing = missing_wrists(client.health(), settings, local=local)
         if pairing.mapped:
             console.say(alias_notice(pairing))
         return client, missing, pairing
     except PortCollisionError:
         raise
     except SidecarError as exc:
+        local.note(f"wrist sidecar health error: {exc}")
         console.say(str(exc))
         return None, list(settings.expected_wrists), None
 
@@ -377,8 +468,18 @@ def record_with_wrist_imu(
     *,
     sidecar: Sidecar,
     console: Console,
+    local: LocalDiagnostics | None = None,
 ) -> SessionManifest:
     """Record one take with the wrist sidecar; save and return its manifest.
+
+    Args:
+        take: Records the cameras and returns their manifest.
+        manifest_path: Where the combined manifest is saved.
+        settings: The validated wrist-IMU settings.
+        sidecar: The supervised wrist sidecar.
+        console: The operator console.
+        local: The opt-in local diagnostics sink; raw app sensor names go only
+            there, never into a notice, an exception or the saved manifest.
 
     Raises:
         PortCollisionError: The sidecar's port is in use (nothing recorded).
@@ -387,8 +488,9 @@ def record_with_wrist_imu(
         RecordingCancelled: A wrist was missing and the operator declined to
             record cameras only (nothing recorded).
     """
+    local = _sink(local)
     try:
-        client, missing, pairing = _missing_at_launch(sidecar, settings, console)
+        client, missing, pairing = _missing_at_launch(sidecar, settings, console, local)
         if missing or client is None:
             sidecar.stop()
             console.say(missing_sensor_message(missing))
@@ -427,6 +529,7 @@ def run_cli_take(
             settings,
             sidecar=Sidecar(settings),
             console=Console.terminal(),
+            local=LocalDiagnostics.from_environment(),
         )
     except (PortCollisionError, RecordingCancelled, WristAliasMismatch) as exc:
         raise SystemExit(str(exc)) from exc

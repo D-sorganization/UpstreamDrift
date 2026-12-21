@@ -503,3 +503,28 @@ def test_si_precision_invariant_holds_across_a_seeded_sweep() -> None:
     rng = np.random.default_rng(1)
     for exposure_us in 10.0 ** rng.uniform(-3.0, 9.0, size=20_000):
         format_exposure_units(exposure_us=float(exposure_us), gain_db=0.0)
+
+
+def test_hand_built_label_catalog_rejects_a_private_token_in_a_tooltip() -> None:
+    """The constructor is a public entry point, so it carries the deny-list too.
+
+    The JSON loader checks the raw file text, but a caller can hand-build the
+    entries and bypass that check; the constructor must reject the same token.
+    The clean control proves the rejection is the token rule, not always raising.
+    """
+    catalog = load_advanced_label_catalog()
+    valid = {key: catalog.resolve(key) for key in REQUIRED_JARGON_KEYS}
+    slug = "hacking" + "-motion"
+    mode = valid["mode"]
+    leaked = {
+        **valid,
+        "mode": AdvancedLabelEntry(
+            "mode",
+            mode.jargon_term,
+            mode.plain_label,
+            f"See the {slug} app for wrist taps in detail",
+        ),
+    }
+    with pytest.raises(ExposureContractError, match="forbidden private token"):
+        AdvancedLabelCatalog(leaked)
+    assert AdvancedLabelCatalog(valid).keys() == tuple(REQUIRED_JARGON_KEYS)

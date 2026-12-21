@@ -19,6 +19,7 @@ from src.motion_capture.rig.wrist_imu.client import SidecarError
 from src.motion_capture.rig.wrist_imu.session_run import (
     TAP_PROMPT,
     Console,
+    LocalDiagnostics,
     RecordingCancelled,
     WristAliasMismatch,
     missing_wrists,
@@ -217,7 +218,7 @@ def test_rig_owns_session_and_swing_uuids(fake: FakeSidecar, tmp_path: Path) -> 
     assert manifest.imu["timing"]["quality"] == "unanchored"
 
 
-def test_renamed_sidecar_sensors_are_paired_and_notice_names_both_sides(
+def test_renamed_sidecar_sensors_are_paired_and_notice_names_roles_only(
     fake: FakeSidecar, tmp_path: Path
 ) -> None:
     wire = ("pod_one", "pod_two")
@@ -236,12 +237,77 @@ def test_renamed_sidecar_sensors_are_paired_and_notice_names_both_sides(
         sidecar=sidecar,
         console=operator.console(),
     )
-    notice = next(s for s in operator.said if wire[0] in s)
+    notice = next(s for s in operator.said if "wrist_aliases" in s)
     for label in settings.expected_wrists:
         assert label in notice
+    for name in wire:
+        assert name not in notice
     assert manifest.imu["verdict"] == "complete"
     assert manifest.imu["timing"]["malformed_tap_events"] == 0
     assert manifest.imu["wrists"]["present"] == sorted(settings.expected_wrists)
+
+
+SENTINEL = "planted-wire-sentinel-9f3c"
+
+
+def test_planted_wire_name_reaches_no_notice_or_manifest_but_the_local_log(
+    fake: FakeSidecar, tmp_path: Path
+) -> None:
+    """Success path: sweep every publishable string, then prove the local sink."""
+    settings = replace(
+        fake.settings,
+        wrist_aliases=((fake.settings.expected_wrists[0], SENTINEL),),
+    )
+    operator = Operator(fake)
+    local = LocalDiagnostics(tmp_path / "local_diagnostics.log")
+    sidecar = Sidecar(
+        settings,
+        command=fake.command(aliases=(SENTINEL, fake.settings.expected_wrists[1])),
+        open_page=lambda _: None,
+    )
+    manifest = record_with_wrist_imu(
+        _manifest,
+        tmp_path / "session_manifest.json",
+        settings,
+        sidecar=sidecar,
+        console=operator.console(),
+        local=local,
+    )
+    saved = (tmp_path / "session_manifest.json").read_text(encoding="utf-8")
+    outward = "\n".join([saved, json.dumps(manifest.imu), *operator.said])
+    assert SENTINEL not in outward
+    assert "wrist_aliases" in outward  # the sweep is not vacuous
+    assert local.path is not None
+    assert SENTINEL in local.path.read_text(encoding="utf-8")
+
+
+def test_planted_wire_name_reaches_no_exception_text_but_the_local_log(
+    fake: FakeSidecar, tmp_path: Path
+) -> None:
+    """Failure path: the typed error stays generic, the local sink keeps detail."""
+    operator = Operator(fake)
+    local = LocalDiagnostics(tmp_path / "local_diagnostics.log")
+    sidecar = Sidecar(
+        fake.settings,
+        command=fake.command(aliases=(SENTINEL,)),
+        open_page=lambda _: None,
+    )
+    with pytest.raises(WristAliasMismatch) as raised:
+        record_with_wrist_imu(
+            _manifest,
+            tmp_path / "session_manifest.json",
+            fake.settings,
+            sidecar=sidecar,
+            console=operator.console(),
+            local=local,
+        )
+    message = str(raised.value)
+    assert SENTINEL not in message
+    assert "Nothing was recorded" in message  # still useful outward text
+    assert SENTINEL not in "\n".join(operator.said)
+    assert not (tmp_path / "session_manifest.json").exists()
+    assert local.path is not None
+    assert SENTINEL in local.path.read_text(encoding="utf-8")
 
 
 def test_reversed_wire_order_with_a_declared_map_still_records_every_tap(

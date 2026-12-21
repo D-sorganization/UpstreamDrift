@@ -8,12 +8,14 @@ depend on what any particular sidecar build reports.
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from src.motion_capture.rig.wrist_imu.client import SidecarError
 from src.motion_capture.rig.wrist_imu.session_run import (
+    LocalDiagnostics,
     WristAliasMismatch,
     alias_notice,
     missing_wrists,
@@ -28,6 +30,11 @@ pytestmark = pytest.mark.unit
 
 BASE = load_wrist_imu_settings()
 LEAD, TRAIL = BASE.expected_wrists
+SENTINEL = "planted-wire-sentinel-9f3c"
+
+
+def _local(tmp_path: Path) -> LocalDiagnostics:
+    return LocalDiagnostics(tmp_path / "local_diagnostics.log")
 
 
 def _settings(**aliases: str) -> Any:
@@ -60,7 +67,7 @@ def test_reversed_report_order_without_a_map_is_a_typed_mismatch() -> None:
     with pytest.raises(WristAliasMismatch) as raised:
         pair_wrists(_health("pod_two", "pod_one"), BASE)
     message = str(raised.value)
-    assert "pod_two" in message and "pod_one" in message
+    assert "pod_two" not in message and "pod_one" not in message
     assert LEAD in message and TRAIL in message
     assert ALIASES_ENV_VAR in message
     assert "Nothing was recorded" in message
@@ -79,14 +86,14 @@ def test_partial_report_names_the_unpaired_wrist() -> None:
         pair_wrists(_health(LEAD, "pod_one"), BASE)
     message = str(raised.value)
     assert TRAIL in message
-    assert "pod_one" in message
+    assert "pod_one" not in message
+    assert "unpaired wrists: wrist_trail" in message
 
 
 def test_a_contradictory_map_entry_is_a_typed_mismatch() -> None:
     """Mapping a label away from a name the app also reports is ambiguous."""
-    settings = _settings(**{LEAD: "pod_one"})
     with pytest.raises(WristAliasMismatch, match="conflicting wrist_aliases entry"):
-        pair_wrists(_health(LEAD, TRAIL), settings)
+        pair_wrists(_health(LEAD, TRAIL), _settings(**{LEAD: "pod_one"}))
 
 
 def test_an_extra_reported_sensor_is_a_typed_mismatch() -> None:
@@ -94,7 +101,9 @@ def test_an_extra_reported_sensor_is_a_typed_mismatch() -> None:
     settings = _settings(**{LEAD: "pod_one", TRAIL: "pod_two"})
     with pytest.raises(WristAliasMismatch) as raised:
         pair_wrists(_health("pod_one", "pod_two", "pod_three"), settings)
-    assert "pod_three" in str(raised.value)
+    message = str(raised.value)
+    assert "pod_three" not in message
+    assert "unexpected sensors: 1" in message
 
 
 def test_a_duplicate_reported_alias_is_rejected() -> None:
@@ -103,9 +112,51 @@ def test_a_duplicate_reported_alias_is_rejected() -> None:
         pair_wrists(_health("pod_one", "pod_one"), BASE)
 
 
-def test_notice_names_each_mapped_name_and_its_label() -> None:
-    """The console line says which reported name became which wrist."""
+def test_notice_names_each_mapped_wrist_by_role_only() -> None:
+    """The console line names the configured roles, never the app's names."""
     settings = _settings(**{LEAD: "pod_one", TRAIL: "pod_two"})
     notice = alias_notice(pair_wrists(_health("pod_one", "pod_two"), settings))
-    assert "pod_one as wrist_lead" in notice
-    assert "pod_two as wrist_trail" in notice
+    assert LEAD in notice and TRAIL in notice
+    assert "wrist_aliases" in notice
+    assert "pod_one" not in notice and "pod_two" not in notice
+
+
+def test_planted_wire_name_is_local_only_on_a_mapped_success(
+    tmp_path: Path,
+) -> None:
+    """Both directions: the sentinel leaves no outward text but the local sink."""
+    local = _local(tmp_path)
+    settings = _settings(**{LEAD: SENTINEL, TRAIL: "pod_two"})
+    pairing = pair_wrists(_health(SENTINEL, "pod_two"), settings, local=local)
+    notice = alias_notice(pairing)
+    assert SENTINEL not in notice
+    assert SENTINEL not in repr(pairing)
+    assert LEAD in notice and TRAIL in notice
+    assert local.path is not None
+    assert SENTINEL in local.path.read_text(encoding="utf-8")
+
+
+def test_planted_wire_name_is_local_only_on_a_mismatch(tmp_path: Path) -> None:
+    local = _local(tmp_path)
+    with pytest.raises(WristAliasMismatch) as raised:
+        pair_wrists(_health(SENTINEL, "pod_two"), BASE, local=local)
+    message = str(raised.value)
+    assert SENTINEL not in message
+    assert LEAD in message and TRAIL in message
+    assert local.path is not None
+    assert SENTINEL in local.path.read_text(encoding="utf-8")
+
+
+def test_planted_wire_name_is_local_only_on_a_duplicate(tmp_path: Path) -> None:
+    local = _local(tmp_path)
+    with pytest.raises(SidecarError, match="twice") as raised:
+        pair_wrists(_health(SENTINEL, SENTINEL), BASE, local=local)
+    assert SENTINEL not in str(raised.value)
+    assert local.path is not None
+    assert SENTINEL in local.path.read_text(encoding="utf-8")
+
+
+def test_local_diagnostics_are_off_unless_configured() -> None:
+    local = LocalDiagnostics()
+    assert local.path is None
+    local.note("the app reported some-wire-name")  # must not raise or write

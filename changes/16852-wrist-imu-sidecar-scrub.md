@@ -29,11 +29,24 @@ scrub.
   operator's explicit alias map — `wrist_aliases` in the settings file, or the JSON object named by
   `UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES` so the app's transport names stay out of this public
   tree. An unpaired or unexpected name, or a map entry that contradicts a reported name, stops the
-  take before anything is recorded and names both sides in a typed `WristAliasMismatch`. Report
-  order is never used as a pairing rule: a positional guess would label the wrong wrist and report
-  the wrong timing quality while still writing a manifest. Unreadable or duplicated sensor entries
-  fail loudly. The shipped settings file carries `"wrist_aliases": {}` and a basis string saying
-  why.
+  take before anything is recorded with a typed `WristAliasMismatch`. Report order is never used
+  as a pairing rule: a positional guess would label the wrong wrist and report the wrong timing
+  quality while still writing a manifest. Unreadable or duplicated sensor entries fail loudly.
+  The shipped settings file carries `"wrist_aliases": {}` and a basis string saying why.
+- Output boundary: notices, exception text and the saved manifest carry only the configured wrist
+  roles and counts, never the app's raw sensor names. An opt-in local diagnostics file
+  (`UPSTREAMDRIFT_CAPTURE_RIG_LOCAL_DIAGNOSTICS`) is the only sink for those names, so the file
+  stays on the operator's machine and is never attached to a report. A sentinel test proves both
+  directions on success and failure: the planted name is absent from every outward string, and
+  present in the local log.
+- `AdvancedLabelCatalog.__init__` re-checks the private-token deny-list over every entry field, so
+  a hand-built catalog cannot bypass the rule that the JSON loader applies to raw file text.
+- The operator alias map rejects a blank wrist label and reports invalid JSON as a typed
+  `WristImuSettingsError` instead of a bare decoder error.
+- Known limits of the scrub guard, documented rather than claimed away: it is a substring scan,
+  so separator variants, percent-encoding, Unicode normalisation and split string literals pass
+  it, and it does not stop a repository name in free text. It is a regression tripwire, not a
+  general de-identification guarantee.
 - `HmClient` becomes `WristImuClient`, and the test fixtures lose the `hm` abbreviation. The
   manifest's `api_schema` value stays `hm.v1`: it is the sidecar's own wire schema id, carried by
   its responses, and records which API produced the data; a comment at the constant says so.

@@ -30,7 +30,13 @@ WRIST_IMU_SETTINGS_PATH = (
 SCHEMA_VERSION = "capture-rig-wrist-imu/1"
 # Operator-owned alias map, outside this repository: {"label": "reported name"}.
 ALIASES_ENV_VAR = "UPSTREAMDRIFT_CAPTURE_RIG_WRIST_ALIASES"
+# Explicitly local diagnostics file; its lines may carry the app's raw names.
+LOCAL_DIAGNOSTICS_ENV_VAR = "UPSTREAMDRIFT_CAPTURE_RIG_LOCAL_DIAGNOSTICS"
 _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
+
+
+class WristImuSettingsError(ValueError):
+    """The wrist-IMU settings or the operator alias map violate their contract."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,8 @@ def _distinct(value: object, name: str) -> tuple[str, ...]:
         raise TypeError(f"{name} must be a list of strings")
     if not value or len(set(value)) != len(value):
         raise ValueError(f"{name} must be non-empty and distinct, got {value}")
+    if any(not v.strip() for v in value):
+        raise ValueError(f"{name} entries must be non-empty strings, got {value}")
     return tuple(value)
 
 
@@ -183,13 +191,25 @@ def operator_aliases_path(env: Mapping[str, str] | None = None) -> Path | None:
     return Path(raw) if raw else None
 
 
+def local_diagnostics_path(env: Mapping[str, str] | None = None) -> Path | None:
+    """The opt-in local diagnostics file named by the environment, if any."""
+    raw = (
+        (os.environ if env is None else env).get(LOCAL_DIAGNOSTICS_ENV_VAR, "").strip()
+    )
+    return Path(raw) if raw else None
+
+
 def _read_aliases(path: Path, labels: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     where = Path(path).name
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise ValueError(
+        raise WristImuSettingsError(
             f"{where}: cannot read the wrist alias map ({exc.strerror})"
+        ) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise WristImuSettingsError(
+            f"{where}: the wrist alias map is not valid JSON ({exc})"
         ) from exc
     return _aliases(raw, labels, where)
 
