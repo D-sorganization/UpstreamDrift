@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import math
+import os
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -876,6 +877,74 @@ def test_capture_dir_resolution_failure_is_typed_and_redacted(
                 )
         if info.value.detail is None:
             raise AssertionError("resolution failure lost its typed value detail")
+
+
+def test_capture_dir_type_probe_is_typed_and_redacted(tmp_path: Path) -> None:
+    """The existence/type probe shares the resolver's redaction seam.
+
+    ``Path.is_dir`` only returns False for ignored errnos; EACCES and
+    ENAMETOOLONG escape as raw OSError text that quotes the absolute path.
+    Every un-stat-able or wrong-type probe must therefore surface only the
+    typed :class:`CaptureDataDirError` with a redacted detail (DBC-15786).
+    """
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+
+    def expect_refusal(value: str) -> CaptureDataDirError:
+        with pytest.raises(CaptureDataDirError) as info:
+            resolve_private_capture_dir(
+                env={"CAPTURE_DATA_DIR": value}, repo_root=repo_root
+            )
+        return info.value
+
+    refusals: list[CaptureDataDirError] = []
+    # Wrong type: the path exists but is a regular file.
+    plain_file = tmp_path / "ZzztqxSentinelbrook_file"
+    plain_file.write_text("not a directory", encoding="utf-8")
+    refusals.append(expect_refusal(str(plain_file)))
+    # Cannot be stat'ed: the component exceeds the per-name filesystem limit,
+    # so pathlib re-raises OSError instead of answering False.
+    too_long = tmp_path / ("ZzztqxSentinelbrook" + "x" * 240)
+    refusals.append(expect_refusal(str(too_long)))
+    # Broken symlink: the existence probe fails inside the wrapper.
+    broken = tmp_path / "ZzztqxSentinelbrook_broken"
+    broken.symlink_to(tmp_path / "ZzztqxSentinelbrook_nowhere")
+    refusals.append(expect_refusal(str(broken)))
+    # Permission denied on the parent: only asserted where an unprivileged
+    # chmod actually blocks stat (the fleet runners are non-root). The probe
+    # call stays outside the inner handler so the test's own PermissionError
+    # cannot become the captured error's __context__.
+    locked = tmp_path / "ZzztqxSentinelbrook_locked"
+    hidden = locked / "captures"
+    hidden.mkdir(parents=True)
+    os.chmod(locked, 0o000)
+    try:
+        stat_blocked = False
+        try:
+            hidden.stat()
+        except PermissionError:
+            stat_blocked = True
+        if stat_blocked:
+            refusals.append(expect_refusal(str(hidden)))
+    finally:
+        os.chmod(locked, 0o755)
+
+    for error in refusals:
+        text = _diagnostic_text(error)
+        for needle in (*SENTINEL_NEEDLES, str(tmp_path)):
+            if needle in text:
+                raise AssertionError(
+                    f"probe failure leaked {needle!r} via {error!r}: {text}"
+                )
+        detail = error.detail
+        if not isinstance(detail, mod.RedactedValueDetail):
+            raise AssertionError(
+                f"probe failure lost its typed value detail: {detail!r}"
+            )
+        if detail.kind != "PosixPath":
+            raise AssertionError(f"probe failure lost its typed kind: {detail!r}")
+        if "CAPTURE_DATA_DIR" not in str(error):
+            raise AssertionError("probe failure diagnostic lost the variable name")
 
 
 def test_validated_segment_storage_stays_immutable() -> None:

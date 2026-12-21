@@ -571,6 +571,11 @@ def _scrub_headers(raw: object) -> None:
                 stack.append((child, depth + 1, next_ancestors))
 
 
+# OS-level failures the path seams convert into CaptureDataDirError; the
+# interpreter texts for all three quote the raw path.
+_PATH_PROBE_ERRORS: tuple[type[Exception], ...] = (OSError, RuntimeError, ValueError)
+
+
 def _resolved_path(path: Path, field: str) -> Path:
     """Resolve a path, turning filesystem failures into a typed redacted error.
 
@@ -583,11 +588,34 @@ def _resolved_path(path: Path, field: str) -> Path:
     resolved: Path | None = None
     try:
         resolved = path.resolve()
-    except (OSError, RuntimeError, ValueError):
+    except _PATH_PROBE_ERRORS:
         resolved = None
     if resolved is None:
         raise CaptureDataDirError(f"{field} could not be resolved", path)
     return resolved
+
+
+def _directory_probe(path: Path, field: str) -> bool:
+    """Existence-and-type probe inside the :func:`_resolved_path` seam.
+
+    ``Path.is_dir`` answers False only for its ignored errnos (ENOENT, ENOTDIR,
+    EBADF, ELOOP); every other filesystem failure — EACCES, ENAMETOOLONG —
+    escapes as a raw ``OSError`` whose text quotes the absolute path. Routing
+    the probe through here gives it the neighbours' failure mode
+    (DBC-15786-FSPROBE): the only error representable to the caller is
+    :class:`CaptureDataDirError`, carrying the stable contract code and field
+    identifier, with the path reduced to a :class:`RedactedValueDetail` and
+    the OS detail kept local. As in :func:`_resolved_path` the raise is outside
+    the handler, so the original error never becomes ``__context__``.
+    """
+    probed: bool | None = None
+    try:
+        probed = path.is_dir()
+    except _PATH_PROBE_ERRORS:
+        probed = None
+    if probed is None:
+        raise CaptureDataDirError(f"{field} could not be probed as a directory", path)
+    return probed
 
 
 def resolve_private_capture_dir(
@@ -610,7 +638,7 @@ def resolve_private_capture_dir(
     expanded: Path | None = None
     try:
         expanded = Path(raw_text).expanduser()
-    except (OSError, RuntimeError, ValueError):
+    except _PATH_PROBE_ERRORS:
         expanded = None
     if expanded is None:
         raise CaptureDataDirError("CAPTURE_DATA_DIR could not be expanded", raw)
@@ -626,7 +654,7 @@ def resolve_private_capture_dir(
         raise CaptureDataDirError(
             "CAPTURE_DATA_DIR must resolve outside repo_root", resolved
         )
-    if not resolved.is_dir():
+    if not _directory_probe(resolved, "CAPTURE_DATA_DIR"):
         raise CaptureDataDirError(
             "CAPTURE_DATA_DIR does not exist as a directory", resolved
         )
