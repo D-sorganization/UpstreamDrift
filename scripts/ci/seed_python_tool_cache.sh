@@ -18,6 +18,11 @@
 # Fail closed: every unmet prerequisite ends the step with a single
 # "PREREQUISITE MISSING (<reason>): ..." message naming what is missing. Errors
 # are not swallowed and the job does not continue as if the seed had succeeded.
+# The host lane, where the effective destination is the shared source root,
+# copies nothing but still locates the approved interpreter, pins its version
+# and architecture to the manifest, and requires setup-python's sibling
+# <arch>.complete marker; a cache setup-python would not trust fails here
+# instead of silently falling back to a network download.
 #
 # Usage:
 #   seed_python_tool_cache.sh [--source DIR] [--dest DIR] [--manifest FILE]
@@ -198,13 +203,19 @@ fi
 source_root=$(strip_trailing_slash "${source_root}")
 dest_root=$(strip_trailing_slash "${dest_root}")
 
+# The host lane resolves the effective destination to the shared source root:
+# setup-python then reads the persistent cache directly, so nothing is copied,
+# but the cached interpreter still has to be the approved one and still has to
+# carry setup-python's completion marker. Otherwise setup-python silently falls
+# back to a network download while this step would have reported success.
+no_op=no
 if [ "$(canon "${source_root}")" = "$(canon "${dest_root}")" ]; then
-  printf 'UD-SEED no-op: effective destination %s is the shared source root, so setup-python already reads the cached interpreter directly and no copy is needed\n' "${dest_root}"
-  exit 0
+  no_op=yes
 fi
 
 # --------------------------------------------------------------------------
-# Locate the approved interpreter inside the persistent cache.
+# Locate the approved interpreter inside the persistent cache. The host no-op
+# path and the copy path share this selection so both resolve the same patch.
 # --------------------------------------------------------------------------
 resolved_version=""
 case "${approved_version}" in
@@ -229,6 +240,59 @@ esac
 [ -n "${resolved_version}" ] ||
   fail source-interpreter "no ${approved_arch} interpreter for Python ${approved_version} under ${source_root}/Python/${approved_version}* (approved by ${manifest}); import the pinned interpreter into the runner tool cache before enabling this canary"
 origin="${source_root}/Python/${resolved_version}/${approved_arch}"
+
+# Runs an interpreter tree's python3 and pins its reported version and machine
+# against the manifest. $1 is the interpreter, $2 the label used in messages.
+# Prints nothing; sets reported_version and reported_machine.
+verify_interpreter() {
+  local probe="$1" label="$2" probe_out
+  [ -x "${probe}" ] ||
+    fail version-verify "${label} interpreter ${probe} is not executable, so the approved version cannot be confirmed"
+  if ! probe_out=$("${probe}" -c "${PROBE_PROGRAM}" 2>&1); then
+    fail version-verify "${label} interpreter ${probe} did not run (output: ${probe_out:-<empty>}); ${manifest} approves Python ${approved_version} ${approved_arch}"
+  fi
+  reported_version="${probe_out%% *}"
+  reported_machine="${probe_out##* }"
+  [[ "${reported_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    fail version-verify "${label} interpreter ${probe} reported '${reported_version}' instead of a version; ${manifest} approves Python ${approved_version} ${approved_arch}"
+  case "${approved_version}" in
+    *.*.*)
+      # Exact patch pin: the interpreter must report that version verbatim.
+      [ "${reported_version}" = "${approved_version}" ] ||
+        fail version-verify "${label} interpreter reports ${reported_version} but ${manifest} approves exactly ${approved_version}"
+      ;;
+    *)
+      # Series approval: the interpreter must report a patch of that series.
+      [ "${reported_version%.*}" = "${approved_version}" ] ||
+        fail version-verify "${label} interpreter reports ${reported_version} but ${manifest} approves Python ${approved_version}"
+      ;;
+  esac
+  case "${reported_machine}" in
+    x86_64 | amd64) reported_arch="x64" ;;
+    aarch64 | arm64) reported_arch="arm64" ;;
+    i386 | i686) reported_arch="x86" ;;
+    *) reported_arch="${reported_machine}" ;;
+  esac
+  [ "${reported_arch}" = "${approved_arch}" ] ||
+    fail architecture-verify "${label} interpreter reports machine '${reported_machine}' (${reported_arch}) but ${manifest} approves ${approved_arch}"
+}
+
+if [ "${no_op}" = yes ]; then
+  verify_interpreter "${origin}/bin/python3" shared-cache
+  shared_marker="${source_root}/Python/${resolved_version}/${approved_arch}.complete"
+  [ -f "${shared_marker}" ] ||
+    fail marker "shared tool cache ${source_root} has no ${approved_arch}.complete marker for Python ${resolved_version} (expected ${shared_marker}), so setup-python would not trust the cached interpreter and would download one; publish the marker before enabling this canary"
+  marker_version=""
+  { IFS= read -r marker_version < "${shared_marker}"; } 2>/dev/null || true
+  marker_version="${marker_version%$'\r'}"
+  marker_version="${marker_version#"${marker_version%%[![:space:]]*}"}"
+  if [ -n "${marker_version}" ] && [ "${marker_version}" != "${resolved_version}" ]; then
+    fail marker "shared tool cache marker ${shared_marker} names ${marker_version} but the verified interpreter lives under ${resolved_version}"
+  fi
+  printf 'UD-SEED no-op: effective destination %s is the shared source root, so setup-python already reads the cached interpreter directly and no copy is needed; verified %s reports %s %s and marker %s exists\n' \
+    "${dest_root}" "${origin}" "${reported_version}" "${reported_machine}" "${shared_marker}"
+  exit 0
+fi
 
 # --------------------------------------------------------------------------
 # Staging, on the destination's device so the publish is one atomic rename.
@@ -285,36 +349,7 @@ t_copy=$(now_ms)
 # Verify the staged interpreter before anything becomes visible to setup-python.
 # --------------------------------------------------------------------------
 probe="${staged_tree}/bin/python3"
-[ -x "${probe}" ] ||
-  fail version-verify "staged interpreter ${probe} is not executable, so the approved version cannot be confirmed"
-if ! probe_out=$("${probe}" -c "${PROBE_PROGRAM}" 2>&1); then
-  fail version-verify "staged interpreter ${probe} did not run (output: ${probe_out:-<empty>}); ${manifest} approves Python ${approved_version} ${approved_arch}"
-fi
-reported_version="${probe_out%% *}"
-reported_machine="${probe_out##* }"
-[[ "${reported_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-  fail version-verify "staged interpreter ${probe} reported '${reported_version}' instead of a version; ${manifest} approves Python ${approved_version} ${approved_arch}"
-case "${approved_version}" in
-  *.*.*)
-    # Exact patch pin: the interpreter must report that version verbatim.
-    [ "${reported_version}" = "${approved_version}" ] ||
-      fail version-verify "staged interpreter reports ${reported_version} but ${manifest} approves exactly ${approved_version}"
-    ;;
-  *)
-    # Series approval: the interpreter must report a patch of that series.
-    [ "${reported_version%.*}" = "${approved_version}" ] ||
-      fail version-verify "staged interpreter reports ${reported_version} but ${manifest} approves Python ${approved_version}"
-    ;;
-esac
-
-case "${reported_machine}" in
-  x86_64 | amd64) reported_arch="x64" ;;
-  aarch64 | arm64) reported_arch="arm64" ;;
-  i386 | i686) reported_arch="x86" ;;
-  *) reported_arch="${reported_machine}" ;;
-esac
-[ "${reported_arch}" = "${approved_arch}" ] ||
-  fail architecture-verify "staged interpreter reports machine '${reported_machine}' (${reported_arch}) but ${manifest} approves ${approved_arch}"
+verify_interpreter "${probe}" staged
 t_verify=$(now_ms)
 
 timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown')

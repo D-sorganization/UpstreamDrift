@@ -768,8 +768,11 @@ jobs:
     needs: [pick-runner, changed-paths]
     # A push to main is fast-tier for latency (#13577), but security scanning
     # must never be skipped on main: scanners are cheap relative to the release
-    # risk of unverified code landing (#15765).
-    if: needs.changed-paths.outputs.code == 'true' && (needs.changed-paths.outputs.tier == 'full' || github.event_name == 'push')
+    # risk of unverified code landing (#15765). A pull request is also
+    # fast-tier, while merge_group is full (#17017): without the pull_request
+    # exception a Semgrep finding would pass the PR and bounce the merge queue.
+    # The scanner steps below are already delta-scoped on pull_request.
+    if: needs.changed-paths.outputs.code == 'true' && (needs.changed-paths.outputs.tier == 'full' || github.event_name == 'push' || github.event_name == 'pull_request')
     runs-on: >-
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
@@ -1956,9 +1959,9 @@ jobs:
           expected_for_gate() {
             local job="$1" default_result="$2"
             if [ "$CI_TIER" = "fast" ]; then
-              # Push-to-main runs security-scans despite the fast tier
-              # (#15765); every other fast skip stays expected.
-              if [ "$job" = "security-scans" ] && [ "$EVENT_NAME" = "push" ]; then
+              # Push-to-main and pull_request run security-scans despite the
+              # fast tier (#15765, #17017); every other fast skip stays expected.
+              if [ "$job" = "security-scans" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "pull_request" ]; }; then
                 echo "$default_result"
                 return
               fi
