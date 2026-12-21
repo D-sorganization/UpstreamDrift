@@ -1,0 +1,53 @@
+# Capture rig: generic local wrist-IMU sidecar contract (#16852)
+
+## Why
+
+The public `UpstreamDrift` tree named a private partner repository in code, configuration,
+documentation, tests and the operator CLI: the repository name, two of its issue numbers, its
+Python module and its sensor transport aliases. That is a standing disclosure in a public repo.
+No BLE UUIDs or protocol opcodes leaked, so nothing needs a history rewrite; this is a forward
+scrub.
+
+## What changed
+
+- The vendor-named rig subpackage becomes `src/motion_capture/rig/wrist_imu/`. The settings class,
+  its loader and the record entry point lose the vendor prefix and are now `WristImuSettings`,
+  `load_wrist_imu_settings` and `record_with_wrist_imu`.
+- The vendor-named settings file becomes `src/config/capture_rig_wrist_imu.json`.
+  Schema moves to `capture-rig-wrist-imu/1`, and every `*_basis` string states the contract in
+  vendor-neutral words.
+- `sidecar_module` defaults to the generic entry point `wrist_imu_sidecar.app`, and
+  `expected_wrists` defaults to the operator's own labels `wrist_lead` / `wrist_trail` instead of
+  hardware aliases.
+- Operator CLI: `record --wrist-imu` replaces the vendor-named flag. Help text, module
+  docstrings, `docs/help/capture_rig.md`, `SPEC.md` and `DEVELOPMENT_LOG.md` follow.
+- `src/tools/capture_rig/exposure_and_labels.py`: the label deny-list no longer carries a vendor
+  literal. The path and URL rules already reject the same class of leak.
+- New guard test `tests/motion_capture/rig/test_public_scrub_16852.py` scans every text file in
+  the repository for the private identifiers. It failed before this change and passes after, so a
+  later regression in any single file is caught. Public market analysis of the commercial product
+  of the same name is allowlisted by path, and every other forbidden token stays enforced there.
+
+## What did not change
+
+- The localhost sidecar architecture is intact: one supervised child process, fixed loopback port
+  with a loud collision failure, a fresh stdin token that never reaches argv, a job object or
+  parent-PID watchdog so a crash cannot orphan it, a read-only diagnostics page, and UpstreamDrift
+  owning the session and swing ids.
+- The wrist-IMU API v1 wire contract, the ADR-0041 timing labels and the `imu` manifest block.
+
+## Compatibility
+
+This is a deliberate break of three surfaces: the CLI flag, the settings file path, and the
+Python import path. Nothing outside the rig package imported the old names, and the only consumer
+of the CLI flag is the operator.
+
+## Tests
+
+`python -m pytest tests/motion_capture/rig tests/tools/capture_rig/test_exposure_and_labels_16851.py`
+runs green, and `ruff check` is clean on the touched paths.
+
+## Refs
+
+Refs #16852. The downstream integration PR stays held until this lands: it builds on the old
+vendor-named module.

@@ -1,7 +1,9 @@
-"""``record --hackmotion``: the hacking-motion wrist app as a supervised sidecar (#16853).
+"""``record --wrist-imu``: a local wrist-IMU sidecar as a supervised child process (#16853).
 
-UpstreamDrift talks to hacking-motion only over its localhost API v1 (HTTP and
-WebSocket on ``127.0.0.1:8765``) and never imports ``hacking_motion``.
+The sidecar is any local program that speaks the wrist-IMU API v1 contract. Its
+entry point is named by the settings file (``sidecar_module``); UpstreamDrift
+talks to it only over its localhost API v1 (HTTP and WebSocket on
+``127.0.0.1:8765``) and never imports the sidecar's own package.
 
 Modules:
 

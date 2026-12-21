@@ -1,4 +1,4 @@
-"""The --hackmotion settings file is the only source of its numbers (#16853)."""
+"""The --wrist-imu settings file is the only source of its numbers (#16853)."""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ from typing import Any
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.settings import (
-    HACKMOTION_SETTINGS_PATH,
-    load_hackmotion_settings,
+from src.motion_capture.rig.wrist_imu.settings import (
+    WRIST_IMU_SETTINGS_PATH,
+    load_wrist_imu_settings,
 )
 
 pytestmark = pytest.mark.unit
 
 
 def _raw() -> dict[str, Any]:
-    raw: dict[str, Any] = json.loads(HACKMOTION_SETTINGS_PATH.read_text("utf-8"))
+    raw: dict[str, Any] = json.loads(WRIST_IMU_SETTINGS_PATH.read_text("utf-8"))
     return raw
 
 
@@ -27,10 +27,10 @@ def _write(tmp_path: Path, raw: object) -> Path:
     return path
 
 
-def test_defaults_match_the_hacking_motion_api_v1_contract() -> None:
-    s = load_hackmotion_settings()
+def test_defaults_match_the_wrist_imu_sidecar_api_v1_contract() -> None:
+    s = load_wrist_imu_settings()
     assert (s.host, s.port) == ("127.0.0.1", 8765)
-    assert s.sidecar_module == "hacking_motion.app"
+    assert s.sidecar_module == "wrist_imu_sidecar.app"
     assert s.base_url == "http://127.0.0.1:8765"
     assert s.events_url == "ws://127.0.0.1:8765/v1/events"
     assert len(s.expected_wrists) == len(set(s.expected_wrists)) > 0
@@ -47,7 +47,7 @@ def test_defaults_match_the_hacking_motion_api_v1_contract() -> None:
         (("startup_timeout_s",), "5", TypeError),
         (("token_bytes",), 8, ValueError),
         (("expected_wrists",), [], ValueError),
-        (("expected_wrists",), ["wG3", "wG3"], ValueError),
+        (("expected_wrists",), ["wrist_lead", "wrist_lead"], ValueError),
         (("tap", "window_s"), float("inf"), ValueError),
         (("tap", "max_pair_gap_s"), -0.1, ValueError),
         (("tap", "timing_uncertainty_s"), False, TypeError),
@@ -63,7 +63,7 @@ def test_bad_settings_are_rejected(
         node = node[key]
     node[path[-1]] = value
     with pytest.raises(error, match=path[-1]):
-        load_hackmotion_settings(_write(tmp_path, raw))
+        load_wrist_imu_settings(_write(tmp_path, raw))
 
 
 @pytest.mark.parametrize("key", ["port", "tap", "expected_wrists", "sidecar_module"])
@@ -71,9 +71,9 @@ def test_missing_setting_names_the_file_and_field(tmp_path: Path, key: str) -> N
     raw = _raw()
     del raw[key]
     with pytest.raises(ValueError, match=f"hm.json.*{key}"):
-        load_hackmotion_settings(_write(tmp_path, raw))
+        load_wrist_imu_settings(_write(tmp_path, raw))
 
 
 def test_non_object_settings_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(TypeError, match="hm.json"):
-        load_hackmotion_settings(_write(tmp_path, []))
+        load_wrist_imu_settings(_write(tmp_path, []))

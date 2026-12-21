@@ -141,7 +141,7 @@ def test_ac06_dbc_rejects_bool_nan_and_private_tokens(tmp_path: Path) -> None:
     bad_json.write_text(
         '{"schema_version": "1.0.0", "labels": {"mode": '
         '{"jargon_term": "Mode", "plain_label": "Workflow", '
-        '"tooltip": "Leaked hacking-motion/owner path /Users/alice"}}}',
+        '"tooltip": "Leaked owner path /Users/alice/private/notes"}}}',
         encoding="utf-8",
     )
     with pytest.raises(ExposureContractError):

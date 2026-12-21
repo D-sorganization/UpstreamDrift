@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.settings import (
-    HackmotionSettings,
-    load_hackmotion_settings,
+from src.motion_capture.rig.wrist_imu.settings import (
+    WristImuSettings,
+    load_wrist_imu_settings,
 )
 
 FAKE = Path(__file__).with_name("fake_sidecar.py")
@@ -30,7 +30,7 @@ def free_port() -> int:
 class FakeSidecar:
     """Where a fake sidecar listens and what it writes."""
 
-    settings: HackmotionSettings
+    settings: WristImuSettings
     pidfile: Path
     log: Path
 
@@ -63,7 +63,7 @@ class FakeSidecar:
 
 @pytest.fixture
 def fake(tmp_path: Path) -> FakeSidecar:
-    base = load_hackmotion_settings()
+    base = load_wrist_imu_settings()
     settings = replace(
         base, port=free_port(), tap=replace(base.tap, window_s=FAST_TAP_WINDOW_S)
     )

@@ -5,7 +5,7 @@ a prompted window count, so a practice waggle before or after the prompt
 cannot anchor the clocks. One window yields at most one anchor: the first tap
 of every wrist, all within ``max_pair_gap_s`` of each other.
 
-Every timestamp is a host-monotonic *arrival* time (hacking-motion
+Every timestamp is a host-monotonic *arrival* time (wrist-IMU sidecar
 ``rx_host_ns``). ADR-0041 forbids promoting arrival time to exposure time, so
 the verdict carries that clock domain and its uncertainty with it.
 """

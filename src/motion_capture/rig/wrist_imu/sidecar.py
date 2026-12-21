@@ -1,4 +1,4 @@
-"""Launch and supervise ``python -m hacking_motion.app`` for ``record --hackmotion``.
+"""Launch and supervise ``python -m wrist_imu_sidecar.app`` for ``record --wrist-imu``.
 
 * The port is fixed by settings. A port already in use fails loudly before
   anything is spawned; the rig never moves to another port.
@@ -30,7 +30,7 @@ from .guard import (
     guard_cwd,
     guarded_command,
 )
-from .settings import HackmotionSettings
+from .settings import WristImuSettings
 
 __all__ = [
     "PortCollisionError",
@@ -64,7 +64,7 @@ def ensure_port_free(host: str, port: int) -> None:
             ) from exc
 
 
-def new_token(settings: HackmotionSettings) -> str:
+def new_token(settings: WristImuSettings) -> str:
     """A fresh URL-safe token at least ``min_token_chars`` long."""
     token = secrets.token_urlsafe(settings.token_bytes)
     if len(token) < settings.min_token_chars:
@@ -72,8 +72,8 @@ def new_token(settings: HackmotionSettings) -> str:
     return token
 
 
-def sidecar_command(settings: HackmotionSettings) -> list[str]:
-    """``python -m hacking_motion.app`` on this interpreter."""
+def sidecar_command(settings: WristImuSettings) -> list[str]:
+    """``python -m wrist_imu_sidecar.app`` on this interpreter."""
     return [sys.executable, "-m", settings.sidecar_module]
 
 
@@ -82,7 +82,7 @@ class Sidecar:
 
     def __init__(
         self,
-        settings: HackmotionSettings,
+        settings: WristImuSettings,
         *,
         command: Sequence[str] | None = None,
         open_page: Callable[[str], Any] = webbrowser.open,

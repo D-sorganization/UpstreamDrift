@@ -15,13 +15,13 @@ from uuid import UUID
 import httpx
 import pytest
 
-from src.motion_capture.rig.hackmotion.session_run import (
+from src.motion_capture.rig.wrist_imu.session_run import (
     TAP_PROMPT,
     Console,
     RecordingCancelled,
-    record_with_hackmotion,
+    record_with_wrist_imu,
 )
-from src.motion_capture.rig.hackmotion.sidecar import PortCollisionError, Sidecar
+from src.motion_capture.rig.wrist_imu.sidecar import PortCollisionError, Sidecar
 from src.motion_capture.rig.plan import CaptureMode
 from src.motion_capture.rig.session import CameraStats, CaptureOutcome, SessionManifest
 from src.shared.python.core.process_safety import is_pid_alive
@@ -96,7 +96,7 @@ def _run(
     open_page: Callable[[str], object] = lambda _: None,
 ) -> SessionManifest:
     sidecar = Sidecar(fake.settings, command=fake.command(*silent), open_page=open_page)
-    return record_with_hackmotion(
+    return record_with_wrist_imu(
         take,
         tmp_path / "session_manifest.json",
         fake.settings,

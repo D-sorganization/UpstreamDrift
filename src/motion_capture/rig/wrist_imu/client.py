@@ -1,7 +1,7 @@
-"""HTTP and WebSocket client for hacking-motion API v1 (#16853).
+"""HTTP and WebSocket client for the local wrist-IMU sidecar API v1 (#16853).
 
 The rig talks to the sidecar only over its localhost API; it never imports
-``hacking_motion``. Failures surface as :class:`SidecarError` with a plain
+``wrist_imu_sidecar``. Failures surface as :class:`SidecarError` with a plain
 message the operator can read.
 """
 
@@ -17,7 +17,7 @@ import httpx
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import ClientConnection, connect
 
-from .settings import HackmotionSettings
+from .settings import WristImuSettings
 
 EventHandler = Callable[[Mapping[str, Any]], None]
 LostHandler = Callable[[str], None]
@@ -36,7 +36,7 @@ def _require_uuid(value: object, name: str) -> str:
 class HmClient:
     """Token-authenticated calls to one running sidecar."""
 
-    def __init__(self, settings: HackmotionSettings, token: str) -> None:
+    def __init__(self, settings: WristImuSettings, token: str) -> None:
         if len(token) < settings.min_token_chars:
             raise ValueError(f"token must be at least {settings.min_token_chars} chars")
         self._settings = settings
@@ -99,12 +99,12 @@ class EventFollower(threading.Thread):
 
     def __init__(
         self,
-        settings: HackmotionSettings,
+        settings: WristImuSettings,
         token: str,
         on_event: EventHandler,
         on_lost: LostHandler,
     ) -> None:
-        super().__init__(name="hackmotion-events", daemon=True)
+        super().__init__(name="wrist-imu-events", daemon=True)
         self._settings = settings
         self._token = token
         self._on_event = on_event

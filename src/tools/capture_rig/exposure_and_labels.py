@@ -52,7 +52,6 @@ _CAM_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # almost certainly a degenerate step (e.g. 1e-310 us), not a real hardware range.
 _MAX_SLIDER_TICKS: Final[int] = 10_000_000
 _BAD_TOKENS: Final[tuple[str, ...]] = (
-    "hacking-motion",
     "/users/",
     "/home/",
     "c:\\",

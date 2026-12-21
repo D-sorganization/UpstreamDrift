@@ -1,6 +1,6 @@
-"""Settings for ``record --hackmotion``: every number comes from the JSON file.
+"""Settings for ``record --wrist-imu``: every number comes from the JSON file.
 
-The file is ``src/config/capture_rig_hackmotion.json``. Every check raises
+The file is ``src/config/capture_rig_wrist_imu.json``. Every check raises
 explicitly (never ``assert``), so the contracts still hold under ``python -O``.
 A malformed file names itself and the bad field; it never escapes as a bare
 ``KeyError``.
@@ -17,10 +17,10 @@ from typing import Any
 
 from src.shared.python._contracts_validators import require_mapping_field
 
-HACKMOTION_SETTINGS_PATH = (
-    Path(__file__).resolve().parents[3] / "config" / "capture_rig_hackmotion.json"
+WRIST_IMU_SETTINGS_PATH = (
+    Path(__file__).resolve().parents[3] / "config" / "capture_rig_wrist_imu.json"
 )
-SCHEMA_VERSION = "capture-rig-hackmotion/1"
+SCHEMA_VERSION = "capture-rig-wrist-imu/1"
 _MAX_PORT = 65535  # TCP port field width (RFC 793), not a tunable
 
 
@@ -34,8 +34,8 @@ class TapSettings:
 
 
 @dataclass(frozen=True)
-class HackmotionSettings:
-    """Validated ``--hackmotion`` settings (see the JSON file for each basis)."""
+class WristImuSettings:
+    """Validated ``--wrist-imu`` settings (see the JSON file for each basis)."""
 
     host: str
     port: int
@@ -122,10 +122,10 @@ def _tap(raw: object, where: str) -> TapSettings:
     )
 
 
-def load_hackmotion_settings(
-    path: Path = HACKMOTION_SETTINGS_PATH,
-) -> HackmotionSettings:
-    """Load and validate the ``--hackmotion`` settings.
+def load_wrist_imu_settings(
+    path: Path = WRIST_IMU_SETTINGS_PATH,
+) -> WristImuSettings:
+    """Load and validate the ``--wrist-imu`` settings.
 
     Raises:
         TypeError: A field has the wrong type, or the file is not a JSON object.
@@ -146,7 +146,7 @@ def load_hackmotion_settings(
     path_text = _text(_field(raw, "diagnostics_path", where), "diagnostics_path")
     if not path_text.startswith("/"):
         raise ValueError(f"diagnostics_path must start with '/', got {path_text!r}")
-    return HackmotionSettings(
+    return WristImuSettings(
         host=_loopback(_field(raw, "host", where)),
         port=_count(_field(raw, "port", where), "port", _MAX_PORT),
         sidecar_module=_text(_field(raw, "sidecar_module", where), "sidecar_module"),

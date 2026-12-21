@@ -1,4 +1,4 @@
-"""One ``record --hackmotion`` take: cameras plus the hacking-motion sidecar (#16853).
+"""One ``record --wrist-imu`` take: cameras plus the wrist-IMU sidecar (#16853).
 
 The cameras always record. The wrist session is best effort, and its verdict
 only ever degrades:
@@ -28,13 +28,13 @@ from uuid import uuid4
 from ..bundle import MANIFEST_FILE
 from ..session import SessionManifest
 from .client import HmClient, SidecarError
-from .settings import HackmotionSettings, load_hackmotion_settings
+from .settings import WristImuSettings, load_wrist_imu_settings
 from .sidecar import PortCollisionError, Sidecar
 from .summary import CAMERAS_ONLY_QUESTION, StopSummary, missing_sensor_message
 from .timing import TapWindowDetector, assess_timing
 
 TAP_PROMPT = "Tap the two wrist sensors together now."
-IMU_BLOCK_SCHEMA = "capture-rig-hackmotion-imu/1"
+IMU_BLOCK_SCHEMA = "capture-rig-wrist-imu-block/1"
 API_SCHEMA = "hm.v1"
 _YES = frozenset({"y", "yes"})
 _NS_PER_S = 1_000_000_000
@@ -62,9 +62,7 @@ class Console:
         return cls(say=_write_line, ask=input)
 
 
-def missing_wrists(
-    health: Mapping[str, Any], settings: HackmotionSettings
-) -> list[str]:
+def missing_wrists(health: Mapping[str, Any], settings: WristImuSettings) -> list[str]:
     """Expected wrists whose ``/v1/health`` light is not a present light."""
     sensors = health.get("sensors")
     if not isinstance(sensors, list):
@@ -77,7 +75,7 @@ def missing_wrists(
     return [w for w in settings.expected_wrists if w not in present]
 
 
-def _base_block(settings: HackmotionSettings) -> dict[str, Any]:
+def _base_block(settings: WristImuSettings) -> dict[str, Any]:
     return {
         "schema": IMU_BLOCK_SCHEMA,
         "api_schema": API_SCHEMA,
@@ -87,7 +85,7 @@ def _base_block(settings: HackmotionSettings) -> dict[str, Any]:
 
 
 def cameras_only_block(
-    settings: HackmotionSettings, missing: list[str]
+    settings: WristImuSettings, missing: list[str]
 ) -> dict[str, Any]:
     """Manifest block for a take recorded without the wrist sensors."""
     timing = assess_timing((), settings.tap).to_dict() | {"rejected_taps": 0}
@@ -106,7 +104,7 @@ class ImuRun:
     def __init__(
         self,
         client: HmClient,
-        settings: HackmotionSettings,
+        settings: WristImuSettings,
         console: Console,
         clock: Callable[[], int] = time.perf_counter_ns,
     ) -> None:
@@ -211,7 +209,7 @@ class ImuRun:
 
 def _record_imu(
     client: HmClient,
-    settings: HackmotionSettings,
+    settings: WristImuSettings,
     console: Console,
     take: Callable[[], SessionManifest],
 ) -> tuple[SessionManifest, dict[str, Any]]:
@@ -227,7 +225,7 @@ def _record_imu(
 
 
 def _missing_at_launch(
-    sidecar: Sidecar, settings: HackmotionSettings, console: Console
+    sidecar: Sidecar, settings: WristImuSettings, console: Console
 ) -> tuple[HmClient | None, list[str]]:
     try:
         client = sidecar.start()
@@ -239,10 +237,10 @@ def _missing_at_launch(
         return None, list(settings.expected_wrists)
 
 
-def record_with_hackmotion(
+def record_with_wrist_imu(
     take: Callable[[], SessionManifest],
     manifest_path: Path,
-    settings: HackmotionSettings,
+    settings: WristImuSettings,
     *,
     sidecar: Sidecar,
     console: Console,
@@ -277,17 +275,17 @@ def record_with_hackmotion(
 def run_cli_take(
     args: argparse.Namespace, take: Callable[[], SessionManifest]
 ) -> SessionManifest:
-    """``record --hackmotion``: one supervised take for the operator CLI.
+    """``record --wrist-imu``: one supervised take for the operator CLI.
 
     Raises:
         SystemExit: ``--repeat`` is not 1, the port is in use, or the operator
             cancelled. The message says which, in plain words.
     """
     if args.repeat != 1:
-        raise SystemExit("--hackmotion records one take at a time; drop --repeat.")
-    settings = load_hackmotion_settings()
+        raise SystemExit("--wrist-imu records one take at a time; drop --repeat.")
+    settings = load_wrist_imu_settings()
     try:
-        return record_with_hackmotion(
+        return record_with_wrist_imu(
             take,
             args.out / MANIFEST_FILE,
             settings,

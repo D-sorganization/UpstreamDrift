@@ -1,9 +1,9 @@
-"""Fake hacking-motion API v1 sidecar for the --hackmotion tests (#16853).
+"""Fake local wrist-IMU sidecar for the --wrist-imu tests (#16853).
 
 It speaks the API v1 wire contract (Bearer token from the first stdin line,
 ``/v1/health``, ``/v1/start``, ``/v1/stop``, ``/v1/mark-swing`` and the
 ``/v1/events`` WebSocket with a token hello) without any hardware and without
-importing ``hacking_motion``. ``/test/*`` routes are test hooks only.
+importing ``wrist_imu_sidecar``. ``/test/*`` routes are test hooks only.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-ALIASES = ("wG3", "HW4")
+ALIASES = ("wrist_lead", "wrist_trail")
 TICK_S = 0.05
 MIN_TOKEN_CHARS = 32
 
