@@ -168,6 +168,83 @@ def _is_signal_exit(code: int) -> bool:
     return code < 0 or code >= _SIGNAL_EXIT_FLOOR
 
 
+def _data_is_missing_or_empty(path: Path) -> bool:
+    """One predicate for "this coverage artefact cannot be trusted"."""
+    return not path.is_file() or path.stat().st_size == 0
+
+
+def _crash_findings(
+    pytest_exit_code: int, junit_present: bool, log_text: str | None
+) -> tuple[str | None, str]:
+    """The crash reason for a session, or None when the exit shape is normal."""
+    if _is_signal_exit(pytest_exit_code):
+        signum = (
+            -pytest_exit_code
+            if pytest_exit_code < 0
+            else pytest_exit_code - _SIGNAL_EXIT_FLOOR
+        )
+        return (
+            PROCESS_CRASHED,
+            f"pytest died on signal {signum} "
+            "(a MuJoCo Renderer abort exits 134 / SIGABRT)",
+        )
+    if pytest_exit_code in _CRASH_EXIT_CODES:
+        return (
+            PROCESS_CRASHED,
+            f"pytest exit code {pytest_exit_code} means no normal session end",
+        )
+    if not junit_present:
+        return (
+            PROCESS_CRASHED,
+            "no JUnit report was written, so nothing can be claimed about the run",
+        )
+    if _looks_like_crash(log_text):
+        return PROCESS_CRASHED, "crash marker found in the captured output"
+    return None, ""
+
+
+def _selection_findings(
+    counts: JunitCounts,
+    *,
+    junit_present: bool,
+    pytest_exit_code: int,
+    min_tests: int,
+    require_executed: Sequence[str],
+) -> tuple[list[str], list[str], int]:
+    """The ``no_tests_selected`` / ``missing_evidence`` findings and the count.
+
+    Skipped cases are subtracted before the floor is applied: pytest exits ``0``
+    for a session in which everything skipped, and that is not a shard that
+    measured anything.
+    """
+    reasons: list[str] = []
+    details: list[str] = []
+    executed = max(counts.tests - counts.skipped, 0) if junit_present else 0
+    if pytest_exit_code == _NO_TESTS_COLLECTED or (
+        junit_present and executed < min_tests
+    ):
+        reasons.append(NO_TESTS_SELECTED)
+        details.append(
+            f"executed {executed} of {counts.tests} selected case(s) "
+            f"({counts.skipped} skipped), minimum qualifying is {min_tests} executed"
+        )
+    if junit_present:
+        unmet = [
+            pattern
+            for pattern in require_executed
+            if not any(pattern in case_id for case_id in counts.executed_ids)
+        ]
+        if unmet:
+            reasons.append(MISSING_EVIDENCE)
+            details.append(
+                "no executed case matches: "
+                + ", ".join(unmet)
+                + f" ({len(counts.executed_ids)} case(s) executed, "
+                f"{counts.skipped} skipped)"
+            )
+    return reasons, details, executed
+
+
 def classify_shard(
     *,
     junit_path: Path | None,
@@ -198,30 +275,10 @@ def classify_shard(
             reasons.append(PROCESS_CRASHED)
             details.append(f"JUnit report is not parseable: {exc}")
 
-    if _is_signal_exit(pytest_exit_code):
-        reasons.append(PROCESS_CRASHED)
-        signum = (
-            -pytest_exit_code
-            if pytest_exit_code < 0
-            else pytest_exit_code - _SIGNAL_EXIT_FLOOR
-        )
-        details.append(
-            f"pytest died on signal {signum} "
-            "(a MuJoCo Renderer abort exits 134 / SIGABRT)"
-        )
-    elif pytest_exit_code in _CRASH_EXIT_CODES:
-        reasons.append(PROCESS_CRASHED)
-        details.append(
-            f"pytest exit code {pytest_exit_code} means no normal session end"
-        )
-    elif not junit_present:
-        reasons.append(PROCESS_CRASHED)
-        details.append(
-            "no JUnit report was written, so nothing can be claimed about the run"
-        )
-    elif _looks_like_crash(log_text):
-        reasons.append(PROCESS_CRASHED)
-        details.append("crash marker found in the captured output")
+    crash, crash_detail = _crash_findings(pytest_exit_code, junit_present, log_text)
+    if crash is not None:
+        reasons.append(crash)
+        details.append(crash_detail)
 
     if junit_present and counts.collection_errors:
         reasons.append(COLLECTION_FAILED)
@@ -232,36 +289,20 @@ def classify_shard(
     if junit_present and counts.errors and not counts.collection_errors:
         reasons.append(COLLECTION_FAILED)
         details.append(f"{counts.errors} error(s) reported outside the test call phase")
-    executed = max(counts.tests - counts.skipped, 0) if junit_present else 0
-    if pytest_exit_code == _NO_TESTS_COLLECTED or (
-        junit_present and executed < min_tests
-    ):
-        reasons.append(NO_TESTS_SELECTED)
-        details.append(
-            f"executed {executed} of {counts.tests} selected case(s) "
-            f"({counts.skipped} skipped), minimum qualifying is {min_tests} executed"
-        )
-    if junit_present:
-        unmet = [
-            pattern
-            for pattern in require_executed
-            if not any(pattern in case_id for case_id in counts.executed_ids)
-        ]
-        if unmet:
-            reasons.append(MISSING_EVIDENCE)
-            details.append(
-                "no executed case matches: "
-                + ", ".join(unmet)
-                + f" ({len(counts.executed_ids)} case(s) executed, "
-                f"{counts.skipped} skipped)"
-            )
+    selection_reasons, selection_details, executed = _selection_findings(
+        counts,
+        junit_present=junit_present,
+        pytest_exit_code=pytest_exit_code,
+        min_tests=min_tests,
+        require_executed=require_executed,
+    )
+    reasons.extend(selection_reasons)
+    details.extend(selection_details)
     if junit_present and counts.failures:
         reasons.append(TEST_FAILURE)
         details.append(f"{counts.failures} test(s) failed")
 
-    if coverage_file is not None and (
-        not coverage_file.is_file() or coverage_file.stat().st_size == 0
-    ):
+    if coverage_file is not None and _data_is_missing_or_empty(coverage_file):
         reasons.append(INCOMPLETE_COVERAGE)
         details.append(
             f"coverage data file {coverage_file.name} is missing or empty; "
@@ -301,9 +342,7 @@ def classify_coverage_shard_files(
             details=(f"shard directory {shard_dir} does not exist",),
         )
     absent = [
-        name
-        for name in required_files
-        if not (shard_dir / name).is_file() or (shard_dir / name).stat().st_size == 0
+        name for name in required_files if _data_is_missing_or_empty(shard_dir / name)
     ]
     if absent:
         return Outcome(

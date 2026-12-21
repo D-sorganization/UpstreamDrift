@@ -98,6 +98,7 @@ def compute_package_coverage(
     coverage_data: dict[str, Any],
     package_gates: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, PackageCoverageSummary]:
+    """Aggregate covered/total statements for every configured package gate."""
     if not isinstance(coverage_data, dict) or "files" not in coverage_data:
         raise ValueError("coverage_data must contain 'files' dictionary")
     files = coverage_data.get("files", {})
@@ -146,6 +147,7 @@ def compute_package_coverage(
 def evaluate_package_coverage_ratchet(
     coverage_data: dict[str, Any], budget_data: dict[str, Any]
 ) -> RatchetReport:
+    """Compare each gate's measured coverage against its ratchet floor."""
     if not isinstance(budget_data, dict) or "coverage_gates" not in budget_data:
         raise ValueError("budget_data must contain a 'coverage_gates' list")
     files = coverage_data.get("files", {}) if isinstance(coverage_data, dict) else {}
@@ -187,6 +189,7 @@ def ratchet_from_measured(
     *,
     ratchet_up_only: bool = True,
 ) -> dict[str, float]:
+    """Return the per-gate floor to persist, optionally never lowering a floor."""
     files = coverage_data.get("files", {}) if isinstance(coverage_data, dict) else {}
     ratchets: dict[str, float] = {}
     for g in budget_data.get("coverage_gates", []):
@@ -208,6 +211,7 @@ def check_coverage_freshness(
     max_age_days: float = 7.0,
     now: datetime | None = None,
 ) -> tuple[bool, str]:
+    """Reject a report whose ``meta.timestamp`` is absent, future or stale."""
     meta = coverage_data.get("meta") if isinstance(coverage_data, dict) else None
     if not isinstance(meta, dict) or "timestamp" not in meta:
         return False, "Missing meta.timestamp in coverage report"
@@ -244,6 +248,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Evaluate the gates and exit nonzero when any package drops below its floor."""
     args = _parse_args(argv)
     c_p, b_p = Path(args.coverage_json), Path(args.budget_json)
     if not c_p.is_file() or not b_p.is_file():
