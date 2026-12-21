@@ -9,12 +9,68 @@ owners validate low-risk removals.
 ## Security Audit: `pull_request_target` Workflows (Issue #5915)
 
 Audited 2026-10-24 (RM `docs/security/public-repo-exposure-audit-2026-10.md`).
-One workflow uses `pull_request_target`:
+No workflow uses `pull_request_target`; the last one was retired in #16960.
 
-**`pr-body-lint.yml`** — trigger covers `opened/edited`. The job calls the
-SHA-pinned `Repository_Management` reusable workflow with read-only permissions
-and `report_only: true`; this caller file does not check out PR head code. ✅ Safe
-(report-only; RM #2427).
+**`pr-body-lint.yml`** — triggers on `pull_request` (plus `merge_group`, where it
+is an explicit no-op job). It checks out only the PR **base** commit
+(`persist-credentials: false`) and runs the vendored `shared_scripts` linter from
+that trusted tree, so PR head code never executes. PR title, body, labels and
+author are **not** bound as step `env:` — the runner prints every step's resolved
+`env:` block verbatim in its preamble, so binding the untrusted body there writes
+it into the log; instead the probe reads them from `$GITHUB_EVENT_PATH` (the
+event-bound, read-only source) and injects them into the module's process env at
+runtime. That read is a typed envelope, not a defaulting one: every field the
+validators consume (`title`, `body`, `labels`, `user.login`) must be present and
+usable, so an empty or wrongly-typed `pull_request` object is `event_invalid`
+with a non-zero run, never a payload quietly filled with empty strings that a
+check could pass. Read-only permissions (`contents: read`, `issues: read`,
+`pull-requests: read`), no repository secrets, and only the closing-reference
+step receives the job token (`GH_TOKEN`) for its read-only GitHub lookup; every
+validator verdict is a warning, never a failing check; the only steps that fail
+on purpose before a probe runs are the runner refusal below and a probe's own
+fault status.
+The probe itself is one shared layer, `scripts/ci/pr_body_lint_status.py`, used by
+both module steps; it runs the module in a child process, so `os._exit`, a signal
+or a hang cannot take the reporter down, and the child's diagnostics are captured
+from process start. Each probe step is gated on the base checkout
+(`steps.base_checkout.outcome == 'success'`) and on nothing else: an implicit
+`success()` would let a fault in the first validator skip the second step, so
+both terminal records always appear, each carrying its own outcome code, while
+the failing probe's own non-zero status still keeps the run red.
+Each probe ends in a single terminal structured record and a separate policy
+line: `state=available outcome=ran verdict=pass|report` only for one recognised
+terminal `PASS:`/`REPORT:` line on the module's stdout, otherwise
+`state=unavailable verdict=unverified` with one outcome code
+(`absent_from_base` for no file on the base commit,
+`no_interpreter`, `unresolved_module`, `missing_dependency`, `import_defect`,
+`runtime_defect`, `no_verdict_data`, `unknown_verdict`, `ambiguous_verdict`,
+`verdict_exit_mismatch`, `lookup_unavailable`, `module_nonzero_exit`,
+`module_system_exit`,
+`event_missing`/`event_unreadable`/`event_invalid`, `unknown_validator`,
+`module_timeout`, `fault_record_invalid`, `probe_defect`). Merged stdout and
+stderr that is merely nonblank but holds no recognised verdict is
+`unknown_verdict`, never `available` and never a pass; text that exists only on
+stderr is diagnostics, not a verdict. A `FAIL:` verdict is reported as
+`verdict=fail` with the module's own exit. Exit semantics: `0` for a recognised
+PASS/REPORT or an expected `absent_from_base` skip, the module's own non-zero
+status preserved, `3` probe fault (including `probe_defect`), `4` non-integer
+SystemExit payload, `5` runtime defect, `6` timeout. Unavailable is never worded
+as a pass. What the reporter even retains of a child is bounded where it is read
+(128 KiB per stream, head plus tail) and the kept excerpt names its own bound, so
+a verbose module can neither grow the reporter nor have a verdict manufactured at
+a truncation boundary. The runner-local path, the module's raw stdout/stderr and
+any exception text are kept only in `$RUNNER_TEMP/pr-body-lint`, bounded to
+64 KiB per module; an `if: always()` cleanup step removes that directory at the
+end of the job and it is never uploaded as an artifact — the log carries bounded,
+payload-free tokens and a stable `detail_ref=` basename, never the path or the
+pull-request fields, so the payload lives for the lifetime of the job only. A
+diagnostics sink that cannot be written is said in the log and never displaces
+the record, and a fault inside the layer itself ends in one typed `probe_defect`
+record rather than a traceback with runner-absolute paths (#16960). Hosted execution is an explicit
+`CI_RUNNER_MODE=hosted` opt-in (#16993 decision shape); an unset or unknown value
+fails the first step, before the checkout, naming the accepted values -- the
+selector never routes hosted implicitly. ✅ Safe (report-only validator;
+RM #2427, #16960).
 
 **`anti-phantom-merge.yml`** — uses `pull_request` only (including `labeled` /
 `unlabeled`). It checks out trusted **base** SHA only and reads PR files/commits via
@@ -100,7 +156,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | pdf-size-guard.yml                   | pull_request                                              | @docs     | contents: read                                              | KEEP: PDF signature and repository-boundary guard.                                                     | n/a                      |
 | pr-size-gate.yml                     | pull_request/merge_group                                  | @infra    | contents: read / pull-requests: write                       | KEEP: advisory PR changed-line report vs 500 reference; notices/warnings, optional ``size:large`` label (#14741, RD #4118). | n/a                      |
 | pr-auto-labeler.yml                  | pull_request                                              | @triage   | pull-requests: write                                        | KEEP: PR labeling.                                                                                     | n/a                      |
-| pr-body-lint.yml                     | pull_request_target                                       | @infra    | contents/issues/pull-requests: read                         | KEEP: report-only PR body closing-reference lint (RM #2427); does not block merge.                     | n/a                      |
+| pr-body-lint.yml                     | pull_request/merge_group                                  | @infra    | contents/issues/pull-requests: read                         | KEEP: report-only PR body closing-reference lint run from the trusted base commit (RM #2427, #16960); hosted lane only on an explicit `CI_RUNNER_MODE=hosted`; does not block merge. | n/a                      |
 | quality-gate.yml                     | pull_request/workflow_dispatch                            | @core     | contents: read                                              | KEEP: blocking repo-wide Law-of-Demeter ratchet for production `src/` Python code.                     | n/a                      |
 | realtime-soak.yml                    | workflow_dispatch/schedule                                | @realtime | contents: read                                              | KEEP: nightly/manual Rust realtime WebSocket soak validation (#5235).                                  | n/a                      |
 | release.yml                          | push                                                      | @release  | contents: read; job-scoped release/attest                   | KEEP: exact-main companion artifacts and draft-first verified tag releases.                            | n/a                      |
