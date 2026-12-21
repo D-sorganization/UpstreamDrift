@@ -324,7 +324,7 @@ class SwingEditor(QDialog):
         self._edits = dict(recipe.views)
         self._baseline = recipe
         self.status.setText(
-            "Selection saved. Ingest will process these frames and crops."
+            "Selection saved. Detect Poses will process these frames and crops."
         )
         return True
 
