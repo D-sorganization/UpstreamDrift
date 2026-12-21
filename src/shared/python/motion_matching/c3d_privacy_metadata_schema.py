@@ -38,7 +38,19 @@ _COHORTS = frozenset(
 )
 _SUBJECT_HASH_RE = re.compile(r"^anon_[0-9a-f]{64}$")
 _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})$")
-_FORBIDDEN_MARKER_TOKENS = ("@", ".c3d", "/users/", "/home/", "c:\\", "file://")
+_FORBIDDEN_MARKER_TOKENS = (
+    "@",
+    ".c3d",
+    "/users/",
+    "/home/",
+    "\\users\\",
+    "\\home\\",
+    "c:\\",
+    "file://",
+)
+# Vendor prefixes are cut at any path separator so Windows and POSIX captures
+# both reduce to the bare marker name.
+_MARKER_PREFIX_SEPARATORS = (":", "/", "\\")
 _DROPPED_HEADER_KEYS = frozenset(
     {
         "SUBJECTS:NAMES",
@@ -177,7 +189,7 @@ def _clean_marker(label: object) -> str:
         raise MarkerSchemaError(
             "marker label contains a forbidden PII/path token", label
         )
-    cut = max(raw.rfind(":"), raw.rfind("/"))
+    cut = max(raw.rfind(separator) for separator in _MARKER_PREFIX_SEPARATORS)
     cleaned = raw[cut + 1 :].strip() if cut >= 0 else raw
     if not cleaned:
         raise MarkerSchemaError("marker label is empty after prefix stripping", label)
@@ -289,7 +301,16 @@ class NormalizedAnthropometryV1:
             )
         if len(self.segment_masses_kg) != 16:
             raise C3DMetadataContractError("segment_masses_kg must have 16 entries")
-        if abs(math.fsum(self.segment_masses_kg) - self.mass_kg) > 1e-9:
+        segments = tuple(
+            _finite_float(segment, f"segment_masses_kg[{index}]")
+            for index, segment in enumerate(self.segment_masses_kg)
+        )
+        for index, segment in enumerate(segments):
+            if not segment > 0.0:
+                raise NumericBoundsError(
+                    f"segment_masses_kg[{index}] must be positive", segment
+                )
+        if abs(math.fsum(segments) - self.mass_kg) > 1e-9:
             raise C3DMetadataContractError("segment masses must sum to mass_kg")
 
 
@@ -432,7 +453,16 @@ class SanitizedC3DMetadataV1:
         text = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
-        for leaked in ("@", ".c3d", "/Users/", "/home/", "C:\\", "file://", "-0.0"):
+        for leaked in (
+            "@",
+            ".c3d",
+            "/Users/",
+            "/home/",
+            "C:\\",
+            "\\",
+            "file://",
+            "-0.0",
+        ):
             if leaked in text:
                 raise C3DMetadataContractError(
                     f"canonical JSON contains forbidden token: {leaked}"

@@ -173,6 +173,54 @@ def test_cmu_gate_forged_digest_and_cyclic_headers() -> None:
         sanitize_and_normalize_c3d_metadata(**_raw_fixture(raw_c3d_headers=cyclic))
 
 
+BACKSLASH_MARKER_FIXTURES: tuple[tuple[str, str], ...] = (
+    (r"Synthetic Golfer Alpha\LASI", "LASI"),
+    (r"\\capture-host\private-share\Synthetic Golfer Alpha\RASI", "RASI"),
+    (r"D:\Captures\Synthetic Golfer Alpha\C7", "C7"),
+)
+
+
+def test_windows_backslash_prefixes_are_stripped_and_never_leak() -> None:
+    raw_labels = tuple(raw for raw, _ in BACKSLASH_MARKER_FIXTURES)
+    expected = tuple(cleaned for _, cleaned in BACKSLASH_MARKER_FIXTURES)
+    out = sanitize_and_normalize_c3d_metadata(
+        **_raw_fixture(marker_labels=raw_labels, required_markers=expected)
+    )
+    assert out.marker_labels == expected
+    payload = out.to_canonical_json()
+    for leaked in ("\\", "Synthetic Golfer", "capture-host", "private-share"):
+        assert leaked not in payload
+
+
+def test_marker_labels_with_backslash_home_or_user_prefixes_are_rejected() -> None:
+    for raw in (r"\\host\users\golfer\LASI", r"\\host\home\golfer\LASI"):
+        with pytest.raises(MarkerSchemaError):
+            mod._clean_marker(raw)
+
+
+def _anthropometry(**overrides: object) -> mod.NormalizedAnthropometryV1:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    return dataclasses.replace(base, **overrides)
+
+
+def test_normalized_anthropometry_rejects_non_finite_segments() -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        segments = (bad,) + base.segment_masses_kg[1:]
+        with pytest.raises(NumericBoundsError):
+            _anthropometry(segment_masses_kg=segments)
+
+
+def test_normalized_anthropometry_rejects_negative_segments() -> None:
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    segments = list(base.segment_masses_kg)
+    segments[0] = -1.0
+    segments[1] = base.segment_masses_kg[0] + base.segment_masses_kg[1] + 1.0
+    assert abs(sum(segments) - base.mass_kg) <= 1e-9
+    with pytest.raises(NumericBoundsError):
+        _anthropometry(segment_masses_kg=tuple(segments))
+
+
 def test_module_contains_zero_bare_asserts_or_prints() -> None:
     tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
