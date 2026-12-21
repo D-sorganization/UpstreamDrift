@@ -1,4 +1,4 @@
-"""Launch and supervise ``python -m hacking_motion.app`` for ``record --hackmotion``.
+"""Launch and supervise ``python -m wrist_imu_sidecar.app`` for ``record --wrist-imu``.
 
 * The port is fixed by settings. A port already in use fails loudly before
   anything is spawned; the rig never moves to another port.
@@ -23,14 +23,14 @@ from typing import IO, Any
 
 from src.shared.python.core.process_safety import managed_popen
 
-from .client import HmClient, SidecarError
+from .client import SidecarError, WristImuClient
 from .guard import (
     assign_kill_on_close_job,
     close_job,
     guard_cwd,
     guarded_command,
 )
-from .settings import HackmotionSettings
+from .settings import WristImuSettings
 
 __all__ = [
     "PortCollisionError",
@@ -64,7 +64,7 @@ def ensure_port_free(host: str, port: int) -> None:
             ) from exc
 
 
-def new_token(settings: HackmotionSettings) -> str:
+def new_token(settings: WristImuSettings) -> str:
     """A fresh URL-safe token at least ``min_token_chars`` long."""
     token = secrets.token_urlsafe(settings.token_bytes)
     if len(token) < settings.min_token_chars:
@@ -72,8 +72,8 @@ def new_token(settings: HackmotionSettings) -> str:
     return token
 
 
-def sidecar_command(settings: HackmotionSettings) -> list[str]:
-    """``python -m hacking_motion.app`` on this interpreter."""
+def sidecar_command(settings: WristImuSettings) -> list[str]:
+    """``python -m wrist_imu_sidecar.app`` on this interpreter."""
     return [sys.executable, "-m", settings.sidecar_module]
 
 
@@ -82,7 +82,7 @@ class Sidecar:
 
     def __init__(
         self,
-        settings: HackmotionSettings,
+        settings: WristImuSettings,
         *,
         command: Sequence[str] | None = None,
         open_page: Callable[[str], Any] = webbrowser.open,
@@ -97,7 +97,7 @@ class Sidecar:
         self._token = new_token(settings)
         self._stack = contextlib.ExitStack()
         self._proc: subprocess.Popen[Any] | None = None
-        self._client: HmClient | None = None
+        self._client: WristImuClient | None = None
 
     @property
     def token(self) -> str:
@@ -113,7 +113,7 @@ class Sidecar:
         """Whether the guarded sidecar process is still running."""
         return self._proc is not None and self._proc.poll() is None
 
-    def start(self) -> HmClient:
+    def start(self) -> WristImuClient:
         """Spawn, guard, hand over the token, wait for the API, open the page.
 
         Raises:
@@ -135,7 +135,7 @@ class Sidecar:
         try:
             self._attach_job(proc.pid)
             self._send_token(proc.stdin)
-            self._client = HmClient(self._settings, self._token)
+            self._client = WristImuClient(self._settings, self._token)
             self._wait_ready(self._client)
         except (SidecarError, OSError):
             self.stop()
@@ -158,7 +158,7 @@ class Sidecar:
         with stdin:
             stdin.write(f"{self._token}\n".encode())
 
-    def _wait_ready(self, client: HmClient) -> None:
+    def _wait_ready(self, client: WristImuClient) -> None:
         deadline = time.monotonic() + self._settings.startup_timeout_s
         while True:
             proc = self._proc

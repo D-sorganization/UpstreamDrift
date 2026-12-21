@@ -1,4 +1,4 @@
-"""Operator screens for ``record --hackmotion`` (#16853).
+"""Operator screens for ``record --wrist-imu`` (#16853).
 
 Plain language only: no hex, no codes and no tracebacks reach the operator.
 The Stop summary is one screen, so it refuses to render past its line budget

@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.settings import load_hackmotion_settings
-from src.motion_capture.rig.hackmotion.summary import (
+from src.motion_capture.rig.wrist_imu.settings import load_wrist_imu_settings
+from src.motion_capture.rig.wrist_imu.summary import (
     StopSummary,
     missing_sensor_message,
 )
@@ -17,7 +17,7 @@ from src.motion_capture.rig.session import CameraStats, CaptureOutcome, SessionM
 
 pytestmark = pytest.mark.unit
 
-SETTINGS = load_hackmotion_settings()
+SETTINGS = load_wrist_imu_settings()
 MODE = CaptureMode(width=640, height=480, fps=60)
 DURATION_S = 2.0
 FULL = int(DURATION_S * MODE.fps)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.motion_capture.rig.hackmotion.shot_matching import (
+from src.motion_capture.rig.wrist_imu.shot_matching import (
     DELIVERY_DELAY_UNKNOWN,
     ShotMatchStatus,
     ShotReceipt,
