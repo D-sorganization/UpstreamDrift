@@ -137,7 +137,7 @@ jobs:
           # Availability and policy are different facts: the line above says
           # whether the validator could run, this one says what the policy is.
           policy_warning() {
-            printf '::warning::policy=report_only: the closes-link check is advisory and does not gate this pull request (ENFORCE_CLOSES is not true)\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
           }
 
           unavailable() { # <outcome> <human sentence> <detail>
@@ -278,7 +278,7 @@ jobs:
           # Availability and policy are different facts: the line above says
           # whether the validator could run, this one says what the policy is.
           policy_warning() {
-            printf '::warning::policy=report_only: the closes-link check is advisory and does not gate this pull request (ENFORCE_CLOSES is not true)\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
           }
 
           unavailable() { # <outcome> <human sentence> <detail>
