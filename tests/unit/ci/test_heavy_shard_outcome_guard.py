@@ -1985,6 +1985,136 @@ def test_combine_step_derives_the_member_contract_from_the_guard() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Each job must own the interpreter the scripts it runs import into.
+# ---------------------------------------------------------------------------
+
+# The jobs that invoke the coverage-lane scripts. ``actions/setup-python`` hands
+# each job its own empty toolcache interpreter, so a module-scope import in a CI
+# script is a requirement on *that* job, never on a sibling that happens to
+# install the project.
+SCRIPT_CONSUMER_JOBS = (
+    "coverage-shard",
+    "gl-render-coverage",
+    "coverage-combine-ratchet",
+)
+LANE_SCRIPTS = (GUARD_SCRIPT, RATCHET_SCRIPT)
+
+
+def _requirement_names(text: str) -> set[str]:
+    """Normalised distribution names declared one per line (pyproject/lock)."""
+    names: set[str] = set()
+    for line in text.splitlines():
+        if line.lstrip().startswith(("#", "-")):
+            continue
+        match = re.match(r"\s*([A-Za-z0-9_.\-]+)", line)
+        if match:
+            names.add(match.group(1).lower().replace("-", "_"))
+    return names
+
+
+def _pyproject_import_roots() -> set[str]:
+    """Names a project install (``pip install -e .``) pulls into the interpreter."""
+    import tomllib
+
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    project = data["project"]
+    text = "\n".join(
+        [
+            *project.get("dependencies", []),
+            *(
+                requirement
+                for extra in project.get("optional-dependencies", {}).values()
+                for requirement in extra
+            ),
+        ]
+    )
+    return _requirement_names(text)
+
+
+def _module_scope_import_roots(source: Path) -> set[str]:
+    """Top-level modules *source* imports at module scope, minus the stdlib.
+
+    These are loaded the instant the file is imported, so they are exactly what a
+    job must have installed before it may invoke the script.
+    """
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    roots: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+    return {root for root in roots if root not in sys.stdlib_module_names}
+
+
+def _installed_roots(prefix: str) -> set[str]:
+    """Import roots the ``pip`` commands in *prefix* make available."""
+    roots: set[str] = set()
+    for line in prefix.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if "pip install" not in line:
+            continue
+        if re.search(r"\s(-e|--editable)\b", line):
+            roots |= _pyproject_import_roots()
+        for lock in re.findall(r"\s-r\s+([^\s'\"]+)", line):
+            lock_path = ROOT / lock
+            if lock_path.is_file():
+                roots |= _requirement_names(lock_path.read_text(encoding="utf-8"))
+        for token in line.replace('"', " ").replace("'", " ").split():
+            if not token.startswith("-"):
+                roots.add(token.lower().replace("-", "_"))
+    return roots
+
+
+def _call_prefixes(job_id: str, script_name: str) -> list[tuple[str, str]]:
+    """``(step name, text that ran before it)`` for each call to *script_name*."""
+    prefixes: list[tuple[str, str]] = []
+    history: list[str] = []
+    for step in _steps(job_id):
+        text = str(step.get("run", ""))
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith("#"):
+                continue
+            if script_name in line and "pip install" not in line:
+                prefixes.append(
+                    (str(step.get("name")), "\n".join([*history, *lines[:index]]))
+                )
+        history.append(text)
+    return prefixes
+
+
+def test_every_lane_script_call_site_installs_what_the_script_imports() -> None:
+    """A bare-runner job cannot import what it never installed.
+
+    ``coverage-combine-ratchet`` installs nothing but ``coverage``, inline and
+    immediately before it shells out to ``coverage`` — the job's own proof that
+    its interpreter arrives empty. The guard was stdlib-only for exactly that
+    reason, so giving it a module-scope third-party import without updating the
+    consumer kills the weekly combine gate in its first step with
+    ``ModuleNotFoundError``, on a workflow that never runs on ``pull_request``
+    and therefore shows up as green CI (#16701).
+    """
+    checked = 0
+    for source in LANE_SCRIPTS:
+        roots = _module_scope_import_roots(source)
+        for job_id in SCRIPT_CONSUMER_JOBS:
+            for step_name, prefix in _call_prefixes(job_id, source.name):
+                missing = sorted(roots - _installed_roots(prefix))
+                assert not missing, (
+                    f"job {job_id!r} step {step_name!r} runs {source.name}, which "
+                    f"imports {sorted(roots)} at module scope, but nothing before "
+                    f"that step installs {missing}"
+                )
+                checked += 1
+    assert checked >= 4, (
+        f"only {checked} call sites were checked; the coverage lane changed shape "
+        "and this contract may no longer cover it"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Diagnostics must survive a red guard.
 # ---------------------------------------------------------------------------
 

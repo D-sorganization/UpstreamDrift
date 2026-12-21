@@ -711,6 +711,12 @@ jobs:
       # and hands `coverage combine` a directory that also holds the repository.
       - name: Create a fresh empty staging directory
         run: |
+          # This job's interpreter is a bare setup-python one: the only thing it
+          # ever installs is named inline (see pip install below). The guard reads
+          # JUnit through defusedxml at module scope, so the gate has to declare
+          # that dependency here or the combine lane dies on import in its first
+          # step, before it can qualify anything (#16701).
+          pip install defusedxml
           mkdir -p "$GITHUB_WORKSPACE/coverage_staging"
           python scripts/ci/check_heavy_shard_outcome.py \
             --label "combine staging" \
