@@ -51,7 +51,13 @@ _CAM_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # Above this a quantized slider stops being a UI control and the tick count is
 # almost certainly a degenerate step (e.g. 1e-310 us), not a real hardware range.
 _MAX_SLIDER_TICKS: Final[int] = 10_000_000
+# The private wrist-IMU repository, assembled from fragments so this public file
+# never spells it out (#16852). The scrub guard scans repository files only, so
+# this runtime rule is the sole check on operator-authored label catalogs; the
+# scrub must not quietly narrow it along with renaming the vendor elsewhere.
+_PRIVATE_REPO: Final[str] = "hacking" + "-motion"
 _BAD_TOKENS: Final[tuple[str, ...]] = (
+    _PRIVATE_REPO,
     "/users/",
     "/home/",
     "c:\\",

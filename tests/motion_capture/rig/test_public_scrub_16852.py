@@ -21,6 +21,7 @@ a whole-tree check catches that.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -32,12 +33,14 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # Assembled from fragments on purpose: see the module docstring.
 _PRIVATE_REPO = "hack" + "motion"  # matches the vendor name in any stem or case
 _PRIVATE_MODULE = "hacking" + "_motion"
-_PRIVATE_ISSUE = "hacking" + "-motion#"
+_PRIVATE_REPO_SLUG = "hacking" + "-motion"  # the repository slug, as used in prose
+_PRIVATE_ISSUE = _PRIVATE_REPO_SLUG + "#"
 _SENSOR_ALIASES = ("w" + "g3", "h" + "w4")
 
 FORBIDDEN: tuple[str, ...] = (
     _PRIVATE_REPO,
     _PRIVATE_MODULE,
+    _PRIVATE_REPO_SLUG,
     _PRIVATE_ISSUE,
     *_SENSOR_ALIASES,
 )
@@ -101,15 +104,23 @@ def _scanned_files() -> list[Path]:
     return out
 
 
-def _offenders() -> list[str]:
+def _label(path: Path) -> str:
+    """Repository-relative path, or the full path for planted fixtures."""
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _offenders(files: Iterable[Path] | None = None) -> list[str]:
     """One ``relative/path:token`` entry per forbidden identifier occurrence."""
     found: list[str] = []
-    for path in _scanned_files():
+    for path in _scanned_files() if files is None else files:
         try:
             text = path.read_text(encoding="utf-8", errors="ignore").lower()
         except OSError:
             continue
-        rel = path.relative_to(REPO_ROOT).as_posix()
+        rel = _label(path)
         for token in FORBIDDEN:
             if token == _PRIVATE_REPO and rel in PRODUCT_ANALYSIS_ALLOWLIST:
                 continue
@@ -124,6 +135,37 @@ def test_public_tree_names_no_private_wrist_imu_vendor() -> None:
     assert not offenders, "private identifiers in the public tree:\n" + "\n".join(
         offenders[:40]
     )
+
+
+def test_guard_detects_the_vendor_repo_slug_in_prose(tmp_path: Path) -> None:
+    """Positive control: the base leak's dominant form must be caught.
+
+    ``SPEC.md`` and ``docs/help/capture_rig.md`` named the private repository
+    hyphenated, in prose and inside a repository URL. A list that only matches the
+    unhyphenated stem and the issue-ref suffix passes cleanly on exactly that text,
+    which would make the whole-tree claim false. Assembled so this file does not
+    trip its own scan.
+    """
+    slug = "hacking" + "-motion"
+    planted = tmp_path / "regressed_doc.md"
+    planted.write_text(
+        f"supervises the {slug} API v1 sidecar "
+        f"https://github.com/D-sorganization/{slug}\n",
+        encoding="utf-8",
+    )
+    assert _offenders([planted]), "guard does not detect the hyphenated repo slug"
+
+
+def test_guard_detects_every_forbidden_token(tmp_path: Path) -> None:
+    """No listed identifier is inert: each one is detected when planted."""
+    inert: list[int] = []
+    for index, token in enumerate(FORBIDDEN):
+        planted = tmp_path / f"planted_{index}.txt"
+        planted.write_text(f"see {token} here\n", encoding="utf-8")
+        if not _offenders([planted]):
+            inert.append(index)
+        planted.unlink()
+    assert not inert, f"FORBIDDEN entries at indices {inert} are never detected"
 
 
 def test_scan_reaches_the_rig_and_config_sources() -> None:

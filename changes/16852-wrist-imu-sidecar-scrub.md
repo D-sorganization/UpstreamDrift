@@ -26,12 +26,19 @@ scrub.
   hardware aliases.
 - Operator CLI: `record --wrist-imu` replaces the vendor-named flag. Help text, module
   docstrings, `docs/help/capture_rig.md`, `SPEC.md` and `DEVELOPMENT_LOG.md` follow.
-- `src/tools/capture_rig/exposure_and_labels.py`: the label deny-list no longer carries a vendor
-  literal. The path and URL rules already reject the same class of leak.
+- `src/tools/capture_rig/exposure_and_labels.py`: the label deny-list no longer spells out a vendor
+  literal. It keeps rejecting that leak class through a fragment-assembled token, because the
+  remaining rules (`/users/`, `/home/`, `c:\\`, `file://`, `@`) cover host paths and file URLs only
+  and would not match the repository name in a shipped tooltip.
 - New guard test `tests/motion_capture/rig/test_public_scrub_16852.py` scans every text file in
   the repository for the private identifiers. It failed before this change and passes after, so a
   later regression in any single file is caught. Public market analysis of the commercial product
   of the same name is allowlisted by path, and every other forbidden token stays enforced there.
+- The guard forbids the hyphenated repository slug, not only the unhyphenated stem, the module
+  name and the issue-ref suffix. That slug is the dominant form of the original leak (`SPEC.md` and
+  `docs/help/capture_rig.md` both used it), so omitting it left the exact regression prose most
+  likely to recur undetected. Two planted-leak controls now prove every forbidden token is live
+  rather than merely listed.
 
 ## What Did Not Change
 
