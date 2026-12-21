@@ -316,6 +316,8 @@ def scheduled_failure_streaks(
         ValueError: a run record cannot be classified, or the threshold is
             below one.
     """
+    if isinstance(min_streak, bool) or not isinstance(min_streak, int):
+        raise TypeError(f"min_streak must be an int, got {type(min_streak).__name__}")
     if min_streak < 1:
         raise ValueError(f"min_streak must be at least 1, got {min_streak}")
     by_workflow: dict[str, list[ScheduledRun]] = {}

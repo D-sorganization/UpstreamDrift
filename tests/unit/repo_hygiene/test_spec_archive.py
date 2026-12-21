@@ -21,6 +21,11 @@ Wave 4 (issue #15882) rotated the 501 oldest live rows (dated 2026-10-25 up to
 
 Wave 5 (PR #16230) rotated the 599 oldest live rows (dated 2026-11-08 up to
 2026-11-27) into a fifth marked block, ``change-log-rows-wave5``, the same way.
+
+Wave 6 (PR #16951) rotated the 336 oldest live rows (dated 2026-12-04 up to
+2026-12-06) into a sixth marked block, ``change-log-rows-wave6``, the same way,
+after the collated 242 rows pushed ``SPEC.md`` past its 350 KB cap in the
+merge queue (379426 bytes).
 """
 
 from __future__ import annotations
@@ -78,6 +83,12 @@ BASELINE = {
     "change-log-rows-wave5": (
         "76c15abc2b7317193e4cbabd84e51ec0e93303ef28a42833d2fbfdd411e51bd2"
     ),
+    # Wave 6 (#16951): the live table header plus the 336 oldest rows (dated
+    # 2026-12-04 up to 2026-12-06), verbatim from SPEC.md at bot/collate-changes
+    # 62437839a3 (379426 bytes, over the 350 KB cap in the merge queue).
+    "change-log-rows-wave6": (
+        "62679d416f6ba5eba5f262789ca111ff2c4d86cc7d09d0d87360294fe1a9be6f"
+    ),
 }
 #: Archived rows per marked block; the sum is what the archive must conserve.
 BASELINE_ROW_COUNTS = {
@@ -86,6 +97,7 @@ BASELINE_ROW_COUNTS = {
     "change-log-rows-wave3": 369,
     "change-log-rows-wave4": 501,
     "change-log-rows-wave5": 599,
+    "change-log-rows-wave6": 336,
 }
 BASELINE_ROW_COUNT = BASELINE_ROW_COUNTS["change-log-rows"]
 _ROW = re.compile(r"^\| \d{4}-\d{2}-\d{2} \| (?:#\d+|n/a) \|", re.MULTILINE)
@@ -160,6 +172,15 @@ def test_wave5_rows_were_moved_not_copied() -> None:
 
 
 @pytest.mark.unit
+def test_wave6_rows_were_moved_not_copied() -> None:
+    """No wave-6 row may linger in the live table next to its archived copy."""
+    archived = set(_ROW_LINE.findall(_block(_read(ARCHIVE), "change-log-rows-wave6")))
+    live = set(_ROW_LINE.findall(_read(SPEC)))
+    assert len(archived) == BASELINE_ROW_COUNTS["change-log-rows-wave6"]
+    assert not archived & live
+
+
+@pytest.mark.unit
 def test_the_duplicate_gate_reads_every_archived_row_block() -> None:
     """The change-log gate sees the wave-2 rows now that they left SPEC.md."""
     path = REPO_ROOT / "scripts" / "ci" / "check_spec_changelog_duplicates.py"
@@ -174,6 +195,7 @@ def test_the_duplicate_gate_reads_every_archived_row_block() -> None:
         "change-log-rows-wave3",
         "change-log-rows-wave4",
         "change-log-rows-wave5",
+        "change-log-rows-wave6",
     ):
         block = _block(_read(ARCHIVE), wave)
         wave_keys = {line.split(" | ")[1] for line in _ROW_LINE.findall(block)}
