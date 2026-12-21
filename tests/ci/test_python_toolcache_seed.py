@@ -380,21 +380,117 @@ def test_unrunnable_interpreter_fails_closed(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_host_effective_destination_is_the_shared_cache_and_seeds_nothing(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "cache"
-    _origin_tree(source)
-    result = _run(
+def _host_noop_run(tmp_path: Path, source: Path) -> subprocess.CompletedProcess[str]:
+    """Run the seed with the host lane's effective destination == source root."""
+    return _run(
         tmp_path,
         dest=source,
         dockerenv=tmp_path / "no-dockerenv",
         manifest=_write_manifest(tmp_path / "m.txt"),
         env={"RUNNER_TOOL_CACHE": str(source)},
     )
+
+
+def _complete_marker(source: Path, version: str = "3.11.13") -> Path:
+    marker = source / "Python" / version / "x64.complete"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(f"{version}\n", encoding="utf-8")
+    return marker
+
+
+def test_host_effective_destination_is_the_shared_cache_and_seeds_nothing(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "cache"
+    _origin_tree(source)
+    _complete_marker(source)
+    result = _host_noop_run(tmp_path, source)
     assert result.returncode == 0, result.stderr
     assert "UD-SEED no-op" in result.stdout
     assert not Path(str(source) + ".ud-seed-staging").exists()
+
+
+def test_host_noop_without_any_approved_interpreter_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """The host no-op path must not report success when the cache has no 3.11 x64."""
+    source = tmp_path / "cache"
+    _origin_tree(source, version="3.10.14", reported_version="3.10.14")
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (source-interpreter):" in result.stderr
+    assert str(source / "Python" / "3.11") in result.stderr
+    assert not Path(str(source) + ".ud-seed-staging").exists()
+
+
+def test_host_noop_probes_the_shared_interpreter_version(tmp_path: Path) -> None:
+    source = tmp_path / "cache"
+    _origin_tree(source, reported_version="3.9.18")
+    _complete_marker(source)
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (version-verify):" in result.stderr
+    assert "3.9.18" in result.stderr and "3.11" in result.stderr
+
+
+def test_host_noop_probes_the_shared_interpreter_architecture(tmp_path: Path) -> None:
+    source = tmp_path / "cache"
+    _origin_tree(source, machine="aarch64")
+    _complete_marker(source)
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (architecture-verify):" in result.stderr
+
+
+def test_host_noop_selects_the_highest_approved_patch_like_the_container_path(
+    tmp_path: Path,
+) -> None:
+    """A no-op must resolve the same multi-patch winner the copy path publishes."""
+    source = tmp_path / "cache"
+    # The highest matching patch is valid; the lower one would fail the probe,
+    # so a success proves the no-op resolved 3.11.13 first.
+    _origin_tree(source, version="3.11.13", reported_version="3.11.13")
+    _origin_tree(source, version="3.11.9", reported_version="3.9.18")
+    _complete_marker(source)
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode == 0, result.stderr
+    assert "3.11.13" in result.stdout
+
+
+def test_host_noop_without_the_completion_marker_fails_closed(tmp_path: Path) -> None:
+    """setup-python ignores a cached tool without <arch>.complete, then downloads."""
+    source = tmp_path / "cache"
+    _origin_tree(source)
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (marker):" in result.stderr
+    assert str(source / "Python" / "3.11.13" / "x64.complete") in result.stderr
+
+
+def test_host_noop_marker_naming_another_version_fails_closed(tmp_path: Path) -> None:
+    source = tmp_path / "cache"
+    _origin_tree(source)
+    marker = _complete_marker(source)
+    marker.write_text("3.10.14\n", encoding="utf-8")
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode != 0
+    assert "PREREQUISITE MISSING (marker):" in result.stderr
+
+
+def test_host_noop_leaves_the_verified_cache_and_marker_untouched(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "cache"
+    origin = _origin_tree(source)
+    marker = _complete_marker(source)
+    before = _tree_signature(origin)
+    result = _host_noop_run(tmp_path, source)
+    assert result.returncode == 0, result.stderr
+    assert "UD-SEED no-op" in result.stdout
+    assert _tree_signature(origin) == before
+    assert marker.read_text(encoding="utf-8") == "3.11.13\n"
+    assert not Path(str(source) + ".ud-seed-staging").exists()
+    assert not (source / "Python" / "3.11.13" / "x64" / ".ud-seed-complete").exists()
 
 
 def test_container_effective_destination_is_the_job_temp_cache(
