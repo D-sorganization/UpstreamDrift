@@ -150,6 +150,7 @@ class PalmWrapReceipt:
 
     @property
     def status(self) -> str:
+        """``fails_numeric_bounds`` when any bound is missed, else visual pending."""
         return STATUS_FAILS_BOUNDS if self.failures else STATUS_VISUAL_PENDING
 
     @property
