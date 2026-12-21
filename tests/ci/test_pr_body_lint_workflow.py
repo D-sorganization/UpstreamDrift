@@ -855,7 +855,26 @@ def test_selector_evaluator_implements_github_value_semantics() -> None:
 # invocation GitHub uses for `shell: bash`, so they measure what the runner does
 # instead of what a regular expression hopes the YAML says.
 
-BASH = shutil.which("bash")
+
+def _select_bash() -> str | None:
+    """Pick a bash that can open host paths.
+
+    On Windows, ``shutil.which("bash")`` commonly resolves to the WSL stub
+    (``C:\\Windows\\System32\\bash.exe``), which cannot open a Windows path
+    such as ``D:/.../step.sh`` — every step-body test then fails with
+    "No such file or directory" for a file that exists. Git Bash (MSYS)
+    handles host paths, so prefer the bash shipped beside ``git`` there.
+    """
+    if sys.platform == "win32":
+        git = shutil.which("git")
+        if git is not None:
+            candidate = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("bash")
+
+
+BASH = _select_bash()
 
 
 def _step_body(workflow: dict[Any, Any], job_id: str, step_name: str) -> str:
