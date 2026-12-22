@@ -90,10 +90,12 @@ def _synthesize_target(
 
 
 def _small_truth(n_joints: int, rng: np.random.Generator) -> np.ndarray:
-    """θ within 5% of the ±100 N·m actuator range.
+    """Small joint torques in N·m (uniform in [-5, 5]) for the synthetic rollout.
 
-    ``gear="1"`` (#17073) makes ``θ`` the joint torque in N·m, so this keeps
-    the synthetic rollout's forcing at 5% of the declared limit.
+    ``gear="1"`` (#17073) makes ``θ`` the joint torque, so 5 N·m is 5% of the
+    spine's ±100 N·m ctrlrange. The pre-#17073 gears differed per joint
+    (2-150), so this is NOT the old effective forcing: it is unchanged on the
+    spine only and up to ~6.7x larger on the low-gear joints (wrists, club).
     """
     return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 5.0
 

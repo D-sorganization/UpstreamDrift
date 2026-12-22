@@ -345,6 +345,7 @@ def test_analytical_is_at_least_2x_faster_than_fd() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(27)
+    # Torque in N.m since gear="1" (#17073).
     theta_truth = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 5.0
     target = _synth_target(theta_truth, sim_opts)
 
