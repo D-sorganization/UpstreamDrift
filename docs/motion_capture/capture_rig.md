@@ -323,7 +323,11 @@ does and, where it matters, what leaving it empty means. A form's row label
 carries the same text as its field. The wording is data in
 `src/tools/capture_rig/control_tips.py`, one map per panel; a control added
 without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
-which audits the whole window.
+which audits the whole window. That audit sees the window before a session is
+loaded, so the checkboxes a session creates (one per camera angle, one per
+match) are covered by `test_control_tips_loaded_16848.py` instead. A control
+given its text through that module also carries it as its accessible
+description, for screen readers.
 
 ## Recording a Session
 
