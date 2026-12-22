@@ -10,9 +10,11 @@ private-repo runs all resolve to the approved local lane
 is already set to ``hosted`` (all five opt-in jobs executed on GitHub-hosted
 runners at head ``722de79a``), so merging this routing change moves those
 five jobs off the fleet immediately; clearing the variable (or setting any
-other value) is the revert. No owner authorization record naming the five
-jobs has been found — issue #17004 tracks recording it, following the
-#14698 pattern, and this change must not merge until that record lands.
+other value) is the revert. The owner authorization naming each of the five
+jobs was recorded on 2026-12-21 in issue #17004, following the #14698 pattern
+for ``lighthouse-mobile``, and every opt-in workflow now carries that record
+above the job it covers: a job may take the hosted branch only while its own
+record stands.
 
 Jobs that publish artifacts or reports, file incidents, hold credentials, or
 are owner-pinned (issue #14698 for ``lighthouse-mobile``; the Sidekick
@@ -62,6 +64,14 @@ OPT_IN_ROUTED_JOBS: dict[str, tuple[str, ...]] = {
     "maturin-movement-optimizer.yml": ("movement-optimizer-rust-parity",),
     "motion-matching-leaderboard.yml": ("check-leaderboard",),
 }
+
+#: The owner authorization record (#17004) that makes the opt-in lane
+#: legitimate. It travels in the workflow file itself, above the job it
+#: covers, following the #14698 pattern for ``lighthouse-mobile``: the issue
+#: holding the record, the date it was recorded, and the owner's own words.
+AUTHORIZATION_ISSUE = "#17004"
+AUTHORIZATION_DATE = "2026-12-21"
+AUTHORIZATION_QUOTE = "Authorize all five on hosted runners."
 
 #: Credentials- or write-scoped jobs this lane deliberately keeps local:
 #: publication jobs (contents/pull-requests writes), incident reporters
@@ -344,3 +354,76 @@ def test_local_only_runner_guard_rejects_a_hosted_pinned_job_and_accepts_the_lan
         encoding="utf-8",
     )
     assert _workflow_failures(accepted) == []
+
+
+def _comment_block_above_job(workflow_file: str, job_id: str) -> str:
+    """The contiguous comment block that sits directly above a job key."""
+    lines = (WORKFLOW_DIR / workflow_file).read_text(encoding="utf-8").splitlines()
+    key = f"  {job_id}:"
+    index = next(
+        position for position, line in enumerate(lines) if line.rstrip() == key
+    )
+    block: list[str] = []
+    for line in reversed(lines[:index]):
+        if not line.strip():
+            if block:
+                break
+            continue
+        if not line.lstrip().startswith("#"):
+            break
+        block.append(line)
+    return "\n".join(reversed(block))
+
+
+def _opt_in_job_ids() -> list[tuple[str, str]]:
+    return [
+        (workflow_file, job_id)
+        for workflow_file, job_ids in OPT_IN_ROUTED_JOBS.items()
+        for job_id in job_ids
+    ]
+
+
+def _record_token(workflow_file: str, job_id: str) -> str:
+    """The ``workflow::job`` spelling the issue and the record use."""
+    return f"{Path(workflow_file).stem}::{job_id}"
+
+
+@pytest.mark.parametrize("workflow_file, job_id", _opt_in_job_ids())
+def test_each_opt_in_job_records_the_owner_authorization_above_it(
+    workflow_file: str, job_id: str
+) -> None:
+    """No opt-in job may take the hosted branch without its own record.
+
+    The record is the workflow file's own comment block above the job, and it
+    must carry the issue, the date and the owner's quoted words -- a citation
+    that can be checked, not a paraphrase.
+    """
+    record = _comment_block_above_job(workflow_file, job_id)
+
+    assert record, f"{workflow_file}::{job_id} carries no record above the job"
+    for required in (AUTHORIZATION_ISSUE, AUTHORIZATION_DATE, AUTHORIZATION_QUOTE):
+        assert required in record, (
+            f"{workflow_file}::{job_id} record is missing {required!r}:\n{record}"
+        )
+    assert _record_token(workflow_file, job_id) in record, (
+        f"{workflow_file}::{job_id} record does not name the job it covers"
+    )
+
+
+def test_each_record_authorizes_only_the_job_it_sits_above() -> None:
+    """The authorization is per job, so no record may claim a neighbour.
+
+    Copying one record into another workflow would otherwise move a job the
+    owner never named onto the hosted lane, and the record itself would look
+    complete.
+    """
+    qualified = {
+        _record_token(workflow_file, job_id)
+        for workflow_file, job_id in _opt_in_job_ids()
+    }
+    for workflow_file, job_id in _opt_in_job_ids():
+        record = _comment_block_above_job(workflow_file, job_id)
+        named = {token for token in qualified if token in record}
+        assert named == {_record_token(workflow_file, job_id)}, (
+            f"{workflow_file}::{job_id} record names {sorted(named)}"
+        )

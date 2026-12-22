@@ -32,6 +32,15 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
+  # Owner authorization record (#17004, recorded 2026-12-21): the repository
+  # owner authorized hosted execution for
+  # `architecture-map-contract::validate-map`, one of five named read-only
+  # gate jobs, in his own words -- "Authorize all five on hosted runners." --
+  # relayed verbatim at
+  # https://github.com/D-sorganization/UpstreamDrift/issues/17004. The record
+  # covers no other job here and no other job may take the hosted branch; the
+  # revert is clearing vars.CI_RUNNER_MODE, not reverting this file. Same
+  # pattern as #14698 for `lighthouse-mobile`.
   validate-map:
     # Fork PRs never run on the self-hosted fleet (RM#1989).
     if: >-
