@@ -77,6 +77,7 @@ DISPLAY_INTERVAL_S = 1 / 15  # UI refresh cap; the camera keeps its own rate
 STALL_TIMEOUT_S = 20.0  # a live view silent this long has stopped delivering;
 # it must clear the slowest honest gap: ffmpeg starting and yielding frame one
 STALL_POLL_MS = 1000
+_monotonic = time.monotonic  # bound here so a patched clock never reaches a reader
 WORKER_JOIN_MS = 3000
 SNAPSHOT_POLL_MS = 100
 DEFAULT_LIVE_LAYOUT = "side_by_side"
@@ -280,9 +281,9 @@ class CameraWorker(QThread):
                     time.sleep(0.005)
                     continue
                 self.frames += 1
-                self.counters.record_frame(time.monotonic())
+                now = _monotonic()
+                self.counters.record_frame(now)
                 self.last_frame_ns = time.monotonic_ns()
-                now = time.monotonic()
                 if now - last >= DISPLAY_INTERVAL_S:
                     last = now
                     self.frame_ready.emit(self.view, frame.image, self.generation)
@@ -425,7 +426,7 @@ class PreviewPanel(QWidget):
         workers = {view: self._workers.get(view) for view in self._views}
         counters = {v: w.counters if w else None for v, w in workers.items()}
         targets = {v: w.target_fps if w else None for v, w in workers.items()}
-        return read_health(counters, targets, time.monotonic(), self._health)
+        return read_health(counters, targets, _monotonic(), self._health)
 
     def new_hud(self) -> CameraHud:
         """A HUD row over :meth:`health` that runs while the preview streams."""
@@ -779,6 +780,7 @@ class PreviewPanel(QWidget):
         worker = self._workers.pop(view, None)
         if worker is not None:
             self._disconnect_worker(worker)
+            worker.stop()  # a reader still running would never be stopped again
             _retire_thread(worker, WORKER_JOIN_MS)
         if not self._workers:
             self.state_changed.emit(False)
