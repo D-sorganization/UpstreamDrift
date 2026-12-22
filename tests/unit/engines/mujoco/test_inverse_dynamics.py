@@ -149,6 +149,7 @@ class TestInverseDynamicsSolver:
         mujoco.mj_forward(model, scratch)
         return full_mass_matrix(mujoco, model, scratch), scratch.qfrc_bias.copy()
 
+    @pytest.mark.unit
     def test_required_torques_match_mass_times_acc_plus_bias(
         self, model_and_data
     ) -> None:
@@ -167,6 +168,7 @@ class TestInverseDynamicsSolver:
 
         np.testing.assert_allclose(result.joint_torques, expected, atol=1e-9)
 
+    @pytest.mark.unit
     def test_required_torques_depend_on_qacc(self, model_and_data) -> None:
         """Changing ``qacc`` changes the torque by ``M(q) * delta(qacc)``."""
         model, data = model_and_data
@@ -186,6 +188,7 @@ class TestInverseDynamicsSolver:
         np.testing.assert_allclose(delta, mass @ (qacc_b - qacc_a), atol=1e-9)
         assert not np.allclose(delta, 0.0)
 
+    @pytest.mark.unit
     def test_forward_inverse_round_trip(self, model_and_data) -> None:
         """Forward dynamics followed by inverse dynamics recovers ``qfrc_actuator``."""
         model, data = model_and_data
@@ -204,6 +207,7 @@ class TestInverseDynamicsSolver:
 
         np.testing.assert_allclose(result.joint_torques, data.qfrc_actuator, atol=1e-9)
 
+    @pytest.mark.unit
     def test_external_forces_shift_torque(self, model_and_data) -> None:
         """A generalized external force ``f`` reduces the torque by ``f``."""
         model, data = model_and_data
@@ -227,6 +231,7 @@ class TestInverseDynamicsSolver:
             atol=1e-12,
         )
 
+    @pytest.mark.unit
     def test_required_torques_rejects_wrong_length(self, model_and_data) -> None:
         """A wrong-length ``qacc`` is rejected instead of silently broadcast."""
         model, data = model_and_data
