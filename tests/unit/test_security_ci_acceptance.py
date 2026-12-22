@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,26 @@ def test_pip_audit_waiver_packages_are_still_locked() -> None:
         if w["package"].lower().replace("_", "-") not in locked
     )
     assert not stale, f"waivers for packages absent from the locks: {stale}"
+
+
+def test_unfixed_pillow_advisory_waiver_is_owned_and_time_bounded() -> None:
+    """Issue #17054: no Pillow release fixes CVE-2026-137940, so it is waived 14 days."""
+    adopted = date(2026, 12, 21)
+    manifest = json.loads(_read("scripts/config/pip_audit_waivers.json"))
+    waivers = [
+        waiver
+        for waiver in manifest["waivers"]
+        if (waiver["package"], waiver["vuln"]) == ("pillow", "CVE-2026-137940")
+    ]
+
+    assert len(waivers) == 1, "exactly one waiver covers the pillow advisory"
+    waiver = waivers[0]
+    assert {"vuln", "package", "reason", "tracked_in", "expires_on"} <= set(waiver)
+    assert waiver["tracked_in"] == "#17054", "the waiver names its own removal issue"
+    assert waiver["reason"].strip()
+    expires_on = date.fromisoformat(waiver["expires_on"])
+    assert expires_on >= adopted, "a waiver must not be born expired"
+    assert expires_on - adopted <= timedelta(days=14), "waivers are capped at 14 days"
 
 
 def test_standard_ci_runs_blocking_semgrep_and_trivy() -> None:

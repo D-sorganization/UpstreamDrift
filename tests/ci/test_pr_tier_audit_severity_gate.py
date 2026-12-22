@@ -54,6 +54,25 @@ LOCKED = {
     ]
 }
 
+#: Measured against the real feeds for issue #17054: pip-audit reports the CVE id with
+#: no fix version, while OSV serves the record only under the GHSA alias.
+PILLOW_CVE = "CVE-2026-137940"
+PILLOW_ALIAS = "GHSA-rr9w-vmjp-9cg9"
+PILLOW_REPORT = {
+    "dependencies": [
+        {
+            "name": "pillow",
+            "version": "13.0.0",
+            "vulns": [
+                {"id": PILLOW_CVE, "fix_versions": [], "aliases": [PILLOW_ALIAS]}
+            ],
+        }
+    ]
+}
+#: MODERATE, i.e. below the gate's ``high`` floor, so only the missing CVE endpoint can
+#: redden the step -- exactly the fail-closed 404 main reports.
+PILLOW_RECORD = {"database_specific": {"severity": "MODERATE"}}
+
 
 @pytest.mark.parametrize(
     ("vector", "expected"),
@@ -213,17 +232,27 @@ import os
 import sys
 
 argv = sys.argv[1:]
-out = argv[argv.index("--output") + 1] if "--output" in argv else None
-report_call = out is not None or (
-    "--format" in argv and argv[argv.index("--format") + 1] == "json"
+mode = os.environ["UD_STUB_MODE"]
+report = (
+    json.loads(os.environ["UD_STUB_REPORT"])
+    if mode != "clean"
+    else {"dependencies": []}
 )
-high = report_call and "osv" in argv and os.environ["UD_STUB_MODE"] == "high"
-report = json.loads(os.environ["UD_STUB_REPORT"]) if high else {"dependencies": []}
+# pip-audit honours the waiver flags the step hands it, and exits 1 on whatever is
+# left after they are applied -- otherwise a waiver could never be observed.
+ignored = {argv[index + 1] for index, arg in enumerate(argv) if arg == "--ignore-vuln"}
+found = [
+    vuln["id"]
+    for dependency in report["dependencies"]
+    for vuln in dependency.get("vulns") or []
+    if vuln["id"] not in ignored
+]
+out = argv[argv.index("--output") + 1] if "--output" in argv else None
 if out:
     with open(out, "w", encoding="utf-8") as handle:
         json.dump(report, handle)
 print(json.dumps(report))
-raise SystemExit(1 if high else 0)
+raise SystemExit(1 if found else 0)
 '''
 
 _STUB_PYTHON = """#!/usr/bin/env bash
@@ -250,10 +279,12 @@ exec "$UD_PY" "$@"
 
 class _AdvisoryHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.rstrip("/") != f"/v1/vulns/{HIGH_ID}":
+        records: dict[str, Any] = getattr(self.server, "advisory_records", {})
+        record = records.get(self.path.rstrip("/").rsplit("/", 1)[-1])
+        if record is None:
             self.send_error(404)
             return
-        body = json.dumps(HIGH_RECORD).encode("utf-8")
+        body = json.dumps(record).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -262,6 +293,14 @@ class _AdvisoryHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_args: object) -> None:
         return
+
+
+class _AdvisoryServer(http.server.ThreadingHTTPServer):
+    """Serve the OSV records a test declares; anything else 404s like the real API."""
+
+    def __init__(self, records: dict[str, Any]) -> None:
+        super().__init__(("127.0.0.1", 0), _AdvisoryHandler)
+        self.advisory_records = records
 
 
 def _find_bash() -> str | None:
@@ -289,7 +328,15 @@ def _find_bash() -> str | None:
 BASH = _find_bash()
 
 
-def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
+def _run_step(
+    tmp_path: Path,
+    mode: str,
+    *,
+    report: dict[str, Any] | None = None,
+    records: dict[str, Any] | None = None,
+    waivers: list[dict[str, str]] | None = None,
+) -> tuple[int, str]:
+    """Execute the real Security Audit step against stubbed network and scan inputs."""
     assert BASH is not None, "bash is required to execute the workflow step"
     (tmp_path / "bin").mkdir()
     stub = tmp_path / "bin" / "python3"
@@ -302,12 +349,16 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
         tmp_path / "scripts" / "ci" / "check_pip_audit_waivers.py",
     )
     shutil.copytree(REPO_ROOT / "scripts" / "config", tmp_path / "scripts" / "config")
+    if waivers is not None:
+        (tmp_path / "scripts" / "config" / "pip_audit_waivers.json").write_text(
+            json.dumps({"schema_version": 1, "waivers": waivers}), encoding="utf-8"
+        )
     # MSYS only execs a script when the owner-execute bit survives, and the step calls
     # both ``python3`` and bare ``python``.
     os.chmod(stub, stat.S_IRWXU)
     shutil.copyfile(stub, tmp_path / "bin" / "python")
     os.chmod(tmp_path / "bin" / "python", stat.S_IRWXU)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AdvisoryHandler)
+    server = _AdvisoryServer(records or {HIGH_ID: HIGH_RECORD})
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
     env = {
@@ -321,7 +372,7 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
         "UD_PY": Path(sys.executable).as_posix(),
         "UD_STUB_AUDIT": (tmp_path / "stub_pip_audit.py").as_posix(),
         "UD_STUB_MODE": mode,
-        "UD_STUB_REPORT": json.dumps(LOCKED),
+        "UD_STUB_REPORT": json.dumps(report or LOCKED),
         "OSV_API_BASE": f"http://{host}:{port}/v1/vulns",
         "RUNNER_TEMP": (tmp_path / "temp").as_posix(),
         "PYTHONPATH": REPO_ROOT.as_posix(),
@@ -363,6 +414,42 @@ def test_step_fails_when_only_osv_sees_the_high_advisory(tmp_path: Path) -> None
 def test_step_passes_when_the_feed_is_clean(tmp_path: Path) -> None:
     status, _text = _run_step(tmp_path, "clean")
     assert status == 0
+
+
+@pytest.mark.skipif(BASH is None, reason="a usable bash shell is required")
+def test_step_passes_on_the_unfixed_pillow_advisory_covered_by_its_waiver(
+    tmp_path: Path,
+) -> None:
+    """Issue #17054: a waiver must clear the step for an advisory OSV cannot resolve.
+
+    pip-audit reports the CVE id while OSV serves the record under its GHSA alias, so
+    the CVE detail endpoint 404s and the fail-closed gate stops before it can score the
+    advisory -- and no Pillow release fixes it yet, so no pin bump can clear it either.
+    """
+    status, text = _run_step(
+        tmp_path,
+        "blocking",
+        report=PILLOW_REPORT,
+        records={PILLOW_ALIAS: PILLOW_RECORD},
+    )
+    assert status == 0, text
+    assert "no unwaived advisories" in text
+
+
+@pytest.mark.skipif(BASH is None, reason="a usable bash shell is required")
+def test_step_still_fails_on_the_unfixed_pillow_advisory_without_its_waiver(
+    tmp_path: Path,
+) -> None:
+    """The waiver, not the fixture, is what clears the step (#17054)."""
+    status, text = _run_step(
+        tmp_path,
+        "blocking",
+        report=PILLOW_REPORT,
+        records={PILLOW_ALIAS: PILLOW_RECORD},
+        waivers=[_waiver()],
+    )
+    assert status != 0, text
+    assert f"advisory {PILLOW_CVE} could not be resolved" in text
 
 
 def test_fetch_advisory_rejects_non_http_scheme() -> None:
