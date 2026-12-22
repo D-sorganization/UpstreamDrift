@@ -8,7 +8,7 @@ wider than it is deep, so the radius about the anteroposterior axis must be
 the larger of the two.
 
 The segment frame is ``+z`` along the long axis from the proximal end, ``+x``
-anterior and ``+y`` to the subject's left in the anatomical position, so
+anterior and ``+y`` to the subject's right in the anatomical position, so
 ``inertia_tensor[0, 0]`` is the moment about the anteroposterior axis.
 """
 
@@ -45,7 +45,7 @@ def test_trunk_rows_are_wider_than_deep(sex: str) -> None:
 
 
 def test_thorax_tensor_is_larger_about_the_anteroposterior_axis() -> None:
-    """In the documented frame the thorax flexes harder than it side-bends."""
+    """In the documented frame side bend (AP axis) outweighs flexion for the thorax."""
     subject = DeLevaEstimator().estimate(
         subject_id="ud-k-02",
         height_m=1.741,

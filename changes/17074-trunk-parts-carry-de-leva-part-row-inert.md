@@ -25,7 +25,7 @@ summary: "Trunk parts carry de Leva part-row inertia; gyration axis meaning pinn
   fraction strictly between 0 and 1).
 - Axis meaning (UD-K-02): `SegmentRatios`, `SegmentAnthropometry`,
   `get_segment_inertia` and `SegmentProperties` now state the segment frame
-  (`+z` distal along the long axis, `+x` anterior, `+y` subject's left) and that
+  (`+z` distal along the long axis, `+x` anterior, `+y` subject's right; foot: `+z` heel to toe, `+x` dorsal) and that
   `gyration_sagittal` is the radius about the anteroposterior axis, which is
   what the printed trunk rows require when read back as widths and depths.
 
@@ -33,7 +33,7 @@ summary: "Trunk parts carry de Leva part-row inertia; gyration axis meaning pinn
 
 | quantity | before | after | source |
 | --- | --- | --- | --- |
-| Zatsiorsky `sum Izz(thorax+lumbar+pelvis)` | 0.0494 kg m² | 0.3304 kg m² | de Leva SUPR-MIDH 0.3298 |
+| Zatsiorsky `sum Izz(thorax+lumbar+pelvis)` | 0.0494 kg m² | 0.3304 kg m² | de Leva CERV-MIDH 0.3298 |
 | Zatsiorsky hand CoM from wrist | 0.1485 m | 0.0681 m | WJC-DAC3 0.3624 × 0.1879 |
 | Zatsiorsky hand `Ixx` | 0.00621 kg m² | 0.00132 kg m² | `m (0.288 × 0.1879)²` |
 
