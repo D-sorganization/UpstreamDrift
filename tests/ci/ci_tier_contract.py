@@ -20,6 +20,9 @@ FULL_TIER_JOBS = frozenset(
         "alembic-postgres-round-trip",
     }
 )
+# Jobs that exist only to compare a change with its base (#16905).
+CHANGE_EVENT_JOBS = frozenset({"dependency-advisory-delta"})
+CHANGE_EVENTS = frozenset({"pull_request", "merge_group"})
 
 
 @cache
@@ -66,6 +69,7 @@ def run_aggregate(
         expected_run = job in prerequisite_jobs or (
             code
             and not (fork and fleet_only)
+            and (job not in CHANGE_EVENT_JOBS or effective_event in CHANGE_EVENTS)
             and (runs_at_fast_tier or not (tier == "fast" and job in FULL_TIER_JOBS))
         )
         conclusions[job] = "success" if expected_run else "skipped"

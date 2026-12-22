@@ -29,6 +29,13 @@ structure and pinning guards, the sharded unit gate, the always-on minimal lane,
 frontend tests, Rust quality checks and consumer/contract checks remain on PRs.
 Existing fork restrictions and docs/publication routing still apply.
 
+`dependency-advisory-delta` (#16905) runs on `pull_request` and `merge_group`
+only, because it compares the `ui/` lockfile with the event's base commit. It
+fails on high or critical npm advisories the change introduces, never on ones
+already present at the base. The aggregate requires it to succeed on those two
+events and to be skipped on every other event. Waivers live in
+`scripts/config/npm_advisory_waivers.json`.
+
 The event provider is vendored byte-for-byte from Repository_Management at the
 revision and SHA-256 recorded in
 `scripts/config/ci_event_classifier_provenance.json`. It is separate from the
