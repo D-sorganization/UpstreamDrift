@@ -78,6 +78,7 @@ def _hill_row(case: tuple[float, TendonMode]) -> dict:
 
 
 def main() -> None:
+    """Rewrite the drive-mode sensitivity receipt JSON under docs/validation."""
     nom = sens.rollout_nominal_trajectory(t_end=T_END, dt=DT)
     imp = _impedance()
     modes = []

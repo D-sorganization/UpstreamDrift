@@ -192,6 +192,7 @@ def solve_matched_activations(
 def pack_hill_state(
     qv: Sequence[float], mtu_states: Sequence[MTUJointState]
 ) -> np.ndarray:
+    """Flatten joint states and three MTU states into the HILL_MTU vector."""
     if len(qv) != JOINT_STATE_DIM or len(mtu_states) != 3:
         raise ValueError("expected 6 joint states and 3 MTU states")
     parts = list(map(float, qv))
@@ -201,6 +202,7 @@ def pack_hill_state(
 
 
 def unpack_hill_state(x: np.ndarray) -> tuple[np.ndarray, list[MTUJointState]]:
+    """Split the HILL_MTU vector into joint states and three MTU states."""
     if x.shape != (HILL_STATE_DIM,):
         raise ValueError(f"hill state must be length {HILL_STATE_DIM}")
     qv = x[:JOINT_STATE_DIM]

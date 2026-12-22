@@ -162,6 +162,7 @@ class TestSolveFiberLength:
             # Convergence failure or postcondition violation are acceptable
             pass
 
+    @pytest.mark.unit
     @pytest.mark.parametrize("l_mt", [0.338356, 0.323312])
     def test_near_slack_tendon_converges(self, l_mt: float) -> None:
         """Newton misses the root when the tendon is nearly slack (#13888)."""
