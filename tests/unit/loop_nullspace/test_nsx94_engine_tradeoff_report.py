@@ -308,6 +308,55 @@ def test_harness_rejects_accounting_for_a_frame_never_swept() -> None:
         validate_tradeoff_report(bad)
 
 
+def test_harness_rejects_relabelling_a_reserve_carried_frame_as_computed() -> None:
+    """Deliverable 4: the flagged frame cannot be laundered into ``COMPUTED``."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    row = _myosuite_entry(bad)["frame_accounting"][-1]
+    assert row["net_torque_N_m"] == _NOT_QUALIFIED_TORQUE_NM
+    row["status"] = "COMPUTED"
+    row["reasons"] = []
+    with pytest.raises(ValueError, match="declared NOT_QUALIFIED"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_relabelling_a_computed_frame_as_not_qualified() -> None:
+    """The same contract refuses a fabricated flag on a frame that did close."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    row = _myosuite_entry(bad)["frame_accounting"][0]
+    assert row["net_torque_N_m"] == 2.0
+    row["status"] = "NOT_QUALIFIED"
+    row["reasons"] = ["fabricated"]
+    with pytest.raises(ValueError, match="declared COMPUTED"):
+        validate_tradeoff_report(bad)
+
+
+def test_declared_frame_statuses_describe_the_committed_artifact() -> None:
+    """The reviewed declaration and the committed evidence cannot drift apart."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+
+    doc = load_tradeoff_report()
+    for engine, declared in report._ENGINE_ACCOUNTING.items():
+        rows = _accounting(doc, engine)
+        assert [(row["net_torque_N_m"], row["status"]) for row in rows] == [
+            (frame.torque_nm, frame.status) for frame in declared
+        ]
+
+
+def test_producer_rejects_a_sweep_that_disagrees_with_the_declaration() -> None:
+    """A model that no longer yields the declared status stops the producer."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+
+    rows = [
+        {
+            "net_torque_N_m": _NOT_QUALIFIED_TORQUE_NM,
+            "status": "COMPUTED",
+            "reasons": [],
+        }
+    ]
+    with pytest.raises(ValueError, match="declared NOT_QUALIFIED"):
+        report._require_declared_frame_statuses("myosuite", rows)
+
+
 # An int this large has no float image: ``float(10**400)`` raises OverflowError.
 _UNREPRESENTABLE_TORQUE = 10**400
 
