@@ -65,6 +65,7 @@ from src.shared.python.model_appearance.hand_backends.posing import (
     CurlChain,
     CurlJoint,
     CurlSettings,
+    JoinedObstacle,
     ObstacleDistance,
     capsule_union_distance,
     club_axis_in_hand,
@@ -622,15 +623,13 @@ def _lay_thumb(
     ids = _finger_ids(hand, "index", _SEGMENTS[1:])
     normals = vertex_normals(skin, hand.asset.faces)[ids]
     finger = skin_distance(skin[ids], normals, settings.pair_skin_reach_m)
+    around = JoinedObstacle(obstacle, finger)
     tree, thumb = cKDTree(tip), hand.segment_ids(THUMB_PRESS)
     bend = min(targets.thumb_straightness, settings.thumb_toward_index_straightness)
     gap_m = settings.thumb_index_gap_m
     lifted = math.radians(settings.thumb_press_range_deg[0]) + 1e-9
     # A short thumb is pressed down already bent, not bent after it lands.
     angles = {**angles, **_held_thumb(settings)}
-
-    def around(points: Array) -> Array:
-        return np.minimum(obstacle(points), finger(points))
 
     def there(pose: Mapping[str, float], skin: Array) -> bool:
         if pinch:

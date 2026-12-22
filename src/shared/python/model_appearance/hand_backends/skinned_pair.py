@@ -29,6 +29,8 @@ from src.shared.python.grip_spec.shaft_roll import (
 from src.shared.python.grip_spec.types import GripSpec
 from src.shared.python.model_appearance.hand_backends.joint_angles import FINGERS
 from src.shared.python.model_appearance.hand_backends.posing import (
+    JoinedObstacle,
+    MovedObstacle,
     ObstacleDistance,
     capsule_union_distance,
     cylinder_distance,
@@ -153,7 +155,7 @@ class _LeadObstacle:
             turn, shift = club_from_trail[:3, :3].T, club_from_trail[:3, 3]
             margin = self.settings.pair_skin_margin_m
             skin = self._skin if thumb else self._finger_skin
-            return lambda points: skin(points @ turn + shift) - margin
+            return MovedObstacle(skin, turn, shift, margin)
         move = np.linalg.inv(club_from_trail) @ self._club_from_lead
         starts, ends, radii = self._capsules
         keep = slice(None) if thumb else slice(0, -len(_THUMB_BONES))
@@ -180,8 +182,7 @@ class _LeadObstacle:
                 ),
                 inset_m,
             )
-        lead = self.hand(spacing_m, palm=palm)
-        return lambda points: np.minimum(grip(points), lead(points))
+        return JoinedObstacle(grip, self.hand(spacing_m, palm=palm))
 
     def radius_at_m(self, spacing_m: float) -> float:
         """The grip's radius where a hand ``spacing_m`` toward the head sits."""
