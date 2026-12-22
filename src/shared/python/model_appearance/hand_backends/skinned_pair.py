@@ -34,7 +34,9 @@ from src.shared.python.model_appearance.hand_backends.posing import (
     ObstacleDistance,
     capsule_union_distance,
     cylinder_distance,
+    inset_distance,
     skin_distance,
+    tapered_grip_obstacle,
 )
 from src.shared.python.model_appearance.hand_backends.qa import (
     hand_to_finger_gaps_m,
@@ -96,7 +98,11 @@ class _LeadObstacle:
     ) -> None:
         self.spec, self.settings = spec, settings
         self.radius_m, self.taper = grip_radius_m, settings.grip_taper
-        self.lead = _solve_right_hand(spec, "lead", grip_radius_m, settings, None)
+        self.profile = settings.grip_profile
+        self.below_butt_m = spec.lead_below_butt_m
+        self.lead = _solve_right_hand(
+            spec, "lead", grip_radius_m, settings, None, below_butt_m=self.below_butt_m
+        )
         #: The lead hand as it is shown, in the club frame.
         self.lead_result = _result(
             self.lead, spec, "lead", grip_radius_m, settings, 0.0
@@ -165,7 +171,17 @@ class _LeadObstacle:
     ) -> ObstacleDistance:
         """Grip plus lead hand (see :meth:`hand`) for a trail hand ``spacing_m``
         away. ``inset_m`` shrinks the grip, not the lead hand, by a squeeze."""
-        grip = cylinder_distance(self.radius_at_m(spacing_m) - inset_m, self.taper)
+        if self.profile is None:
+            grip = cylinder_distance(self.radius_at_m(spacing_m) - inset_m, self.taper)
+        else:
+            grip = inset_distance(
+                tapered_grip_obstacle(
+                    self.profile,
+                    self.radius_at_m(spacing_m),
+                    self.below_butt_m + spacing_m,
+                ),
+                inset_m,
+            )
         return JoinedObstacle(grip, self.hand(spacing_m, palm=palm))
 
     def radius_at_m(self, spacing_m: float) -> float:
@@ -391,7 +407,13 @@ def _solved_pair(
             scene.thumb_points(spacing_m),
         )
         return _solve_right_hand(
-            grip_spec, "trail", scene.radius_at_m(spacing_m), settings, None, around
+            grip_spec,
+            "trail",
+            scene.radius_at_m(spacing_m),
+            settings,
+            None,
+            around,
+            below_butt_m=scene.below_butt_m + spacing_m,
         )
 
     def closed_up(trail: _SolvedHand, spacing_m: float) -> HandVisualResult:
