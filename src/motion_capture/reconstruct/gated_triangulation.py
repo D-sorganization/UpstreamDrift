@@ -24,6 +24,12 @@ import numpy.typing as npt
 
 from src.motion_capture.markerless_output_contract import MODEL_SCENARIO
 
+from .acquisition_receipt import (
+    AcquisitionReceipt,
+    AcquisitionReceiptError,
+    RigRegistry,
+    detections_digest,
+)
 from .cameras import PinholeCamera
 from .multiview_capture import DERIVED, MultiViewCapture
 from .multiview_triangulation import (
@@ -47,10 +53,14 @@ from .triangulation_confidence_gate import (
 
 @dataclass(frozen=True)
 class LandmarkGate:
-    """Take-level gate declaration; fields are those of
+    """Take-level gate declaration; the frame fields are those of
     :class:`TriangulationConfidenceInput`, which validates them.
 
     ``coordinate_frame`` states the calibrated cameras' world frame.
+    ``acquisition`` is the receipt that binds this take to its rig, re-verified
+    against the capture before any frame is gated; ``registry`` is the declared
+    set of rigs it is verified against (#17058). Neither is a
+    ``TriangulationConfidenceInput`` field: they belong to the take, not a frame.
     """
 
     joint_names: tuple[str, ...]
@@ -58,15 +68,24 @@ class LandmarkGate:
     club_joints: tuple[str, ...]
     detector_tag: str
     coordinate_frame: str
+    acquisition: AcquisitionReceipt
+    registry: RigRegistry
     allow_monocular_fallback: bool = False
 
 
 @dataclass(frozen=True)
 class GatedTriangulation:
-    """Gated joints of one take with the per-frame gate reports."""
+    """Gated joints of one take with the per-frame gate reports.
+
+    Attributes:
+        joints: Triangulated joints of the take.
+        reports: One confidence-gate report per frame.
+        acquisition: The verified receipt that binds the capture to its rig.
+    """
 
     joints: DerivedJoints
     reports: tuple[TriangulationConfidenceReport, ...]
+    acquisition: AcquisitionReceipt
 
     @property
     def provenance_badge(self) -> str:
@@ -162,16 +181,29 @@ def triangulate_gated_multiview(
 
     Preconditions: ``pixels`` is ``(frames, cameras, joints, 2)`` in capture
     stream order with NaN pairs for missing detections; ``confidence`` is
-    ``(frames, cameras, joints)``. Postcondition: ``joints`` is publication
-    eligible only when every frame is authoritative before and after the solve.
-    Caller arrays are never mutated.
+    ``(frames, cameras, joints)``; ``gate`` carries an acquisition receipt that
+    verifies against ``capture`` and its declared rig registry. Postcondition:
+    ``joints``
+    is publication eligible only when the acquisition binding holds and every
+    frame is authoritative before and after the solve. Caller arrays are never
+    mutated.
 
     Raises:
+        AcquisitionBindingError: the receipt is absent, unregistered, expired,
+            mismatched or forged, or an identifier names a restricted source.
         TriangulationConfidenceGateError: a frame breaks the gate contract, or
             its core landmarks or body coverage collapse.
     """
+    if not isinstance(gate.acquisition, AcquisitionReceipt):
+        raise AcquisitionReceiptError(
+            "receipt_missing",
+            "a publication-eligible take carries an acquisition receipt bound "
+            "to its capture and declared rig",
+        )
     ordered = ordered_cameras(capture, cameras)
     px, conf = _checked_inputs(pixels, confidence, len(ordered), len(gate.joint_names))
+    take_sha256 = detections_digest(px, conf)
+    gate.acquisition.verify(capture, gate.registry, take_sha256)
     reports = _gate_frames(px, conf, _ray_directions(ordered, px), sigma_px, gate)
     used = np.stack([r.admitted_view_mask & r.triangulable_mask for r in reports])
     joints = triangulate_multiview(
@@ -187,4 +219,8 @@ def triangulate_gated_multiview(
     eligible = _solved_take_is_authoritative(joints, gate) and all(
         r.publication_eligible for r in reports
     )
-    return GatedTriangulation(replace(joints, publication_eligible=eligible), reports)
+    return GatedTriangulation(
+        replace(joints, publication_eligible=eligible, detections_sha256=take_sha256),
+        reports,
+        gate.acquisition,
+    )

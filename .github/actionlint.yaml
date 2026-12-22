@@ -3,6 +3,9 @@ self-hosted-runner:
     - d-sorg-fleet-4core
     - d-sorg-fleet
     - d-sorg-fleet-docker
+    # Soak runner label used by realtime-soak.yml (#12286); no org runner
+    # carries it yet, so that job stays gated behind SOAK_RUNNER_AVAILABLE.
+    - d-sorg-fleet-soak
     - ubuntu-latest
     - ubuntu-22.04
     - ubuntu-24.04
@@ -10,5 +13,6 @@ config-variables:
   - CI_RUNNER_MODE
   - JULES_ENABLED
   - REPOSITORY_MANAGEMENT_REPOSITORY
+  - SOAK_RUNNER_AVAILABLE
   - TAURI_WINDOWS_RELEASE_ENABLED
   - TOOLS_REPOSITORY

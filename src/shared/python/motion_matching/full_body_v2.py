@@ -74,6 +74,7 @@ __all__ = [
     "TrunkJointLocations",
     "derive_full_body_v2_spec",
     "is_trunk_coordinate",
+    "neutral_body_poses",
     "segment_boundary_locations",
     "separate_v2_hands",
     "trunk_bodies",
@@ -276,7 +277,7 @@ def _pelvis(spec: Mapping[str, Any]) -> str:
     return roots[0]
 
 
-def _neutral_body_poses(spec: Mapping[str, Any]) -> dict[str, Array]:
+def neutral_body_poses(spec: Mapping[str, Any]) -> dict[str, Array]:
     """World 4x4 poses of all bodies in ``spec`` at q = 0."""
     poses: dict[str, Array] = {"world": np.eye(4)}
     for joint in order_directed_tree(spec["joints"]):
@@ -547,7 +548,7 @@ def separate_v2_hands(v2_spec: Mapping[str, Any]) -> dict[str, Any]:
     if v2_spec.get("hand_separation", {}).get("enabled"):
         raise ValueError("v2 document already has separated hands")
     out = json.loads(json.dumps(v2_spec))
-    neutral_poses = _neutral_body_poses(out)
+    neutral_poses = neutral_body_poses(out)
     interface = GripInterface.from_spec(out)
     closure = out["closure"]
     club_name, right_name = closure["body_b"], closure["body_a"]

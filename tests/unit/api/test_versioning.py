@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import tomllib
 from importlib.metadata import PackageNotFoundError
+from pathlib import Path
 
 from src.api import versioning
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
-def test_get_app_version_matches_pyproject() -> None:
+
+def test_get_app_version_matches_pyproject(monkeypatch) -> None:
     """Fallback version source should match pyproject version."""
+
+    def fake_version(name: str) -> str:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(versioning, "version", fake_version)
+    pyproject = tomllib.loads(
+        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
     versioning.get_app_version.cache_clear()
-    assert versioning.get_app_version() == "2.1.1"
+    assert versioning.get_app_version() == pyproject["project"]["version"]
 
 
 def test_get_app_version_prefers_package_metadata(monkeypatch) -> None:

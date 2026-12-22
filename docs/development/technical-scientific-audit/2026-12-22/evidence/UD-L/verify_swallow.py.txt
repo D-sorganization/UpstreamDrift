@@ -1,0 +1,10 @@
+import logging; logging.basicConfig(level=logging.ERROR)
+import numpy as np
+from src.shared.python.humanoid_character_builder import spec_export as se
+import src.engines.physics_engines.pinocchio.python.native_model as nm
+class Broken:
+    def __init__(self, doc): raise TypeError("simulated: builder rejected the document")
+nm.FullBodyPinocchioModel = Broken
+doc = {"joints": []}
+n = se._verify_pinocchio(doc, {"pelvis": np.zeros(3)}, 75.0, mass_tol_kg=1e-6, frame_tol_m=1e-6)
+print("_verify_pinocchio returned", n, "-> no exception although the Pinocchio model could not even be built")

@@ -1,0 +1,18 @@
+"""UD-I: pose_estimation.validation_metrics 'jitter' grades smooth motion poor and empty input excellent."""
+import inspect
+import numpy as np
+import importlib
+V = importlib.import_module("src.shared.python.pose_estimation.validation_metrics")
+print("signature:", inspect.signature(V.compute_temporal_jitter))
+fps = 120.0
+t = np.arange(0, 1.0, 1 / fps)
+# perfectly smooth, noise-free elbow flexing 0 -> 90 deg and back in 1 s (slow by golf standards)
+smooth = {"elbow": np.radians(45.0) * (1 - np.cos(2 * np.pi * t))}
+res = V.compute_temporal_jitter(smooth, 1.0 / fps)
+print("smooth noise-free 90-deg/0.5-s motion ->", res)
+print("empty input ->", V.compute_temporal_jitter({}, 1.0 / fps))
+# a jittery but stationary joint: 0.02 deg white noise on a constant angle
+rng = np.random.default_rng(0)
+still = {"elbow": np.radians(90.0) + np.radians(0.02) * rng.normal(size=t.size)}
+print("stationary joint with 0.02-deg noise ->", V.compute_temporal_jitter(still, 1.0 / fps))
+print("thresholds (rad/s):", V.S3_TOLERANCES["jitter_excellent"], V.S3_TOLERANCES["jitter_acceptable"])

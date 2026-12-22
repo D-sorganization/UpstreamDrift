@@ -87,10 +87,17 @@ Sizes quoted from tests are the band a test asserts, not a published value.
 
 ### Shaft Bend in the Delivery
 
-- **Missing:** shaft lead, droop and toe-down reaching the face.
-- **Instead:** the matched bundle fits a rigid club; the impact solve sees one
-  head velocity and face normal. The flexible chain shaft state is read back for
-  reports only (`src/shared/python/impact_parameters/shaft_state.py`).
+- **Missing:** shaft lead, droop and toe-down reaching the face in a bundle
+  fitted with a rigid club, and a measured size of the effect on a matched swing.
+- **Instead:** the impact solve sees one head velocity and face normal. The
+  flexible chain shaft state is read back for reports only
+  (`src/shared/python/impact_parameters/shaft_state.py`).
+- **How to measure it:** `shaft_delivery_effect` in
+  `src/shared/python/impact_parameters/shaft_delivery_effect.py` reads one
+  chain-shaft rollout with its bend and with the shaft straightened, and gives
+  the difference in speed, attack, path, face, loft, spin loft and flight. It
+  is kinematic: the grip motion is not re-solved, impact is not re-timed and
+  both strikes are centred.
 - **Effect:** in one capture the rigid fit lost about 2.6 degrees of spin loft
   (epic #15443 delivery audit); a single capture, not a population figure.
 - **Tracking:** #15443 (F8, F9, child 8); #15150 Track C.

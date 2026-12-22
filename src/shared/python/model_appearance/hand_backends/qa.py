@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
 from src.shared.python.model_appearance.hand_backends.joint_angles import FINGERS
 from src.shared.python.model_appearance.hand_backends.skinning import (
@@ -23,6 +24,8 @@ from src.shared.python.model_appearance.hand_backends.types import HandVisualRes
 # Point-triangle pairs evaluated at once by the winding-number check (memory).
 _WINDING_CHUNK_ELEMENTS = 400_000
 _RAY_CHUNK_POINTS = 128
+# Points asked at once whether they are inside, deepest first.
+_DEEPEST_CHUNK_POINTS = 8
 
 QUALITY_PATH = (
     Path(__file__).resolve().parents[5]
@@ -446,16 +449,23 @@ def _depth_inside_m(
     tri = vertices[faces]
     maybe = _ray_says_inside(points, tri, 2) | _ray_says_inside(points, tri, 1)
     points = points[maybe]
-    inside = points[_winding_numbers(points, vertices, faces) > 0.5]
-    if len(inside) == 0:
+    if len(points) == 0:
         return 0.0
-    tri = vertices[faces]
     samples = np.vstack(
         [vertices, tri.mean(axis=1)]
         + [0.5 * (tri[:, i] + tri[:, (i + 1) % 3]) for i in range(3)]
     )
-    gaps = np.linalg.norm(inside[:, None, :] - samples[None, :, :], axis=2)
-    return float(gaps.min(axis=1).max())
+    nearest = cKDTree(samples).query(points)[1]
+    depth = np.linalg.norm(points - samples[nearest], axis=1)
+    # Only the deepest point inside counts, and the winding number is the dear
+    # part: ask from the deepest down and stop at the first that is inside.
+    order = np.argsort(-depth, kind="stable")
+    for start in range(0, len(order), _DEEPEST_CHUNK_POINTS):
+        chunk = order[start : start + _DEEPEST_CHUNK_POINTS]
+        inside = _winding_numbers(points[chunk], vertices, faces) > 0.5
+        if inside.any():
+            return float(depth[chunk[inside]].max())
+    return 0.0
 
 
 def hand_pair_penetration_m(first: HandVisualResult, second: HandVisualResult) -> float:

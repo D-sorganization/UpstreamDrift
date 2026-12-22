@@ -76,10 +76,33 @@
     },
     {
       "drive_mode": "hill_mtu",
-      "validation_status": "NOT_QUALIFIED",
       "impedance_hypotheses": [
         "H-DECLARED-JOINT-IMPEDANCE"
-      ]
+      ],
+      "sigma_max_window": 2.871965,
+      "singular_values_window": [
+        2.871965,
+        2.134288,
+        1.39728,
+        0.757566,
+        0.492938,
+        0.341974
+      ],
+      "ftle_window": 7.03331,
+      "det_phi_window": 1.093758,
+      "directional_gains": {
+        "grad_v_tip": 1.66476,
+        "in_plane_path_lean_proxy": 1.202888
+      },
+      "validation_status": "UNVALIDATED",
+      "cocontraction": 0.2,
+      "tendon_mode": "rigid",
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
+      "residual_torque_rms_nm": 2.120340867662466e-10,
+      "effective_kq_mean": 0.0,
+      "effective_dq_mean": 0.0,
+      "max_tracking_error_rad": 6.053664514116264e-12
     }
   ],
   "impedance_k_sweep": [
@@ -112,51 +135,92 @@
     {
       "drive_mode": "hill_mtu",
       "validation_status": "NOT_QUALIFIED",
+      "not_qualified_reason": "nominal torque not reachable at this co-contraction level",
+      "unmatched_steps_per_joint": [
+        29,
+        0,
+        0
+      ],
       "cocontraction": 0.05,
       "tendon_mode": "rigid",
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
       "sigma_max_window": null,
       "ftle_window": null
     },
     {
       "drive_mode": "hill_mtu",
       "validation_status": "NOT_QUALIFIED",
+      "not_qualified_reason": "nominal torque not reachable at this co-contraction level",
+      "unmatched_steps_per_joint": [
+        29,
+        0,
+        0
+      ],
       "cocontraction": 0.05,
       "tendon_mode": "compliant",
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
       "sigma_max_window": null,
       "ftle_window": null
     },
     {
       "drive_mode": "hill_mtu",
-      "validation_status": "NOT_QUALIFIED",
+      "sigma_max_window": 2.871965,
+      "ftle_window": 7.03331,
+      "validation_status": "UNVALIDATED",
       "cocontraction": 0.2,
       "tendon_mode": "rigid",
-      "sigma_max_window": null,
-      "ftle_window": null
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
+      "residual_torque_rms_nm": 2.120340867662466e-10,
+      "effective_kq_mean": 0.0,
+      "effective_dq_mean": 0.0,
+      "max_tracking_error_rad": 6.053664514116264e-12
     },
     {
       "drive_mode": "hill_mtu",
-      "validation_status": "NOT_QUALIFIED",
+      "sigma_max_window": 2.871965,
+      "ftle_window": 7.03331,
+      "validation_status": "UNVALIDATED",
       "cocontraction": 0.2,
       "tendon_mode": "compliant",
-      "sigma_max_window": null,
-      "ftle_window": null
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
+      "residual_torque_rms_nm": 2.1205481152160438e-10,
+      "effective_kq_mean": -5060.56656,
+      "effective_dq_mean": 0.0,
+      "max_tracking_error_rad": 6.0505350729656016e-12
     },
     {
       "drive_mode": "hill_mtu",
-      "validation_status": "NOT_QUALIFIED",
+      "sigma_max_window": 4.697466,
+      "ftle_window": 10.313488,
+      "validation_status": "UNVALIDATED",
       "cocontraction": 0.5,
       "tendon_mode": "rigid",
-      "sigma_max_window": null,
-      "ftle_window": null
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
+      "residual_torque_rms_nm": 2.4915628939238405e-10,
+      "effective_kq_mean": 0.0,
+      "effective_dq_mean": 0.0,
+      "max_tracking_error_rad": 1.8160473125305998e-12
     },
     {
       "drive_mode": "hill_mtu",
-      "validation_status": "NOT_QUALIFIED",
+      "sigma_max_window": 4.697466,
+      "ftle_window": 10.313488,
+      "validation_status": "UNVALIDATED",
       "cocontraction": 0.5,
       "tendon_mode": "compliant",
-      "sigma_max_window": null,
-      "ftle_window": null
+      "tau_act_s": 0.01,
+      "tau_deact_s": 0.04,
+      "residual_torque_rms_nm": 2.499060832465708e-10,
+      "effective_kq_mean": -11582.324568,
+      "effective_dq_mean": 0.0,
+      "max_tracking_error_rad": 1.8084977959631487e-12
     }
   ],
+  "hill_note": "Matched activations are applied quasi-statically; activation dynamics are declared but not integrated. No fibre force-velocity term acts, so D_q is 0; effective K_q and D_q hold fibre length fixed and are not the replay's joint impedance.",
   "smoke_note": "Full sweep uses t_end=0.2 s; CI smoke uses t_end=0.08 s in unit tests."
 }

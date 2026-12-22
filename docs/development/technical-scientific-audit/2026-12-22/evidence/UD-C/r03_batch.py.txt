@@ -1,0 +1,105 @@
+"""UD-C batch repro #3."""
+import warnings, numpy as np, mujoco, importlib
+warnings.simplefilter("ignore")
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+P = "src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf."
+def imp(n): return importlib.import_module(P + n)
+DP = """
+<mujoco>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="5 5 0.1"/>
+    <body name="upper" pos="0 0 3">
+      <joint name="shoulder" type="hinge" axis="0 1 0" damping="{damp}"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="1.0"/>
+      <body name="club_head" pos="0 0 -1">
+        <joint name="wrist" type="hinge" axis="0 1 0" damping="{damp}"/>
+        {extra}
+        <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="0.5"/>
+      </body>
+    </body>
+    {free}
+  </worldbody>
+  <actuator><motor name="a_sh" joint="shoulder" gear="{g}"/><motor name="a_wr" joint="wrist" gear="{g}"/></actuator>
+</mujoco>
+"""
+def dp(damp=0.0, g=1, extra="", free=""):
+    return mujoco.MjModel.from_xml_string(DP.format(damp=damp, g=g, extra=extra, free=free))
+q = np.array([0.4, -0.7]); v = np.array([1.5, -2.0]); u = np.array([0.3, -0.2])
+
+print("=== J. interface power: joint_coordinate_power and actuator power ===")
+ip = imp("interface_power")
+m = dp(); d = mujoco.MjData(m); d.qpos[:] = q; d.qvel[:] = v; d.ctrl[:] = [4.0, -3.0]; mujoco.mj_forward(m, d)
+fr = ip.MujocoInterfacePowerAnalyzer(m).frame_at(d.qpos, d.qvel, d.qacc)
+print("true tau*qd per joint :", d.qfrc_actuator * d.qvel)
+print("joint_coordinate_power:", [j.joint_coordinate_power_w for j in fr.joints])
+print("power child+parent    :", [j.power_on_child_w + j.power_on_parent_w for j in fr.joints])
+print("segment actuator_power:", [s.actuator_power_w for s in fr.segments], " residuals:", [round(s.balance_residual_w, 4) for s in fr.segments])
+
+print("=== K. interface power with a free joint in the model ===")
+m = dp(free='<body name="ball" pos="1 0 1"><freejoint/><geom size="0.02" mass="0.046"/></body>')
+d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+try:
+    ip.MujocoInterfacePowerAnalyzer(m).frame_at(d.qpos, d.qvel, d.qacc); print("ok")
+except Exception as e:
+    print("raised:", type(e).__name__, str(e)[:120])
+
+print("=== L. interface power: body with two joints counted twice ===")
+m = dp(extra='<joint name="wrist2" type="hinge" axis="1 0 0"/>')
+d = mujoco.MjData(m); d.qpos[:] = [0.4, -0.7, 0.2]; d.qvel[:] = [1.5, -2.0, 0.8]; mujoco.mj_forward(m, d)
+fr = ip.MujocoInterfacePowerAnalyzer(m).frame_at(d.qpos, d.qvel, d.qacc)
+for s in fr.segments: print("  ", s.body, "iface=%.5f me_rate=%.5f residual=%.5f" % (s.total_interface_power_w, s.mechanical_energy_rate_w, s.balance_residual_w))
+
+print("=== M. engine.get_contact_forces vs compute_contact_forces (box on floor) ===")
+pe = imp("physics_engine")
+BOX = '<mujoco><worldbody><geom name="floor" type="plane" size="5 5 0.1"/><body name="box" pos="0 0 0.1"><freejoint/><geom type="box" size="0.1 0.1 0.1" mass="2.0"/></body></worldbody></mujoco>'
+m = mujoco.MjModel.from_xml_string(BOX); d = mujoco.MjData(m)
+for _ in range(2000): mujoco.mj_step(m, d)
+eng = pe.MuJoCoPhysicsEngine(); eng.load_from_string(BOX); m, d = eng.model, eng.data
+for _ in range(2000): mujoco.mj_step(m, d)
+mujoco.mj_forward(m, d)
+print("  weight m*g =", 2.0 * 9.81)
+print("  compute_contact_forces (3,):", eng.compute_contact_forces())
+print("  get_contact_forces (6,)    :", eng.get_contact_forces())
+
+print("=== N. compute_mass_matrix after direct qpos write (no forward) ===")
+eng = pe.MuJoCoPhysicsEngine(); eng.load_from_string(DP.format(damp=0, g=1, extra="", free="")); m, d = eng.model, eng.data; mujoco.mj_forward(m, d)
+M0 = eng.compute_mass_matrix().copy(); d.qpos[:] = [0.0, 1.5]
+M_stale = eng.compute_mass_matrix().copy(); mujoco.mj_forward(m, d); M_true = eng.compute_mass_matrix()
+print("  stale==M(q_old):", np.allclose(M_stale, M0), " max|stale-true|:", np.abs(M_stale - M_true).max())
+
+print("=== O. posture null-space projector does not decouple task acceleration ===")
+idc = imp("_id_core"); m = dp(); d = mujoco.MjData(m)
+m3 = mujoco.MjModel.from_xml_string(DP.format(damp=0, g=1, free="", extra="").replace(
+    '<geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="0.5"/>',
+    '<geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="0.5"/><body name="tip" pos="0 0 -1"><joint name="j3" type="hinge" axis="0 1 0"/><geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.02" mass="0.3"/></body>'))
+d3 = mujoco.MjData(m3); q3 = np.array([0.4, -0.7, 0.9]); d3.qpos[:] = q3; mujoco.mj_forward(m3, d3)
+bid = mujoco.mj_name2id(m3, mujoco.mjtObj.mjOBJ_BODY, "tip")
+jp = np.zeros((3, 3)); jr = np.zeros((3, 3)); mujoco.mj_jacBody(m3, d3, jp, jr, bid)
+J = jp[[0, 2], :]  # planar task (x,z)
+M = full_mass_matrix(mujoco, m3, d3); ts = np.array([1.0, -2.0, 0.5])
+N = np.eye(3) - np.linalg.pinv(J) @ J
+Lam = np.linalg.inv(J @ np.linalg.solve(M, J.T)); Jbar = np.linalg.solve(M, J.T) @ Lam
+Nt = np.eye(3) - J.T @ Jbar.T
+print("  task accel from repo projector  J M^-1 (I-J+J) tau :", J @ np.linalg.solve(M, N @ ts))
+print("  task accel from dyn.-consistent J M^-1 (I-J'Jbar') tau:", J @ np.linalg.solve(M, Nt @ ts))
+
+print("=== P. induced-acceleration total vs simulated qacc (damped model) ===")
+ia = imp("rigid_body_dynamics.induced_acceleration")
+m = dp(damp=2.0, g=50); d = mujoco.MjData(m); d.qpos[:] = q; d.qvel[:] = v; d.ctrl[:] = u; mujoco.mj_forward(m, d)
+comps = ia.MuJoCoInducedAccelerationAnalyzer(m, d).compute_components()
+print("  total:", comps["total"], " data.qacc:", d.qacc, " M^-1 qfrc_passive:", np.linalg.solve(full_mass_matrix(mujoco, m, d), d.qfrc_passive))
+bio = imp("biomechanics"); ba = bio.BiomechanicalAnalyzer(m, d)
+ind, _, _ = ba._compute_advanced_induced_metrics("a_wr")
+Mm = full_mass_matrix(mujoco, m, d); tau_wr = np.zeros(2); tau_wr[1] = d.qfrc_actuator[1]
+print("  selected_actuator 'a_wr' reported:", ind["selected_actuator"], " true M^-1 tau_wr:", np.linalg.solve(Mm, tau_wr))
+
+print("=== Q. compute_end_effector_forces mutates shared data.qpos ===")
+m = dp(); d = mujoco.MjData(m); d.qpos[:] = [0.1, 0.2]; mujoco.mj_forward(m, d)
+s = idc.InverseDynamicsSolver(m, d); s.compute_end_effector_forces(q, v, np.zeros(2), 1)
+print("  live data.qpos before [0.1 0.2] after:", d.qpos)
+
+print("=== R. task-space acceleration of free-falling body ===")
+m = mujoco.MjModel.from_xml_string('<mujoco><worldbody><body name="b" pos="0 0 5"><freejoint/><geom size="0.1" mass="1"/></body></worldbody></mujoco>')
+d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+print("  ", ia.MuJoCoInducedAccelerationAnalyzer(m, d)._body_world_acceleration(1))
