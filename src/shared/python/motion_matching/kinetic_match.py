@@ -87,6 +87,7 @@ SHAFT_SOURCES = ("response", "reference")
 __all__ = [
     "METHODS",
     "SHAFT_SOURCES",
+    "AllocationFailedError",
     "TRACKED_METHOD",
     "KineticMatchSettings",
     "feedback_tracked_kinetic_match",
@@ -319,25 +320,37 @@ def _body_view(result: Any, solver: Any, passive: list[int]) -> Any:
     )
 
 
-def _refuse_failed_allocation(result: Any) -> None:
-    """``ValueError`` when the allocator did not solve every frame (UD-G-01).
+class AllocationFailedError(ValueError):
+    """The allocator did not solve, so no efforts were written (UD-G-01).
+
+    ``receipt`` is the run's ``implausible`` receipt, with
+    ``allocation_success`` false, ``failed_frames`` and every reason.
+    """
+
+    def __init__(self, message: str, receipt: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.receipt = receipt
+
+
+def _refuse_failed_allocation(result: Any, receipt: dict[str, Any]) -> None:
+    """:class:`AllocationFailedError` unless every frame solved (UD-G-01).
 
     A failed conic solve returns the zero iterate with ``success=False``, so
-    its "efforts" are an absence of a solution. Writing those zeros into the
-    bundle would present missing data as a matched force, and the bundle
-    contract rejects non-finite efforts, so the run stops instead.
+    its "efforts" are an absence of a solution, not small forces. Writing
+    them into the bundle would present missing data as a matched force, so
+    the run stops and hands the receipt to the caller instead.
     """
-    failed = [i for i, ok in enumerate(getattr(result, "frame_success", ())) if not ok]
-    if failed:
-        solved = np.asarray(result.time_s, dtype=float)
-        raise ValueError(
-            f"allocation did not solve on {len(failed)} of {len(solved)} frames "
-            f"(first at {float(solved[failed[0]]):.6g} s): no efforts written"
+    if receipt["allocation_success"] and not receipt["failed_frames"]["count"]:
+        return
+    failed = receipt["failed_frames"]
+    if failed["count"]:
+        detail = (
+            f"allocation did not solve on {failed['count']} of "
+            f"{len(result.time_s)} frames (first at {failed['first_time_s']:.6g} s)"
         )
-    if not bool(getattr(result, "success", False)):
-        raise ValueError(
-            "allocation reported failure without per-frame detail: no efforts written"
-        )
+    else:
+        detail = "allocation reported failure without per-frame detail"
+    raise AllocationFailedError(f"{detail}: no efforts written", receipt)
 
 
 def _root_window(times: np.ndarray, root_n: np.ndarray, limit: float) -> list[float]:
@@ -441,7 +454,8 @@ def kinetic_match(
     the number of passive coordinates (``passive_coordinates``); the reference
     angles are unchanged except the passive ones (a flexible shaft), which
     become their response to the prescribed motion (with ``q0``/``v0`` kept
-    equal to the first reference state). ``close_pose`` maps a bundle-order
+    equal to the first reference state). A run with any unsolved frame returns
+    no bundle: :class:`AllocationFailedError` carries its receipt. ``close_pose`` maps a bundle-order
     pose to ``(closed pose, gap before)``; by default the MuJoCo closure of
     the bundle's spec.
     """
@@ -466,7 +480,6 @@ def kinetic_match(
     elif passive:
         solver = _ShaftActuated(adapter, passive)
     result = allocate(solver, times, q, v, a, settings)
-    _refuse_failed_allocation(result)
     receipt = {
         **_receipt(_body_view(result, solver, passive), adapter, settings, bundle),
         "closure_gap_max_m": gap,
@@ -474,6 +487,7 @@ def kinetic_match(
         "shaft_source": settings.shaft_source,
         **_shaft_mismatch(result, solver, passive),
     }
+    _refuse_failed_allocation(result, receipt)
     efforts = np.zeros((frames - 1, len(perm)))
     body, _ = _shaft_columns(solver, passive)
     tau = np.asarray(result.tau_actuated, dtype=float)
@@ -853,11 +867,14 @@ def main(argv: list[str] | None = None) -> int:
         help="inverse_dynamics_allocation (default) or feedback_tracked_dynamics",
     )
     args = parser.parse_args(argv)
-    result = run_kinetic_match(
-        args.bundle, args.out, settings_path=args.settings, method=args.method
-    )
-    receipt = result["receipt"]
     logging.basicConfig(level=logging.INFO)
+    try:
+        receipt = run_kinetic_match(
+            args.bundle, args.out, settings_path=args.settings, method=args.method
+        )["receipt"]
+    except AllocationFailedError as error:
+        logger.exception("no bundle written")
+        receipt = error.receipt
     logger.info("kinetic match %s: %s", receipt["verdict"], receipt["reasons"])
     return 0 if receipt["verdict"] == "plausible" else 1
 

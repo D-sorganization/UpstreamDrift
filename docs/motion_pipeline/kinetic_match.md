@@ -95,10 +95,17 @@ measured. State the objective with any figure that shows these forces.
 | `allocation_success`       | The allocator's own flag; `false` makes the receipt implausible                                           |
 | `failed_frames`            | Count of frames the solver did not solve, and the time of the first one                                  |
 
-A run with any unsolved frame writes no bundle: `kinetic_match()` raises a
-`ValueError` naming the count and the first failed time, because the allocator
-returns the zero iterate there and the bundle contract rejects non-finite
-efforts. The CLI exits non-zero for an implausible receipt.
+`allocation_success` and `failed_frames` belong to the inverse-dynamics
+receipt only. A run with any unsolved frame writes no bundle and no receipt
+file, because the allocator returns the zero iterate there, which is no
+solution. `kinetic_match()` raises `AllocationFailedError` (a `ValueError`)
+naming the count and the first failed time; its `receipt` attribute is the
+`implausible` receipt. The CLI logs that verdict and its reasons. It exits
+non-zero for any implausible receipt.
+
+The allocator already fails a frame whose equilibrium residual reaches its own
+`1e-4` bound, so `max_equilibrium_residual` is a cross-check on that flag: its
+reason appears beside the failed-allocation reason.
 
 Render forces only inside the root-residual window, and only from a plausible
 result, unless the figure says otherwise.

@@ -11,6 +11,10 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching import kinetic_match as km
+from src.shared.python.motion_matching.multi_engine_torque_allocator import (
+    DrakeSyntheticForceAdapter,
+    MultiEngineTorqueAllocator,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -172,8 +176,72 @@ def test_a_failed_allocation_is_never_a_plausible_receipt() -> None:
 
 def test_a_run_with_a_failed_frame_writes_no_zero_effort_table() -> None:
     allocate, _ = _fake_allocate(success=False, failed_frames=(5,))
-    with pytest.raises(ValueError, match="did not solve on 1 of 40 frames"):
+    with pytest.raises(
+        km.AllocationFailedError, match="did not solve on 1 of 40 frames"
+    ) as failure:
         _match(_bundle(), _settings(), allocate)
+    receipt = failure.value.receipt
+    assert receipt["verdict"] == "implausible"
+    assert receipt["allocation_success"] is False
+    assert receipt["failed_frames"] == {"count": 1, "first_time_s": 0.05}
+
+
+def test_a_wholly_failed_run_reports_its_equilibrium_residual() -> None:
+    allocate, _ = _fake_allocate(
+        peak_tau=0.0,
+        grip=0.0,
+        success=False,
+        failed_frames=tuple(range(40)),
+        residual=812.0,
+    )
+    with pytest.raises(km.AllocationFailedError) as failure:
+        _match(_bundle(), _settings(), allocate)
+    reasons = " ".join(failure.value.receipt["reasons"])
+    assert "allocation did not solve on 40 of 40 frames" in reasons
+    assert "equilibrium residual 812" in reasons
+
+
+class _OneFrameFails(MultiEngineTorqueAllocator):
+    """The real trajectory loop with frame 4's solve reported as failed."""
+
+    solved = 0
+
+    def allocate_frame(self, *args: Any, **kwargs: Any) -> Any:
+        frame = super().allocate_frame(*args, **kwargs)
+        failed = self.solved == 4
+        self.solved += 1
+        return replace(frame, success=not failed)
+
+
+def test_the_trajectory_allocator_marks_the_frame_that_refuses_the_run() -> None:
+    """``frame_success`` comes from the real producer, not from a fake."""
+    results = []
+
+    def allocate(adapter, t, q, v, a, settings):
+        producer = _OneFrameFails(DrakeSyntheticForceAdapter(nv=44, n_spheres=6))
+        rest = np.zeros((len(t), 44))
+        pose = rest.copy()
+        pose[:, 2] = 0.85
+        result = producer.allocate_trajectory(t, pose, rest, rest)
+        results.append(result)
+        columns = len(adapter.actuated_indices)
+        return replace(result, tau_actuated=result.tau_actuated[:, :columns])
+
+    with pytest.raises(km.AllocationFailedError, match=r"1 of 40 .*at 0\.04 s"):
+        _match(_bundle(), _settings(), allocate)
+    assert results[0].success is False
+    assert results[0].frame_success == tuple(i != 4 for i in range(40))
+
+
+def test_cli_exits_nonzero_when_the_allocation_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        receipt = {"verdict": "implausible", "reasons": ["allocation did not solve"]}
+        raise km.AllocationFailedError("no efforts written", receipt)
+
+    monkeypatch.setattr(km, "run_kinetic_match", refuse)
+    assert km.main([str(tmp_path / "in.npz"), str(tmp_path / "out.npz")]) == 1
 
 
 def test_an_allocation_without_a_success_flag_fails_closed() -> None:
