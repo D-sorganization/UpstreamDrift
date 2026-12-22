@@ -40,11 +40,6 @@ _MAPS = (
 _PENDING_OWNERS = frozenset(
     {"SimplePanel", "ErrorBanner", "ModeShell", "CalibrateStep", "CameraChips"}
 )
-# The capture-mode, angle and exposure fields get plain labels and tooltips in
-# the Advanced-label slice of #16851.
-_PENDING_CAPTURE_FIELDS = frozenset(
-    {"mode_combo", "views_edit", "exposure_edit", "gain_edit", "auto_exposure_combo"}
-)
 
 
 def _app() -> QApplication:
@@ -73,13 +68,11 @@ def _is_qt_internal(widget: QWidget) -> bool:
 
 
 def _unexplained(window: QWidget) -> list[str]:
-    capture = getattr(window, "capture")  # noqa: B009 - the panel under audit
-    pending = {getattr(capture, name) for name in _PENDING_CAPTURE_FIELDS}
     missing = []
     for widget in window.findChildren(QWidget):
         if not isinstance(widget, _INTERACTIVE) or _is_qt_internal(widget):
             continue
-        if widget.toolTip() or widget in pending:
+        if widget.toolTip():
             continue
         owner = _owner(widget)
         owner_name = type(owner).__name__ if owner is not None else "?"
