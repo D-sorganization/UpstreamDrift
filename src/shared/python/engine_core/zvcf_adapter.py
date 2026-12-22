@@ -2,6 +2,7 @@
 
 import warnings
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -78,6 +79,43 @@ def legacy(baseline: Callable[[np.ndarray], np.ndarray], q: np.ndarray) -> np.nd
 def same_branch(verified: bool) -> AdapterCapability:
     """Certify a control difference only for verified drives."""
     return AdapterCapability.SAME_BRANCH if verified else AdapterCapability.UNSUPPORTED
+
+
+def counterfactual_certified(engine: Any) -> bool:
+    """Whether ``engine`` declares a capability that certifies ``zvcf/2`` (D5).
+
+    An engine with no declaration, or one declaring ``unsupported``, is not
+    certified.
+
+    Raises:
+        TypeError: The declaration is not an ``AdapterCapability``.
+    """
+    declare = getattr(engine, "counterfactual_capability", None)
+    if not callable(declare):
+        return False
+    capability = declare()
+    if not isinstance(capability, AdapterCapability):
+        raise TypeError(
+            f"{type(engine).__name__}.counterfactual_capability() must return "
+            f"an AdapterCapability, got {type(capability).__name__}"
+        )
+    return capability is not AdapterCapability.UNSUPPORTED
+
+
+def certified_zvcf(
+    engine: Any, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+) -> np.ndarray:
+    """Return ``zvcf/2`` at ``(q, v)``, reading the capability first (D5).
+
+    Raises:
+        ZvcfUnsupportedError: The engine certifies no counterfactual. There is
+            no ``M^-1 tau`` or zero fallback.
+    """
+    if not counterfactual_certified(engine):
+        raise ZvcfUnsupportedError(
+            f"{type(engine).__name__} does not certify zvcf/2 (ADR-0062)"
+        )
+    return np.asarray(engine.compute_zvcf_v2(q, v, tau), dtype=float)
 
 
 def require_supported(capability: AdapterCapability) -> None:
