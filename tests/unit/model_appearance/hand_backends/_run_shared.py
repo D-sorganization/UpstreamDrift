@@ -37,9 +37,11 @@ def run_shared(name: str, solve: Callable[[], T]) -> T:
     path = _DIRECTORY[0] / f"{name}.pickle"
     # Only this test run writes these files, in its own temporary directory.
     if path.is_file():
-        return pickle.loads(path.read_bytes())  # noqa: S301 - this run's own file  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+        # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+        return pickle.loads(path.read_bytes())  # noqa: S301 - this run's own file
     solved = solve()
     part = path.with_suffix(f".{os.getpid()}")
-    part.write_bytes(pickle.dumps(solved))  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+    # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+    part.write_bytes(pickle.dumps(solved))
     part.replace(path)  # whole or not there, for whoever looks
     return solved
