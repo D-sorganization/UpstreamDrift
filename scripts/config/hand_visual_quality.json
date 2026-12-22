@@ -317,6 +317,11 @@
     "min_trail_elbow_margin_deg": 3.0,
     "min_trail_elbow_flexion_deg": 8.0
   },
+  "_cuff_sections_15329": "#15329: where cuff_sections cuts the real hand mesh for blended_wrist_gate_15329. stations_m are distal distances from the wrist joint; neighbouring sections 5 mm apart are paired, points points round each. The band is where the unbent hand meets the gate by itself: further up, the forearm's own taper, and further down, the base of the thumb, pass max_cuff_surface_step_m with no bend at all.",
+  "cuff_sections_15329": {
+    "stations_m": [-0.025, -0.02, -0.015, -0.01, -0.005, 0.0, 0.005],
+    "points": 32
+  },
   "_palm_wrap_receipt_15270": "#15270: headless receipt of the palm fold against min_thumb_wrap_share, max_corrective_shift_m and pair_penetration_tolerance_m, read by palm_wrap_receipt. min_wrap_stations is the least number of thumb stations a receipt may score (the same 8 the wrap tests require); fewer is recorded as a failure. The receipt never qualifies the hand: the eight-view visual scoring needs the owner panel.",
   "palm_wrap_receipt_15270": {
     "min_wrap_stations": 8
