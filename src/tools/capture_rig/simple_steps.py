@@ -102,7 +102,7 @@ SETTINGS_PATH = (
 _SCHEMA = "capture_rig_simple_steps.v1"
 #: The capture record a finalized Simple-mode take writes beside its bundle.
 CAPTURE_RECORD_FILE = "simple_capture.json"
-_CAPTURE_SCHEMA = "capture_rig_simple_capture.v1"
+_CAPTURE_SCHEMA = "capture_rig_simple_capture.v2"
 _VERDICT_KEY = "calibration_verdict"
 _ASSIGNMENTS_KEY = "assignments"
 _IDENTITY_KEY = "calibration_identity"
@@ -1089,9 +1089,12 @@ def _identity_from_json(raw: object, where: str) -> CalibrationIdentity:
             )
         names[key] = list(value)
     try:
+        # Taken verbatim: ``view`` is paired with ``devices`` by position, so
+        # sorting one axis here would move units between cameras. The identity
+        # itself refuses devices that are not sorted and distinct.
         return CalibrationIdentity(
             _text(raw, "plan", f"{where}: {_IDENTITY_KEY}"),
-            tuple(sorted(set(names["devices"]))),
+            tuple(names["devices"]),
             tuple(names["view"]),
         )
     except (SimpleStepsError, TypeError) as exc:

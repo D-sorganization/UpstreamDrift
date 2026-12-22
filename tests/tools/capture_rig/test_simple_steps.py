@@ -661,3 +661,29 @@ def test_capture_record_identity_must_name_the_admitted_cameras(
 def test_bad_settings_raise(overrides: dict[str, Any]) -> None:
     with pytest.raises((TypeError, ValueError)):
         SimpleStepSettings(**overrides)
+
+
+def test_a_record_with_unsorted_identity_devices_is_refused_not_re_paired(
+    tmp_path: Path,
+) -> None:
+    """Sorting ``devices`` alone would move every unit to another camera."""
+    rows = tuple(PlanCameraAssignment(a.device_id, a.angle) for a in TWO)
+    record = CaptureRecord("face_on_dtl", CalibrationVerdict.PASS, rows, _admitted())
+    payload = record.to_json()
+    payload["calibration_identity"] = {
+        "plan": LAB_PLAN,
+        "devices": ["cam_b", "cam_a"],
+        "view": ["1", "2"],
+    }
+    (tmp_path / CAPTURE_RECORD_FILE).write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(SimpleStepsError, match="devices"):
+        load_capture_record(tmp_path)
+
+
+def test_a_v1_record_is_refused_because_view_changed_meaning(tmp_path: Path) -> None:
+    payload = _record_for(CalibrationVerdict.PASS).to_json()
+    assert payload["schema_version"] == "capture_rig_simple_capture.v2"
+    payload["schema_version"] = "capture_rig_simple_capture.v1"
+    (tmp_path / CAPTURE_RECORD_FILE).write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(SimpleStepsError, match="schema_version"):
+        load_capture_record(tmp_path)
