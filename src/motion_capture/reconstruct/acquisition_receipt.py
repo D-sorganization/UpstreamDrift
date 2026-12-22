@@ -4,14 +4,14 @@ A declared ``origin`` string and a screened ``detector_tag`` are assertions a
 caller can write; neither is bound to the take that produced the data. This
 module supplies the missing evidence: an :class:`AcquisitionReceipt` that names
 the rig, the session, the per-stream camera assignment and the capture
-timestamps, and that carries a sha256 digest over the capture's own stream
-metadata. :meth:`AcquisitionReceipt.verify` recomputes that digest from the
+timestamps, the sha256 of the take's detections, and a sha256 digest sealing
+those fields with the capture's own stream metadata. :meth:`AcquisitionReceipt.verify` recomputes that digest from the
 :class:`~.multiview_capture.MultiViewCapture` being published and refuses a
 missing, expired, unregistered, mismatched or forged receipt.
 
 Binding is not authentication: ``frozen=True`` stops attribute assignment, not
 construction, so any caller can build a receipt of the right shape. The digest
-only proves that the recorded stream metadata is the capture's stream metadata
+only proves that the record is unaltered and names this capture and detections,
 and that the rig is declared in :class:`RigRegistry`; where the rig itself came
 from stays a separate claim, which the declared ``ReleaseGates.origin`` still
 carries as a secondary assertion.
@@ -31,7 +31,10 @@ import json
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+import numpy as np
+import numpy.typing as npt
 
 from .multiview_capture import (
     DEFAULT_SYNC_TOLERANCE_FRAMES,
@@ -122,6 +125,36 @@ def streams_digest(streams: Sequence[CameraStream]) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def detections_digest(
+    pixels: npt.ArrayLike, confidence: npt.ArrayLike | None = None
+) -> str:
+    """sha256 over one take's detections, so a receipt names its data.
+
+    Preconditions: ``pixels`` is ``(frames, cameras, joints, 2)``;
+    ``confidence`` is ``(frames, cameras, joints)``, all ones when omitted.
+    Postcondition: covers both shapes and every value; NaN payloads are folded.
+
+    Raises:
+        AcquisitionReceiptError: ``pixels`` is not a detection array.
+    """
+    px = np.asarray(pixels, dtype="<f8")
+    if px.ndim != 4 or px.shape[-1] != 2:
+        raise AcquisitionReceiptError(
+            "detections_malformed",
+            f"pixels must be (frames, cameras, joints, 2), got {px.shape}",
+        )
+    conf = (
+        np.ones(px.shape[:3], dtype="<f8")
+        if confidence is None
+        else np.asarray(confidence, dtype="<f8")
+    )
+    hasher = hashlib.sha256()
+    for array in (px, conf):
+        hasher.update(repr(array.shape).encode("ascii"))
+        hasher.update(np.where(np.isnan(array), np.nan, array).astype("<f8").tobytes())
+    return hasher.hexdigest()
+
+
 @dataclass(frozen=True)
 class RigRegistration:
     """One declared rig: its identity and the cameras it is allowed to own.
@@ -208,7 +241,8 @@ class AcquisitionReceipt:
         assignments: ``(camera_id, stream_name)`` per stream, one per camera.
         captured_at_s: First-frame instant of each assigned stream, seconds.
         expires_at_s: Capture-clock instant the receipt stops covering.
-        digest: sha256 over the capture's canonical stream metadata.
+        detections_sha256: :func:`detections_digest` of the take.
+        digest: sha256 over every field above and the capture's stream metadata.
     """
 
     rig_id: str
@@ -216,6 +250,7 @@ class AcquisitionReceipt:
     assignments: tuple[tuple[str, str], ...]
     captured_at_s: tuple[float, ...]
     expires_at_s: float
+    detections_sha256: str
     digest: str
 
     def __post_init__(self) -> None:
@@ -277,14 +312,14 @@ class AcquisitionReceipt:
             raise AcquisitionReceiptError(
                 "receipt_malformed", "expires_at_s must be finite real seconds"
             )
-        if (
-            not isinstance(self.digest, str)
-            or DIGEST_PATTERN.fullmatch(self.digest) is None
+        for label, value in (
+            ("detections_sha256", self.detections_sha256),
+            ("digest", self.digest),
         ):
-            raise AcquisitionReceiptError(
-                "receipt_malformed",
-                "digest must be the full lowercase sha256 of the stream metadata",
-            )
+            if not isinstance(value, str) or DIGEST_PATTERN.fullmatch(value) is None:
+                raise AcquisitionReceiptError(
+                    "receipt_malformed", f"{label} must be a full lowercase sha256"
+                )
         object.__setattr__(self, "assignments", assignments)
         object.__setattr__(self, "captured_at_s", tuple(float(t) for t in stamps))
 
@@ -297,13 +332,17 @@ class AcquisitionReceipt:
         capture: MultiViewCapture,
         assignments: tuple[tuple[str, str], ...],
         expires_at_s: float,
+        pixels: npt.ArrayLike,
+        confidence: npt.ArrayLike | None = None,
     ) -> AcquisitionReceipt:
         """Issue the receipt for one capture; the digest is computed here.
 
         Preconditions: ``capture`` is a validated
         :class:`~.multiview_capture.MultiViewCapture` and ``assignments`` names
-        its cameras in capture stream order. Postcondition: the receipt carries
-        :func:`streams_digest` of that capture and each stream's first frame.
+        its cameras in capture stream order; ``pixels`` and ``confidence`` are the
+        take's detections. Postcondition: the receipt carries each stream's first
+        frame, :func:`detections_digest` of the take and a digest sealing both
+        with the receipt's own fields.
         """
         if not isinstance(capture, MultiViewCapture):
             raise AcquisitionReceiptError(
@@ -326,22 +365,44 @@ class AcquisitionReceipt:
                 "capture_assignment_mismatch",
                 "assignments must name every capture stream, in capture order",
             )
-        return cls(
+        receipt = cls(
             rig_id=rig_id,
             session_id=session_id,
             assignments=tuple(pairs),
             captured_at_s=tuple(stream.start_s for stream in ordered),
             expires_at_s=float(expires_at_s),
-            digest=streams_digest(ordered),
+            detections_sha256=detections_digest(pixels, confidence),
+            digest="0" * 64,
         )
+        return replace(receipt, digest=receipt._seal(ordered))
 
-    def verify(self, capture: MultiViewCapture, registry: RigRegistry) -> None:
-        """Refuse unless this receipt provably binds ``capture``.
+    def _seal(self, streams: Sequence[CameraStream]) -> str:
+        """sha256 over the receipt's own fields and the capture stream metadata."""
+        payload = [
+            self.rig_id,
+            self.session_id,
+            self.assignments,
+            self.captured_at_s,
+            float(self.expires_at_s),
+            self.detections_sha256,
+            streams_digest(streams),
+        ]
+        blob = json.dumps(payload, separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def verify(
+        self,
+        capture: MultiViewCapture,
+        registry: RigRegistry,
+        detections_sha256: str,
+    ) -> None:
+        """Refuse unless this receipt binds ``capture`` and its detections.
 
         Checks, in order: the identifiers name no restricted source; the rig is
         declared and owns exactly these cameras; the receipt assigns exactly the
         capture's streams; the recorded first frames are the capture's; the
-        receipt still covers the capture window; the digest recomputes.
+        receipt still covers the capture window; ``detections_sha256`` is the
+        recorded one; the digest recomputes.
 
         Raises:
             AcquisitionReceiptError: the receipt is unregistered, mismatched,
@@ -403,10 +464,14 @@ class AcquisitionReceipt:
                 f"acquisition receipt covers up to {self.expires_at_s} s, the "
                 f"capture ends at {end_s} s",
             )
-        recomputed = streams_digest(streams)
-        if recomputed != self.digest:
+        if detections_sha256 != self.detections_sha256:
+            raise AcquisitionReceiptError(
+                "receipt_detections_mismatch",
+                "the detections are not the ones this receipt was issued for",
+            )
+        if self._seal(streams) != self.digest:
             raise AcquisitionReceiptError(
                 "receipt_digest_mismatch",
-                "receipt digest does not match the recomputed capture stream "
-                "metadata; the record is forged or was issued for another take",
+                "receipt digest does not match the recomputed receipt fields and "
+                "stream metadata; the record is forged or was altered",
             )

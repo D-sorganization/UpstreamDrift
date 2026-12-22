@@ -28,6 +28,7 @@ from .acquisition_receipt import (
     AcquisitionReceipt,
     AcquisitionReceiptError,
     RigRegistry,
+    detections_digest,
 )
 from .cameras import PinholeCamera
 from .multiview_capture import DERIVED, MultiViewCapture
@@ -199,9 +200,10 @@ def triangulate_gated_multiview(
             "a publication-eligible take carries an acquisition receipt bound "
             "to its capture and declared rig",
         )
-    gate.acquisition.verify(capture, gate.registry)
     ordered = ordered_cameras(capture, cameras)
     px, conf = _checked_inputs(pixels, confidence, len(ordered), len(gate.joint_names))
+    take_sha256 = detections_digest(px, conf)
+    gate.acquisition.verify(capture, gate.registry, take_sha256)
     reports = _gate_frames(px, conf, _ray_directions(ordered, px), sigma_px, gate)
     used = np.stack([r.admitted_view_mask & r.triangulable_mask for r in reports])
     joints = triangulate_multiview(
@@ -218,5 +220,7 @@ def triangulate_gated_multiview(
         r.publication_eligible for r in reports
     )
     return GatedTriangulation(
-        replace(joints, publication_eligible=eligible), reports, gate.acquisition
+        replace(joints, publication_eligible=eligible, detections_sha256=take_sha256),
+        reports,
+        gate.acquisition,
     )

@@ -59,7 +59,9 @@ WIDE = ((4.0, 0.0, 1.2), (0.0, 4.0, 1.2), (-3.0, 2.5, 2.5), (0.0, -4.0, 1.5))
 RIG_ID = "rig-lab-upright"
 
 
-def _receipt(capture: MultiViewCapture) -> AcquisitionReceipt:
+def _receipt(
+    capture: MultiViewCapture, pixels: np.ndarray, confidence: np.ndarray
+) -> AcquisitionReceipt:
     return AcquisitionReceipt.for_capture(
         rig_id=RIG_ID,
         session_id="2026-12-21-session-a",
@@ -69,6 +71,8 @@ def _receipt(capture: MultiViewCapture) -> AcquisitionReceipt:
             for index, stream in enumerate(capture.streams)
         ),
         expires_at_s=capture.start_s + (capture.frames - 1) / capture.fps + 60.0,
+        pixels=pixels,
+        confidence=confidence,
     )
 
 
@@ -78,11 +82,16 @@ def _registry(capture: MultiViewCapture) -> RigRegistry:
     )
 
 
-def _gate(capture: MultiViewCapture, **overrides: object) -> LandmarkGate:
+def _gate(
+    capture: MultiViewCapture,
+    pixels: np.ndarray,
+    confidence: np.ndarray,
+    **overrides: object,
+) -> LandmarkGate:
     fields = {**GATE_FIELDS, **overrides}
     return LandmarkGate(
         **fields,  # type: ignore[arg-type]
-        acquisition=_receipt(capture),
+        acquisition=_receipt(capture, pixels, confidence),
         registry=_registry(capture),
     )
 
@@ -112,7 +121,7 @@ def _rig(
 def _degraded() -> GatedTriangulation:
     capture, cams, px, conf = _rig()
     conf[1, :, 2:4] = 0.1  # both wrists lost in frame 1: body coverage 0.5
-    gate = _gate(capture, allow_monocular_fallback=True)
+    gate = _gate(capture, px, conf, allow_monocular_fallback=True)
     return triangulate_gated_multiview(
         capture,
         cams,
@@ -152,7 +161,7 @@ def test_clean_take_is_recovered_and_publishable() -> None:
         cams,
         px,
         conf,
-        _gate(capture),
+        _gate(capture, px, conf),
     )
     assert np.allclose(result.joints.positions_m, TRUTH, atol=1e-6)
     assert len(result.reports) == FRAMES
@@ -171,7 +180,7 @@ def test_low_confidence_view_never_reaches_the_solver() -> None:
         cams,
         px,
         conf,
-        _gate(capture),
+        _gate(capture, px, conf),
     )
     assert result.joints.contributing_views[0, 2] == 3
     assert np.allclose(result.joints.positions_m[0, 2], TRUTH[2], atol=1e-6)
@@ -187,7 +196,7 @@ def test_narrow_baseline_distal_joint_is_quarantined() -> None:
         cams,
         px,
         conf,
-        _gate(capture),
+        _gate(capture, px, conf),
     )
     assert np.isnan(result.joints.positions_m[:, 2]).all()
     assert result.joints.ok_mask[:, [0, 1, 3, 4]].all()
@@ -213,7 +222,7 @@ def test_collapse_names_the_frame_and_fails_closed() -> None:
             cams,
             px,
             low_core,
-            _gate(capture),
+            _gate(capture, px, low_core),
         )
     conf[1, :, 2:4] = 0.1
     with pytest.raises(TriangulationCoverageCollapseError, match="frame 1"):
@@ -222,7 +231,7 @@ def test_collapse_names_the_frame_and_fails_closed() -> None:
             cams,
             px,
             conf,
-            _gate(capture),
+            _gate(capture, px, conf),
         )
 
 
@@ -237,7 +246,7 @@ def test_solver_rejection_after_the_gate_still_fails_closed() -> None:
             cams,
             core,
             conf,
-            _gate(capture),
+            _gate(capture, core, conf),
             gate_px=200.0,
             max_rms_px=1.0,
         )
@@ -247,7 +256,7 @@ def test_solver_rejection_after_the_gate_still_fails_closed() -> None:
         cams,
         px,
         conf,
-        _gate(capture),
+        _gate(capture, px, conf),
         gate_px=200.0,
         max_rms_px=1.0,
     )
@@ -259,7 +268,9 @@ def test_input_contracts_fail_closed() -> None:
     capture, cams, px, conf = _rig()
 
     def run(pixels=px, confidence=conf, cameras=cams, **changes):
-        gate = _gate(capture, **changes)
+        usable = pixels.shape == px.shape and confidence.shape == conf.shape
+        issued = (pixels, confidence) if usable else (px, conf)
+        gate = _gate(capture, *issued, **changes)
         return triangulate_gated_multiview(
             capture,
             cameras,
@@ -300,7 +311,7 @@ def test_gated_gate_refuses_a_take_without_an_acquisition_receipt() -> None:
             cams,
             px,
             conf,
-            dataclasses.replace(_gate(capture), acquisition=None),  # type: ignore[arg-type]
+            dataclasses.replace(_gate(capture, px, conf), acquisition=None),  # type: ignore[arg-type]
         )
 
 
@@ -314,5 +325,5 @@ def test_gated_gate_refuses_a_contaminated_capture_before_gating() -> None:
             cams,
             px,
             conf,
-            _gate(capture),
+            _gate(capture, px, conf),
         )

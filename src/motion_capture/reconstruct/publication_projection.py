@@ -217,7 +217,7 @@ def _bind_acquisition(
             absent, or the receipt is expired, unregistered, mismatched,
             forged, or names a restricted benchmark source.
     """
-    if not isinstance(acquisition_receipt, AcquisitionReceipt):
+    if type(acquisition_receipt) is not AcquisitionReceipt:
         raise PublicationContractError(
             "acquisition receipt refused (receipt_missing): a declared origin "
             "string is not a trust boundary; publication requires an acquisition "
@@ -229,7 +229,9 @@ def _bind_acquisition(
             "verified against a declared rig registry"
         )
     try:
-        acquisition_receipt.verify(joints.capture, rig_registry)
+        acquisition_receipt.verify(
+            joints.capture, rig_registry, joints.detections_sha256
+        )
     except AcquisitionBindingError as exc:
         raise PublicationContractError(str(exc)) from exc
 

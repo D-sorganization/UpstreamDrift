@@ -82,9 +82,9 @@ def _cameras(cam_ids: tuple[str, ...] = CAM_IDS) -> list[PinholeCamera]:
     ]
 
 
-def _joints(cam_ids: tuple[str, ...] = CAM_IDS) -> DerivedJoints:
+def _pixels(cam_ids: tuple[str, ...] = CAM_IDS, shift_m: float = 0.0) -> np.ndarray:
     cams = _cameras(cam_ids)
-    base = np.array([[0.25, 0.9, -0.1], [0.5, 0.8, 0.2]])
+    base = np.array([[0.25, 0.9, -0.1], [0.5, 0.8, 0.2]]) + shift_m
     truth = base[None, :, :] + np.arange(FRAMES)[:, None, None] * np.array(
         [[[0.01, 0.0, 0.02], [-0.02, 0.01, 0.0]]]
     )
@@ -93,7 +93,16 @@ def _joints(cam_ids: tuple[str, ...] = CAM_IDS) -> DerivedJoints:
         for j in range(len(JOINTS)):
             for c, cam in enumerate(cams):
                 pixels[f, c, j] = cam.project(truth[f, j][None, :])[0][0]
-    return triangulate_multiview(_capture(cam_ids), cams, pixels, joint_names=JOINTS)
+    return pixels
+
+
+def _joints(cam_ids: tuple[str, ...] = CAM_IDS, shift_m: float = 0.0) -> DerivedJoints:
+    return triangulate_multiview(
+        _capture(cam_ids),
+        _cameras(cam_ids),
+        _pixels(cam_ids, shift_m),
+        joint_names=JOINTS,
+    )
 
 
 def _assignments(cam_ids: tuple[str, ...] = CAM_IDS) -> tuple[tuple[str, str], ...]:
@@ -115,6 +124,7 @@ def _receipt(
         capture=capture,
         assignments=_assignments(cam_ids),
         expires_at_s=capture.start_s + (capture.frames - 1) / capture.fps + 60.0,
+        pixels=_pixels(cam_ids),
     )
 
 
@@ -241,6 +251,47 @@ def test_receipt_capture_timestamps_must_match_the_capture() -> None:
         _publish(_joints(), forged, _registry())
 
 
+def test_receipt_replayed_onto_another_take_is_refused() -> None:
+    """Same rig and capture clock, different data: the receipt does not transfer."""
+    with pytest.raises(PublicationContractError, match="receipt_detections_mismatch"):
+        _publish(_joints(shift_m=0.05), _receipt(), _registry())
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"session_id": "never-happened"},
+        {"assignments": tuple((cid, "zzz") for cid in CAM_IDS)},
+        {"expires_at_s": 1e30},
+        {"rig_id": "made-up"},
+    ],
+)
+def test_receipt_edited_after_issue_is_refused(overrides: dict[str, object]) -> None:
+    """The digest seals the receipt's own fields, not only the stream metadata."""
+    edited = dataclasses.replace(_receipt(), **overrides)
+    with pytest.raises(PublicationContractError, match="receipt_digest_mismatch"):
+        _publish(_joints(), edited, _registry(rig_id=edited.rig_id))
+
+
+def test_rig_declaring_a_different_camera_set_is_refused() -> None:
+    """A registered rig must own exactly the capture's cameras."""
+    registry = _registry(cam_ids=(*CAM_IDS[:-1], "cam9"))
+    with pytest.raises(PublicationContractError, match="capture_rig_mismatch"):
+        _publish(_joints(), _receipt(), registry)
+
+
+def test_receipt_subclass_cannot_bypass_verification() -> None:
+    """An overridden ``verify`` is not an acquisition receipt."""
+
+    class _Lenient(AcquisitionReceipt):
+        def verify(self, *args: object) -> None:
+            return None
+
+    lenient = _Lenient(**dataclasses.asdict(_receipt()))
+    with pytest.raises(PublicationContractError, match="receipt_missing"):
+        _publish(_joints(), lenient, _registry())
+
+
 def test_genuine_receipt_keeps_the_publication_path_and_manifest_shape() -> None:
     """Positive control: a bound receipt changes nothing about the artifact."""
     manifest = _publish(_joints(), _receipt(), _registry())
@@ -265,7 +316,6 @@ def test_receipt_digest_is_recomputed_from_the_capture_stream_metadata() -> None
     """The digest covers camera ids, rate, shutter and frame timestamps."""
     capture = _capture()
     digest = streams_digest(capture.streams)
-    assert digest == _receipt(capture).digest
     assert streams_digest(tuple(reversed(capture.streams))) != digest
     shifted = tuple(
         dataclasses.replace(s, frame_times_s=s.frame_times_s + 0.001)
@@ -282,6 +332,7 @@ def test_receipt_shape_is_validated_at_construction() -> None:
         "assignments": _assignments(),
         "captured_at_s": _stamps(),
         "expires_at_s": 1.0,
+        "detections_sha256": "f" * 64,
         "digest": "e" * 64,
     }
     for overrides in (
@@ -292,6 +343,7 @@ def test_receipt_shape_is_validated_at_construction() -> None:
         {"captured_at_s": _stamps(2)},
         {"expires_at_s": float("nan")},
         {"digest": "e" * 63},
+        {"detections_sha256": "f" * 63},
     ):
         fields = {**base, **overrides}
         with pytest.raises(AcquisitionReceiptError):

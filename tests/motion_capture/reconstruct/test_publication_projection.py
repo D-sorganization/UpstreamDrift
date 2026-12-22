@@ -49,7 +49,7 @@ MODEL_REVISION = "c" * 40
 UD_COMMIT = "d" * 40
 
 
-def _joints(all_nan: bool = False, cam_ids: tuple[str, ...] = CAM_IDS):
+def _take(all_nan: bool = False, cam_ids: tuple[str, ...] = CAM_IDS):
     k = intrinsics_from_fov(1920, 1200, 70.0)
     target = np.array([0.0, 1.0, 0.0])
     spots = [
@@ -76,7 +76,11 @@ def _joints(all_nan: bool = False, cam_ids: tuple[str, ...] = CAM_IDS):
             for j in range(len(JOINTS)):
                 for c, cam in enumerate(cams):
                     pixels[f, c, j] = cam.project(truth[f, j][None, :])[0][0]
-    return triangulate_multiview(capture, cams, pixels, joint_names=JOINTS)
+    return capture, cams, pixels
+
+
+def _joints(all_nan: bool = False, cam_ids: tuple[str, ...] = CAM_IDS):
+    return triangulate_multiview(*_take(all_nan, cam_ids), joint_names=JOINTS)
 
 
 def _gates(**overrides) -> ReleaseGates:
@@ -116,6 +120,7 @@ def _receipt(joints):
             for index, stream in enumerate(capture.streams)
         ),
         expires_at_s=capture.start_s + (capture.frames - 1) / capture.fps + 60.0,
+        pixels=_take(cam_ids=tuple(s.camera_id for s in capture.streams))[2],
     )
 
 
