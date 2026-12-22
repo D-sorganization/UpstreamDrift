@@ -1,4 +1,12 @@
 {
   "schema_version": 1,
-  "waivers": []
+  "waivers": [
+    {
+      "vuln": "CVE-2026-137940",
+      "package": "pillow",
+      "reason": "Transitive pillow 13.0.0 has no fixed release: OSV GHSA-rr9w-vmjp-9cg9 lists last_affected 13.0.0 with no fixed event, and 13.0.0 is the newest PyPI release, so no pin clears it. Added 2026-12-21; remove once a patched pillow ships.",
+      "tracked_in": "#17054",
+      "expires_on": "2027-01-04"
+    }
+  ]
 }

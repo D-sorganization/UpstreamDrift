@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,34 @@ def test_pip_audit_waivers_use_issue_schema() -> None:
     for waiver in manifest["waivers"]:
         assert {"vuln", "package", "reason", "tracked_in", "expires_on"} <= set(waiver)
         assert waiver["tracked_in"].startswith("#")
+
+
+def test_pillow_cve_2026_137940_waiver_is_owned_and_expiring() -> None:
+    """The unfixed pillow advisory needs one owned, expiring waiver (#17054).
+
+    pip-audit promotes the CVE alias to the primary identifier for this
+    advisory, and the manifest's stale check compares that identifier, so the
+    waiver must name ``CVE-2026-137940`` rather than the GHSA alias. The window
+    stays bounded: a waiver is refreshed deliberately, never extended in place.
+    """
+    manifest = json.loads(_read("scripts/config/pip_audit_waivers.json"))
+    matches = [
+        waiver
+        for waiver in manifest["waivers"]
+        if waiver["package"].lower() == "pillow"
+        and waiver["vuln"] == "CVE-2026-137940"
+    ]
+
+    assert len(matches) == 1, f"expected exactly one pillow waiver, got {matches}"
+    waiver = matches[0]
+    assert waiver["tracked_in"] == "#17054"
+    assert waiver["reason"].strip()
+    today = date.today()
+    expires_on = date.fromisoformat(waiver["expires_on"])
+    assert expires_on > today, f"waiver already expired on {waiver['expires_on']}"
+    assert expires_on <= today + timedelta(days=14), (
+        f"waiver expiry {waiver['expires_on']} exceeds the 14-day window"
+    )
 
 
 def test_pip_audit_waiver_packages_are_still_locked() -> None:
