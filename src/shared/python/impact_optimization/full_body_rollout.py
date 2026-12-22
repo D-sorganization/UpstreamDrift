@@ -72,6 +72,7 @@ class RolloutWindow:
 
     @property
     def steps(self) -> int:
+        """Number of replay steps in the window."""
         return int(self.baseline_efforts.shape[0])
 
     @property
@@ -80,6 +81,7 @@ class RolloutWindow:
         return np.arange(1, self.steps + 1, dtype=float) * self.dt_s
 
     def columns(self, joints: tuple[str, ...]) -> list[int]:
+        """Plant column indices of ``joints``, rejecting unknown or root joints."""
         order = list(self.plant.coordinate_order)
         require(all(j in order for j in joints), f"unknown joints in {joints}")
         root = set(root_indices(self.plant.coordinate_order).tolist())
