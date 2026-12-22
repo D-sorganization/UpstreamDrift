@@ -19,11 +19,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 
 __all__ = [
     "UNAVAILABLE",
     "CameraCounters",
+    "CameraReading",
     "CameraSnapshot",
+    "HealthReading",
     "HealthSettings",
     "HudThrottle",
     "Verdict",
@@ -31,6 +34,7 @@ __all__ = [
     "format_percent",
     "format_skew_ms",
     "load_health_settings",
+    "read_health",
     "timestamp_skew_ms",
     "verdict_for",
 ]
@@ -244,6 +248,16 @@ def format_skew_ms(skew_ms: float | None) -> str:
     return UNAVAILABLE if skew_ms is None else f"{skew_ms:.1f} ms"
 
 
+def _rate_level(fps: float | None, target_fps: float, s: HealthSettings) -> Verdict:
+    """Verdict of a frame rate alone against its target; unknown when ``None``."""
+    if fps is None:
+        return Verdict.UNKNOWN
+    ratio = fps / target_fps
+    if ratio < s.fps_fail_below:
+        return Verdict.NOT_READY
+    return Verdict.WARNING if ratio < s.fps_warn_below else Verdict.READY
+
+
 def _camera_level(
     snap: CameraSnapshot, requested_fps: float, s: HealthSettings
 ) -> Verdict:
@@ -301,6 +315,80 @@ def verdict_for(
         if level in levels:
             return level
     return Verdict.READY
+
+
+@dataclass(frozen=True)
+class CameraReading:
+    """What the HUD shows for one camera.
+
+    ``fps`` is ``None`` while it cannot be known; ``target_fps`` is the rate
+    the camera's stream said it would deliver, ``None`` before it has opened.
+    """
+
+    fps: float | None
+    target_fps: float | None
+    verdict: Verdict
+
+
+@dataclass(frozen=True)
+class HealthReading:
+    """One HUD repaint: every planned camera (read-only) and the live verdict."""
+
+    cameras: Mapping[str, CameraReading]
+    verdict: Verdict
+
+
+def _camera_reading(
+    counter: CameraCounters | None,
+    target_fps: float | None,
+    now_s: float,
+    settings: HealthSettings,
+) -> CameraReading:
+    if counter is None:  # released or never opened: it delivers nothing
+        return CameraReading(None, target_fps, Verdict.NOT_READY)
+    fps = counter.snapshot(now_s, settings).fps
+    if target_fps is None:
+        return CameraReading(fps, None, Verdict.UNKNOWN)
+    return CameraReading(fps, target_fps, _rate_level(fps, target_fps, settings))
+
+
+def read_health(
+    counters: Mapping[str, CameraCounters | None],
+    target_fps: Mapping[str, float | None],
+    now_s: float,
+    settings: HealthSettings,
+) -> HealthReading:
+    """Gather one HUD repaint from the cameras' frame counters.
+
+    The reading is frame rate only. Dropped frames and inter-camera skew are
+    deliberately absent: no frame source the rig ships can observe a dropped
+    frame (each numbers the frames it delivered), and the live view is a
+    re-timed low-rate stream whose arrival times say nothing about how well
+    the cameras line up at capture rate. Showing either would be a number the
+    hardware never measured, so :func:`verdict_for`, which needs both, is not
+    what the HUD uses.
+
+    Preconditions: ``target_fps`` names every camera in ``counters``; a rate
+    is positive, or ``None`` for a camera that has not opened yet. Counters of
+    ``None`` mean the camera was released or failed: it reads Not ready, never
+    unknown. Postcondition: the verdict is the worst camera's (not ready beats
+    warning beats unknown beats ready) and is unknown with no camera at all.
+    """
+    cameras: dict[str, CameraReading] = {}
+    for view, counter in counters.items():
+        if view not in target_fps:
+            raise ValueError(f"no target frame rate for camera {view!r}")
+        target = target_fps[view]
+        if target is not None:
+            target = _positive(target, f"target_fps[{view}]")
+        cameras[view] = _camera_reading(counter, target, now_s, settings)
+    levels = [reading.verdict for reading in cameras.values()]
+    verdict = Verdict.UNKNOWN
+    for level in (Verdict.NOT_READY, Verdict.WARNING, Verdict.UNKNOWN, Verdict.READY):
+        if level in levels:
+            verdict = level
+            break
+    return HealthReading(MappingProxyType(cameras), verdict)
 
 
 class HudThrottle:
