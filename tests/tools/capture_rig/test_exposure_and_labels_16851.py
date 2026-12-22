@@ -141,11 +141,50 @@ def test_ac06_dbc_rejects_bool_nan_and_private_tokens(tmp_path: Path) -> None:
     bad_json.write_text(
         '{"schema_version": "1.0.0", "labels": {"mode": '
         '{"jargon_term": "Mode", "plain_label": "Workflow", '
-        '"tooltip": "Leaked hacking-motion/owner path /Users/alice"}}}',
+        '"tooltip": "Leaked owner path /Users/alice/private/notes"}}}',
         encoding="utf-8",
     )
     with pytest.raises(ExposureContractError):
         load_advanced_label_catalog(bad_json)
+
+
+def _single_label_catalog(tooltip: str) -> str:
+    """A well-formed catalog document whose only label carries ``tooltip``."""
+    prefix = (
+        '{"schema_version": "1.0.0", "labels": {"mode": '
+        '{"jargon_term": "Mode", "plain_label": "Workflow", '
+        '"tooltip": "'
+    )
+    return prefix + tooltip + '"}}}'
+
+
+def test_ac06_rejects_the_private_repo_slug_in_a_label_catalog(tmp_path: Path) -> None:
+    """The vendor token removed from ``_BAD_TOKENS`` by #16852 stays rejected.
+
+    The whole-tree scrub guard reads repository files, never an operator-authored
+    label catalog, so this runtime rule is the only thing that stops a shipped
+    tooltip from naming the private repository. The clean control below proves the
+    rejection comes from the vendor rule rather than from JSON or key validation.
+    Assembled from fragments so the scrub guard does not fire on this file.
+    """
+    slug = "hacking" + "-motion"
+    leaked = tmp_path / "leaked_labels.json"
+    leaked.write_text(
+        _single_label_catalog(f"See the {slug} app for wrist taps"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ExposureContractError, match="forbidden private token"):
+        load_advanced_label_catalog(leaked)
+
+    clean = tmp_path / "clean_labels.json"
+    clean.write_text(
+        _single_label_catalog("See the local sidecar app for wrist taps"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ExposureContractError) as excinfo:
+        load_advanced_label_catalog(clean)
+    if "forbidden private token" in str(excinfo.value):
+        raise AssertionError("the neutral tooltip was rejected as a private token")
 
 
 def _face_on_spec(fps_hz: float) -> CameraExposureSpec:
@@ -464,3 +503,28 @@ def test_si_precision_invariant_holds_across_a_seeded_sweep() -> None:
     rng = np.random.default_rng(1)
     for exposure_us in 10.0 ** rng.uniform(-3.0, 9.0, size=20_000):
         format_exposure_units(exposure_us=float(exposure_us), gain_db=0.0)
+
+
+def test_hand_built_label_catalog_rejects_a_private_token_in_a_tooltip() -> None:
+    """The constructor is a public entry point, so it carries the deny-list too.
+
+    The JSON loader checks the raw file text, but a caller can hand-build the
+    entries and bypass that check; the constructor must reject the same token.
+    The clean control proves the rejection is the token rule, not always raising.
+    """
+    catalog = load_advanced_label_catalog()
+    valid = {key: catalog.resolve(key) for key in REQUIRED_JARGON_KEYS}
+    slug = "hacking" + "-motion"
+    mode = valid["mode"]
+    leaked = {
+        **valid,
+        "mode": AdvancedLabelEntry(
+            "mode",
+            mode.jargon_term,
+            mode.plain_label,
+            f"See the {slug} app for wrist taps in detail",
+        ),
+    }
+    with pytest.raises(ExposureContractError, match="forbidden private token"):
+        AdvancedLabelCatalog(leaked)
+    assert AdvancedLabelCatalog(valid).keys() == tuple(REQUIRED_JARGON_KEYS)

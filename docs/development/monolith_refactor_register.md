@@ -60,6 +60,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1164 | `src/shared/python/physics/terrain_representation.py` |
 | 1156 | `src/tools/bunker_shot_gui/model.py` |
 | 1154 | `src/shared/python/motion_pipeline/contracts.py` |
+| 1153 | `src/shared/python/motion_matching/c3d_privacy_metadata_schema.py` |
 | 1153 | `src/tools/motion_matching/gui.py` |
 | 1150 | `src/tools/capture_rig/simple_steps.py` |
 | 1147 | `src/api/routes/launch_monitor_analytics.py` |
@@ -183,6 +184,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 896 | `src/bunkershot3d/solvers/mpm/ballreach.py` |
 | 896 | `src/launchers/launcher_layout_manager.py` |
 | 892 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/2D GUI/visualization/SkeletonPlotter.m` |
+| 892 | `src/motion_capture/rig/wrist_imu/session_run.py` |
 | 890 | `src/shared/python/sidekick/process_calculators/scrubber_calculator.py` |
 | 889 | `src/bunkershot3d/io/schema.py` |
 | 889 | `src/motion_capture/opencap_ingest/augmenter.py` |
@@ -228,6 +230,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 841 | `src/shared/python/motion_pipeline/orchestrator.py` |
 | 841 | `src/shared/python/sidekick/ui/mixins/calculator_state_mixin.py` |
 | 840 | `src/api/routes/dataset.py` |
+| 840 | `src/shared/python/motion_matching/opensim_inertia_gate.py` |
 | 840 | `src/tools/bunker_shot_gui/sandvolume.py` |
 | 837 | `src/bunkershot3d/calibration/f1_shear_cell.py` |
 | 836 | `src/shared/python/ai/gui/assistant/panel.py` |

@@ -124,6 +124,54 @@ def _myosuite_entry(doc: dict) -> dict:
     return next(e for e in doc["entries"] if e["engine"] == "myosuite")
 
 
+_OPENSIM_FIXTURE = "constructed-millard-elbow"
+
+
+def _opensim_entry(doc: dict) -> dict:
+    return next(e for e in doc["entries"] if e["engine"] == "opensim")
+
+
+def test_opensim_entry_is_the_declared_constructed_millard_elbow() -> None:
+    """R11: the committed ``opensim`` row names the model the producer builds."""
+    entry = _opensim_entry(load_tradeoff_report())
+    assert entry["fixture"] == _OPENSIM_FIXTURE
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("fixture", "rajagopal-2015"),
+        ("fixture", None),
+    ],
+)
+def test_harness_rejects_an_opensim_row_from_another_fixture(
+    field: str, value: object
+) -> None:
+    """A stand-in model never satisfies the ``opensim`` row either."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _opensim_entry(bad)[field] = value
+    with pytest.raises(ValueError, match=_OPENSIM_FIXTURE):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_an_unknown_engine_row() -> None:
+    """An engine the validator has no declared fixture for cannot be reported."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    stand_in = copy.deepcopy(_opensim_entry(bad))
+    stand_in["engine"] = "mujoco_muscle_stand_in"
+    bad["entries"].append(stand_in)
+    with pytest.raises(ValueError, match="unknown engine"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_duplicated_engine_row() -> None:
+    """One row per engine: a second ``opensim`` row is refused, not merged."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    bad["entries"].append(copy.deepcopy(_opensim_entry(bad)))
+    with pytest.raises(ValueError, match="more than once"):
+        validate_tradeoff_report(bad)
+
+
 def test_myosuite_entry_comes_from_the_pinned_myosuite_model() -> None:
     """R11: the committed ``myosuite`` row is the pinned MyoSuite elbow."""
     entry = _myosuite_entry(load_tradeoff_report())
@@ -137,7 +185,7 @@ def test_myosuite_entry_comes_from_the_pinned_myosuite_model() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "match"),
     [
-        ("fixture", "mjcf-antagonist-elbow", "pinned"),
+        ("fixture", "mjcf-antagonist-elbow", "declared"),
         ("model_sha256", "not-a-hash", "model_sha256"),
         ("engine_version", "", "engine_version"),
     ],

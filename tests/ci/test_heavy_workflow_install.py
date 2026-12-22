@@ -188,7 +188,9 @@ def test_coverage_shard_installs_project_dependencies_and_fails_loudly() -> None
     the masked install never surfaced why.
     """
     installs = [
-        c for c in _coverage_shard_commands() if re.search(r"pip install -e \.", c)
+        c
+        for c in _coverage_shard_commands()
+        if re.search(r"""pip install\s.*-e\s+["']?\.""", c)
     ]
     assert installs, "coverage-shard no longer installs the project"
     for command in installs:
