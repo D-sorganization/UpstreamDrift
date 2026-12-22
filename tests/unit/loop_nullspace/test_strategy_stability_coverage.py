@@ -30,6 +30,7 @@ from src.shared.python.loop_nullspace.strategy_spec import StrategyId  # noqa: E
 from src.shared.python.loop_nullspace.strategy_stability import (  # noqa: E402
     HeldOutCheck,
     PairCheck,
+    PriorRanking,
     StabilityStatus,
     heldout_stability,
     rank_under_priors,
@@ -124,6 +125,20 @@ def test_a_prior_that_ranks_no_pair_is_not_stable() -> None:
     result = _prior_ranking(MatchSettings(reference_chs_mps=60.0))
     assert result.reversals == () and not result.stable
     assert result.membership_changes == ()
+
+
+def test_an_arm_missing_from_one_prior_that_still_ranks_pairs(arms) -> None:
+    extra = dataclasses.replace(
+        arms[0], label="extra", face_variance=0.999 * arms[0].baseline_variance
+    )
+    reports = {
+        name: run_comparison(pool, ComparisonMode.MATCHED_CHS, MATCH)
+        for name, pool in (("nominal", (*arms, extra)), ("other", arms))
+    }
+    result = PriorRanking(reports=reports, reversals=())
+    assert not result.stable
+    (change,) = result.membership_changes
+    assert change.label == "extra" and change.not_ranked_in == ("other",)
 
 
 def _section(status: StabilityStatus, unchecked: tuple[str, ...]) -> dict:
