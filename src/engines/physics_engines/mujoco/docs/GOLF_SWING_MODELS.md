@@ -213,6 +213,17 @@ All body segment dimensions and masses are based on anthropometric data for a 1.
   - Medium joints (shoulder, elbow): 1-1.5 Nm·s/rad
   - Small joints (wrist): 0.3-0.5 Nm·s/rad
 
+### Actuator Torque Convention
+
+Every swing actuator is a MuJoCo `motor` with `gear="1"`, so its
+`ctrlrange` is the joint torque in N·m: MuJoCo applies `gear × ctrl`, and a
+gear above 1 would multiply the documented limit (a `gear="100"` on the
+100 N·m spine motor applied up to 10,000 N·m). The strongest actuators are
+the 100 N·m upper-body spine motor, the 120 N·m full-body knee motor and the
+150 N·m advanced-model spine motor. `tests/unit/engines/mujoco/test_actuator_torque_limits_17073.py`
+enforces `gear == 1`, a 500 N·m ceiling on every actuator, and that the
+upper-body and full-body limits listed above match the compiled models.
+
 ### Contact Modeling
 
 - **Ball-ground contact:** 3-dimensional friction cone

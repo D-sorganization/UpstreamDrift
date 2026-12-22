@@ -1,8 +1,8 @@
 {
-  "sources": "Per-club impact-model inputs (#15443). pipeline_default_clubs keep the SwingBallFlightPipeline defaults (head 0.200 kg, scalar moi 5e-3 kg m^2, driver COR) so the driver path is numerically unchanged. Other catalogue clubs take the head mass from club_models and scale reference_head_moi_kg_m2 by the catalogue head m*k^2 ratio to the reference club, with k^2 the mean of the squared gyration radii about the two axes perpendicular to the face normal (the axes a face-offset torque turns the head about); an approximation from catalogue geometry, not a measured inertia. cor_by_club: each club has a linear COR law e = intercept - slope_s_per_m * v_n in the normal approach speed v_n [m/s], evaluated per strike by flight_report.flight_for_impact. driver: constant 0.830, the USGA/R&A limit for driver faces (CT test, Rules of Golf Appendix II). iron7: the sourced ball-on-rigid-plate law in iron_cor_source.",
+  "sources": "Per-club impact-model inputs (#15443). pipeline_default_clubs keep the SwingBallFlightPipeline defaults (head 0.200 kg, scalar moi 4.5e-4 kg m^2 = DRIVER_MOI_KG_M2, driver COR) so the driver path stays on the pipeline defaults. Other catalogue clubs take the head mass from club_models and scale reference_head_moi_kg_m2 by the catalogue head m*k^2 ratio to the reference club, with k^2 the mean of the squared gyration radii about the two axes perpendicular to the face normal (the axes a face-offset torque turns the head about); an approximation from catalogue geometry, not a measured inertia. cor_by_club: each club has a linear COR law e = intercept - slope_s_per_m * v_n in the normal approach speed v_n [m/s], evaluated per strike by flight_report.flight_for_impact. driver: constant 0.830, the USGA/R&A limit for driver faces (CT test, Rules of Golf Appendix II). iron7: the sourced ball-on-rigid-plate law in iron_cor_source.",
   "pipeline_default_clubs": ["driver"],
   "reference_club": "driver",
-  "reference_head_moi_kg_m2": 0.005,
+  "reference_head_moi_kg_m2": 0.00045,
   "cor_by_club": {
     "driver": {"intercept": 0.83, "slope_s_per_m": 0.0},
     "iron7": {"intercept": 0.86, "slope_s_per_m": 0.0029}

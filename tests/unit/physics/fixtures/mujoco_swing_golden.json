@@ -1,21 +1,35 @@
 {
-  "description": "Golden reference extraction for the MuJoCo scripted swing (issue #8975). Regenerate with scripts in tests/unit/physics/test_mujoco_swing_source.py docstring.",
+  "description": "Golden reference extraction for the MuJoCo scripted swing (issue #8975), recorded after the actuator gear correction of issue #17073. Replay tolerances live in tests/unit/physics/test_mujoco_swing_source.py.",
   "model_name": "upper_body_golf_swing",
   "torque_scale": 0.15,
-  "speed": 47.884506109413884,
-  "velocity": [-23.834232586354435, -40.76894892603187, -7.921368936532443],
+  "speed": 14.977834372318494,
+  "velocity": [
+    2.9002208587959926,
+    6.450339989983988,
+    13.202929806237075
+  ],
   "angular_velocity": [
-    -2.2410526344946513, -6.028219107209927, 35.60672430693443
+    11.492926014262412,
+    5.122446949502047,
+    -4.798517912210137
   ],
   "orientation_quat": [
-    0.6505680912404053, 0.34441035097892847, 0.645517631249253,
-    0.203591887227218
+    0.750689961239452,
+    0.5481550244567706,
+    0.3003903926771601,
+    -0.21390713696454522
   ],
-  "face_normal": [0.1797451369523974, 0.6798637071876621, 0.7109690748485566],
+  "face_normal": [
+    0.6504768868025684,
+    0.3075396118368571,
+    0.6944776503868743
+  ],
   "mass": 0.29184000000000004,
   "inertia_diagonal": [
-    0.0005615975407017545, 0.0003584354133333334, 0.0003246927940350877
+    0.0005615975407017545,
+    0.0003584354133333334,
+    0.0003246927940350877
   ],
-  "sim_time": 0.1500000000000001,
-  "mujoco_version_recorded": "3.8.1"
+  "sim_time": 0.2940000000000002,
+  "mujoco_version_recorded": "3.17.0"
 }

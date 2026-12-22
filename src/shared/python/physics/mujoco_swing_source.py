@@ -233,8 +233,11 @@ def run_reference_swing(
 
     Peak clubhead speed grows monotonically with torque scale over the
     supported range, so a bisection over ``torque_scale`` converges on the
-    requested speed.  The achieved speed and residual are reported honestly
-    in the metadata — never fabricated to match the request.
+    requested speed.  At the full actuator range (``torque_scale = 1``) the
+    upper-body model with physiological N·m limits reaches only about
+    22.5 m/s, so a higher request saturates and comes back with a negative
+    residual.  The achieved speed and residual are reported honestly in the
+    metadata — never fabricated to match the request.
 
     Args:
         target_speed_ms: Desired clubhead speed at impact [m/s], > 0.

@@ -204,10 +204,12 @@ class MuJoCoSwingStateProvider(_BaseSwingStateProvider):
     A narrow facade (LoD) over :mod:`mujoco_swing_source`: the in-repo
     upper-body golf-swing MJCF is driven by a scripted torque pulse under
     full ``mj_step`` dynamics, with the torque scale calibrated so peak
-    clubhead speed approaches ``config.clubhead_speed_ms``.  Clubhead
-    velocity, angular velocity, face orientation, mass, and MOI are read
-    from the simulation/model — never fabricated.  The achieved speed and
-    calibration residual are reported in ``SwingState.metadata``.
+    clubhead speed approaches ``config.clubhead_speed_ms``.  The actuator
+    limits are physiological N·m values, so the model saturates near
+    22.5 m/s; a higher request is returned short with a negative residual.
+    Clubhead velocity, angular velocity, face orientation, mass, and MOI are
+    read from the simulation/model — never fabricated.  The achieved speed
+    and calibration residual are reported in ``SwingState.metadata``.
 
     Honest limitations (also recorded in metadata): the control is an
     open-loop script, not a biomechanical controller, and the loft in the

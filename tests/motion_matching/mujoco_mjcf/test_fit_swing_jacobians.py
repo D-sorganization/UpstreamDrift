@@ -164,7 +164,12 @@ def test_qpos_jacobian_matches_finite_difference() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(0)
-    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.01
+    # Peak ctrl ~1 N·m. Since #17073 the actuator gear is 1, so ctrl is the
+    # torque itself; the old 0.01 scale was 0.01 ctrl units amplified by a
+    # gear of 100. Zero-ish torque leaves the model parked in its stiff
+    # constraint regime, where the first-order propagation is not
+    # representative and the parity test would measure solver stiffness.
+    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64)
 
     J_an = compute_qpos_jacobian(theta0, sim_opts)
     nv = J_an.shape[1]

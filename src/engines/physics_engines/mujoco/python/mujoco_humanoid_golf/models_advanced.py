@@ -417,84 +417,84 @@ ADVANCED_BIOMECHANICAL_GOLF_SWING_XML = rf"""
   <actuator>
     <!-- Left Leg (3 DOF) -->
     <motor name="l_ankle_plantar" joint="left_ankle_plantar"
-           gear="40" ctrllimited="true" ctrlrange="-50 50"/>
+           gear="1" ctrllimited="true" ctrlrange="-50 50"/>
     <motor name="l_ankle_invert" joint="left_ankle_inversion"
-           gear="30" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
     <motor name="l_knee" joint="left_knee"
-           gear="120" ctrllimited="true" ctrlrange="-150 150"/>
+           gear="1" ctrllimited="true" ctrlrange="-150 150"/>
 
     <!-- Right Leg (3 DOF) -->
     <motor name="r_ankle_plantar" joint="right_ankle_plantar"
-           gear="40" ctrllimited="true" ctrlrange="-50 50"/>
+           gear="1" ctrllimited="true" ctrlrange="-50 50"/>
     <motor name="r_ankle_invert" joint="right_ankle_inversion"
-           gear="30" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
     <motor name="r_knee" joint="right_knee"
-           gear="120" ctrllimited="true" ctrlrange="-150 150"/>
+           gear="1" ctrllimited="true" ctrlrange="-150 150"/>
 
     <!-- Spine (3 DOF) -->
     <motor name="spine_lateral" joint="spine_lateral"
-           gear="140" ctrllimited="true" ctrlrange="-120 120"/>
+           gear="1" ctrllimited="true" ctrlrange="-120 120"/>
     <motor name="spine_sagittal" joint="spine_sagittal"
-           gear="150" ctrllimited="true" ctrlrange="-130 130"/>
+           gear="1" ctrllimited="true" ctrlrange="-130 130"/>
     <motor name="spine_rotation" joint="spine_rotation"
-           gear="130" ctrllimited="true" ctrlrange="-110 110"/>
+           gear="1" ctrllimited="true" ctrlrange="-110 110"/>
 
     <!-- Left Scapula (2 DOF) -->
     <motor name="l_scap_elev" joint="left_scapula_elevation"
-           gear="35" ctrllimited="true" ctrlrange="-40 40"/>
+           gear="1" ctrllimited="true" ctrlrange="-40 40"/>
     <motor name="l_scap_prot" joint="left_scapula_protraction"
-           gear="30" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
 
     <!-- Left Shoulder (3 DOF) -->
     <motor name="l_shldr_flex" joint="left_shoulder_flexion"
-           gear="70" ctrllimited="true" ctrlrange="-90 90"/>
+           gear="1" ctrllimited="true" ctrlrange="-90 90"/>
     <motor name="l_shldr_abd" joint="left_shoulder_abduction"
-           gear="70" ctrllimited="true" ctrlrange="-90 90"/>
+           gear="1" ctrllimited="true" ctrlrange="-90 90"/>
     <motor name="l_shldr_rot" joint="left_shoulder_rotation"
-           gear="50" ctrllimited="true" ctrlrange="-65 65"/>
+           gear="1" ctrllimited="true" ctrlrange="-65 65"/>
 
     <!-- Left Elbow (1 DOF) -->
     <motor name="l_elbow" joint="left_elbow"
-           gear="60" ctrllimited="true" ctrlrange="-75 75"/>
+           gear="1" ctrllimited="true" ctrlrange="-75 75"/>
 
     <!-- Left Wrist (2 DOF) -->
     <motor name="l_wrist_flex" joint="left_wrist_flexion"
-           gear="25" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
     <motor name="l_wrist_dev" joint="left_wrist_deviation"
-           gear="20" ctrllimited="true" ctrlrange="-28 28"/>
+           gear="1" ctrllimited="true" ctrlrange="-28 28"/>
 
     <!-- Right Scapula (2 DOF) -->
     <motor name="r_scap_elev" joint="right_scapula_elevation"
-           gear="35" ctrllimited="true" ctrlrange="-40 40"/>
+           gear="1" ctrllimited="true" ctrlrange="-40 40"/>
     <motor name="r_scap_prot" joint="right_scapula_protraction"
-           gear="30" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
 
     <!-- Right Shoulder (3 DOF) -->
     <motor name="r_shldr_flex" joint="right_shoulder_flexion"
-           gear="70" ctrllimited="true" ctrlrange="-90 90"/>
+           gear="1" ctrllimited="true" ctrlrange="-90 90"/>
     <motor name="r_shldr_abd" joint="right_shoulder_abduction"
-           gear="70" ctrllimited="true" ctrlrange="-90 90"/>
+           gear="1" ctrllimited="true" ctrlrange="-90 90"/>
     <motor name="r_shldr_rot" joint="right_shoulder_rotation"
-           gear="50" ctrllimited="true" ctrlrange="-65 65"/>
+           gear="1" ctrllimited="true" ctrlrange="-65 65"/>
 
     <!-- Right Elbow (1 DOF) -->
     <motor name="r_elbow" joint="right_elbow"
-           gear="60" ctrllimited="true" ctrlrange="-75 75"/>
+           gear="1" ctrllimited="true" ctrlrange="-75 75"/>
 
     <!-- Right Wrist (2 DOF) -->
     <motor name="r_wrist_flex" joint="right_wrist_flexion"
-           gear="25" ctrllimited="true" ctrlrange="-35 35"/>
+           gear="1" ctrllimited="true" ctrlrange="-35 35"/>
     <motor name="r_wrist_dev" joint="right_wrist_deviation"
-           gear="20" ctrllimited="true" ctrlrange="-28 28"/>
+           gear="1" ctrllimited="true" ctrlrange="-28 28"/>
 
     <!-- Flexible Shaft (3 DOF) - typically controlled passively,
          but can be actuated for study -->
     <motor name="shaft_upper" joint="shaft_flex_upper"
-           gear="2" ctrllimited="true" ctrlrange="-5 5"/>
+           gear="1" ctrllimited="true" ctrlrange="-5 5"/>
     <motor name="shaft_middle" joint="shaft_flex_middle"
-           gear="2" ctrllimited="true" ctrlrange="-5 5"/>
+           gear="1" ctrllimited="true" ctrlrange="-5 5"/>
     <motor name="shaft_tip" joint="shaft_flex_tip"
-           gear="2" ctrllimited="true" ctrlrange="-5 5"/>
+           gear="1" ctrllimited="true" ctrlrange="-5 5"/>
   </actuator>
 </mujoco>
 """

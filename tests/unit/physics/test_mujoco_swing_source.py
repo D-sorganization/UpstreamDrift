@@ -115,11 +115,25 @@ class TestRunScriptedSwing:
 
 class TestRunReferenceSwing:
     def test_calibrates_toward_target_speed(self):
-        target = 45.0
+        # 20 m/s is below the ~22.5 m/s ceiling of the physiological
+        # actuator limits, so the bisection can actually reach it.
+        target = 20.0
         state, metadata = run_reference_swing(target)
         assert state.speed == pytest.approx(target, rel=0.10)
         assert metadata["achieved_speed_ms"] == pytest.approx(state.speed)
         assert metadata["target_speed_ms"] == target
+
+    def test_unreachable_target_reports_honest_residual(self):
+        # A 45 m/s (100 mph) driver request exceeds what the upper-body model
+        # can produce at full physiological torque (~22.5 m/s), so the
+        # calibration saturates and the shortfall is reported, not hidden.
+        target = 45.0
+        state, metadata = run_reference_swing(target)
+        assert state.speed < target
+        assert metadata["torque_scale"] > 0.99  # saturated at the upper bound
+        expected_residual = (state.speed - target) / target
+        assert metadata["speed_residual_rel"] == pytest.approx(expected_residual)
+        assert metadata["speed_residual_rel"] < -0.02  # outside calibration rtol
 
     def test_metadata_is_honest_about_method(self):
         _, metadata = run_reference_swing(40.0)

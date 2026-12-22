@@ -166,12 +166,12 @@ class TestMuJoCoProvider:
 
     @pytest.mark.skipif(not _MUJOCO_INSTALLED, reason="mujoco not installed")
     def test_produces_real_engine_sourced_swing_state(self):
-        config = SwingStateConfig(clubhead_speed_ms=45.0, loft_deg=10.5)
+        config = SwingStateConfig(clubhead_speed_ms=20.0, loft_deg=10.5)
         state = MuJoCoSwingStateProvider().get_swing_state(config)
 
         assert state.engine_name == "mujoco"  # honest attribution
         speed = float(np.linalg.norm(state.clubhead_velocity))
-        assert speed == pytest.approx(45.0, rel=0.10)
+        assert speed == pytest.approx(20.0, rel=0.10)
         # Real dynamics: the clubhead rotates through impact.
         assert float(np.linalg.norm(state.clubhead_angular_velocity)) > 0.1
         assert np.linalg.norm(state.clubhead_orientation) == pytest.approx(

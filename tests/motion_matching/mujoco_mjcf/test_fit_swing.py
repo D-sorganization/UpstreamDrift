@@ -90,8 +90,13 @@ def _synthesize_target(
 
 
 def _small_truth(n_joints: int, rng: np.random.Generator) -> np.ndarray:
-    """Tiny θ within 5% of zero — keeps the synthetic rollout in-bounds."""
-    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 0.05
+    """θ within 5% of the ±100 N·m ctrlrange, keeping the rollout in-bounds.
+
+    Coefficients are in N·m since the #17073 gear correction (gear is 1), so
+    the 5.0 scale is the same physical excitation the fit oracle was
+    calibrated around when a gear of 100 amplified a 0.05 ctrl value.
+    """
+    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 5.0
 
 
 # --- Fixtures ---------------------------------------------------------------
