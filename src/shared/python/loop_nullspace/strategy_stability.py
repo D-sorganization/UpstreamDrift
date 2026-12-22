@@ -203,6 +203,7 @@ class HeldOutCheck:
 
     @property
     def reversals(self) -> tuple[PairCheck, ...]:
+        """The pairs whose hold-out order reverses the linear ranking."""
         return tuple(p for p in self.pairs if p.status is StabilityStatus.REVERSED)
 
     @property
