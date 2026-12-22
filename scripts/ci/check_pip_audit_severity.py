@@ -18,6 +18,8 @@ points the lookup at a mirror.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import http.client
 import json
 import math
@@ -25,6 +27,7 @@ import os
 import sys
 import time
 import urllib.parse
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +35,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci.check_pip_audit_waivers import find_expired_waivers, load_waivers  # noqa: E402
+from scripts.ci.check_pip_audit_waivers import (  # noqa: E402
+    find_expired_waivers,
+    load_waivers,
+    loads_bounded_json,
+    validate_bounded_structure,
+)
 from scripts.security.triage_osv_findings import severity_from_cvss  # noqa: E402
 
 DEFAULT_OSV_API = "https://api.osv.dev/v1/vulns"
@@ -40,7 +48,7 @@ SEVERITY_FLOOR_CHOICES = ("low", "medium", "high", "critical")
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 LABEL_SEVERITY = {"moderate": "medium", "important": "high", "negligible": "low"}
 # CVSS v3.1 metric weights, specification table.
-_WEIGHTS = {
+_WEIGHTS: dict[str, Any] = {
     "AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20},
     "AC": {"L": 0.77, "H": 0.44},
     "UI": {"N": 0.85, "R": 0.62},
@@ -52,8 +60,20 @@ _WEIGHTS = {
 }
 
 
+MAX_REPORT_BYTES = 1_048_576
+RECEIPT_SCHEMA_VERSION = 1
+
+
 class AdvisoryNotFoundError(OSError):
-    """OSV answered 404: it serves no record under this id."""
+    """OSV answered 404: it serves no record under this id (advisory_unknown)."""
+
+
+class SeverityUnknownError(ValueError):
+    """OSV record resolved but carries no usable severity (severity_unknown)."""
+
+
+class ContractError(ValueError):
+    """Inputs violate the advisory-resolution contract (#17054)."""
 
 
 Advisory = tuple[str, str, str, tuple[str, ...], tuple[str, ...]]
@@ -65,7 +85,13 @@ def load_advisories(path: Path) -> list[Advisory]:
     Postconditions: entries without a package name or advisory id are skipped, so a
     malformed dependency cannot invent a waiver target.
     """
-    dependencies = json.loads(path.read_text(encoding="utf-8")).get("dependencies")
+    parsed = loads_bounded_json(
+        path.read_text(encoding="utf-8"), ceiling=MAX_REPORT_BYTES
+    )
+    validate_bounded_structure(parsed)
+    if not isinstance(parsed, dict):
+        raise ValueError("pip-audit report must contain a JSON object")
+    dependencies = parsed.get("dependencies")
     if not isinstance(dependencies, list):
         raise ValueError("pip-audit report needs a dependencies list")
     rows = []
@@ -135,15 +161,9 @@ def cvss_v3_base_score(vector: str) -> float:
     return math.ceil(min(total, 10.0) * 10) / 10
 
 
-def severity_from_osv_record(record: dict[str, Any]) -> str:
-    """Return the worst severity an OSV record asserts.
-
-    Postconditions: one of :data:`SEVERITY_FLOOR_CHOICES`; a record without usable
-    severity data is ``"low"`` so it can never block by accident.
-    """
-    if not isinstance(record, dict):
-        raise TypeError("OSV record must be a mapping")
+def _severity_and_found(record: dict[str, Any]) -> tuple[str, bool]:
     ranked = "low"
+    found = False
     vectors = [
         entry["score"]
         for entry in record.get("severity") or []
@@ -156,16 +176,35 @@ def severity_from_osv_record(record: dict[str, Any]) -> str:
             candidate = severity_from_cvss(cvss_v3_base_score(score))
         except ValueError:
             continue
+        found = True
         if SEVERITY_RANK[candidate] > SEVERITY_RANK[ranked]:
             ranked = candidate
-    label = (record.get("database_specific") or {}).get("severity")
+    database_specific = record.get("database_specific")
+    label = (
+        database_specific.get("severity")
+        if isinstance(database_specific, dict)
+        else None
+    )
     if isinstance(label, str):
         normalised = LABEL_SEVERITY.get(label.strip().lower(), label.strip().lower())
-        if (
-            normalised in SEVERITY_RANK
-            and SEVERITY_RANK[normalised] > SEVERITY_RANK[ranked]
-        ):
-            ranked = normalised
+        if normalised in SEVERITY_RANK:
+            found = True
+            if SEVERITY_RANK[normalised] > SEVERITY_RANK[ranked]:
+                ranked = normalised
+    return ranked, found
+
+
+def severity_from_osv_record(record: dict[str, Any]) -> str:
+    """Return the worst severity an OSV record asserts.
+
+    Postconditions: one of :data:`SEVERITY_FLOOR_CHOICES`; a record without usable
+    severity data is ``"low"`` so it can never block by accident. The severity
+    gate itself uses :func:`_severity_and_found` via ``resolve_severity`` and
+    fails closed as ``severity_unknown`` when no severity data is usable (#17054).
+    """
+    if not isinstance(record, dict):
+        raise TypeError("OSV record must be a mapping")
+    ranked, _found = _severity_and_found(record)
     return ranked
 
 
@@ -178,10 +217,32 @@ def fetch_advisory(
 ) -> dict[str, Any]:
     """Return the OSV record for one advisory id.
 
-    Postconditions: returns a mapping, or raises ``OSError`` once every attempt failed
-    -- an unreachable service must not read as a clean dependency tree. The error is
-    :class:`AdvisoryNotFoundError` when the last attempt was answered with a 404.
+    Preconditions: ``vuln_id`` is a non-empty string, ``retries`` is a strict
+    non-bool ``int >= 1``, and ``timeout`` is a finite non-bool number ``> 0``;
+    violations raise :class:`ContractError` before any request is made.
+
+    Postconditions: returns a mapping, or raises ``OSError`` once every attempt
+    failed -- an unreachable service must not read as a clean dependency tree.
+    A 404 raises :class:`AdvisoryNotFoundError` immediately (permanent, not
+    retried); only transient failures (429/5xx, transport errors) are retried.
     """
+    if isinstance(vuln_id, bool) or not isinstance(vuln_id, str) or not vuln_id.strip():
+        raise ContractError("advisory id must be a non-empty string")
+    if (
+        isinstance(api_base, bool)
+        or not isinstance(api_base, str)
+        or not api_base.strip()
+    ):
+        raise ContractError("OSV API base must be a non-empty string")
+    if type(retries) is not int or retries < 1:
+        raise ContractError("retries must be a strict int >= 1")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(float(timeout))
+        or float(timeout) <= 0.0
+    ):
+        raise ContractError("timeout must be a finite number > 0")
     url = f"{api_base.rstrip('/')}/{vuln_id.strip()}"
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -195,31 +256,49 @@ def fetch_advisory(
         else http.client.HTTPConnection
     )
     last: Exception | None = None
-    for attempt in range(max(retries, 1)):
-        conn = conn_cls(parsed.netloc, timeout=timeout)
+    for attempt in range(retries):
+        conn = conn_cls(parsed.netloc, timeout=float(timeout))
         try:
             conn.request(
                 "GET", target, headers={"User-Agent": "upstreamdrift-ci-severity-gate"}
             )
             response = conn.getresponse()
             if response.status == http.HTTPStatus.NOT_FOUND:
-                raise AdvisoryNotFoundError(f"HTTP 404 {response.reason}")
+                raise AdvisoryNotFoundError(
+                    f"advisory {vuln_id.strip()}: HTTP 404 {response.reason}"
+                )
+            if response.status == 429 or response.status >= 500:
+                last = OSError(f"HTTP {response.status} {response.reason}")
+                if attempt + 1 < retries:
+                    time.sleep(2**attempt)
+                    continue
+                break
             if response.status >= 400:
                 raise OSError(f"HTTP {response.status} {response.reason}")
-            record = json.load(response)
+            body = response.read(MAX_REPORT_BYTES + 1)
+            if len(body) > MAX_REPORT_BYTES:
+                raise ContractError(f"OSV record for {vuln_id} exceeds size ceiling")
+            record = loads_bounded_json(body.decode("utf-8"), ceiling=MAX_REPORT_BYTES)
             if isinstance(record, dict):
+                validate_bounded_structure(record)
                 return record
             raise ValueError(f"OSV record for {vuln_id} is not an object")
+        except AdvisoryNotFoundError:
+            raise
+        except ContractError:
+            raise
         except (OSError, ValueError, http.client.HTTPException) as exc:
+            # ValueError from a malformed body is permanent; transport errors retry.
+            if isinstance(exc, ValueError) and not isinstance(
+                exc, http.client.HTTPException
+            ):
+                raise
             last = exc
             if attempt + 1 < retries:
                 time.sleep(2**attempt)
         finally:
             conn.close()
-    error = (
-        AdvisoryNotFoundError if isinstance(last, AdvisoryNotFoundError) else OSError
-    )
-    raise error(
+    raise OSError(
         f"advisory {vuln_id} could not be resolved after {retries} attempts: {last}"
     )
 
@@ -243,7 +322,14 @@ def resolve_severity(
         record = fetch_advisory(
             advisory_id, api_base=api_base, timeout=timeout, retries=retries
         )
-        return severity_from_osv_record(record)
+        validate_bounded_structure(record)
+        ranked, found = _severity_and_found(record)
+        if not found:
+            raise SeverityUnknownError(
+                f"advisory {advisory_id} resolved without usable severity "
+                "(severity_unknown)"
+            )
+        return ranked
 
     try:
         return lookup(vuln_id)
@@ -265,6 +351,89 @@ def resolve_severity(
     return max(found, key=SEVERITY_RANK.__getitem__)
 
 
+def _receipt_digest(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_receipt(
+    *,
+    advisory_id: str,
+    package_name: str,
+    package_version: str,
+    resolution_state: str,
+    failure_class: str,
+    alias_ids: tuple[str, ...] = (),
+    http_status: int | None = None,
+    no_fixed_release: bool = False,
+    waiver_expires_on: str | None = None,
+    evaluated_at_utc: str,
+    justification_reason: str = "",
+) -> dict[str, Any]:
+    """Build a receipt whose digest a verifier can recompute (#17054 §5).
+
+    Preconditions: ids/names are non-empty strings; ``http_status`` is ``None``
+    or a strict non-bool int in ``[100, 599]``.
+    """
+    for label, value in (
+        ("advisory_id", advisory_id),
+        ("package_name", package_name),
+        ("package_version", package_version),
+        ("resolution_state", resolution_state),
+        ("failure_class", failure_class),
+        ("evaluated_at_utc", evaluated_at_utc),
+    ):
+        if isinstance(value, bool) or not isinstance(value, str) or not value.strip():
+            raise ContractError(f"receipt field must be a non-empty string: {label}")
+    if http_status is not None and (
+        type(http_status) is not int or not 100 <= http_status <= 599
+    ):
+        raise ContractError("receipt http_status must be an int in [100, 599]")
+    if not isinstance(no_fixed_release, bool):
+        raise ContractError("receipt no_fixed_release must be a bool")
+    payload: dict[str, Any] = {
+        "schema_version": RECEIPT_SCHEMA_VERSION,
+        "spec_ref": "UpstreamDrift#17054",
+        "issue_ref": "#17054",
+        "advisory_id": advisory_id,
+        "alias_ids": list(alias_ids),
+        "package_name": package_name,
+        "package_version": package_version,
+        "resolution_state": resolution_state,
+        "failure_class": failure_class,
+        "http_status": http_status,
+        "no_fixed_release": no_fixed_release,
+        "waiver_key": (
+            f"{advisory_id}|{package_name}|{waiver_expires_on}"
+            if waiver_expires_on
+            else ""
+        ),
+        "waiver_expires_on": waiver_expires_on,
+        "evaluated_at_utc": evaluated_at_utc,
+        "justification_reason": justification_reason,
+        "attempts": 1,
+        "waiver_applied": bool(waiver_expires_on),
+    }
+    payload["receipt_sha256"] = _receipt_digest(payload)
+    return payload
+
+
+def verify_receipt(receipt: dict[str, Any]) -> bool:
+    """Recompute the receipt digest; a forged field fails verification."""
+    if not isinstance(receipt, dict):
+        raise ContractError("receipt must be an object")
+    validate_bounded_structure(receipt)
+    claimed = receipt.get("receipt_sha256")
+    if not isinstance(claimed, str) or not claimed:
+        raise ContractError("receipt_sha256 missing from receipt")
+    payload = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
+    if not hmac.compare_digest(_receipt_digest(payload), claimed):
+        raise ContractError("receipt_sha256 mismatch: receipt was forged or altered")
+    return True
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -277,6 +446,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--fail-on", choices=SEVERITY_FLOOR_CHOICES, default="high")
     parser.add_argument("--timeout", type=float, default=20.0)
     parser.add_argument("--retries", type=int, default=3)
+    parser.add_argument(
+        "--today",
+        default=None,
+        help="Injected UTC evaluation date (YYYY-MM-DD) for waiver expiry.",
+    )
     return parser.parse_args(argv)
 
 
@@ -284,6 +458,20 @@ def main(argv: list[str] | None = None) -> int:
     """Report advisories at or above the severity floor; exits 0, 1 or 2."""
     try:
         args = parse_args(argv)
+        if type(args.retries) is not int or args.retries < 1:
+            raise ContractError("--retries must be a strict int >= 1")
+        if (
+            isinstance(args.timeout, bool)
+            or not math.isfinite(float(args.timeout))
+            or float(args.timeout) <= 0.0
+        ):
+            raise ContractError("--timeout must be a finite number > 0")
+        if args.today is None:
+            today: date | None = None
+        else:
+            if len(args.today) != 10:
+                raise ContractError("--today must be YYYY-MM-DD")
+            today = date.fromisoformat(args.today)
         reported = load_advisories(args.audit_report)
         waivers = load_waivers(args.waiver_file)
     except SystemExit as exc:
@@ -292,9 +480,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::severity gate cannot read its inputs: {exc}", file=sys.stderr)
         return 2
 
-    expired = set(find_expired_waivers(waivers))
-    waived = {(w.package.lower(), w.vuln) for w in waivers if w not in expired}
-    unwaived = [a for a in reported if (a[0].lower(), a[2]) not in waived]
+    expired = set(find_expired_waivers(waivers, today=today))
+
+    def _is_waived(advisory: Advisory) -> bool:
+        package_name, version, vuln_id, _fixes, _aliases = advisory
+        for waiver in waivers:
+            if waiver in expired:
+                continue
+            if waiver.package.lower() != package_name.lower():
+                continue
+            if vuln_id not in (waiver.vuln, *getattr(waiver, "aliases", ())):
+                continue
+            declared_version = getattr(waiver, "package_version", None)
+            if declared_version is not None and declared_version != version:
+                continue
+            return True
+        return False
+
+    unwaived = [a for a in reported if not _is_waived(a)]
     if not unwaived:
         print(f"severity gate: no unwaived advisories in {args.audit_report.name}")
         return 0
@@ -311,6 +514,18 @@ def main(argv: list[str] | None = None) -> int:
                     timeout=args.timeout,
                     retries=args.retries,
                 )
+    except AdvisoryNotFoundError as exc:
+        print(
+            f"::error::severity gate failed: advisory_unknown: {exc}",
+            file=sys.stderr,
+        )
+        return 2
+    except SeverityUnknownError as exc:
+        print(
+            f"::error::severity gate failed: severity_unknown: {exc}",
+            file=sys.stderr,
+        )
+        return 2
     except (OSError, ValueError, TypeError) as exc:
         print(f"::error::severity gate failed: {exc}", file=sys.stderr)
         return 2
