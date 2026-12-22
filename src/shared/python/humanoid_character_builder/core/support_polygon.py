@@ -87,6 +87,17 @@ class HullFailure(StrEnum):
     RANK_PROBE_FAILED = "rank_probe_failed"
 
 
+class CoordinateTypeError(PreconditionError, TypeError):
+    """A coordinate of the wrong type, not merely a bad value (#16987).
+
+    Also a :class:`PreconditionError`, so existing contract handlers still
+    catch it.
+    """
+
+
+_REAL_TYPES = (int, float, np.integer, np.floating)
+
+
 def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
     """Return *value* as a finite (x, y) pair of plain floats.
 
@@ -99,8 +110,17 @@ def require_xy(value: object, *, role: str = "point") -> tuple[float, float]:
       coerce silently).
     - Postcondition: the result is exactly two finite Python floats.
     - On violation: raises :class:`PreconditionError` (a ``ValueError``) whose
-      message names *role* and the refused value.
+      message names *role* and the refused value. A wrong type (``None``,
+      string, bool, complex) raises its :class:`CoordinateTypeError` subclass,
+      which is also a ``TypeError``.
     """
+    if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+        raise CoordinateTypeError(f"{role} must be a pair of real numbers", value)
+    value = tuple(value)
+    if any(
+        isinstance(item, bool) or not isinstance(item, _REAL_TYPES) for item in value
+    ):
+        raise CoordinateTypeError(f"{role} must be a pair of real numbers", value)
     try:
         pair = require_finite_vector(value, role, size=2)
     except ValueError as exc:

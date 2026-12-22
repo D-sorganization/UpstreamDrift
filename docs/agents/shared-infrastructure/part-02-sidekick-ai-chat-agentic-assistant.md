@@ -315,6 +315,7 @@ Engine-independent contract, `src/shared/python/spine/`:
 - `distribution` — geodesic least-squares distribution of a pelvis-to-terminal rotation over levels with analytic Jacobian, residual and observability report; law never altered.
 - `golf_terms` — versioned golf-term registry (`evaluate`, JCS X-factor, lateral flexion, extension, legacy ids) and path-dependent `segmental_contributions`.
 - `context_bands` — Hosea 1990 and Lim 2012 golf load bands beside model peaks; `is_acceptance` is always false.
+- `fidelity` — `compare_published`: per-task absolute error of reproduced against published model outputs under a tolerance declared before the run; missing inputs are `UNQUALIFIED`, and correlation never decides a status.
 - `movement_variants` — rotation-space perturbations of the pelvis-to-thorax series through one golf term (five shipped variants, seeded parameter sampling).
 - `viz_data` — pure-data angle-contribution stack and load heatmap with `to_tension_positive`; `plots` — Agg-only static figures titled with the scientific status.
 

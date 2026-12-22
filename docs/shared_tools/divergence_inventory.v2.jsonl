@@ -3325,6 +3325,7 @@
 {"path": "spine/coupling_data.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
 {"path": "spine/coupling_report.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
 {"path": "spine/distribution.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
+{"path": "spine/fidelity.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
 {"path": "spine/golf_terms.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
 {"path": "spine/levels.py", "classification": "ud-only", "package": "spine", "spelling_only": false}
 {"path": "spine/loads.py", "classification": "ud-only", "package": "spine", "spelling_only": false}

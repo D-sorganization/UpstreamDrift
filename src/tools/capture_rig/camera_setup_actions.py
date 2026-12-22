@@ -46,6 +46,7 @@ class CameraSetupActions(QObject):
         self.button.clicked.connect(self.show)
 
     def show(self) -> None:
+        """Open the camera setup dialog, unless a capture operation is running."""
         host = self.host
         if host.runner.busy or host.record_bar.phase is not Phase.IDLE:
             host.journey.notice(
@@ -88,6 +89,6 @@ class CameraSetupActions(QObject):
         capture.auto_exposure_combo.setCurrentIndex(0)
         self.settings.setValue(PLAN_PATH_KEY, str(path))
         host.journey.notice(
-            f"Camera setup '{plan.name}' selected for the next take. Run Plan Check and Preview; "
+            f"Camera setup '{plan.name}' selected for the next take. Run Check Camera Assignments and Preview; "
             "saving a setup does not verify stream modes or calibration."
         )
