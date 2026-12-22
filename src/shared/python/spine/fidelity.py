@@ -21,7 +21,7 @@ from typing import Literal, Protocol, TypeVar
 
 import numpy as np
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import ensure
 
 __all__ = [
     "DeclaredTolerance",
@@ -41,10 +41,24 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _MIN_CORRELATION_POINTS = 3
 
 
+def _require(condition: bool, message: str, value: object = None) -> None:
+    """Refuse input at every ``DBC_LEVEL``; fail-closed cannot be switched off."""
+    if not condition:
+        detail = "" if value is None else f" (got {value!r})"
+        raise ValueError(f"{message}{detail}")
+
+
+def _is_finite_number(value: object) -> bool:
+    """True for a finite real number; ``bool`` and strings do not count."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
 def _require_value(task_id: str, value: float, unit: str) -> None:
-    require(bool(task_id.strip()), "task_id must be non-empty", task_id)
-    require(math.isfinite(value), f"{task_id}: value must be finite", value)
-    require(bool(unit.strip()), f"{task_id}: unit must be non-empty", unit)
+    _require(bool(task_id.strip()), "task_id must be non-empty", task_id)
+    _require(_is_finite_number(value), f"{task_id}: value must be finite", value)
+    _require(bool(unit.strip()), f"{task_id}: unit must be non-empty", unit)
 
 
 @dataclass(frozen=True)
@@ -58,7 +72,7 @@ class PublishedValue:
 
     def __post_init__(self) -> None:
         _require_value(self.task_id, self.value, self.unit)
-        require(bool(self.locator.strip()), f"{self.task_id}: locator is required")
+        _require(bool(self.locator.strip()), f"{self.task_id}: locator is required")
 
 
 @dataclass(frozen=True)
@@ -83,13 +97,13 @@ class DeclaredTolerance:
     declared_at: datetime
 
     def __post_init__(self) -> None:
-        require(
-            math.isfinite(self.absolute) and self.absolute > 0.0,
+        _require(
+            _is_finite_number(self.absolute) and self.absolute > 0.0,
             "absolute tolerance must be finite and positive",
             self.absolute,
         )
-        require(bool(self.unit.strip()), "tolerance unit must be non-empty")
-        require(bool(self.declared_in.strip()), "tolerance needs its declaration")
+        _require(bool(self.unit.strip()), "tolerance unit must be non-empty")
+        _require(bool(self.declared_in.strip()), "tolerance needs its declaration")
         _require_aware(self.declared_at, "declared_at")
 
 
@@ -101,7 +115,7 @@ class ModelRun:
     started_at: datetime
 
     def __post_init__(self) -> None:
-        require(
+        _require(
             _SHA256.fullmatch(self.model_sha256) is not None,
             "model_sha256 must be a lowercase sha256 digest",
             self.model_sha256,
@@ -144,15 +158,15 @@ _T = TypeVar("_T", bound=_HasTask)
 
 
 def _require_aware(moment: datetime, name: str) -> None:
-    require(moment.utcoffset() is not None, f"{name} must be timezone-aware", moment)
+    _require(moment.utcoffset() is not None, f"{name} must be timezone-aware", moment)
 
 
 def _by_task(values: Iterable[_T], tasks: Sequence[str], name: str) -> dict[str, _T]:
     indexed: dict[str, _T] = {}
     for item in values:
         task_id = item.task_id
-        require(task_id in tasks, f"{name} task was not requested", task_id)
-        require(task_id not in indexed, f"duplicate {name} task", task_id)
+        _require(task_id in tasks, f"{name} task was not requested", task_id)
+        _require(task_id not in indexed, f"duplicate {name} task", task_id)
         indexed[task_id] = item
     return indexed
 
@@ -164,7 +178,7 @@ def _row(
     tolerance: DeclaredTolerance,
 ) -> FidelityRow:
     for item in (published, reproduced):
-        require(
+        _require(
             item is None or item.unit == tolerance.unit,
             f"{task_id}: unit differs from the tolerance unit {tolerance.unit!r}",
             item,
@@ -232,14 +246,15 @@ def compare_published(
     only if every task was compared and is within its tolerance; one task out
     of tolerance makes it ``fail``.
     """
-    require(len(tasks) > 0, "at least one task is required")
-    require(len(set(tasks)) == len(tasks), "duplicate task requested", tasks)
+    _require(not isinstance(tasks, str), "tasks must be a sequence of ids", tasks)
+    _require(len(tasks) > 0, "at least one task is required")
+    _require(len(set(tasks)) == len(tasks), "duplicate task requested", tasks)
     reference = _by_task(published, tasks, "published")
     results = _by_task(reproduced, tasks, "reproduced")
-    require(run is not None or not results, "reproduced values need a model run")
+    _require(run is not None or not results, "reproduced values need a model run")
     for task_id in tasks:
-        require(task_id in tolerances, "task has no declared tolerance", task_id)
-        require(
+        _require(task_id in tolerances, "task has no declared tolerance", task_id)
+        _require(
             run is None or tolerances[task_id].declared_at < run.started_at,
             f"{task_id}: tolerance must be declared before the run started",
         )

@@ -6,9 +6,11 @@ Every number here is invented. None is a Bruno 2015 value.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
+from src.shared.python.contracts import ContractLevel, set_contract_level
 from src.shared.python.spine.fidelity import (
     DeclaredTolerance,
     FidelityTable,
@@ -128,6 +130,41 @@ def test_undeclared_or_late_tolerance_is_refused() -> None:
     late = ModelRun(model_sha256="a" * 64, started_at=_DECLARED_AT)
     with pytest.raises(ValueError, match="before"):
         _compare(dict(_PUBLISHED), run=late)
+
+
+@pytest.mark.parametrize("level", ["off", "warn"])
+def test_refusals_survive_contracts_being_switched_off(
+    monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    monkeypatch.setenv("DBC_LEVEL", level)
+    set_contract_level(ContractLevel(level))
+    late = ModelRun(model_sha256="a" * 64, started_at=_DECLARED_AT)
+    try:
+        with pytest.raises(ValueError, match="unit"):
+            _compare(dict(_PUBLISHED), unit="kPa")
+        with pytest.raises(ValueError, match="run"):
+            _compare(dict(_PUBLISHED), run=None)
+        with pytest.raises(ValueError, match="before"):
+            _compare(dict(_PUBLISHED), run=late)
+        with pytest.raises(ValueError, match="tolerance"):
+            _compare(dict(_PUBLISHED), tolerances={"standing": _tolerance()})
+    finally:
+        set_contract_level(ContractLevel.ENFORCE)
+
+
+@pytest.mark.parametrize("bad", [True, False, float("nan"), float("inf"), "100", None])
+def test_non_numeric_values_are_refused(bad: Any) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        PublishedValue("standing", bad, "MPa", _LOCATOR)
+    with pytest.raises(ValueError, match="finite"):
+        ReproducedValue("standing", bad, "MPa")
+    with pytest.raises(ValueError, match="tolerance"):
+        _tolerance(bad)
+
+
+def test_bare_string_of_tasks_is_refused() -> None:
+    with pytest.raises(ValueError, match="sequence"):
+        compare_published("load", published=[], reproduced=[], tolerances={}, run=None)
 
 
 def test_malformed_comparison_inputs_are_refused() -> None:
