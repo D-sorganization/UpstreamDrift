@@ -37,6 +37,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.physics_constants import DRIVER_MOI_KG_M2
 from src.shared.python.physics.ball_flight_validity import (
     FlightValidityVerdict,
     assess_trajectory_validity,
@@ -90,6 +91,10 @@ class FlightSimulatorProtocol(Protocol):
 
 _MAX_LAUNCH_ANGLE_RAD: float = math.pi / 2.0
 _MIN_LAUNCH_SPEED_MS: float = 0.0  # exclusive lower bound
+# Plausibility bound [kg·m²] that catches unit errors, not a conformance check:
+# the USGA/R&A Equipment Rules cap a wood head at 5900 g·cm² = 5.9e-4 kg·m²; the
+# margin leaves room for simulated heads and high-inertia putters (#17073).
+MAX_CLUBHEAD_MOI_KG_M2: float = 1.0e-3
 
 # ---------------------------------------------------------------------------
 # Data structures
@@ -109,7 +114,8 @@ class SwingState:
         clubhead_orientation:       Clubface normal unit vector (3,).
         clubhead_mass:              Effective clubhead mass [kg].
         clubhead_loft_deg:          Clubface loft angle [degrees].
-        clubhead_moi:               Clubhead moment of inertia [kg·m²].
+        clubhead_moi:               Clubhead moment of inertia about the CG [kg·m²];
+                                    defaults to ``DRIVER_MOI_KG_M2``.
         impact_offset:              Off-center offset on clubface [m] (2,) or None.
         engine_name:                Name of the physics engine that produced this state.
         metadata:                   Arbitrary extra data from the engine (e.g. residuals).
@@ -120,7 +126,7 @@ class SwingState:
     clubhead_orientation: np.ndarray
     clubhead_mass: float = 0.200
     clubhead_loft_deg: float = 10.5
-    clubhead_moi: float = 5e-3
+    clubhead_moi: float = float(DRIVER_MOI_KG_M2)
     impact_offset: np.ndarray | None = None
     engine_name: str = "unknown"
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -490,7 +496,18 @@ class SwingBallFlightPipeline:
         return impact_swing, divot, spin_retention
 
     def _build_pre_impact_state(self, swing: SwingState) -> PreImpactState:
-        """Convert ``SwingState`` to ``PreImpactState`` (LOD boundary)."""
+        """Convert ``SwingState`` to ``PreImpactState`` (LOD boundary).
+
+        Raises:
+            ValueError: ``clubhead_moi`` lies outside
+                ``(0, MAX_CLUBHEAD_MOI_KG_M2]``.
+        """
+        require(
+            0.0 < swing.clubhead_moi <= MAX_CLUBHEAD_MOI_KG_M2,
+            f"clubhead_moi must lie in (0, {MAX_CLUBHEAD_MOI_KG_M2}] kg·m² "
+            "(equipment-rule ceiling for a wood head: 5.9e-4 kg·m²)",
+            swing.clubhead_moi,
+        )
         loft_rad = float(np.radians(swing.clubhead_loft_deg))
         return PreImpactState(
             clubhead_velocity=np.asarray(swing.clubhead_velocity, dtype=float),

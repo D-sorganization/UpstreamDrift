@@ -103,8 +103,8 @@ Wind). Gusts, shear and turbulence do not exist anywhere in the pipeline.
   without an entry launches with the driver defaults
   (`src/shared/python/impact_parameters/club_impact_settings.json`,
   `sources`, `pipeline_default_clubs`).
-- **Club head inertia:** the reference scalar is 5e-3 kg m^2
-  (`reference_head_moi_kg_m2`). Other catalogue heads scale it by the
+- **Club head inertia:** the reference scalar is 4.5e-4 kg m^2
+  (`reference_head_moi_kg_m2`, equal to `DRIVER_MOI_KG_M2`). Other catalogue heads scale it by the
   catalogue head `m k^2` ratio; the settings call this an approximation from
   catalogue geometry, not a measured inertia. The rigid-gear heads
   (`rigid_gear_heads`: driver inertia diagonal 0.00025, 0.00040, 0.00045 kg

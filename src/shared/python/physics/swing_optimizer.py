@@ -17,6 +17,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.physics_constants import DRIVER_MOI_KG_M2
 from src.shared.python.physics.ball_launch_conditions import LaunchConditions
 from src.shared.python.physics.swing_ball_flight_pipeline import (
     PipelineResult,
@@ -66,7 +67,7 @@ class ClubPreset:
     face_to_path_bounds_deg: tuple[float, float]
     initial_guess: tuple[float, float, float, float]
     clubhead_mass: float = 0.200
-    clubhead_moi: float = 5e-3
+    clubhead_moi: float = float(DRIVER_MOI_KG_M2)
 
     def __post_init__(self) -> None:
         _require_ordered_bounds(self.speed_bounds_mps, "speed_bounds_mps")
@@ -108,12 +109,22 @@ class ClubPreset:
             face_to_path_bounds_deg=(-10.0, 10.0),
             initial_guess=(44.0, 10.5, 2.0, 0.0),
             clubhead_mass=0.200,
-            clubhead_moi=5e-3,
+            clubhead_moi=float(DRIVER_MOI_KG_M2),
         )
 
     @classmethod
     def iron_7(cls) -> ClubPreset:
-        """Return conservative 7-iron bounds."""
+        """Return conservative 7-iron bounds.
+
+        Head mass and inertia come from the club catalogue; the inertia is
+        scaled from catalogue geometry (provisional), not a measured value.
+        """
+        # Deferred: impact_parameters imports this package.
+        from src.shared.python.impact_parameters.club_impact import club_impact_for
+
+        head = club_impact_for("iron7")
+        if head is None:
+            raise ValueError("club catalogue has no iron7 impact properties")
         return cls(
             name="7i",
             speed_bounds_mps=(22.0, 45.0),
@@ -121,8 +132,8 @@ class ClubPreset:
             attack_angle_bounds_deg=(-8.0, 4.0),
             face_to_path_bounds_deg=(-10.0, 10.0),
             initial_guess=(34.0, 32.0, -4.0, 0.0),
-            clubhead_mass=0.268,
-            clubhead_moi=4e-3,
+            clubhead_mass=head.head_mass_kg,
+            clubhead_moi=head.head_moi_kg_m2,
         )
 
 
