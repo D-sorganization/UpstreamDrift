@@ -129,8 +129,8 @@ def largest_coordinate_step(order: Sequence[str], q: Array) -> CoordinateStep:
     if not np.isfinite(samples).all():
         raise ValueError("every swing coordinate must be finite")
     steps = np.degrees(np.abs(np.diff(samples, axis=0)))
-    index, column = np.unravel_index(int(np.argmax(steps)), steps.shape)
-    return CoordinateStep(order[column], int(index), float(steps[index, column]))
+    row, column = (int(i) for i in np.unravel_index(int(np.argmax(steps)), steps.shape))
+    return CoordinateStep(order[column], row, float(steps[row, column]))
 
 
 @dataclass(frozen=True)
