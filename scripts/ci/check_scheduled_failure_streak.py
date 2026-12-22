@@ -862,53 +862,68 @@ def detect_scheduled_failure_streaks(
             raise ScheduledStreakValidationError(
                 "INVALID_WORKFLOW_NAME", "Workflow names must be non-empty strings."
             )
-        raw_runs = runs_by_workflow[workflow_name]
-        if not isinstance(raw_runs, (list, tuple)):
-            raise ScheduledStreakValidationError(
-                "INVALID_RUN_LIST_TYPE",
-                f"Runs for {workflow_name!r} must be a list or tuple, "
-                f"got {type(raw_runs).__name__}.",
+        results.append(
+            _workflow_streak_result(
+                workflow_name,
+                runs_by_workflow[workflow_name],
+                now_utc=now_utc,
+                states=states,
+                threshold=validated_threshold,
             )
-        if states.get(workflow_name, "active") in DISABLED_WORKFLOW_STATES:
-            results.append(_empty_result(workflow_name))
-            continue
-        deduped: dict[int, _NormalizedRun] = {}
-        for raw_run in raw_runs:
-            norm = _normalize_run(raw_run, now_utc=now_utc)
-            existing = deduped.get(norm.run_id)
-            if existing is not None:
-                if existing != norm:
-                    raise ScheduledStreakValidationError(
-                        "CONFLICTING_DUPLICATE_RUN_ID",
-                        f"Conflicting duplicate run id {norm.run_id} "
-                        f"in workflow {workflow_name!r}.",
-                    )
-                continue
-            deduped[norm.run_id] = norm
-        scheduled = [r for r in deduped.values() if r.event == "schedule"]
-        scheduled.sort(key=lambda r: (r.created_at_utc, r.run_id), reverse=True)
-        streak: list[_NormalizedRun] = []
-        for run in scheduled:
-            if run.status == "completed" and run.conclusion in FAILURE_CONCLUSIONS:
-                streak.append(run)
-            else:
-                break
-        if not streak:
-            results.append(_empty_result(workflow_name))
-        else:
-            count = len(streak)
-            results.append(
-                WorkflowStreakResult(
-                    workflow_name=workflow_name,
-                    consecutive_failures=count,
-                    latest_failing_run_id=streak[0].run_id,
-                    latest_failing_run_url=streak[0].html_url,
-                    first_failure_timestamp=_format_utc(streak[-1].created_at_utc),
-                    threshold_crossed=count >= validated_threshold,
-                    failing_run_urls=tuple(r.html_url for r in streak),
-                )
-            )
+        )
     return tuple(results)
+
+
+def _workflow_streak_result(
+    workflow_name: str,
+    raw_runs: Any,
+    *,
+    now_utc: datetime,
+    states: Mapping[str, str],
+    threshold: int,
+) -> WorkflowStreakResult:
+    """Compute one workflow's consecutive scheduled failure streak."""
+    if not isinstance(raw_runs, (list, tuple)):
+        raise ScheduledStreakValidationError(
+            "INVALID_RUN_LIST_TYPE",
+            f"Runs for {workflow_name!r} must be a list or tuple, "
+            f"got {type(raw_runs).__name__}.",
+        )
+    if states.get(workflow_name, "active") in DISABLED_WORKFLOW_STATES:
+        return _empty_result(workflow_name)
+    deduped: dict[int, _NormalizedRun] = {}
+    for raw_run in raw_runs:
+        norm = _normalize_run(raw_run, now_utc=now_utc)
+        existing = deduped.get(norm.run_id)
+        if existing is not None:
+            if existing != norm:
+                raise ScheduledStreakValidationError(
+                    "CONFLICTING_DUPLICATE_RUN_ID",
+                    f"Conflicting duplicate run id {norm.run_id} "
+                    f"in workflow {workflow_name!r}.",
+                )
+            continue
+        deduped[norm.run_id] = norm
+    scheduled = [r for r in deduped.values() if r.event == "schedule"]
+    scheduled.sort(key=lambda r: (r.created_at_utc, r.run_id), reverse=True)
+    streak: list[_NormalizedRun] = []
+    for run in scheduled:
+        if run.status == "completed" and run.conclusion in FAILURE_CONCLUSIONS:
+            streak.append(run)
+        else:
+            break
+    if not streak:
+        return _empty_result(workflow_name)
+    count = len(streak)
+    return WorkflowStreakResult(
+        workflow_name=workflow_name,
+        consecutive_failures=count,
+        latest_failing_run_id=streak[0].run_id,
+        latest_failing_run_url=streak[0].html_url,
+        first_failure_timestamp=_format_utc(streak[-1].created_at_utc),
+        threshold_crossed=count >= threshold,
+        failing_run_urls=tuple(r.html_url for r in streak),
+    )
 
 
 def _recomputed_alerting(
