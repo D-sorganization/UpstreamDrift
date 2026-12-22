@@ -95,22 +95,34 @@ _SHA256_HEX_LEN = 64
 # on regeneration by an OpenSim 4.6 host; until then its identity is the declared
 # construction below.
 _ENGINE_FIXTURES = {"opensim": _OPENSIM_FIXTURE, "myosuite": _MYOSUITE_FIXTURE}
-# Frames the pinned elbow was exercised at by #13717: the two computed ones and
-# the 200 N m frame where the reserve carries the load.
-_MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
-# The constructed Millard elbow has only been generated on an OpenSim 4.6 host,
-# so its accounting stays at the reported frame until that host regenerates it.
-_OPENSIM_ACCOUNTING_TORQUES_NM = (_OPENSIM_TORQUE_NM,)
-# The frames each engine's producer sweeps.  The committed accounting must
-# cover exactly these: a dropped NOT_QUALIFIED frame or an invented one is not
-# evidence for that engine.
-_ENGINE_ACCOUNTING_TORQUES_NM = {
-    "opensim": _OPENSIM_ACCOUNTING_TORQUES_NM,
-    "myosuite": _MYOSUITE_ACCOUNTING_TORQUES_NM,
-}
 _NOISE_TRACE = "joint_torque_noise_variance_N2m2"
 _STIFFNESS_TRACE = "joint_stiffness_trace_Nm_per_rad"
 _ACCOUNTING_STATUSES = frozenset({"COMPUTED", "NOT_QUALIFIED"})
+
+
+@dataclass(frozen=True)
+class _AccountingFrame:
+    """One frame an engine sweeps and the status its declared fixture yields.
+
+    Preconditions (``ValueError``): ``torque_nm`` is positive and finite, and
+    ``status`` is one of :data:`_ACCOUNTING_STATUSES`.
+    """
+
+    torque_nm: float
+    status: str
+
+    def __post_init__(self) -> None:
+        _positive_finite_torque(
+            self.torque_nm,
+            f"declared frame torque must be positive and finite, got {self.torque_nm!r}",
+        )
+        if self.status not in _ACCOUNTING_STATUSES:
+            raise ValueError(
+                "declared frame status must be COMPUTED or NOT_QUALIFIED, "
+                f"got {self.status!r}"
+            )
+
+
 # Both mechanisms the U-curve needs (M1 noise rises, M3 stiffness falls).
 _VARIANCE_MECHANISMS = frozenset(
     {"H-NOISE-SIGNAL-DEPENDENT", "H-MUSCLE-SHORT-RANGE-STIFFNESS"}
@@ -122,7 +134,7 @@ class _EngineSpec:
     engine: str
     torque_nm: float
     fixture: str
-    accounting_torques_nm: tuple[float, ...]
+    accounting: tuple[_AccountingFrame, ...]
 
 
 def _finite_number(value: object, message: str) -> float:
@@ -155,6 +167,28 @@ def _positive_finite_torque(value: object, message: str) -> float:
     if torque <= 0.0:
         raise ValueError(message)
     return torque
+
+
+# Frames the pinned elbow was exercised at by #13717 -- 2 and 5 N m close the
+# torque, 200 N m leaves a reserve carrying the load -- with the status the
+# declared fixture yields at each.  The producer asserts its own sweep agrees, so
+# a model that no longer yields a declared status stops regeneration instead of
+# letting the evidence be relabelled.
+_MYOSUITE_ACCOUNTING = (
+    _AccountingFrame(2.0, "COMPUTED"),
+    _AccountingFrame(_MYOSUITE_TORQUE_NM, "COMPUTED"),
+    _AccountingFrame(200.0, "NOT_QUALIFIED"),
+)
+# The constructed Millard elbow has only been generated on an OpenSim 4.6 host,
+# so its accounting stays at the reported frame until that host regenerates it.
+_OPENSIM_ACCOUNTING = (_AccountingFrame(_OPENSIM_TORQUE_NM, "COMPUTED"),)
+# The frames each engine's producer sweeps.  The committed accounting must cover
+# exactly these and carry their declared status: a dropped frame, an invented
+# one, or a relabelled one is not evidence for that engine.
+_ENGINE_ACCOUNTING = {
+    "opensim": _OPENSIM_ACCOUNTING,
+    "myosuite": _MYOSUITE_ACCOUNTING,
+}
 
 
 def _sweep_config(frame: MuscleFrame) -> SweepConfig:
@@ -250,6 +284,31 @@ def _require_reported_frame_computed(
         raise ValueError(f"{engine}: reported frame {torque_nm} N m is not COMPUTED")
 
 
+def _require_declared_frame_statuses(
+    engine: str, rows: Sequence[dict[str, Any]]
+) -> None:
+    """Every swept row must yield the status the engine's declaration records.
+
+    Precondition (``ValueError`` otherwise): each row names a declared frame and
+    carries its declared status, so a model that no longer qualifies a frame
+    stops regeneration instead of letting the evidence be relabelled.
+    """
+    declared = _ENGINE_ACCOUNTING.get(engine)
+    if declared is None:
+        raise ValueError(f"{engine}: no swept frames are declared for this engine")
+    expected = {frame.torque_nm: frame.status for frame in declared}
+    for row in rows:
+        torque = row["net_torque_N_m"]
+        status = expected.get(torque)
+        if status is None:
+            raise ValueError(f"{engine}: {torque} N m is not a declared frame")
+        if row["status"] != status:
+            raise ValueError(
+                f"{engine}: the {torque} N m frame is declared {status}, "
+                f"got {row['status']}"
+            )
+
+
 def _opensim_elbow_frame() -> MuscleFrame:
     from src.engines.physics_engines.opensim.python.muscle_mechanics import (
         opensim_muscle_frame,
@@ -337,13 +396,13 @@ def build_tradeoff_report(
             "opensim",
             _OPENSIM_TORQUE_NM,
             _OPENSIM_FIXTURE,
-            _OPENSIM_ACCOUNTING_TORQUES_NM,
+            _OPENSIM_ACCOUNTING,
         ),
         _EngineSpec(
             "myosuite",
             _MYOSUITE_TORQUE_NM,
             _MYOSUITE_FIXTURE,
-            _MYOSUITE_ACCOUNTING_TORQUES_NM,
+            _MYOSUITE_ACCOUNTING,
         ),
     )
     entries: list[dict[str, Any]] = []
@@ -355,7 +414,10 @@ def build_tradeoff_report(
             frame = _opensim_elbow_frame()
         else:
             frame, provenance = _myosuite_elbow_frame()
-        accounting = _frame_accounting(frame, spec.accounting_torques_nm)
+        accounting = _frame_accounting(
+            frame, [declared.torque_nm for declared in spec.accounting]
+        )
+        _require_declared_frame_statuses(spec.engine, accounting)
         _require_reported_frame_computed(spec.engine, spec.torque_nm, accounting)
         sweep = _run_sweep(frame, spec.torque_nm)
         entry = _entry_from_sweep(
@@ -471,9 +533,10 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     torques = [_validate_accounting_row(engine, row) for row in rows]
     if len(set(torques)) != len(torques):
         raise ValueError(f"{engine}: frame_accounting repeats a net torque")
-    declared = _ENGINE_ACCOUNTING_TORQUES_NM.get(engine)
+    declared = _ENGINE_ACCOUNTING.get(engine)
     if declared is None:
         raise ValueError(f"{engine}: no swept frames are declared for this engine")
+    expected = {frame.torque_nm: frame.status for frame in declared}
     computed = {
         torque
         for torque, row in zip(torques, rows, strict=True)
@@ -487,11 +550,17 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
         raise ValueError(
             f"{engine}: the reported net_torque_N_m must appear as a COMPUTED frame"
         )
-    if set(torques) != set(declared):
+    if set(torques) != set(expected):
         raise ValueError(
             f"{engine}: frame_accounting must cover exactly the swept frames "
-            f"{sorted(declared)}, got {sorted(torques)}"
+            f"{sorted(expected)}, got {sorted(torques)}"
         )
+    for torque, row in zip(torques, rows, strict=True):
+        if row["status"] != expected[torque]:
+            raise ValueError(
+                f"{engine}: the {torque} N m frame is declared {expected[torque]}, "
+                f"got {row['status']}"
+            )
 
 
 def _strictly_rising(engine: str, entry: dict[str, Any], name: str) -> list[float]:

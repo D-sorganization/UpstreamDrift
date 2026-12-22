@@ -303,6 +303,17 @@ co-contraction sweep runs on `elbow/myoelbow_1dof6muscles.xml` from the pinned
 tests of `tests/unit/engines/mujoco/test_muscle_mechanics_mujoco.py`. Those tests
 skip only when that checkout is absent.
 
+The cross-engine evidence bundle
+`docs/research/loop_nullspace/evidence/nsx94_cocontraction_tradeoff.json` is
+built by `nsx94_tradeoff_report.py` and accounts for every frame each engine
+swept. A frame's status is a reviewed declaration (`_ENGINE_ACCOUNTING`) of what
+the declared fixture yields -- 2 and 5 N m close the torque, 200 N m leaves a
+reserve carrying the load -- and the producer fails when its own sweep
+disagrees, so a model change forces the declaration to be re-derived rather
+than silently rewritten. `validate_tradeoff_report` enforces that same
+declaration without an engine install, so the committed artifact cannot be
+relabelled to `COMPUTED` or to `NOT_QUALIFIED` and still validate.
+
 ## Non-Claims
 
 - No stiffness, co-contraction level or muscle activation is inferred from
