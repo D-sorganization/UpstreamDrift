@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_ENGINES_PY = Path("src/api/routes/engines.py")
-_ENGINE_STORE = Path("ui/src/stores/useEngineStore.ts")
-_SIMULATION_TSX = Path("ui/src/pages/Simulation.tsx")
-_CAPABILITIES_TS = Path("ui/src/api/useEngineCapabilities.ts")
-_PARAM_PANEL = Path("ui/src/components/simulation/ParameterPanel.tsx")
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_ENGINES_PY = _REPO_ROOT / "src/api/routes/engines.py"
+_ENGINE_STORE = _REPO_ROOT / "ui/src/stores/useEngineStore.ts"
+_SIMULATION_TSX = _REPO_ROOT / "ui/src/pages/Simulation.tsx"
+_CAPABILITIES_TS = _REPO_ROOT / "ui/src/api/useEngineCapabilities.ts"
+_PARAM_PANEL = _REPO_ROOT / "ui/src/components/simulation/ParameterPanel.tsx"
 
 
 class TestEnginesPyNoHardcodedApiPrefix:
