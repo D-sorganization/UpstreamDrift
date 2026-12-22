@@ -825,7 +825,8 @@ def _load_strict_yaml(manifest_path: Path, *, max_yaml_bytes: int) -> object:
     except UnicodeDecodeError as exc:
         raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
     try:
-        data = yaml.load(text, Loader=_StrictYamlLoader)
+        # The loader only narrows yaml.SafeLoader, so no arbitrary objects are built.
+        data = yaml.load(text, Loader=_StrictYamlLoader)  # nosec B506
     except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
     stack: list[object] = [data]
