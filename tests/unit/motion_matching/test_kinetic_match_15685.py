@@ -11,6 +11,10 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching import kinetic_match as km
+from src.shared.python.motion_matching.multi_engine_torque_allocator import (
+    DrakeSyntheticForceAdapter,
+    MultiEngineTorqueAllocator,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -70,7 +74,14 @@ def _bundle(frames: int = 40, dt: float = 0.01):
     )
 
 
-def _fake_allocate(peak_tau: float = 10.0, grip: float = 100.0, root: float = 0.0):
+def _fake_allocate(
+    peak_tau: float = 10.0,
+    grip: float = 100.0,
+    root: float = 0.0,
+    success: bool | None = True,
+    failed_frames: tuple[int, ...] = (),
+    residual: float = 1e-9,
+):
     calls: dict[str, Any] = {}
 
     def allocate(adapter, t, q, v, a, settings):
@@ -82,15 +93,19 @@ def _fake_allocate(peak_tau: float = 10.0, grip: float = 100.0, root: float = 0.
         lam[:, 0] = grip
         rootw = np.zeros((n, 6))
         rootw[n // 2 :, 0] = root
-        return SimpleNamespace(
+        result = SimpleNamespace(
             time_s=t,
             tau_actuated=tau,
             f_ground=np.zeros((n, 3)),
             lambda_grip=lam,
             delta_tau_root=rootw,
-            max_equilibrium_residual=1e-9,
-            as_dict=lambda: {"success": True},
+            max_equilibrium_residual=residual,
         )
+        if success is not None:
+            result.success = success
+            result.as_dict = lambda: {"success": success}
+            result.frame_success = tuple(i not in failed_frames for i in range(n))
+        return result
 
     return allocate, calls
 
@@ -121,6 +136,8 @@ def test_efforts_come_back_in_bundle_order_and_receipt_passes() -> None:
     np.testing.assert_allclose(out.efforts[:, 6:], np.tile([2.0, 10.0, 1.0], (39, 1)))
     assert not out.efforts[:, :6].any()
     assert receipt["verdict"] == "plausible"
+    assert receipt["allocation_success"] is True
+    assert receipt["failed_frames"] == {"count": 0, "first_time_s": None}
     assert receipt["method"] == "inverse_dynamics_allocation"
     assert out.provenance["kinetic_match"] == receipt
     assert out.provenance["replay_mode"] == "inverse_dynamics"
@@ -135,6 +152,124 @@ def test_implausible_peaks_and_root_residual_are_reported_not_hidden() -> None:
     assert "grip" in reasons and "torque" in reasons and "root" in reasons
     assert receipt["root_residual_window_s"][1] < 0.39
     assert receipt["peaks"]["joint_torque_coordinate"] == "b"
+
+
+def test_a_failed_allocation_is_never_a_plausible_receipt() -> None:
+    """The allocator's own flag gates the verdict (UD-G-01, #17068).
+
+    A failed solve returns the zero iterate, so every peak sits under its
+    limit; only ``success`` separates that rejection from an accepted match.
+    """
+    adapter = _Adapter()
+    allocate, _ = _fake_allocate(
+        peak_tau=0.0, grip=0.0, root=0.0, success=False, failed_frames=(3, 9)
+    )
+    result = allocate(adapter, np.arange(40) * 0.01, None, None, None, _settings())
+    view = km._body_view(result, adapter, [])
+    receipt = km._receipt(view, adapter, _settings(), _bundle())
+    assert receipt["allocation_success"] is False
+    assert receipt["verdict"] == "implausible"
+    assert receipt["failed_frames"] == {"count": 2, "first_time_s": 0.03}
+    reasons = " ".join(receipt["reasons"])
+    assert "allocation did not solve on 2 of 40 frames" in reasons
+
+
+def test_a_run_with_a_failed_frame_writes_no_zero_effort_table() -> None:
+    allocate, _ = _fake_allocate(success=False, failed_frames=(5,))
+    with pytest.raises(
+        km.AllocationFailedError, match="did not solve on 1 of 40 frames"
+    ) as failure:
+        _match(_bundle(), _settings(), allocate)
+    receipt = failure.value.receipt
+    assert receipt["verdict"] == "implausible"
+    assert receipt["allocation_success"] is False
+    assert receipt["failed_frames"] == {"count": 1, "first_time_s": 0.05}
+
+
+def test_a_wholly_failed_run_reports_its_equilibrium_residual() -> None:
+    allocate, _ = _fake_allocate(
+        peak_tau=0.0,
+        grip=0.0,
+        success=False,
+        failed_frames=tuple(range(40)),
+        residual=812.0,
+    )
+    with pytest.raises(km.AllocationFailedError) as failure:
+        _match(_bundle(), _settings(), allocate)
+    reasons = " ".join(failure.value.receipt["reasons"])
+    assert "allocation did not solve on 40 of 40 frames" in reasons
+    assert "equilibrium residual 812" in reasons
+
+
+class _OneFrameFails(MultiEngineTorqueAllocator):
+    """The real trajectory loop with frame 4's solve reported as failed."""
+
+    solved = 0
+
+    def allocate_frame(self, *args: Any, **kwargs: Any) -> Any:
+        frame = super().allocate_frame(*args, **kwargs)
+        failed = self.solved == 4
+        self.solved += 1
+        return replace(frame, success=not failed)
+
+
+def test_the_trajectory_allocator_marks_the_frame_that_refuses_the_run() -> None:
+    """``frame_success`` comes from the real producer, not from a fake."""
+    results = []
+
+    def allocate(adapter, t, q, v, a, settings):
+        producer = _OneFrameFails(DrakeSyntheticForceAdapter(nv=44, n_spheres=6))
+        rest = np.zeros((len(t), 44))
+        pose = rest.copy()
+        pose[:, 2] = 0.85
+        result = producer.allocate_trajectory(t, pose, rest, rest)
+        results.append(result)
+        columns = len(adapter.actuated_indices)
+        return replace(result, tau_actuated=result.tau_actuated[:, :columns])
+
+    with pytest.raises(km.AllocationFailedError, match=r"1 of 40 .*at 0\.04 s"):
+        _match(_bundle(), _settings(), allocate)
+    assert results[0].success is False
+    assert results[0].frame_success == tuple(i != 4 for i in range(40))
+
+
+def test_cli_exits_nonzero_when_the_allocation_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        receipt = {"verdict": "implausible", "reasons": ["allocation did not solve"]}
+        raise km.AllocationFailedError("no efforts written", receipt)
+
+    monkeypatch.setattr(km, "run_kinetic_match", refuse)
+    assert km.main([str(tmp_path / "in.npz"), str(tmp_path / "out.npz")]) == 1
+
+
+def test_an_allocation_without_a_success_flag_fails_closed() -> None:
+    allocate, _ = _fake_allocate(success=None)
+    with pytest.raises(ValueError, match="reported failure"):
+        _match(_bundle(), _settings(), allocate)
+
+
+def test_an_equilibrium_residual_over_the_limit_is_implausible() -> None:
+    allocate, _ = _fake_allocate(residual=1.0)
+    _, receipt = _match(_bundle(), _settings(), allocate)
+    assert receipt["allocation_success"] is True
+    assert receipt["verdict"] == "implausible"
+    assert any("equilibrium residual" in reason for reason in receipt["reasons"])
+
+
+def test_cli_reports_a_rejected_receipt_through_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    argv = [str(tmp_path / "in.npz"), str(tmp_path / "out.npz")]
+    for verdict, code in (("implausible", 1), ("plausible", 0)):
+        receipt = {"verdict": verdict, "reasons": [f"{verdict} receipt"]}
+        monkeypatch.setattr(
+            km,
+            "run_kinetic_match",
+            lambda *a, receipt=receipt, **k: {"receipt": receipt},
+        )
+        assert km.main(argv) == code
 
 
 def test_preconditions() -> None:

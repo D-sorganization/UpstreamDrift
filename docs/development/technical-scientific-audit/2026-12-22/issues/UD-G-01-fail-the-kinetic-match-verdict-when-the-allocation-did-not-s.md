@@ -203,7 +203,11 @@ A kinetic match whose solver failed on some or all frames produces a bundle labe
 
 ## Acceptance Criteria
 
-- [ ] `repro_AB_receipt_verdict.py` case A prints `verdict: implausible` with a reason naming the failed allocation.
+Implementation note (#17068): step 4 takes its "raise" branch, so case A raises
+`AllocationFailedError`. The verdict and both fields below are read from the
+`receipt` attribute of that error, and the CLI logs them.
+
+- [ ] `repro_AB_receipt_verdict.py` case A reports `verdict: implausible` with a reason naming the failed allocation.
 - [ ] The receipt contains `allocation_success` and `failed_frames`.
 - [ ] No code path writes zero efforts for a frame whose allocation failed.
 - [ ] `src/config/kinetic_match.json` carries the equilibrium limit and `load_settings` validates it.
