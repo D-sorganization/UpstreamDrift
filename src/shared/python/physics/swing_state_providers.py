@@ -35,10 +35,12 @@ consumes it.  No GUI code reaches into engine internals.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -46,6 +48,8 @@ from src.shared.python.contracts import ensure, require
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.shared.python.physics.swing_ball_flight_pipeline import SwingState
+
+logger = logging.getLogger(__name__)
 
 #: Reason string for an engine whose Python package is importable but for
 #: which no swing-state extraction path exists yet.
@@ -198,6 +202,21 @@ class ManualSwingStateProvider(_BaseSwingStateProvider):
         )
 
 
+def speed_shortfall_note(metadata: Mapping[str, Any]) -> str:
+    """Return a user-facing note when a swing missed its target speed.
+
+    Returns '' for sources that record no ``target_reached`` flag or that
+    reached the target.
+    """
+    if metadata.get("target_reached", True):
+        return ""
+    return (
+        f"Requested clubhead speed {metadata['target_speed_ms']:.1f} m/s was not "
+        f"reached; results use the simulated "
+        f"{metadata['achieved_speed_ms']:.1f} m/s."
+    )
+
+
 class MuJoCoSwingStateProvider(_BaseSwingStateProvider):
     """Sources a ``SwingState`` from a real MuJoCo forward-dynamics swing.
 
@@ -239,6 +258,8 @@ class MuJoCoSwingStateProvider(_BaseSwingStateProvider):
 
         kinematics, metadata = run_reference_swing(config.clubhead_speed_ms)
         metadata["loft_source"] = "user config (MJCF clubface encodes no loft)"
+        if not metadata["target_reached"]:
+            logger.warning(speed_shortfall_note(metadata))
         return SwingState(
             clubhead_velocity=kinematics.velocity,
             clubhead_angular_velocity=kinematics.angular_velocity,

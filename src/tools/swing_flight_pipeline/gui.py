@@ -47,6 +47,7 @@ from src.shared.python.physics.swing_state_providers import (
     SwingStateConfig,
     SwingStateProvider,
     available_swing_state_providers,
+    speed_shortfall_note,
 )
 from src.shared.python.ui import HoverCopyTextBrowser  # type: ignore[attr-defined]
 from src.shared.python.ui.pane_layout import install_two_pane_splitter
@@ -358,10 +359,13 @@ class SwingFlightWidget(QWidget):
             result.max_height_m, self._unit_system, unit="yd"
         )
 
+        note = speed_shortfall_note(getattr(result.swing_state, "metadata", {}))
         self._results_text.setPlainText(
             f"Pipeline Complete\n"
             f"{'=' * 40}\n"
-            f"Engine: {result.swing_state.engine_name}\n\n"
+            f"Engine: {result.swing_state.engine_name}\n"
+            + (f"WARNING: {note}\n" if note else "")
+            + "\n"
             f"Impact Results:\n"
             f"  Ball speed: {ball_speed_str}\n"
             f"  Ball spin:  {math.hypot(*result.impact_state.ball_angular_velocity):.0f} rad/s\n\n"  # ⚡ Bolt: math.hypot is ~7x faster than np.linalg.norm for small slices
