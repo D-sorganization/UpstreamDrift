@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
-from src.shared.python.model_appearance.hand_backends.posing import cylinder_distance
+from src.shared.python.grip_spec.types import GripSpec
+from src.shared.python.model_appearance.hand_backends.golf_grip import load_golf_grip
+from src.shared.python.model_appearance.hand_backends.posing import (
+    cylinder_distance,
+    tapered_grip_obstacle,
+)
+from src.shared.python.model_appearance.hand_backends.qa import (
+    load_hand_visual_quality,
+)
+from src.shared.python.model_appearance.hand_backends.skinned_human import (
+    build_hand_visual,
+    default_settings,
+)
 from src.shared.python.model_appearance.hand_backends.tapered_grip import (
     TaperedGripProfile,
     build_tapered_grip_mesh,
@@ -153,3 +167,108 @@ def test_build_tapered_grip_mesh_shares_surface_definition() -> None:
         build_tapered_grip_mesh(profile, radial_segments=2, axial_segments=12)
     with pytest.raises(ValueError):
         build_tapered_grip_mesh(profile, radial_segments=24, axial_segments=1)
+
+
+_RADIUS_M = 0.0109
+_BELOW_BUTT_M = 0.06
+
+
+def _cap_edge_m(profile: TaperedGripProfile) -> float:
+    """Distance from the hand origin up the shaft to the butt cap's edge."""
+    return _BELOW_BUTT_M - profile.butt_cap_height_m
+
+
+def _shaft_taper(profile: TaperedGripProfile) -> float:
+    """Grip radius change per metre toward the head (negative, as posing)."""
+    return (profile.tip_radius_m - profile.butt_radius_m) / profile.length_m
+
+
+def test_tapered_grip_obstacle_is_todays_cylinder_below_the_butt_cap() -> None:
+    """Below the cap edge the anchored profile equals the tapered cylinder."""
+    profile = _sample_profile()
+    taper = _shaft_taper(profile)
+    z = np.linspace(-_cap_edge_m(profile), 0.08, 9)
+    rho = _RADIUS_M + taper * z + np.linspace(-0.003, 0.003, 9)
+    points = np.column_stack([rho, np.zeros_like(z), z])
+    np.testing.assert_allclose(
+        tapered_grip_obstacle(profile, _RADIUS_M, _BELOW_BUTT_M)(points),
+        cylinder_distance(_RADIUS_M, taper)(points),
+        atol=1e-12,
+    )
+
+
+def test_tapered_grip_obstacle_anchors_the_profile_at_the_hand_radius() -> None:
+    """The hand's own surface point is on the obstacle's zero set."""
+    profile = _sample_profile()
+    obstacle = tapered_grip_obstacle(profile, _RADIUS_M, _BELOW_BUTT_M)
+    point = np.array([[_RADIUS_M, 0.0, 0.0]])
+    assert obstacle(point)[0] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_tapered_grip_obstacle_flares_the_butt_cap_tighter_than_the_taper() -> None:
+    """Just above the cap edge the flared cap is inside the plain taper."""
+    profile = _sample_profile()
+    taper = _shaft_taper(profile)
+    z = -_cap_edge_m(profile) - 0.001
+    point = np.array([[_RADIUS_M + taper * z, 0.0, z]])
+    capped = tapered_grip_obstacle(profile, _RADIUS_M, _BELOW_BUTT_M)(point)[0]
+    plain = cylinder_distance(_RADIUS_M, taper)(point)[0]
+    assert capped < plain
+
+
+@pytest.mark.parametrize("bad", [0.0, -0.01, float("nan"), float("inf")])
+def test_tapered_grip_obstacle_rejects_a_bad_radius(bad: float) -> None:
+    """Fail closed on a radius that is not positive and finite."""
+    with pytest.raises(ValueError):
+        tapered_grip_obstacle(_sample_profile(), bad, _BELOW_BUTT_M)
+
+
+@pytest.mark.parametrize(
+    "bad", [-0.001, float("nan"), float("inf"), _sample_profile().length_m + 0.01]
+)
+def test_tapered_grip_obstacle_rejects_an_off_grip_station(bad: float) -> None:
+    """Fail closed on a hand station that is not on the grip."""
+    with pytest.raises(ValueError):
+        tapered_grip_obstacle(_sample_profile(), _RADIUS_M, bad)
+
+
+def _station_below_butt(spec: GripSpec, side: str) -> float:
+    """Distance from a lone hand's origin to the butt, as the solve frames it."""
+    return spec.lead_below_butt_m + (spec.hand_spacing_m if side == "trail" else 0.0)
+
+
+def _cap_clearance(side: str, settings) -> float:
+    """Deepest signed distance of the solved hand's skin to the butt-capped grip."""
+    spec = GripSpec.legacy()
+    radius = float(load_hand_visual_quality()["grip_radius_m"])
+    obstacle = tapered_grip_obstacle(
+        load_golf_grip().to_tapered_profile(),
+        radius,
+        _station_below_butt(spec, side),
+    )
+    vertices = build_hand_visual(
+        spec, side, grip_radius_m=radius, settings=settings
+    ).mesh.vertices
+    return float(obstacle(vertices).min())
+
+
+@pytest.mark.parametrize("side", ["lead", "trail"])
+def test_the_solved_hand_clears_the_butt_cap(side: str) -> None:
+    """Solving on the capped profile leaves no skin inside the butt cap.
+
+    Measured on the lead hand: 1.03 mm inside the cap with the plain taper,
+    0.00 mm with the cap on. The trail hand sits farther from the butt and
+    never reached the cap.
+    """
+    tolerance = float(load_hand_visual_quality()["penetration_tolerance_m"])
+    capped = dataclasses.replace(
+        default_settings(), grip_profile=load_golf_grip().to_tapered_profile()
+    )
+    assert _cap_clearance(side, capped) >= -tolerance
+
+
+def test_the_plain_taper_lets_the_lead_hand_into_the_butt_cap() -> None:
+    """Red-first evidence: without the cap the hand heel stands inside it."""
+    tolerance = float(load_hand_visual_quality()["penetration_tolerance_m"])
+    plain = dataclasses.replace(default_settings(), grip_profile=None)
+    assert _cap_clearance("lead", plain) < -tolerance

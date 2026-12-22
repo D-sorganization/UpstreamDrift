@@ -28,6 +28,7 @@ import numpy.typing as npt
 
 from src.shared.python.core.contracts import require
 
+from .acquisition_receipt import detections_digest
 from .cameras import PinholeCamera
 from .geometry import triangulate
 from .multiview_capture import DERIVED, MultiViewCapture
@@ -55,6 +56,8 @@ class DerivedJoints:
         authority: Always :data:`DERIVED`.
         publication_eligible: False once the confidence gate degrades the
             take; such joints have no derived payload and cannot be published.
+        detections_sha256: Digest of the take's input detections, matched
+            against the acquisition receipt at publication; never published.
     """
 
     capture: MultiViewCapture
@@ -65,6 +68,7 @@ class DerivedJoints:
     contributing_views: IntArray
     authority: str = DERIVED
     publication_eligible: bool = True
+    detections_sha256: str = ""
 
     def __post_init__(self) -> None:
         """Enforce shapes, finite times and the derived authority badge."""
@@ -282,4 +286,5 @@ def triangulate_multiview(
         rms_px=rms,
         contributing_views=counts,
         authority=DERIVED,
+        detections_sha256=detections_digest(px, conf),
     )
