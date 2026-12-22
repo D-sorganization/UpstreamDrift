@@ -158,7 +158,10 @@ def test_synth_then_fit_recovers_trajectory(synth_pair_upper, sim_opts_short) ->
             method="SLSQP",
             maxiter=20,
             ftol=1e-9,
-            warm_start_scale=0.01,
+            # Bounds are +/-1000 N.m and ``gear="1"`` (#17073): 0.001 starts
+            # within +/-1 N.m, the near-linear regime of ``_small_truth``.
+            # At 0.01 SLSQP stalls in a local minimum near 4.4e-3.
+            warm_start_scale=0.001,
         ),
         rng_seed=42,
     )
