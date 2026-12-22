@@ -126,6 +126,23 @@ def test_quaternion_sign_alignment_needs_the_slice() -> None:
     assert "TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350" in _eval(ref, cand).reason_codes
 
 
+@pytest.mark.parametrize(
+    "field, bad",
+    [("engine_id", "bogus"), ("frame_id", "y_up_rh"), ("units", "mm")],
+)
+def test_submission_context_guards_are_isolated(field: str, bad: str) -> None:
+    with pytest.raises(g.LineageAdmissionContextError, match="engine/frame/units"):
+        replace(_sub("drake"), **{field: bad})
+
+
+@pytest.mark.parametrize(
+    "ref_engine, cand_engine", [("drake", "pinocchio"), ("mujoco", "mujoco")]
+)
+def test_engine_pair_guards_are_isolated(ref_engine: str, cand_engine: str) -> None:
+    with pytest.raises(g.LineageAdmissionContextError, match="reference/candidate"):
+        _eval(_sub(ref_engine), _sub(cand_engine))
+
+
 def test_evaluate_rejects_wrong_argument_types() -> None:
     sub = _sub("mujoco")
     with pytest.raises(TypeError):
