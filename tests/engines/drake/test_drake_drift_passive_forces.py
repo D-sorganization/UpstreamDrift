@@ -105,3 +105,64 @@ def test_undamped_drift_unchanged() -> None:
         _plant_velocity_dot(engine),
         atol=1e-10,
     )
+
+
+def _load_sprung():
+    """Return the damped pendulum with an added spring on ``upper_joint``."""
+    from pydrake.multibody.parsing import Parser
+    from pydrake.multibody.tree import RevoluteSpring
+
+    from src.engines.physics_engines.drake.python.drake_physics_engine import (
+        DrakePhysicsEngine,
+    )
+
+    engine = DrakePhysicsEngine(time_step=0.0)
+    Parser(engine.plant).AddModels(_URDF_DAMPED)
+    joint = engine.plant.GetJointByName("upper_joint")
+    engine.plant.AddForceElement(
+        RevoluteSpring(joint, nominal_angle=0.0, stiffness=12.0)
+    )
+    engine._ensure_finalized()
+    engine._is_initialized = True
+    engine.set_state(_Q, _V)
+    return engine
+
+
+def test_spring_enters_drift_and_static_rest_paths() -> None:
+    """A spring reaches drift and the static ``compute_zvbl``/``zvcf`` paths."""
+    engine = _load_sprung()
+
+    np.testing.assert_allclose(
+        engine.compute_drift_acceleration(),
+        _plant_velocity_dot(engine),
+        atol=1e-10,
+    )
+
+    ctx = engine.plant_context
+    engine.plant.SetPositions(ctx, _Q)
+    engine.plant.SetVelocities(ctx, np.zeros_like(_V))
+    derivatives = engine.plant.EvalTimeDerivatives(ctx)
+    at_rest = np.array(derivatives.get_generalized_velocity().CopyToVector())
+    np.testing.assert_allclose(engine.compute_zvbl(_Q), at_rest, atol=1e-10)
+    with pytest.warns(DeprecationWarning):
+        legacy = engine.compute_zvcf(_Q)
+    np.testing.assert_allclose(legacy, at_rest, atol=1e-10)
+    assert not np.allclose(legacy, _load(_URDF_DAMPED).compute_zvbl(_Q))
+
+
+def test_static_rest_path_uses_shared_passive_force_helper(monkeypatch) -> None:
+    """``compute_zvbl`` and drift build passive forces through one helper."""
+    from src.engines.physics_engines.drake.python import drake_physics_engine
+
+    engine = _load_sprung()
+    real = drake_physics_engine.passive_external_forces
+    calls = []
+
+    def spy(plant, context):
+        calls.append(context)
+        return real(plant, context)
+
+    monkeypatch.setattr(drake_physics_engine, "passive_external_forces", spy)
+    engine.compute_zvbl(_Q)
+
+    assert len(calls) == 1
