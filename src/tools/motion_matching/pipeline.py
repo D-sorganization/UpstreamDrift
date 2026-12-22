@@ -18,6 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.motion_matching.acceptance import (
+    ACCEPTED_STATUS,
+    REJECTED_STATUS,
+)
 from src.shared.python.motion_matching.execution import (
     assets,
     downswing as _downswing,
@@ -36,14 +40,17 @@ EXPORT_MJX_SCRIPT = Path(_mjx_export.__file__).resolve()
 
 
 def resolve_native_spec() -> Path:
+    """Return the path of the native geometry specification."""
     return assets.get_native_geometry_spec()
 
 
 def resolve_osim_model() -> Path:
+    """Return the path of the OpenSim model."""
     return assets.get_opensim_model()
 
 
 def resolve_candidate_spec() -> Path:
+    """Return the path of the candidate geometry specification."""
     return assets.get_candidate_geometry_spec()
 
 
@@ -92,6 +99,12 @@ def extract_five_metrics_and_acceptance(
 ) -> tuple[dict[str, Any], str]:
     """Extract standard five kinematic metrics and determine acceptance verdict.
 
+    The verdict is the receipt's own acceptance verdict (``acceptance.status``
+    and ``acceptance.is_physically_accepted``, written by
+    :func:`src.shared.python.motion_matching.acceptance.evaluate`), tightened by
+    the constrained-IK flags when the receipt carries them. A missing block is
+    unknown, never a pass.
+
     Returns:
         tuple of (metrics_dict, acceptance_verdict)
     """
@@ -104,12 +117,20 @@ def extract_five_metrics_and_acceptance(
             "inside_support_polygon_fraction"
         ),
     }
+    acceptance_status = summary.get("acceptance_status")
+    is_physically_accepted = summary.get("is_physically_accepted")
     is_qual = summary.get("is_qualified")
     converged = summary.get("all_frames_converged")
-    if is_qual is True and (converged is True or converged is None):
-        verdict = "PASSED"
-    elif is_qual is False or converged is False:
-        verdict = "REJECTED"
+    rejected = (
+        acceptance_status == REJECTED_STATUS
+        or is_physically_accepted is False
+        or is_qual is False
+        or converged is False
+    )
+    if rejected:
+        verdict = REJECTED_STATUS
+    elif acceptance_status == ACCEPTED_STATUS and is_physically_accepted is True:
+        verdict = ACCEPTED_STATUS
     else:
         verdict = "UNCLASSIFIED"
     return metrics, verdict
@@ -208,26 +229,32 @@ class MatchRequest:
 
     @property
     def allow_classical_fallback(self) -> bool:
+        """Return whether the classical fallback is allowed."""
         return self.allow_fallback
 
     @property
     def document_name(self) -> str:
+        """Return the name of the anthropometric model document."""
         return f"full_body_spec_anthro_{self.club}"
 
     @property
     def run_name(self) -> str:
+        """Return the requested run name, or the capture's default name."""
         return self.output_name or f"anthro_{self.capture}"
 
     @property
     def document_output_dir(self) -> Path:
+        """Return the directory that receives the model document."""
         return assets.resolve_output_root(self.output_root)
 
     @property
     def document_path(self) -> Path:
+        """Return the path of the model document."""
         return self.document_output_dir / f"{self.document_name}.json"
 
     @property
     def output_dir(self) -> Path:
+        """Return the output directory for this run."""
         root = self.document_output_dir
         if self.output_root is not None:
             return root / self.run_name
@@ -463,23 +490,34 @@ def summarise_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
 
     Precondition: the receipt carries ``address``, ``ik`` and ``dynamics``
     blocks as written by the driver. Postcondition: every value is a plain
-    float, bool or string; missing optional blocks read as ``None``.
+    float, bool or string; missing optional blocks read as ``None`` — never as
+    a qualification claim the receipt does not make.
     """
     for key in ("address", "ik", "dynamics"):
         if key not in receipt:
             raise ValueError(f"Receipt lacks the {key} block")
     backend = receipt.get("backend", "mujoco")
     constrained = receipt["ik"].get("constrained_ik") or {}
-    all_frames_converged = constrained.get("all_frames_converged", True)
-    is_qualified = constrained.get("is_qualified", True)
+    acceptance = receipt.get("acceptance")
+    acceptance = acceptance if isinstance(acceptance, Mapping) else {}
     address = receipt["address"].get("calibrated", {})
     com = address.get("centre_of_mass", {})
     dynamics = receipt["dynamics"]
     backswing = dynamics.get("backswing_to_1s", {})
     summary: dict[str, Any] = {
         "backend": backend,
-        "is_qualified": is_qualified,
-        "all_frames_converged": all_frames_converged,
+        "is_qualified": constrained.get("is_qualified"),
+        "all_frames_converged": constrained.get("all_frames_converged"),
+        "acceptance_status": acceptance.get("status"),
+        "is_physically_accepted": acceptance.get("is_physically_accepted"),
+        "acceptance_qualification_note": acceptance.get("qualification_note"),
+        "failed_gates": sorted(
+            gate["name"]
+            for gate in (acceptance.get("gates") or ())
+            if isinstance(gate, Mapping)
+            and gate.get("status") == "failed"
+            and isinstance(gate.get("name"), str)
+        ),
         "capture": receipt.get("capture"),
         "club": (receipt.get("club") or {}).get("name"),
         "address_marker_rms_mm": _mm(address.get("marker_rms_m")),
@@ -509,6 +547,23 @@ def summarise_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
 
 def _mm(value: Any) -> float | None:
     return None if value is None else round(float(value) * 1e3, 1)
+
+
+def acceptance_report_lines(summary: Mapping[str, Any], verdict: str) -> list[str]:
+    """The acceptance verdict, the receipt's own status, its note and failed gates."""
+    lines = [f"Acceptance: {verdict}"]
+    receipt_status = summary.get("acceptance_status")
+    if receipt_status is None:
+        lines.append("Receipt acceptance: not recorded")
+    elif receipt_status != verdict:
+        lines.append(f"Receipt acceptance: {receipt_status}")
+    note = summary.get("acceptance_qualification_note")
+    if note:
+        lines.append(f"Note: {note}")
+    failed = tuple(summary.get("failed_gates") or ())
+    if failed:
+        lines.append("Failed gates: " + ", ".join(failed))
+    return lines
 
 
 def read_summary(output_dir: Path) -> dict[str, Any]:
@@ -556,6 +611,7 @@ class ClubOnlyMatchRequest:
 
     @property
     def source_kind(self) -> str:
+        """Return the source kind of this request."""
         return "club_only_excel"
 
     def to_session(self) -> Any:

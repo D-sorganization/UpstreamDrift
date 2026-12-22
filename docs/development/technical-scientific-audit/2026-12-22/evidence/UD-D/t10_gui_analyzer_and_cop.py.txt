@@ -1,0 +1,27 @@
+"""UD-D checks: (a) Pinocchio GUI InducedAccelerationAnalyzer vs adapter on a damped model; (b) COP-RMS vacuous pass."""
+import warnings; warnings.simplefilter("ignore")
+import numpy as np, importlib.util, sys
+from pathlib import Path
+import pinocchio as pin
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+from src.engines.physics_engines.pinocchio.python.pinocchio_golf.induced_acceleration import InducedAccelerationAnalyzer
+np.set_printoptions(precision=6, suppress=True)
+urdf = Path(__file__).with_name("dp_damped.urdf").read_text()
+q = np.array([0.7, -0.4]); v = np.array([2.0, -3.0]); tau = np.array([1.5, -0.7])
+pe = PinocchioPhysicsEngine(); pe.load_from_string(urdf, "urdf"); pe.set_state(q, v)
+an = InducedAccelerationAnalyzer(pe.model, pe.model.createData())
+cf = an.compute_counterfactuals(q, v)
+print("(a) GUI analyzer 'ztcf_accel'  ", cf["ztcf_accel"], " adapter compute_ztcf", pe.compute_ztcf(q, v))
+print("    GUI analyzer 'zvcf_torque' ", cf["zvcf_torque"], "[N*m] = g(q)", pin.computeGeneralizedGravity(pe.model, pe.model.createData(), q))
+print("    SPEC §4 ZVCF = M^-1 tau     ", np.linalg.solve(pe.compute_mass_matrix(), tau), "[rad/s^2]")
+comp = an.compute_components(q, v, tau)
+print("    GUI 'total'                ", comp["total"], " damped plant truth", pe.compute_drift_acceleration() + pe.compute_control_acceleration(tau))
+# (b)
+p = "<checkouts>/UpstreamDrift/src/shared/python/physics/cross_engine_parity_contract.py"
+spec = importlib.util.spec_from_file_location("cepc", p); m = importlib.util.module_from_spec(spec); sys.modules["cepc"] = m
+try:
+    spec.loader.exec_module(m)
+    import inspect
+    print("(b) signature:", str(inspect.signature(m.evaluate_cross_engine_parity))[:300])
+except Exception as e:
+    print("(b) could not load module standalone:", type(e).__name__, str(e)[:200])

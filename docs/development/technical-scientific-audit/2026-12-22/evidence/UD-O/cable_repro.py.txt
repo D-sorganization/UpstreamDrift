@@ -1,0 +1,33 @@
+"""UD-O repro: Cable bending force sign, momentum conservation, get_tension."""
+import numpy as np
+from src.research.deformable.objects import Cable, MaterialProperties
+
+mat = MaterialProperties(youngs_modulus=1e6, density=1000.0, damping=0.0)
+
+# --- (a) bending force direction on a 3-node "V" at rest length -------------
+h = 0.2
+mesh = np.array([[-1.0, 0.0, 0.0], [0.0, h, 0.0], [1.0, 0.0, 0.0]])
+cab = Cable(mesh, mat)          # rest lengths taken from this bent shape -> zero stretch force
+f = cab.compute_internal_forces()
+print("(a) internal forces on bent, unstretched cable:\n", f)
+print("    middle node sits at y=+%.1f above the chord; force_y on middle = %+.3f" % (h, f[1, 1]))
+print("    (restoring force must point toward the chord, i.e. negative y)")
+print("    sum of internal forces (must be 0 by Newton III):", f.sum(axis=0))
+
+# --- (b) get_tension on a uniformly stretched straight cable -----------------
+for n in (5, 11, 101):
+    rest = np.column_stack([np.linspace(0, 1, n), np.zeros(n), np.zeros(n)])
+    c = Cable(rest, mat)
+    c.set_node_positions(rest * np.array([1.01, 1, 1]))   # 1 % uniform strain
+    print("(b) n=%3d nodes: get_tension()=%.3f ; true uniform tension E*strain = %.1f" % (
+        n, c.get_tension(), 1e6 * 0.01))
+
+# --- (c) dynamic check: free bent cable, no gravity contribution to x/y momentum
+c = Cable(mesh, mat)
+c._rest_mesh = mesh.copy()
+p0 = (c.get_node_velocities()).sum(axis=0)
+ymid = [c.mesh[1, 1] - 0.5 * (c.mesh[0, 1] + c.mesh[2, 1])]
+for _ in range(20):
+    c.step(1e-4)
+    ymid.append(c.mesh[1, 1] - 0.5 * (c.mesh[0, 1] + c.mesh[2, 1]))
+print("(c) middle-node height above chord over 20 steps of 0.1 ms: start %.5f -> end %.5f" % (ymid[0], ymid[-1]))

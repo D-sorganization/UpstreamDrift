@@ -1,0 +1,46 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np, pinocchio as pin
+from src.shared.python.spatial_algebra import (crm, crf, xtrans, inv_xtrans, xlt, xrot, mcI, transform_spatial_inertia)
+from src.shared.python.spatial_algebra.pose6dof.pose import Pose6DOF
+from src.shared.python.spatial_algebra.pose6dof.transform import Transform6DOF
+np.set_printoptions(precision=4, suppress=True)
+rng = np.random.default_rng(3)
+# Featherstone order here is [angular; linear]; pinocchio Motion order is [linear; angular]
+P = np.block([[np.zeros((3, 3)), np.eye(3)], [np.eye(3), np.zeros((3, 3))]])
+worst = dict(crm=0, crf=0, xtrans=0, inv=0, mcI=0)
+for _ in range(200):
+    M = pin.SE3.Random(); R, p = M.rotation, M.translation        # body->world rotation, body origin in world
+    v = rng.normal(size=6); w = rng.normal(size=6)
+    mv = pin.Motion(v[3:], v[:3]); mw = pin.Motion(w[3:], w[:3])
+    worst["crm"] = max(worst["crm"], np.abs(crm(v) @ w - P @ mv.cross(mw).vector).max())
+    f = pin.Force(w[3:], w[:3])
+    worst["crf"] = max(worst["crf"], np.abs(crf(v) @ w - P @ mv.cross(f).vector).max())
+    X_world_to_body = P @ M.inverse().toActionMatrix() @ P            # motion transform world coords -> body coords
+    X_body_to_world = P @ M.toActionMatrix() @ P
+    worst["xtrans"] = max(worst["xtrans"], np.abs(xtrans(R.T, p) - X_world_to_body).max())
+    worst["inv"] = max(worst["inv"], np.abs(inv_xtrans(R.T, p) - X_body_to_world).max())
+    m = rng.uniform(0.5, 3); c = rng.normal(size=3); A = rng.normal(size=(3, 3)); Ic = A @ A.T + np.eye(3)
+    I6 = mcI(m, c, Ic); Ipin = pin.Inertia(m, c, Ic).matrix()
+    worst["mcI"] = max(worst["mcI"], np.abs(I6 - P @ Ipin @ P).max())
+print("kernel vs pinocchio (max abs err):", {k: float(f"{x:.2e}") for k, x in worst.items()})
+
+# Pose6DOF / Transform6DOF.to_spatial_transform
+pose = Pose6DOF(position=[0.3, -0.2, 0.5], euler_angles=[0.4, -0.3, 0.9])
+R, p = pose.rotation_matrix, pose.position
+M = pin.SE3(R, p)
+X = pose.to_spatial_transform()
+print("Pose6DOF.to_spatial_transform vs world->body action:", np.abs(X - P @ M.inverse().toActionMatrix() @ P).max())
+print("Pose6DOF.to_spatial_transform vs body->world action:", np.abs(X - P @ M.toActionMatrix() @ P).max())
+T = Transform6DOF.from_pose(pose)
+print("Transform6DOF.to_spatial_transform same matrix:", np.allclose(T.to_spatial_transform(), X))
+# physical check: body rotating about its own origin with unit angular velocity about body z, expressed in body coords
+v_body = np.array([0, 0, 1.0, 0, 0, 0])
+v_world_true = P @ M.act(pin.Motion(np.zeros(3), np.array([0, 0, 1.0]))).vector
+print(" true twist in world coords [w; v_O]:", v_world_true)
+print(" X @ v_body                         :", X @ v_body)
+print(" X^-1 @ v_body                      :", np.linalg.solve(X, v_body))
+# compose order
+a = Pose6DOF([1, 0, 0], [0, 0, np.pi/2]); b = Pose6DOF([0, 2, 0], [0, 0, 0])
+print("Pose6DOF a.compose(b).position       :", a.compose(b).position)
+print("Transform6DOF a.compose(b).translation:", Transform6DOF.from_pose(a).compose(Transform6DOF.from_pose(b)).translation)

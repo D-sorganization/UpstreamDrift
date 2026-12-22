@@ -1,0 +1,49 @@
+"""UD-N: do the recorded preset residual literals reproduce?  Are Broadie tables internally consistent?"""
+import time, math
+import numpy as np
+from src.shared.python.putting_analytics import calibration as cal
+from src.shared.python.putting_analytics.make_rate_reference import reference_table
+
+for n, seed in ((1000, 0), (4000, 0), (4000, 7)):
+    t0 = time.time()
+    print(f"-- FitSettings(n={n}, seed={seed})")
+    for key, p in cal.CALIBRATED_PRESETS.items():
+        table = reference_table(p.source_id, p.target_group)
+        c = cal.compare_seeded(p.profile, table, cal.FitSettings(n=n, seed=seed))
+        rec = np.array(p.residuals_pct); got = np.array(c.residuals_pct)
+        print(f"{key:8s} recorded rms {p.rms_error_pct:.2f} | recomputed rms {c.rms_error_pct:.2f} | rms of recorded residual literals {math.sqrt(np.mean(rec**2)):.2f} | max |recorded-recomputed residual| {np.max(np.abs(rec-got)):.2f}")
+    print(f"   ({time.time()-t0:.1f}s)")
+
+b = reference_table("broadie_2014", "pga_tour")
+print("broadie_2014 make-rate table points:", [(pt.distance_ft if hasattr(pt,'distance_ft') else pt) for pt in getattr(b, 'points', [])][:3], "...")
+E = cal.BROADIE_2014_TOUR_EXPECTED_PUTTS
+import json, pathlib
+raw = json.loads(pathlib.Path("src/shared/python/putting_analytics/data/make_rates.json").read_text())
+def find(o):
+    if isinstance(o, dict):
+        if "broadie_2014" in o: return o["broadie_2014"]
+        for v in o.values():
+            r = find(v)
+            if r is not None: return r
+    if isinstance(o, list):
+        for v in o:
+            if isinstance(v, dict) and v.get("source_id") == "broadie_2014": return v
+            r = find(v)
+            if r is not None: return r
+    return None
+src = find(raw)
+rows = None
+def find_rows(o):
+    if isinstance(o, dict):
+        if "pga_tour" in o and isinstance(o["pga_tour"], list): return o["pga_tour"]
+        for v in o.values():
+            r = find_rows(v)
+            if r is not None: return r
+    return None
+rows = dict((float(d), float(p)) for d, p in find_rows(src))
+print("distance_ft  E[putts] (expected_putts.py)  one-putt % (make_rates.json)  lower bound 2-p   violation")
+for d, e in zip(E.distances_ft, E.values):
+    p = rows.get(float(d))
+    if p is None: continue
+    lb = 2 - p/100
+    print(f"{d:6.0f}       {e:.2f}                      {p:5.1f}                         {lb:.2f}            {'YES (E < 2-p => P(3-putt) < 0)' if e < lb - 1e-9 else ''}")
