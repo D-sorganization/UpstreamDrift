@@ -1,0 +1,39 @@
+"""UD-Q repro: the design-manual governance gate accepts registry content that
+does not correspond to anything in the tree. Operates on in-memory copies only."""
+import copy, json, sys
+from pathlib import Path
+ROOT = Path("<checkouts>/UpstreamDrift")
+sys.path.insert(0, str(ROOT))
+from scripts.check_design_manual_governance import (
+    verify_calculation_registry, DesignManualGovernanceError)
+
+reg = json.loads((ROOT / "manuals/upstreamdrift/calculation-registry.json").read_text())
+
+def attempt(label, mutated):
+    try:
+        n = verify_calculation_registry(mutated)
+        print(f"PASS  ({n} calculations)  <- {label}")
+    except DesignManualGovernanceError as e:
+        print(f"FAIL  {e}  <- {label}")
+
+attempt("registry as committed", reg)
+
+m = copy.deepcopy(reg)
+for c in m["calculations"]:
+    c["manual_chapter"] = "this/chapter/does/not/exist.qmd"
+    c["implementation_paths"] = ["src/no/such/module.py"]
+    c["notation_symbol_ids"] = ["not-a-symbol"]
+    c["affinedrift_theory_url"] = "https://affinedrift.com/404"
+attempt("every chapter, implementation path, symbol and theory URL replaced by nonexistent values", m)
+
+m = copy.deepcopy(reg)
+m["release_status"] = "approved"; m["blockers"] = []; m["inventory_commit"] = "0" * 40
+attempt("release_status=approved, blockers emptied, inventory_commit=000..0, all six calcs still evidence_class=provisional", m)
+
+m = copy.deepcopy(reg)
+m["release_status"] = "approved"; m["blockers"] = []; m["inventory_commit"] = "0" * 40
+m["calculations"] = [{
+    "id": "X", "title": "X", "owner": "nobody", "evidence_class": "made-up",
+    "manual_chapter": "nowhere", "implementation_paths": ["nowhere.py"],
+    "notation_symbol_ids": ["x"], "affinedrift_theory_url": "http://evil.example/?affinedrift.com"}]
+attempt("approved registry with one fabricated calculation and a non-AffineDrift URL containing the substring", m)

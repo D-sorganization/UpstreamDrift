@@ -1,0 +1,23 @@
+"""Report-package manifest: does a 'done' job whose output was never produced/hashed verify as OK?"""
+import json, tempfile
+from pathlib import Path
+from src.tools.swing_report_package import manifest_verify as mv
+from src.tools.swing_report_package.regenerate_and_loadback import regenerate_from_manifest
+root = Path(tempfile.mkdtemp(dir="<audit-workdir>/UD-H"))
+h = "ab" * 32
+base = {"manifest_schema_version": 1, "kind": "release", "swing": "driver",
+        "run": {k: h for k in ("run_id", "model_definition_hash", "subject_profile_hash", "match_artifact_hash")},
+        "tensor_hash": h, "settings_hash": h, "exporter_code_hash": h,
+        "git": {"commit": "not-a-commit", "dirty": False}, "phases": []}
+cases = {
+    "no jobs, no artifacts": {**base, "jobs": [], "artifacts": []},
+    "keys 'jobs'/'artifacts' absent": dict(base),
+    "job 'done', output file absent and unhashed": {**base, "artifacts": [],
+        "jobs": [{"key": "video/face_on", "status": "done", "outputs": ["video/face_on.mp4"]}]},
+}
+for name, m in cases.items():
+    v = mv.verify_manifest(m, root)
+    (root / "manifest.json").write_text(json.dumps(m))
+    r = regenerate_from_manifest(root, release=True)
+    print(f"{name:45s} verify: {v.label} exit {v.exit_code} issues {[i.code for i in v.issues]} | regenerate(release): {r.status} exit {r.exit_code}")
+print("files in package folder:", sorted(p.name for p in root.iterdir()))

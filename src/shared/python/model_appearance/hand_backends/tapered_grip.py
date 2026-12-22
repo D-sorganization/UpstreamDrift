@@ -88,12 +88,23 @@ def tapered_grip_radius(z: float | Array, profile: TaperedGripProfile) -> Array:
     return radius
 
 
-def tapered_grip_distance(points: Array, profile: TaperedGripProfile) -> Array:
-    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface."""
+def tapered_grip_distance(
+    points: Array, profile: TaperedGripProfile, radius_offset_m: float = 0.0
+) -> Array:
+    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface.
+
+    ``radius_offset_m`` grows (positive) or shrinks (negative) the profile's
+    radius everywhere, keeping its shape; a solver anchors an arbitrary grip
+    radius to the profile with it. Preconditions: ``points`` an ``(N, 3)``
+    array; ``radius_offset_m`` finite.
+    """
+    offset = float(radius_offset_m)
+    if not math.isfinite(offset):
+        raise ValueError("radius_offset_m must be finite")
     pts = _validate_points(points)
     radius, slope = _radius_and_slope(pts[:, 2], profile)
     slant = np.hypot(1.0, slope)
-    return (np.hypot(pts[:, 0], pts[:, 1]) - radius) / slant
+    return (np.hypot(pts[:, 0], pts[:, 1]) - (radius + offset)) / slant
 
 
 def tapered_grip_gradient(points: Array, profile: TaperedGripProfile) -> Array:

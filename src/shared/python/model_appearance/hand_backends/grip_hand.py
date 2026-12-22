@@ -8,7 +8,7 @@ the thumb's press. Appearance only.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,6 +22,7 @@ from src.shared.python.model_appearance.hand_backends.pose_kinematics import (
 )
 from src.shared.python.model_appearance.hand_backends.posing import (
     FlatHandLandmarks,
+    ManyPosesHand,
 )
 from src.shared.python.model_appearance.hand_backends.skinned_settings import (
     SkinnedHumanSettings,
@@ -37,9 +38,11 @@ _SEGMENTS = ("prox", "mid", "dist")
 _EYE3 = np.eye(3)
 #: Virtual hinge at the thumb base that presses the thumb onto the grip.
 THUMB_PRESS = "thumb_press"
+#: Rotations kept, each for a bone and its angles, before they are dropped.
+_TURNS_KEPT = 4096
 
 
-class _GripHand:
+class _GripHand(ManyPosesHand):
     """A sized right hand that the shared posing module can curl.
 
     Hinge angles are anatomical flexion (0 = straight digit). ``fixed`` holds
@@ -53,7 +56,13 @@ class _GripHand:
         self.press_axis = np.array([1.0, 0.0, 0.0])
         self._index = {name: i for i, name in enumerate(asset.bone_names)}
         self._pose = PoseKinematics(asset)
-        self._kept: list[tuple] = [(None,)] * len(self._index)
+        # Kept between poses, see ``_settle``: what rotations are made of, the
+        # rotations by angle, and the last pose with its rotations by bone.
+        self._made_of: tuple[list, tuple] | None = None
+        self._turns: dict[tuple, Array | None] = {}
+        self._posed: dict[str, float] | None = None
+        self._turned: list[Array | None] = []
+        self._offsets: list[Array | None] = []
         self._segment: dict[str, NDArray[np.int64]] = {}
         self.fixed: dict[str, Array] = self._adduction()
         # Rigid moves applied to a bone before its own rotation (palm cup).
@@ -76,6 +85,7 @@ class _GripHand:
         return out
 
     def direction(self, bone: str) -> Array:
+        """Unit vector along ``bone`` at rest, from its head to its tail."""
         i = self.asset.bone_index(bone)
         d = self.asset.bone_tails[i] - self.asset.bone_heads[i]
         return d / np.linalg.norm(d)
@@ -120,25 +130,53 @@ class _GripHand:
         return out
 
     def rotations(self, angles: Mapping[str, float]) -> dict[str, Array]:
+        """The rotation of each bone that ``angles`` or a fixed move turns."""
         every = ((name, self._rotation(name, angles)) for name in self._index)
         return {name: rotation for name, rotation in every if rotation is not None}
 
+    def _settle(self) -> None:
+        """Drop the rotations kept if anything but an angle that they are made
+        of has been replaced (matrices are never changed in place)."""
+        made_of = (
+            *self.fixed.items(),
+            *self.side.items(),
+            *self._side_axis.items(),
+            *self.offsets.items(),
+            ("", self.press_axis),
+        )
+        # ``made_of`` is kept as well, so that no identity is used again.
+        same = [(name, id(part)) for name, part in made_of]
+        if self._made_of is None or self._made_of[0] != same:
+            self._made_of = same, made_of
+            self._turns, self._posed = {}, None
+            self._offsets = [self.offsets.get(name) for name in self._index]
+        elif len(self._turns) > _TURNS_KEPT:
+            self._turns = {}
+
+    def _turn(self, name: str, angles: Mapping[str, float]) -> Array | None:
+        """:meth:`_rotation`, made once for each angle since :meth:`_settle`."""
+        pressed = angles.get(THUMB_PRESS) if name == "thumb_meta" else None
+        key = (name, angles.get(name), pressed)
+        if key not in self._turns:
+            self._turns[key] = self._rotation(name, angles)
+        return self._turns[key]
+
+    @staticmethod
+    def _changed(poses: Iterable[Mapping[str, float]], last: Mapping) -> set[str]:
+        """The bones that an angle differing from ``last`` in a pose turns."""
+        changed = {k for pose in poses for k, _ in pose.items() ^ last.items()}
+        return changed | {"thumb_meta"} if THUMB_PRESS in changed else changed
+
     def _world(self, angles: Mapping[str, float]) -> Array:
-        """Forward kinematics, in an array that the next pose overwrites. A
-        bone's rotation is made again only when an angle or a matrix it is
-        made of has changed (matrices are replaced, never changed in place)."""
-        get, fixed, side = angles.get, self.fixed.get, self.side.get
-        axes, kept = self._side_axis.get, self._kept
-        press = (get(THUMB_PRESS), id(self.press_axis))
-        rotations = []
-        for i, name in enumerate(self._index):
-            parts = (fixed(name), axes(name), self.press_axis)
-            thumb = press if name == "thumb_meta" else None
-            key = (get(name), side(name), thumb, id(parts[0]), id(parts[1]))
-            if kept[i][0] != key:  # ``parts`` are kept so that no id is reused
-                kept[i] = (key, self._rotation(name, angles), parts)
-            rotations.append(kept[i][1])
-        return self._pose.world(rotations, [self.offsets.get(n) for n in self._index])
+        """Forward kinematics, in an array that the next pose overwrites."""
+        self._settle()
+        if self._posed is None:
+            self._turned = [self._turn(name, angles) for name in self._index]
+        else:
+            for name in self._changed((angles,), self._posed) & self._index.keys():
+                self._turned[self._index[name]] = self._turn(name, angles)
+        self._posed = dict(angles)
+        return self._pose.world(self._turned, self._offsets)
 
     def transforms(self, angles: Mapping[str, float]) -> Array:
         """Forward kinematics; equal to ``skinning.bone_transforms`` of
@@ -153,13 +191,32 @@ class _GripHand:
         local = self._pose.skinned(self._world(angles), ids)
         return local @ self.placement[:3, :3].T + self.placement[:3, 3]
 
+    def points_of(
+        self,
+        poses: Sequence[Mapping[str, float]],
+        ids: NDArray[np.int64] | None = None,
+    ) -> Array:
+        """``(K, N, 3)``: :meth:`points` of each pose, bit for bit. What the
+        poses share is posed once, so it is meant for poses that differ in a
+        few joints."""
+        shared = self._world(poses[0])
+        varied = {
+            self._index[name]: [self._turn(name, pose) for pose in poses]
+            for name in self._changed(poses[1:], poses[0]) & self._index.keys()
+        }
+        worlds = self._pose.worlds(shared, varied, self._offsets, len(poses))
+        local = self._pose.skinned(worlds, ids)
+        return local @ self.placement[:3, :3].T + self.placement[:3, 3]
+
     def segment_ids(self, bone: str) -> NDArray[np.int64]:
+        """The skin led by ``bone``; by the free thumb for its press."""
         if bone not in self._segment:
             names = ("thumb_prox", "thumb_dist") if bone == THUMB_PRESS else (bone,)
             self._segment[bone] = self.asset.dominant_vertex_ids(names)
         return self._segment[bone]
 
     def moved_ids(self, bone: str) -> NDArray[np.int64]:
+        """The skin that turning ``bone`` moves, with all below it."""
         if bone not in self._moved:
             root = "thumb_meta" if bone == THUMB_PRESS else bone
             names = [self.asset.bone_names[i] for i in self.asset.descendants(root)]

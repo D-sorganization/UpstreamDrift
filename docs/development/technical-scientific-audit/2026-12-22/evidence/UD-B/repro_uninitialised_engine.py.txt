@@ -1,0 +1,16 @@
+import _golfer_env  # noqa   (vendor/ud-tools is empty in this checkout; double_pendulum_golf is NOT importable)
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.engines.physics_engines.pendulum.python import golf_swing_physics_engine as g
+print("_TOOLS_PACKAGE_ROOT:", g._TOOLS_PACKAGE_ROOT, "exists:", g._TOOLS_PACKAGE_ROOT.exists())
+eng = g.GolfSwingPendulumEngine()
+print("is_available():", eng.is_available(), " _is_initialized:", eng._is_initialized)
+caps = eng.get_capabilities()
+print("capabilities: mass_matrix=%s inverse_dynamics=%s forward_sim=%s" % (caps.mass_matrix, caps.inverse_dynamics, caps.forward_sim))
+eng.set_state(np.array([1.0, 0.5]), np.array([3.0, -2.0]))
+print("compute_mass_matrix():\n", eng.compute_mass_matrix())
+print("compute_bias_forces():", eng.compute_bias_forces(), " compute_gravity_forces():", eng.compute_gravity_forces())
+print("compute_inverse_dynamics([10, 5]):", eng.compute_inverse_dynamics(np.array([10.0, 5.0])))
+print("compute_drift_acceleration():", eng.compute_drift_acceleration(), " compute_control_acceleration([10,5]):", eng.compute_control_acceleration(np.array([10.0, 5.0])))
+t0 = eng.get_time(); eng.step(0.01); print("step(0.01): time %s -> %s, state %s" % (t0, eng.get_time(), eng.get_state()))
+print("clubhead_speed():", eng.clubhead_speed(), " total_energy():", eng.total_energy(), " forward_kinematics():", eng.forward_kinematics())

@@ -1,0 +1,11 @@
+import warnings; warnings.simplefilter("ignore")
+import mujoco
+import src.engines.physics_engines.mujoco.pendulum_models_xml as p
+import src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.models_pendulum as mp
+for mod in (p, mp):
+    for n, v in vars(mod).items():
+        if isinstance(v, str) and "<mujoco" in v:
+            opt = [l.strip() for l in v.splitlines() if "<option" in l][0][:110]
+            try: mujoco.MjModel.from_xml_string(v); res = "compiles"
+            except Exception as e: res = "FAIL: " + str(e).splitlines()[0]
+            print(f"{mod.__name__.rsplit('.',1)[-1]}.{n}: {res} | {opt}")

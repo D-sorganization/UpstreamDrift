@@ -2,10 +2,13 @@
   "method": "zatsiorsky_seluyanov_1985",
   "table_kind": "coarse_eight_class",
   "citation": "Zatsiorsky, V.M. & Seluyanov, V.N. (1985). Estimation of the mass and inertia characteristics of the human body by means of the best predictive regression equations. In: Biomechanics IX-B (Winter et al., eds.), Human Kinetics, pp. 233-239.",
+  "trunk_part_inertia_source": "de Leva 1996 Table 4 UPT/MPT/LPT (male). Zatsiorsky-Seluyanov (1985) publishes no interior trunk-part radii, so thorax, lumbar and pelvis borrow the de Leva part rows, scaled to the model part lengths.",
   "segments": {
     "head": {
       "mass_ratio": 0.0694,
       "length_ratio": 0.1395,
+      "endpoints": "VERT-CERV",
+      "published_length_ratio": 0.139518,
       "com_proximal_ratio": 0.5002,
       "gyration_radii": {
         "sagittal": 0.303,
@@ -16,6 +19,8 @@
     "trunk": {
       "mass_ratio": 0.4346,
       "length_ratio": 0.328,
+      "endpoints": "SUPR-MIDH",
+      "published_length_ratio": 0.328,
       "com_proximal_ratio": 0.5138,
       "gyration_radii": {
         "sagittal": 0.328,
@@ -26,6 +31,8 @@
     "upper_arm": {
       "mass_ratio": 0.0271,
       "length_ratio": 0.186,
+      "endpoints": "SJC-EJC",
+      "published_length_ratio": 0.186,
       "com_proximal_ratio": 0.5772,
       "gyration_radii": {
         "sagittal": 0.285,
@@ -36,6 +43,8 @@
     "forearm": {
       "mass_ratio": 0.0162,
       "length_ratio": 0.146,
+      "endpoints": "EJC-WJC",
+      "published_length_ratio": 0.146,
       "com_proximal_ratio": 0.4574,
       "gyration_radii": {
         "sagittal": 0.276,
@@ -46,16 +55,20 @@
     "hand": {
       "mass_ratio": 0.0061,
       "length_ratio": 0.108,
-      "com_proximal_ratio": 0.79,
+      "endpoints": "WJC-DAC3",
+      "published_length_ratio": 0.107926,
+      "com_proximal_ratio": 0.3624,
       "gyration_radii": {
-        "sagittal": 0.628,
-        "transverse": 0.513,
-        "longitudinal": 0.401
+        "sagittal": 0.288,
+        "transverse": 0.235,
+        "longitudinal": 0.184
       }
     },
     "thigh": {
       "mass_ratio": 0.1416,
       "length_ratio": 0.245,
+      "endpoints": "HJC-KJC",
+      "published_length_ratio": 0.245,
       "com_proximal_ratio": 0.4095,
       "gyration_radii": {
         "sagittal": 0.329,
@@ -66,6 +79,8 @@
     "shank": {
       "mass_ratio": 0.0433,
       "length_ratio": 0.246,
+      "endpoints": "KJC-SPHY",
+      "published_length_ratio": 0.246,
       "com_proximal_ratio": 0.4459,
       "gyration_radii": {
         "sagittal": 0.255,
@@ -76,6 +91,8 @@
     "foot": {
       "mass_ratio": 0.0137,
       "length_ratio": 0.152,
+      "endpoints": "HEEL-TTIP",
+      "published_length_ratio": 0.152,
       "com_proximal_ratio": 0.4415,
       "gyration_radii": {
         "sagittal": 0.257,

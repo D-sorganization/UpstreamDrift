@@ -142,8 +142,10 @@ Targets of a hand live in `skinned_targets.py`.
   (`owner_lead_below_cap_edge_m`) so the butt stands 5 mm proud of the heel;
   the heel pad's nearest skin is 6.3 mm off the grip (ratchet 7 mm).
   `correctives.palm_pad.reach_m` stops at 13 mm: 14 mm fails the palm-cup
-  test and 14.5 mm exceeds the 8 mm corrective shift limit. The evidence
-  has a fifth view, `golfer` (`evidence_settings.json`).
+  test and 14.5 mm exceeds the 8 mm corrective shift limit. Since 2026-12-21
+  (#15278) it is 18 mm with `max_shift_m` 6 mm and `pair.palm_fold.offset_m`
+  2 mm, which keeps both limits: trail open space median 8.73 to 8.06 mm. The
+  evidence has a fifth view, `golfer` (`evidence_settings.json`).
 - A tighter grip with the fingertips under the lead thumb's pad is open.
   `squeeze.finger_depth_m` is not the lever: 3 mm moves the ring fingertip
   away, 3.3 mm puts skin 4 mm inside the grip, 4 mm puts finger bone inside

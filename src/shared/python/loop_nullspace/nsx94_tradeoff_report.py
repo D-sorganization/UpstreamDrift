@@ -12,6 +12,16 @@ Every entry also carries the qualification of each frame its engine swept, so
 a frame whose reserves carry the load is flagged ``NOT_QUALIFIED`` with the
 reasons instead of being dropped from the evidence.
 
+:func:`validate_tradeoff_report` binds each row to the one fixture its engine's
+producer builds: an ``opensim`` row must be the constructed Millard elbow and a
+``myosuite`` row the pinned ``myoelbow_1dof6muscles``, exactly once per engine.  A
+published model, a stand-in or a hand-edited fixture name therefore fails closed
+instead of passing as that engine's evidence.  The ``opensim`` row's model hash
+and engine version are recorded only when an OpenSim 4.6 host regenerates it, so
+its identity here is the declared construction, not a file digest.  It also
+re-derives the trade-off from each row's own numbers: the stored monotonicity
+flags are cross-checked, never trusted.
+
 :func:`validate_closed_loop_variance` re-derives a serialised variance curve's
 shape and requires the U-curve; only synthetic loops are checked so far, and the
 committed engine evidence makes no closed-loop variance claim.
@@ -24,6 +34,7 @@ import json
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +75,7 @@ DEFAULT_EVIDENCE_PATH = (
 )
 _SCHEMA = "nsx94_cocontraction_tradeoff/v1"
 _REQUIRED_ENGINES = frozenset({"opensim", "myosuite"})
+_OPENSIM_FIXTURE = "constructed-millard-elbow"
 _KAPPA = 0.05
 _DT = 1e-3
 _N_LEVELS = 7
@@ -76,12 +88,28 @@ _MYOSUITE_FLEXION_RAD = 1.0
 _MYOSUITE_FIXTURE = "pinned-myoelbow-1dof6muscles"
 _MYOSUITE_ELBOW = Path("elbow") / "myoelbow_1dof6muscles.xml"
 _SHA256_HEX_LEN = 64
+# One fixture per engine: the model the engine's producer actually builds.  A row
+# from any other fixture -- a published model, a stand-in, a hand-edited name -- is
+# not evidence for that engine, so the validator refuses it (R11, no silent
+# fallback).  The ``opensim`` row's model hash and engine version are recorded only
+# on regeneration by an OpenSim 4.6 host; until then its identity is the declared
+# construction below.
+_ENGINE_FIXTURES = {"opensim": _OPENSIM_FIXTURE, "myosuite": _MYOSUITE_FIXTURE}
 # Frames the pinned elbow was exercised at by #13717: the two computed ones and
 # the 200 N m frame where the reserve carries the load.
 _MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
 # The constructed Millard elbow has only been generated on an OpenSim 4.6 host,
 # so its accounting stays at the reported frame until that host regenerates it.
 _OPENSIM_ACCOUNTING_TORQUES_NM = (_OPENSIM_TORQUE_NM,)
+# The frames each engine's producer sweeps.  The committed accounting must
+# cover exactly these: a dropped NOT_QUALIFIED frame or an invented one is not
+# evidence for that engine.
+_ENGINE_ACCOUNTING_TORQUES_NM = {
+    "opensim": _OPENSIM_ACCOUNTING_TORQUES_NM,
+    "myosuite": _MYOSUITE_ACCOUNTING_TORQUES_NM,
+}
+_NOISE_TRACE = "joint_torque_noise_variance_N2m2"
+_STIFFNESS_TRACE = "joint_stiffness_trace_Nm_per_rad"
 _ACCOUNTING_STATUSES = frozenset({"COMPUTED", "NOT_QUALIFIED"})
 # Both mechanisms the U-curve needs (M1 noise rises, M3 stiffness falls).
 _VARIANCE_MECHANISMS = frozenset(
@@ -113,6 +141,12 @@ def _finite_number(value: object, message: str) -> float:
     if not math.isfinite(number):
         raise ValueError(message)
     return number
+
+
+def _finite_list(value: object, name: str) -> list[float]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{name} must be a non-empty list of numbers")
+    return [_finite_number(item, f"{name} must hold finite numbers") for item in value]
 
 
 def _positive_finite_torque(value: object, message: str) -> float:
@@ -170,8 +204,8 @@ def _entry_from_sweep(
         "index_name": sweep.index_name,
         "levels": sweep.levels.tolist(),
         "torque_residual_max": float(np.max(sweep.torque_residual)),
-        "joint_torque_noise_variance_N2m2": noise.tolist(),
-        "joint_stiffness_trace_Nm_per_rad": stiffness.tolist(),
+        _NOISE_TRACE: noise.tolist(),
+        _STIFFNESS_TRACE: stiffness.tolist(),
         "noise_monotone_increasing": mono_noise,
         "stiffness_monotone_increasing": mono_stiff,
         "fiber_nullity": sweep.fiber_nullity,
@@ -302,7 +336,7 @@ def build_tradeoff_report(
         _EngineSpec(
             "opensim",
             _OPENSIM_TORQUE_NM,
-            "constructed-millard-elbow",
+            _OPENSIM_FIXTURE,
             _OPENSIM_ACCOUNTING_TORQUES_NM,
         ),
         _EngineSpec(
@@ -358,13 +392,31 @@ def load_tradeoff_report(path: Path | None = None) -> dict[str, Any]:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
-def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
-    """The ``myosuite`` row must come from the pinned model, never a stand-in."""
-    if entry.get("fixture") != _MYOSUITE_FIXTURE:
+def _validate_engine_identity(
+    engine: str, entry: dict[str, Any], seen: set[str]
+) -> None:
+    """Bind one row to its engine's declared fixture, once per engine.
+
+    Preconditions: ``engine`` is a non-empty string (checked by the caller).
+    Postcondition (``ValueError`` otherwise): ``engine`` is an engine the report
+    requires, it has not been reported already, and ``entry['fixture']`` is the
+    fixture that engine's producer builds -- so a published model, a stand-in or
+    a hand-edited name never satisfies an engine requirement.
+    """
+    declared = _ENGINE_FIXTURES.get(engine)
+    if declared is None:
+        raise ValueError(f"unknown engine in report: {engine!r}")
+    if engine in seen:
+        raise ValueError(f"{engine}: engine reported more than once")
+    fixture = entry.get("fixture")
+    if fixture != declared:
         raise ValueError(
-            f"myosuite: fixture must be the pinned {_MYOSUITE_FIXTURE!r}, "
-            f"got {entry.get('fixture')!r}"
+            f"{engine}: fixture must be the declared {declared!r}, got {fixture!r}"
         )
+
+
+def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
+    """The ``myosuite`` row must name the pinned model and its versions."""
     sha = entry.get("model_sha256")
     if (
         not isinstance(sha, str)
@@ -407,9 +459,10 @@ def _validate_accounting_row(engine: str, row: object) -> float:
 def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     """Each engine flags every frame it swept, qualified or not.
 
-    Postcondition: the rows name distinct positive net torques, a
-    ``NOT_QUALIFIED`` row carries its reasons, and the entry's own traces come
-    from a ``COMPUTED`` frame.
+    Postcondition: the rows name exactly the frames the engine's producer
+    sweeps, each at a distinct positive net torque, a ``NOT_QUALIFIED`` row
+    carries its reasons, and the entry's own traces come from a ``COMPUTED``
+    frame.
     """
     engine = str(entry.get("engine"))
     rows = entry.get("frame_accounting")
@@ -418,6 +471,9 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     torques = [_validate_accounting_row(engine, row) for row in rows]
     if len(set(torques)) != len(torques):
         raise ValueError(f"{engine}: frame_accounting repeats a net torque")
+    declared = _ENGINE_ACCOUNTING_TORQUES_NM.get(engine)
+    if declared is None:
+        raise ValueError(f"{engine}: no swept frames are declared for this engine")
     computed = {
         torque
         for torque, row in zip(torques, rows, strict=True)
@@ -431,6 +487,40 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
         raise ValueError(
             f"{engine}: the reported net_torque_N_m must appear as a COMPUTED frame"
         )
+    if set(torques) != set(declared):
+        raise ValueError(
+            f"{engine}: frame_accounting must cover exactly the swept frames "
+            f"{sorted(declared)}, got {sorted(torques)}"
+        )
+
+
+def _strictly_rising(engine: str, entry: dict[str, Any], name: str) -> list[float]:
+    """Return ``entry[name]`` as floats, or ``ValueError`` unless it strictly rises."""
+    values = _finite_list(entry.get(name), f"{engine}: {name}")
+    if any(later <= earlier for earlier, later in pairwise(values)):
+        raise ValueError(f"{engine}: {name} must be strictly increasing")
+    return values
+
+
+def _validate_traces(engine: str, entry: dict[str, Any]) -> None:
+    """Re-derive one row's trade-off from its numbers, not from its flags.
+
+    Postcondition (``ValueError`` otherwise): ``levels`` and both traces are
+    finite, strictly increasing and equally long (at least three levels), the
+    noise variance is non-negative, and the recorded monotonicity flags agree.
+    """
+    levels = _strictly_rising(engine, entry, "levels")
+    noise = _strictly_rising(engine, entry, _NOISE_TRACE)
+    stiffness = _strictly_rising(engine, entry, _STIFFNESS_TRACE)
+    if len(levels) < 3:
+        raise ValueError(f"{engine}: need at least three co-contraction levels")
+    if len(noise) != len(levels) or len(stiffness) != len(levels):
+        raise ValueError(f"{engine}: trace length must match levels")
+    if noise[0] < 0.0:
+        raise ValueError(f"{engine}: {_NOISE_TRACE} must be non-negative")
+    for flag in ("noise_monotone_increasing", "stiffness_monotone_increasing"):
+        if entry.get(flag) is not True:
+            raise ValueError(f"{engine}: {flag} must agree with its monotone trace")
 
 
 def validate_tradeoff_report(doc: object) -> None:
@@ -453,20 +543,9 @@ def validate_tradeoff_report(doc: object) -> None:
         engine = entry.get("engine")
         if not isinstance(engine, str) or not engine:
             raise ValueError("entry.engine must be a non-empty string")
+        _validate_engine_identity(engine, entry, seen)
         seen.add(engine)
-        levels = entry.get("levels")
-        noise = entry.get("joint_torque_noise_variance_N2m2")
-        stiffness = entry.get("joint_stiffness_trace_Nm_per_rad")
-        if not isinstance(levels, list) or len(levels) < 3:
-            raise ValueError(f"{engine}: need at least three co-contraction levels")
-        if not isinstance(noise, list) or not isinstance(stiffness, list):
-            raise ValueError(f"{engine}: noise and stiffness traces required")
-        if len(noise) != len(levels) or len(stiffness) != len(levels):
-            raise ValueError(f"{engine}: trace length must match levels")
-        if entry.get("noise_monotone_increasing") is not True:
-            raise ValueError(f"{engine}: noise trace must be strictly monotone")
-        if entry.get("stiffness_monotone_increasing") is not True:
-            raise ValueError(f"{engine}: stiffness trace must be strictly monotone")
+        _validate_traces(engine, entry)
         if engine == "myosuite":
             _validate_myosuite_provenance(entry)
         resid = _finite_number(
@@ -475,6 +554,8 @@ def validate_tradeoff_report(doc: object) -> None:
         )
         if resid >= 1e-12:
             raise ValueError(f"{engine}: torque_residual_max must be below 1e-12")
+        if resid < 0.0:
+            raise ValueError(f"{engine}: torque_residual_max must be non-negative")
         _validate_frame_accounting(entry)
     missing = _REQUIRED_ENGINES - seen
     if missing:
@@ -511,12 +592,6 @@ def closed_loop_variance_block(
         "validation_status": "UNVALIDATED",
         "non_claims": NON_CLAIMS,
     }
-
-
-def _finite_list(value: object, name: str) -> list[float]:
-    if not isinstance(value, list) or not value:
-        raise ValueError(f"{name} must be a non-empty list of numbers")
-    return [_finite_number(item, f"{name} must hold finite numbers") for item in value]
 
 
 def validate_closed_loop_variance(block: object) -> None:

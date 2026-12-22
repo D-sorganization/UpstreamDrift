@@ -49,6 +49,30 @@ def test_hill_mode_reproduces_nominal(c: float) -> None:
     assert np.all(np.isfinite(sim))
 
 
+@pytest.mark.parametrize("tendon", list(TendonMode))
+def test_hill_full_swing_tracks_nominal(tendon: TendonMode) -> None:
+    """The full 0.2 s swing qualifies and the replay stays on the nominal."""
+    nom = _smoke_nominal(t_end=0.2, dt=0.01)
+    hill = _hill(0.2, nom, tendon)
+    assert hill.qualified, f"residual_rms={hill.residual_torque_rms_nm:.3e} N·m"
+    assert hill.residual_torque_rms_nm < RESIDUAL_TORQUE_RMS_LIMIT_NM
+    q_err = np.abs(sens.rollout_hill_mtu(hill, nom)[:, :3] - nom.q)
+    assert float(q_err.max()) < 1e-6
+
+
+def test_receipt_qualifies_full_swing_in_both_tendon_modes() -> None:
+    doc = json.loads(RECEIPT_PATH.read_text(encoding="utf-8"))
+    sweep = doc["hill_cocontraction_sweep"]
+    qualified = [r for r in sweep if r["validation_status"] != "NOT_QUALIFIED"]
+    assert {r["tendon_mode"] for r in qualified} == {"rigid", "compliant"}
+    for row in qualified:
+        assert row["residual_torque_rms_nm"] < RESIDUAL_TORQUE_RMS_LIMIT_NM
+        assert row["max_tracking_error_rad"] < 1e-6
+    for row in sweep:
+        if row["validation_status"] == "NOT_QUALIFIED":
+            assert row["not_qualified_reason"]
+
+
 def test_hill_stm_matches_fd() -> None:
     """Full-matrix STM vs FD; short horizon keeps default CI timeout feasible."""
     dt, t_end, window = 0.004, 0.008, 0.008

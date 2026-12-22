@@ -1,0 +1,33 @@
+"""UD-O: NullspaceQPSolver active set never releases a pinned bound -> suboptimal 'success'."""
+import numpy as np
+from scipy.optimize import minimize
+from src.robotics.control.whole_body.qp_solver import NullspaceQPSolver, QPProblem
+
+rng = np.random.default_rng(7)
+solver = NullspaceQPSolver()
+worst = None
+n_bad = 0
+N = 300
+for trial in range(N):
+    n = 3
+    L = rng.normal(size=(n, n))
+    H = L @ L.T + 0.05 * np.eye(n)
+    g = rng.normal(size=n) * 3
+    lb, ub = -np.ones(n), np.ones(n)
+    sol = solver.solve(QPProblem(H=H, g=g, x_lb=lb, x_ub=ub))
+    f = lambda x: 0.5 * x @ H @ x + g @ x
+    ref = minimize(f, np.zeros(n), jac=lambda x: H @ x + g, bounds=list(zip(lb, ub)), method="L-BFGS-B",
+                   options={"ftol": 1e-15, "gtol": 1e-12})
+    gap = f(sol.x) - ref.fun
+    if sol.success and gap > 1e-6:
+        n_bad += 1
+        if worst is None or gap > worst[0]:
+            worst = (gap, H, g, sol, ref)
+print(f"random bounded QPs tried: {N}; solver reported success but was suboptimal by >1e-6 in {n_bad} cases")
+if worst:
+    gap, H, g, sol, ref = worst
+    np.set_printoptions(precision=5, suppress=True)
+    print("worst case: H =\n", H, "\n g =", g)
+    print(" repo x  =", sol.x, " cost =", 0.5 * sol.x @ H @ sol.x + g @ sol.x, " status:", sol.status, " success:", sol.success)
+    print(" true x* =", ref.x, " cost =", ref.fun)
+    print(" cost gap =", gap)

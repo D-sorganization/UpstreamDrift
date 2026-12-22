@@ -1,0 +1,17 @@
+"""C3D EVENT -> raw frame index when the loader has re-zeroed its clock (leading frames dropped / trimmed file)."""
+import numpy as np
+from src.shared.python.motion_matching.loaders.c3d import _resolve_alignment_index
+from src.shared.python.sidekick.lab.bio.c3d_reader import C3DEvent
+
+rate, n, lead = 100.0, 200, 30                    # 2 s capture, clubhead cluster occluded for the first 30 frames
+t_file = np.arange(n) / rate                      # reader clock: frame index / rate
+keep = np.ones(n, bool); keep[:lead] = False
+t_loader = t_file[keep]; t_loader = t_loader - t_loader[0]     # c3d.py:271-272
+head = np.c_[np.sin(3 * t_file), 0 * t_file, np.cos(3 * t_file)][keep]
+ev = C3DEvent(label="Impact", time=1.00)          # operator marked impact at file time 1.00 s = file frame 100
+idx = _resolve_alignment_index(metadata_events=[ev], raw_time=t_loader, head_xyz=head, event_label="Impact", file_label="demo")
+true_idx = int(np.flatnonzero(keep).tolist().index(100))
+print("event at file time 1.00 s (file frame 100)")
+print("index returned into the kept arrays:", idx, "-> file frame", int(np.flatnonzero(keep)[idx]), f"(file time {t_file[np.flatnonzero(keep)[idx]]:.2f} s)")
+print("correct index into the kept arrays :", true_idx)
+print(f"alignment error: {(idx - true_idx) / rate * 1000:.0f} ms")
