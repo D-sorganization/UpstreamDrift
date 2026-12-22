@@ -88,9 +88,28 @@ from src.shared.python.motion_matching.club_models import (
     _rod_inertia,
     club_solids,
 )
+from src.shared.python.motion_matching.club_shaft_receipt import (  # noqa: F401
+    CHAIN_ENGINES,
+    EMPTY_SHA256,
+    RECEIPT_COORDINATE_ATOL_RAD,
+    RECEIPT_COORDINATE_FRAME,
+    RECEIPT_DEFLECTION_ATOL_M,
+    RECEIPT_DEFLECTION_REL_TOL,
+    RECEIPT_MAX_COORDINATE_RAD,
+    RECEIPT_MAX_SCALE_M,
+    RECEIPT_MIN_SCALE_M,
+    RECEIPT_REFERENCE_ENGINE,
+    RECEIPT_SCHEMA,
+    RECEIPT_SHAFT_SPEC_SHA256,
+    RECEIPT_UNITS,
+    seal_chain_receipt,
+    verify_chain_receipt,
+)
 
 SHAFT_MODELS: tuple[str, ...] = ("rigid", "chain")
 DEFAULT_SHAFT_MODEL = "rigid"
+#: ``club.shaft.fallback`` of a rigid club chosen as the ballpark fallback (#15684).
+BALLPARK_RIGID = "ballpark_rigid"
 #: Lumping rules of ``build_shaft_chain`` (``midpoint`` is the default).
 LUMPING_RULES: tuple[str, ...] = ("midpoint", "tip_slope_exact")
 DEFAULT_LUMPING = "midpoint"
@@ -103,12 +122,9 @@ TORQUE_RATING_TEST_N_M = 1.3558179483314004
 TORQUE_RATING_RANGE_DEG = (1.0, 12.0)
 #: Gauss-Legendre points per smooth piece of the compliance integrals.
 LUMPING_QUADRATURE_POINTS = 8
-#: Engines whose spec adapters apply the chain's joint springs and pass the
-#: chain parity gate (MuJoCo #12686; OpenSim, MyoSuite, Drake and Pinocchio
-#: #12691).
-CHAIN_ENGINES: frozenset[str] = frozenset(
-    {"mujoco", "opensim", "myosuite", "drake", "pinocchio"}
-)
+#: Chain-supporting engine registry: defined in ``club_shaft_receipt``
+#: (single registry for spec support and the parity receipt, #16962 split)
+#: and re-exported through this module's import block.
 PROFILE_STATUS = "default_not_measured"
 DEFAULT_FLEX = "Stiff"
 #: Links of the default chain: the smallest N whose static tip deflection and
@@ -907,3 +923,12 @@ def clamped_shaft_document(
         "tip_body": parent,
         "tip_point_m": [0.0, 0.0, HEAD_HEIGHT_M],
     }
+
+
+# --- R11 receipt verifier (#12691, hardened #16962) ----------------------
+#
+# The recomputing verifier, its constants and the RFC-8259 seal live in
+# ``club_shaft_receipt`` (1200-line file budget, CLAUDE.md); the import
+# block at the top of this module re-exports them, so
+# ``club_shaft_chain.verify_chain_receipt`` and
+# ``club_shaft_chain.CHAIN_ENGINES`` stay the canonical import paths.

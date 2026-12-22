@@ -29,6 +29,7 @@ from src.motion_capture.variants import is_valid_name
 from src.shared.python.core.contracts import require
 
 from . import commands
+from .control_tips import MATCH_TIPS, SOURCE_TIP, VIEW_TIP, apply_tips, explain
 from .session import SessionMedia
 
 TRIANGULATE = "triangulate"
@@ -60,6 +61,7 @@ class MatchSelection:
 
     @property
     def image_space(self) -> bool:
+        """Whether this match fits the model to 2-D joints, not triangulated ones."""
         return self.source == IMAGE_SPACE
 
 
@@ -135,6 +137,11 @@ class MatchPanel(QGroupBox):
         form.addRow("Observation set", self.set_combo)
         form.addRow("Source", source)
         form.addRow("Registered", self.summary)
+        apply_tips(self, MATCH_TIPS)
+        for field, text in ((source, SOURCE_TIP), (self.views_box, VIEW_TIP)):
+            label = form.labelForField(field)
+            if label is not None:
+                explain(label, text)
 
     def load(self, media: SessionMedia | None) -> None:
         """Offer the session's views, sets and existing variants."""
@@ -150,6 +157,7 @@ class MatchPanel(QGroupBox):
         for view in media.views:
             check = QCheckBox(view.view)
             check.setChecked(True)
+            explain(check, VIEW_TIP)
             self.views_layout.addWidget(check)
             self.view_checks[view.view] = check
         for name in media.observation_sets or ("observations",):
@@ -165,6 +173,7 @@ class MatchPanel(QGroupBox):
         self.summary.setText("\n".join(lines) or "none yet")
 
     def set_selection(self, selection: MatchSelection) -> None:
+        """Show ``selection`` in the form; no ticked views means all of them."""
         self.name_edit.setText(selection.name)
         for name, check in self.view_checks.items():
             check.setChecked(name in selection.views or not selection.views)

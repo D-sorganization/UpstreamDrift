@@ -1,0 +1,17 @@
+"""UD-I: BVHAdapter on a standard BVH (root 6 channels, ZXY rotation order, non-zero OFFSETs)."""
+import sys
+import numpy as np
+from pathlib import Path
+from src.shared.python.motion_pipeline.sources import bvh_adapter as B
+
+print("native wheel in use:", B._HAS_RUST)
+traj = B.BVHAdapter().load(Path(sys.argv[1]))
+rig = traj.skeleton
+print("joints:", {n: (j.axes, j.tpose_offset) for n, j in rig.joints.items()})
+print("num_dofs:", rig.num_dofs, "| values per motion row in file: 12")
+names = [f"{n}.{a}" for n, j in rig.joints.items() for a in j.axes]
+q0 = np.degrees(traj.frames[0].q)
+for n, v in zip(names, q0):
+    print(f"  q[{n}] = {v:8.3f} (reported as rotation, rad={np.radians(v):.4f})")
+print("file truth: Hips pos=(10, 95, -30) [length units]; Hips rot Z,X,Y=(1,2,3) deg; Spine Z,X,Y=(11,12,13); Head Z,X,Y=(21,22,23)")
+print("metadata:", traj.metadata.get("rotation_order"), "| fps from timestamps:", 1 / (traj.frames[1].timestamp - traj.frames[0].timestamp))

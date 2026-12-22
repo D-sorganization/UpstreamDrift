@@ -1,0 +1,29 @@
+"""Does filing a measurement raise the VALIDATION level without any comparison?"""
+import ud_boot  # noqa: F401
+from bunkershot3d.vandv.roadmap import VALIDATION_LEDGER
+from bunkershot3d.vandv.measurement import MeasurementRecord, MeasurementBasis, MeasurementRegister
+from bunkershot3d.vandv.credibility import credibility_assessment
+from bunkershot3d.vandv.ledger import CredibilityFactor
+import inspect
+
+def levels(reg):
+    return {a.factor.name: a.achieved_level for a in VALIDATION_LEDGER.assessment(reg)}
+
+print("shipped (empty) :", levels(MeasurementRegister()))
+def rec(key, unit, value, n, u):
+    return MeasurementRecord(spec_key=key, basis=MeasurementBasis.INSTRUMENT, source="lab report X",
+        instrument="bench", conditions="as played", sample_count=n,
+        relative_expanded_uncertainty=u, unit=unit, value=value, measured_on="2026-12-01")
+# A repose measurement that DISAGREES wildly with anything the model could say (5 deg),
+# and for which no simulation result is supplied anywhere.
+r1 = MeasurementRegister((rec("bunker_sand_angle_of_repose_deg", "deg", 5.0, 5, 0.05),))
+print("repose = 5 deg  :", levels(r1))
+r2 = MeasurementRegister((
+    rec("bunker_sand_angle_of_repose_deg", "deg", 5.0, 5, 0.05),
+    rec("bunker_sand_bulk_density_kg_m3", "kg/m^3", 1500.0, 3, 0.02),
+    rec("splash_shot_divot_cast_volume_m3", "m^3", 1e-4, 10, 0.10),
+    rec("clubhead_delivery_shaft_strain", "N", 9999.0, 20, 0.15),
+    rec("ejecta_launch_high_speed_video", "m/s", 99.0, 10, 0.08),
+))
+print("five records    :", levels(r2))
+print("credibility_assessment signature:", inspect.signature(credibility_assessment))

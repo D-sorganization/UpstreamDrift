@@ -643,6 +643,7 @@ Claim-to-test map:
 | Distribution, Jacobian, observability | `tests/shared/python/spine/test_distribution.py` |
 | Golf terms and contributions | `tests/shared/python/spine/test_golf_terms.py` |
 | Load contract, context bands | `tests/shared/python/spine/test_loads.py`, `test_context_bands.py` |
+| Published-output comparator (invented numbers) | `tests/shared/python/spine/test_fidelity.py` |
 | Movement variants | `tests/shared/python/spine/test_movement_variants.py`, `tests/opensim/spine/test_variant_inputs.py`, `test_study_variant.py` |
 | Visualization | `tests/shared/python/spine/test_viz_data.py`, `test_plots.py` |
 | Fixture, couplers, inventory, coupler extraction | `tests/opensim/spine/test_fixture_model.py`, `test_fixture_coupling.py`, `test_inventory.py`, `test_coupler_extraction.py` |
@@ -720,7 +721,11 @@ claimed:
   club wrench.
 - **Reproduction and comparison.** Reproduction of the Bruno 2015 published
   outputs (#12763), and the Bruno versus Senteler cross-model comparison
-  (#12770).
+  (#12770). For #12763 only the comparator exists
+  (`src/shared/python/spine/fidelity.py`): it applies a per-task absolute-error
+  tolerance declared before the run and returns `UNQUALIFIED` when a published
+  value, a reproduced value or the model is missing. No Bruno task has been
+  compared.
 - **Native Bruno runs.** Native static-optimization and joint-reaction runs
   on the Bruno model at the swing events, with reserve share reported
   (#12761), and the Bruno distribution-sensitivity table (#12769). Both run

@@ -19,6 +19,7 @@ from src.shared.python.physics.swing_state_providers import (
     SwingStateConfig,
     SwingStateProvider,
     UnimplementedEngineProvider,
+    speed_shortfall_note,
     _BaseSwingStateProvider,
     available_swing_state_providers,
 )
@@ -166,12 +167,12 @@ class TestMuJoCoProvider:
 
     @pytest.mark.skipif(not _MUJOCO_INSTALLED, reason="mujoco not installed")
     def test_produces_real_engine_sourced_swing_state(self):
-        config = SwingStateConfig(clubhead_speed_ms=45.0, loft_deg=10.5)
+        config = SwingStateConfig(clubhead_speed_ms=18.0, loft_deg=10.5)
         state = MuJoCoSwingStateProvider().get_swing_state(config)
 
         assert state.engine_name == "mujoco"  # honest attribution
         speed = float(np.linalg.norm(state.clubhead_velocity))
-        assert speed == pytest.approx(45.0, rel=0.10)
+        assert speed == pytest.approx(18.0, rel=0.10)
         # Real dynamics: the clubhead rotates through impact.
         assert float(np.linalg.norm(state.clubhead_angular_velocity)) > 0.1
         assert np.linalg.norm(state.clubhead_orientation) == pytest.approx(
@@ -193,6 +194,18 @@ class TestMuJoCoProvider:
         assert metadata["timestep_s"] > 0.0
         assert "achieved_speed_ms" in metadata
         assert "speed_residual_rel" in metadata
+
+    @pytest.mark.skipif(not _MUJOCO_INSTALLED, reason="mujoco not installed")
+    def test_unreachable_speed_is_reported_to_the_user(self):
+        state = MuJoCoSwingStateProvider().get_swing_state(
+            SwingStateConfig(clubhead_speed_ms=45.0)
+        )
+        assert state.metadata["target_reached"] is False
+        assert "45.0 m/s was not reached" in speed_shortfall_note(state.metadata)
+
+    def test_no_shortfall_note_without_a_missed_target(self):
+        assert speed_shortfall_note({}) == ""
+        assert speed_shortfall_note({"target_reached": True}) == ""
 
 
 # ---------------------------------------------------------------------------

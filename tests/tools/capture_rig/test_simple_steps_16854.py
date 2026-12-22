@@ -52,6 +52,12 @@ def test_settings_define_the_three_roles_and_literal_unavailable() -> None:
     assert SETTINGS.auto_exposure_label == "Auto (may blur fast motion)"
 
 
+def test_role_items_expose_configured_roles_in_order() -> None:
+    items = SETTINGS.role_items()
+    assert [key for key, _label in items] == ["FO", "DTL", "OH"]
+    assert dict(items) == dict(SETTINGS.roles)
+
+
 @pytest.mark.parametrize(
     "key",
     [

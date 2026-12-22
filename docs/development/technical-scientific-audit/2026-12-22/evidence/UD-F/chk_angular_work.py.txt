@@ -1,0 +1,37 @@
+"""Reproduce SCRIPT_UpdateCalcsforImpulseandWork.m lines 77-81 / 375-379 on the committed tables.
+Script: LSAP = dot(LSonLArmTGlobal, LSvGlobal)  (linear velocity!)  ;  work = S*cumtrapz(LSAP), S=1e-4
+Physics: P = T . omega   with omega = <Joint>GlobalAV (rad/s)."""
+import pickle, numpy as np
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl','rb'))
+B, T, D = ld('BASE'), ld('ZTCF'), ld('DELTA')
+S = 1e-4
+def v3(df, n): return df[[f'{n}_1', f'{n}_2', f'{n}_3']].values.astype(float)
+def cumtrapz(y): return np.concatenate([[0.0], np.cumsum(0.5*(y[1:]+y[:-1]))])
+print("columns with GlobalAV:", [c[:-2] for c in B.columns if c.endswith('GlobalAV_1')])
+joints = [  # (label, torque col, linear-velocity col used by script, AV col, stored work column)
+ ('LS', 'LSonLArmTGlobal', 'LSvGlobal', 'LeftShoulderGlobalAV', 'LSAngularWorkonArm'),
+ ('LE', 'LArmonLForearmTGlobal', 'LEvGlobal', 'LeftElbowGlobalAV', 'LEAngularWorkonForearm'),
+ ('LW', 'LWonClubTGlobal', None, 'LeftWristGlobalAV', 'LWAngularWorkonClub'),
+]
+for name, df, veltab in (('ZTCF', T, T), ('DELTA', D, T)):
+    print(f"\n=== {name} table (torques from {name}, velocities from ZTCF as in the script) ===")
+    print(f"{'joint':5s} {'stored final':>13s} {'int T.v_lin':>13s} {'int T.omega':>13s} {'stored==T.v?':>13s} {'stored==T.w?':>13s}")
+    for lab, tq, vl, av, wc in joints:
+        stored = df[wc].values.astype(float)
+        w_om = S*cumtrapz(np.einsum('ij,ij->i', v3(df, tq), v3(veltab, av)))
+        if vl:
+            w_lin = S*cumtrapz(np.einsum('ij,ij->i', v3(df, tq), v3(veltab, vl)))
+            e_lin = np.abs(stored - w_lin).max()
+        else:
+            w_lin = np.full_like(w_om, np.nan); e_lin = np.nan
+        e_om = np.abs(stored - w_om).max()
+        print(f"{lab:5s} {stored[-1]:13.4f} {w_lin[-1]:13.4f} {w_om[-1]:13.4f} {e_lin:13.2e} {e_om:13.2e}")
+print("\n=== BASE table (work columns come from the Simulink model, not the script) ===")
+for lab, tq, vl, av, wc in joints:
+    stored = B[wc].values.astype(float)
+    w_om = S*cumtrapz(np.einsum('ij,ij->i', v3(B, tq), v3(B, av)))
+    w_lin = S*cumtrapz(np.einsum('ij,ij->i', v3(B, tq), v3(B, vl))) if vl else np.full_like(w_om, np.nan)
+    print(f"{lab:5s} stored final {stored[-1]:10.4f}   int T.v_lin {w_lin[-1]:10.4f}   int T.omega {w_om[-1]:10.4f}   max|stored - T.omega| {np.abs(stored-w_om).max():.3e}")
+print("\nadditivity of angular work at final time: BASE vs ZTCF+DELTA (stored columns)")
+for lab, tq, vl, av, wc in joints:
+    print(f"  {lab}: BASE {B[wc].values[-1]:9.4f}   ZTCF+DELTA {T[wc].values[-1]+D[wc].values[-1]:9.4f}   (ZTCF {T[wc].values[-1]:9.4f}, DELTA {D[wc].values[-1]:9.4f})")

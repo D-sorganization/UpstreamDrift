@@ -47,6 +47,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from src.shared.python.motion_matching.execution.downswing import condition
 from src.shared.python.motion_matching.passive_response import (
@@ -75,6 +76,7 @@ _FLOATS = (
     "root_residual_limit_n",
     "max_grip_force_n",
     "max_joint_torque_n_m",
+    "max_equilibrium_residual",
     "closure_tolerance_m",
     "passive_substep_s",
 )
@@ -85,6 +87,7 @@ SHAFT_SOURCES = ("response", "reference")
 __all__ = [
     "METHODS",
     "SHAFT_SOURCES",
+    "AllocationFailedError",
     "TRACKED_METHOD",
     "KineticMatchSettings",
     "feedback_tracked_kinetic_match",
@@ -100,6 +103,8 @@ _TRACKER_POSITIVE = (
     "tracker_zeta",
     "tracking_joint_limit_rad",
     "tracking_pelvis_limit_m",
+    "tracking_pelvis_rotation_limit_rad",
+    "max_closure_drift_m",
 )
 
 
@@ -137,6 +142,9 @@ class KineticMatchSettings:
     tracker_root_regulation: tuple[float, float] | None = None
     tracking_joint_limit_rad: float = 0.20
     tracking_pelvis_limit_m: float = 0.10
+    tracking_pelvis_rotation_limit_rad: float = 0.20
+    max_closure_drift_m: float = 0.001
+    max_equilibrium_residual: float = 1e-4
 
     def __post_init__(self) -> None:
         if self.method not in METHODS:
@@ -303,8 +311,46 @@ def _body_view(result: Any, solver: Any, passive: list[int]) -> Any:
     return SimpleNamespace(
         tau_actuated=tau,
         max_equilibrium_residual=result.max_equilibrium_residual,
+        # UD-G-01 (#17068): a failed solve returns the zero iterate, whose
+        # peaks sit under every limit. A result that does not say it solved
+        # therefore fails closed instead of reading as a plausible match.
+        success=bool(getattr(result, "success", False)),
+        frame_success=tuple(getattr(result, "frame_success", ())),
         **fields,
     )
+
+
+class AllocationFailedError(ValueError):
+    """The allocator did not solve, so no efforts were written (UD-G-01).
+
+    ``receipt`` is the run's ``implausible`` receipt, with
+    ``allocation_success`` false, ``failed_frames`` and every reason.
+    """
+
+    def __init__(self, message: str, receipt: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.receipt = receipt
+
+
+def _refuse_failed_allocation(result: Any, receipt: dict[str, Any]) -> None:
+    """:class:`AllocationFailedError` unless every frame solved (UD-G-01).
+
+    A failed conic solve returns the zero iterate with ``success=False``, so
+    its "efforts" are an absence of a solution, not small forces. Writing
+    them into the bundle would present missing data as a matched force, so
+    the run stops and hands the receipt to the caller instead.
+    """
+    if receipt["allocation_success"] and not receipt["failed_frames"]["count"]:
+        return
+    failed = receipt["failed_frames"]
+    if failed["count"]:
+        detail = (
+            f"allocation did not solve on {failed['count']} of "
+            f"{len(result.time_s)} frames (first at {failed['first_time_s']:.6g} s)"
+        )
+    else:
+        detail = "allocation reported failure without per-frame detail"
+    raise AllocationFailedError(f"{detail}: no efforts written", receipt)
 
 
 def _root_window(times: np.ndarray, root_n: np.ndarray, limit: float) -> list[float]:
@@ -329,6 +375,19 @@ def _receipt(result, adapter, settings, bundle) -> dict[str, Any]:
         "root_residual_n": float(root_n.max()),
     }
     reasons = []
+    failed = [i for i, ok in enumerate(result.frame_success) if not ok]
+    if failed:
+        reasons.append(
+            f"allocation did not solve on {len(failed)} of {len(times)} frames"
+        )
+    elif not result.success:
+        reasons.append("allocation did not solve")
+    residual = float(result.max_equilibrium_residual)
+    if not np.isfinite(residual) or residual > settings.max_equilibrium_residual:
+        reasons.append(
+            f"equilibrium residual {residual:.3g} over limit "
+            f"{settings.max_equilibrium_residual:.3g}"
+        )
     if peaks["grip_force_n"] > settings.max_grip_force_n:
         reasons.append(f"peak grip force {peaks['grip_force_n']:.0f} N over limit")
     if peaks["joint_torque_n_m"] > settings.max_joint_torque_n_m:
@@ -347,7 +406,12 @@ def _receipt(result, adapter, settings, bundle) -> dict[str, Any]:
         "root_residual_window_s": _root_window(
             times, root_n, settings.root_residual_limit_n
         ),
-        "max_equilibrium_residual": float(result.max_equilibrium_residual),
+        "max_equilibrium_residual": residual,
+        "allocation_success": bool(result.success),
+        "failed_frames": {
+            "count": len(failed),
+            "first_time_s": None if not failed else float(times[failed[0]]),
+        },
         "verdict": "implausible" if reasons else "plausible",
         "reasons": reasons,
     }
@@ -390,7 +454,8 @@ def kinetic_match(
     the number of passive coordinates (``passive_coordinates``); the reference
     angles are unchanged except the passive ones (a flexible shaft), which
     become their response to the prescribed motion (with ``q0``/``v0`` kept
-    equal to the first reference state). ``close_pose`` maps a bundle-order
+    equal to the first reference state). A run with any unsolved frame returns
+    no bundle: :class:`AllocationFailedError` carries its receipt. ``close_pose`` maps a bundle-order
     pose to ``(closed pose, gap before)``; by default the MuJoCo closure of
     the bundle's spec.
     """
@@ -422,6 +487,7 @@ def kinetic_match(
         "shaft_source": settings.shaft_source,
         **_shaft_mismatch(result, solver, passive),
     }
+    _refuse_failed_allocation(result, receipt)
     efforts = np.zeros((frames - 1, len(perm)))
     body, _ = _shaft_columns(solver, passive)
     tau = np.asarray(result.tau_actuated, dtype=float)
@@ -472,6 +538,24 @@ def _tracker_gains(settings: KineticMatchSettings) -> dict[str, Any]:
     }
 
 
+def _tracking_errors(
+    actual: np.ndarray, target: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-frame joint (rad), pelvis translation (m) and rotation (rad) error.
+
+    Both are in spec order: root translation, root ``Rx Ry Rz`` angles, then
+    the joints. The rotation error is the geodesic angle between the two
+    pelvis orientations, so equivalent angle triples score zero.
+    """
+    error = actual - target
+    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
+    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    turned = Rotation.from_euler("XYZ", actual[:, 3:6])
+    relative = Rotation.from_euler("XYZ", target[:, 3:6]).inv() * turned
+    turn = np.atleast_1d(relative.magnitude())
+    return joint, pelvis, turn
+
+
 def _fit_window(
     actual: np.ndarray,
     times: np.ndarray,
@@ -487,25 +571,24 @@ def _fit_window(
         raise ValueError("tracked run ends before impact_time_s")
     knots = np.union1d(times[times < impact], fit_times[fit_times < impact])
     clock: np.ndarray = np.append(knots, impact)
-    error = np.column_stack(
-        [
-            np.interp(clock, times, state) - np.interp(clock, fit_times, target)
-            for state, target in zip(actual.T, fit.T, strict=True)
-        ]
+    joint, pelvis, turn = _tracking_errors(
+        np.column_stack([np.interp(clock, times, state) for state in actual.T]),
+        np.column_stack([np.interp(clock, fit_times, target) for target in fit.T]),
     )
-    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
-    pelvis = np.linalg.norm(error[:, :3], axis=1)
     return {
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
+        "pelvis_rotation_max_rad": float(turn.max()),
         "within_bands": bool(
             joint.max() <= settings.tracking_joint_limit_rad
             and pelvis.max() <= settings.tracking_pelvis_limit_m
+            and turn.max() <= settings.tracking_pelvis_rotation_limit_rad
         ),
         "at_impact": {
             "time_s": impact,
             "joint_max_abs_rad": float(joint[-1]),
             "pelvis_translation_m": float(pelvis[-1]),
+            "pelvis_rotation_rad": float(turn[-1]),
         },
     }
 
@@ -526,13 +609,7 @@ def _tracking_receipt(
             for j in range(actual.shape[1])
         ]
     )
-    error = actual - target
-    joint = (
-        np.abs(error[:, 6:]).max(axis=1)
-        if actual.shape[1] > 6
-        else np.zeros(len(times))
-    )
-    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    joint, pelvis, turn = _tracking_errors(actual, target)
     impact_time = bundle.provenance.get("impact_time_s")
     at_impact = None
     if impact_time is not None:
@@ -541,6 +618,7 @@ def _tracking_receipt(
             "time_s": float(times[k]),
             "joint_max_abs_rad": float(joint[k]),
             "pelvis_translation_m": float(pelvis[k]),
+            "pelvis_rotation_rad": float(turn[k]),
         }
     stride = max(1, len(times) // 200)
     reasons: list[str] = []
@@ -554,30 +632,41 @@ def _tracking_receipt(
             f"pelvis tracking error {pelvis.max():.3f} m over "
             f"{settings.tracking_pelvis_limit_m} m limit"
         )
+    if float(turn.max()) > settings.tracking_pelvis_rotation_limit_rad:
+        reasons.append(
+            f"pelvis rotation error {turn.max():.3f} rad over "
+            f"{settings.tracking_pelvis_rotation_limit_rad} rad limit"
+        )
     return {
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
+        "pelvis_rotation_max_rad": float(turn.max()),
         "at_impact": at_impact,
         "series": {
             "time_s": [float(t) for t in times[::stride]],
             "joint_max_abs_rad": [float(v) for v in joint[::stride]],
             "pelvis_translation_m": [float(v) for v in pelvis[::stride]],
+            "pelvis_rotation_rad": [float(v) for v in turn[::stride]],
         },
         "reasons": reasons,
     }
 
 
-def _closure_residual_reason(value: Any) -> str | None:
+def _closure_residual_reason(value: Any, limit_m: float) -> str | None:
     """Why ``value`` cannot be trusted as a closure residual (m), else ``None``.
 
-    The tracker records the largest hand-on-club pose drift. A missing,
-    boolean, non-numeric, non-finite or negative value says nothing about
-    the closure, so the receipt reports it instead of passing it silently.
+    The tracker records the largest hand-on-club pose drift one step left
+    before the integrator projected it away. That projection applies no
+    force, so a drift over ``limit_m`` is motion the efforts did not produce.
+    A missing, boolean, non-numeric, non-finite or negative value says
+    nothing about the closure; the receipt reports it, never passes it.
     """
     if isinstance(value, bool) or not isinstance(value, int | float | np.number):
         return f"closure residual missing or not a number: {value!r}"
     if not np.isfinite(value) or value < 0:
         return f"closure residual must be finite and non-negative, got {value!r}"
+    if value > limit_m:
+        return f"closure residual {value:.3g} m over {limit_m} m limit"
     return None
 
 
@@ -645,7 +734,7 @@ def feedback_tracked_kinetic_match(
     if peaks["effort_n_m"] > settings.max_joint_torque_n_m:
         reasons.append(f"peak effort {peaks['effort_n_m']:.0f} N m over limit")
     closure = tracked.provenance.get("max_pose_drift_m")
-    closure_reason = _closure_residual_reason(closure)
+    closure_reason = _closure_residual_reason(closure, settings.max_closure_drift_m)
     if closure_reason is not None:
         reasons.append(closure_reason)
     receipt: dict[str, Any] = {
@@ -778,13 +867,16 @@ def main(argv: list[str] | None = None) -> int:
         help="inverse_dynamics_allocation (default) or feedback_tracked_dynamics",
     )
     args = parser.parse_args(argv)
-    result = run_kinetic_match(
-        args.bundle, args.out, settings_path=args.settings, method=args.method
-    )
-    receipt = result["receipt"]
     logging.basicConfig(level=logging.INFO)
+    try:
+        receipt = run_kinetic_match(
+            args.bundle, args.out, settings_path=args.settings, method=args.method
+        )["receipt"]
+    except AllocationFailedError as error:
+        logger.exception("no bundle written")
+        receipt = error.receipt
     logger.info("kinetic match %s: %s", receipt["verdict"], receipt["reasons"])
-    return 0
+    return 0 if receipt["verdict"] == "plausible" else 1
 
 
 if __name__ == "__main__":

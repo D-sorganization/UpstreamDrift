@@ -45,11 +45,9 @@ def test_male_forearm_com_proximal_ratio_matches_published() -> None:
 
 def test_male_upper_arm_longitudinal_gyration_matches_published() -> None:
     """Male upper-arm sagittal radius of gyration is 0.285."""
-    # The de Leva tables call this "gyration_sagittal" (rotation
-    # about the mediolateral axis); historic literature also
-    # labels the same axis "longitudinal" depending on convention.
-    # Both notations resolve to the value 0.285 from the published
-    # paper.
+    # The de Leva tables call this "gyration_sagittal", the radius about
+    # the anteroposterior (front-to-back) axis; the transverse radius is
+    # the one about the mediolateral axis (#17074).
     male = DE_LEVA_DATA.male["upper_arm"]
     assert male.gyration_sagittal == pytest.approx(0.285, abs=PUBLISHED_TOL)
 

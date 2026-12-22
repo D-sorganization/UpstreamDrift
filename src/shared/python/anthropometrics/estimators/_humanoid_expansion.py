@@ -26,6 +26,11 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from src.shared.python.body_segment_parameters.de_leva_1996 import (
+    SegmentRow,
+    table4_row,
+)
+
 from ._base import SegmentRatios
 from ._json_loader import _TRUNK_PART_IDS
 from ._local_anthropometry import load_local_anthropometry_module
@@ -57,6 +62,19 @@ _COARSE_CLASS_IDS = frozenset(
 
 #: Trunk partition uses male model geometry; both coarse tables are sex-agnostic.
 _GEOM = _GEOMETRY["male"]
+
+#: de Leva (1996) Table 4 rows for the interior trunk parts, superior first.
+#: Neither Dempster (1955) nor the eight-class Zatsiorsky table publishes part
+#: radii or part centres of mass, so the parts borrow these rows; every coarse
+#: table declares the borrowing under ``trunk_part_inertia_source`` (#17074).
+TRUNK_PART_ROWS: dict[str, str] = {
+    "thorax": "upt_cerv_xyph",
+    "lumbar": "mpt_xyph_omph",
+    "pelvis": "lpt_omph_midh",
+}
+
+#: Sex of the borrowed part rows; the coarse tables carry no sex of their own.
+_TRUNK_PART_SEX = "male"
 
 #: Interior trunk length sum (neck mass is carved from head, not trunk).
 _TRUNK_LENGTH_SUM = _GEOM["thorax"][0] + _GEOM["lumbar"][0] + _GEOM["pelvis"][0]
@@ -156,6 +174,30 @@ def _scaled_ratios(
         gyration_sagittal=template.gyration_sagittal,
         gyration_transverse=template.gyration_transverse,
         gyration_longitudinal=template.gyration_longitudinal,
+    )
+
+
+def _trunk_part_ratios(piece: str, mass_ratio: float) -> SegmentRatios:
+    """Build one interior trunk part from its de Leva Table 4 part row.
+
+    A centre-of-mass fraction and a gyration fraction are fractions of the
+    length the row was printed with, so the part keeps the printed distance in
+    metres: ``k_part = k_row * L_row / L_part`` and likewise for the centre of
+    mass. Copying the whole-trunk fractions onto part lengths of 0.170, 0.108
+    and 0.078 stature shrank the trunk's axial inertia to 15 % of the
+    published whole-trunk value and put the hand's centre of mass 8 cm too
+    distal (#17074, UD-K-01).
+    """
+    length_ratio = _GEOM[piece][0]
+    row: SegmentRow = table4_row(TRUNK_PART_ROWS[piece], _TRUNK_PART_SEX)
+    scale = row.length_ratio / length_ratio
+    return SegmentRatios(
+        mass_ratio=mass_ratio,
+        length_ratio=length_ratio,
+        com_proximal_ratio=row.com_fraction * scale,
+        gyration_sagittal=row.radii[0] * scale,
+        gyration_transverse=row.radii[1] * scale,
+        gyration_longitudinal=row.radii[2] * scale,
     )
 
 
@@ -263,7 +305,6 @@ def expand_coarse_table_to_humanoid(
         raise ValueError(f"coarse table missing classes: {missing}")
 
     head = coarse_classes["head"]
-    trunk = coarse_classes["trunk"]
 
     neck_mass = VIRTUAL_SEGMENTS["neck"][1]
     head_mass = head.mass_ratio - neck_mass
@@ -279,21 +320,9 @@ def expand_coarse_table_to_humanoid(
             length_ratio=_GEOM["head"][0],
         ),
         "neck": _virtual_ratios("neck"),
-        "thorax": _scaled_ratios(
-            trunk,
-            mass_ratio=thorax_mass,
-            length_ratio=_GEOM["thorax"][0],
-        ),
-        "lumbar": _scaled_ratios(
-            trunk,
-            mass_ratio=lumbar_mass,
-            length_ratio=_GEOM["lumbar"][0],
-        ),
-        "pelvis": _scaled_ratios(
-            trunk,
-            mass_ratio=pelvis_mass,
-            length_ratio=_GEOM["pelvis"][0],
-        ),
+        "thorax": _trunk_part_ratios("thorax", thorax_mass),
+        "lumbar": _trunk_part_ratios("lumbar", lumbar_mass),
+        "pelvis": _trunk_part_ratios("pelvis", pelvis_mass),
         "shoulder": _virtual_ratios("shoulder"),
         "hip": _virtual_ratios("hip"),
     }

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from src.shared.python.data_io.export import (
     export_recording_all_formats,
@@ -143,7 +144,7 @@ class RecordingStore:
         rec_dir = self._recording_dir(recording_id, must_exist=False)
         rec_dir.mkdir(parents=True, exist_ok=True)
 
-        arrays: dict[str, np.ndarray] = {}
+        arrays: dict[str, npt.NDArray[Any]] = {}
         entries: list[dict[str, Any]] = []
         scalars: dict[str, Any] = {}
 
@@ -170,7 +171,10 @@ class RecordingStore:
                     type(value).__name__,
                 )
 
-        np.savez_compressed(rec_dir / _DATA_FILE, **arrays)
+        # numpy's stub types savez_compressed's named arrays alongside the
+        # ``allow_pickle: bool`` keyword, so no str-keyed array mapping satisfies
+        # it (same stub gap as the other npz writers in src/).
+        np.savez_compressed(rec_dir / _DATA_FILE, **arrays)  # type: ignore[arg-type]
 
         frames = int(scalars.get("num_frames", 0)) or self._frames_from(data_dict)
         duration = self._duration_from(data_dict, metadata)
@@ -261,11 +265,11 @@ class RecordingStore:
                 if key in arrays:
                     data[key] = arrays[key]
             elif kind == "nested":
-                nested: dict[Any, np.ndarray] = {}
+                nested: dict[int | str, npt.NDArray[Any]] = {}
                 for sub_key_str, sub_type in entry.get("subkeys", {}).items():
                     flat = f"{key}{_NESTED_KEY_SEP}{sub_key_str}"
                     if flat in arrays:
-                        sub_key: Any = (
+                        sub_key: int | str = (
                             int(sub_key_str) if sub_type == "int" else sub_key_str
                         )
                         nested[sub_key] = arrays[flat]

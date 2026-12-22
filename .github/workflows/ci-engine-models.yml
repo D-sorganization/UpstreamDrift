@@ -41,13 +41,22 @@ permissions:
   contents: read
 
 jobs:
+  # Owner authorization record (#17004, recorded 2026-12-21): the repository
+  # owner authorized hosted execution for
+  # `ci-engine-models::drake-urdf-drift`, one of five named read-only gate
+  # jobs, in his own words -- "Authorize all five on hosted runners." --
+  # relayed verbatim at
+  # https://github.com/D-sorganization/UpstreamDrift/issues/17004. The record
+  # covers no other job here and no other job may take the hosted branch; the
+  # revert is clearing vars.CI_RUNNER_MODE, not reverting this file. Same
+  # pattern as #14698 for `lighthouse-mobile`.
   drake-urdf-drift:
     # Fork PRs never run on the self-hosted fleet (RM#1989).
     if: >-
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository)
     name: drake URDF regeneration drift gate
-    runs-on: d-sorg-fleet-docker
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-24.04' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

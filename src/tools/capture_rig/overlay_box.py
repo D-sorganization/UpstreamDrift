@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QWidget
 from src.motion_capture.reconstruct.overlay3d import Track
 from src.shared.python.core.process_safety import narrow_catch
 
+from .control_tips import OVERLAY_TIPS, VARIANT_TIP, apply_tips, explain
 from .overlay_render import OverlaySpec
 from .session import SessionMedia
 
@@ -45,8 +46,8 @@ class VariantOverlayBox(QWidget):
         self.scale_slider = QSlider(Qt.Orientation.Horizontal)
         self.scale_slider.setRange(1, 500)
         self.scale_slider.setValue(100)
-        self.scale_slider.setToolTip("Scale")
         self.scale = self.scale_slider
+        apply_tips(self, OVERLAY_TIPS)
 
         for widget in (
             self.joint_torques,
@@ -67,25 +68,31 @@ class VariantOverlayBox(QWidget):
 
     @property
     def force_scale(self) -> float:
+        """Drawing scale of forces and torques (1.0 at the slider's midpoint of 100)."""
         return float(self.scale_slider.value()) / 100.0
 
     @property
     def joint_torques_enabled(self) -> bool:
+        """Whether joint torques are drawn."""
         return self.joint_torques.isChecked()
 
     @property
     def forces_enabled(self) -> bool:
+        """Whether forces are drawn."""
         return self.forces.isChecked()
 
     @property
     def torques_enabled(self) -> bool:
+        """Whether torques are drawn."""
         return self.torques.isChecked()
 
     @property
     def legend_enabled(self) -> bool:
+        """Whether the legend is drawn."""
         return self.legend.isChecked()
 
     def load(self, media: SessionMedia | None) -> None:
+        """Offer one checkbox per variant of ``media`` that has something to draw."""
         for check in self._checks.values():
             self._layout.removeWidget(check)
             check.deleteLater()
@@ -99,15 +106,18 @@ class VariantOverlayBox(QWidget):
             if not (variant.has_reconstruction or variant.has_model_fit):
                 continue
             check = QCheckBox(variant.label)
+            explain(check, VARIANT_TIP)
             check.toggled.connect(lambda _checked: self.changed.emit())
             self._layout.insertWidget(insert_idx, check)
             self._checks[variant.name] = check
             insert_idx += 1
 
     def selected(self) -> tuple[str, ...]:
+        """Names of the ticked variants."""
         return tuple(n for n, c in self._checks.items() if c.isChecked())
 
     def select(self, names: tuple[str, ...]) -> None:
+        """Tick exactly the variants in ``names``."""
         for name, check in self._checks.items():
             check.setChecked(name in names)
 

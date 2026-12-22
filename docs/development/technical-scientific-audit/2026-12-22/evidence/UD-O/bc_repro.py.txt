@@ -1,0 +1,51 @@
+"""UD-O imitation checks: save/load round trip and validation-split leakage."""
+import tempfile, os
+import numpy as np
+from src.learning.imitation._bc import BehaviorCloning
+from src.learning.imitation._base import TrainingConfig
+from src.learning.imitation.dataset import Demonstration, DemonstrationDataset
+
+rng = np.random.default_rng(0)
+
+def demo(seed, T=200, noise=0.0):
+    r = np.random.default_rng(seed)
+    t = np.linspace(0, 2.0, T)
+    phase, amp = r.uniform(0, 2*np.pi), r.uniform(0.5, 1.5)
+    q = np.stack([amp*np.sin(2*t+phase), amp*np.cos(3*t+phase)], axis=1)
+    v = np.gradient(q, t, axis=0)
+    a = r.normal(size=(T, 2))          # per-demo idiosyncratic action component: NOT a function of state
+    a = np.cumsum(a, axis=0) * 0.05     # smooth in time, so neighbouring frames are near-duplicates
+    return Demonstration(timestamps=t, joint_positions=q, joint_velocities=v, actions=a)
+
+# ---------------- (1) save / load round trip with a non-default activation
+ds = DemonstrationDataset([demo(s) for s in range(4)])
+cfg = TrainingConfig(epochs=30, hidden_sizes=[32, 32], activation="tanh", seed=1)
+bc = BehaviorCloning(4, 2, cfg)
+bc.train(ds, validation_split=0.1)
+obs = np.array([0.3, -0.2, 1.0, 0.5])
+before = bc.predict(obs)
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "policy.npz")
+    bc.save(p)
+    fresh = BehaviorCloning(4, 2)        # default config (relu), as a consumer would construct it
+    fresh.load(p)
+    after = fresh.predict(obs)
+    print("(1) saved activation:", cfg.activation, "| activation after load():", fresh.config.activation)
+    print("    prediction before save:", before)
+    print("    prediction after load :", after)
+    print("    max abs difference    :", float(np.max(np.abs(before - after))))
+
+# ---------------- (2) frame-level split: reported val_loss vs loss on a demonstration never seen
+train_demos = [demo(s) for s in range(6)]
+held_out = [demo(s) for s in range(100, 103)]
+bc2 = BehaviorCloning(4, 2, TrainingConfig(epochs=400, hidden_sizes=[128, 128], learning_rate=3e-3, seed=3))
+hist = bc2.train(DemonstrationDataset(train_demos), validation_split=0.2)
+ho_obs, ho_act = DemonstrationDataset(held_out).to_state_action_pairs()
+print("(2) final train_loss           :", hist["train_loss"][-1])
+print("    reported val_loss (frames) :", hist["val_loss"][-1])
+print("    loss on held-out demos     :", bc2._compute_loss(ho_obs, ho_act))
+
+# ---------------- (3) validation_split = 0 still reports a 'val_loss'
+bc3 = BehaviorCloning(4, 2, TrainingConfig(epochs=5, hidden_sizes=[16], seed=4))
+h3 = bc3.train(DemonstrationDataset(train_demos), validation_split=0.0)
+print("(3) validation_split=0.0 -> val_loss history is populated:", [round(x, 5) for x in h3["val_loss"]])

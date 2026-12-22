@@ -1,0 +1,24 @@
+"""UD-N: 'pace_ft_past' nominal-speed law vs the roll integrator it feeds (slope factor 1 vs 5/7)."""
+import numpy as np
+from src.shared.python.putting_analytics.roll_model import BatchRollModel, FT_M
+from src.shared.python.putting_analytics.batch_roll import roll_batch
+from src.shared.python.putting_analytics.expected_putts import PuttAction
+from src.shared.python.putting_dynamics.surfaces import SurfaceSpec, HeightField, FrictionField
+from src.shared.python.putting_dynamics.friction import FrictionParams, stimp_to_rolling_mu
+
+def planar(grade, aspect):
+    return SurfaceSpec(height=HeightField.planar(grade, aspect), friction_field=FrictionField.uniform(),
+                       friction=FrictionParams(mu_roll0=stimp_to_rolling_mu(10.0)))
+
+print("stimp 10, 10 ft putt, planned pace 1.5 ft past the hole, perfect execution, no cup in the way")
+print("slope            planned roll  actual roll  actual finish vs hole   make-rate with cup (n=1)")
+for label, grade, aspect in (("flat", 0.0, 0.0), ("2% uphill", 2.0, 180.0), ("3% uphill", 3.0, 180.0),
+                             ("2% downhill", 2.0, 0.0), ("3% downhill", 3.0, 0.0)):
+    surf = planar(grade, aspect)
+    model = BatchRollModel(surf)
+    v0 = model.nominal_speed_mps(10.0, 1.5)
+    start = np.array([[0.0], [0.0], [v0], [0.0], [v0]])
+    res = roll_batch(start, surf, (1000.0, 1000.0), model.capture)   # hole far away: free roll
+    roll_ft = float(res.rest_x_m[0]) / FT_M
+    holed = model.simulate(10.0, PuttAction(0.0, 1.5), 1, 0).holed[0]
+    print(f"{label:14s}   {11.5:6.2f} ft     {roll_ft:6.2f} ft   {roll_ft-10.0:+6.2f} ft               {bool(holed)}")

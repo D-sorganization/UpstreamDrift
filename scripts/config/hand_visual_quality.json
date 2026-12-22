@@ -251,7 +251,7 @@
   "_palm_fold_wrap_gain": "#15270: the least the palm fold joint must add to the mean thumb wrap share (all stations) over the same grip with pair.palm_fold.max_deg 0. Measured 2026-11-17: 0.20 without, 0.24 with; the stations under the middle of the palm rise from 0.40 to 0.50. min_thumb_wrap_share is still not met.",
   "min_palm_fold_wrap_gain": 0.02,
   "min_thumb_wrap_share": 0.5,
-  "_trail_open_space": "Owner, 2026-11-18 (#15278): the trail hand shows a lot of open space; it should be more closed and compressed on the grip. qa.open_space_gaps_m: for the trail skin of trail_open_space_bones whose normal has at least trail_open_space_facing of its length toward the grip axis, each vertex's gap to the nearer of the grip and the lead hand's skin. Skin standing more than trail_open_space_m off is open. Measured 2026-12-03 on the default pair (origin/main f7b4d01190): 1318 vertices, median 8.73 mm (14.48 mm with the lead hand taken away), 10th/75th/90th percentiles 0.65/15.33/18.15 mm, share open 0.64; on the palm bones alone median 12.1 mm. The two max_ values are that measurement rounded up in its last digit: a ceiling so the hand opens no further. NOT MET: the owner wants the hand more closed than this, and closing the palm further meets the corrective skin travel limit (see _thumb_wrap and #15270).",
+  "_trail_open_space": "Owner, 2026-11-18 (#15278): the trail hand shows a lot of open space; it should be more closed and compressed on the grip. qa.open_space_gaps_m: for the trail skin of trail_open_space_bones whose normal has at least trail_open_space_facing of its length toward the grip axis, each vertex's gap to the nearer of the grip and the lead hand's skin. Skin standing more than trail_open_space_m off is open. Measured 2026-12-03 on the default pair (origin/main f7b4d01190): 1318 vertices, median 8.73 mm (14.48 mm with the lead hand taken away), 10th/75th/90th percentiles 0.65/15.33/18.15 mm, share open 0.64; on the palm bones alone median 12.1 mm. Since 2026-12-21 (correctives.palm_pad and pair.palm_fold.offset_m in skinned_human_hand.json): median 8.06 mm, share open 0.631, lead thumb wrap share 0.25 (0.17). The two max_ values are that measurement rounded up: a ceiling so the hand opens no further. Tried the same day and refused: squeeze.finger_depth_m 3.5 mm (median 7.17) leaves skin 4.3 mm inside the grip on a lone lead hand; the trail palm rolled 14 to 20 degrees round the grip (median 6.4 to 8.1) carries the ring knuckle past trail_grip.measured_most. NOT MET: the owner wants the hand more closed than this, and closing the palm further meets the corrective skin travel limit (see _thumb_wrap and #15270).",
   "trail_open_space_bones": [
     "wrist",
     "meta_index",
@@ -269,8 +269,11 @@
   ],
   "trail_open_space_facing": 0.3,
   "trail_open_space_m": 0.005,
-  "max_trail_open_space_median_m": 0.0088,
-  "max_trail_open_space_share": 0.65,
+  "max_trail_open_space_median_m": 0.0081,
+  "max_trail_open_space_share": 0.632,
+  "_trail_open_space_before": "#15278: the default pair's open space before the trail palm was closed further (measured 2026-12-03, again 2026-12-21 at 4183f96ad: median 8.73 mm, share 0.640), and the least the shipped hand must be below it.",
+  "trail_open_space_before": { "median_m": 0.00872, "share": 0.64 },
+  "min_trail_open_space_drop": { "median_m": 0.0005, "share": 0.005 },
   "thumb_wrap_trial_pad": {
     "reach_m": 0.03,
     "facing_full": 0.2,
@@ -313,5 +316,14 @@
     "min_trail_wrist_margin_deg": 3.0,
     "min_trail_elbow_margin_deg": 3.0,
     "min_trail_elbow_flexion_deg": 8.0
+  },
+  "_cuff_sections_15329": "#15329: where cuff_sections cuts the real hand mesh for blended_wrist_gate_15329. stations_m are distal distances from the wrist joint; neighbouring sections 5 mm apart are paired, points points round each. The band is where the unbent hand meets the gate by itself: further up, the forearm's own taper, and further down, the base of the thumb, pass max_cuff_surface_step_m with no bend at all.",
+  "cuff_sections_15329": {
+    "stations_m": [-0.025, -0.02, -0.015, -0.01, -0.005, 0.0, 0.005],
+    "points": 32
+  },
+  "_palm_wrap_receipt_15270": "#15270: headless receipt of the palm fold against min_thumb_wrap_share, max_corrective_shift_m and pair_penetration_tolerance_m, read by palm_wrap_receipt. min_wrap_stations is the least number of thumb stations a receipt may score (the same 8 the wrap tests require); fewer is recorded as a failure. The receipt never qualifies the hand: the eight-view visual scoring needs the owner panel.",
+  "palm_wrap_receipt_15270": {
+    "min_wrap_stations": 8
   }
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import tomllib
 from pathlib import Path
 
 ROOT_DOCKERFILES = (
@@ -13,6 +14,17 @@ ROOT_DOCKERFILES = (
     Path("Dockerfile.heavy_test"),
 )
 PIP_PIN_RE = re.compile(r"\bpip==([0-9][0-9.]+)")
+
+# Hard-required engines that Dockerfile.heavy_test must never install masked.
+OPTIONAL_ENGINE_PACKAGES = ("PyQt6", "drake", "opensim", "myosuite")
+# Dispositions after ``||`` that still fail the layer (mirror of the accepted
+# maturin ``|| exit 1`` shape in dockerfile_maturin_loop_failures).
+FAIL_CLOSED_DISPOSITIONS = frozenset({"exit", "false", "return"})
+_PIP_INSTALL_RE = re.compile(r"\bpip3?\s+install\b")
+_LINE_CONTINUATION_RE = re.compile(r"\\\r?\n[ \t]*")
+# A pip target rooted at this checkout, with or without extras: ``.``, ``./``,
+# ``.[dev]``, ``./[dev,test]``.
+_PROJECT_TARGET_RE = re.compile(r"^\./?(\[[^\]]+\])?$")
 
 
 def _read(path: Path) -> str:
@@ -319,6 +331,144 @@ def dockerfile_lockfile_pin_drift_failures(dockerfile: str, lockfile: str) -> li
     return failures
 
 
+def _unquote(command: str) -> str:
+    """Drop shell quoting so ``"PyQt6"``, ``'PyQt6'`` and ``PyQt6`` compare equal.
+
+    Post: a naive deletion; it never raises and cannot turn a pip line into one.
+    """
+    return command.replace('"', "").replace("'", "")
+
+
+def _run_bodies(dockerfile: str) -> list[str]:
+    """Shell body of every RUN instruction, backslash continuations joined.
+
+    Post: each element is one logical RUN command; Docker ``RUN`` is exactly one
+    ``/bin/sh -c`` invocation, so statement analysis inside one body is the
+    statement analysis the shell performs.
+    """
+    joined = _LINE_CONTINUATION_RE.sub(" ", dockerfile)
+    return [m.group(1) for m in re.finditer(r"(?im)^\s*RUN\s+(.*)$", joined)]
+
+
+def _masked_or_lists(body: str) -> list[tuple[str, str]]:
+    """(left side, disposition) pairs whose ``||`` can swallow a failure.
+
+    A ``;``-delimited chunk ``a || b`` exits 0 whenever b does, so a failed
+    install on the left of ``||`` is masked unless b always fails
+    (``exit``/``false``/``return``). Pre: body is one RUN instruction shell.
+    """
+    pairs: list[tuple[str, str]] = []
+    for chunk in re.split(r"[;\n]", body):
+        segments = chunk.split("||")
+        if len(segments) < 2:
+            continue
+        for index in range(1, len(segments)):
+            disposition = _unquote(segments[index]).strip()
+            first_word = disposition.lstrip("! ").split()[:1]
+            if first_word and first_word[0] in FAIL_CLOSED_DISPOSITIONS:
+                continue
+            pairs.append(("||".join(segments[:index]), disposition))
+    return pairs
+
+
+def _project_targets(command: str) -> list[str]:
+    """Pip install targets in one simple command that resolve to this checkout.
+
+    Post: ``-e``/``--editable`` flag order and extra brackets are accepted in any
+    arrangement; only ``.``/``./`` roots are returned, so ``/wheels/*.whl`` and
+    ``./vendor/...`` targets are not project installs.
+    """
+    if not _PIP_INSTALL_RE.search(command):
+        return []
+    tokens = _unquote(command).split()
+    targets: list[str] = []
+    for index, token in enumerate(tokens):
+        value = tokens[index + 1] if token in ("-e", "--editable") else token
+        if token in ("-e", "--editable") and (
+            index + 1 >= len(tokens) or value.startswith("-")
+        ):
+            continue
+        if _PROJECT_TARGET_RE.match(value):
+            targets.append(value)
+    return sorted(set(targets))
+
+
+def install_masking_failures(name: str, dockerfile: str) -> list[str]:
+    """Report project/extra installs whose failure a ``||`` disposition swallows.
+
+    Pre: name is the Dockerfile label used in messages; dockerfile is its text.
+    Post: empty list iff no RUN instruction has a masked project install or
+    masked optional-engine install; keys on the parsed command, so quoting,
+    flags, continuations or an if-wrapper cannot defeat the guard (#17010).
+    """
+    failures: list[str] = []
+    for body in _run_bodies(dockerfile):
+        for left, _disposition in _masked_or_lists(body):
+            command = _unquote(left)
+            if not _PIP_INSTALL_RE.search(command):
+                continue
+            if _project_targets(command):
+                failures.append(f"{name} must not mask project install failure")
+            for package in OPTIONAL_ENGINE_PACKAGES:
+                if re.search(rf"\b{re.escape(package)}\b", command):
+                    failures.append(f"{name} masks {package} install failure")
+    return list(dict.fromkeys(failures))
+
+
+def _requested_project_extras(dockerfile: str) -> set[str]:
+    """Extra names any project install of this Dockerfile asks pip for."""
+    extras: set[str] = set()
+    for body in _run_bodies(dockerfile):
+        for command in re.split(r"[;\n]|&&|\|\|", body):
+            for target in _project_targets(command):
+                bracket = re.search(r"\[([^\]]+)\]$", target)
+                if bracket:
+                    extras.update(
+                        part.strip()
+                        for part in bracket.group(1).split(",")
+                        if part.strip()
+                    )
+    return extras
+
+
+def declared_extras(pyproject_path: Path) -> set[str] | None:
+    """[project.optional-dependencies] keys parsed from TOML, or None if absent."""
+    if not pyproject_path.is_file():
+        return None
+    try:
+        document = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError:
+        return None
+    section = document.get("project", {}).get("optional-dependencies")
+    if not isinstance(section, dict):
+        return set()
+    return {str(name) for name in section}
+
+
+def undeclared_extra_failures(
+    name: str, dockerfile: str, declared: set[str] | None
+) -> list[str]:
+    """Report extras a Dockerfile requests that pyproject.toml does not declare.
+
+    Post: fail closed — requested extras without a parseable pyproject are a
+    finding, because "cannot verify" must not read as "verified".
+    """
+    requested = _requested_project_extras(dockerfile)
+    if not requested:
+        return []
+    if declared is None:
+        return [
+            f"{name} requests extras {sorted(requested)} but "
+            "pyproject.toml [project.optional-dependencies] is missing or "
+            "unparseable, so they cannot be verified"
+        ]
+    return [
+        f"{name} requests undeclared extra '{extra}' (not in pyproject.toml "
+        "[project.optional-dependencies])"
+        for extra in sorted(requested - declared)
+    ]
+
+
 def docker_contract_failures(root: Path = Path(".")) -> list[str]:
     """Check all Dockerfile, compose, and explorer build contracts under ``root``."""
     failures = _root_context_dockerignore_failures(root)
@@ -383,12 +533,17 @@ def docker_contract_failures(root: Path = Path(".")) -> list[str]:
                 f"Dockerfile.modular must copy {launcher} before feature install"
             )
 
-    heavy = _read(root / "Dockerfile.heavy_test")
-    for package in ("PyQt6", "drake", "opensim", "myosuite"):
-        if re.search(rf"pip install {package}\s+\|\|", heavy):
-            failures.append(f"Dockerfile.heavy_test masks {package} install failure")
-    if "pip install -e .[dev,test]" in heavy and "||" in heavy:
-        failures.append("Dockerfile.heavy_test must not mask project install failure")
+    for rel_path in ROOT_DOCKERFILES:
+        dockerfile_path = root / rel_path
+        if not dockerfile_path.exists():
+            continue
+        dockerfile_text = _read(dockerfile_path)
+        failures.extend(install_masking_failures(str(rel_path), dockerfile_text))
+        failures.extend(
+            undeclared_extra_failures(
+                str(rel_path), dockerfile_text, declared_extras(root / "pyproject.toml")
+            )
+        )
 
     compose = _read(root / "docker-compose.yml")
     if "condition: service_healthy" not in compose:

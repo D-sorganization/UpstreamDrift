@@ -17,13 +17,14 @@ import math
 import numpy as np
 
 from src.shared.python.club_fitting.flex_sweep import EI_PROVENANCE_DEFAULT
+from src.shared.python.motion_matching.club_shaft_chain import BALLPARK_RIGID
 
 LOGGER_NAME = "upstream_drift.same_input.shaft_comparison_gate"
 LOGGER = logging.getLogger(LOGGER_NAME)
 
 CANONICAL_FRAME = "z_up_rh"
 CHAIN_MODE = "chain"
-RIGID_MODE = "ballpark_rigid"
+RIGID_MODE = BALLPARK_RIGID
 CANONICAL_FLEX = "Stiff"
 REQUIRED_DISCLOSURE_FLAGS: frozenset[str] = frozenset(
     {

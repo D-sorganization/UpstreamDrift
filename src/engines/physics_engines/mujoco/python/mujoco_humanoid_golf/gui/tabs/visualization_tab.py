@@ -740,10 +740,10 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
     # -------- Callbacks --------
 
     def on_camera_changed(self, camera_name: str) -> None:
+        """Handle camera view change."""
         if camera_name is None:
             raise ValueError("camera_name must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle camera view change."""
         self.sim_widget.set_camera(camera_name)
         # Update sliders to match camera preset
         self.update_camera_sliders()
@@ -763,8 +763,8 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         self.on_camera_changed(camera_name)
 
     def update_camera_sliders(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Update camera control sliders to match current camera state."""
+        require(self.sim_widget is not None, "sim_widget is set")
         if self.sim_widget.camera is not None:
             # Update azimuth (0-360)
             az = self.sim_widget.get_camera_azimuth() % 360
@@ -789,48 +789,48 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
             self.lookat_z_spin.setValue(lookat[2])
 
     def on_azimuth_changed(self, value: int) -> None:
+        """Handle azimuth slider change."""
         if value is None:
             raise ValueError("value must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle azimuth slider change."""
         self.sim_widget.set_camera_azimuth(float(value))
         self.azimuth_label.setText(f"{value}\u00b0")
 
     def on_elevation_changed(self, value: int) -> None:
+        """Handle elevation slider change."""
         if value is None:
             raise ValueError("value must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle elevation slider change."""
         self.sim_widget.set_camera_elevation(float(value))
         self.elevation_label.setText(f"{value}\u00b0")
 
     def on_distance_changed(self, value: int) -> None:
+        """Handle distance slider change."""
         if value is None:
             raise ValueError("value must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle distance slider change."""
         # Convert slider value (1-500) to distance (0.1-50.0)
         distance = 0.1 + (value - 1) / 499.0 * (50.0 - 0.1)
         self.sim_widget.set_camera_distance(distance)
         self.distance_label.setText(f"{distance:.2f}")
 
     def on_lookat_changed(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Handle lookat position change."""
+        require(self.sim_widget is not None, "sim_widget is set")
         x = self.lookat_x_spin.value()
         y = self.lookat_y_spin.value()
         z = self.lookat_z_spin.value()
         self.sim_widget.set_camera_lookat(x, y, z)
 
     def on_reset_camera(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Reset camera to default position."""
+        require(self.sim_widget is not None, "sim_widget is set")
         self.sim_widget.reset_camera()
         self.update_camera_sliders()
 
     def on_sky_color_clicked(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Handle sky color button click - open color picker."""
+        require(self.sim_widget is not None, "sim_widget is set")
         current_color = QtGui.QColor(
             int(self.sim_widget.sky_color[0] * 255),
             int(self.sim_widget.sky_color[1] * 255),
@@ -852,8 +852,8 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
             )
 
     def on_ground_color_clicked(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Handle ground color button click - open color picker."""
+        require(self.sim_widget is not None, "sim_widget is set")
         current_color = QtGui.QColor(
             int(self.sim_widget.ground_color[0] * 255),
             int(self.sim_widget.ground_color[1] * 255),
@@ -879,8 +879,8 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
             )
 
     def on_reset_background(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Reset background colors to defaults."""
+        require(self.sim_widget is not None, "sim_widget is set")
         default_sky = [0.2, 0.3, 0.4, 1.0]
         default_ground = [0.2, 0.2, 0.2, 1.0]
         self.sim_widget.set_background_color(
@@ -892,10 +892,10 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         self.ground_color_btn.setStyleSheet(Styles.SWATCH_GROUND_DEFAULT)
 
     def on_live_kinematics_changed(self, state: int = 0) -> None:
+        """Handle live kinematics visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle live kinematics visualization toggle."""
         self.sim_widget.set_live_kinematics_visualization(
             euler=self.show_live_euler_cb.isChecked(),
             quat=self.show_live_quat_cb.isChecked(),
@@ -903,31 +903,26 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_open_meshcat(self) -> None:
+        """Open the Meshcat visualizer and report a failed or unavailable open."""
         require(self.sim_widget is not None, "sim_widget is set")
-        """Open the Meshcat visualizer in the default browser."""
-        if (
-            hasattr(self.sim_widget, "meshcat_adapter")
-            and self.sim_widget.meshcat_adapter
-        ):  # noqa: E501
-            self.sim_widget.open_meshcat_browser()
-        else:
+        if not self.sim_widget.open_meshcat_browser():
             QtWidgets.QMessageBox.warning(
-                self, "Meshcat", "Meshcat adapter not initialized or not available."
+                self, "Meshcat", "Meshcat viewer is unavailable or did not open."
             )
 
     def on_show_torques_changed(self, state: int) -> None:
+        """Handle torque visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle torque visualization toggle."""
         enabled = state == QtCore.Qt.CheckState.Checked.value
         self.sim_widget.set_torque_visualization(enabled)
 
     def on_torque_scale_changed(self, value: int) -> None:
+        """Handle torque scale slider change."""
         if value is None:
             raise ValueError("value must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle torque scale slider change."""
         scale = value / 100.0  # Convert to 0.01 - 1.0
         self.torque_scale_label.setText(f"{scale:.2f}%")
         self.sim_widget.set_torque_visualization(
@@ -936,6 +931,7 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_angmom_overlay_changed(self, *_args: object) -> None:
+        """Push the angular-momentum glyph style and toggle onto the widget."""
         require(self.sim_widget is not None, "sim_widget is set")
         from typing import cast
 
@@ -960,18 +956,18 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_show_forces_changed(self, state: int) -> None:
+        """Handle force visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle force visualization toggle."""
         enabled = state == QtCore.Qt.CheckState.Checked.value
         self.sim_widget.set_force_visualization(enabled)
 
     def on_force_scale_changed(self, value: int) -> None:
+        """Handle force scale slider change."""
         if value is None:
             raise ValueError("value must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle force scale slider change."""
         scale = value / 10.0
         self.force_scale_label.setText(f"{scale:.1f}%")
         self.sim_widget.set_force_visualization(
@@ -980,17 +976,17 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_isolate_forces_changed(self, state: int) -> None:
+        """Handle isolate forces toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle isolate forces toggle."""
         enabled = state == QtCore.Qt.CheckState.Checked.value
         if hasattr(self.sim_widget, "set_isolate_forces_visualization"):
             self.sim_widget.set_isolate_forces_visualization(enabled)
 
     def on_advanced_vector_changed(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Handle advanced vector visualization changes."""
+        require(self.sim_widget is not None, "sim_widget is set")
         self.sim_widget.set_advanced_vector_visualization(
             self.show_induced_cb.isChecked(),
             self.induced_source_combo.currentText(),
@@ -999,27 +995,27 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_show_contacts_changed(self, state: int) -> None:
+        """Handle contact force visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle contact force visualization toggle."""
         enabled = state == QtCore.Qt.CheckState.Checked.value
         self.sim_widget.set_contact_force_visualization(enabled)
 
     def on_ellipsoid_visualization_changed(self, state: int) -> None:
+        """Handle ellipsoid visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle ellipsoid visualization toggle."""
         show_mobility = self.show_mobility_ellipsoid_cb.isChecked()
         show_force = self.show_force_ellipsoid_cb.isChecked()
         self.sim_widget.set_ellipsoid_visualization(show_mobility, show_force)
 
     def on_swing_plane_changed(self, state: int = 0) -> None:
+        """Handle swing plane / trajectory visualization toggle."""
         if state is None:
             raise ValueError("state must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle swing plane / trajectory visualization toggle."""
         self.sim_widget.set_swing_plane_visualization(
             show_plane=self.show_swing_plane_cb.isChecked(),
             show_trajectory=self.show_club_trajectory_cb.isChecked(),
@@ -1027,28 +1023,34 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         )
 
     def on_tracked_body_changed(self, body_name: str) -> None:
+        """Handle tracked body change for trajectory recording."""
         if body_name is None:
             raise ValueError("body_name must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Handle tracked body change for trajectory recording."""
         if body_name:
             self.sim_widget.swing_plane_body_name = body_name
 
     def on_reset_trajectory(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Reset recorded trajectory and swing plane data."""
+        require(self.sim_widget is not None, "sim_widget is set")
         self.sim_widget.reset_swing_plane()
 
-    def on_change_body_color(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
-        """Handle body color change."""
+    def _selected_body_name(self) -> str | None:
+        """Return the selected body name with any ``"ID: "`` prefix stripped."""
         body_name = self.viz_body_combo.currentText()
         if not body_name:
-            return
-
+            return None
         # Split ID from name if needed (format "ID: Name")
         if ": " in body_name:
             body_name = body_name.split(": ", 1)[1]
+        return body_name
+
+    def on_change_body_color(self) -> None:
+        """Handle body color change."""
+        require(self.sim_widget is not None, "sim_widget is set")
+        body_name = self._selected_body_name()
+        if not body_name:
+            return
 
         color = QtWidgets.QColorDialog.getColor(
             QtCore.Qt.GlobalColor.white,
@@ -1065,13 +1067,11 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
             self.sim_widget.set_body_color(body_name, rgba)
 
     def on_reset_body_color(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Handle body color reset."""
-        body_name = self.viz_body_combo.currentText()
+        require(self.sim_widget is not None, "sim_widget is set")
+        body_name = self._selected_body_name()
         if not body_name:
             return
-        if ": " in body_name:
-            body_name = body_name.split(": ", 1)[1]
 
         self.sim_widget.reset_body_color(body_name)
 
@@ -1081,17 +1081,17 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
         rank: int | str,
         nefc: int | str,
     ) -> None:
+        """Update matrix analysis labels."""
         if cond is None:
             raise ValueError("cond must be provided")
         require(self.sim_widget is not None, "sim_widget is set")
-        """Update matrix analysis labels."""
         self.jacobian_cond_label.setText(f"Condition: {cond}")
         self.constraint_rank_label.setText(f"Rank: {rank}")
         self.nefc_label.setText(f"Constraints: {nefc}")
 
     def update_body_list(self) -> None:
-        require(self.sim_widget is not None, "sim_widget is set")
         """Update body selection list and actuator list."""
+        require(self.sim_widget is not None, "sim_widget is set")
         if not self.sim_widget.has_model():
             return
 

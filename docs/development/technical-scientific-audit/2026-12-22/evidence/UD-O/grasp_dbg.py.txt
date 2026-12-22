@@ -1,0 +1,11 @@
+import numpy as np
+from scipy.optimize import minimize
+from src.robotics.contact.grasp_analysis import compute_grasp_matrix
+from src.robotics.core.types import ContactState
+c2 = [ContactState(contact_id=0, body_a="obj", body_b="l", position=np.array([-0.05, 0, 0]), normal=np.array([1.0, 0, 0]), normal_force=10.0, friction_coefficient=0.5),
+      ContactState(contact_id=1, body_a="obj", body_b="r", position=np.array([0.05, 0, 0]), normal=np.array([-1.0, 0, 0]), normal_force=10.0, friction_coefficient=0.5)]
+G = compute_grasp_matrix(c2); w = np.array([0, 14.0, 0, 0, 0, 0])
+np.set_printoptions(precision=4, suppress=True); print(G)
+f0 = np.linalg.lstsq(G, w, rcond=None)[0]; print("f0", f0, "G f0 - w", G@f0-w)
+r = minimize(lambda f: float(np.vdot(f,f)), f0, method="SLSQP", constraints={"type":"eq","fun":lambda f: G@f-w}, bounds=[(-15,15)]*6)
+print(r.success, r.message, r.x)

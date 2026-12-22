@@ -1,0 +1,36 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np, math, types, sys as _s
+# stub heavy optional deps of the pipeline module that are irrelevant to the impact step
+for name in ("src.shared.python.physics.divot_model",):
+    pass
+from src.shared.python.physics.impact_model import ImpactSolverAPI, ImpactParameters, ImpactModelType, PreImpactState
+from src.shared.python.core.physics_constants import DRIVER_MOI_KG_M2
+print("DRIVER_MOI_KG_M2 =", float(DRIVER_MOI_KG_M2), "kg m^2 =", float(DRIVER_MOI_KG_M2)*1e7, "g cm^2 ; USGA limit 5900 g cm^2 = 5.9e-4 kg m^2")
+def speed(moi, toe_mm, v=50.0, loft=10.5):
+    l=math.radians(loft)
+    pre=PreImpactState(np.array([v,0,0.]),np.zeros(3),np.array([math.cos(l),0,math.sin(l)]),np.zeros(3),np.zeros(3),np.zeros(3),clubhead_mass=0.2,clubhead_moi=moi,impact_offset=np.array([toe_mm/1000,0.0]))
+    api=ImpactSolverAPI(ImpactModelType.RIGID_BODY, ImpactParameters())
+    post=api.solve_pre_impact_state(0.0,pre,record=False)
+    return float(np.linalg.norm(post.ball_velocity))
+for moi,label in ((5e-3,"SwingState default 5e-3"),(4.5e-4,"DRIVER_MOI_KG_M2 4.5e-4")):
+    c=speed(moi,0.0); print("%-26s centre %.3f m/s | 10 mm %.3f (%.2f%%) | 20 mm %.3f (%.2f%%) | 30 mm %.3f (%.2f%%)"%(label,c,*[x for t in (10,20,30) for x in (speed(moi,t),100*(speed(moi,t)/c-1))]))
+try:
+    from src.shared.python.physics.swing_ball_flight_pipeline import SwingBallFlightPipeline, SwingState
+    import dataclasses
+    print("SwingState.clubhead_moi default =", [f.default for f in dataclasses.fields(SwingState) if f.name=="clubhead_moi"][0])
+    class Dummy:
+        def simulate_trajectory(self, launch, max_time=10.0, dt=0.01): raise SystemExit("flight sim reached")
+    try:
+        SwingBallFlightPipeline(flight_simulator=Dummy()).run(SwingState(clubhead_velocity=np.array([45.0,0,0]),clubhead_angular_velocity=np.zeros(3),clubhead_orientation=np.array([0.0,0.0,1.0])))
+    except BaseException as e: print("class docstring example ->", type(e).__name__, str(e)[:160])
+    # loft_deg has no effect
+    r=[]
+    for loft in (10.5, 45.0):
+        class Cap:
+            def simulate_trajectory(self, launch, max_time=10.0, dt=0.01):
+                r.append((launch.velocity, math.degrees(launch.launch_angle), launch.spin_rate)); raise SystemExit
+        try: SwingBallFlightPipeline(flight_simulator=Cap()).run(SwingState(np.array([45.0,0,0]),np.zeros(3),np.array([math.cos(math.radians(10.5)),0,math.sin(math.radians(10.5))]),clubhead_loft_deg=loft))
+        except BaseException: pass
+    print("clubhead_loft_deg 10.5 vs 45 with same face normal ->", r)
+except Exception as e:
+    print("pipeline import failed:", type(e).__name__, e)
