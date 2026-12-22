@@ -15,6 +15,28 @@ from .kinematic_forces import KinematicForceAnalyzer
 logger = get_logger(__name__)
 
 
+def _validate_state(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    qacc: np.ndarray,
+) -> None:
+    """Raise ValueError if a state vector is missing or has the wrong length."""
+    if qpos is None:
+        raise ValueError("qpos must be provided")
+    if qvel is None:
+        raise ValueError("qvel must be provided")
+    if qacc is None:
+        raise ValueError("qacc must be provided")
+    if len(qpos) != model.nq:
+        raise ValueError(f"qpos must have length nq={model.nq}, got {len(qpos)}")
+    if len(qvel) != model.nv or len(qacc) != model.nv:
+        raise ValueError(
+            f"qvel and qacc must have length nv={model.nv}, "
+            f"got {len(qvel)} and {len(qacc)}"
+        )
+
+
 class InverseDynamicsSolver(_InverseDynamicsSolverMixin):
     """Solve inverse dynamics for golf swing models.
 
@@ -91,30 +113,48 @@ class InverseDynamicsSolver(_InverseDynamicsSolverMixin):
         M(q)q̈ + C(q,q̇)q̇ + g(q) = τ + τ_ext
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
             qacc: Joint accelerations [nv]
-            external_forces: External forces [nv] (optional)
+            external_forces: Generalized external forces [nv] (optional).
+                They are deducted from the returned torque, matching
+                ``τ = M(q)q̈ + C(q,q̇)q̇ + g(q) − τ_ext``.
 
         Returns:
             InverseDynamicsResult with computed torques
+
+        Raises:
+            ValueError: If an input is missing or has the wrong length.
         """
         # Set state (Thread-Safe: use private data)
-        if not (qpos is not None):
-            raise ValueError("qpos must be provided")
+        _validate_state(self.model, qpos, qvel, qacc)
+        applied = np.zeros(self.model.nv)
+        if external_forces is not None:
+            applied = np.asarray(external_forces, dtype=np.float64)
+            if applied.shape != (self.model.nv,):
+                raise ValueError(
+                    f"external_forces must have shape ({self.model.nv},), "
+                    f"got {applied.shape}"
+                )
         self._perturb_data.qpos[:] = qpos
         self._perturb_data.qvel[:] = qvel
-        self._perturb_data.qacc[:] = qacc
 
-        # Forward kinematics and dynamics
-        # This computes qfrc_bias = C(q,q̇)q̇ + g(q)
+        # Forward kinematics and dynamics, so qfrc_bias = C(q,q̇)q̇ + g(q) and the
+        # com-based kinematics are valid.
         mujoco.mj_forward(self.model, self._perturb_data)
 
-        # Compute inverse dynamics
-        # This computes qfrc_inverse = M(q)q̈ + C(q,q̇)q̇ + g(q) - ext
-        mujoco.mj_inverse(self.model, self._perturb_data)
+        # mj_forward solves forward dynamics and overwrites data.qacc, so the
+        # requested acceleration has to be written back before mj_inverse.
+        # Without this mj_inverse inverts the zero-control acceleration and
+        # returns ≈ 0 for every caller-supplied qacc.
+        self._perturb_data.qacc[:] = qacc
 
+        # qfrc_inverse = M(q)q̈ + C(q,q̇)q̇ + g(q). mj_inverse ignores
+        # qfrc_applied, so external forces are deducted explicitly below.
+        mujoco.mj_inverse(self.model, self._perturb_data)
         qfrc_inverse = self._perturb_data.qfrc_inverse.copy()
+        if external_forces is not None:
+            qfrc_inverse = qfrc_inverse - applied
 
         # Decompose if needed (optional, for result detail)
         # For now, just return total
@@ -210,21 +250,7 @@ class RecursiveNewtonEuler:
         Returns:
             Joint torques [nv], equal to ``M(q) qacc + C(q, qvel) qvel + g(q)``.
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
-        if qvel is None:
-            raise ValueError("qvel must be provided")
-        if qacc is None:
-            raise ValueError("qacc must be provided")
-        if len(qpos) != self.model.nq:
-            raise ValueError(
-                f"qpos must have length nq={self.model.nq}, got {len(qpos)}"
-            )
-        if len(qvel) != self.model.nv or len(qacc) != self.model.nv:
-            raise ValueError(
-                f"qvel and qacc must have length nv={self.model.nv}, "
-                f"got {len(qvel)} and {len(qacc)}"
-            )
+        _validate_state(self.model, qpos, qvel, qacc)
 
         self.data.qpos[:] = qpos
         self.data.qvel[:] = qvel
