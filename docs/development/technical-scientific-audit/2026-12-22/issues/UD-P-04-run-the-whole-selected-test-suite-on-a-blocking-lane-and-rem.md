@@ -15,7 +15,7 @@
 | Wave                     | 1                                                                                               |
 | Depends On               | None                                                                                            |
 | Related                  | `UD-P-05`                                                                                       |
-| Shares Files With        | `UD-D-09`, `UD-F-13`, `UD-P-03`, `UD-P-05`, `UD-P-11`, `UD-R-19`                                |
+| Shares Files With        | `UD-D-09`, `UD-F-13`, `UD-P-03`, `UD-P-05`, `UD-R-19`                                           |
 | Owner Decision Needed    | No                                                                                              |
 | Prior Coverage           | F-UD-006 (partially fixed), F-UD-035 (open). This finding records what remains and three points |
 | Baseline Commit          | `06eb3654b6e3`                                                                                  |

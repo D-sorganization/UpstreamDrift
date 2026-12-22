@@ -4,6 +4,9 @@ Which issues can run in parallel, and which must wait for each other. Read the
 [implementation plan](IMPLEMENTATION_PLAN.md) first; it holds the agent protocol, gates and owner decisions. Each ID is the start
 of a file name in [issues/](issues/). Letters in brackets are the estimated size: S under 100 changed lines, M 100–400, L more.
 
+Security findings carry no file, dependency or ordering information here. The owner holds their sequencing in the private
+write-up; check it before assigning one.
+
 ## Shared Files
 
 These files are touched by 4 or more issues. Give each file one owner at a time and merge the issues in the order
@@ -16,7 +19,6 @@ shown. Two agents editing the same file in parallel will conflict.
 | `src/shared/python/humanoid_character_builder/core/anthropometry.py`                 | `UD-K-01`, `UD-K-02`, `UD-L-03`, `UD-K-06`, `UD-L-14`            |
 | `pyproject.toml`                                                                     | `UD-P-05`, `UD-R-10`, `UD-R-11`, `UD-G-12`                       |
 | `rust_core/upstream-muscle/src/hill.rs`                                              | `UD-E-06`, `UD-E-12`, `UD-E-17`, `UD-K-16`                       |
-| `src/api/server.py`                                                                  | `UD-P-01`, `UD-P-02`, `UD-P-06`, `UD-P-08`                       |
 | `src/config/kinetic_match.json`                                                      | `UD-G-01`, `UD-G-06`, `UD-G-04`, `UD-G-09`                       |
 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/_id_solver_mixin.py` | `UD-C-10`, `UD-C-15`, `UD-C-16`, `UD-C-21`                       |
 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/biomechanics.py`     | `UD-C-02`, `UD-C-08`, `UD-C-09`, `UD-Q-02`                       |
@@ -50,7 +52,7 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 1.08 | `UD-L-02` (M) → `UD-L-03` (M)                 | –           | Low-level agent            |
 | 1.09 | `UD-L-05` (M) → `UD-L-06` (L)                 | –           | Senior agent               |
 | 1.10 | `UD-N-01` (S) → `UD-N-04` (S)                 | –           | Senior agent               |
-| 1.11 | `UD-P-01` (S) → `UD-P-03` (M)                 | –           | Low-level agent            |
+| 1.11 | `UD-P-03` (M)                                 | –           | Low-level agent            |
 | 1.12 | `UD-A-02` (S)                                 | –           | Low-level agent            |
 | 1.13 | `UD-C-01` (S)                                 | –           | Low-level agent            |
 | 1.14 | `UD-C-02` (S)                                 | –           | Low-level agent            |
@@ -68,6 +70,7 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 1.26 | `UD-M-01` (M)                                 | –           | Low-level agent            |
 | 1.27 | `UD-P-04` (L)                                 | –           | Senior agent               |
 | 1.28 | `UD-R-01` (S)                                 | –           | Low-level agent            |
+| 1.29 | `UD-P-01` (S)                                 | –           | Low-level agent            |
 
 ### Wave 2
 
@@ -89,7 +92,7 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 2.14 | `UD-H-04` (M) → `UD-H-08` (S) → `UD-H-10` (M)                                                                                                                                 | –                               | Low-level agent            |
 | 2.15 | `UD-L-09` (S) → `UD-L-10` (S) → `UD-L-11` (S)                                                                                                                                 | `UD-L-07`                       | Low-level agent            |
 | 2.16 | `UD-M-03` (M) → `UD-M-04` (M) → `UD-M-05` (M)                                                                                                                                 | `UD-M-01`                       | Low-level agent            |
-| 2.17 | `UD-P-06` (S) → `UD-P-12` (S) → `UD-P-09` (M)                                                                                                                                 | –                               | Low-level agent            |
+| 2.17 | `UD-P-12` (S) → `UD-P-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
 | 2.18 | `UD-Q-03` (M) → `UD-Q-01` (M) → `UD-Q-10` (S)                                                                                                                                 | –                               | Low-level agent            |
 | 2.19 | `UD-R-10` (S) → `UD-R-11` (M) → `UD-R-15` (S)                                                                                                                                 | –                               | Low-level agent            |
 | 2.20 | `UD-A-05` (S) → `UD-A-08` (S)                                                                                                                                                 | –                               | Low-level agent            |
@@ -108,7 +111,6 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 2.33 | `UD-O-08` (S) → `UD-O-12` (M)                                                                                                                                                 | –                               | Low-level agent            |
 | 2.34 | `UD-O-11` (M) → `UD-O-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
 | 2.35 | `UD-O-13` (M) → `UD-O-14` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.36 | `UD-P-02` (M) → `UD-P-08` (S)                                                                                                                                                 | `UD-P-01`                       | Low-level agent            |
 | 2.37 | `UD-Q-05` (S) → `UD-Q-07` (S)                                                                                                                                                 | –                               | Low-level agent            |
 
 Single-issue lanes, each independent of the others in this wave:
@@ -128,7 +130,7 @@ Single-issue lanes, each independent of the others in this wave:
 - UD-M: `UD-M-02` (S), `UD-M-07` (S), `UD-M-08` (S)
 - UD-N: `UD-N-02` (S, senior), `UD-N-06` (S), `UD-N-07` (S), `UD-N-10` (S), `UD-N-11` (S), `UD-N-12` (S)
 - UD-O: `UD-O-06` (M, senior), `UD-O-15` (S), `UD-O-16` (M), `UD-O-18` (M), `UD-O-19` (S)
-- UD-P: `UD-P-05` (S), `UD-P-07` (M)
+- UD-P: `UD-P-02` (M), `UD-P-05` (S), `UD-P-06` (S), `UD-P-07` (M), `UD-P-08` (S)
 - UD-Q: `UD-Q-04` (M), `UD-Q-06` (S), `UD-Q-08` (S)
 - UD-R: `UD-R-02` (M), `UD-R-06` (M), `UD-R-08` (S), `UD-R-12` (M), `UD-R-17` (S), `UD-R-18` (L, senior), `UD-R-19` (M)
 

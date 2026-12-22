@@ -15,7 +15,7 @@
 | Wave                     | 1                                                                                           |
 | Depends On               | None                                                                                        |
 | Related                  | None                                                                                        |
-| Shares Files With        | `UD-D-09`, `UD-F-13`, `UD-P-01`, `UD-P-04`, `UD-P-05`, `UD-P-11`, `UD-R-19`                 |
+| Shares Files With        | `UD-D-09`, `UD-F-13`, `UD-P-04`, `UD-P-05`, `UD-R-19`                                       |
 | Owner Decision Needed    | No                                                                                          |
 | Prior Coverage           | None found.                                                                                 |
 | Baseline Commit          | `06eb3654b6e3`                                                                              |

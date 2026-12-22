@@ -15,7 +15,7 @@
 | Wave                     | 2                                                                                           |
 | Depends On               | `UD-P-12`                                                                                   |
 | Related                  | None                                                                                        |
-| Shares Files With        | `UD-P-06`, `UD-P-12`                                                                        |
+| Shares Files With        | `UD-P-12`                                                                                   |
 | Owner Decision Needed    | No                                                                                          |
 | Prior Coverage           | None found.                                                                                 |
 | Baseline Commit          | `06eb3654b6e3`                                                                              |

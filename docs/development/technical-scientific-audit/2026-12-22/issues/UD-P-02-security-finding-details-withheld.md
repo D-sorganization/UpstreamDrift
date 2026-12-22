@@ -13,7 +13,7 @@
 | Size                     | M                                                                                           |
 | Suggested Assignee       | Low-level agent                                                                             |
 | Wave                     | 2                                                                                           |
-| Depends On               | `UD-P-01`                                                                                   |
+| Depends On               | Withheld                                                                                    |
 | Owner Decision Needed    | No                                                                                          |
 | Baseline Commit          | `06eb3654b6e3`                                                                              |
 
