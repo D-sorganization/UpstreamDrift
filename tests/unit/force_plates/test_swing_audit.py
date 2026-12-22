@@ -27,7 +27,7 @@ def _swing(n: int = 500) -> dict[str, np.ndarray]:
 
 def test_wrench_sum_and_signed_residuals(tmp_path: Path) -> None:
     path = tmp_path / "swing.npz"
-    np.savez(path, **_swing())
+    np.savez(path, allow_pickle=False, **_swing())
     data = audit_swing(path)
     assert len(data) == 1500
     first = data[data.time_s == 0].set_index("foot")
@@ -56,7 +56,7 @@ def test_zero_phase_preserves_known_offset(tmp_path: Path) -> None:
         w = swing[source][:, 0]
         w[:, 4] = -w[:, 2] * (np.roll(pulse, lag) + 0.1 * np.sin(160 * np.pi * t))
     path = tmp_path / "pulse.npz"
-    np.savez(path, **swing)
+    np.savez(path, allow_pickle=False, **swing)
     data = audit_swing(path)
     left = data[data.foot == "left"]
     for source, lag in (("plate", 0), ("model", shift)):
@@ -72,7 +72,7 @@ def test_break_and_short_stance(tmp_path: Path) -> None:
     swing = _swing(20)
     swing["plate"][5:, 0] = 0
     path = tmp_path / "gap.npz"
-    np.savez(path, **swing)
+    np.savez(path, allow_pickle=False, **swing)
     data = audit_swing(path)
     left = data[data.foot == "left"]
     assert left.plate_x_m.iloc[5:].isna().all()
@@ -104,14 +104,14 @@ def test_reject_forged_bundle(tmp_path: Path, field: str, case: str) -> None:
     else:
         values.flat[-1] = float(case)
     path = tmp_path / "forged.npz"
-    np.savez(path, **swing)
+    np.savez(path, allow_pickle=False, **swing)
     with pytest.raises(ValueError):
         audit_swing(path)
 
 
 def test_report_is_repeatable(tmp_path: Path) -> None:
     path = tmp_path / "trial.npz"
-    np.savez(path, **_swing())
+    np.savez(path, allow_pickle=False, **_swing())
     command = [
         sys.executable,
         "-m",
@@ -144,6 +144,6 @@ def test_invalid_clock_or_wrench(tmp_path: Path, case: str) -> None:
     else:
         swing["model"] = swing["model"].astype(case)
     path = tmp_path / "invalid.npz"
-    np.savez(path, **swing)
+    np.savez(path, allow_pickle=False, **swing)
     with pytest.raises(ValueError):
         audit_swing(path)
