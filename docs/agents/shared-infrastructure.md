@@ -55,6 +55,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Native OpenSim Marker Geometry
    - Segmental Spine
    - Vertical Force Plates
+     - [Recorded Swing Audit](../research/grf_cop_audit/methods.md) — `src/shared/python/force_plates/swing_audit.py`
    - Putting Analytics
    - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
    - Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)

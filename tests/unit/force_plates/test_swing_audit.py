@@ -17,12 +17,12 @@ def _swing(n: int = 500) -> dict[str, np.ndarray]:
     plate[:, :, 2:] = [[100, 10, 20, 0], [300, -15, -90, 0]]
     model = plate.copy()
     model[:, 0, 2:5] = [200, 10, 30]
-    return dict(
-        time_s=np.arange(n) / 250,
-        body_weight_n=np.array(400.0),
-        plate=plate,
-        model=model,
-    )
+    return {
+        "time_s": np.arange(n) / 250,
+        "body_weight_n": np.array(400.0),
+        "plate": plate,
+        "model": model,
+    }
 
 
 def test_wrench_sum_and_signed_residuals(tmp_path: Path) -> None:
@@ -35,15 +35,15 @@ def test_wrench_sum_and_signed_residuals(tmp_path: Path) -> None:
     assert first.loc["right", "model_fz_n"] == pytest.approx(300, rel=1e-12)
     assert first.loc["left", "residual_y_m"] == pytest.approx(-0.05, rel=1e-12)
     net = first.loc["total"]
-    for key, expected in dict(
-        plate_fz_n=400,
-        model_fz_n=500,
-        residual_fz_n=100,
-        plate_x_m=0.175,
-        model_x_m=0.12,
-        residual_x_m=-0.055,
-        residual_y_m=0.0025,
-    ).items():
+    for key, expected in {
+        "plate_fz_n": 400,
+        "model_fz_n": 500,
+        "residual_fz_n": 100,
+        "plate_x_m": 0.175,
+        "model_x_m": 0.12,
+        "residual_x_m": -0.055,
+        "residual_y_m": 0.0025,
+    }.items():
         assert net[key] == pytest.approx(expected, rel=1e-12)
 
 
@@ -120,9 +120,30 @@ def test_report_is_repeatable(tmp_path: Path) -> None:
         "--output",
         str(tmp_path),
     ]
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, cwd=Path(__file__).resolve().parents[3])
     files = [tmp_path / name for name in ("audit.csv", "README.md")]
     before = [f.read_bytes() for f in files]
     assert b"residual_x_m" in before[0] and b"trial.npz" in before[1]
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, cwd=Path(__file__).resolve().parents[3])
     assert before == [f.read_bytes() for f in files]
+
+
+@pytest.mark.parametrize(
+    "case", ["irregular", "slow", "bool", "complex", "short", "unloaded"]
+)
+def test_invalid_clock_or_wrench(tmp_path: Path, case: str) -> None:
+    swing = _swing()
+    if case == "irregular":
+        swing["time_s"][-1] += 0.001
+    elif case == "slow":
+        swing["time_s"] *= 10
+    elif case == "short":
+        swing = _swing(1)
+    elif case == "unloaded":
+        swing["plate"][0, 0, 2] = 0
+    else:
+        swing["model"] = swing["model"].astype(case)
+    path = tmp_path / "invalid.npz"
+    np.savez(path, **swing)
+    with pytest.raises(ValueError):
+        audit_swing(path)
