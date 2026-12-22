@@ -926,3 +926,52 @@ def test_failed_hull_logs_a_typed_bounded_reason(
     assert "0.0" not in message and "1.0" not in message
     assert len(message) < 120
     assert all(len(message) < 400 for message in messages)
+
+
+@pytest.mark.parametrize(
+    "vertex",
+    [
+        None,
+        "0",
+        ("0", 0.0),
+        (True, 0.0),
+        (np.bool_(True), 0.0),
+        (1j, 0.0),
+        (None, 0.0),
+        np.array([True, False]),
+    ],
+    ids=[
+        "none",
+        "str",
+        "str_item",
+        "bool",
+        "numpy_bool",
+        "complex",
+        "none_item",
+        "arr",
+    ],
+)
+def test_non_real_coordinates_raise_type_error(vertex: object) -> None:
+    """A wrong coordinate type is a ``TypeError`` and still a contract error."""
+    with pytest.raises(TypeError, match="support polygon vertex") as caught:
+        SupportPolygon([vertex, (1.0, 0.0), (0.0, 1.0)])  # type: ignore[list-item]
+    assert isinstance(caught.value, PreconditionError)
+
+
+@pytest.mark.parametrize(
+    "vertex",
+    [(NAN, 0.0), (float("inf"), 0.0), (1.0,), (1.0, 2.0, 3.0)],
+    ids=["nan", "inf", "one", "three"],
+)
+def test_wrong_coordinate_values_are_not_type_errors(vertex: object) -> None:
+    """Non-finite values and wrong lengths stay value errors."""
+    with pytest.raises(PreconditionError) as caught:
+        SupportPolygon([vertex, (1.0, 0.0), (0.0, 1.0)])  # type: ignore[list-item]
+    assert not isinstance(caught.value, TypeError)
+
+
+def test_generator_vertex_is_consumed_once() -> None:
+    """The type check must not exhaust a one-shot coordinate iterable."""
+    vertex = (value for value in (0.0, 0.0))
+    polygon = SupportPolygon([vertex, (1.0, 0.0), (0.0, 1.0)])  # type: ignore[list-item]
+    assert polygon.vertices[0] == (0.0, 0.0)
