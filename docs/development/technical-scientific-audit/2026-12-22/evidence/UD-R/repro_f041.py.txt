@@ -1,0 +1,12 @@
+"""F-UD-041 reproduction: numpy scalar acceptance in atmosphere helpers."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.physics import atmosphere as A
+for name, fn, args in (("air_density", A.air_density, None), ("cd_dimpled_sphere", A.cd_dimpled_sphere, None)):
+    for v in (np.float64(100.0), np.float32(100.0), np.int64(100), np.float16(100.0)):
+        try:
+            x = v if name == "air_density" else type(v)(1.0e5) if not isinstance(v, np.float16) else np.float32(1.0e5)
+            out = fn(x)
+            print(f"{name}({type(x).__name__}) -> {out!r}")
+        except Exception as e:
+            print(f"{name}({type(v).__name__}) -> {type(e).__name__}: {e}")

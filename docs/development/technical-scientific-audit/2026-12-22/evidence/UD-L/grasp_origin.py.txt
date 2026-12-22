@@ -1,0 +1,28 @@
+import numpy as np
+from src.shared.python.grip_contact.interface import GripFrame, GripInterface
+from src.shared.python.grip_contact.pad_contact import build_pad_model, pad_wrench
+from src.shared.python.grip_contact.bushing_law import BushingState
+from src.shared.python.grip_contact.grip_margin import grasp_wrenches
+from src.shared.python.grip_contact.pad_layout import PadLayout
+
+I3 = tuple(map(tuple, np.eye(3)))
+r = PadLayout().grip_radius_m
+# club body frame == world; right grip frame at origin, left 0.09 m up the grip and 2r across it
+iface = GripInterface(GripFrame("L", (0.09, 0.0, 2*r), I3), GripFrame("R", (0.0, 0.0, 0.0), I3))
+model = build_pad_model(iface, squeeze_per_hand_n=600.0)
+z = np.zeros(3)
+club = {s: BushingState(np.eye(3), np.array(iface.frame(s).position_m), z, z) for s in "LR"}
+d = np.array([0.0, 2.0e-4, 0.0])           # hands displaced +/- 0.2 mm across the grip (static)
+hand = {"L": BushingState(np.eye(3), club["L"].position_m + d, z, z),
+        "R": BushingState(np.eye(3), club["R"].position_m - d, z, z)}
+w = {s: pad_wrench(model, s, hand[s], club[s]) for s in "LR"}
+for s in "LR":
+    print(s, "force", w[s].force_n.round(3), "moment about own grip origin", w[s].moment_nm.round(4))
+net, internal = grasp_wrenches(w["L"], w["R"])
+print("grasp_wrenches net   [F, M]:", net.round(4))
+OL, OR = club["L"].position_m, club["R"].position_m
+true_net_M_about_R = w["R"].moment_nm + w["L"].moment_nm + np.cross(OL - OR, w["L"].force_n)
+true_net_M_about_L = w["L"].moment_nm + w["R"].moment_nm + np.cross(OR - OL, w["R"].force_n)
+print("true net moment about R origin:", true_net_M_about_R.round(4))
+print("true net moment about L origin:", true_net_M_about_L.round(4))
+print("reported net moment           :", net[3:].round(4))

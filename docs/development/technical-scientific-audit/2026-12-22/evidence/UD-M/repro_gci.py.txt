@@ -1,0 +1,29 @@
+"""UD-M GCI reproduction: divergence / super-convergence / asymptotic range."""
+import ud_boot  # noqa: F401
+from bunkershot3d.vandv import gci
+from bunkershot3d.vandv.budget import UncertaintyTerm, NumericalBasis
+from bunkershot3d.vandv.exceptions import VandVError
+
+def run(label, values, hs=(1.0, 2.0, 4.0)):
+    sols = [gci.GridSolution(h, v) for h, v in zip(hs, values)]
+    r = gci.grid_convergence_index(sols, quantity=label)
+    study = gci.GCIStudy(results=(r,))
+    print(f"{label:28s} phi(fine,med,coarse)={values}  class={r.convergence.value:24s} "
+          f"p={r.apparent_order:7.3f}  GCI_fine={r.gci_fine:9.3e}  "
+          f"u_h={r.standard_numerical_uncertainty:9.3e}  study.u_num={study.numerical_uncertainty:9.3e}")
+    return r
+
+# 1. Textbook 2nd-order convergence: f = 1 + h^2 * 0.01
+run("2nd order convergent", (1.01, 1.04, 1.16))
+# 2. Monotone DIVERGENCE: differences GROW under refinement (eps21 = 4*eps32)
+r_div = run("monotone divergence", (1.21, 1.05, 1.01))
+# 3. Super-convergent artefact: eps32/eps21 = 4096 -> p = 12
+run("apparent order 12", (1.0, 1.0 + 1e-6, 1.0 + 1e-6 + 4096e-6))
+# 4. Non-asymptotic: p = 0.2
+run("apparent order 0.2", (1.0, 1.1, 1.0 + 0.1 + 0.1 * 2**0.2))
+# budget bridge on the divergent result
+try:
+    UncertaintyTerm.from_gci(r_div, basis=NumericalBasis.SPATIAL)
+    print("budget.from_gci accepted the divergent study")
+except VandVError as exc:
+    print("budget.from_gci refused the divergent study:", str(exc)[:80])

@@ -1,0 +1,26 @@
+"""Downstream effect of the linear-velocity bug on the headline 2D 'fraction of total work' numbers.
+Read-only on committed tables (pickled copies in tabs_main)."""
+import pickle, numpy as np
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl', 'rb'))
+B, T, D = ld('BASE'), ld('ZTCF'), ld('DELTA')
+S = 1e-4
+def v3(df, n): return df[[f'{n}_1', f'{n}_2', f'{n}_3']].values.astype(float)
+def cumtrapz(y): return np.concatenate([[0.0], np.cumsum(0.5 * (y[1:] + y[:-1]))])
+J = [('LS', 'LSonLArmTGlobal', 'LeftShoulderGlobalAV', 'LSAngularWorkonArm', 'LSLinearWorkonArm'),
+     ('LE', 'LArmonLForearmTGlobal', 'LeftElbowGlobalAV', 'LEAngularWorkonForearm', 'LELinearWorkonForearm')]
+print("final-time values, joules")
+print(f"{'joint':5s} {'BASE total':>11s} {'ZTCF stored':>12s} {'DELTA stored':>13s} {'sum stored':>11s} | "
+      f"{'ZTCF fixed':>11s} {'DELTA fixed':>12s} {'sum fixed':>10s} | frac ZTCF stored -> fixed")
+for lab, tq, av, wa, wl in J:
+    for c in (wa, wl, f'Total{lab}Work'):
+        assert c in B.columns and c in T.columns and c in D.columns, c
+    bt = float(B[f'Total{lab}Work'].values[-1])
+    zs, ds = float(T[f'Total{lab}Work'].values[-1]), float(D[f'Total{lab}Work'].values[-1])
+    za = S * cumtrapz(np.einsum('ij,ij->i', v3(T, tq), v3(T, av)))[-1]
+    da = S * cumtrapz(np.einsum('ij,ij->i', v3(D, tq), v3(T, av)))[-1]
+    zf = float(T[wl].values[-1]) + za
+    df_ = float(D[wl].values[-1]) + da
+    print(f"{lab:5s} {bt:11.4f} {zs:12.4f} {ds:13.4f} {zs+ds:11.4f} | {zf:11.4f} {df_:12.4f} {zf+df_:10.4f} | "
+          f"{zs/bt:8.4f} -> {zf/bt:8.4f}")
+    print(f"      stored fractional columns at final time: ZTCF {float(B[f'ZTCF{lab}FractionalWork'].values[-1]):.4f}  "
+          f"DELTA {float(B[f'DELTA{lab}FractionalWork'].values[-1]):.4f}  (sum {float(B[f'ZTCF{lab}FractionalWork'].values[-1])+float(B[f'DELTA{lab}FractionalWork'].values[-1]):.4f})")

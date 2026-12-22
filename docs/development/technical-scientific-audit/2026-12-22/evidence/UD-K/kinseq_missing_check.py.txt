@@ -1,0 +1,28 @@
+"""Missing pelvis markers -> does compute_kinematic_sequence still certify 'proximal to distal'?"""
+import numpy as np
+from src.shared.python.swing_comparison.metrics import compute_kinematic_sequence, compare
+from src.shared.python.swing_comparison.motion import SwingMotion, CAPTURE_A_PELVIS_LEFT_LABELS, CAPTURE_A_PELVIS_RIGHT_LABELS
+from src.shared.python.swing_comparison.events import SwingEvents
+
+n = 400; t = np.linspace(0.0, 1.6, n)
+def bump(tc, w, amp):   # angle whose speed peaks at tc
+    return amp * 0.5 * (1 + np.tanh((t - tc) / w))
+def pair(yaw, half, z):
+    c, s = np.cos(yaw), np.sin(yaw)
+    l = np.stack([half * c, half * s, np.full(n, z)], axis=1); return l, -l + np.array([0, 0, 2 * z])
+top_i, imp_i = 200, 300
+yaw_th = bump(t[250], 0.05, 1.5)                      # thorax peaks at frame 250
+yaw_pel = bump(t[285], 0.05, 1.0)                     # pelvis peaks LATE (frame 285): NOT proximal-to-distal
+arm = bump(t[270], 0.04, 2.0); club = bump(t[295], 0.03, 3.5)
+BL, BR = pair(yaw_th, 0.15, 1.3); WL, WR = pair(yaw_pel, 0.15, 1.0)
+sh = np.tile([0.0, 0.2, 1.4], (n, 1))
+wr = sh + 0.6 * np.stack([np.cos(arm), np.zeros(n), -np.sin(arm)], axis=1)
+head = wr + 1.0 * np.stack([np.cos(club), np.zeros(n), -np.sin(club)], axis=1)
+ev = SwingEvents(0, float(t[0]), top_i, float(t[top_i]), imp_i, float(t[imp_i]), n - 1, float(t[-1]))
+base = {"BackLeft": BL, "BackRight": BR, "LShoulderTop": sh, "LWristTop": wr}
+full = dict(base); full[CAPTURE_A_PELVIS_LEFT_LABELS[0]] = WL; full[CAPTURE_A_PELVIS_RIGHT_LABELS[0]] = WR
+for name, mk in (("pelvis markers present (true order thorax, arm, pelvis, club)", full), ("pelvis markers ABSENT", base)):
+    m = SwingMotion(t=t, markers=mk, club_head=head, grip=wr)
+    ks = compute_kinematic_sequence(m, ev)
+    print(name); print("   order:", ks.order, "| is_proximal_to_distal:", ks.is_proximal_to_distal,
+          "| pelvis peak: %.1f deg/s at frame %d" % (ks.pelvis.peak_speed, ks.pelvis.peak_frame))

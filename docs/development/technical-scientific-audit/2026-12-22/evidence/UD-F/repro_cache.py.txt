@@ -1,0 +1,36 @@
+"""UD-F: stale cache hit after loading a different model file with the same stem; opts ignored by the uncached path."""
+import shutil, tempfile, pathlib
+import numpy as np
+REPO = "<checkouts>/UpstreamDrift"
+MODEL_DIR = REPO + "/src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/model"
+from src.engines.simscape.adapter import SimscapeAdapter
+from src.engines.simscape._output import SimscapeOutput
+def fake_output(tag):
+    N = 3
+    return SimscapeOutput(time=np.linspace(0, 0.2, N), q=np.full((N, 16), tag), qd=np.zeros((N, 16)), qdd=np.zeros((N, 16)), tau=np.zeros((N, 16)), omega=np.zeros((N, 16)),
+        r_butt=np.zeros((N, 3)), r_clubhead=np.zeros((N, 3)), q_club=np.tile([1.0, 0, 0, 0], (N, 1)), v_clubhead=np.zeros((N, 3)))
+tmp = pathlib.Path(tempfile.mkdtemp(dir="."))
+paths = []
+for sub in ("modelA", "modelB"):
+    d = tmp / sub; d.mkdir()
+    (d / "GolfSwing3D_Kinetic.slx").write_bytes(b"model " + sub.encode())
+    shutil.copy(MODEL_DIR + "/PolynomialInputValues.mat", d / "PolynomialInputValues.mat")
+    paths.append(str(d / "GolfSwing3D_Kinetic.slx"))
+a = SimscapeAdapter()
+calls = []
+def uncached(coeffs, *, opts=None):
+    calls.append((a._model_path.parent.name, opts)); return fake_output(float(len(calls)))
+a._simulate_uncached = uncached
+theta = np.zeros(16 * 7)
+a.load_from_path(paths[0]); r1 = a.simulate_with_coefficients(theta)
+try:
+    a.load_from_path(paths[1]); r2 = a.simulate_with_coefficients(theta)
+    print("model A result tag:", r1.q[0, 0], "| after loading model B, result tag:", r2.q[0, 0], "| same object returned:", r2 is r1)
+except Exception as e:
+    print("second load raised:", type(e).__name__, str(e)[:160])
+print("uncached simulations actually run:", calls)
+r3 = a.simulate_with_coefficients(theta, opts={"RelTol": 1e-9})
+print("with opts={'RelTol':1e-9}: new cache entry (uncached call count now %d); opts passed to helper: %r" % (len(calls), calls[-1][1]))
+import inspect
+print("_simulate_uncached forwards opts to MATLAB:", "opts" in inspect.getsource(SimscapeAdapter._simulate_uncached).split('"""')[-1])
+shutil.rmtree(tmp)

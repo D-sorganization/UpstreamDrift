@@ -1,0 +1,17 @@
+"""UD-D check: shared superposition conformance helper vs damped plant."""
+import warnings, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+from src.engines.physics_engines.drake.python.drake_physics_engine import DrakePhysicsEngine
+from src.shared.python.engine_core.counterfactual_conformance import assert_drift_control_superposition
+urdf = Path(__file__).with_name("dp_damped.urdf").read_text()
+q = np.array([0.7, -0.4]); v = np.array([2.0, -3.0]); tau = np.array([1.5, -0.7])
+pe = PinocchioPhysicsEngine(); pe.load_from_string(urdf, "urdf"); pe.set_state(q, v)
+de = DrakePhysicsEngine(time_step=0.0); de.load_from_string(urdf, "urdf"); de.set_state(q, v)
+for name, eng in (("pinocchio (damping in drift, matches plant)", pe), ("drake (damping omitted, does NOT match plant)", de)):
+    try:
+        assert_drift_control_superposition(eng, tau)
+        print(name, "-> helper PASSES")
+    except AssertionError as e:
+        print(name, "-> helper FAILS:", str(e).splitlines()[3:6])

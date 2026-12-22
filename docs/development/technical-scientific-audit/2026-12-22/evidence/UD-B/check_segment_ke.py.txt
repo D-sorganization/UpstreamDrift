@@ -1,0 +1,44 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import json, numpy as np, mujoco
+from pathlib import Path
+from src.shared.python.segment_kinetic_energy import reference_swing_limits as rsl
+root = Path("<checkouts>/UpstreamDrift")
+spec_path = root / rsl.FULL_BODY_SPEC
+names = json.loads(spec_path.read_text())["coordinate_order"]
+from src.shared.python.grip_contact.swing_input import load_coordinate_swing
+swing = load_coordinate_swing(root / rsl.SWING_Q_DRIVER_FIXTURE, root / rsl.ADDRESS_POSES_FIXTURE, rsl.SWING_CLUB, names)
+q = np.asarray(swing.q, float); t = np.asarray(swing.time_s, float); dt = float(t[1]-t[0])
+print("frames", q.shape, "dt", dt, "duration", t[-1]-t[0])
+prov = rsl._mujoco_engine_provider(spec_path.read_bytes())
+model = prov._model if hasattr(prov, "_model") else prov.model
+print("nq, nv, nbody:", model.nq, model.nv, model.nbody)
+segs = rsl._impact_gated_segments(q, t, dt=dt, repo_root=root)
+best = (0, None)
+maxsys = 0
+for seg in segs:
+    qv = np.gradient(seg.q, dt, axis=0, edge_order=2)
+    for i in range(seg.q.shape[0]):
+        fr = prov.frame_at(seg.q[i], qv[i], time_s=float(seg.time_s[i]))
+        maxsys = max(maxsys, fr.system_kinetic_j)
+        for s in fr.segments:
+            if s.total_j > best[0]:
+                best = (s.total_j, (s.body, s.body_index, s.translational_j, s.rotational_j, fr.time_s, fr.system_kinetic_j))
+print("peak segment:", best)
+b = best[1][1]
+print("body mass kg:", model.body_mass[b], " implied COM speed m/s:", (2*best[1][2]/model.body_mass[b])**0.5)
+print("max whole-body KE J:", maxsys)
+print("--- club body KE time series per processed segment")
+for k, seg in enumerate(segs):
+    qv = np.gradient(seg.q, dt, axis=0, edge_order=2)
+    ke = []; sysk = []
+    for i in range(seg.q.shape[0]):
+        fr = prov.frame_at(seg.q[i], qv[i], time_s=float(seg.time_s[i]))
+        ke.append([s.total_j for s in fr.segments if s.body_index == b][0]); sysk.append(fr.system_kinetic_j)
+    ke = np.array(ke); sysk = np.array(sysk)
+    print(f"segment {k}: t=[{seg.time_s[0]:.3f},{seg.time_s[-1]:.3f}] n={len(ke)}")
+    print("   club-body KE first 3:", np.round(ke[:3], 1), " last 6:", np.round(ke[-6:], 1), " max at t=%.3f (index %d of %d)" % (seg.time_s[ke.argmax()], ke.argmax(), len(ke)))
+    print("   whole-body KE last 6:", np.round(sysk[-6:], 1), " max %.1f at t=%.3f; median %.1f" % (sysk.max(), seg.time_s[sysk.argmax()], np.median(sysk)))
+print("impact frame index/time:", rsl._impact_frame_index(t, root), t[rsl._impact_frame_index(t, root)])
+names_b = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i) for i in range(model.nbody)]
+print("total model mass kg: %.2f; bodies with 'Club' in name:" % model.body_mass.sum(), [(n, round(float(model.body_mass[i]), 3)) for i, n in enumerate(names_b) if n and "Club" in n])

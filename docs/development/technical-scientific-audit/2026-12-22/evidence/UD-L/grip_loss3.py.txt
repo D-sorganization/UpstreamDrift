@@ -1,0 +1,13 @@
+import numpy as np
+from src.shared.python.grip_contact.grip_loss_loads import _estimate_tangential_from_hand_wrench
+from src.shared.python.grip_contact.parity import GripKineticsSeries
+n = 5
+series = object.__new__(GripKineticsSeries)   # bypass __init__: only the two fields the estimator reads are set
+def setf(k, v): object.__setattr__(series, k, v)
+setf("club_rotation", np.tile(np.eye(3), (n, 1, 1)))          # grip axis = world x
+setf("force_on_club_n", {"L": np.tile([500.0, 0.0, 0.0], (n, 1)), "R": np.zeros((n, 3))})
+est = _estimate_tangential_from_hand_wrench(series, "L", np.full((n, 6), 100.0))
+print("500 N pull ALONG the grip axis  -> per-pad tangential estimate:", est[0], "sum =", est[0].sum(), "N")
+setf("force_on_club_n", {"L": np.tile([0.0, 300.0, 0.0], (n, 1)), "R": np.zeros((n, 3))})
+est = _estimate_tangential_from_hand_wrench(series, "L", np.full((n, 6), 100.0))
+print("300 N push ACROSS the grip axis -> per-pad tangential estimate:", est[0], "sum =", est[0].sum(), "N")

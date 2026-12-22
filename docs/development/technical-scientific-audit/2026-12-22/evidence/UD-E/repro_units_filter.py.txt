@@ -1,0 +1,48 @@
+import warnings, logging, sys, os
+warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np
+from scipy.signal import butter, freqz, sosfreqz
+W = sys.argv[1]
+from src.engines.physics_engines.opensim.python import musculoskeletal_swing as swing
+
+# (1) inDegrees header dropped by read_states_table, then relabelled radians by write_sto
+p = os.path.join(W, "ik_deg.mot")
+t = np.linspace(0, 1, 21)
+with open(p, "w") as fh:
+    fh.write("Coordinates\nversion=1\nnRows=21\nnColumns=2\ninDegrees=yes\nendheader\n")
+    fh.write("time\tknee_angle_r\n")
+    for ti in t:
+        fh.write(f"{ti:.6f}\t{90.0 * ti:.6f}\n")
+times, cols = swing.read_states_table(p)
+print("read_states_table: knee_angle_r(t=1) =", cols["knee_angle_r"][-1], "(file says inDegrees=yes, i.e. 90 deg = 1.5708 rad)")
+out = swing.write_sto(os.path.join(W, "coords_out.sto"), times, cols)
+print("write_sto header:", [l for l in open(out).read().splitlines()[:6] if "inDegrees" in l], " last row:", open(out).read().splitlines()[-1])
+import opensim as osim
+tab = osim.TimeSeriesTable(str(out))
+print("OpenSim reads the pipeline's coords.sto as inDegrees =", tab.getTableMetaDataAsString("inDegrees"), "value =", tab.getDependentColumn("knee_angle_r").to_numpy()[-1], "rad  (= %.0f deg)" % np.degrees(tab.getDependentColumn("knee_angle_r").to_numpy()[-1]))
+
+# (2) header-less motion file: what does OpenSim itself assume?
+p2 = os.path.join(W, "nohdr.mot")
+with open(p2, "w") as fh:
+    fh.write("Coordinates\nversion=1\nnRows=2\nnColumns=2\nendheader\ntime\tknee_angle_r\n0\t0\n1\t90\n")
+st = osim.Storage(p2)
+print("OpenSim Storage(header-less .mot).isInDegrees() =", st.isInDegrees())
+tab2 = osim.TimeSeriesTable(p2)
+print("TimeSeriesTable has inDegrees key:", tab2.hasTableMetaDataKey("inDegrees"))
+from src.engines.physics_engines.opensim.python.osim46_units import table_in_degrees
+print("repo table_in_degrees(table, default=False) =", table_in_degrees(tab2, default=False))
+
+# (3) zero-phase Butterworth effective cutoff
+for fs in (120.0, 240.0, 1000.0):
+    fc = 15.0
+    b, a = butter(2, fc / (fs / 2))
+    w, h = freqz(b, a, worN=200000, fs=fs)
+    mag2 = np.abs(h) ** 2            # filtfilt => |H|^2
+    f3 = w[np.argmin(np.abs(mag2 - 1 / np.sqrt(2)))]
+    print("fs=%6.0f Hz  butter(2, 15 Hz)+filtfilt: gain at 15 Hz = %.4f (-%.2f dB); actual -3 dB frequency = %.3f Hz" % (
+        fs, np.interp(fc, w, mag2), -20 * np.log10(np.interp(fc, w, mag2)), f3))
+print("Winter correction factor (2^(1/2)-1)^(1/4) =", (2 ** 0.5 - 1) ** 0.25)
+sos = butter(4, 25.0 / 120.0, output="sos")
+w, h = sosfreqz(sos, worN=200000, fs=240.0)
+mag2 = np.abs(h) ** 2
+print("butter(4, 25 Hz, fs=240)+sosfiltfilt: actual -3 dB frequency = %.3f Hz" % w[np.argmin(np.abs(mag2 - 1 / np.sqrt(2)))])
