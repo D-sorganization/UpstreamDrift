@@ -438,6 +438,9 @@ forward-dynamics matching. Design reference:
   optional hair or cap), `build_head_parts`, `resolve_head_anchor` (the spec
   `Head` body on the neck at the cervicale; head length from de Leva), and
   `head_override_rotation`. Licence: procedural geometry, CC0-1.0, no third-party mesh.
+- `face_basis_transfer` (#16719) — `bind_to_surface` (closest surface point as
+  barycentric weights) and `transfer_face_basis` (aligned source shape targets
+  to a masked `face_fit.FaceBasis` on the canonical head landmarks).
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,
