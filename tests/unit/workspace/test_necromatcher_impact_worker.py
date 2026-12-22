@@ -48,7 +48,7 @@ def case(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[dict, object]
     )
     monkeypatch.setattr(worker, "_api", lambda: api)
     geometry = ReplayImpactGeometry(
-        "club", (0.1, 0, 0), (0, -1, 0), (0, 0, 1), 0.2, 0.005, "authored test"
+        "club", (0.1, 0, 0), (0, -1, 0), (0, 0, 1), 0.2, 0.00045, "authored test"
     )
     selection = ReplayImpactSelection(
         1, ((1, 0, 0), (0, 1, 0), (0, 0, 1)), (0, 0, 0), "recorded test"
