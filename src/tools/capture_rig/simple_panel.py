@@ -10,6 +10,11 @@ installs Record / Review; ``go_to`` / ``current_step`` navigate;
 ``report_error(message, details)`` feeds the banner. Steps 2-3 (#16854) are
 :class:`AssignStep` and :class:`CalibrateStep`, driven by the pure logic in
 :mod:`.simple_steps`; the Simple-mode action labels follow in a later slice.
+
+P0b wiring: Step 4 is a :class:`~.simple_steps.RecordStep` and Step 5 a
+:class:`~.simple_steps.ReviewStep`; Step 2's choices re-resolve the plan, and
+:meth:`SimplePanel.resume_capture` lands a returning session on Record only
+through :func:`~.simple_steps.resume_session`.
 """
 
 from __future__ import annotations
@@ -39,21 +44,40 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from . import styling
 from .flow_layout import FlowLayout
 from .layout_model import SourceRef
+from .layout_presets import LayoutStore
 from .multiview import bgr_to_pixmap
+from .plan_resolver import (
+    ANGLES,
+    DEFAULT_CATALOG,
+    CameraAssignment as PlanCameraAssignment,
+    CameraHealth,
+    CameraStatus,
+    PlanCatalog,
+    PlanResolution,
+    SavedSession,
+    SimpleStep,
+    TakeVerdict,
+)
 from .preview import CameraState, PreviewPanel
 from .session import SessionMedia
 from .simple_steps import (
     AssignmentRow,
     CalibrationEvidence,
+    CalibrationIdentity,
     CalibrationVerdict,
     CameraAssignment,
+    CaptureRecord,
+    RecordStep,
+    ReviewStep,
     SimpleStepsError,
     SimpleStepsSettings,
     assignment_rows,
     calibration_evidence,
+    capture_identity,
     duplicate_roles,
     load_simple_steps_settings,
     resolve_calibration_verdict,
+    resume_session,
     verdict_label,
     verdict_may_report_pass,
 )
@@ -74,6 +98,8 @@ NO_CAMERAS_TEXT = "No cameras found - Rescan"
 DETAIL_LINES = 40  # recent command output kept for "Show details"
 STEP_TITLES = ("Connect", "Assign views and exposure", "Calibrate", "Record", "Review")
 _CHIP_KIND = dict(zip(CameraState, ("ok", "warning", "neutral"), strict=True))
+#: The chips and the plan resolver name the same three camera states.
+_CAMERA_HEALTH = {state: CameraHealth[state.name] for state in CameraState}
 _THUMB_WIDTH = 160
 
 
@@ -236,6 +262,8 @@ class AssignStep(QWidget):
     :class:`~.simple_steps.CameraAssignment` rows.
     """
 
+    assignment_changed = pyqtSignal()
+
     def __init__(self, settings: SimpleStepsSettings) -> None:
         super().__init__()
         require(settings is not None, "AssignStep needs validated step settings")
@@ -350,6 +378,11 @@ class AssignStep(QWidget):
         """Display rows for the current choices (shared Step 2 formatting)."""
         return assignment_rows(self.assignments(), self._settings)
 
+    @property
+    def role_keys(self) -> tuple[str, ...]:
+        """The angle role keys the settings offer."""
+        return tuple(self._settings.roles)
+
     def warning_text(self) -> str:
         """The duplicate-angle warning, or ``""`` when no angle is shared."""
         return self.warning.text()
@@ -363,6 +396,7 @@ class AssignStep(QWidget):
         )
         self.warning.setText(text)
         self.warning.setVisible(bool(text))
+        self.assignment_changed.emit()
 
 
 _VERDICT_CHIP = {
@@ -421,14 +455,36 @@ class SimplePanel(QWidget):
     """The five guided steps over the shared ``CaptureRigWidget`` controller.
 
     Uses only the rig's public ``preview``, ``runner``, ``journey`` and
-    ``toggle_preview``.
+    ``toggle_preview``. ``layout_store`` and ``catalog`` are injectable so
+    tests never read the operator's layouts or guess a plan.
+
+    The controller talks to this page only through the take seams:
+    :meth:`connect_take` routes Record's Start and Stop out, and
+    :meth:`take_acknowledged`, :meth:`take_aborted` and :meth:`take_finalized`
+    report back. Review is admitted only for a finalized take, and Record only
+    when the calibration verdict is not ``FAIL``.
     """
 
-    def __init__(self, rig: Any) -> None:
+    record_requested = pyqtSignal(str)
+
+    def __init__(
+        self,
+        rig: Any,
+        *,
+        layout_store: LayoutStore | None = None,
+        catalog: PlanCatalog = DEFAULT_CATALOG,
+    ) -> None:
         super().__init__()
+        if not isinstance(catalog, PlanCatalog):
+            raise TypeError("catalog must be a PlanCatalog")
         self._rig = rig
+        self._layout_store = layout_store
+        self._catalog = catalog
         self._output: list[str] = []
-        self.preview_only = True  # uncalibrated until Step 3 evidence says PASS
+        self._resuming = False
+        self._capture_verdict = CalibrationVerdict.PREVIEW_ONLY
+        self._evidence_identity: CalibrationIdentity | None = None
+        self._finalized: SessionMedia | None = None
         self._steps_settings: SimpleStepsSettings | None = None
         self._steps_error = ""
         try:
@@ -437,6 +493,8 @@ class SimplePanel(QWidget):
             self._steps_error = str(exc)
         self.assign_step: AssignStep | None = None
         self.calibrate_step: CalibrateStep | None = None
+        self.record_step: RecordStep | None = None
+        self.review_step: ReviewStep | None = None
         self.banner = ErrorBanner()
         self.steps = QStackedWidget()
         stepper, self.step_buttons = _button_row(
@@ -446,6 +504,9 @@ class SimplePanel(QWidget):
         self.chips.rescan.clicked.connect(self._connect_cameras)
         for page in self._pages():
             self.steps.addWidget(page)
+        if self.assign_step is not None:
+            self.assign_step.assignment_changed.connect(self._refresh_record_plan)
+            self._refresh_record_plan()
         layout = QVBoxLayout(self)
         for widget in (stepper, self.banner, self.steps):
             layout.addWidget(widget, 1 if widget is self.steps else 0)
@@ -456,7 +517,6 @@ class SimplePanel(QWidget):
     def _pages(self) -> list[QWidget]:
         connect = QPushButton("Connect cameras")
         connect.clicked.connect(self._connect_cameras)
-        later = "{}: use Advanced mode until {} lands."
         if self._steps_settings is None:
             unavailable = QLabel(f"Steps 2-3 unavailable: {self._steps_error}")
             assign: QWidget = _page(unavailable)
@@ -468,12 +528,17 @@ class SimplePanel(QWidget):
             self.calibrate_step = CalibrateStep(self._steps_settings)
             self.calibrate_step.continue_requested.connect(self._on_continue_preview)
             assign, calibrate = self.assign_step, self.calibrate_step
+        record = RecordStep(catalog=self._catalog)
+        record.record_requested.connect(self._on_record_requested)
+        review = ReviewStep(layout_store=self._layout_store)
+        review.bind_host(self)
+        self.record_step, self.review_step = record, review
         return [
             _page(connect, self.chips),
             assign,
             calibrate,
-            _page(QLabel(later.format("Record", "#16850"))),
-            _page(QLabel(later.format("Review", "#16850"))),
+            record,
+            review,
         ]
 
     # -- P0b interface --------------------------------------------------------
@@ -485,25 +550,74 @@ class SimplePanel(QWidget):
             self.steps.removeWidget(old)
             old.deleteLater()
 
-    def set_calibration_evidence(self, evidence: CalibrationEvidence | None) -> None:
-        """Feed Step 3 the latest calibration evidence (``None`` = unknown)."""
+    def set_calibration_evidence(
+        self,
+        evidence: CalibrationEvidence | None,
+        identity: CalibrationIdentity | None = None,
+    ) -> None:
+        """Feed Step 3 the latest calibration evidence (``None`` = unknown).
+
+        ``identity`` is the capture that evidence describes. It is kept only
+        while the evidence resolves to ``PASS``: a verdict that authorizes
+        nothing carries nothing forward, and a later take can inherit an
+        admitting identity only from a pass that stands now.
+        """
         step = self.calibrate_step
         require(step is not None, "Step 3 is unavailable (settings failed to load)")
         assert step is not None  # require() already raised otherwise
+        if identity is not None and not isinstance(identity, CalibrationIdentity):
+            raise TypeError("identity must be a CalibrationIdentity or None")
         step.set_evidence(evidence)
-        self.preview_only = not verdict_may_report_pass(step.verdict())
+        self._capture_verdict = step.verdict()
+        self._evidence_identity = (
+            identity if self._capture_verdict is CalibrationVerdict.PASS else None
+        )
+
+    @property
+    def preview_only(self) -> bool:
+        """Whether the next take may not claim a calibrated pass."""
+        return not verdict_may_report_pass(self._capture_verdict)
+
+    @property
+    def capture_verdict(self) -> CalibrationVerdict:
+        """The calibration verdict a take started now would carry."""
+        return self._capture_verdict
+
+    def _admitted_identity(
+        self, media: SessionMedia | None
+    ) -> CalibrationIdentity | None:
+        """The (plan, devices, view) identity of the capture Step 2 admits now.
+
+        ``None`` while Step 2 holds no camera: with nothing admitted there is no
+        capture for a document to agree or disagree with. Raises
+        ``SimpleStepsError`` when Step 2 admits a camera the session binds to no
+        view, because that capture cannot be identified at all.
+        """
+        if media is None or self.assign_step is None:
+            return None
+        devices = [row.camera_id for row in self.assign_step.assignments()]
+        return capture_identity(media, devices)
 
     def refresh_calibration(self, media: SessionMedia | None) -> None:
-        """Re-derive Step 3 from the session's applied calibration (#16854).
+        """Re-derive Step 3 from the session's applied calibration (#16854, #17000).
 
         A session without usable intrinsics keeps the preview-only stamp; the
-        stamp clears only when the evidence resolves to ``PASS``. Degrades to
+        stamp clears only when the evidence resolves to ``PASS`` for the capture
+        Step 2 actually admits, so a document covering another plan, another
+        camera set or another camera unit never reads as a pass. Degrades to
         a no-op when Steps 2-3 are unavailable (settings failed to load), so
         the tile's session refresh never crashes on the labelled page.
         """
         if self.calibrate_step is None:
             return
-        self.set_calibration_evidence(calibration_evidence(media))
+        try:
+            admitted = self._admitted_identity(media)
+        except SimpleStepsError:
+            # A capture Step 2 admits but the session cannot identify proves
+            # nothing, so the reading is withheld rather than taken ungated.
+            self.set_calibration_evidence(None, None)
+            return
+        self.set_calibration_evidence(calibration_evidence(media, admitted), admitted)
 
     def _on_continue_preview(self, verdict: object) -> None:
         """Advance from Step 3 to Record, stamping uncalibrated takes preview-only."""
@@ -518,11 +632,46 @@ class SimplePanel(QWidget):
             verdict,
         )
         assert isinstance(verdict, CalibrationVerdict)  # require() already raised
-        self.preview_only = not verdict_may_report_pass(verdict)
+        self._capture_verdict = verdict
         self.go_to(Step.RECORD)
 
     def go_to(self, step: Step) -> None:
-        """Show ``step``; the error banner is deliberately left as it is."""
+        """Show ``step``; the error banner is deliberately left as it is.
+
+        Entering Record or Review is admitted by the same rule as a normal
+        advance: a failed calibration refuses Record, and Review needs a
+        finalized take. A refusal reports why and leaves the panel on the step
+        that owns the decision.
+        """
+        if step in (Step.RECORD, Step.REVIEW) and not self._admit(step):
+            return
+        self._show_step(step)
+
+    def _admit(self, step: Step) -> bool:
+        """Admission control for Record and Review; ``False`` means refused."""
+        if step is Step.RECORD and self._capture_verdict is CalibrationVerdict.FAIL:
+            self._show_step(Step.CALIBRATE)
+            self.report_error(
+                "Calibration failed - fix Step 3 before recording",
+                self._calibration_reason(),
+            )
+            return False
+        if step is Step.REVIEW and self._finalized is None:
+            self.report_error(
+                "No finalized take to review",
+                "Record a take and wait for Stop to finish it; Review opens "
+                "only when the recorder has written a playable session.",
+            )
+            return False
+        return True
+
+    def _calibration_reason(self) -> str:
+        """Step 3's own verdict text, or why it is unknown."""
+        step = self.calibrate_step
+        return step.status_text() if step is not None else "calibration is unavailable"
+
+    def _show_step(self, step: Step) -> None:
+        """Move the stack and the stepper to ``step`` (no admission checks)."""
         if step is Step.ASSIGN and self.assign_step is not None:
             self.assign_step.set_cameras(list(self.chips.states()))
         self.steps.setCurrentIndex(step)
@@ -537,6 +686,207 @@ class SimplePanel(QWidget):
     def report_error(self, message: str, details: str = "") -> None:
         """Show ``message`` (and ``details``) in the error banner."""
         self.banner.report(message, details)
+
+    # -- P0b wiring: Record, Review and resume --------------------------------
+    def _require_assign_step(self) -> AssignStep:
+        step = self.assign_step
+        require(step is not None, "Step 2 is unavailable (settings failed to load)")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _require_record_step(self) -> RecordStep:
+        step = self.record_step
+        require(step is not None, "Step 4 is not installed")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _require_review_step(self) -> ReviewStep:
+        step = self.review_step
+        require(step is not None, "Step 5 is not installed")
+        assert step is not None  # require() already raised otherwise
+        return step
+
+    def _refresh_record_plan(self) -> None:
+        """Re-resolve Record's plan from Step 2 (never a nearest match)."""
+        if self._resuming or self.assign_step is None or self.record_step is None:
+            return
+        rows = self.assign_step.assignments()
+        unknown = sorted(
+            {
+                row.role
+                for row in rows
+                if row.role is not None and row.role not in ANGLES
+            }
+        )
+        if unknown:
+            self.record_step.set_resolution(
+                PlanResolution.blocked(
+                    f"Unknown angle role(s) {', '.join(unknown)} in the Step 2 settings."
+                )
+            )
+            return
+        self.record_step.set_assignments(
+            tuple(PlanCameraAssignment(row.camera_id, row.role) for row in rows)
+        )
+
+    def take_metadata(self, base: Mapping[str, object]) -> dict[str, object]:
+        """``base`` plus the selected plan; raises if no plan is selected."""
+        return self._require_record_step().take_metadata(base)
+
+    def capture_record(self) -> CaptureRecord:
+        """The record to persist with the take now being recorded.
+
+        Precondition: Record has a selected plan. The assignments come from
+        Step 2, the step that owns them (never read through a widget by the
+        controller), and the verdict is the one Step 3 last resolved for the
+        capture Step 2 still admits -- a pass whose recorded cameras no longer
+        match the admission describes another capture and stamps nothing.
+        """
+        record = self._require_record_step()
+        resolution = record.take_resolution
+        require(
+            resolution.record_allowed,
+            f"no plan is selected: {resolution.reason}",
+            resolution.reason,
+        )
+        rows = tuple(
+            PlanCameraAssignment(row.camera_id, row.role)
+            for row in self._require_assign_step().assignments()
+        )
+        verdict, identity = self._admitting_verdict(rows)
+        return CaptureRecord(
+            plan_id=str(resolution.plan_id),
+            verdict=verdict,
+            assignments=rows,
+            identity=identity,
+        )
+
+    def _admitting_verdict(
+        self, rows: tuple[PlanCameraAssignment, ...]
+    ) -> tuple[CalibrationVerdict, CalibrationIdentity | None]:
+        """The verdict a take started now may carry, and the capture it came from."""
+        identity = self._evidence_identity
+        if identity is None or self._capture_verdict is not CalibrationVerdict.PASS:
+            return self._capture_verdict, identity
+        if identity.devices != tuple(sorted({row.device_id for row in rows})):
+            return CalibrationVerdict.PREVIEW_ONLY, None
+        return self._capture_verdict, identity
+
+    def take_acknowledged(self) -> None:
+        """The recorder reported it is streaming; only now may REC show."""
+        self._require_record_step().acknowledge_started()
+
+    def take_aborted(self, message: str) -> None:
+        """The recorder stopped without a reviewable take: report it, stay on Record."""
+        require(message.strip() != "", "a failed take needs a message", message)
+        self._require_record_step().abort_take()
+        self.report_error(message, "\n".join(self._output))
+
+    def take_finalized(self, media: SessionMedia, verdict: TakeVerdict) -> None:
+        """The recorder stopped and the session reloads: Review shows it.
+
+        Precondition (the Review admission): ``media`` was loaded by the
+        session path and has at least one playable view, and no recorder is
+        still running. A take with no playable recording is refused loudly;
+        Review is never entered with an empty artefact.
+        """
+        require(
+            isinstance(media, SessionMedia),
+            "Review needs the session the recorder wrote",
+            type(media).__name__,
+        )
+        require(
+            any(view.playable is not None for view in media.views),
+            "Review needs at least one playable recording",
+            str(media.root),
+        )
+        if not isinstance(verdict, TakeVerdict):
+            raise TypeError(f"verdict must be a TakeVerdict, got {verdict!r}")
+        record = self._require_record_step()
+        require(
+            record.recording and not record.starting,
+            "a finalized take needs an acknowledged take that is still on screen",
+        )
+        review = self._require_review_step()
+        review.load(media)
+        review.set_verdict(verdict)
+        record.finish_recording()
+        self._finalized = media
+        self._show_step(Step.REVIEW)
+
+    def resume_capture(self, saved: SavedSession) -> Step:
+        """Reopen a saved session at Record only when every camera re-verifies.
+
+        Step 2 keeps every camera it already shows and gains the saved ones, so
+        a camera assigned here but absent from ``saved`` stays visible and the
+        resume check refuses it instead of recording on a truncated plan. An
+        angle the operator already chose is never overwritten, so a remapped
+        camera is refused (never silently corrected). Returns the step landed
+        on after admission control: a saved take that cannot be admitted keeps
+        the operator on Step 3 instead of Record.
+        """
+        if not isinstance(saved, SavedSession):
+            raise TypeError("saved must be a SavedSession")
+        assign, record = self._require_assign_step(), self._require_record_step()
+        shown = [row.camera_id for row in assign.assignments()]
+        assign.set_cameras(
+            shown
+            + [
+                item.device_id
+                for item in saved.assignments
+                if item.device_id not in shown
+            ]
+        )
+        current = {row.camera_id: row.role for row in assign.assignments()}
+        for item in saved.assignments:
+            if item.angle is not None and current.get(item.device_id) is None:
+                if item.angle in assign.role_keys:
+                    assign.set_role(item.device_id, item.angle)
+        current = {row.camera_id: row.role for row in assign.assignments()}
+        states = self.chips.states()
+        cameras = tuple(
+            CameraStatus(
+                camera_id,
+                _CAMERA_HEALTH[states.get(camera_id, CameraState.MISSING)],
+                role,
+            )
+            for camera_id, role in current.items()
+        )
+        # go_to(ASSIGN) repopulates Step 2 from the chips and would re-resolve
+        # the plan; during resume the resume decision must win.
+        self._resuming = True
+        try:
+            resume_session(self, record, saved, cameras, self._catalog)
+        finally:
+            self._resuming = False
+        return self.current_step()
+
+    def go_to_step(self, step: SimpleStep) -> None:
+        """Show ``step`` (the :class:`SimpleStepHost` navigation method)."""
+        if not isinstance(step, SimpleStep):
+            raise TypeError(f"step must be a SimpleStep, got {step!r}")
+        self.go_to(Step[step.name])
+
+    def show_error(self, summary: str, details: str) -> None:
+        """Show an error in the persistent banner (the host method)."""
+        self.report_error(summary, details)
+
+    def _on_record_requested(self, plan_id: str) -> None:
+        """Relay Record's start so the rig can launch the take."""
+        require(plan_id.strip() != "", "a take needs the selected plan's id", plan_id)
+        self.record_requested.emit(plan_id)
+
+    def connect_take(
+        self, start: Callable[[str], None], stop: Callable[[], None]
+    ) -> None:
+        """Route Record's Start and Stop to the controller that owns the recorder.
+
+        Postcondition: Start asks ``start`` (the panel then waits for
+        :meth:`take_acknowledged`) and Stop asks ``stop`` (Review waits for
+        :meth:`take_finalized`). Nothing here starts or stops a recorder.
+        """
+        self.record_requested.connect(start)
+        self._require_record_step().stop_requested.connect(stop)
 
     # -- events ---------------------------------------------------------------
     def _connect_cameras(self) -> None:
