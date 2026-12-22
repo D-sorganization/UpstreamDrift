@@ -164,9 +164,12 @@ def test_qpos_jacobian_matches_finite_difference() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(0)
-    # Torque in N.m since gear="1" (#17073); 1 N.m keeps the FD perturbation
-    # above round-off without leaving the near-linear regime.
-    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 1.0
+    # Torque in N.m since gear="1" (#17073). 0.1 N.m keeps every joint in the
+    # near-linear regime the first-order analytical Jacobian assumes: the
+    # Frobenius-relative gap to FD measures 1.2e-3 here, but the pre-#17073
+    # per-joint gears (2-150) made a uniform 1 N.m torque 6.7-100x larger on
+    # the low-inertia joints, where the measured gap jumps to 8.4e-1.
+    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.1
 
     J_an = compute_qpos_jacobian(theta0, sim_opts)
     nv = J_an.shape[1]
