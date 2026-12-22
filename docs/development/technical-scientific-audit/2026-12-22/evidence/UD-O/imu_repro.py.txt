@@ -1,0 +1,27 @@
+"""UD-O: seeded IMU -> accelerometer and gyro noise are the same random stream; cascade cutoff."""
+import numpy as np
+from src.robotics.sensing.imu_sensor import IMUSensor, IMUSensorConfig
+from src.robotics.sensing.noise_models import BandwidthLimitedNoise
+
+imu = IMUSensor(IMUSensorConfig(seed=123, accel_bias_drift=0.0, gyro_bias_drift=0.0))
+acc, gyr = [], []
+for k in range(4000):
+    r = imu.read(np.zeros(3), np.zeros(3), timestamp=k * 1e-3, include_orientation=False)
+    acc.append(r.linear_acceleration); gyr.append(r.angular_velocity)
+acc, gyr = np.array(acc), np.array(gyr)
+for ax in range(3):
+    c = np.corrcoef(acc[:, ax], gyr[:, ax])[0, 1]
+    print(f"axis {ax}: corr(accel noise, gyro noise) = {c:+.6f}; std ratio = {acc[:,ax].std()/gyr[:,ax].std():.3f} (config ratio 0.01/0.001 = 10)")
+
+# cascade low-pass: measured -3 dB frequency of BandwidthLimitedNoise(order=2, fc=100 Hz, fs=1000 Hz)
+fs, fc = 1000.0, 100.0
+def gain(f, order):
+    flt = BandwidthLimitedNoise(cutoff_frequency=fc, sample_rate=fs, order=order)
+    t = np.arange(20000) / fs
+    y = np.array([flt.apply(np.array([np.sin(2*np.pi*f*tt)]))[0] for tt in t])
+    return np.sqrt(2) * y[5000:].std()
+for order in (1, 2, 4):
+    fgrid = np.linspace(5, 200, 118)
+    g = np.array([gain(f, order) for f in fgrid])
+    f3 = fgrid[np.argmin(np.abs(g - 1/np.sqrt(2)))]
+    print(f"order={order}: gain at declared cutoff {fc:.0f} Hz = {gain(fc, order):.3f} ({20*np.log10(gain(fc, order)):.2f} dB); measured -3 dB point ~ {f3:.1f} Hz")

@@ -1,0 +1,14 @@
+import logging, numpy as np
+logging.basicConfig(level=logging.WARNING)
+from src.shared.python.model_generation.inertia.calculator import InertiaCalculator
+from src.shared.python.model_generation.inertia.result import InertiaMode
+c = InertiaCalculator()
+r = c.compute("thigh", mass=10.0, mode=InertiaMode.ANTHROPOMETRIC, dimensions={"length": 0.43})
+print("ANTHROPOMETRIC thigh ->", r.mode, r.source, r.ixx, r.iyy, r.izz)
+from src.shared.python.humanoid_character_builder.core.anthropometry import estimate_segment_inertia_from_gyration
+print("de Leva gyration (direct):", estimate_segment_inertia_from_gyration("thigh", 10.0, 0.43, 0.5))
+# mesh fallback scaling
+raw = np.diag([2.0e-5, 2.0e-5, 4.0e-6])   # m^5, unit-density inertia of a ~forearm-size mesh
+print("non-watertight, mass=1.2 kg ->", c._compute_scaled_inertia(raw, None, 1.2, 1050.0, InertiaMode.MESH_SPECIFIED_MASS))
+print("non-watertight, uniform density ->", c._compute_scaled_inertia(raw, None, None, 1050.0, InertiaMode.MESH_UNIFORM_DENSITY))
+print("load failure default ->", c._create_default_inertia_result(None, InertiaMode.MESH_UNIFORM_DENSITY, "missing.stl"))

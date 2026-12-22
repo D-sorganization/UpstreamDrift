@@ -1,0 +1,15 @@
+import ud_boot  # noqa: F401
+import math
+from bunkershot3d.solvers import coefficients as co, envelope as env
+from bunkershot3d.vandv import studies
+p = co.RFT_COEFFICIENT_PROVENANCE
+key = [k for k in p if "grav" in k][0]
+print("provenance record:", key, "->", getattr(p[key], "source", p[key]), "|", getattr(p[key], "note", ""))
+print("gravity actually used by the solver (envelope.GRAVITY_M_S2):", env.GRAVITY_M_S2)
+for rho in (1550.0, 1560.0):
+    for g_label in ("code",):
+        a = studies.predicted_alpha_z_n_per_cm3(bulk_density_kg_m3=rho, friction_angle_deg=34.0)
+        print(f"predicted alpha_z at rho_c={rho:.0f}, Phi=34: {a:.4f} N/cm^3  (measured analogue 2.02; E={a-2.02:+.4f}, {100*(a-2.02)/2.02:+.2f} %)")
+for c in studies.plate_response_comparisons():
+    print("---"); print(c.summary() if hasattr(c, "summary") else c)
+print("leverage %/deg:", studies.friction_angle_leverage_per_degree() if hasattr(studies, "friction_angle_leverage_per_degree") else "n/a")

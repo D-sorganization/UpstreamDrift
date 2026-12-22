@@ -333,6 +333,7 @@ OpenSim engine layer, `src/engines/physics_engines/opensim/python/spine/` (impor
 - `study_aggregation` — per-level peak and impulse tables from verified `pass` receipts, variant comparison.
 - `variant_inputs` — movement variants as golf trunk inputs and model coordinate range checks.
 - `distribution_sensitivity` — one request per shipped law, spread and robust/sensitive report, CLI.
+- `cross_model_comparison` — pairwise lumbar deltas between model arms from `pass` receipts, attributed only when one factor differs.
 
 Shared beside the spine packages:
 

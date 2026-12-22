@@ -1,0 +1,99 @@
+"""UD-C batch repro #2."""
+import warnings, numpy as np, mujoco
+warnings.simplefilter("ignore")
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+P = "src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf."
+import importlib
+def imp(n): return importlib.import_module(P + n)
+
+DP = """
+<mujoco>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="upper" pos="{ox} 0 2">
+      <joint name="shoulder" type="hinge" axis="0 1 0" damping="{damp}"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="1.0"/>
+      <body name="club_head" pos="0 0 -1">
+        <joint name="wrist" type="hinge" axis="0 1 0" damping="{damp}"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="0.5"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    {act}
+  </actuator>
+</mujoco>
+"""
+MOTOR = '<motor joint="shoulder" gear="{g}"/><motor joint="wrist" gear="{g}"/>'
+def dp(ox=0.0, damp=0.0, act=None, g=1):
+    act = act or MOTOR.format(g=g)
+    return mujoco.MjModel.from_xml_string(DP.format(ox=ox, damp=damp, act=act))
+q = np.array([0.4, -0.7]); v = np.array([1.5, -2.0]); u = np.array([0.3, -0.2])
+
+print("=== A. counterfactual residual is tautological ===")
+cf = imp("counterfactuals")
+m = dp(); an = cf.CounterfactualAnalyzer(m)
+r_ok = an.zvcf(q, v, u)
+orig = an._control_acceleration
+an._control_acceleration = lambda data, qpos, ctrl: orig(data, qpos, ctrl) * 37.0 + 5.0   # seeded bug
+r_bad = an.zvcf(q, v, u)
+print("zvcf correct  cf=", r_ok.counterfactual_acceleration, "residual=", r_ok.residual)
+print("zvcf SEEDED   cf=", r_bad.counterfactual_acceleration, "residual=", r_bad.residual)
+
+print("=== B. ZTCF + ZVCF != observed with velocity-dependent actuator (kv) ===")
+m = dp(act='<position joint="shoulder" kp="50" kv="5"/><position joint="wrist" kp="50" kv="5"/>')
+an = cf.CounterfactualAnalyzer(m)
+zt = an.ztcf(q, v, u); zv = an.zvcf(q, v, u)
+print("observed          :", zt.observed_acceleration)
+print("ztcf + zvcf       :", zt.counterfactual_acceleration + zv.counterfactual_acceleration)
+dc = imp("drift_control"); dec = dc.DriftControlDecomposer(m).decompose(q, v, u)
+print("drift_control ctrl:", dec.control_acceleration, " counterfactuals.zvcf ctrl:", zv.counterfactual_acceleration)
+print("drift_control residual:", dec.residual)
+
+print("=== C. BiomechanicalAnalyzer.compute_counterfactuals vs engine.compute_ztcf (damped) ===")
+bio = imp("biomechanics"); pe = imp("physics_engine")
+m = dp(damp=2.0); d = mujoco.MjData(m); d.qpos[:] = q; d.qvel[:] = v; mujoco.mj_forward(m, d)
+ba = bio.BiomechanicalAnalyzer(m, d); cfs = ba.compute_counterfactuals()
+eng = pe.MuJoCoPhysicsEngine(); eng.set_model_data(m, d)
+print("biomech ztcf_accel :", cfs["ztcf_accel"])
+print("engine compute_ztcf:", eng.compute_ztcf(q, v))
+ref = mujoco.MjData(m); ref.qpos[:] = q; mujoco.mj_forward(m, ref)
+print("biomech zvcf_torque:", cfs["zvcf_torque"], " true g(q):", ref.qfrc_bias)
+
+print("=== D. actuator power ignores gear; joint_torques = ctrl ===")
+m = dp(g=50); d = mujoco.MjData(m); d.qpos[:] = q; d.qvel[:] = v; d.ctrl[:] = u; mujoco.mj_forward(m, d)
+ba = bio.BiomechanicalAnalyzer(m, d)
+print("get_actuator_powers          :", ba.get_actuator_powers())
+print("actuator_force*actuator_vel  :", d.actuator_force * d.actuator_velocity)
+print("qfrc_actuator * qvel         :", d.qfrc_actuator * d.qvel)
+st = ba.extract_full_state(compute_advanced_metrics=False)
+print("recorded joint_torques       :", st.joint_torques, " actual joint torque qfrc_actuator:", d.qfrc_actuator)
+
+print("=== E. selected-actuator induced acceleration ===")
+ind, _, _ = ba._compute_advanced_induced_metrics(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, 0) or "")
+M = full_mass_matrix(mujoco, m, d)
+names = [m.actuator(i).name for i in range(m.nu)]
+print("actuator names:", names)
+
+print("=== F. compute_coriolis_matrix: C @ qd vs C(q,qd)qd ===")
+kf = imp("kinematic_forces"); m = dp(); d = mujoco.MjData(m)
+ka = kf.KinematicForceAnalyzer(m, d)
+C = ka.compute_coriolis_matrix(q, v); c = ka.compute_coriolis_forces(q, v)
+print("C @ qd :", C @ v, "  coriolis forces:", c, "  ratio:", (C @ v) / c)
+
+print("=== G. club-head 'centrifugal' depends on world origin ===")
+for ox in (0.0, 5.0):
+    m = dp(ox=ox); d = mujoco.MjData(m); ka = kf.KinematicForceAnalyzer(m, d)
+    cor, cen, app = ka.compute_club_head_apparent_forces(q, v, np.zeros(2))
+    print(f"  base x-offset {ox}: centrifugal={cen}  apparent={app}")
+
+print("=== H. kinetic energy components vs 0.5 v'Mv ===")
+m = dp(); d = mujoco.MjData(m); ka = kf.KinematicForceAnalyzer(m, d)
+ke = ka.compute_kinetic_energy_components(q, v)
+d.qpos[:] = q; d.qvel[:] = v; mujoco.mj_forward(m, d); M = full_mass_matrix(mujoco, m, d)
+print("  sum:", ke["total"], " 0.5 v'Mv:", 0.5 * v @ M @ v)
+
+print("=== I. effective mass vs 1/(u' J M^-1 J' u) ===")
+bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "club_head")
+jp = np.zeros((3, 2)); jr = np.zeros((3, 2)); mujoco.mj_jacBody(m, d, jp, jr, bid)
+uu = np.array([1.0, 0, 0]); print("  repo:", ka.compute_effective_mass(q, uu, bid), " ref:", 1 / (uu @ jp @ np.linalg.solve(M, jp.T) @ uu))

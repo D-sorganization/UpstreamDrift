@@ -542,10 +542,78 @@ def test_tracked_receipt_fails_closed_when_closure_residual_is_missing() -> None
     assert any("closure residual" in r for r in receipt["reasons"])
 
 
-@pytest.mark.parametrize("value", [0.0, 1e-9, 3])
-def test_tracked_receipt_accepts_a_finite_non_negative_closure_residual(
+@pytest.mark.parametrize("value", [0, 0.0, 1e-9, 1e-3])
+def test_tracked_receipt_accepts_a_closure_residual_within_its_limit(
     value: Any,
 ) -> None:
     receipt = _tracked_receipt(_track_with_closure(value))
     assert receipt["verdict"] == "plausible"
     assert receipt["closure_residual_m"] == pytest.approx(float(value))
+
+
+@pytest.mark.parametrize("value", [1.01e-3, 0.05, 3])
+def test_tracked_receipt_rejects_a_closure_drift_over_its_limit(value: Any) -> None:
+    """The projection removed motion the efforts did not produce (#15685)."""
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r and "limit" in r for r in receipt["reasons"])
+    assert receipt["closure_residual_m"] == pytest.approx(float(value))
+
+
+def _track_with_pelvis_turn(turn: Any, start: int = 0):
+    """The fake tracker with the root angles offset by ``turn`` from ``start``."""
+    inner, _ = _fake_track(drift_joint=0.0)
+
+    def track(*args):
+        out = inner(*args)
+        out.reference_q[start:, 3:6] += turn
+        return out
+
+    return track
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_tracked_receipt_scores_the_pelvis_orientation(axis: int) -> None:
+    """A turned pelvis fails the bands although every joint tracks (#15685)."""
+    turn = np.zeros(3)
+    turn[axis] = 0.3
+    receipt = _tracked_receipt(_track_with_pelvis_turn(turn))
+    error = receipt["tracking_error"]
+    window = error["through_impact"]
+    assert error["joint_max_abs_rad"] == pytest.approx(0.0, abs=1e-12)
+    for scored in (error, window):
+        assert scored["pelvis_rotation_max_rad"] == pytest.approx(0.3)
+        assert scored["at_impact"]["pelvis_rotation_rad"] == pytest.approx(0.3)
+    assert len(error["series"]["pelvis_rotation_rad"]) == len(error["series"]["time_s"])
+    assert not window["within_bands"]
+    assert receipt["verdict"] == "implausible"
+    assert any("pelvis rotation" in r for r in receipt["reasons"])
+
+
+def test_pelvis_rotation_is_a_geodesic_angle_not_an_euler_difference() -> None:
+    """A full turn and the (pi, pi, pi) twin are the same orientation."""
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.0, 0.0, 2 * np.pi]))
+    assert receipt["verdict"] == "plausible"
+    receipt = _tracked_receipt(_track_with_pelvis_turn(np.pi))
+    error = receipt["tracking_error"]
+    assert error["pelvis_rotation_max_rad"] == pytest.approx(0.0, abs=1e-7)
+    # Two axes combine as a rotation, below the Euclidean sum of the angles.
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.1, 0.1, 0.0]))
+    angle = receipt["tracking_error"]["pelvis_rotation_max_rad"]
+    assert angle == pytest.approx(2 * np.arccos(np.cos(0.05) ** 2))
+
+
+def test_late_pelvis_turn_fails_the_run_but_not_the_impact_window() -> None:
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.0, 0.0, 0.3], start=30))
+    assert receipt["tracking_error"]["through_impact"]["within_bands"]
+    assert receipt["verdict"] == "implausible"
+
+
+@pytest.mark.parametrize(
+    "name", ["max_closure_drift_m", "tracking_pelvis_rotation_limit_rad"]
+)
+def test_tracked_limits_are_committed_and_validated(name: str) -> None:
+    assert name in json.loads(km.SETTINGS_PATH.read_text(encoding="utf-8"))
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match=name):
+            replace(km.load_settings(), **{name: bad})

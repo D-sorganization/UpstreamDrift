@@ -453,6 +453,7 @@ def evaluate_arm_sizing_against_preset(
         "min_identifiable_frames",
     )
     preset = _load_arm_sizing_preset(preset_path)
+    scales = preset.arm_segment_scales()
 
     side_order = (lead_side, next(s for s in SIDES if s != lead_side))
     for side_code in side_order:
@@ -467,7 +468,7 @@ def evaluate_arm_sizing_against_preset(
         base_length = segment_parameters(
             preset.stature_m, preset.mass_kg, group
         ).length_m
-        model_length = _number(base_length * preset.arm_scale)
+        model_length = _number(base_length * scales[group])
         _require(
             tol.min_segment_length_m <= model_length <= tol.max_segment_length_m,
             f"{group} model length out of bounds",

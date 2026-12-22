@@ -1,0 +1,49 @@
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from pathlib import Path
+from src.shared.python.motion_matching.club_target import AlignOptions
+from src.shared.python.motion_matching.loaders.c3d import load_club_target_c3d
+from src.shared.python.motion_matching.loaders.c3d_body import load_body_target_c3d, _read_z_up_markers, _detect_impact_via_wrist, _pivot_marker_dict
+from src.shared.python.motion_matching.loaders._align import detect_impact_index
+from src.shared.python.motion_matching.loaders._marker_clusters import CLUBHEAD_CLUSTER, GRIP_CLUSTER, extract_cluster_club_pose, y_up_to_z_up
+from src.shared.python.data_io.c3d_loader import c3d_reader_class
+for f in ["data/C3D_TA_Driver.c3d","data/C3D_TA_Iron.c3d"]:
+    p = Path(f)
+    r = c3d_reader_class()(p)
+    md = r.get_metadata()
+    df = r.points_dataframe(include_time=True, target_units="m")
+    names = list(CLUBHEAD_CLUSTER)+list(GRIP_CLUSTER)
+    raw, raw_time = _pivot_marker_dict(df, int(md.frame_count), names)
+    fin_all = np.all([np.isfinite(raw[n]).all(axis=1) for n in names], axis=0)
+    first = int(np.argmax(fin_all))
+    pose = extract_cluster_club_pose(raw, address_frame=first, convert_to_z_up=True)
+    keep = np.isfinite(pose.clubhead).all(axis=1) & np.isfinite(pose.butt).all(axis=1)
+    kept_idx = np.where(keep)[0]
+    i_local = detect_impact_index(raw_time[keep]-raw_time[keep][0], pose.clubhead[keep])
+    i_club_raw = int(kept_idx[i_local])
+    md2, chosen, raw_time_b, z_up, _ = _read_z_up_markers(p, None)
+    i_wrist = _detect_impact_via_wrist(raw_time_b, z_up)
+    print(f, "rate", md.frame_rate, "frames", md.frame_count)
+    print("  club frames kept %d; first kept raw frame %d; internal dropped frames %d" % (keep.sum(), kept_idx[0], (kept_idx[-1]-kept_idx[0]+1)-keep.sum()))
+    print("  clubhead-speed peak : raw frame %d  t=%.4f s" % (i_club_raw, raw_time[i_club_raw]))
+    print("  wrist-speed peak (loader heuristic): raw frame %d  t=%.4f s" % (i_wrist, raw_time_b[i_wrist]))
+    print("  => body is shifted relative to club by %.1f ms (%d raw frames)" % (1e3*(raw_time_b[i_wrist]-raw_time[i_club_raw]), i_wrist-i_club_raw))
+    for nm in ("RWristTop","LWristTop"):
+        xyz = z_up[nm]; fin = np.isfinite(xyz).all(axis=1)
+        tt = raw_time_b[fin]; xx = xyz[fin]
+        j = detect_impact_index(tt, xx)
+        print("    %s finite=%d speed-peak t=%.4f s" % (nm, int(fin.sum()), tt[j]))
+    opts = AlignOptions()
+    club = load_club_target_c3d(p, opts)
+    body = load_body_target_c3d(p, opts, impact_source=club)
+    ci = club.impact_idx-1
+    off_true = raw_time[i_club_raw] - club.time[ci]       # raw-clock offset actually used for the club
+    k = body.marker_names.index("LWristTop")
+    truth = np.array([np.interp(club.time + off_true, raw_time_b, z_up["LWristTop"][:,c]) for c in range(3)]).T
+    err = np.linalg.norm(body.marker_xyz[:,k,:] - truth, axis=1)
+    print("  club.impact_idx=%d (1-based) body.impact_idx=%d (0-based contract): body.time[idx]=%.4f vs club impact t=%.4f" % (club.impact_idx, body.impact_idx, body.time[body.impact_idx], club.time[ci]))
+    print("  LWristTop error of loader body target vs same-raw-clock truth: max %.3f m, at impact %.3f m" % (np.nanmax(err), err[ci]))
+    d_body = np.linalg.norm(body.marker_xyz[ci,k,:]-club.butt[ci]); d_true = np.linalg.norm(truth[ci]-club.butt[ci])
+    print("  |LWristTop - grip cluster centroid| at club impact: loader %.3f m vs synchronous %.3f m" % (d_body, d_true))
+    # sanity that our reconstruction of the club offset is right: compare club.clubhead at impact with raw
+    print("  check: |club.clubhead[impact]-raw head centroid[i_club_raw]| = %.2e m" % np.linalg.norm(club.clubhead[ci]-pose.clubhead[i_club_raw]))
