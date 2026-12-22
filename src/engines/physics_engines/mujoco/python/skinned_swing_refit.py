@@ -107,6 +107,33 @@ def _checked_frames(frames: Sequence[Sequence[float]], n: int) -> Array:
 
 
 @dataclass(frozen=True)
+class CoordinateStep:
+    """A coordinate's change (deg) from sample ``index`` to the next one."""
+
+    coordinate: str
+    index: int
+    step_deg: float
+
+
+def largest_coordinate_step(order: Sequence[str], q: Array) -> CoordinateStep:
+    """The largest change of any angle between neighbouring samples of ``q``.
+
+    Frames are solved one by one, so nothing in the solve keeps a swing smooth;
+    this reading shows where it jumps. Precondition: ``q`` holds at least two
+    finite samples (rows, radians) with one angle per name in ``order``
+    (``ValueError`` otherwise). Postcondition: ``step_deg >= 0``.
+    """
+    samples = np.asarray(q, dtype=np.float64)
+    if samples.ndim != 2 or len(samples) < 2 or samples.shape[1] != len(order):
+        raise ValueError(f"need two or more samples of {len(order)} angles each")
+    if not np.isfinite(samples).all():
+        raise ValueError("every swing coordinate must be finite")
+    steps = np.degrees(np.abs(np.diff(samples, axis=0)))
+    index, column = np.unravel_index(int(np.argmax(steps)), steps.shape)
+    return CoordinateStep(order[column], int(index), float(steps[index, column]))
+
+
+@dataclass(frozen=True)
 class SwingFrame:
     """One refitted swing frame: the pose's :class:`ArmRefit` plus the
     flexions and limit margins (deg) taken on the refitted coordinates."""
