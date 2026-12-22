@@ -108,6 +108,8 @@ from src.shared.python.motion_matching.club_shaft_receipt import (  # noqa: F401
 
 SHAFT_MODELS: tuple[str, ...] = ("rigid", "chain")
 DEFAULT_SHAFT_MODEL = "rigid"
+#: ``club.shaft.fallback`` of a rigid club chosen as the ballpark fallback (#15684).
+BALLPARK_RIGID = "ballpark_rigid"
 #: Lumping rules of ``build_shaft_chain`` (``midpoint`` is the default).
 LUMPING_RULES: tuple[str, ...] = ("midpoint", "tip_slope_exact")
 DEFAULT_LUMPING = "midpoint"
