@@ -77,6 +77,7 @@ def test_security_scans_job_runs_on_pull_request_like_merge_group() -> None:
     assert "needs.changed-paths.outputs.tier == 'full'" in condition
     assert "github.event_name == 'push'" in condition
     assert "github.event_name == 'pull_request'" in condition
+    assert "github.event_name == 'merge_group'" in condition
 
 
 def test_quality_gate_requires_security_scans_success_on_pull_request() -> None:

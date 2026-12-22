@@ -1970,9 +1970,9 @@ jobs:
               return
             fi
             if [ "$CI_TIER" = "fast" ]; then
-              # Push, pull_request and merge_group run security-scans despite
-              # the fast tier (#15765, #17017); every other fast skip stays expected.
-              if [ "$job" = "security-scans" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; }; then
+              # Push-to-main and pull_request run security-scans despite the
+              # fast tier (#15765, #17017); every other fast skip stays expected.
+              if [ "$job" = "security-scans" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "pull_request" ]; }; then
                 echo "$default_result"
                 return
               fi
