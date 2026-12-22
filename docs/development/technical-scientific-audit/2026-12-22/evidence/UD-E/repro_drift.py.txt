@@ -1,0 +1,41 @@
+"""Repro: compute_drift_acceleration includes the applied control; step() ignores set_control."""
+import sys, logging, warnings
+sys.path.insert(0, "scripts"); warnings.simplefilter("ignore")
+import numpy as np
+from build_model import build
+from src.engines.physics_engines.opensim.python.opensim_physics_engine import OpenSimPhysicsEngine
+logging.disable(logging.CRITICAL)
+W = sys.argv[1]
+p = build(f"{W}/pend_act.osim", muscle=False, with_actuator=True)
+eng = OpenSimPhysicsEngine(); eng.load_from_path(p)
+q, v = np.array([0.3]), np.array([0.5])
+eng.set_state(q, v)
+M = eng.compute_mass_matrix()[0, 0]
+print("M =", M)
+print("-- controls = 0 --")
+eng.set_control(np.array([0.0]))
+d0 = eng.compute_drift_acceleration()[0]
+print("drift (u=0)            =", d0)
+print("-- controls = 5 N*m --")
+eng.set_control(np.array([5.0]))
+d5 = eng.compute_drift_acceleration()[0]
+print("drift (u=5)            =", d5, "  (differs from u=0 by", d5 - d0, "; tau/M =", 5.0 / M, ")")
+print("ztcf  (u=5)            =", eng.compute_ztcf(q, v)[0])
+print("drift + control(5)     =", d5 + eng.compute_control_acceleration(np.array([5.0]))[0])
+eng._model.realizeAcceleration(eng._state)
+print("true udot at u=5       =", eng._state.getUDot().get(0))
+print("capabilities.drift     =", eng.get_capabilities().drift_acceleration)
+# step() with set_control
+eng.set_state(np.array([0.0]), np.array([0.0]))
+eng.set_control(np.array([50.0]))
+for _ in range(10):
+    eng.step(0.01)
+qa, va = eng.get_state()
+e2 = OpenSimPhysicsEngine(); e2.load_from_path(p)
+e2.set_state(np.array([0.0]), np.array([0.0]))
+for _ in range(10):
+    e2.step(0.01)
+qb, vb = e2.get_state()
+print("after 0.1 s with set_control(50): q, v =", qa, va)
+print("after 0.1 s with no control      : q, v =", qb, vb)
+print("capabilities.forward_sim =", eng.get_capabilities().forward_sim, "; control_mode =", eng.get_capabilities().extra.get("control_mode"))

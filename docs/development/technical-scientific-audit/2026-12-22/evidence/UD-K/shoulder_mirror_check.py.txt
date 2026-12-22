@@ -1,0 +1,25 @@
+"""Mirror test: a left-arm motion that is the sagittal mirror image of a right-arm
+motion must give the same anatomical angles ('same sense both sides')."""
+import numpy as np
+from scipy.spatial.transform import Rotation as R
+from src.shared.python.spine import golf_terms
+
+M = np.diag([1.0, 1.0, -1.0])  # sagittal mirror in ISB axes (X anterior, Y up, Z right)
+
+def right_thoracohumeral(plane_deg, elev_deg, rot_deg):
+    # ISB Y-X-Y with NEGATIVE elevation (Wu 2005 2.4.7)
+    return R.from_euler("YXY", [plane_deg, -elev_deg, rot_deg], degrees=True).as_matrix()
+
+for plane, elev, rot in [(0, 60, 0), (90, 60, 0), (30, 45, 20), (60, 80, -25)]:
+    Rr = right_thoracohumeral(plane, elev, rot)
+    Rl = M @ Rr @ M  # the mirror-image motion performed by the left arm
+    out = {}
+    for hand, lead_rot in (("left", Rr), ("right", Rl)):  # left-handed golfer: lead side = R; right-handed: lead side = L
+        vals = []
+        for term in ("lead_shoulder_plane_of_elevation", "lead_shoulder_elevation", "lead_shoulder_internal_rotation", "lead_shoulder_horizontal_adduction"):
+            v = golf_terms.evaluate(term, {"humerus_in_thorax_rotation": lead_rot[None]}, handedness=hand)
+            vals.append(float(np.asarray(v).ravel()[0]))
+        out[hand] = vals
+    print(f"true (plane, elev, rot)=({plane},{elev},{rot})")
+    print("   RIGHT arm (lead of left-handed golfer):", np.round(out['left'], 2))
+    print("   LEFT  arm (lead of right-handed golfer), mirror-image motion:", np.round(out['right'], 2))
