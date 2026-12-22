@@ -41,6 +41,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
+from .control_tips import PLAYBACK_TIPS, apply_tips
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -138,6 +139,7 @@ class PlaybackPanel(QWidget):
         self.image.setMinimumSize(*PLAYBACK_MIN_SIZE)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.show_frame)
+        apply_tips(self, PLAYBACK_TIPS)
         self.status = QLabel("")
         self._build(self._transport())
         self._resize_timer = QTimer(self)
@@ -199,10 +201,12 @@ class PlaybackPanel(QWidget):
     # -- state -------------------------------------------------------------
     @property
     def frame_index(self) -> int:
+        """Index of the frame on screen."""
         return self._index
 
     @property
     def playing(self) -> bool:
+        """Whether playback is running."""
         return self._timer.isActive()
 
     @property
@@ -216,9 +220,11 @@ class PlaybackPanel(QWidget):
         return self.chooser.layout_name()
 
     def set_layout_name(self, name: str) -> bool:
+        """Switch to the layout called ``name``; ``False`` when there is none."""
         return self.chooser.set_layout_name(name)
 
     def layout_spec(self) -> LayoutSpec:
+        """The layout currently chosen."""
         return self.chooser.spec()
 
     def canvas_frame(self) -> npt.NDArray[np.uint8] | None:
@@ -230,10 +236,12 @@ class PlaybackPanel(QWidget):
         return dict(self._offsets)
 
     def current_view_name(self) -> str | None:
+        """Name of the selected view, or ``None`` with no session."""
         view = self.view_combo.currentData()
         return None if view is None else str(view.view)
 
     def current_set_name(self) -> str | None:
+        """Name of the selected observation set, or ``None`` when empty."""
         text = self.set_combo.currentText()
         return text or None
 
@@ -375,6 +383,7 @@ class PlaybackPanel(QWidget):
         self._timer.setInterval(max(int(1000.0 / max(rate, 0.01)), 1))
 
     def toggle_play(self) -> None:
+        """Start or pause playback; does nothing without a recording."""
         if self._reader is None:
             return
         if self.playing:
@@ -385,6 +394,7 @@ class PlaybackPanel(QWidget):
             self.play_button.setText("Pause")
 
     def step(self) -> None:
+        """Advance one frame, pausing at the end of the recording."""
         reader = self._reader
         if reader is None:
             return
@@ -479,6 +489,7 @@ class PlaybackPanel(QWidget):
         self.status.setText(f"frame {self._index + 1}/{total} · {detected}{extra}")
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Redraw the current frame at the new size."""
         super().resizeEvent(event)
         if self._reader is not None:
             self.show_frame(self._index)
