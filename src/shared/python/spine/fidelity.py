@@ -136,7 +136,8 @@ class FidelityTable:
 
 class _HasTask(Protocol):
     @property
-    def task_id(self) -> str: ...
+    def task_id(self) -> str:
+        """Identifier of the task this value belongs to."""
 
 
 _T = TypeVar("_T", bound=_HasTask)
