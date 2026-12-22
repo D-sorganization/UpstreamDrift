@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +89,16 @@ def test_degenerate_source_triangle_still_binds_to_its_edges() -> None:
     assert binding.gaps == pytest.approx([0.2])
 
 
+def test_binding_selects_the_face_and_region_of_a_non_square_distance_table() -> None:
+    """Six faces by four regions: a transposed (face, region) index would misbind."""
+    corners = np.arange(6.0)[:, None, None] * [3.0, 0.0, 0.0] + TRIANGLE.vertices
+    strip = Mesh(corners.reshape(-1, 3), np.arange(18).reshape(6, 3))
+    binding = bind_to_surface(strip, [[15.5, -1.0, 0.0], [3.25, 0.25, 0.5]])
+    assert binding.vertices.tolist() == [[15, 16, 17], [3, 4, 5]]
+    assert np.allclose(binding.weights, [[0.5, 0.5, 0.0], [0.5, 0.25, 0.25]])
+    assert binding.gaps == pytest.approx([1.0, 0.5])
+
+
 def test_transfer_is_exact_masked_and_topology_independent(
     skin, index, retopologised
 ) -> None:
@@ -156,3 +168,21 @@ def test_malformed_inputs_are_refused(skin, index) -> None:
 
 def test_transfer_module_imports_no_copyleft_code() -> None:
     assert copyleft_imports(Path(face_basis_transfer.__file__)) == []
+
+
+@pytest.mark.timeout(180)  # a cold mypy cache parses the numpy stubs
+def test_transfer_module_type_checks_like_the_pre_push_hook() -> None:
+    """The mypy hook must not block unrelated pushes on this file (#17062)."""
+    pytest.importorskip("mypy")
+    root = Path(__file__).resolve().parents[3]
+    module = Path(face_basis_transfer.__file__).resolve().relative_to(root)
+    command = [sys.executable, "-m", "mypy", "--config-file", "pyproject.toml"]
+    result = subprocess.run(
+        [*command, "--follow-imports=silent", str(module)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=170,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

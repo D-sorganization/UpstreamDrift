@@ -108,7 +108,9 @@ def bind_to_surface(source: Mesh, points: object) -> SurfaceBinding:
     chosen = np.zeros((len(queries), 3), dtype=np.int64)
     weights = np.zeros((len(queries), 3))
     gaps = np.zeros(len(queries))
-    for row, point in enumerate(queries):
+    for row in range(len(queries)):
+        # Iterating an array of unknown rank yields scalars in the numpy stubs.
+        point: Array = queries[row]
         options = np.stack(
             [_interior_weights(tri, point)]
             + [_edge_weights(tri, point, start) for start in range(3)],
