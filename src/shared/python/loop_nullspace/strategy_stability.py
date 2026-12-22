@@ -16,6 +16,11 @@ together with the ways it can fail:
   deviation difference whose interval excludes zero, ``REVERSED`` when the
   hold-out contradicts it the same way, and ``INCONCLUSIVE`` otherwise.
 
+Both verdicts fail closed on coverage: a ranking is never ``stable`` because a
+pair was not compared.  Arms that enter or leave the ranking between priors are
+listed as :class:`MembershipChange`, and ranked arms with no Monte Carlo strategy
+as :attr:`HeldOutCheck.unchecked`.
+
 Non-claim: conditional on the declared priors; not coaching advice.
 """
 
@@ -49,6 +54,7 @@ from src.shared.python.loop_nullspace.strategy_spec import NON_CLAIM
 
 __all__ = [
     "HeldOutCheck",
+    "MembershipChange",
     "PairCheck",
     "PriorRanking",
     "Reversal",
@@ -69,6 +75,19 @@ class Reversal:
 
 
 @dataclass(frozen=True)
+class MembershipChange:
+    """An arm ranked under some priors only, so its order cannot be compared."""
+
+    label: str
+    ranked_in: tuple[str, ...]
+    not_ranked_in: tuple[str, ...]
+
+
+def _ranked_labels(report: ComparisonReport) -> tuple[str, ...]:
+    return tuple(r.arm.label for r in report.ranked)
+
+
+@dataclass(frozen=True)
 class PriorRanking:
     """One report per prior and the reversals between them."""
 
@@ -77,9 +96,28 @@ class PriorRanking:
     non_claim: str = NON_CLAIM
 
     @property
+    def membership_changes(self) -> tuple[MembershipChange, ...]:
+        """Arms ranked under at least one prior but not under all of them."""
+        ranked = {name: _ranked_labels(rep) for name, rep in self.reports.items()}
+        labels = dict.fromkeys(lab for labs in ranked.values() for lab in labs)
+        changes = (
+            MembershipChange(
+                label,
+                tuple(name for name, labs in ranked.items() if label in labs),
+                tuple(name for name, labs in ranked.items() if label not in labs),
+            )
+            for label in labels
+        )
+        return tuple(c for c in changes if c.not_ranked_in)
+
+    @property
     def stable(self) -> bool:
-        """No pair of arms changes order between priors."""
-        return not self.reversals
+        """Every prior ranks the same two or more arms and no pair changes order."""
+        return (
+            not self.reversals
+            and not self.membership_changes
+            and all(len(_ranked_labels(rep)) >= 2 for rep in self.reports.values())
+        )
 
 
 def _reversals(reports: Mapping[str, ComparisonReport]) -> tuple[Reversal, ...]:
@@ -151,22 +189,36 @@ class PairCheck:
 
 @dataclass(frozen=True)
 class HeldOutCheck:
-    """Pair checks, per-arm hold-out failure rates and the campaign flags."""
+    """Pair checks, per-arm hold-out failure rates and the campaign flags.
+
+    ``unchecked`` names the ranked arms that had no Monte Carlo strategy.
+    """
 
     outcome: str
     pairs: tuple[PairCheck, ...]
     failure_rates: dict[str, float]
     flags: tuple[str, ...]
     non_claim: str = NON_CLAIM
+    unchecked: tuple[str, ...] = ()
 
     @property
     def reversals(self) -> tuple[PairCheck, ...]:
         return tuple(p for p in self.pairs if p.status is StabilityStatus.REVERSED)
 
     @property
-    def stable(self) -> bool:
-        """Every pair confirmed on the hold-out (no reversal, none inconclusive)."""
+    def complete(self) -> bool:
+        """At least one pair was checked and no ranked arm was left out."""
+        return bool(self.pairs) and not self.unchecked
+
+    @property
+    def confirmed(self) -> bool:
+        """No checked pair is reversed or inconclusive (says nothing on coverage)."""
         return all(p.status is StabilityStatus.CONFIRMED for p in self.pairs)
+
+    @property
+    def stable(self) -> bool:
+        """The check is complete and every pair is confirmed on the hold-out."""
+        return self.complete and self.confirmed
 
 
 def _check_pair(
@@ -211,7 +263,8 @@ def heldout_stability(
 
     ``strategies`` maps an arm label to the NSX-91 :class:`Strategy` that runs
     that arm in an independent forward model (the inverse-crime check of the
-    campaign applies).  Arms without a strategy are not checked.
+    campaign applies).  Arms without a strategy are not checked and are listed
+    in ``unchecked``, which keeps the result from being ``stable``.
 
     Preconditions (``ValueError``): two or more ranked arms with a strategy, each
     ``Strategy.name`` equal to its label, ``outcome`` a channel of ``spec``.
@@ -244,4 +297,5 @@ def heldout_stability(
         pairs=pairs,
         failure_rates={n: tally(camp.holdout.records[n]).failure_rate for n in names},
         flags=camp.flags,
+        unchecked=tuple(n for n in _ranked_labels(report) if n not in strategies),
     )
