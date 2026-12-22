@@ -13,6 +13,8 @@ from scripts.ci.check_scheduled_failure_streak import (
     render_streak_report,
 )
 
+pytestmark = pytest.mark.unit
+
 FIXED_NOW = datetime(2026, 10, 20, 12, 0, 0, tzinfo=timezone.utc)
 
 
