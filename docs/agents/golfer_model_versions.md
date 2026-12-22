@@ -48,6 +48,9 @@ mirrored is refused.
    (`engines/physics_engines/mujoco/python/skinned_arm_refit.py`). It holds the
    club where the old pose had it and closes the trail hand on the grip, and
    holds each shoulder's axial coordinate near the fit (`twist_weight`, #15297).
+   For a whole swing use `refit_arms_over_swing` (`skinned_swing_refit.py`);
+   `evidence/hands_on_club/render_swing_refit.py` under
+   `docs/development/full_body_models/` draws the driver swing that way (#15251).
    The revision keeps the old grip's wrist turn, so wrist zero is 46 to 73 deg
    from the skinned forearm cuff on the driver spec.
    `align_wrist_zero_to_forearm_cuffs(spec)` turns it onto the cuff; it is not
