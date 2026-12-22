@@ -24,6 +24,11 @@ import numpy.typing as npt
 
 from src.motion_capture.markerless_output_contract import MODEL_SCENARIO
 
+from .acquisition_receipt import (
+    AcquisitionReceipt,
+    AcquisitionReceiptError,
+    RigRegistry,
+)
 from .cameras import PinholeCamera
 from .multiview_capture import DERIVED, MultiViewCapture
 from .multiview_triangulation import (
@@ -63,10 +68,17 @@ class LandmarkGate:
 
 @dataclass(frozen=True)
 class GatedTriangulation:
-    """Gated joints of one take with the per-frame gate reports."""
+    """Gated joints of one take with the per-frame gate reports.
+
+    Attributes:
+        joints: Triangulated joints of the take.
+        reports: One confidence-gate report per frame.
+        acquisition: The verified receipt that binds the capture to its rig.
+    """
 
     joints: DerivedJoints
     reports: tuple[TriangulationConfidenceReport, ...]
+    acquisition: AcquisitionReceipt
 
     @property
     def provenance_badge(self) -> str:
@@ -154,6 +166,8 @@ def triangulate_gated_multiview(
     confidence: Array,
     gate: LandmarkGate,
     *,
+    acquisition: AcquisitionReceipt,
+    registry: RigRegistry,
     gate_px: float = DEFAULT_GATE_PX,
     sigma_px: float = DEFAULT_SIGMA_PX,
     max_rms_px: float | None = None,
@@ -162,14 +176,25 @@ def triangulate_gated_multiview(
 
     Preconditions: ``pixels`` is ``(frames, cameras, joints, 2)`` in capture
     stream order with NaN pairs for missing detections; ``confidence`` is
-    ``(frames, cameras, joints)``. Postcondition: ``joints`` is publication
-    eligible only when every frame is authoritative before and after the solve.
-    Caller arrays are never mutated.
+    ``(frames, cameras, joints)``; ``acquisition`` is a receipt that verifies
+    against ``capture`` and the declared ``registry``. Postcondition: ``joints``
+    is publication eligible only when the acquisition binding holds and every
+    frame is authoritative before and after the solve. Caller arrays are never
+    mutated.
 
     Raises:
+        AcquisitionBindingError: the receipt is absent, unregistered, expired,
+            mismatched or forged, or an identifier names a restricted source.
         TriangulationConfidenceGateError: a frame breaks the gate contract, or
             its core landmarks or body coverage collapse.
     """
+    if not isinstance(acquisition, AcquisitionReceipt):
+        raise AcquisitionReceiptError(
+            "receipt_missing",
+            "a publication-eligible take carries an acquisition receipt bound "
+            "to its capture and declared rig",
+        )
+    acquisition.verify(capture, registry)
     ordered = ordered_cameras(capture, cameras)
     px, conf = _checked_inputs(pixels, confidence, len(ordered), len(gate.joint_names))
     reports = _gate_frames(px, conf, _ray_directions(ordered, px), sigma_px, gate)
@@ -187,4 +212,6 @@ def triangulate_gated_multiview(
     eligible = _solved_take_is_authoritative(joints, gate) and all(
         r.publication_eligible for r in reports
     )
-    return GatedTriangulation(replace(joints, publication_eligible=eligible), reports)
+    return GatedTriangulation(
+        replace(joints, publication_eligible=eligible), reports, acquisition
+    )

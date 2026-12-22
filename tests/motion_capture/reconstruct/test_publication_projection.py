@@ -10,6 +10,11 @@ import numpy as np
 import pytest
 
 from src.motion_capture.reconstruct import PinholeCamera, look_at
+from src.motion_capture.reconstruct.acquisition_receipt import (
+    AcquisitionReceipt,
+    RigRegistration,
+    RigRegistry,
+)
 from src.motion_capture.reconstruct.cameras import intrinsics_from_fov
 from src.motion_capture.reconstruct.multiview_capture import (
     CameraStream,
@@ -39,6 +44,7 @@ CAM_IDS = ("cam0", "cam1", "cam2", "cam3")
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 MANIFEST_SHA = "a" * 64
 RUN_ID = "b" * 64
+RIG_ID = "rig-lab-upright"
 MODEL_REVISION = "c" * 40
 UD_COMMIT = "d" * 40
 
@@ -99,6 +105,26 @@ def _run_identity(**overrides) -> RunIdentity:
     return RunIdentity(**fields)
 
 
+def _receipt(joints):
+    capture = joints.capture
+    return AcquisitionReceipt.for_capture(
+        rig_id=RIG_ID,
+        session_id="2026-12-21-session-a",
+        capture=capture,
+        assignments=tuple(
+            (stream.camera_id, f"view_{index}")
+            for index, stream in enumerate(capture.streams)
+        ),
+        expires_at_s=capture.start_s + (capture.frames - 1) / capture.fps + 60.0,
+    )
+
+
+def _registry(joints) -> RigRegistry:
+    return RigRegistry(
+        (RigRegistration(RIG_ID, tuple(s.camera_id for s in joints.capture.streams)),)
+    )
+
+
 def _components() -> tuple[LicenseComponent, ...]:
     return (
         LicenseComponent("UpstreamDrift motion_capture", "MIT", "embedded"),
@@ -107,12 +133,15 @@ def _components() -> tuple[LicenseComponent, ...]:
 
 
 def _manifest(**kwargs):
+    joints = kwargs.pop("joints", None) or _joints()
     kwargs.setdefault("source_revision", REVISION)
     kwargs.setdefault("release_manifest_sha256", MANIFEST_SHA)
     kwargs.setdefault("gates", _gates())
     kwargs.setdefault("components", _components())
     kwargs.setdefault("run_identity", _run_identity())
-    return build_publication_projection(_joints(), **kwargs)
+    kwargs.setdefault("acquisition_receipt", _receipt(joints))
+    kwargs.setdefault("rig_registry", _registry(joints))
+    return build_publication_projection(joints, **kwargs)
 
 
 def test_manifest_uses_the_affinedrift_publication_schema_and_upstreamdrift_source():
@@ -148,6 +177,8 @@ def test_artifact_locks_the_canonical_derived_kinematics_bytes():
         release_manifest_sha256=MANIFEST_SHA,
         components=_components(),
         run_identity=_run_identity(),
+        acquisition_receipt=_receipt(joints),
+        rig_registry=_registry(joints),
     )
     (artifact,) = manifest["artifacts"]
     assert artifact["sha256"] == hashlib.sha256(raw).hexdigest()
@@ -259,17 +290,20 @@ def test_camera_identity_postcondition_fails_closed_with_dbc_off() -> None:
         set_contract_level,
     )
 
+    joints = _joints()
     prior_level = get_contract_level()
     set_contract_level(ContractLevel.OFF)
     try:
         with pytest.raises(PublicationContractError, match="camera"):
             build_publication_projection(
-                _joints(),
+                joints,
                 _gates(),
                 source_revision=REVISION,
                 release_manifest_sha256=MANIFEST_SHA,
                 components=(LicenseComponent("cam0", "MIT", "embedded"),),
                 run_identity=_run_identity(),
+                acquisition_receipt=_receipt(joints),
+                rig_registry=_registry(joints),
             )
     finally:
         set_contract_level(prior_level)
@@ -284,6 +318,8 @@ def test_short_camera_id_that_is_a_substring_of_a_digest_is_not_a_leak() -> None
         release_manifest_sha256=MANIFEST_SHA,
         components=_components(),
         run_identity=_run_identity(),
+        acquisition_receipt=_receipt(joints),
+        rig_registry=_registry(joints),
     )
     assert manifest["schema"] == PUBLICATION_SCHEMA_ID
 
@@ -386,6 +422,8 @@ def test_take_without_any_triangulated_joint_is_refused() -> None:
             release_manifest_sha256=MANIFEST_SHA,
             components=_components(),
             run_identity=_run_identity(),
+            acquisition_receipt=_receipt(_joints()),
+            rig_registry=_registry(_joints()),
         )
 
 
