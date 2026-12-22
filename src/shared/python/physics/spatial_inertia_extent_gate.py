@@ -597,4 +597,9 @@ def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
         ).hexdigest()
     except (SpatialGateContractError, TypeError, ValueError, AttributeError):
         return False
-    return hmac.compare_digest(expected, receipt.receipt_sha256)
+    digest = receipt.receipt_sha256
+    # hmac.compare_digest raises TypeError on non-ASCII str, so a tampered
+    # digest field must be refused as a plain hex mismatch before comparing.
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        return False
+    return hmac.compare_digest(expected, digest)

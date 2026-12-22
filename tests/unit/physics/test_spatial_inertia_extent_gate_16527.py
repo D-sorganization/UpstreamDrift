@@ -1854,3 +1854,125 @@ def test_p2_receipt_accepts_sphere_and_ellipsoid_extent_kinds() -> None:
         verify_spatial_receipt_digest(receipt) is True,
         "sphere receipt failed digest verification",
     )
+
+
+def _sealed_valid_receipt(**overrides: Any) -> SpatialRigorReceiptV1:
+    """Seal an otherwise-honest, verifiable receipt after one field override."""
+    honest = build_spatial_rigor_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(1.0,),
+    )
+    _check(
+        verify_spatial_receipt_digest(honest) is True,
+        "honest receipt does not verify",
+    )
+    draft = replace(honest, receipt_sha256="", **overrides)
+    return replace(
+        draft,
+        receipt_sha256=hashlib.sha256(
+            draft.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+
+
+def test_review_non_ascii_receipt_digest_returns_false_not_type_error() -> None:
+    """Blocker 1: a non-ASCII digest must fail closed, never leak TypeError."""
+    forged = replace(_sealed_valid_receipt(), receipt_sha256="é" * 64)
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "non-ASCII digest did not fail closed",
+    )
+
+
+def test_review_ac04_non_orthogonal_det_one_rotation_refused() -> None:
+    """AC-04: a shear with det == +1 is not SO(3) and must be refused."""
+    shear = np.array([[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    with pytest.raises(RightHandedFrameError, match="not orthogonal"):
+        compute_rotated_rotational_ke_j(shear, np.eye(3), [1.0, 0.0, 0.0])
+
+
+def test_review_ke_refuses_overflowing_omega_instead_of_returning_inf() -> None:
+    """Audit-3028 overflow: omega at 1e200 overflows both KE forms to inf."""
+    with pytest.raises(SpatialGateContractError, match="Frame-invariance"):
+        compute_rotated_rotational_ke_j(
+            np.eye(3), np.diag([0.1, 0.2, 0.25]), [1.0e200, 0.0, 0.0]
+        )
+
+
+def test_review_extent_subnormal_urdf_extent_refused() -> None:
+    """Subnormal extents are below the smallest normal float64 and refused."""
+    with pytest.raises(SpatialGateContractError, match="smallest normal"):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            [1.0e-310, 1.0e-310, 1.0e-310],
+            [5.0e-311, 5.0e-311, 5.0e-311],
+            asset_relpath="models/golfer.xml",
+        )
+
+
+def test_review_receipt_refuses_negative_extent_parity_error() -> None:
+    """A sealed receipt with a negative parity error is not a valid audit."""
+    forged = _sealed_valid_receipt(
+        extent_audits=(ExtentParityAudit("models/golfer.xml", "box", "VERIFIED", -5.0),)
+    )
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "negative parity error verified",
+    )
+
+
+def test_review_receipt_refuses_nonpositive_principal_moments() -> None:
+    """A passing inertia audit with a zero principal moment is impossible."""
+    forged = _sealed_valid_receipt(
+        inertia_audits=(SpatialInertiaAudit("pelvis", 2.0, (0.0, 1.0, 1.0), 0.0, True),)
+    )
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "non-positive principal moment verified",
+    )
+
+
+def test_review_receipt_refuses_unsorted_principal_moments() -> None:
+    """Principal moments must be canonical ascending in a sealed receipt."""
+    forged = _sealed_valid_receipt(
+        inertia_audits=(SpatialInertiaAudit("pelvis", 2.0, (2.0, 1.0, 3.0), 0.0, True),)
+    )
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "unsorted principal moments verified",
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"coordinate_frame": "y_up_lh"}, {"units": "imperial"}],
+    ids=["frame", "units"],
+)
+def test_review_resealed_wrong_frame_or_units_refused(
+    overrides: dict[str, Any],
+) -> None:
+    """AC-06: re-sealing a wrong frame/units receipt must not verify."""
+    _check(
+        verify_spatial_receipt_digest(_sealed_valid_receipt(**overrides)) is False,
+        "re-sealed wrong frame/units receipt verified",
+    )
+
+
+def test_review_blank_link_name_refused() -> None:
+    """AC-01: a whitespace-only link name is not a link name."""
+    with pytest.raises(SpatialGateContractError, match="link_name"):
+        validate_spatial_inertia("  ", 1.0, np.eye(3))
+
+
+def test_review_pose_dto_strips_signed_zero_from_position_and_quat() -> None:
+    """The sealed pose DTO must not carry -0.0 in any component."""
+    pose = validate_floating_base_pose([-0.0, 0.0, -0.0], [1.0, -0.0, 0.0, 0.0])
+    _check(
+        all(math.copysign(1.0, v) > 0.0 for v in pose.position_m),
+        f"signed zero survived in position: {pose.position_m}",
+    )
+    _check(
+        all(math.copysign(1.0, v) > 0.0 for v in pose.quat_wxyz),
+        f"signed zero survived in quat: {pose.quat_wxyz}",
+    )
