@@ -141,4 +141,7 @@ def envelope_subset(
         unbounded_rom_slots=tuple(
             j for j in joints if j in envelope.unbounded_rom_slots
         ),
+        assumed_rom_sides=tuple(
+            (j, side) for j, side in envelope.assumed_rom_sides if j in joints
+        ),
     )
