@@ -1,0 +1,13 @@
+import logging, warnings, traceback
+warnings.simplefilter("ignore")
+import numpy as np
+from src.engines.physics_engines.opensim.python.perturbation.analyzer import OpenSimPerturbationAnalyzer
+try:
+    an = OpenSimPerturbationAnalyzer(t_end=0.5, dt=0.01)
+    print("constructed: nq, nu =", an._nq, an._nu)
+    for coeffs in ([[0.0], [0.0]], [[50.0], [20.0]]):
+        res = an._simulate(coeffs)
+        print("coeffs", coeffs, "-> q(end) =", res.qpos_traj[-1], " qdot(end) =", res.qvel_traj[-1],
+              " KE(end) =", res.kinetic_energy_traj[-1], " ee(end) =", res.ee_pos_traj[-1])
+except Exception:
+    traceback.print_exc()

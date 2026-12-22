@@ -1,0 +1,22 @@
+"""UD-N: (a) fit_metrics reports 0.0 error for never-observed marker / empty phase; (b) cumulative work is a rectangle sum."""
+import numpy as np
+from src.shared.python.tour_baselines.fit_metrics import compute_fit_metrics
+
+rng = np.random.default_rng(0)
+obs = rng.normal(size=(20, 3, 3)); pred = obs + 0.05
+valid = np.ones((20, 3), bool)
+valid[:, 2] = False          # club marker never observed
+valid[10:, :] = False        # nothing observed in the 'downswing' phase
+m = compute_fit_metrics(pred, obs, valid, ["Pelvis", "LWrist", "ClubHead"], phase_indices={"backswing": (0, 10), "downswing": (10, 20)})
+print("ClubHead per-marker:", m.per_marker["ClubHead"])
+print("downswing per-phase:", m.per_phase["downswing"])
+print("backswing per-phase:", m.per_phase["backswing"])
+
+# (b) plot_cumulative_work integration rule (src/shared/python/plotting/energy.py:394-398)
+t = np.linspace(0.0, 0.25, 26)                    # 100 Hz, 0.25 s downswing
+P = 4000.0 * (t / 0.25) ** 3                      # W, rising actuator power
+dt = np.diff(t, prepend=t[0])
+shipped = np.cumsum(P * dt)[-1]
+trap = np.sum(0.5 * (P[1:] + P[:-1]) * np.diff(t))
+exact = 4000.0 * 0.25 / 4
+print(f"work: shipped rectangle rule {shipped:.2f} J; trapezoid {trap:.2f} J; exact {exact:.2f} J; shipped error {100*(shipped/exact-1):+.1f}% vs trapezoid {100*(trap/exact-1):+.2f}%")

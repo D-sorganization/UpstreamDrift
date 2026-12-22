@@ -109,8 +109,7 @@ def bind_to_surface(source: Mesh, points: object) -> SurfaceBinding:
     weights = np.zeros((len(queries), 3))
     gaps = np.zeros(len(queries))
     for row in range(len(queries)):
-        # Iterating an array of unknown rank yields scalars in the numpy stubs.
-        point: Array = queries[row]
+        point = queries[row]
         options = np.stack(
             [_interior_weights(tri, point)]
             + [_edge_weights(tri, point, start) for start in range(3)],
@@ -118,7 +117,7 @@ def bind_to_surface(source: Mesh, points: object) -> SurfaceBinding:
         )
         nearest = np.einsum("foc,fca->foa", options, tri)
         distance = np.linalg.norm(nearest - point, axis=2)
-        face, option = np.unravel_index(np.nanargmin(distance), distance.shape)
+        face, option = divmod(int(np.nanargmin(distance)), distance.shape[1])
         chosen[row] = faces[face]
         weights[row] = options[face, option]
         gaps[row] = distance[face, option]

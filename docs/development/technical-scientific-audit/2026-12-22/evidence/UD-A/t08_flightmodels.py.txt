@@ -1,0 +1,20 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np, math, functools
+import scipy.integrate as si
+import src.shared.python.physics.flight_models as fm
+orig=fm.solve_ivp
+def tight(*a,**k):
+    k=dict(k); k["rtol"]=1e-11; k["atol"]=1e-12; k["max_step"]=0.01; return orig(*a,**k)
+cases=[("driver 70 m/s 12deg 2700rpm",70.0,12.0,2700.0,0.0),("7-iron 54 m/s 17deg 7000rpm",54.0,17.0,7000.0,0.0),("wedge 40 m/s 30deg 9500rpm",40.0,30.0,9500.0,0.0),("driver w/ 15deg axis tilt",70.0,12.0,2700.0,15.0)]
+models=[m for m in (fm.WaterlooPennerModel, fm.MacDonaldHanzelyModel)]
+for M in models:
+    for name,v,la,rpm,tilt in cases:
+        L=fm.UnifiedLaunchConditions(ball_speed=v,launch_angle=math.radians(la),spin_rate=rpm,spin_axis_angle=math.radians(tilt))
+        fm.solve_ivp=orig; r0=M().simulate(L,max_time=15.0)
+        fm.solve_ivp=tight; r1=M().simulate(L,max_time=15.0)
+        p0=r0.trajectory[-1].position; p1=r1.trajectory[-1].position
+        print("%-22s %-28s default carry %.3f m (lat %.3f) | tight %.3f m (lat %.3f) | diff %.3f m, lateral diff %.3f m, apex diff %.3f m"%(M.__name__,name,r0.carry_distance,p0[1],r1.carry_distance,p1[1],r0.carry_distance-r1.carry_distance,p0[1]-p1[1],r0.max_height-r1.max_height))
+fm.solve_ivp=orig
+L=fm.UnifiedLaunchConditions(ball_speed=70.0,launch_angle=math.radians(12),spin_rate=2700.0,wind_speed=5.0,wind_direction=0.0)
+L0=fm.UnifiedLaunchConditions(ball_speed=70.0,launch_angle=math.radians(12),spin_rate=2700.0)
+print("wind_direction=0, wind_speed=5: wind vector =",L.get_wind_vector()," carry %.2f vs calm %.2f"%(fm.WaterlooPennerModel().simulate(L).carry_distance, fm.WaterlooPennerModel().simulate(L0).carry_distance))

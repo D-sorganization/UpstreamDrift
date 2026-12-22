@@ -1,0 +1,29 @@
+import pickle, numpy as np, pandas as pd
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl','rb'))
+B, T, D, Z = ld('BASE'), ld('ZTCF'), ld('DELTA'), ld('ZVCFTable')
+t = B['Time'].values
+idx = [int(np.argmin(np.abs(t - tz))) for tz in Z['Time'].values]
+jt = [c for c in B.columns if c.startswith('JointTorque')]
+print("scalar joint torques at the 29 ZVCF times: max|BASE|, max|ZTCF|, max|DELTA|, max|ZVCF|, max|DELTA-ZVCF|, max|BASE-ZVCF|")
+for c in jt:
+    b, z, d = B[c].values[idx].astype(float), T[c].values[idx].astype(float), D[c].values[idx].astype(float)
+    zv = Z[c].values.astype(float) if c in Z.columns else np.full(29, np.nan)
+    print(f"  {c:22s} {np.abs(b).max():9.3f} {np.abs(z).max():9.3f} {np.abs(d).max():9.3f} {np.abs(zv).max():9.3f} {np.abs(d-zv).max():9.3f} {np.abs(b-zv).max():9.3f}")
+pos = ['HipPosition','TorsoPosition','LScapPosition','RScapPosition','LSPosition','RSPosition','LeftElbowPosition','RightElbowPosition','LeftWristPosition','RightWristPosition']
+print("\njoint positions (rad): max|BASE(t_k) - ZVCF(t_k)| and max|BASE(t_k) - ZTCF(t_k)|, max |BASE|")
+for c in pos:
+    if c not in Z.columns: print(' ', c, 'missing'); continue
+    b, zt, zv = B[c].values[idx].astype(float), T[c].values[idx].astype(float), Z[c].values.astype(float)
+    print(f"  {c:22s} B-ZVCF {np.abs(b-zv).max():10.3e}   B-ZTCF {np.abs(b-zt).max():10.3e}   max|B| {np.abs(b).max():7.3f}")
+vel = ['HipVelocity','TorsoVelocity','LScapVelocity','RScapVelocity','LSVelocity','RSVelocity','LeftElbowVelocity','RightElbowVelocity','LeftWristVelocity','RightWristVelocity']
+print("\njoint velocities: max|BASE(t_k) - ZTCF(t_k)|, max|BASE|   (ZTCF must be at the BASE state)")
+for c in vel:
+    b, zt = B[c].values[idx].astype(float), T[c].values[idx].astype(float)
+    print(f"  {c:22s} B-ZTCF {np.abs(b-zt).max():10.3e}   max|B| {np.abs(b).max():8.3f}")
+# positions in global frame
+for s in ['MPGlobalPosition','LWGlobalPosition','RSGlobalPosition','LEGlobalPosition','REGlobalPosition']:
+    cols=[f'{s}_{i}' for i in (1,2,3)]
+    if cols[0] in Z.columns and cols[0] in B.columns:
+        print(f"  {s}: max|BASE-ZVCF| = {np.abs(B[cols].values[idx].astype(float)-Z[cols].values.astype(float)).max():.3e} m")
+for s in ['CHx','CHy','CHz','Buttx','Butty','Buttz','RWx','RWy','RWz','REx','REy','REz']:
+    print(f"  {s}: max|BASE-ZVCF| = {np.abs(B[s].values[idx].astype(float)-Z[s].values.astype(float)).max():.3e}   max|BASE-ZTCF| = {np.abs(B[s].values[idx].astype(float)-T[s].values[idx].astype(float)).max():.3e}")

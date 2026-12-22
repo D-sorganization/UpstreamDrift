@@ -115,6 +115,11 @@ class ContinuationPoint:
         """Face minus path of this rung (delegates)."""
         return self.solution.face_to_path_deg
 
+    @property
+    def deviation_from_fit(self) -> float:
+        """Trust-region deviation of this rung from the matched swing (delegates)."""
+        return self.solution.deviation_from_fit
+
 
 @dataclass(frozen=True)
 class ContinuationResult:
