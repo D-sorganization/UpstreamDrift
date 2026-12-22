@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import numpy as np
 
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.contracts.exceptions import StateError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.shared.python.physics.swing_ball_flight_pipeline import SwingState
@@ -88,15 +89,12 @@ class SwingStateProvider(Protocol):
 
     def is_available(self) -> bool:
         """Return True if this provider can produce a swing state now."""
-        ...
 
     def availability_reason(self) -> str:
         """Return a human-readable reason when :meth:`is_available` is False."""
-        ...
 
     def get_swing_state(self, config: SwingStateConfig) -> SwingState:
         """Produce a ``SwingState`` whose ``engine_name`` == ``provider_id``."""
-        ...
 
 
 class _BaseSwingStateProvider(ABC):
@@ -299,7 +297,7 @@ class UnimplementedEngineProvider(_BaseSwingStateProvider):
         return REASON_NOT_IMPLEMENTED if installed else REASON_NOT_INSTALLED
 
     def _build_swing_state(self, config: SwingStateConfig) -> SwingState:
-        raise NotImplementedError(  # tracked: #8975
+        raise StateError(  # tracked: #8975
             f"engine '{self.provider_id}' swing-state sourcing is not implemented"
         )
 

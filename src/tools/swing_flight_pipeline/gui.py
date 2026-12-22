@@ -587,6 +587,7 @@ class SwingFlightWindow(QMainWindow):
         )
 
     def closeEvent(self, event: Any) -> None:
+        """Release widget resources before the window closes."""
         self._widget.cleanup()
         super().closeEvent(event)
 
