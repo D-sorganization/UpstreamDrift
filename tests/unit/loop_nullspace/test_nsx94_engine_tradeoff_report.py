@@ -331,3 +331,44 @@ def test_producer_rejects_a_frame_torque_beyond_float_range() -> None:
 
     with pytest.raises(ValueError, match="net torque"):
         report._frame_accounting(pair_frame(), [_UNREPRESENTABLE_TORQUE])
+
+
+_NOISE = "joint_torque_noise_variance_N2m2"
+_STIFFNESS = "joint_stiffness_trace_Nm_per_rad"
+
+
+@pytest.mark.parametrize("engine", ["opensim", "myosuite"])
+@pytest.mark.parametrize("trace", ["levels", _NOISE, _STIFFNESS])
+def test_harness_rederives_monotonicity_from_the_numbers(
+    engine: str, trace: str
+) -> None:
+    """A falling trace is refused even while its ``*_monotone`` flag says True."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    entry = next(e for e in bad["entries"] if e["engine"] == engine)
+    entry[trace].reverse()
+    with pytest.raises(ValueError, match=f"{engine}: {trace} must be strictly"):
+        validate_tradeoff_report(bad)
+
+
+@pytest.mark.parametrize("trace", ["levels", _NOISE, _STIFFNESS])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "x", True, None])
+def test_harness_rejects_a_non_finite_trace_value(trace: str, value: object) -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)[trace][-1] = value
+    with pytest.raises(ValueError, match=f"myosuite: {trace} must hold finite"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_negative_noise_variance() -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)[_NOISE][0] = -1.0
+    with pytest.raises(ValueError, match=f"myosuite: {_NOISE} must be non-negative"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_negative_torque_residual() -> None:
+    """The residual is a maximum of magnitudes, so a negative one is not evidence."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["torque_residual_max"] = -1.0
+    with pytest.raises(ValueError, match="torque_residual_max must be non-negative"):
+        validate_tradeoff_report(bad)
