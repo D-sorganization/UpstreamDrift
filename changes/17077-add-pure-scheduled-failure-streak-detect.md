@@ -1,7 +1,7 @@
 ---
 issue: 17077
-summary: "Add pure scheduled failure streak detector and deterministic report renderer with typed validation"
+summary: "Count startup_failure runs as failures and repeated run ids once in the scheduled failure streak watcher"
 dl_state: "in_review"
-next_step: "Review detector slice; CLI wiring unchanged"
+next_step: "Review watcher fix"
 branch: "feat/upstreamdrift-17077-slice-12220039"
 ---
