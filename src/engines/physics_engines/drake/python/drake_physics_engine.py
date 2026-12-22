@@ -777,8 +777,6 @@ class DrakePhysicsEngine(BasePhysicsEngine):
 
     def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
         """Rest acceleration including static spring and gravity forces."""
-        from pydrake.multibody.tree import MultibodyForces
-
         if q is None:
             raise ValueError("q must be provided")
         if not self.is_initialized:
@@ -792,7 +790,6 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         p.SetPositions(ctx, q)
         zero = np.zeros(p.num_velocities())
         p.SetVelocities(ctx, zero)
-        forces = MultibodyForces(p)
-        p.CalcForceElementsContribution(ctx, forces)
+        forces = passive_external_forces(p, ctx)
         residual = p.CalcInverseDynamics(ctx, zero, forces)
         return np.linalg.solve(p.CalcMassMatrixViaInverseDynamics(ctx), -residual)
