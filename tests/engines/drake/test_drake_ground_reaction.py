@@ -198,7 +198,7 @@ def test_drake_support_wrench_sign_and_origin(height, hydro, ground_first) -> No
     frame = DrakeForceTorqueSource(plant, diagram).sample(ctx)
     by_label = {w.label: w for w in frame.wrenches}
     (contact,) = [w for w in frame.wrenches if w.label.startswith("contact:calcn_l:")]
-    load = np.linalg.norm(reaction)
+    load = float(np.linalg.norm(reaction))
     assert reaction[2] > 0 and np.linalg.norm(reaction[:2]) / load > 0.01
     _assert_relative(contact.force_n, reaction, load)
     couple = np.zeros(3) if contact.torque_nm is None else np.asarray(contact.torque_nm)
@@ -265,10 +265,30 @@ def test_drake_split_level_support_does_not_invent_net_plane() -> None:
 
 @pytest.mark.parametrize("hydro", [False, True])
 def test_drake_slope_keeps_raw_contact_without_level_cop(hydro) -> None:
-    plant, diagram, ctx, reaction, _ = _sliding_foot(0.35, hydro, True, tilt=0.2)
+    plant, diagram, ctx, reaction, _ = _sliding_foot(0.35, hydro, True, tilt=-0.2)
     source = DrakeForceTorqueSource(plant, diagram)
     frame = source.sample(ctx)
     (raw,) = [w for w in frame.wrenches if w.label.startswith("contact:calcn_l:")]
-    _assert_relative(raw.force_n, reaction, np.linalg.norm(reaction))
+    _assert_relative(raw.force_n, reaction, float(np.linalg.norm(reaction)))
     assert not any(w.label.startswith("contact:grf_") for w in frame.wrenches)
     assert "contact:support_plane" in source.unavailable_labels
+
+
+@pytest.mark.parametrize(
+    "normal",
+    [
+        [0, 0, np.nan],
+        [0, 0, np.inf],
+        [[0, 0, 1]],
+        [0, 0, 2],
+        [],
+        [0, 0, 0],
+        [False, False, True],
+    ],
+)
+def test_invalid_normal_cannot_certify_support(normal) -> None:
+    from src.engines.physics_engines.drake.python.drake_force_torque import (
+        _vertical_sign,
+    )
+
+    assert _vertical_sign(np.asarray(normal)) == 0
