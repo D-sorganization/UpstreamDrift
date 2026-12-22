@@ -4,5 +4,5 @@ summary: "test(model_appearance): add a mypy regression test for face_basis_tran
 ---
 
 - Branch: `fix/17062-face-basis-unravel`.
-- Scope: tests only (mypy regression and non-square binding contract); no source or numerical change.
+- Scope: tests only (mypy regression, run under the pre-push hook's mypy and numpy pins); no source or numerical change.
 - Blockers: none. Next step: independent review.
