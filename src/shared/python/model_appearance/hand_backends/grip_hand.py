@@ -85,6 +85,7 @@ class _GripHand(ManyPosesHand):
         return out
 
     def direction(self, bone: str) -> Array:
+        """Unit vector along ``bone`` at rest, from its head to its tail."""
         i = self.asset.bone_index(bone)
         d = self.asset.bone_tails[i] - self.asset.bone_heads[i]
         return d / np.linalg.norm(d)
@@ -129,6 +130,7 @@ class _GripHand(ManyPosesHand):
         return out
 
     def rotations(self, angles: Mapping[str, float]) -> dict[str, Array]:
+        """The rotation of each bone that ``angles`` or a fixed move turns."""
         every = ((name, self._rotation(name, angles)) for name in self._index)
         return {name: rotation for name, rotation in every if rotation is not None}
 
@@ -207,12 +209,14 @@ class _GripHand(ManyPosesHand):
         return local @ self.placement[:3, :3].T + self.placement[:3, 3]
 
     def segment_ids(self, bone: str) -> NDArray[np.int64]:
+        """The skin led by ``bone``; by the free thumb for its press."""
         if bone not in self._segment:
             names = ("thumb_prox", "thumb_dist") if bone == THUMB_PRESS else (bone,)
             self._segment[bone] = self.asset.dominant_vertex_ids(names)
         return self._segment[bone]
 
     def moved_ids(self, bone: str) -> NDArray[np.int64]:
+        """The skin that turning ``bone`` moves, with all below it."""
         if bone not in self._moved:
             root = "thumb_meta" if bone == THUMB_PRESS else bone
             names = [self.asset.bone_names[i] for i in self.asset.descendants(root)]
