@@ -70,6 +70,7 @@ else:
 
 from src.engines.physics_engines.drake.python.drake_forces import (
     gravity_external_forces,
+    passive_external_forces,
 )
 from src.shared.python.core import constants
 from src.shared.python.engine_core.base_physics_engine import BasePhysicsEngine
@@ -499,6 +500,15 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         """
         return gravity_external_forces(self.plant, self.plant_context)
 
+    def _passive_external_forces(self) -> Any:
+        """Return ``MultibodyForces`` with all passive force elements applied.
+
+        Gravity plus joint damping and spring elements, i.e. the autonomous
+        terms of the declared plant. See
+        :func:`drake_forces.passive_external_forces`.
+        """
+        return passive_external_forces(self.plant, self.plant_context)
+
     def _get_force_torque_source(self) -> Any:
         """Return the cached ``DrakeForceTorqueSource`` for the current diagram."""
         if self._force_torque_source is None or self._force_torque_diagram is not (
@@ -635,16 +645,22 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         return self._passive_acceleration()
 
     def _passive_acceleration(self) -> np.ndarray:
-        """Return -M(q)^-1 (C(q,v)v + g(q)) at the current plant context.
+        """Return ``-M(q)⁻¹ (C(q,v)v + g(q) + D v + k(q))`` at the plant context.
 
-        With tau = 0, M*a + C + g = 0, so a = -M^-1 * bias, where the bias is
-        inverse dynamics at zero acceleration under the gravity forces.
+        With tau = 0, M*a + C + g + D v + k(q) = 0, so a = -M⁻¹ * bias, where the
+        bias is inverse dynamics at zero acceleration under *every* passive force
+        element: gravity, joint viscous damping and spring elements. Drake keeps
+        damping and springs out of ``CalcInverseDynamics`` and out of
+        ``CalcGravityGeneralizedForces``; they enter only through
+        ``CalcForceElementsContribution`` (SPEC.md §4 — ZTCF retains the
+        velocity-dependent and other autonomous terms of the declared plant).
+        Contact and constraint forces are not included.
         """
         M = self.plant.CalcMassMatrixViaInverseDynamics(self.plant_context)
         bias = self.plant.CalcInverseDynamics(
             self.plant_context,
             np.zeros(self.plant.num_velocities()),
-            self._gravity_external_forces(),
+            self._passive_external_forces(),
         )
         return cast(np.ndarray, -np.linalg.solve(M, bias))
 
