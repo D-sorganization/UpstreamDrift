@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,7 @@ from src.shared.python.pendulum_simulator import sensitivity as sens
 from src.shared.python.pendulum_simulator.drive_modes import DriveMode
 from src.shared.python.pendulum_simulator.hill_mtu_drive import (
     DEFAULT_COCONTRACTION_LEVELS,
+    RESIDUAL_TORQUE_RMS_LIMIT_NM,
     build_matched_excitation,
     default_triple_mtu_actuators,
 )
@@ -34,6 +36,47 @@ def _impedance() -> isp.JointImpedance:
     )
 
 
+# The sweep is a summary, like impedance_k_sweep; ``modes`` keeps the spectrum.
+_MODE_ONLY_KEYS = (
+    "impedance_hypotheses",
+    "singular_values_window",
+    "det_phi_window",
+    "directional_gains",
+)
+
+
+def _hill_row(case: tuple[float, TendonMode]) -> dict:
+    """One co-contraction row: a qualified sensitivity or a stated reason."""
+    c, tendon = case
+    nom = sens.rollout_nominal_trajectory(t_end=T_END, dt=DT)
+    hill = build_matched_excitation(
+        nom, c, default_triple_mtu_actuators(tendon), tendon_mode=tendon
+    )
+    if not hill.qualified:
+        misses = np.abs(hill.residual_torque_nm) > RESIDUAL_TORQUE_RMS_LIMIT_NM
+        misses |= ~np.isfinite(hill.residual_torque_nm)
+        return {
+            "drive_mode": DriveMode.HILL_MTU.value,
+            "validation_status": "NOT_QUALIFIED",
+            "not_qualified_reason": (
+                "nominal torque not reachable at this co-contraction level"
+            ),
+            "unmatched_steps_per_joint": [int(m) for m in misses.sum(axis=0)],
+            "cocontraction": c,
+            "tendon_mode": tendon.value,
+            "tau_act_s": hill.tau_act_s,
+            "tau_deact_s": hill.tau_deact_s,
+            "sigma_max_window": None,
+            "ftle_window": None,
+        }
+    states, _, _, rec = sens.integrate_drive_mode_stm(
+        DriveMode.HILL_MTU, nom, window_s=WINDOW_S, hill=hill
+    )
+    row = rec.to_dict()
+    row["max_tracking_error_rad"] = float(np.abs(states[:, :3] - nom.q).max())
+    return row
+
+
 def main() -> None:
     nom = sens.rollout_nominal_trajectory(t_end=T_END, dt=DT)
     imp = _impedance()
@@ -48,49 +91,17 @@ def main() -> None:
             mode, nom, extra, window_s=WINDOW_S
         )
         modes.append(rec.to_dict())
-    sweep: list[dict] = []
-    for c in DEFAULT_COCONTRACTION_LEVELS:
-        for tendon in (TendonMode.RIGID, TendonMode.COMPLIANT):
-            try:
-                hill = build_matched_excitation(
-                    nom, c, default_triple_mtu_actuators(tendon), tendon_mode=tendon
-                )
-                _, _, _, rec = sens.integrate_drive_mode_stm(
-                    DriveMode.HILL_MTU, nom, window_s=WINDOW_S, hill=hill
-                )
-                row = rec.to_dict()
-            except (RuntimeError, ValueError):
-                row = {
-                    "drive_mode": DriveMode.HILL_MTU.value,
-                    "validation_status": "NOT_QUALIFIED",
-                    "cocontraction": c,
-                    "tendon_mode": tendon.value,
-                    "sigma_max_window": None,
-                    "ftle_window": None,
-                }
-            else:
-                row["cocontraction"] = c
-                row["tendon_mode"] = tendon.value
-            sweep.append(row)
-    try:
-        hill_ref = build_matched_excitation(
-            nom,
-            0.2,
-            default_triple_mtu_actuators(TendonMode.RIGID),
-            tendon_mode=TendonMode.RIGID,
-        )
-        _, _, _, hill_rec = sens.integrate_drive_mode_stm(
-            DriveMode.HILL_MTU, nom, window_s=WINDOW_S, hill=hill_ref
-        )
-        modes.append(hill_rec.to_dict())
-    except (RuntimeError, ValueError):
-        modes.append(
-            {
-                "drive_mode": DriveMode.HILL_MTU.value,
-                "validation_status": "NOT_QUALIFIED",
-                "impedance_hypotheses": [isp.HYPOTHESIS_ID],
-            }
-        )
+    cases = [
+        (c, tendon)
+        for c in DEFAULT_COCONTRACTION_LEVELS
+        for tendon in (TendonMode.RIGID, TendonMode.COMPLIANT)
+    ]
+    with ProcessPoolExecutor(max_workers=len(cases)) as pool:
+        sweep = list(pool.map(_hill_row, cases))
+    modes.append(sweep[cases.index((0.2, TendonMode.RIGID))])
+    sweep = [
+        {k: v for k, v in row.items() if k not in _MODE_ONLY_KEYS} for row in sweep
+    ]
     k_sweep = []
     for k_val in (0.0, 10.0, 25.0, 50.0):
         imp_k = isp.JointImpedance(
@@ -117,6 +128,12 @@ def main() -> None:
         "modes": modes,
         "impedance_k_sweep": k_sweep,
         "hill_cocontraction_sweep": sweep,
+        "hill_note": (
+            "Matched activations are applied quasi-statically; activation "
+            "dynamics are declared but not integrated. No fibre force-velocity "
+            "term acts, so D_q is 0; effective K_q and D_q hold fibre length "
+            "fixed and are not the replay's joint impedance."
+        ),
         "smoke_note": "Full sweep uses t_end=0.2 s; CI smoke uses t_end=0.08 s in unit tests.",
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)

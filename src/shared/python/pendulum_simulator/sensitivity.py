@@ -460,21 +460,22 @@ def _hill_stage_rhs(hill: Any, x: FloatArray, k: int, u_step: np.ndarray) -> Flo
 
 
 def step_hill_mtu_rk4(hill: Any, x: FloatArray, k: int, dt: float) -> FloatArray:
-    u = hill.excitation[k]
+    u = hill.stage_excitation[k]
 
-    def _ev(st: FloatArray) -> FloatArray:
-        return _hill_stage_rhs(hill, st, k, u)
+    def _ev(i: int, st: FloatArray) -> FloatArray:
+        return _hill_stage_rhs(hill, st, k, u[i])
 
-    k1 = _ev(x)
-    k2 = _ev(x + 0.5 * dt * k1)
-    k3 = _ev(x + 0.5 * dt * k2)
-    k4 = _ev(x + dt * k3)
+    k1 = _ev(0, x)
+    k2 = _ev(1, x + 0.5 * dt * k1)
+    k3 = _ev(2, x + 0.5 * dt * k2)
+    k4 = _ev(3, x + dt * k3)
     return x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
 
-def _hill_stage_jacobian(hill: Any, x_ref: FloatArray, k: int) -> FloatArray:
+def _hill_stage_jacobian(
+    hill: Any, x_ref: FloatArray, k: int, u: np.ndarray
+) -> FloatArray:
     h, eye = 1e-7, np.eye(HILL_STATE_DIM := 18)
-    u = hill.excitation[k]
     out = np.zeros((HILL_STATE_DIM, HILL_STATE_DIM), dtype=np.float64)
     for j in range(HILL_STATE_DIM):
         up = _hill_stage_rhs(hill, x_ref + h * eye[j], k, u)
@@ -559,13 +560,16 @@ def _propagate_hill_mtu_stm(
     states[0], trans[0] = _initial_hill_state(hill, nom), np.eye(HILL_STATE_DIM)
     for k in range(n):
         states[k + 1] = step_hill_mtu_rk4(hill, states[k], k, dt)
-        exc = hill.excitation[k]
-        k1 = _hill_stage_rhs(hill, states[k], k, exc)
+        exc = hill.stage_excitation[k]
+        k1 = _hill_stage_rhs(hill, states[k], k, exc[0])
         s1 = states[k] + 0.5 * dt * k1
-        k2 = _hill_stage_rhs(hill, s1, k, exc)
+        k2 = _hill_stage_rhs(hill, s1, k, exc[1])
         s2 = states[k] + 0.5 * dt * k2
-        s3 = states[k] + dt * _hill_stage_rhs(hill, s2, k, exc)
-        a_st = [_hill_stage_jacobian(hill, st, k) for st in (states[k], s1, s2, s3)]
+        s3 = states[k] + dt * _hill_stage_rhs(hill, s2, k, exc[2])
+        a_st = [
+            _hill_stage_jacobian(hill, st, k, exc[i])
+            for i, st in enumerate((states[k], s1, s2, s3))
+        ]
         trans[k + 1] = _rk4_compose_stm_step(trans[k], dt, a_st)
     return states, trans
 
