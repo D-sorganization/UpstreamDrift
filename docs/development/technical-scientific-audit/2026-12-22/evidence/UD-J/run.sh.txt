@@ -1,0 +1,7 @@
+#!/bin/bash
+# usage: run.sh script.py [args]
+export QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl SDL_VIDEODRIVER=dummy
+export PYTHONPATH=<checkouts>/UpstreamDrift:<checkouts>/Tools/src
+export PYTHONDONTWRITEBYTECODE=1
+cd <checkouts>/UpstreamDrift
+exec timeout "${TMO:-120}" <audit-workdir>/UD-J/venv/bin/python "$@"

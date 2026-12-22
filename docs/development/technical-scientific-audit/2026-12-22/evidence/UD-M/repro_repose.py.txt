@@ -1,0 +1,36 @@
+"""What calibration/angle_of_repose.py's 'real path' actually measures.
+
+mujoco.mj_step is wrapped in this process only, to keep a handle on the model
+and data the repository function builds, so the final grain state can be
+inspected after it returns.  The repository function itself runs unmodified.
+"""
+import ud_boot  # noqa: F401
+import time, sys
+import numpy as np
+import mujoco
+from bunkershot3d.calibration import angle_of_repose as aor
+
+held = {}
+_step = mujoco.mj_step
+def step(model, data, *a, **k):
+    held["m"], held["d"] = model, data
+    if "z0" not in held:
+        held["z0"] = data.xpos[1:].copy() if data.xpos[1:].any() else None
+    return _step(model, data, *a, **k)
+mujoco.mj_step = step
+
+frictions = [float(a) for a in sys.argv[1:]] or [0.1, 0.5, 0.9]
+for mu in frictions:
+    held.clear()
+    t = time.time()
+    ang = aor._mujoco_angle_of_repose(mu)
+    m, d = held["m"], held["d"]
+    pos = d.xpos[1:]
+    rad = np.hypot(pos[:, 0], pos[:, 1])
+    finite = np.isfinite(pos).all()
+    print(f"friction={mu:.2f}  returned = {ang:.3f} deg  mock = {aor._mock_angle_of_repose(mu):.1f}  ({time.time()-t:.1f}s)")
+    print(f"   grains={len(pos)}  all finite={finite}  z range=[{np.nanmin(pos[:,2]):.4f}, {np.nanmax(pos[:,2]):.4f}] m  "
+          f"radius range=[{np.nanmin(rad):.3f}, {np.nanmax(rad):.3f}] m  grains still within r<0.10: {(rad<0.10).sum()}  "
+          f"|z - r|<1mm (resting on plane): {(np.abs(pos[:,2]-0.005)<1e-3).sum()}  warnings={int(d.warning.number.sum())}")
+    cyl = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, i) for i in range(2)]
+    print(f"   geom types (0=plane,5=cylinder,2=sphere): {m.geom_type[:3].tolist()}  -> the 'hopper' is one SOLID cylinder geom of radius {m.geom_size[1,0]:.2f} m")

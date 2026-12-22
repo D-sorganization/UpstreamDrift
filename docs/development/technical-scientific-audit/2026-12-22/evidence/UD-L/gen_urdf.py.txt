@@ -1,0 +1,31 @@
+import sys, re
+import numpy as np
+from src.shared.python.humanoid_character_builder.core.body_parameters import BodyParameters
+from src.shared.python.humanoid_character_builder.generators.urdf_generator import HumanoidURDFGenerator
+import pinocchio as pin
+
+def build(h, m):
+    p = BodyParameters(height_m=h, mass_kg=m)
+    g = HumanoidURDFGenerator()
+    xml = g.generate(p)
+    return xml, g
+
+for h, m in [(1.50, 50.0), (1.75, 75.0), (2.00, 100.0)]:
+    xml, g = build(h, m)
+    open(f"humanoid_{h:.2f}.urdf", "w").write(xml)
+    model = pin.buildModelFromXML(xml)
+    data = model.createData()
+    q = pin.neutral(model)
+    pin.forwardKinematics(model, data, q); pin.updateFramePlacements(model, data)
+    com = pin.centerOfMass(model, data, q)
+    tot = pin.computeTotalMass(model)
+    def fpos(name):
+        return data.oMf[model.getFrameId(name)].translation
+    zs = {n: fpos(n)[2] for n in ["pelvis","head","left_foot","left_thigh","left_shin","left_hand","left_forearm","left_upper_arm","thorax"]}
+    print(f"H={h} M={m}: total mass={tot:.4f}  COM={com.round(4)}")
+    print("   link-frame z:", {k: round(v,3) for k,v in zs.items()})
+    print("   skeleton span head_origin - foot_origin =", round(zs['head']-zs['left_foot'],4), " ratio to H:", round((zs['head']-zs['left_foot'])/h,3))
+    # per-link COM in world for some limbs
+    for n in ["left_thigh","left_shin","left_upper_arm","left_forearm","left_foot","head","thorax","lumbar","pelvis"]:
+        l = g._links[n]
+        print(f"   {n:15s} mass={l.mass:.3f} com_local={tuple(round(x,4) for x in l.origin_xyz)} I=({l.inertia.ixx:.5f},{l.inertia.iyy:.5f},{l.inertia.izz:.5f}) vis={l.visual_geometry}")

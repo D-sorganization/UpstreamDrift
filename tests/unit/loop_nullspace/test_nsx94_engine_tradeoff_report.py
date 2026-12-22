@@ -124,6 +124,54 @@ def _myosuite_entry(doc: dict) -> dict:
     return next(e for e in doc["entries"] if e["engine"] == "myosuite")
 
 
+_OPENSIM_FIXTURE = "constructed-millard-elbow"
+
+
+def _opensim_entry(doc: dict) -> dict:
+    return next(e for e in doc["entries"] if e["engine"] == "opensim")
+
+
+def test_opensim_entry_is_the_declared_constructed_millard_elbow() -> None:
+    """R11: the committed ``opensim`` row names the model the producer builds."""
+    entry = _opensim_entry(load_tradeoff_report())
+    assert entry["fixture"] == _OPENSIM_FIXTURE
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("fixture", "rajagopal-2015"),
+        ("fixture", None),
+    ],
+)
+def test_harness_rejects_an_opensim_row_from_another_fixture(
+    field: str, value: object
+) -> None:
+    """A stand-in model never satisfies the ``opensim`` row either."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _opensim_entry(bad)[field] = value
+    with pytest.raises(ValueError, match=_OPENSIM_FIXTURE):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_an_unknown_engine_row() -> None:
+    """An engine the validator has no declared fixture for cannot be reported."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    stand_in = copy.deepcopy(_opensim_entry(bad))
+    stand_in["engine"] = "mujoco_muscle_stand_in"
+    bad["entries"].append(stand_in)
+    with pytest.raises(ValueError, match="unknown engine"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_duplicated_engine_row() -> None:
+    """One row per engine: a second ``opensim`` row is refused, not merged."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    bad["entries"].append(copy.deepcopy(_opensim_entry(bad)))
+    with pytest.raises(ValueError, match="more than once"):
+        validate_tradeoff_report(bad)
+
+
 def test_myosuite_entry_comes_from_the_pinned_myosuite_model() -> None:
     """R11: the committed ``myosuite`` row is the pinned MyoSuite elbow."""
     entry = _myosuite_entry(load_tradeoff_report())
@@ -137,7 +185,7 @@ def test_myosuite_entry_comes_from_the_pinned_myosuite_model() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "match"),
     [
-        ("fixture", "mjcf-antagonist-elbow", "pinned"),
+        ("fixture", "mjcf-antagonist-elbow", "declared"),
         ("model_sha256", "not-a-hash", "model_sha256"),
         ("engine_version", "", "engine_version"),
     ],
@@ -237,6 +285,29 @@ def test_harness_rejects_not_qualified_frame_without_reasons() -> None:
         validate_tradeoff_report(bad)
 
 
+def test_harness_rejects_accounting_that_drops_a_swept_frame() -> None:
+    """Deliverable 4: the NOT_QUALIFIED frame cannot be dropped from the evidence."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    entry = _myosuite_entry(bad)
+    entry["frame_accounting"] = [
+        row
+        for row in entry["frame_accounting"]
+        if row["net_torque_N_m"] != _NOT_QUALIFIED_TORQUE_NM
+    ]
+    with pytest.raises(ValueError, match="frame_accounting"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_accounting_for_a_frame_never_swept() -> None:
+    """A row for a frame the engine did not sweep is not evidence either."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"].append(
+        {"net_torque_N_m": 9.0, "status": "COMPUTED", "reasons": []}
+    )
+    with pytest.raises(ValueError, match="frame_accounting"):
+        validate_tradeoff_report(bad)
+
+
 # An int this large has no float image: ``float(10**400)`` raises OverflowError.
 _UNREPRESENTABLE_TORQUE = 10**400
 
@@ -283,3 +354,44 @@ def test_producer_rejects_a_frame_torque_beyond_float_range() -> None:
 
     with pytest.raises(ValueError, match="net torque"):
         report._frame_accounting(pair_frame(), [_UNREPRESENTABLE_TORQUE])
+
+
+_NOISE = "joint_torque_noise_variance_N2m2"
+_STIFFNESS = "joint_stiffness_trace_Nm_per_rad"
+
+
+@pytest.mark.parametrize("engine", ["opensim", "myosuite"])
+@pytest.mark.parametrize("trace", ["levels", _NOISE, _STIFFNESS])
+def test_harness_rederives_monotonicity_from_the_numbers(
+    engine: str, trace: str
+) -> None:
+    """A falling trace is refused even while its ``*_monotone`` flag says True."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    entry = next(e for e in bad["entries"] if e["engine"] == engine)
+    entry[trace].reverse()
+    with pytest.raises(ValueError, match=f"{engine}: {trace} must be strictly"):
+        validate_tradeoff_report(bad)
+
+
+@pytest.mark.parametrize("trace", ["levels", _NOISE, _STIFFNESS])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "x", True, None])
+def test_harness_rejects_a_non_finite_trace_value(trace: str, value: object) -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)[trace][-1] = value
+    with pytest.raises(ValueError, match=f"myosuite: {trace} must hold finite"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_negative_noise_variance() -> None:
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)[_NOISE][0] = -1.0
+    with pytest.raises(ValueError, match=f"myosuite: {_NOISE} must be non-negative"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_negative_torque_residual() -> None:
+    """The residual is a maximum of magnitudes, so a negative one is not evidence."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["torque_residual_max"] = -1.0
+    with pytest.raises(ValueError, match="torque_residual_max must be non-negative"):
+        validate_tradeoff_report(bad)

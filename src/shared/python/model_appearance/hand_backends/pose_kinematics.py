@@ -15,7 +15,7 @@ replaced, never changed in place.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -67,6 +67,17 @@ class PoseKinematics:
             local[:3, 3] = head - rot @ head
         return local if offset is None else offset @ local
 
+    def _locals_of(
+        self, bone: int, rots: Sequence[Array | None], offset: Array | None
+    ) -> Array:
+        """:meth:`_local_of` of ``bone`` for each of ``rots``."""
+        turns = np.array([_EYE3 if rot is None else rot for rot in rots])
+        head = self._heads[bone]
+        locals_ = np.repeat(_EYE4[None], len(turns), axis=0)
+        locals_[:, :3, :3] = turns
+        locals_[:, :3, 3] = head - turns @ head
+        return locals_ if offset is None else np.asarray(offset @ locals_)
+
     def world(
         self, rotations: Sequence[Array | None], offsets: Sequence[Array | None]
     ) -> Array:
@@ -94,9 +105,39 @@ class PoseKinematics:
                 out[i] = local if parent < 0 else out[parent] @ local
         return out
 
+    def worlds(
+        self,
+        shared: Array,
+        varied: Mapping[int, Sequence[Array | None]],
+        offsets: Sequence[Array | None],
+        count: int,
+    ) -> Array:
+        """``(count, B, 4, 4)``: :meth:`world` of ``count`` poses at once.
+
+        ``shared`` is the first pose's :meth:`world`, just made, and
+        ``varied[i]`` bone ``i``'s rotation in each pose; a bone not in
+        ``varied`` is turned in every pose as it is in the first.
+        """
+        out = np.repeat(shared[None], count, axis=0)
+        moved = [False] * len(self._parents)
+        for i, parent in enumerate(self._parents):
+            follows = parent >= 0 and moved[parent]
+            if i in varied:
+                local = self._locals_of(i, varied[i], offsets[i])
+            elif follows:
+                own = self._local[i]
+                local = _EYE4 if own is None else own
+            else:
+                continue
+            moved[i] = True
+            out[:, i] = local if parent < 0 else out[:, parent] @ local
+        return out
+
     def skinned(self, world: Array, ids: NDArray[np.int64] | None = None) -> Array:
-        """Rest vertices (only ``ids``, if given) skinned by ``world``."""
-        stacked = world[:, :3, :].transpose(0, 2, 1).reshape(-1, 3)
+        """Rest vertices (only ``ids``, if given) skinned by ``world``; one
+        set of them for each pose if ``world`` is of several."""
+        turned = np.swapaxes(world[..., :3, :], -1, -2)
+        stacked = turned.reshape(*world.shape[:-3], -1, 3)
         if ids is None:
             return np.asarray(self._blend @ stacked)
         key = (ids.dtype.str, ids.tobytes())

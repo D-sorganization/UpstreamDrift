@@ -1,0 +1,10 @@
+import pickle, numpy as np
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl','rb'))
+B, Z = ld('BASE'), ld('ZVCFTable')
+t = B['Time'].values; idx = [int(np.argmin(np.abs(t - tz))) for tz in Z['Time'].values]
+def p(df, pre, rows=None):
+    a = df[[pre+'x', pre+'y', pre+'z']].values.astype(float); return a if rows is None else a[rows]
+Lb = np.linalg.norm(p(B,'CH',idx)-p(B,'Butt',idx), axis=1); Lz = np.linalg.norm(p(Z,'CH')-p(Z,'Butt'), axis=1)
+dch = np.linalg.norm(p(B,'CH',idx)-p(Z,'CH'), axis=1)
+print("butt-to-clubhead distance  BASE: min %.4f max %.4f   ZVCF: min %.4f max %.4f" % (Lb.min(), Lb.max(), Lz.min(), Lz.max()))
+print("clubhead position difference BASE vs ZVCF at same time (m):", np.round(dch, 4))

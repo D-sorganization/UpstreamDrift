@@ -1,0 +1,8 @@
+"""validate(): a 1.5-sigma discrepancy is announced as a detected model error beside U = 2 u_val."""
+import ud_boot  # noqa: F401
+from bunkershot3d.vandv.validation import NumericalUncertainty, ValidationComparison, validate
+r = validate(ValidationComparison(quantity="sole_depth_m", unit="m", simulation_value=1.75, experiment_value=1.0,
+    numerical=NumericalUncertainty(u_h=0.0), u_input=0.0, u_exp=0.5, reference="synthetic"))
+print("E =", r.comparison_error, " u_val =", r.u_val, " |E|/u_val =", r.comparison_error / r.u_val, " U = k u_val =", r.expanded_uncertainty)
+print("noise_limited =", r.noise_limited, " E - U =", r.comparison_error - r.expanded_uncertainty)
+print(r.statement())

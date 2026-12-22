@@ -7,6 +7,7 @@ import math
 from typing import Any, Sequence
 
 import numpy as np
+from scipy.optimize import brentq
 
 from src.shared.python.biomechanics.activation_dynamics import ActivationDynamics
 from src.shared.python.biomechanics.hill_muscle import HillMuscleModel, MuscleParameters
@@ -31,13 +32,19 @@ CANONICAL_JOINT_Q_REF: tuple[float, float, float] = (-1.5, 0.5, 0.2)
 
 @dataclass(frozen=True)
 class HillMtuDriveSpec:
-    """Open-loop Hill MTU drive for one 3DOF nominal swing."""
+    """Open-loop Hill MTU drive for one 3DOF nominal swing.
+
+    ``stage_excitation[k, i]`` is the excitation at RK4 stage ``i`` of step ``k``;
+    ``excitation[k]`` is its first stage. ``torque_command_nm`` is the undamped
+    inverse-dynamics torque, because this mode has no passive joint damping.
+    """
 
     cocontraction: float
     tendon_mode: TendonMode
     actuators: tuple[MTUJointActuator, MTUJointActuator, MTUJointActuator]
     activation: ActivationDynamics
     excitation: np.ndarray
+    stage_excitation: np.ndarray
     activation_target: np.ndarray
     torque_command_nm: np.ndarray
     residual_torque_nm: np.ndarray
@@ -54,6 +61,9 @@ class HillMtuDriveSpec:
             raise ValueError("cocontraction must lie in [0, 2]")
         if self.excitation.ndim != 3 or self.excitation.shape[2] != 2:
             raise ValueError("excitation must be (n_steps, 3 joints, 2 muscles)")
+        n_steps = self.excitation.shape[0]
+        if self.stage_excitation.shape != (n_steps, 4, 3, 2):
+            raise ValueError("stage_excitation must be (n_steps, 4 stages, 3, 2)")
         if self.activation_target.shape != self.excitation.shape:
             raise ValueError("activation_target must match excitation shape")
         if self.torque_command_nm.shape != self.residual_torque_nm.shape:
@@ -167,13 +177,13 @@ def solve_matched_activations(
         return (0.0, 0.0, False)
     if min(t_lo, t_hi) - 1e-9 > tau_target or max(t_lo, t_hi) + 1e-9 < tau_target:
         return (0.0, 0.0, False)
-    for _ in range(80):
-        mid = 0.5 * (s_min + s_max)
-        if (torque_at(mid) - tau_target) * (t_hi - tau_target) > 0.0:
-            s_max = mid
-        else:
-            s_min = mid
-    s = 0.5 * (s_min + s_max)
+    if (t_lo - tau_target) * (t_hi - tau_target) >= 0.0:
+        s = s_min if abs(t_lo - tau_target) < abs(t_hi - tau_target) else s_max
+    else:
+        try:
+            s = float(brentq(lambda x: torque_at(x) - tau_target, s_min, s_max))
+        except (RuntimeError, ValueError):
+            return (0.0, 0.0, False)
     a_ag = float(np.clip(0.5 * c + s, 0.0, 1.0))
     a_ant = float(np.clip(0.5 * c - s, 0.0, 1.0))
     return (a_ag, a_ant, True)
@@ -182,6 +192,7 @@ def solve_matched_activations(
 def pack_hill_state(
     qv: Sequence[float], mtu_states: Sequence[MTUJointState]
 ) -> np.ndarray:
+    """Flatten joint states and three MTU states into the HILL_MTU vector."""
     if len(qv) != JOINT_STATE_DIM or len(mtu_states) != 3:
         raise ValueError("expected 6 joint states and 3 MTU states")
     parts = list(map(float, qv))
@@ -191,6 +202,7 @@ def pack_hill_state(
 
 
 def unpack_hill_state(x: np.ndarray) -> tuple[np.ndarray, list[MTUJointState]]:
+    """Split the HILL_MTU vector into joint states and three MTU states."""
     if x.shape != (HILL_STATE_DIM,):
         raise ValueError(f"hill state must be length {HILL_STATE_DIM}")
     qv = x[:JOINT_STATE_DIM]
@@ -211,13 +223,16 @@ def build_matched_excitation(
     actuators: Sequence[MTUJointActuator],
     tendon_mode: TendonMode = TendonMode.RIGID,
 ) -> HillMtuDriveSpec:
-    """Solve open-loop u(t) along the nominal for one co-contraction level."""
+    """Solve open-loop u(t) along the nominal for one co-contraction level.
+
+    Matching every RK4 stage (as JOINT_IMPEDANCE does) lets the replay follow the
+    nominal to round-off instead of accumulating a per-step hold error.
+    """
     from src.shared.python.pendulum_simulator import drive_modes as dm
 
     if not isinstance(nominal, dm.NominalTrajectory):
         raise TypeError("nominal must be NominalTrajectory")
     n = len(nominal.torques)
-    dt = float(nominal.times[1] - nominal.times[0])
     if len(actuators) != 3:
         raise ValueError("expected three joint actuators")
     rebuilt = [
@@ -236,125 +251,50 @@ def build_matched_excitation(
         rebuilt[2],
     )
     dynamics = acts[0]._activation
-    a_target = np.zeros((n, 3, 2), dtype=np.float64)
-    tau_cmd = np.zeros((n, 3), dtype=np.float64)
-    feasible = True
-    for k in range(n):
-        tau_cmd[k] = nominal.torques[k]
-        q, v, _tau_c, _tau_u = nominal.at(float(nominal.times[k]))
-        for j in range(3):
-            a_ag, a_ant, ok = solve_matched_activations(
-                acts[j], float(q[j]), float(v[j]), float(tau_cmd[k, j]), cocontraction
-            )
-            if not ok:
-                feasible = False
-            a_target[k, j, 0] = a_ag
-            a_target[k, j, 1] = a_ant
-    excitation = np.zeros((n, 3, 2), dtype=np.float64)
-    residual = np.zeros((n, 3), dtype=np.float64)
+    stage_u = np.zeros((n, 4, 3, 2), dtype=np.float64)
+    stage_residual = np.full((n, 4, 3), np.nan, dtype=np.float64)
     kq = np.full((n, 3), np.nan, dtype=np.float64)
     dq = np.full((n, 3), np.nan, dtype=np.float64)
-    for k in range(n):
-        q, v, _tau_c, _tau_u = nominal.at(float(nominal.times[k]))
-        for j in range(3):
+    feasible = True
+    for k, i, j in np.ndindex(n, 4, 3):
+        q = float(nominal.stage_states[k, i, j])
+        v = float(nominal.stage_states[k, i, j + 3])
+        tau = float(nominal.stage_undamped_torques[k, i, j])
+        a_ag, a_ant, ok = solve_matched_activations(acts[j], q, v, tau, cocontraction)
+        feasible = feasible and ok
+        stage_u[k, i, j] = a_ag, a_ant
+        try:
+            st = _equilibrium_state(acts[j], q, a_ag, a_ant)
+        except EquilibriumNotConverged:
+            continue
+        stage_residual[k, i, j] = acts[j].torque(q, v, st) - tau
+        if i == 0:
             try:
-                st = _equilibrium_state(
-                    acts[j], float(q[j]), a_target[k, j, 0], a_target[k, j, 1]
-                )
-            except EquilibriumNotConverged:
-                feasible = False
-                residual[k, j] = float("nan")
-                kq[k, j], dq[k, j] = float("nan"), float("nan")
-                continue
-            tau_hat = acts[j].torque(float(q[j]), float(v[j]), st)
-            residual[k, j] = tau_hat - float(tau_cmd[k, j])
-            excitation[k, j, 0] = float(a_target[k, j, 0])
-            excitation[k, j, 1] = float(a_target[k, j, 1])
-            try:
-                lin = acts[j].linearise(float(q[j]), float(v[j]), st)
-                kq[k, j], dq[k, j] = lin.K_q, lin.D_q
+                lin = acts[j].linearise(q, v, st)
             except StiffnessNotQualified:
-                kq[k, j], dq[k, j] = float("nan"), float("nan")
-    if feasible and np.all(np.isfinite(residual)):
-        rms = float(np.sqrt(np.mean(residual**2)))
-    else:
-        feasible = False
-        rms = float(RESIDUAL_TORQUE_RMS_LIMIT_NM)
-    spec = HillMtuDriveSpec(
+                continue
+            kq[k, j], dq[k, j] = lin.K_q, lin.D_q
+    # The residual is measured along the nominal; an unsolved pose fails closed.
+    solved = bool(np.all(np.isfinite(stage_residual)))
+    rms = (
+        float(np.sqrt(np.mean(stage_residual**2)))
+        if solved
+        else float(RESIDUAL_TORQUE_RMS_LIMIT_NM)
+    )
+    return HillMtuDriveSpec(
         cocontraction=cocontraction,
         tendon_mode=tendon_mode,
         actuators=acts,
         activation=dynamics,
-        excitation=excitation,
-        activation_target=a_target,
-        torque_command_nm=tau_cmd,
-        residual_torque_nm=residual,
+        excitation=stage_u[:, 0].copy(),
+        stage_excitation=stage_u,
+        activation_target=stage_u[:, 0].copy(),
+        torque_command_nm=nominal.stage_undamped_torques[:, 0].copy(),
+        residual_torque_nm=stage_residual[:, 0].copy(),
         residual_torque_rms_nm=rms,
         effective_kq=kq,
         effective_dq=dq,
         tau_act_s=dynamics.tau_act,
         tau_deact_s=dynamics.tau_deact,
-        qualified=False,
-    )
-    return _finalize_hill_spec(spec, nominal, feasible=feasible)
-
-
-def _finalize_hill_spec(
-    spec: HillMtuDriveSpec, nominal: Any, *, feasible: bool
-) -> HillMtuDriveSpec:
-    from src.shared.python.pendulum_simulator import sensitivity as sens
-
-    residual = np.zeros_like(spec.residual_torque_nm)
-    n = len(nominal.torques)
-    dt = float(nominal.times[1] - nominal.times[0])
-    if not feasible:
-        return HillMtuDriveSpec(
-            spec.cocontraction,
-            spec.tendon_mode,
-            spec.actuators,
-            spec.activation,
-            spec.excitation,
-            spec.activation_target,
-            spec.torque_command_nm,
-            spec.residual_torque_nm,
-            spec.residual_torque_rms_nm,
-            spec.effective_kq,
-            spec.effective_dq,
-            spec.tau_act_s,
-            spec.tau_deact_s,
-            qualified=False,
-        )
-    x = sens._initial_hill_state(spec, nominal)
-    for k in range(n):
-        qv, mtu_states = unpack_hill_state(x)
-        q, v = qv[:3], qv[3:]
-        for j in range(3):
-            tau_hat = spec.actuators[j].torque(float(q[j]), float(v[j]), mtu_states[j])
-            residual[k, j] = tau_hat - float(spec.torque_command_nm[k, j])
-        try:
-            x = sens.step_hill_mtu_rk4(spec, x, k, dt)
-        except EquilibriumNotConverged:
-            feasible = False
-            break
-    if not np.all(np.isfinite(residual)):
-        feasible = False
-        rms = float(RESIDUAL_TORQUE_RMS_LIMIT_NM)
-    else:
-        rms = float(np.sqrt(np.mean(residual**2)))
-    qualified = feasible and rms < RESIDUAL_TORQUE_RMS_LIMIT_NM
-    return HillMtuDriveSpec(
-        spec.cocontraction,
-        spec.tendon_mode,
-        spec.actuators,
-        spec.activation,
-        spec.excitation,
-        spec.activation_target,
-        spec.torque_command_nm,
-        residual,
-        rms,
-        spec.effective_kq,
-        spec.effective_dq,
-        spec.tau_act_s,
-        spec.tau_deact_s,
-        qualified,
+        qualified=feasible and solved and rms < RESIDUAL_TORQUE_RMS_LIMIT_NM,
     )

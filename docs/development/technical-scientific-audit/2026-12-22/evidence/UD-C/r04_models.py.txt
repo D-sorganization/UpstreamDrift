@@ -1,0 +1,37 @@
+"""UD-C: compile every in-slice MJCF string/file and report physical parameters."""
+import warnings, numpy as np, mujoco, importlib, glob, os
+warnings.simplefilter("ignore")
+B = "src.engines.physics_engines.mujoco."
+mods = ["golf_swing_models_xml", "_golf_swing_canonical_xml", "pendulum_models_xml", "head_models",
+        "python.mujoco_humanoid_golf.models", "python.mujoco_humanoid_golf.models_swing",
+        "python.mujoco_humanoid_golf.models_advanced", "python.mujoco_humanoid_golf.models_pendulum"]
+seen = {}
+for mn in mods:
+    try: mod = importlib.import_module(B + mn)
+    except Exception as e: print("IMPORT FAIL", mn, type(e).__name__, str(e)[:100]); continue
+    for k, val in vars(mod).items():
+        if isinstance(val, str) and "<mujoco" in val and k not in seen: seen[k] = val
+def report(name, m):
+    d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+    tri = []
+    for i in range(1, m.nbody):
+        I = np.sort(m.body_inertia[i])
+        if m.body_mass[i] > 0 and I[0] + I[1] < I[2] * (1 - 1e-9): tri.append(m.body(i).name)
+    tq = []
+    for i in range(m.nu):
+        lim = np.abs(m.actuator_ctrlrange[i]).max() if m.actuator_ctrllimited[i] else np.inf
+        tq.append((m.actuator(i).name, float(np.abs(m.actuator_gear[i, 0]) * lim * m.actuator_gainprm[i, 0])))
+    tq.sort(key=lambda t: -t[1])
+    integ = {0: "Euler", 1: "RK4", 2: "implicit", 3: "implicitfast"}.get(int(m.opt.integrator), m.opt.integrator)
+    pen = float(d.contact.dist.min()) if d.ncon else 0.0
+    print(f"{name}: nq={m.nq} nv={m.nv} nu={m.nu} neq={m.neq} dt={m.opt.timestep} integ={integ} g={m.opt.gravity} "
+          f"mass={m.body_mass.sum():.2f}kg ncon0={d.ncon} minDist0={pen:.4f}")
+    print("    top torque limits [N*m] (gear*ctrlrange):", [(n, round(t, 1)) for n, t in tq[:4]])
+    print("    armature max:", m.dof_armature.max(), " damping range:", m.dof_damping.min(), m.dof_damping.max(), " inertia-triangle violations:", tri[:5])
+for k, xml in seen.items():
+    try: report(k, mujoco.MjModel.from_xml_string(xml))
+    except Exception as e: print(k, "COMPILE FAIL:", type(e).__name__, str(e)[:160])
+for f in sorted(glob.glob("<checkouts>/UpstreamDrift/src/engines/physics_engines/mujoco/models/**/*.xml", recursive=True)) + \
+         sorted(glob.glob("<checkouts>/UpstreamDrift/src/engines/physics_engines/mujoco/myo_sim/**/*.xml", recursive=True)):
+    try: report(os.path.relpath(f, "<checkouts>/UpstreamDrift/src/engines/physics_engines/mujoco"), mujoco.MjModel.from_xml_path(f))
+    except Exception as e: print(os.path.basename(f), "COMPILE FAIL:", type(e).__name__, str(e)[:200])

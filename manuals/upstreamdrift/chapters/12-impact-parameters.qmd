@@ -253,5 +253,14 @@ failure on peak timing).
   a launch monitor has been made for this pathway.
 - The $\pm 20$ ms plane window, the 1 m/s speed floor and the collinearity
   ratio are numerical guards, not measured or physiological limits.
+- The swing-to-flight pipeline launches with a scalar clubhead moment of inertia
+  about the head's centre of gravity. The default is $4.5 \times 10^{-4}$
+  kg·m² (`DRIVER_MOI_KG_M2`, a typical driver value, not a measured head); the
+  7-iron value is scaled from it by catalogue geometry. A strike at offset $r$
+  meets the effective mass $1 / (1/M + r^2/I)$. The pipeline rejects inertias
+  above $10^{-3}$ kg·m², against the 5900 g·cm² ($5.9 \times 10^{-4}$ kg·m²)
+  equipment-rule ceiling for wood heads. Until #17073 the default was
+  $5 \times 10^{-3}$ kg·m², which understated off-centre ball-speed loss about
+  tenfold.
 - No uncertainty or tolerance against an external reference has been
   established; none is claimed.
