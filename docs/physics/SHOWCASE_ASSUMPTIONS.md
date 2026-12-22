@@ -254,7 +254,9 @@ a population figure. The flex sweep summary in
 `changes/15684-flex-sweep-reports-the-peak-shaft-bend-u.md` gives a peak bend
 of about 105 mm; this repository records no published reference bend to
 compare it with. The effect of the flexible shaft on the showcase flights
-(epic child 8) is not yet measured.
+(epic child 8) is not yet measured; `shaft_delivery_effect`
+(`src/shared/python/impact_parameters/shaft_delivery_effect.py`) computes it
+from a chain-shaft rollout.
 
 ## Target Frame and Hole Transform
 

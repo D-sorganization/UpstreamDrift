@@ -175,6 +175,7 @@ def _report_text(
         fidelity_note="rungs searched with projection off, 4 substeps; verdict "
         "from the default-policy replay",
         assumed_limits=sub.assumed_limits(),
+        unchecked_rom=sub.unbounded_rom_slots,
     )
     band = source_band_from_capacity(capacity_for(order, subject), sub)
     lines = binding_report(run.result, sub, notes, band)
