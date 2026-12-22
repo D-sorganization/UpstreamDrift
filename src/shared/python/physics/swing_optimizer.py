@@ -197,7 +197,6 @@ class SwingOptimizationResult:
 class _ForwardPipeline(Protocol):
     def run(self, swing: SwingState) -> PipelineResult:
         """Run a swing through the forward pipeline."""
-        ...
 
 
 class _OptimizationTimeout(RuntimeError):
@@ -354,6 +353,7 @@ class _OptimizationContext:
         self.evaluations = 0
 
     def objective(self, values: np.ndarray) -> float:
+        """Return the scalar objective, raising if the runtime budget is spent."""
         self._raise_if_timed_out()
         return self.evaluate(values).objective
 
@@ -363,6 +363,7 @@ class _OptimizationContext:
         *,
         check_timeout: bool = True,
     ) -> _Evaluation:
+        """Return the cached or freshly simulated evaluation for ``values``."""
         key = _cache_key(values)
         cached = self.cache.get(key)
         if cached is not None:

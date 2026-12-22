@@ -82,7 +82,6 @@ class FlightSimulatorProtocol(Protocol):
         dt: float = 0.01,
     ) -> list[TrajectoryPoint]:
         """Return a list of TrajectoryPoint from launch to landing."""
-        ...
 
 
 # ---------------------------------------------------------------------------
