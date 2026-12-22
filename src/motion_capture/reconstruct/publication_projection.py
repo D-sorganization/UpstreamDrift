@@ -221,6 +221,11 @@ def _validate_publication_inputs(
         raise PublicationContractError(
             "at least one license component is required for publication"
         )
+    if not joints.publication_eligible:
+        raise PublicationContractError(
+            "the confidence gate degraded this take to a model_scenario; "
+            "it cannot be published as derived kinematics"
+        )
     if joints.coverage <= 0.0:
         raise PublicationContractError(
             "this take has no triangulated joints; there is nothing to publish"

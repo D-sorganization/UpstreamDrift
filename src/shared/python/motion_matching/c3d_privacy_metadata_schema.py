@@ -32,6 +32,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, cast
 
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 from src.shared.python.contracts import ContractViolationError
 
 CaptureCohort = Literal[
@@ -50,13 +51,13 @@ _COHORTS = frozenset(
         "tour_baseline_capture_b_iron",
     }
 )
-_SUBJECT_HASH_RE = re.compile(r"^anon_[0-9a-f]{64}$")
+_SUBJECT_HASH_RE = re.compile(r"^anon_[0-9a-f]{64}\Z")
 _FRAME_IDS = frozenset({"z_up_rh"})
 _UNIT_SYSTEMS = frozenset({"SI"})
-_TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})$")
+_TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})\Z")
 # Marker names are short identifiers; free text, encodings and separators are
 # rejected so no subject name can ride into the canonical JSON.
-_MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+_MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}\Z")
 _SUBJECT_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
 _FORBIDDEN_MARKER_TOKENS = (
     "@",
@@ -145,24 +146,9 @@ TRUSTED_CAPTURE_MARKERS: frozenset[str] = frozenset(
 # check exact while bounding the work.
 _MAX_HEADER_NODES = 4096
 _MAX_SUBJECT_TOKEN_LEN = 256
-_DROPPED_HEADER_KEYS = frozenset(
-    {
-        "SUBJECTS:NAMES",
-        "subject_name",
-        "player_name",
-        "email",
-        "dob",
-        "source_path",
-        "c3d_file",
-        "operator",
-        "notes",
-    }
-)
-# 16-segment bare-human mass fractions (de Leva-style). The segment set is
-# non-overlapping: forearm excludes the separately listed hand, and shank
-# excludes the separately listed foot. The raw table sums to 0.9795, so every
-# entry is rescaled by the same factor: normalising only the last entry would
-# break left/right mirror symmetry (right_foot 1.6x left_foot).
+# 16-segment bare-human mass fractions, derived from the male rows of de Leva
+# (1996) Table 4. The segment set is non-overlapping: forearm excludes the
+# separately listed hand, and shank excludes the separately listed foot.
 SEGMENT_NAMES_16: tuple[str, ...] = (
     "head",
     "trunk_upper",
@@ -181,40 +167,37 @@ SEGMENT_NAMES_16: tuple[str, ...] = (
     "left_foot",
     "right_foot",
 )
-_raw_fractions = (
-    0.0694,
-    0.1596,
-    0.1428,
-    0.0271,
-    0.0162,
-    0.0271,
-    0.0162,
-    0.1416,
-    0.0433,
-    0.1416,
-    0.0433,
-    0.1117,
-    0.0061,
-    0.0061,
-    0.0137,
-    0.0137,
+_DE_LEVA_ROWS: Mapping[str, str] = MappingProxyType(
+    {
+        "head": "head_vert_midg",
+        "trunk_upper": "upt_supr_xyph",
+        "trunk_lower": "mpt_xyph_omph",
+        "pelvis": "lpt_omph_midh",
+        "upper_arm": "upper_arm_sjc_ejc",
+        "forearm": "forearm_ejc_wjc",
+        "hand": "hand_wjc_met3",
+        "thigh": "thigh_hjc_kjc",
+        "shank": "shank_kjc_lmal",
+        "foot": "foot_heel_ttip",
+    }
+)
+_raw_fractions = tuple(
+    table4_row(
+        _DE_LEVA_ROWS[name.removeprefix("left_").removeprefix("right_")], "male"
+    ).mass_fraction
+    for name in SEGMENT_NAMES_16
 )
 _raw_fraction_total = math.fsum(_raw_fractions)
 SEGMENT_MASS_FRACTIONS_16: tuple[float, ...] = tuple(
     fraction / _raw_fraction_total for fraction in _raw_fractions
 )
-# Segment-partition provenance. ``_raw_fractions`` mirrors the de Leva (1996)
-# bare-human table that the vendored Tools anthropometry module treats as
-# canonical, restricted to a non-overlapping 16-segment set: ``*_forearm``
-# excludes the separately listed hand and ``*_shank`` excludes the separately
-# listed foot, so no segment mass is counted twice. It remains a literature
-# prior rather than a measurement of this subject, and its raw rows sum to
-# 0.9795, so the rescaling to unit total is an arithmetic closure, not evidence
-# that the table is complete for these segments. Every record carries the
-# partition id its masses came from, so a consumer can tell which table version
-# a mass vector belongs to, and an undeclared id is refused rather than silently
-# trusted.
-SEGMENT_PARTITION_ID: str = "de_leva_16_segment_nonoverlapping_v2"
+# Segment-partition provenance. The rows sum to 1 as printed, so dividing by
+# their total only removes float error. They remain a literature prior rather
+# than a measurement of this subject. Every record carries the partition id its
+# masses came from, so a consumer can tell which table version a mass vector
+# belongs to, and an undeclared id is refused rather than silently trusted.
+# v2 disagreed with Table 4 on trunk_lower (0.1428, not 0.1633): retired (#16989).
+SEGMENT_PARTITION_ID: str = "de_leva_16_segment_nonoverlapping_v3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,8 +219,8 @@ SEGMENT_PARTITION_PROVENANCE: Mapping[str, SegmentPartitionProvenance] = (
             SEGMENT_PARTITION_ID: SegmentPartitionProvenance(
                 partition_id=SEGMENT_PARTITION_ID,
                 source=(
-                    "de Leva (1996) bare-human segment table, mirrored as "
-                    "_raw_fractions from the vendored Tools anthropometry source"
+                    "de Leva (1996) Table 4, male rows, read from "
+                    "body_segment_parameters.de_leva_1996"
                 ),
                 method=(
                     "each fraction divided by the table fsum so the partition totals "
@@ -251,7 +234,8 @@ SEGMENT_PARTITION_PROVENANCE: Mapping[str, SegmentPartitionProvenance] = (
                     "residual-on-last-slot assigns right_foot the accumulated "
                     "float error of the other fifteen entries",
                     "literature prior, not a measurement of the recorded subject",
-                    "scaled from body mass only: no stature, sex or age adjustment",
+                    "male rows for every subject, scaled from body mass only: "
+                    "no stature, sex or age adjustment",
                 ),
             )
         }
@@ -271,7 +255,7 @@ _DETAIL_TOKEN_CHARS = 8
 _DETAIL_INPUT_CAP = 4096
 _DETAIL_CHILD_CAP = 32
 _DETAIL_MAX_DEPTH = 2
-_DETAIL_KIND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_DETAIL_KIND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -385,15 +369,25 @@ class TourBaseline:
     club_class: str
     reference_height_m: float
     reference_mass_kg: float
+    provenance: str
 
     def __getitem__(self, key: str) -> object:
         return getattr(self, key)
 
 
+# Both baselines carry the same nominal numbers: they differ only by club class
+# until a source-backed value exists (#16989).
+_TOUR_BASELINE_PROVENANCE = (
+    "nominal placeholder; no measured or published source is recorded"
+)
 TOUR_AVERAGE_BASELINES: Mapping[str, TourBaseline] = MappingProxyType(
     {
-        "capture-A": TourBaseline("capture-A", "driver", 1.80, 80.0),
-        "capture-B": TourBaseline("capture-B", "iron", 1.80, 80.0),
+        "capture-A": TourBaseline(
+            "capture-A", "driver", 1.80, 80.0, _TOUR_BASELINE_PROVENANCE
+        ),
+        "capture-B": TourBaseline(
+            "capture-B", "iron", 1.80, 80.0, _TOUR_BASELINE_PROVENANCE
+        ),
     }
 )
 
@@ -533,7 +527,8 @@ def _clean_markers(
     if len(values) < 1:
         raise MarkerSchemaError(f"{field} must contain at least one label")
     cleaned = tuple(_clean_marker(item, subject_token) for item in values)
-    if len(set(cleaned)) != len(cleaned):
+    # Labels are ASCII by now, so case is the only remaining spelling variant.
+    if len({label.casefold() for label in cleaned}) != len(cleaned):
         raise MarkerSchemaError(
             f"{field} contains duplicate labels after stripping", cleaned
         )
@@ -541,7 +536,11 @@ def _clean_markers(
 
 
 def _scrub_headers(raw: object) -> None:
-    """Iteratively validate raw headers: depth <= 16, no cycles (LIFO stack)."""
+    """Iteratively validate raw headers: depth <= 16, no cycles (LIFO stack).
+
+    Headers are checked for structure only and never copied into a record, so an
+    unknown key is neither an error nor retained, and no key is exempt.
+    """
     if raw is None:
         return
     stack: list[tuple[object, int, tuple[int, ...]]] = [(raw, 0, ())]
@@ -560,9 +559,7 @@ def _scrub_headers(raw: object) -> None:
             if node_id in ancestors:
                 raise C3DMetadataContractError("raw C3D headers contain a cyclic graph")
             next_ancestors = (*ancestors, node_id)
-            for key, child in node.items():
-                if isinstance(key, str) and key in _DROPPED_HEADER_KEYS:
-                    continue
+            for child in node.values():
                 stack.append((child, depth + 1, next_ancestors))
         elif isinstance(node, (list, tuple, set, frozenset)):
             node_id = id(node)
@@ -585,15 +582,18 @@ def _resolved_path(path: Path, field: str) -> Path:
     loop names its target), so the interpreter message is dropped and the path
     is reduced to a :class:`RedactedValueDetail` like every other rejected
     value. Raised outside the handler, so the original error never becomes
-    ``__context__`` of the contract error.
+    ``__context__`` of the contract error. Strict, because a non-strict resolve
+    accepts a symlink loop on Python 3.13+.
     """
     resolved: Path | None = None
     try:
-        resolved = path.resolve()
+        resolved = path.resolve(strict=True)
     except _PATH_PROBE_ERRORS:
         resolved = None
     if resolved is None:
-        raise CaptureDataDirError(f"{field} could not be resolved", path)
+        raise CaptureDataDirError(
+            f"{field} does not exist or could not be resolved", path
+        )
     return resolved
 
 

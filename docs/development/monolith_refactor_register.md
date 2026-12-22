@@ -228,6 +228,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 841 | `src/shared/python/motion_pipeline/orchestrator.py` |
 | 841 | `src/shared/python/sidekick/ui/mixins/calculator_state_mixin.py` |
 | 840 | `src/api/routes/dataset.py` |
+| 840 | `src/shared/python/motion_matching/opensim_inertia_gate.py` |
 | 840 | `src/tools/bunker_shot_gui/sandvolume.py` |
 | 837 | `src/bunkershot3d/calibration/f1_shear_cell.py` |
 | 836 | `src/shared/python/ai/gui/assistant/panel.py` |

@@ -53,6 +53,8 @@ class DerivedJoints:
             NaN where the joint is not ok.
         contributing_views: ``(frames, joints)`` contributing view counts.
         authority: Always :data:`DERIVED`.
+        publication_eligible: False once the confidence gate degrades the
+            take; such joints have no derived payload and cannot be published.
     """
 
     capture: MultiViewCapture
@@ -62,6 +64,7 @@ class DerivedJoints:
     rms_px: Array
     contributing_views: IntArray
     authority: str = DERIVED
+    publication_eligible: bool = True
 
     def __post_init__(self) -> None:
         """Enforce shapes, finite times and the derived authority badge."""
@@ -70,6 +73,8 @@ class DerivedJoints:
             "triangulated joints are derived, never observed",
             self.authority,
         )
+        if type(self.publication_eligible) is not bool:
+            raise ValueError("publication_eligible must be a bool")
         require(len(self.joint_names) >= 1, "at least one joint is required")
         require(
             len(set(self.joint_names)) == len(self.joint_names),
@@ -143,8 +148,11 @@ class DerivedJoints:
         This is an intermediate payload, not an AffineDrift publication
         manifest; the later WP-3 publication slice wraps it into
         ``affinedrift/mocap-publication-projection/v1`` with the artifact and
-        source locks that schema requires.
+        source locks that schema requires. Raises ``ValueError`` for a take
+        the confidence gate degraded, which is a ``model_scenario``.
         """
+        if not self.publication_eligible:
+            raise ValueError("the confidence gate degraded this take; not derived")
         positions: list[list[list[float] | None]] = []
         for frame in range(self.positions_m.shape[0]):
             row: list[list[float] | None] = []
@@ -168,7 +176,7 @@ class DerivedJoints:
         }
 
 
-def _ordered_cameras(
+def ordered_cameras(
     capture: MultiViewCapture, cameras: Sequence[PinholeCamera]
 ) -> list[PinholeCamera]:
     """Cameras reordered to capture stream order; ids must match exactly."""
@@ -208,7 +216,7 @@ def triangulate_multiview(
         "max_rms_px must be positive when given",
         max_rms_px,
     )
-    ordered = _ordered_cameras(capture, cameras)
+    ordered = ordered_cameras(capture, cameras)
     px = np.asarray(pixels, dtype=float)
     require(
         px.ndim == 4 and px.shape[-1] == 2,

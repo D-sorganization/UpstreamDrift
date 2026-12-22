@@ -12,6 +12,14 @@ Every entry also carries the qualification of each frame its engine swept, so
 a frame whose reserves carry the load is flagged ``NOT_QUALIFIED`` with the
 reasons instead of being dropped from the evidence.
 
+:func:`validate_tradeoff_report` binds each row to the one fixture its engine's
+producer builds: an ``opensim`` row must be the constructed Millard elbow and a
+``myosuite`` row the pinned ``myoelbow_1dof6muscles``, exactly once per engine.  A
+published model, a stand-in or a hand-edited fixture name therefore fails closed
+instead of passing as that engine's evidence.  The ``opensim`` row's model hash
+and engine version are recorded only when an OpenSim 4.6 host regenerates it, so
+its identity here is the declared construction, not a file digest.
+
 :func:`validate_closed_loop_variance` re-derives a serialised variance curve's
 shape and requires the U-curve; only synthetic loops are checked so far, and the
 committed engine evidence makes no closed-loop variance claim.
@@ -64,6 +72,7 @@ DEFAULT_EVIDENCE_PATH = (
 )
 _SCHEMA = "nsx94_cocontraction_tradeoff/v1"
 _REQUIRED_ENGINES = frozenset({"opensim", "myosuite"})
+_OPENSIM_FIXTURE = "constructed-millard-elbow"
 _KAPPA = 0.05
 _DT = 1e-3
 _N_LEVELS = 7
@@ -76,6 +85,13 @@ _MYOSUITE_FLEXION_RAD = 1.0
 _MYOSUITE_FIXTURE = "pinned-myoelbow-1dof6muscles"
 _MYOSUITE_ELBOW = Path("elbow") / "myoelbow_1dof6muscles.xml"
 _SHA256_HEX_LEN = 64
+# One fixture per engine: the model the engine's producer actually builds.  A row
+# from any other fixture -- a published model, a stand-in, a hand-edited name -- is
+# not evidence for that engine, so the validator refuses it (R11, no silent
+# fallback).  The ``opensim`` row's model hash and engine version are recorded only
+# on regeneration by an OpenSim 4.6 host; until then its identity is the declared
+# construction below.
+_ENGINE_FIXTURES = {"opensim": _OPENSIM_FIXTURE, "myosuite": _MYOSUITE_FIXTURE}
 # Frames the pinned elbow was exercised at by #13717: the two computed ones and
 # the 200 N m frame where the reserve carries the load.
 _MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
@@ -302,7 +318,7 @@ def build_tradeoff_report(
         _EngineSpec(
             "opensim",
             _OPENSIM_TORQUE_NM,
-            "constructed-millard-elbow",
+            _OPENSIM_FIXTURE,
             _OPENSIM_ACCOUNTING_TORQUES_NM,
         ),
         _EngineSpec(
@@ -358,13 +374,31 @@ def load_tradeoff_report(path: Path | None = None) -> dict[str, Any]:
     return json.loads(target.read_text(encoding="utf-8"))
 
 
-def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
-    """The ``myosuite`` row must come from the pinned model, never a stand-in."""
-    if entry.get("fixture") != _MYOSUITE_FIXTURE:
+def _validate_engine_identity(
+    engine: str, entry: dict[str, Any], seen: set[str]
+) -> None:
+    """Bind one row to its engine's declared fixture, once per engine.
+
+    Preconditions: ``engine`` is a non-empty string (checked by the caller).
+    Postcondition (``ValueError`` otherwise): ``engine`` is an engine the report
+    requires, it has not been reported already, and ``entry['fixture']`` is the
+    fixture that engine's producer builds -- so a published model, a stand-in or
+    a hand-edited name never satisfies an engine requirement.
+    """
+    declared = _ENGINE_FIXTURES.get(engine)
+    if declared is None:
+        raise ValueError(f"unknown engine in report: {engine!r}")
+    if engine in seen:
+        raise ValueError(f"{engine}: engine reported more than once")
+    fixture = entry.get("fixture")
+    if fixture != declared:
         raise ValueError(
-            f"myosuite: fixture must be the pinned {_MYOSUITE_FIXTURE!r}, "
-            f"got {entry.get('fixture')!r}"
+            f"{engine}: fixture must be the declared {declared!r}, got {fixture!r}"
         )
+
+
+def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
+    """The ``myosuite`` row must name the pinned model and its versions."""
     sha = entry.get("model_sha256")
     if (
         not isinstance(sha, str)
@@ -453,6 +487,7 @@ def validate_tradeoff_report(doc: object) -> None:
         engine = entry.get("engine")
         if not isinstance(engine, str) or not engine:
             raise ValueError("entry.engine must be a non-empty string")
+        _validate_engine_identity(engine, entry, seen)
         seen.add(engine)
         levels = entry.get("levels")
         noise = entry.get("joint_torque_noise_variance_N2m2")
