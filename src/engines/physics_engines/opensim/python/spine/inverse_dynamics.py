@@ -59,6 +59,9 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation
 
+from src.engines.physics_engines.opensim.python.osim46_units import (
+    table_in_degrees,
+)
 from src.engines.physics_engines.opensim.python.spine.drive import (
     FIXTURE_PELVIS,
     GOLF_PELVIS,
@@ -525,10 +528,7 @@ def prepare_model_for_id(
 def _read_mot(model: object, path: Path) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     osim = import_opensim()
     table = osim.TimeSeriesTable(str(path))
-    degrees = (
-        table.hasTableMetaDataKey("inDegrees")
-        and table.getTableMetaDataAsString("inDegrees").lower() == "yes"
-    )
+    degrees = table_in_degrees(table, default=False)
     n_rows = int(table.getNumRows())
     time_col = table.getIndependentColumn()
     times = np.array([time_col[i] for i in range(n_rows)], dtype=float)
