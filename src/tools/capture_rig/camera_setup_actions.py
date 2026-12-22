@@ -88,6 +88,6 @@ class CameraSetupActions(QObject):
         capture.auto_exposure_combo.setCurrentIndex(0)
         self.settings.setValue(PLAN_PATH_KEY, str(path))
         host.journey.notice(
-            f"Camera setup '{plan.name}' selected for the next take. Run Plan Check and Preview; "
+            f"Camera setup '{plan.name}' selected for the next take. Run Check Camera Assignments and Preview; "
             "saving a setup does not verify stream modes or calibration."
         )

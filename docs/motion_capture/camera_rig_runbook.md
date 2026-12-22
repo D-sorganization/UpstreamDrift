@@ -308,8 +308,8 @@ indistinguishable from one made in a terminal.
   `--gain`, `--auto-exposure`, applied to every selected view and recorded
   in the derived plan name), duration and dry run. _Check Camera Assignments_ and _Record_.
 - **Process** — _Make Preview Clips_, _Detect Poses_ with any registered estimator (MediaPipe,
-  OpenPose, OpenPose BODY*25 DNN; unavailable ones are marked with the
-  install hint), \_Calibrate intrinsics* (board, square size) and
+  OpenPose, OpenPose `BODY_25` DNN; unavailable ones are marked with the
+  install hint), _Calibrate intrinsics_ (board, square size) and
   _Build 3-D Motion_ (anchor segment and tape-measured length; a file named
   `intrinsics*.json` starts a first take, anything else is taken as a
   previous `reconstruction.json`).

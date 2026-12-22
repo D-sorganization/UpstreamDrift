@@ -1032,7 +1032,7 @@ class CaptureRigWidget(QWidget):
         kind = "single-camera" if len(media.views) == 1 else "multi-camera"
         self.session_label.setText(
             f"{media.root} · plan {media.plan_name} · {len(media.views)} views ({kind})"
-            + (" · ingested" if media.ingested else "")
+            + (" · poses detected" if media.ingested else "")
             + (f" · problems: {'; '.join(media.problems)}" if media.problems else "")
         )
         self.playback.load(media)
@@ -1079,7 +1079,7 @@ class CaptureRigWidget(QWidget):
         if busy:
             enabled = frozenset({"stop"})
         self.journey.set_steps(states, busy=busy)
-        hints = workflow.action_hints(states, ALWAYS_ENABLED)
+        hints = advanced_labels.plain_hints(states, ALWAYS_ENABLED)
         if busy:
             hints = {
                 key: "Wait for the current action, or press Stop."
@@ -1088,7 +1088,7 @@ class CaptureRigWidget(QWidget):
         self.rail.set_states(states, enabled=enabled, hints=hints)
         for action, button in self.buttons.items():
             button.setEnabled(action in enabled)
-            button.setToolTip(advanced_labels.action_tip(action, hints))
+            button.setToolTip(hints.get(action, ""))
 
     def enabled_actions(self) -> frozenset[str]:
         """Names of the action buttons that are enabled now."""

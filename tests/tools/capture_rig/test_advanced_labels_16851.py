@@ -107,12 +107,14 @@ def test_plain_actions_renames_only_the_jargon_and_keeps_the_order() -> None:
     )
 
 
-def test_a_blocked_button_still_says_why_before_what_it_does() -> None:
-    assert advanced_labels.action_tip("ingest", {"ingest": "record first"}) == (
-        "record first"
-    )
-    assert advanced_labels.action_tip("ingest", {}) == advanced_labels.tip("ingest")
-    assert advanced_labels.action_tip("record", {}) == ""
+def test_plain_hints_keeps_every_action_and_only_rewords_the_renamed() -> None:
+    states = workflow.evaluate(None)
+    generic = workflow.action_hints(states, frozenset())
+    plain = advanced_labels.plain_hints(states, frozenset())
+    assert set(plain) == set(generic)
+    for action in generic:
+        if action not in advanced_labels.ACTION_TERMS:
+            assert plain[action] == generic[action]
 
 
 def test_the_advanced_window_shows_the_plain_button_labels() -> None:
@@ -128,14 +130,38 @@ def test_the_advanced_window_shows_the_plain_button_labels() -> None:
         widget.close()
 
 
-def test_every_renamed_button_has_a_tooltip() -> None:
+def test_an_available_button_shows_exactly_the_catalog_explanation() -> None:
+    """With no session the setup step is open, so its check button is enabled."""
     _app()
     widget = CaptureRigWidget()
-    try:
-        for action in RENAMED_BUTTONS:
-            assert widget.buttons[action].toolTip()
-    finally:
-        widget.close()
+    button = widget.buttons["plan_check"]
+    assert button.isEnabled()
+    assert button.toolTip() == advanced_labels.tip("plan")
+
+
+def test_a_blocked_button_says_what_it_does_then_why_it_is_blocked() -> None:
+    """Every renamed command on the real window: catalog words, then the reason."""
+    _app()
+    widget = CaptureRigWidget()
+    blocked = 0
+    for action, term in advanced_labels.ACTION_TERMS.items():
+        button, text = widget.buttons[action], advanced_labels.tip(term)
+        if button.isEnabled():
+            assert button.toolTip() == text
+            continue
+        blocked += 1
+        assert button.toolTip().startswith(text + "\n\nDisabled: ")
+        assert workflow.ACTION_HELP[action] not in button.toolTip()
+    assert blocked >= 3  # nothing is recorded, so the later steps are withheld
+
+
+def test_no_tooltip_or_status_text_still_uses_the_old_words() -> None:
+    _app()
+    widget = CaptureRigWidget()
+    for action in advanced_labels.ACTION_TERMS:
+        tooltip = widget.buttons[action].toolTip().lower()
+        for old in ("proxies", "ingest", "plan check"):
+            assert old not in tooltip, (action, old)
 
 
 def test_the_result_tabs_read_plainly_and_explain_themselves() -> None:

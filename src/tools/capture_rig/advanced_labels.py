@@ -18,6 +18,7 @@ from functools import lru_cache
 
 from PyQt6.QtWidgets import QFormLayout, QLabel, QTabWidget, QWidget
 
+from . import workflow
 from .exposure_and_labels import AdvancedLabelCatalog, load_advanced_label_catalog
 
 __all__ = [
@@ -25,11 +26,11 @@ __all__ = [
     "EXPOSURE_LABEL",
     "EXPOSURE_TIP",
     "CAPTURE_ROWS",
-    "action_tip",
     "add_capture_rows",
     "add_tab",
     "plain",
     "plain_actions",
+    "plain_hints",
     "tip",
 ]
 
@@ -90,12 +91,24 @@ def plain_actions(
     )
 
 
-def action_tip(action: str, hints: Mapping[str, str]) -> str:
-    """A button's tooltip: why it is unavailable, else what it does."""
-    hint = hints.get(action, "")
-    if hint or action not in ACTION_TERMS:
-        return hint
-    return tip(ACTION_TERMS[action])
+def plain_hints(
+    states: tuple[workflow.StepState, ...], always: frozenset[str]
+) -> dict[str, str]:
+    """Tooltip per action, with the renamed commands explained in catalog words.
+
+    :func:`workflow.action_hints` says what each action does and, when it is
+    withheld, why. For the commands in :data:`ACTION_TERMS` the first part is
+    replaced by the catalog tooltip, so the button, the step rail and the
+    catalog use one wording; the ``Disabled:`` reason is kept unchanged.
+    Postcondition: the same keys as :func:`workflow.action_hints`.
+    """
+    hints = workflow.action_hints(states, always)
+    for action, term in ACTION_TERMS.items():
+        generic = workflow.ACTION_HELP[action]
+        hint = hints.get(action, "")
+        if hint.startswith(generic):
+            hints[action] = tip(term) + hint[len(generic) :]
+    return hints
 
 
 def _row(form: QFormLayout, text: str, tooltip: str, field: QWidget) -> None:

@@ -4,7 +4,7 @@
     "mode": {
       "jargon_term": "Mode",
       "plain_label": "Resolution and Frame Rate",
-      "tooltip": "Picture size and frames per second every camera records at. 'Plan default' uses what the rig plan says."
+      "tooltip": "Picture size and frames per second every camera records at. 'plan default' uses what the rig plan says."
     },
     "views": {
       "jargon_term": "Views",

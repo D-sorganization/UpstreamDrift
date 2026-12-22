@@ -175,7 +175,7 @@ class CameraSetupDialog(QDialog):
         layout = QVBoxLayout(self)
         instructions = QLabel(
             "1. Scan or load a setup.  2. Name each view and choose its camera and mode.  "
-            "3. Save and Use, then run Plan Check and Preview. Every save creates a new "
+            "3. Save and Use, then run Check Camera Assignments and Preview. Every save creates a new "
             "revision; existing plans and swing captures are preserved."
         )
         instructions.setWordWrap(True)
