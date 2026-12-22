@@ -29,7 +29,7 @@ from src.motion_capture.variants import is_valid_name
 from src.shared.python.core.contracts import require
 
 from . import commands
-from .control_tips import MATCH_TIPS, apply_tips
+from .control_tips import MATCH_TIPS, SOURCE_TIP, VIEW_TIP, apply_tips, explain
 from .session import SessionMedia
 
 TRIANGULATE = "triangulate"
@@ -138,6 +138,10 @@ class MatchPanel(QGroupBox):
         form.addRow("Source", source)
         form.addRow("Registered", self.summary)
         apply_tips(self, MATCH_TIPS)
+        for field, text in ((source, SOURCE_TIP), (self.views_box, VIEW_TIP)):
+            label = form.labelForField(field)
+            if label is not None:
+                explain(label, text)
 
     def load(self, media: SessionMedia | None) -> None:
         """Offer the session's views, sets and existing variants."""
@@ -153,6 +157,7 @@ class MatchPanel(QGroupBox):
         for view in media.views:
             check = QCheckBox(view.view)
             check.setChecked(True)
+            explain(check, VIEW_TIP)
             self.views_layout.addWidget(check)
             self.view_checks[view.view] = check
         for name in media.observation_sets or ("observations",):

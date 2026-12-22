@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QWidget
 from src.motion_capture.reconstruct.overlay3d import Track
 from src.shared.python.core.process_safety import narrow_catch
 
-from .control_tips import OVERLAY_TIPS, apply_tips
+from .control_tips import OVERLAY_TIPS, VARIANT_TIP, apply_tips, explain
 from .overlay_render import OverlaySpec
 from .session import SessionMedia
 
@@ -106,6 +106,7 @@ class VariantOverlayBox(QWidget):
             if not (variant.has_reconstruction or variant.has_model_fit):
                 continue
             check = QCheckBox(variant.label)
+            explain(check, VARIANT_TIP)
             check.toggled.connect(lambda _checked: self.changed.emit())
             self._layout.insertWidget(insert_idx, check)
             self._checks[variant.name] = check

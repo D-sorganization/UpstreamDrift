@@ -20,7 +20,11 @@ __all__ = [
     "OVERLAY_TIPS",
     "PLAYBACK_TIPS",
     "PROCESS_TIPS",
+    "SOURCE_TIP",
+    "VARIANT_TIP",
+    "VIEW_TIP",
     "apply_tips",
+    "explain",
     "tip_panels",
 ]
 
@@ -128,6 +132,15 @@ JOURNEY_TIPS: Mapping[str, str] = {
     "log_button": "Open the log of every command this window has run.",
 }
 
+# Rows and checkboxes that are not named attributes of their panel: the last two
+# are created for each camera angle or match when a session loads.
+SOURCE_TIP = (
+    "How the match gets its joint positions: by triangulating several camera "
+    "angles, or by fitting the model to the 2-D joints directly."
+)
+VIEW_TIP = "Use this camera angle in the match. Untick one that tracked poorly."
+VARIANT_TIP = "Draw this match over the video, so matches can be compared by eye."
+
 OVERLAY_TIPS: Mapping[str, str] = {
     "joint_torques": (
         "Draw joint torques on the model overlay. Needs a Joint Torques "
@@ -145,9 +158,35 @@ PLAYBACK_TIPS: Mapping[str, str] = {
 
 
 def _form_label(widget: QWidget) -> QWidget | None:
-    holder = widget.parentWidget()
-    form = holder.layout() if holder is not None else None
-    return form.labelForField(widget) if isinstance(form, QFormLayout) else None
+    """The label of the form row holding ``widget``, or ``None``.
+
+    A field that shares its row with a button sits in a plain ``QWidget``; the
+    row belongs to that container, so the search steps through such wrappers
+    and stops at the first real panel.
+    """
+    field, holder = widget, widget.parentWidget()
+    while holder is not None:
+        form = holder.layout()
+        if isinstance(form, QFormLayout):
+            return form.labelForField(field)
+        if type(holder) is not QWidget:
+            return None
+        field, holder = holder, holder.parentWidget()
+    return None
+
+
+def explain(widget: QWidget, text: str) -> None:
+    """Give ``widget`` its tooltip and the same words for a screen reader.
+
+    Whatever the widget already says in either place is kept. Raises
+    ``ValueError`` when ``text`` is blank.
+    """
+    if not text.strip():
+        raise ValueError("empty tooltip")
+    if not widget.toolTip():
+        widget.setToolTip(text)
+    if not widget.accessibleDescription():
+        widget.setAccessibleDescription(widget.toolTip())
 
 
 def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
@@ -164,8 +203,7 @@ def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
         widget = getattr(owner, name)
         if not isinstance(widget, QWidget):
             raise TypeError(f"{name!r} is not a widget on {type(owner).__name__}")
-        if not widget.toolTip():
-            widget.setToolTip(text)
+        explain(widget, text)
         label = _form_label(widget)
         if label is not None and not label.toolTip():
             label.setToolTip(widget.toolTip())
