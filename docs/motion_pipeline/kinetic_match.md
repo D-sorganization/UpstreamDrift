@@ -84,14 +84,21 @@ measured. State the objective with any figure that shows these forces.
 
 ## Reading the Receipt
 
-| Field                      | Meaning                                                                   |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `verdict`                  | `plausible` when every peak is within the configured limits               |
-| `reasons`                  | Each limit exceeded, with its value                                       |
-| `root_residual_window_s`   | Time span from the start where the root residual stays under its limit    |
-| `peaks`                    | Peak grip force, peak joint torque and its coordinate, peak root residual |
-| `closure_gap_max_m`        | Largest hand-on-club pose gap closed before inverse dynamics              |
-| `max_equilibrium_residual` | Consistency of the allocation; should be near zero                        |
+| Field                      | Meaning                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `verdict`                  | `plausible` when the allocation solved and every peak and residual is within its limit                   |
+| `reasons`                  | Each limit exceeded, each failed allocation, with its value                                               |
+| `root_residual_window_s`   | Time span from the start where the root residual stays under its limit                                    |
+| `peaks`                    | Peak grip force, peak joint torque and its coordinate, peak root residual                                 |
+| `closure_gap_max_m`        | Largest hand-on-club pose gap closed before inverse dynamics                                              |
+| `max_equilibrium_residual` | Consistency of the allocation; must stay under `max_equilibrium_residual`                                 |
+| `allocation_success`       | The allocator's own flag; `false` makes the receipt implausible                                           |
+| `failed_frames`            | Count of frames the solver did not solve, and the time of the first one                                  |
+
+A run with any unsolved frame writes no bundle: `kinetic_match()` raises a
+`ValueError` naming the count and the first failed time, because the allocator
+returns the zero iterate there and the bundle contract rejects non-finite
+efforts. The CLI exits non-zero for an implausible receipt.
 
 Render forces only inside the root-residual window, and only from a plausible
 result, unless the figure says otherwise.

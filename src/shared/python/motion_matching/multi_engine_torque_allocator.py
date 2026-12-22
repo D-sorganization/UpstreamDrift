@@ -86,6 +86,9 @@ class TrajectoryAllocationResult:
     max_root_residual: float
     parity_residuals: list[float]
     success: bool
+    #: Per-frame solver flag, in ``time_s`` order (UD-G-01, #17068). Empty for a
+    #: result built without frame detail, which callers must treat as unknown.
+    frame_success: tuple[bool, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         """Serialize outcome metrics to dict."""
@@ -827,6 +830,7 @@ class MultiEngineTorqueAllocator:
         max_eq_res = 0.0
         max_root_res = 0.0
         parity_residuals: list[float] = []
+        frame_success: list[bool] = []
         all_success = True
 
         for out_idx, frame_idx in enumerate(indices):
@@ -853,6 +857,7 @@ class MultiEngineTorqueAllocator:
                 max_root_res = alloc.root_balance_residual
             if not alloc.success:
                 all_success = False
+            frame_success.append(bool(alloc.success))
 
             # Verify forward acceleration parity periodically
             if out_idx % max(1, n_eval // 10) == 0:
@@ -888,6 +893,7 @@ class MultiEngineTorqueAllocator:
             max_root_residual=max_root_res,
             parity_residuals=parity_residuals,
             success=all_success,
+            frame_success=tuple(frame_success),
         )
 
 

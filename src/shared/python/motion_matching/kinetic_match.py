@@ -76,6 +76,7 @@ _FLOATS = (
     "root_residual_limit_n",
     "max_grip_force_n",
     "max_joint_torque_n_m",
+    "max_equilibrium_residual",
     "closure_tolerance_m",
     "passive_substep_s",
 )
@@ -142,6 +143,7 @@ class KineticMatchSettings:
     tracking_pelvis_limit_m: float = 0.10
     tracking_pelvis_rotation_limit_rad: float = 0.20
     max_closure_drift_m: float = 0.001
+    max_equilibrium_residual: float = 1e-4
 
     def __post_init__(self) -> None:
         if self.method not in METHODS:
@@ -308,8 +310,34 @@ def _body_view(result: Any, solver: Any, passive: list[int]) -> Any:
     return SimpleNamespace(
         tau_actuated=tau,
         max_equilibrium_residual=result.max_equilibrium_residual,
+        # UD-G-01 (#17068): a failed solve returns the zero iterate, whose
+        # peaks sit under every limit. A result that does not say it solved
+        # therefore fails closed instead of reading as a plausible match.
+        success=bool(getattr(result, "success", False)),
+        frame_success=tuple(getattr(result, "frame_success", ())),
         **fields,
     )
+
+
+def _refuse_failed_allocation(result: Any) -> None:
+    """``ValueError`` when the allocator did not solve every frame (UD-G-01).
+
+    A failed conic solve returns the zero iterate with ``success=False``, so
+    its "efforts" are an absence of a solution. Writing those zeros into the
+    bundle would present missing data as a matched force, and the bundle
+    contract rejects non-finite efforts, so the run stops instead.
+    """
+    failed = [i for i, ok in enumerate(getattr(result, "frame_success", ())) if not ok]
+    if failed:
+        solved = np.asarray(result.time_s, dtype=float)
+        raise ValueError(
+            f"allocation did not solve on {len(failed)} of {len(solved)} frames "
+            f"(first at {float(solved[failed[0]]):.6g} s): no efforts written"
+        )
+    if not bool(getattr(result, "success", False)):
+        raise ValueError(
+            "allocation reported failure without per-frame detail: no efforts written"
+        )
 
 
 def _root_window(times: np.ndarray, root_n: np.ndarray, limit: float) -> list[float]:
@@ -334,6 +362,19 @@ def _receipt(result, adapter, settings, bundle) -> dict[str, Any]:
         "root_residual_n": float(root_n.max()),
     }
     reasons = []
+    failed = [i for i, ok in enumerate(result.frame_success) if not ok]
+    if failed:
+        reasons.append(
+            f"allocation did not solve on {len(failed)} of {len(times)} frames"
+        )
+    elif not result.success:
+        reasons.append("allocation did not solve")
+    residual = float(result.max_equilibrium_residual)
+    if not np.isfinite(residual) or residual > settings.max_equilibrium_residual:
+        reasons.append(
+            f"equilibrium residual {residual:.3g} over limit "
+            f"{settings.max_equilibrium_residual:.3g}"
+        )
     if peaks["grip_force_n"] > settings.max_grip_force_n:
         reasons.append(f"peak grip force {peaks['grip_force_n']:.0f} N over limit")
     if peaks["joint_torque_n_m"] > settings.max_joint_torque_n_m:
@@ -352,7 +393,12 @@ def _receipt(result, adapter, settings, bundle) -> dict[str, Any]:
         "root_residual_window_s": _root_window(
             times, root_n, settings.root_residual_limit_n
         ),
-        "max_equilibrium_residual": float(result.max_equilibrium_residual),
+        "max_equilibrium_residual": residual,
+        "allocation_success": bool(result.success),
+        "failed_frames": {
+            "count": len(failed),
+            "first_time_s": None if not failed else float(times[failed[0]]),
+        },
         "verdict": "implausible" if reasons else "plausible",
         "reasons": reasons,
     }
@@ -420,6 +466,7 @@ def kinetic_match(
     elif passive:
         solver = _ShaftActuated(adapter, passive)
     result = allocate(solver, times, q, v, a, settings)
+    _refuse_failed_allocation(result)
     receipt = {
         **_receipt(_body_view(result, solver, passive), adapter, settings, bundle),
         "closure_gap_max_m": gap,
@@ -812,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
     receipt = result["receipt"]
     logging.basicConfig(level=logging.INFO)
     logger.info("kinetic match %s: %s", receipt["verdict"], receipt["reasons"])
-    return 0
+    return 0 if receipt["verdict"] == "plausible" else 1
 
 
 if __name__ == "__main__":
