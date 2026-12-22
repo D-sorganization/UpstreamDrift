@@ -46,6 +46,7 @@ class CameraSetupActions(QObject):
         self.button.clicked.connect(self.show)
 
     def show(self) -> None:
+        """Open the camera setup dialog, unless a capture operation is running."""
         host = self.host
         if host.runner.busy or host.record_bar.phase is not Phase.IDLE:
             host.journey.notice(
