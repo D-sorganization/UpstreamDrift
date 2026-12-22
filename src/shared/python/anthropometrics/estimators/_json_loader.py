@@ -137,14 +137,11 @@ def _validate_coarse_row(class_id: str, raw: dict[str, Any]) -> None:
             raise ValueError(f"{context} {key} must be in (0, 1], got {value!r}")
     com = raw["com_proximal_ratio"]
     if not isinstance(com, (int, float)) or not 0 < float(com) < 1:
-        raise ValueError(
-            f"{context} com_proximal_ratio must be in (0, 1), got {com!r}"
-        )
+        raise ValueError(f"{context} com_proximal_ratio must be in (0, 1), got {com!r}")
     for axis, value in raw["gyration_radii"].items():
         if not isinstance(value, (int, float)) or not 0 < float(value) <= 1:
             raise ValueError(
-                f"{context} {axis} gyration fraction must be in (0, 1], "
-                f"got {value!r}"
+                f"{context} {axis} gyration fraction must be in (0, 1], got {value!r}"
             )
 
 
