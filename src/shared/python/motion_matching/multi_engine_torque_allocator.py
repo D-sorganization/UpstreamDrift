@@ -116,59 +116,47 @@ class BaseEngineForceAdapter(Protocol):
     @property
     def engine_type(self) -> EngineType:
         """Type of physics engine."""
-        ...
 
     @property
     def nv(self) -> int:
         """Total degrees of freedom (including unactuated floating base)."""
-        ...
 
     @property
     def actuated_indices(self) -> Sequence[int]:
         """Indices of actuated coordinates."""
-        ...
 
     @property
     def n_contact_spheres(self) -> int:
         """Number of ground contact points/spheres."""
-        ...
 
     @property
     def model_hash(self) -> str:
         """Cryptographic hash or identifier of the evaluated model."""
-        ...
 
     @property
     def coordinate_order(self) -> Sequence[str]:
         """Explicit coordinate order matching state vectors."""
-        ...
 
     @property
     def contact_names(self) -> Sequence[str]:
         """Names of ground contact points/spheres."""
-        ...
 
     def compute_mass_and_bias(self, q: Array, v: Array) -> tuple[Array, Array]:
         """Compute inertia matrix M(q) and Coriolis/gravity bias vector b(q, v)."""
-        ...
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
         """Compute unconstrained generalized forces tau_rnea = M(q) a + b(q, v)."""
-        ...
 
     def compute_contact_jacobian(self, q: Array) -> Array:
         """Compute ground contact translational Jacobian (3 * n_spheres, nv)."""
-        ...
 
     def compute_grip_jacobian(self, q: Array) -> Array:
         """Compute 6-DoF spatial loop-closure weld Jacobian between hands (6, nv)."""
-        ...
 
     def verify_acceleration_parity(
         self, q: Array, v: Array, tau_effective: Array, a_target: Array
     ) -> float:
         """Compute forward acceleration parity error ||a_forward - a_target||_inf."""
-        ...
 
 
 @runtime_checkable
@@ -186,27 +174,21 @@ class ClosedLoopSnapshotAdapter(BaseEngineForceAdapter, Protocol):
 
     def capability(self, capability: Capability) -> CapabilityLevel:
         """Declared level for an adapter-boundary capability."""
-        ...
 
     def compute_closure_drift(self, q: Array, v: Array) -> Array:
         """Native ``Jdot v`` (6,) of ``compute_grip_jacobian`` at ``(q, v)``."""
-        ...
 
     def native_closure_frame(self, q: Array) -> tuple[Array, Array]:
         """``(R, origin)`` of the frame and point of the native closure rows."""
-        ...
 
     def closure_wrench_frame(self, q: Array) -> tuple[Array, Array]:
         """``(R world<-grip, origin)`` of the canonical grip frame."""
-        ...
 
     def club_inertia_split(self) -> tuple[Any, tuple[Any, ...]]:
         """``(bare club, welded hands)`` as ``SpatialInertia`` (NSX-01)."""
-        ...
 
     def closure_topology(self) -> Any:
         """The ``LoopTopology`` of the closure."""
-        ...
 
 
 class MujocoForceAdapter:
@@ -243,6 +225,7 @@ class MujocoForceAdapter:
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.MUJOCO
 
     def capability(self, capability: Capability) -> CapabilityLevel:
@@ -345,26 +328,32 @@ class MujocoForceAdapter:
 
     @property
     def nv(self) -> int:
+        """Total degrees of freedom, including the floating base."""
         return self._nv
 
     @property
     def actuated_indices(self) -> Sequence[int]:
+        """Indices of the actuated coordinates."""
         return self._actuated_indices
 
     @property
     def n_contact_spheres(self) -> int:
+        """Number of ground contact spheres."""
         return self._n_spheres
 
     @property
     def model_hash(self) -> str:
+        """Identifier of the evaluated model."""
         return self._model_hash
 
     @property
     def coordinate_order(self) -> Sequence[str]:
+        """Coordinate names in state-vector order."""
         return self._coordinate_order
 
     @property
     def contact_names(self) -> Sequence[str]:
+        """Ground contact names, in Jacobian block order."""
         return self._contact_names
 
     def _checked_vector(self, value: Array, size: int, name: str) -> Array:
@@ -415,6 +404,7 @@ class MujocoForceAdapter:
         return mass @ acceleration + bias
 
     def compute_contact_jacobian(self, q: Array) -> Array:
+        """Translational contact Jacobian, shape (3 * spheres, nv)."""
         mj = self._mj
         model = self._model.model
         data = self._model.data
@@ -429,6 +419,7 @@ class MujocoForceAdapter:
         return j_ground
 
     def compute_grip_jacobian(self, q: Array) -> Array:
+        """Grip weld loop-closure Jacobian, shape (6, nv)."""
         self._prepare_state(q)
         jac_weld, _ = self._model.evaluate_weld_closure()
         return np.asarray(jac_weld, dtype=np.float64)
@@ -494,6 +485,7 @@ class SyntheticMultibodyFixture:
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return getattr(self, "_engine_type", EngineType.SIMSCAPE)
 
     def capability(self, capability: Capability) -> CapabilityLevel:
@@ -502,26 +494,32 @@ class SyntheticMultibodyFixture:
 
     @property
     def nv(self) -> int:
+        """Total degrees of freedom, including the floating base."""
         return self._nv
 
     @property
     def actuated_indices(self) -> Sequence[int]:
+        """Indices of the actuated coordinates."""
         return self._actuated_indices
 
     @property
     def n_contact_spheres(self) -> int:
+        """Number of ground contact spheres."""
         return self._n_spheres
 
     @property
     def model_hash(self) -> str:
+        """Identifier of the evaluated model."""
         return "synthetic-fixture-v1"
 
     @property
     def coordinate_order(self) -> Sequence[str]:
+        """Coordinate names in state-vector order."""
         return tuple(f"coord_{i}" for i in range(self._nv))
 
     @property
     def contact_names(self) -> Sequence[str]:
+        """Ground contact names, in Jacobian block order."""
         return tuple(f"contact_{i}" for i in range(self._n_spheres))
 
     def _get_mass_diag(self) -> Array:
@@ -535,6 +533,7 @@ class SyntheticMultibodyFixture:
         return m_diag
 
     def compute_mass_and_bias(self, q: Array, v: Array) -> tuple[Array, Array]:
+        """Analytical inertia matrix ``M`` and gravity bias ``b``."""
         m_mat = np.diag(self._get_mass_diag())
         b_vec = np.zeros(self._nv, dtype=np.float64)
         b_vec[2] = self._mass_scale * float(GRAVITY_M_S2)
@@ -588,7 +587,7 @@ class SyntheticMultibodyFixture:
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
         """Compute inverse dynamics generalized forces."""
-        raise NotImplementedError  # tracked: #10415
+        raise TypeError(f"{type(self).__name__} defines no inverse dynamics")
 
 
 # Backward-compatible alias for existing test imports
@@ -615,9 +614,11 @@ class DrakeSyntheticForceAdapter(SyntheticMultibodyFixture):
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.DRAKE
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
+        """Analytical generalized forces for ``(q, v, a)``."""
         m_mat = np.diag(self._get_mass_diag())
         b_vec = np.zeros(self._nv, dtype=np.float64)
         b_vec[2] = self._mass_scale * float(GRAVITY_M_S2)
@@ -643,6 +644,7 @@ class OpenSimForceAdapter(SyntheticMultibodyFixture):
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.OPENSIM
 
     def _get_mass_diag(self) -> Array:
@@ -653,6 +655,7 @@ class OpenSimForceAdapter(SyntheticMultibodyFixture):
         return m_diag
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
+        """Analytical generalized forces for ``(q, v, a)``."""
         m_mat = np.diag(self._get_mass_diag())
         g_vec = np.zeros(self._nv, dtype=np.float64)
         g_vec[2] = self._mass_scale * float(GRAVITY_M_S2)
@@ -678,6 +681,7 @@ class SimscapeForceAdapter(SyntheticMultibodyFixture):
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.SIMSCAPE
 
     def _get_mass_diag(self) -> Array:
@@ -688,6 +692,7 @@ class SimscapeForceAdapter(SyntheticMultibodyFixture):
         return m_diag
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
+        """Analytical generalized forces for ``(q, v, a)``."""
         m_mat = np.diag(self._get_mass_diag())
         g_load = np.zeros(self._nv, dtype=np.float64)
         g_load[2] = self._mass_scale * float(GRAVITY_M_S2)
@@ -719,9 +724,11 @@ class PinocchioSyntheticForceAdapter(SyntheticMultibodyFixture):
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.PINOCCHIO
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
+        """Analytical generalized forces for ``(q, v, a)``."""
         m_mat = np.diag(self._get_mass_diag())
         b_vec = np.zeros(self._nv, dtype=np.float64)
         b_vec[2] = self._mass_scale * float(GRAVITY_M_S2)
@@ -733,9 +740,11 @@ class MujocoSyntheticForceAdapter(SyntheticMultibodyFixture):
 
     @property
     def engine_type(self) -> EngineType:
+        """Physics engine this adapter represents."""
         return EngineType.MUJOCO
 
     def compute_inverse_dynamics(self, q: Array, v: Array, a: Array) -> Array:
+        """Analytical generalized forces for ``(q, v, a)``."""
         m_mat = np.diag(self._get_mass_diag())
         b_vec = np.zeros(self._nv, dtype=np.float64)
         b_vec[2] = self._mass_scale * float(GRAVITY_M_S2)
