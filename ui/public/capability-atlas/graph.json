@@ -2564,7 +2564,7 @@
       "instructions": [
         "Open Camera Setup in the header, or Set Up Cameras to Record in the wizard.",
         "Scan or load a plan, choose unique views and camera modes, then Save and Use.",
-        "Run Plan Check and Preview before recording; review calibration separately."
+        "Use Check Camera Assignments and Preview before recording; review calibration separately."
       ]
     },
     {
@@ -3720,7 +3720,7 @@
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
     "src/config/feature_parity.json": "d33c681d8299cd46f3748f141af04343f8a1148800a9ef09cda3e588d4069144",
-    "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
+    "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
     "src/tools/capture_rig/workflow.py": "3349112bcc3c5b13930dc0feb9ea67f8b796cb13bfcac1071dd418014352dfdd"
   }
 }
