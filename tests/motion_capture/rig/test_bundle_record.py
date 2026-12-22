@@ -413,3 +413,38 @@ def test_zero_decoded_frames_is_no_stream_not_degraded(tmp_path: Path) -> None:
         tmp_path, plan, index, started_utc="2026-09-06T20:00:00+00:00"
     )
     assert manifest.outcome is CaptureOutcome.BLOCKED
+
+
+@pytest.mark.parametrize(
+    ("stream_after_s", "announced"), [(0.0, True), (5.0, True), (None, False)]
+)
+def test_record_all_announces_streaming_only_once_every_camera_delivers(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    stream_after_s: float | None,
+    announced: bool,
+) -> None:
+    """A warm-up timeout is not an acknowledgement; a late camera still is."""
+    from src.motion_capture.rig.recorder import LiveOptions, NullRecorder, record_all
+
+    slept: list[float] = []
+
+    class LateRecorder(NullRecorder):
+        def bytes_written(self) -> int:
+            late = stream_after_s is None or sum(slept) < stream_after_s
+            return 0 if late else 10**9
+
+    with caplog.at_level("INFO"):
+        record_all(
+            _plan(),
+            {"face_on": "r1", "down_line": "r2"},
+            10.0,
+            tmp_path,
+            LateRecorder,
+            warmup_s=2.0,
+            sleep=slept.append,
+            live=LiveOptions(stop_file=tmp_path / ".stop"),
+        )
+
+    lines = [m for m in caplog.messages if "recorders streaming after" in m]
+    assert len(lines) == int(announced)

@@ -362,8 +362,31 @@ def _wait_for_streams(
 STOP_POLL_S = 0.1
 
 
+def _announce_when_streaming(recorders: list[Recorder]) -> Callable[[float], None]:
+    """A poll hook logging the streaming line once, when every camera delivers.
+
+    The line is the operator's REC acknowledgement, so a warm-up timeout never
+    emits it; a camera that starts late does, as soon as it delivers.
+    """
+    announced = False
+
+    def poll(elapsed_s: float) -> None:
+        nonlocal announced
+        if announced or not all(r.bytes_written() > STREAMING_BYTES for r in recorders):
+            return
+        announced = True
+        logger.info(
+            "all %d recorders streaming after %.2f s", len(recorders), elapsed_s
+        )
+
+    return poll
+
+
 def _run_clock(
-    duration_s: float, stop_file: Path | None, sleep: Callable[[float], None]
+    duration_s: float,
+    stop_file: Path | None,
+    sleep: Callable[[float], None],
+    on_poll: Callable[[float], None] = lambda _slept: None,
 ) -> None:
     """Sleep out the take; with a stop file, poll for it and return early.
 
@@ -379,6 +402,7 @@ def _run_clock(
         step = min(STOP_POLL_S, duration_s - slept)
         sleep(step)
         slept += step
+        on_poll(slept)
     if stop_file.exists():
         logger.info("stop file %s seen after %.1f s; ending the take", stop_file, slept)
         stop_file.unlink()
@@ -426,8 +450,11 @@ def record_all(
         )
         active.append(rec)
     waited = _wait_for_streams(active, warmup_s, sleep)
-    logger.info("all %d recorders streaming after %.2f s", len(active), waited)
-    _run_clock(duration_s, live.stop_file, sleep)
+    announce = _announce_when_streaming(active)
+    announce(waited)
+    _run_clock(
+        duration_s, live.stop_file, sleep, lambda slept: announce(waited + slept)
+    )
     for rec in active:
         rec.signal_stop()
     return [rec.stop() for rec in active]
