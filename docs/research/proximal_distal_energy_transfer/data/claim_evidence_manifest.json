@@ -4668,7 +4668,7 @@
       ]
     },
     "docs/research/proximal_distal_energy_transfer/data/articulated_manufactured_solution.json": {
-      "sha256": "a4fbd554332bd0df24801eddfc01e4c0028bb5be1169977502b6f4761ae5a209",
+      "sha256": "f1cc6699c1dcdd659b4d441a75f69b7d47068723724554849ac3e2c994516c41",
       "bytes": 7331,
       "referenced_by": [
         "PD-CLAIM-297",
@@ -6438,7 +6438,7 @@
       ]
     },
     "docs/research/proximal_distal_energy_transfer/release_manifest.json": {
-      "sha256": "113fadfb65fc5ca1c2d606510b63b0e19e0459593e317de11c2c84dad5a0932d",
+      "sha256": "28b653a1ed9356ec76d73acdce2433492a26ff37fdb872333b868eb730dd0ec9",
       "bytes": 169545,
       "referenced_by": [
         "PD-CLAIM-241"
@@ -8241,8 +8241,8 @@
       ]
     },
     "src/shared/python/anthropometrics/estimators/_base.py": {
-      "sha256": "bc91d7c83920f9cb53b82681c8bb3119beb54745bfd0ee35dc82a2e8d85a9a10",
-      "bytes": 8659,
+      "sha256": "f53c3006b0561b1793e5e969aeaf7553b36a5409883f1783cf83098f1b26ee33",
+      "bytes": 9012,
       "referenced_by": [
         "PD-CLAIM-297",
         "PD-CLAIM-298",

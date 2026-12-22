@@ -123,7 +123,7 @@
     "scripts/research/proximal_distal_energy/run_articulated_manufactured_solution.py": "f3eabeafdcfc5d06cf3b5cb4a5b3b29de13c9765f014231353f5b735cd4ec179",
     "scripts/research/proximal_distal_energy/spatial_full_body.py": "e815bdd6cd46aa8f46a08c336a3b91bde78c7cf7b302bae278deddb601b867b2",
     "scripts/research/proximal_distal_energy/subject_scaled_spatial_geometry.py": "c2b01f1d8de0b25daa39c03ae97d3ef51512264f3a2978766a7360aed5d9cda8",
-    "src/shared/python/anthropometrics/estimators/_base.py": "bc91d7c83920f9cb53b82681c8bb3119beb54745bfd0ee35dc82a2e8d85a9a10",
+    "src/shared/python/anthropometrics/estimators/_base.py": "f53c3006b0561b1793e5e969aeaf7553b36a5409883f1783cf83098f1b26ee33",
     "src/shared/python/anthropometrics/estimators/from_de_leva.py": "e367e44eef3018623c01df1c84bd6b1555273220b3a19a573105f0549c209db6",
     "src/shared/python/body_segment_parameters/data/de_leva_1996_table4.json": "f9afb52b883ede994b1048f8b759611a890b20af663287921290e30cbda104c4",
     "src/shared/python/body_segment_parameters/de_leva_1996.py": "aff003de696bc888a19abc0578c12ca40cb3b3585c3218958a40f1a9dc93754d",
