@@ -63,6 +63,7 @@ class GateResult:
     reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the gate result as a JSON-ready mapping."""
         return {
             "name": self.name,
             "status": self.status.value,
@@ -159,6 +160,7 @@ class AcceptanceVerdict:
     qualification_note: str = ""
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the acceptance result and its gates as a JSON-ready mapping."""
         return {
             "horizon": self.horizon.value,
             "is_physically_accepted": self.is_physically_accepted,

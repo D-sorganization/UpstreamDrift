@@ -776,6 +776,7 @@ class MotionMatchingWidget(QWidget):
     # Request & Command Builders (LoD: widgets bind, pipeline builds)
     # -------------------------------------------------------------------------
     def request(self) -> pipeline.MatchRequest:
+        """Build a match request from the current widget values."""
         return pipeline.MatchRequest(
             capture=self.capture.currentText(),
             club=self.club.currentText(),
@@ -800,6 +801,7 @@ class MotionMatchingWidget(QWidget):
         )
 
     def experiment_request(self) -> pipeline.ExperimentRequest:
+        """Build a downswing experiment request from the current widget values."""
         cutoff = self.exp_cutoff.value()
         legs_omega = self.exp_legs_omega.value()
         stiffness = self.exp_stiffness.value()
@@ -818,13 +820,16 @@ class MotionMatchingWidget(QWidget):
         )
 
     def experiment_command(self) -> list[str]:
+        """Return the command line for the current experiment request."""
         return pipeline.experiment_command(self.experiment_request())
 
     def mjx_export_command(self) -> list[str]:
+        """Return the command line that exports the selected run to MJX."""
         run_path = Path(self.mjx_run_dir.text().strip())
         return pipeline.export_mjx_command(run_path)
 
     def mjx_validate_command(self) -> list[str]:
+        """Return the command line that validates the selected MJX reference."""
         run_path = Path(self.mjx_run_dir.text().strip())
         ref_path = Path(self.mjx_ref_path.text().strip())
         return pipeline.validate_reference_command(run_path, ref_path)
@@ -833,6 +838,7 @@ class MotionMatchingWidget(QWidget):
     # Execution Triggers
     # -------------------------------------------------------------------------
     def start(self) -> None:
+        """Start a match run unless a worker is already running."""
         if self._worker.is_running():
             return
         self._request = self.request()
@@ -872,6 +878,7 @@ class MotionMatchingWidget(QWidget):
         self._worker.start(commands, context=ctx, stage_names=["build", "match"])
 
     def start_experiment(self) -> None:
+        """Start a downswing experiment unless a worker is already running."""
         if self._worker.is_running():
             return
         self._exp_request = self.experiment_request()
@@ -889,6 +896,7 @@ class MotionMatchingWidget(QWidget):
         self._worker.start([cmd], context=ctx, stage_names=["downswing_experiment"])
 
     def start_mjx_export(self) -> None:
+        """Start an MJX export unless a worker is already running."""
         if self._worker.is_running():
             return
         self.mjx_log.clear()
@@ -903,6 +911,7 @@ class MotionMatchingWidget(QWidget):
         self._worker.start([cmd], context=ctx, stage_names=["mjx_export"])
 
     def start_mjx_validation(self) -> None:
+        """Start an MJX reference validation unless a worker is already running."""
         if self._worker.is_running():
             return
         self.mjx_log.clear()
@@ -917,6 +926,7 @@ class MotionMatchingWidget(QWidget):
         self._worker.start([cmd], context=ctx, stage_names=["mjx_validate"])
 
     def stop(self) -> None:
+        """Stop the running worker process."""
         self._worker.stop()
 
     def _set_active_buttons(
@@ -1114,6 +1124,7 @@ class MotionMatchingWidget(QWidget):
             self.tracking_gif_label.clear()
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Clean up background work before the window closes."""
         self.cleanup()
         super().closeEvent(event)
 
@@ -1138,6 +1149,7 @@ def get_dockable_ui() -> QMainWindow:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the Motion Matching tool as a standalone application."""
     app = QApplication.instance() or QApplication(argv or sys.argv)
     window = get_dockable_ui()
     window.show()

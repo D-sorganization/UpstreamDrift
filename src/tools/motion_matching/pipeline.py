@@ -40,14 +40,17 @@ EXPORT_MJX_SCRIPT = Path(_mjx_export.__file__).resolve()
 
 
 def resolve_native_spec() -> Path:
+    """Return the path of the native geometry specification."""
     return assets.get_native_geometry_spec()
 
 
 def resolve_osim_model() -> Path:
+    """Return the path of the OpenSim model."""
     return assets.get_opensim_model()
 
 
 def resolve_candidate_spec() -> Path:
+    """Return the path of the candidate geometry specification."""
     return assets.get_candidate_geometry_spec()
 
 
@@ -226,26 +229,32 @@ class MatchRequest:
 
     @property
     def allow_classical_fallback(self) -> bool:
+        """Return whether the classical fallback is allowed."""
         return self.allow_fallback
 
     @property
     def document_name(self) -> str:
+        """Return the name of the anthropometric model document."""
         return f"full_body_spec_anthro_{self.club}"
 
     @property
     def run_name(self) -> str:
+        """Return the requested run name, or the capture's default name."""
         return self.output_name or f"anthro_{self.capture}"
 
     @property
     def document_output_dir(self) -> Path:
+        """Return the directory that receives the model document."""
         return assets.resolve_output_root(self.output_root)
 
     @property
     def document_path(self) -> Path:
+        """Return the path of the model document."""
         return self.document_output_dir / f"{self.document_name}.json"
 
     @property
     def output_dir(self) -> Path:
+        """Return the output directory for this run."""
         root = self.document_output_dir
         if self.output_root is not None:
             return root / self.run_name
@@ -602,6 +611,7 @@ class ClubOnlyMatchRequest:
 
     @property
     def source_kind(self) -> str:
+        """Return the source kind of this request."""
         return "club_only_excel"
 
     def to_session(self) -> Any:
