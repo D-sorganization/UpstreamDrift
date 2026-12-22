@@ -461,8 +461,9 @@ def test_audit_p1_2_wave_counts_are_immutable_and_still_serialize() -> None:
     slots = tuple(_make_slot(i) for i in range(19))
     clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
     receipt = evaluate_roster_replay_readiness(slots, clips, require_full_roster=True)
+    sealed: Any = receipt.wave_counts
     with pytest.raises(TypeError):
-        receipt.wave_counts["wave_a"] = 999  # type: ignore[index]
+        sealed["wave_a"] = 999
     payload = json.loads(json.dumps(receipt.to_dict(), allow_nan=False))
     assert payload["wave_counts"] == {"wave_a": 7, "wave_b": 8, "wave_c": 4}
 
@@ -1035,3 +1036,26 @@ def test_b4_req_f64_normalizes_negative_zero() -> None:
     import src.shared.python.workspace.necromatcher_roster_replay_readiness as mod
 
     assert math.copysign(1.0, mod._req_f64(-0.0, "x", -1.0, 1.0)) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("index", "value", "guard"),
+    [
+        ((0, 2), 1.36, "pelvis Z"),
+        ((5, 20), -1.51, "joint limit"),
+    ],
+)
+def test_b4_rejects_the_opposite_qpos_bound(
+    index: tuple[int, int], value: float, guard: str
+) -> None:
+    clip = _make_replay_clip()
+    clip.qpos[index] = value
+    with pytest.raises(ReplayCompatibilityError, match=guard):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+def test_b4_rejects_inter_hand_gap_above_band() -> None:
+    clip = _make_replay_clip()
+    clip.inter_hand_gap_m[5] = 0.161
+    with pytest.raises(ReplayCompatibilityError, match="inter_hand_gap"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
