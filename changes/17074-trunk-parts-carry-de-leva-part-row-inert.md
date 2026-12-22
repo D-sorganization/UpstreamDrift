@@ -3,9 +3,9 @@ issue: 17074
 summary: "Trunk parts carry de Leva part-row inertia; gyration axis meaning pinned; coarse tables declare endpoint and published length"
 ---
 
-# 17074 — trunk-part inertia, gyration-axis meaning and published-length validation
+# 17074 — Trunk-Part Inertia, Gyration-Axis Meaning and Published-Length Validation
 
-## What changed
+## What Changed
 
 - `anthropometrics/estimators/_humanoid_expansion.py`: thorax, lumbar and pelvis
   are built from the de Leva (1996) Table 4 part rows (`upt_cerv_xyph`,
@@ -29,7 +29,7 @@ summary: "Trunk parts carry de Leva part-row inertia; gyration axis meaning pinn
   `gyration_sagittal` is the radius about the anteroposterior axis, which is
   what the printed trunk rows require when read back as widths and depths.
 
-## Numbers at the reference subject (1.741 m, 73 kg, male)
+## Numbers at the Reference Subject (1.741 m, 73 kg, Male)
 
 | quantity | before | after | source |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ summary: "Trunk parts carry de Leva part-row inertia; gyration axis meaning pinn
 | Zatsiorsky hand CoM from wrist | 0.1485 m | 0.0681 m | WJC-DAC3 0.3624 × 0.1879 |
 | Zatsiorsky hand `Ixx` | 0.00621 kg m² | 0.00132 kg m² | `m (0.288 × 0.1879)²` |
 
-## Deliberately not taken
+## Deliberately Not Taken
 
 - The per-axis common rescale to the coarse trunk's own moments (UD-K-01 step 2)
   is not representable for these part lengths: for Zatsiorsky the required
