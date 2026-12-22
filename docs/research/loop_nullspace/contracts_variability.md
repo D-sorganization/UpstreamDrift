@@ -324,7 +324,9 @@ Declared choices (ambiguities resolved conservatively).
   `REVERSED` when it contradicts it the same way, else `INCONCLUSIVE`.
 - Stability fails closed on coverage. An arm ranked under some priors only is
   listed in `membership_changes`, and a prior set is `stable` only when every
-  prior ranks the same two or more arms without a reversal. A ranked arm with no
+  prior ranks the same two or more arms without a reversal; a ranking that
+  carries no prior at all is not `stable` either, because "every prior" over
+  nothing is vacuous. A ranked arm with no
   Monte Carlo strategy is listed in `unchecked`; the served hold-out status is
   then `incomplete` (or `unstable` when a checked pair is not confirmed), never
   `stable`. The same holds when no pair was checked.

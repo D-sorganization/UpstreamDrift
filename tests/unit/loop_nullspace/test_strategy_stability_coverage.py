@@ -141,6 +141,11 @@ def test_an_arm_missing_from_one_prior_that_still_ranks_pairs(arms) -> None:
     assert change.label == "extra" and change.not_ranked_in == ("other",)
 
 
+def test_a_ranking_with_no_prior_at_all_is_not_stable() -> None:
+    # "every prior ranks two arms" over nothing is vacuous, as for an empty check
+    assert PriorRanking({}, ()).stable is False
+
+
 def _section(status: StabilityStatus, unchecked: tuple[str, ...]) -> dict:
     pair = PairCheck("S1", "S2", -0.2, -0.1, True, status)
     check = HeldOutCheck("y", (pair,), {"S1": 0.0}, (), unchecked=unchecked)

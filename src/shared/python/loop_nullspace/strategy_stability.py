@@ -114,7 +114,8 @@ class PriorRanking:
     def stable(self) -> bool:
         """Every prior ranks the same two or more arms and no pair changes order."""
         return (
-            not self.reversals
+            bool(self.reports)
+            and not self.reversals
             and not self.membership_changes
             and all(len(_ranked_labels(rep)) >= 2 for rep in self.reports.values())
         )
