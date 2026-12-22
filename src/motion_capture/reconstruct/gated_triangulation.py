@@ -52,10 +52,14 @@ from .triangulation_confidence_gate import (
 
 @dataclass(frozen=True)
 class LandmarkGate:
-    """Take-level gate declaration; fields are those of
+    """Take-level gate declaration; the frame fields are those of
     :class:`TriangulationConfidenceInput`, which validates them.
 
     ``coordinate_frame`` states the calibrated cameras' world frame.
+    ``acquisition`` is the receipt that binds this take to its rig, re-verified
+    against the capture before any frame is gated; ``registry`` is the declared
+    set of rigs it is verified against (#17058). Neither is a
+    ``TriangulationConfidenceInput`` field: they belong to the take, not a frame.
     """
 
     joint_names: tuple[str, ...]
@@ -63,6 +67,8 @@ class LandmarkGate:
     club_joints: tuple[str, ...]
     detector_tag: str
     coordinate_frame: str
+    acquisition: AcquisitionReceipt
+    registry: RigRegistry
     allow_monocular_fallback: bool = False
 
 
@@ -166,8 +172,6 @@ def triangulate_gated_multiview(
     confidence: Array,
     gate: LandmarkGate,
     *,
-    acquisition: AcquisitionReceipt,
-    registry: RigRegistry,
     gate_px: float = DEFAULT_GATE_PX,
     sigma_px: float = DEFAULT_SIGMA_PX,
     max_rms_px: float | None = None,
@@ -176,8 +180,9 @@ def triangulate_gated_multiview(
 
     Preconditions: ``pixels`` is ``(frames, cameras, joints, 2)`` in capture
     stream order with NaN pairs for missing detections; ``confidence`` is
-    ``(frames, cameras, joints)``; ``acquisition`` is a receipt that verifies
-    against ``capture`` and the declared ``registry``. Postcondition: ``joints``
+    ``(frames, cameras, joints)``; ``gate`` carries an acquisition receipt that
+    verifies against ``capture`` and its declared rig registry. Postcondition:
+    ``joints``
     is publication eligible only when the acquisition binding holds and every
     frame is authoritative before and after the solve. Caller arrays are never
     mutated.
@@ -188,13 +193,13 @@ def triangulate_gated_multiview(
         TriangulationConfidenceGateError: a frame breaks the gate contract, or
             its core landmarks or body coverage collapse.
     """
-    if not isinstance(acquisition, AcquisitionReceipt):
+    if not isinstance(gate.acquisition, AcquisitionReceipt):
         raise AcquisitionReceiptError(
             "receipt_missing",
             "a publication-eligible take carries an acquisition receipt bound "
             "to its capture and declared rig",
         )
-    acquisition.verify(capture, registry)
+    gate.acquisition.verify(capture, gate.registry)
     ordered = ordered_cameras(capture, cameras)
     px, conf = _checked_inputs(pixels, confidence, len(ordered), len(gate.joint_names))
     reports = _gate_frames(px, conf, _ray_directions(ordered, px), sigma_px, gate)
@@ -213,5 +218,5 @@ def triangulate_gated_multiview(
         r.publication_eligible for r in reports
     )
     return GatedTriangulation(
-        replace(joints, publication_eligible=eligible), reports, acquisition
+        replace(joints, publication_eligible=eligible), reports, gate.acquisition
     )

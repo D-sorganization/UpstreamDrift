@@ -45,13 +45,13 @@ pytestmark = pytest.mark.unit
 FPS = 200.0
 FRAMES = 3
 CAM_IDS = ("cam0", "cam1", "cam2", "cam3")
-GATE = LandmarkGate(
-    joint_names=("pelvis", "thorax", "wrist_l", "wrist_r", "club_hosel"),
-    core_joints=("pelvis", "thorax"),
-    club_joints=("club_hosel",),
-    detector_tag="rtmpose_wholebody_coco_clean",
-    coordinate_frame="z_up_rh",
-)
+GATE_FIELDS = {
+    "joint_names": ("pelvis", "thorax", "wrist_l", "wrist_r", "club_hosel"),
+    "core_joints": ("pelvis", "thorax"),
+    "club_joints": ("club_hosel",),
+    "detector_tag": "rtmpose_wholebody_coco_clean",
+    "coordinate_frame": "z_up_rh",
+}
 TRUTH = np.array(
     [[0.0, 0.0, 1.0], [0.0, 0.1, 1.4], [0.3, 0.2, 0.9], [0.4, 0.2, 0.8], [0.6, 0.4, 0]]
 )
@@ -75,6 +75,15 @@ def _receipt(capture: MultiViewCapture) -> AcquisitionReceipt:
 def _registry(capture: MultiViewCapture) -> RigRegistry:
     return RigRegistry(
         (RigRegistration(RIG_ID, tuple(s.camera_id for s in capture.streams)),)
+    )
+
+
+def _gate(capture: MultiViewCapture, **overrides: object) -> LandmarkGate:
+    fields = {**GATE_FIELDS, **overrides}
+    return LandmarkGate(
+        **fields,  # type: ignore[arg-type]
+        acquisition=_receipt(capture),
+        registry=_registry(capture),
     )
 
 
@@ -103,15 +112,13 @@ def _rig(
 def _degraded() -> GatedTriangulation:
     capture, cams, px, conf = _rig()
     conf[1, :, 2:4] = 0.1  # both wrists lost in frame 1: body coverage 0.5
-    gate = dataclasses.replace(GATE, allow_monocular_fallback=True)
+    gate = _gate(capture, allow_monocular_fallback=True)
     return triangulate_gated_multiview(
         capture,
         cams,
         px,
         conf,
         gate,
-        acquisition=_receipt(capture),
-        registry=_registry(capture),
     )
 
 
@@ -145,9 +152,7 @@ def test_clean_take_is_recovered_and_publishable() -> None:
         cams,
         px,
         conf,
-        GATE,
-        acquisition=_receipt(capture),
-        registry=_registry(capture),
+        _gate(capture),
     )
     assert np.allclose(result.joints.positions_m, TRUTH, atol=1e-6)
     assert len(result.reports) == FRAMES
@@ -166,9 +171,7 @@ def test_low_confidence_view_never_reaches_the_solver() -> None:
         cams,
         px,
         conf,
-        GATE,
-        acquisition=_receipt(capture),
-        registry=_registry(capture),
+        _gate(capture),
     )
     assert result.joints.contributing_views[0, 2] == 3
     assert np.allclose(result.joints.positions_m[0, 2], TRUTH[2], atol=1e-6)
@@ -184,9 +187,7 @@ def test_narrow_baseline_distal_joint_is_quarantined() -> None:
         cams,
         px,
         conf,
-        GATE,
-        acquisition=_receipt(capture),
-        registry=_registry(capture),
+        _gate(capture),
     )
     assert np.isnan(result.joints.positions_m[:, 2]).all()
     assert result.joints.ok_mask[:, [0, 1, 3, 4]].all()
@@ -212,9 +213,7 @@ def test_collapse_names_the_frame_and_fails_closed() -> None:
             cams,
             px,
             low_core,
-            GATE,
-            acquisition=_receipt(capture),
-            registry=_registry(capture),
+            _gate(capture),
         )
     conf[1, :, 2:4] = 0.1
     with pytest.raises(TriangulationCoverageCollapseError, match="frame 1"):
@@ -223,9 +222,7 @@ def test_collapse_names_the_frame_and_fails_closed() -> None:
             cams,
             px,
             conf,
-            GATE,
-            acquisition=_receipt(capture),
-            registry=_registry(capture),
+            _gate(capture),
         )
 
 
@@ -240,9 +237,7 @@ def test_solver_rejection_after_the_gate_still_fails_closed() -> None:
             cams,
             core,
             conf,
-            GATE,
-            acquisition=_receipt(capture),
-            registry=_registry(capture),
+            _gate(capture),
             gate_px=200.0,
             max_rms_px=1.0,
         )
@@ -252,9 +247,7 @@ def test_solver_rejection_after_the_gate_still_fails_closed() -> None:
         cams,
         px,
         conf,
-        GATE,
-        acquisition=_receipt(capture),
-        registry=_registry(capture),
+        _gate(capture),
         gate_px=200.0,
         max_rms_px=1.0,
     )
@@ -266,15 +259,13 @@ def test_input_contracts_fail_closed() -> None:
     capture, cams, px, conf = _rig()
 
     def run(pixels=px, confidence=conf, cameras=cams, **changes):
-        gate = dataclasses.replace(GATE, **changes)
+        gate = _gate(capture, **changes)
         return triangulate_gated_multiview(
             capture,
             cameras,
             pixels,
             confidence,
             gate,
-            acquisition=_receipt(capture),
-            registry=_registry(capture),
         )
 
     with pytest.raises(NonFiniteOrBoolInputError, match="coordinate_frame"):
@@ -309,9 +300,7 @@ def test_gated_gate_refuses_a_take_without_an_acquisition_receipt() -> None:
             cams,
             px,
             conf,
-            GATE,
-            acquisition=None,
-            registry=_registry(capture),
+            dataclasses.replace(_gate(capture), acquisition=None),  # type: ignore[arg-type]
         )
 
 
@@ -325,7 +314,5 @@ def test_gated_gate_refuses_a_contaminated_capture_before_gating() -> None:
             cams,
             px,
             conf,
-            GATE,
-            acquisition=_receipt(capture),
-            registry=_registry(capture),
+            _gate(capture),
         )
