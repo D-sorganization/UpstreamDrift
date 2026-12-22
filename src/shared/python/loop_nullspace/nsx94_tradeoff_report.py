@@ -101,6 +101,13 @@ _MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
 # The constructed Millard elbow has only been generated on an OpenSim 4.6 host,
 # so its accounting stays at the reported frame until that host regenerates it.
 _OPENSIM_ACCOUNTING_TORQUES_NM = (_OPENSIM_TORQUE_NM,)
+# The frames each engine's producer sweeps.  The committed accounting must
+# cover exactly these: a dropped NOT_QUALIFIED frame or an invented one is not
+# evidence for that engine.
+_ENGINE_ACCOUNTING_TORQUES_NM = {
+    "opensim": _OPENSIM_ACCOUNTING_TORQUES_NM,
+    "myosuite": _MYOSUITE_ACCOUNTING_TORQUES_NM,
+}
 _NOISE_TRACE = "joint_torque_noise_variance_N2m2"
 _STIFFNESS_TRACE = "joint_stiffness_trace_Nm_per_rad"
 _ACCOUNTING_STATUSES = frozenset({"COMPUTED", "NOT_QUALIFIED"})
@@ -452,9 +459,10 @@ def _validate_accounting_row(engine: str, row: object) -> float:
 def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     """Each engine flags every frame it swept, qualified or not.
 
-    Postcondition: the rows name distinct positive net torques, a
-    ``NOT_QUALIFIED`` row carries its reasons, and the entry's own traces come
-    from a ``COMPUTED`` frame.
+    Postcondition: the rows name exactly the frames the engine's producer
+    sweeps, each at a distinct positive net torque, a ``NOT_QUALIFIED`` row
+    carries its reasons, and the entry's own traces come from a ``COMPUTED``
+    frame.
     """
     engine = str(entry.get("engine"))
     rows = entry.get("frame_accounting")
@@ -463,6 +471,9 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     torques = [_validate_accounting_row(engine, row) for row in rows]
     if len(set(torques)) != len(torques):
         raise ValueError(f"{engine}: frame_accounting repeats a net torque")
+    declared = _ENGINE_ACCOUNTING_TORQUES_NM.get(engine)
+    if declared is None:
+        raise ValueError(f"{engine}: no swept frames are declared for this engine")
     computed = {
         torque
         for torque, row in zip(torques, rows, strict=True)
@@ -475,6 +486,11 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
     if reported not in computed:
         raise ValueError(
             f"{engine}: the reported net_torque_N_m must appear as a COMPUTED frame"
+        )
+    if set(torques) != set(declared):
+        raise ValueError(
+            f"{engine}: frame_accounting must cover exactly the swept frames "
+            f"{sorted(declared)}, got {sorted(torques)}"
         )
 
 
