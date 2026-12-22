@@ -51,6 +51,7 @@ class RecordingResult:
 
     @property
     def ok(self) -> bool:
+        """Whether the recorder exited cleanly after writing some bytes."""
         return self.returncode == 0 and self.bytes_written > 0
 
 
@@ -59,7 +60,6 @@ class Recorder(Protocol):
 
     def bytes_written(self) -> int:
         """Bytes on disk so far (0 until the device delivers frames)."""
-        ...
 
     def start(
         self,
@@ -69,15 +69,14 @@ class Recorder(Protocol):
         path: Path,
         *,
         live_preview: Path | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Open the device and begin writing the take to ``path``."""
 
     def signal_stop(self) -> None:
         """Ask the recorder to finish; returns immediately."""
-        ...
 
     def stop(self) -> RecordingResult:
         """Wait for the recorder to finish and report."""
-        ...
 
 
 def require_pnp_instance_id(camera_instance_id: str) -> None:
@@ -130,6 +129,7 @@ class LiveOptions:
     stop_file: Path | None = None
 
     def preview_path(self, view: str) -> Path | None:
+        """Snapshot path for ``view``, or None when no preview dir is set."""
         if self.live_preview_dir is None:
             return None
         return self.live_preview_dir / f"{view}.jpg"
@@ -206,6 +206,7 @@ class NullRecorder:
     """Records nothing; useful for dry runs and tests."""
 
     def bytes_written(self) -> int:
+        """Nothing is ever written, so this is always 0."""
         return 0
 
     def __init__(self) -> None:
@@ -223,13 +224,16 @@ class NullRecorder:
         *,
         live_preview: Path | None = None,
     ) -> None:
+        """Remember the take this recorder pretends to write."""
         self._identity, self._path = identity, path
         self.live_preview = live_preview
 
     def signal_stop(self) -> None:
+        """Mark the take as asked to stop."""
         self.signalled = True
 
     def stop(self) -> RecordingResult:
+        """Report an empty take; refuses to run before ``start``."""
         if self._identity is None or self._path is None:
             raise StateError("stop() before start()")
         result = RecordingResult(self._identity, self._path, 0, 0)
@@ -268,6 +272,7 @@ class FfmpegStreamCopyRecorder:
         *,
         live_preview: Path | None = None,
     ) -> None:
+        """Spawn ffmpeg for one take; refuses to start twice."""
         import subprocess
 
         if self._stack is not None:
@@ -320,10 +325,12 @@ class FfmpegStreamCopyRecorder:
         return (err or "")[-STDERR_TAIL_CHARS:].strip()
 
     def bytes_written(self) -> int:
+        """Size of the take file on disk so far, or 0 before it exists."""
         path = self._path
         return path.stat().st_size if path is not None and path.exists() else 0
 
     def stop(self) -> RecordingResult:
+        """Stop ffmpeg, reap it and report what landed on disk."""
         if self._stack is None or self._identity is None or self._path is None:
             raise StateError("stop() before start()")
         self.signal_stop()
