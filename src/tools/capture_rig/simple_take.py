@@ -282,10 +282,9 @@ class SimpleTakeController:
         streamed, self.streaming = self.streaming, False
         media = self._media()
         error = self._refusal(code, streamed, take, media)
-        if error is not None:
-            self._refuse(panel, error)
+        if error is not None or media is None:
+            self._refuse(panel, error or TAKE_SESSION_MOVED)
             return
-        assert media is not None  # `_refusal` cleared any missing or moved session
         try:
             save_capture_record(take.session, take.record)
         except (OSError, ValueError, TypeError):
