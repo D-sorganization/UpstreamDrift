@@ -18,7 +18,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.requires_jaxsim]
 
 
 def test_live_jaxsim_canonical_state_roundtrip_non_identity_rotation() -> None:
-    pytest.importorskip("jaxsim")
+    # tests/fixtures/jaxsim is a namespace package, so importorskip("jaxsim")
+    # would succeed without the distribution and the backend would then raise.
+    pytest.importorskip("jaxsim.api")
 
     backend = JaxSimBackend()
     backend.load_from_path(str(SINGLE_LINK_SDF))
