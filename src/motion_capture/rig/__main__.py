@@ -512,6 +512,12 @@ def cmd_record(
         raise SystemExit(f"--repeat must be >= 1, got {args.repeat}")
     if args.pause < 0:
         raise SystemExit(f"--pause must be >= 0, got {args.pause}")
+    if args.stop_file is not None:
+        # A stop left by an interrupted take must not end this one at its
+        # first poll. Clear it before anything can start, never after: the
+        # clock honours any stop file it finds, so a request written from
+        # here on (during warm-up) is a live one.
+        args.stop_file.unlink(missing_ok=True)
 
     plan = _load_plan(args)
     if args.wrist_imu:

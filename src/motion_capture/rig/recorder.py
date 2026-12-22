@@ -358,12 +358,15 @@ STOP_POLL_S = 0.1
 def _run_clock(
     duration_s: float, stop_file: Path | None, sleep: Callable[[float], None]
 ) -> None:
-    """Sleep out the take; with a stop file, poll for it and return early."""
+    """Sleep out the take; with a stop file, poll for it and return early.
+
+    A stop file already present when the clock starts is honoured, not
+    discarded: it was requested during start-up (warm-up), and callers clear
+    a file left by an interrupted take before launching the recorder.
+    """
     if stop_file is None:
         sleep(duration_s)
         return
-    if stop_file.exists():  # stale from an interrupted take
-        stop_file.unlink()
     slept = 0.0
     while slept < duration_s and not stop_file.exists():
         step = min(STOP_POLL_S, duration_s - slept)
@@ -395,8 +398,8 @@ def record_all(
     ``warmup_s``; the bundle reports them as short or empty.
     Precondition: ``device_refs`` maps every plan view to a DirectShow device ref.
     With ``live.stop_file`` the clock polls for that file and ends the take
-    early when it appears (the file is removed); ``live.live_preview_dir``
-    gives every recorder a snapshot path.
+    early when it appears, including one written during warm-up (the file is
+    removed); ``live.live_preview_dir`` gives every recorder a snapshot path.
     """
     require(duration_s > 0, "duration_s must be positive", duration_s)
     require(warmup_s >= 0, "warmup_s must be non-negative", warmup_s)

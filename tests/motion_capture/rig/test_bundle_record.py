@@ -329,6 +329,50 @@ def test_record_all_starts_the_clock_once_every_recorder_streams(
     assert slept == [0.25, 0.25, 10.0]
 
 
+def test_run_clock_honours_a_stop_requested_before_the_clock_starts(
+    tmp_path: Path,
+) -> None:
+    from src.motion_capture.rig.recorder import _run_clock
+
+    stop = tmp_path / ".stop"
+    stop.write_text("stop", encoding="utf-8")
+    slept: list[float] = []
+
+    _run_clock(10.0, stop, slept.append)
+
+    assert slept == []  # requested during start-up: the clock must not run
+    assert not stop.exists()  # consumed, so the next take is not stopped at once
+
+
+def test_record_all_keeps_a_stop_requested_during_warm_up(tmp_path: Path) -> None:
+    from src.motion_capture.rig.recorder import LiveOptions, NullRecorder, record_all
+
+    stop = tmp_path / ".stop"
+    slept: list[float] = []
+    requested = False
+
+    def sleep(seconds: float) -> None:
+        nonlocal requested
+        slept.append(seconds)
+        if not requested and sum(slept) >= 0.5:
+            requested = True  # the operator pressed Stop while REC was starting
+            stop.write_text("stop", encoding="utf-8")
+
+    record_all(
+        _plan(),
+        {"face_on": "r1", "down_line": "r2"},
+        600.0,
+        tmp_path,
+        NullRecorder,
+        warmup_s=2.0,
+        sleep=sleep,
+        live=LiveOptions(stop_file=stop),
+    )
+
+    assert sum(slept) < 3.0  # the warm-up only; the 600 s take never ran
+    assert not stop.exists()
+
+
 def test_failed_recorder_keeps_ffmpeg_last_words_as_the_reason(tmp_path: Path) -> None:
     plan = _plan()
     results = _results(
