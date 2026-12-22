@@ -83,14 +83,17 @@ class CandidateSession:
 
     @property
     def frame_count(self) -> int:
+        """Number of time samples in the session."""
         return int(len(self.time_s))
 
     @property
     def duration_s(self) -> float:
+        """Elapsed time between first and last sample, in seconds."""
         return float(self.time_s[-1] - self.time_s[0]) if len(self.time_s) > 1 else 0.0
 
     @property
     def engine(self) -> str:
+        """Physics engine named in the candidate metadata."""
         meta = self.candidate.metadata
         return meta.engine
 
@@ -111,10 +114,12 @@ class CandidateSession:
 
     @property
     def supports_tangent_velocities(self) -> bool:
+        """True when tangent-space velocities are present."""
         return self.v is not None
 
     @property
     def supports_markers(self) -> bool:
+        """True when model marker positions are present."""
         markers = self.candidate.markers
         return markers.model_markers_m is not None
 
