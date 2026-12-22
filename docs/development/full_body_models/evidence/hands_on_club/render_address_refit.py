@@ -101,6 +101,7 @@ def _down_the_line(spec: dict, q: np.ndarray, out_path: str) -> dict:
 
 
 def main(bundle_path: str, out_path: str, line_path: str | None = None) -> None:
+    """Render the address rows, save the stills and print the read-out as JSON."""
     bundle = np.load(bundle_path, allow_pickle=True)
     spec = json.loads(bytes(bundle["spec"]))
     order = list(spec["coordinate_order"])
