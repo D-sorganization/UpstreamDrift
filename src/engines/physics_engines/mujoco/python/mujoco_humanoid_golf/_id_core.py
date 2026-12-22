@@ -15,6 +15,28 @@ from .kinematic_forces import KinematicForceAnalyzer
 logger = get_logger(__name__)
 
 
+def _validate_state(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    qacc: np.ndarray,
+) -> None:
+    """Raise ValueError if a state vector is missing or has the wrong length."""
+    if qpos is None:
+        raise ValueError("qpos must be provided")
+    if qvel is None:
+        raise ValueError("qvel must be provided")
+    if qacc is None:
+        raise ValueError("qacc must be provided")
+    if len(qpos) != model.nq:
+        raise ValueError(f"qpos must have length nq={model.nq}, got {len(qpos)}")
+    if len(qvel) != model.nv or len(qacc) != model.nv:
+        raise ValueError(
+            f"qvel and qacc must have length nv={model.nv}, "
+            f"got {len(qvel)} and {len(qacc)}"
+        )
+
+
 class InverseDynamicsSolver(_InverseDynamicsSolverMixin):
     """Solve inverse dynamics for golf swing models.
 
@@ -105,21 +127,7 @@ class InverseDynamicsSolver(_InverseDynamicsSolverMixin):
             ValueError: If an input is missing or has the wrong length.
         """
         # Set state (Thread-Safe: use private data)
-        if not (qpos is not None):
-            raise ValueError("qpos must be provided")
-        if not (qvel is not None):
-            raise ValueError("qvel must be provided")
-        if not (qacc is not None):
-            raise ValueError("qacc must be provided")
-        if len(qpos) != self.model.nq:
-            raise ValueError(
-                f"qpos must have length nq={self.model.nq}, got {len(qpos)}"
-            )
-        if len(qvel) != self.model.nv or len(qacc) != self.model.nv:
-            raise ValueError(
-                f"qvel and qacc must have length nv={self.model.nv}, "
-                f"got {len(qvel)} and {len(qacc)}"
-            )
+        _validate_state(self.model, qpos, qvel, qacc)
         applied = np.zeros(self.model.nv)
         if external_forces is not None:
             applied = np.asarray(external_forces, dtype=np.float64)
@@ -242,21 +250,7 @@ class RecursiveNewtonEuler:
         Returns:
             Joint torques [nv], equal to ``M(q) qacc + C(q, qvel) qvel + g(q)``.
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
-        if qvel is None:
-            raise ValueError("qvel must be provided")
-        if qacc is None:
-            raise ValueError("qacc must be provided")
-        if len(qpos) != self.model.nq:
-            raise ValueError(
-                f"qpos must have length nq={self.model.nq}, got {len(qpos)}"
-            )
-        if len(qvel) != self.model.nv or len(qacc) != self.model.nv:
-            raise ValueError(
-                f"qvel and qacc must have length nv={self.model.nv}, "
-                f"got {len(qvel)} and {len(qacc)}"
-            )
+        _validate_state(self.model, qpos, qvel, qacc)
 
         self.data.qpos[:] = qpos
         self.data.qvel[:] = qvel
