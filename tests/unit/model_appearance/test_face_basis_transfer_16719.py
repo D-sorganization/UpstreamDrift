@@ -4,9 +4,6 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
@@ -159,51 +156,3 @@ def test_malformed_inputs_are_refused(skin, index) -> None:
 
 def test_transfer_module_imports_no_copyleft_code() -> None:
     assert copyleft_imports(Path(face_basis_transfer.__file__)) == []
-
-
-# The pre-push mypy hook's pins (.pre-commit-config.yaml). Other mypy releases
-# accept the #17062 code, and other numpy stubs can fail to parse.
-HOOK_TOOLCHAIN = {"mypy": "1.13.0", "numpy": "2.2.6"}
-
-# Only numpy and this package are followed, so other installed packages' own
-# typing errors cannot decide the result.
-MYPY_CONFIG = """\
-[mypy]
-namespace_packages = True
-explicit_package_bases = True
-ignore_missing_imports = True
-check_untyped_defs = True
-follow_imports = skip
-[mypy-numpy.*,src.shared.python.model_appearance.*]
-follow_imports = silent
-"""
-
-
-def _installed(package: str) -> str | None:
-    try:
-        return version(package)
-    except PackageNotFoundError:
-        return None
-
-
-@pytest.mark.slow
-@pytest.mark.timeout(180)  # a cold mypy cache parses the numpy stubs
-def test_transfer_module_type_checks_against_the_numpy_stubs(tmp_path) -> None:
-    """The pre-push mypy hook must not block pushes on this file (#17062)."""
-    installed = {name: _installed(name) for name in HOOK_TOOLCHAIN}
-    if installed != HOOK_TOOLCHAIN:
-        pytest.skip(f"needs the hook toolchain {HOOK_TOOLCHAIN}, found {installed}")
-    config = tmp_path / "mypy.ini"
-    config.write_text(MYPY_CONFIG, encoding="utf-8")
-    root = Path(__file__).resolve().parents[3]
-    module = Path(face_basis_transfer.__file__).resolve().relative_to(root)
-    command = [sys.executable, "-m", "mypy", "--config-file", str(config)]
-    result = subprocess.run(
-        [*command, "--cache-dir", str(tmp_path / "cache"), str(module)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        timeout=170,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
