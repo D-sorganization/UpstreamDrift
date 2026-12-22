@@ -268,7 +268,6 @@ def test_missing_pydrake_fails_closed_without_polluting_sys_modules() -> None:
     """A mock in ``sys.modules`` is refused (patch.dict cleans up afterwards)."""
     from unittest.mock import MagicMock, patch
 
-    import_real_engine("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )
