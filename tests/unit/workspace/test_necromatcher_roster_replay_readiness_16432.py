@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from collections import deque
 from collections.abc import Sequence as AbcSequence
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from src.shared.python.workspace.necromatcher_roster_replay_readiness import (
     ReplayCompatibilityError,
     RosterHonestyContractError,
     RosterReplayReadinessError,
+    RosterReplayReadinessReceiptV1,
     evaluate_golfer_replay_compatibility,
     evaluate_roster_replay_readiness,
 )
@@ -134,8 +136,15 @@ def test_ac05_rejects_bool_nan_empty_sha_and_local_paths() -> None:
     bad_nan.lead_grip_error_m[3] = np.nan
     with pytest.raises(RosterReplayReadinessError, match="finite"):
         ev(slot, bad_nan)
-    with pytest.raises(RosterReplayReadinessError, match="empty|sha256"):
-        ev(rep(slot, physics_sha256_before=EMPTY_SHA), clip)
+    with pytest.raises(RosterReplayReadinessError, match="empty"):
+        ev(
+            rep(
+                slot,
+                physics_sha256_before=EMPTY_SHA,
+                physics_sha256_after=EMPTY_SHA,
+            ),
+            clip,
+        )
     with pytest.raises(RosterReplayReadinessError, match="path"):
         ev(rep(slot, manifest_rel_path=r"C:\Users\dev\m.json"), clip)
 
@@ -823,3 +832,206 @@ def test_clip_id_must_be_a_plain_nonempty_token(bad_clip_id: str) -> None:
     clip = dataclasses.replace(_make_replay_clip(), clip_id=bad_clip_id)
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, clip)
+
+
+# --- exact-head review 6466302887 (2026-12-22), blocking findings B1-B4 ---
+
+
+def _receipt(
+    clip: KinematicReplayClipV1, slot: GolferPeriodSlotV1 | None = None
+) -> str:
+    """Return the roster receipt hash for one slot/clip pair (probe mode)."""
+    slot = _make_slot(0) if slot is None else slot
+    return evaluate_roster_replay_readiness(
+        [slot], {slot.golfer_slug: clip}, require_full_roster=False
+    ).receipt_sha256
+
+
+def test_b1_historical_era_decades_are_representable() -> None:
+    """#16432 lists Bobby Jones with 1920s-1930s attire, so 1920/1930/1940 are real eras."""
+    for era in (1920, 1930, 1940):
+        slot = dataclasses.replace(_make_slot(0), era_decade=era)
+        verdict = evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+        assert verdict.compatible is True
+    with pytest.raises(RosterReplayReadinessError, match="era"):
+        evaluate_golfer_replay_compatibility(
+            dataclasses.replace(_make_slot(0), era_decade=1945),
+            _make_replay_clip(nq=52),
+        )
+
+
+def test_b2_receipt_binds_every_validated_clip_field() -> None:
+    """A receipt transplanted onto a different replay must not match.
+
+    The receipt hashed only (slug, wave, clip_id, compatible) and the three
+    maxima, so clips differing in ``qpos``/``times_s``/grip arrays, joint
+    limits, phase indices or a mirror-verified handedness shared one receipt.
+    """
+    base = _make_replay_clip(nq=52)
+    honest = _receipt(base)
+    qpos = base.qpos.copy()
+    qpos[5, 10] = 0.1
+    times = base.times_s.copy()
+    times[5] += 0.001
+    lead = base.lead_grip_error_m.copy()
+    lead[0] = 0.0045
+    trail = base.trail_grip_error_m.copy()
+    trail[0] = 0.0045
+    gap = base.inter_hand_gap_m.copy()
+    gap[0] = 0.10
+    variants = {
+        "qpos": _make_clip({"qpos": qpos}),
+        "times_s": _make_clip({"times_s": times}),
+        "lead_grip": _make_clip({"lead_grip_error_m": lead}),
+        "trail_grip": _make_clip({"trail_grip_error_m": trail}),
+        "inter_hand_gap": _make_clip({"inter_hand_gap_m": gap}),
+        "joint_limits": _make_clip(
+            {"jnt_min_rad": np.full(45, -1.4), "jnt_max_rad": np.full(45, 1.4)}
+        ),
+        "phase_indices": _make_clip({"phase_indices": (0, 8, 14, 20, 29)}),
+        "mirrored_handedness": _make_clip(
+            {"handedness": "left_handed", "mirrored_retarget_verified": True}
+        ),
+    }
+    seen = {honest}
+    for label, variant in variants.items():
+        got = _receipt(variant)
+        assert got not in seen, f"{label} is not bound into receipt_sha256"
+        seen.add(got)
+
+
+def test_b3_numpy_scalars_are_accepted_by_both_entry_points() -> None:
+    """``_req_f64`` accepts np.float32/np.int64, so the receipt path must too."""
+    slot = dataclasses.replace(
+        _make_slot(0),
+        stature_m=cast(Any, np.float32(1.75)),
+        total_mass_kg=cast(Any, np.int64(77)),
+    )
+    clip = _make_replay_clip(nq=52)
+    assert evaluate_golfer_replay_compatibility(slot, clip).compatible is True
+    receipt = evaluate_roster_replay_readiness(
+        [slot], {slot.golfer_slug: clip}, require_full_roster=False
+    )
+    plain = dataclasses.replace(_make_slot(0), stature_m=1.75, total_mass_kg=77)
+    assert receipt.ready is True
+    assert (
+        receipt.receipt_sha256
+        == evaluate_roster_replay_readiness(
+            [plain], {plain.golfer_slug: clip}, require_full_roster=False
+        ).receipt_sha256
+    )
+
+
+def test_b4_roster_refuses_duplicate_slug() -> None:
+    first = _make_slot(0)
+    dup = dataclasses.replace(_make_slot(1), golfer_slug=first.golfer_slug)
+    clips = {first.golfer_slug: _make_replay_clip(nq=first.expected_nq)}
+    with pytest.raises(RosterReplayReadinessError, match="duplicate"):
+        evaluate_roster_replay_readiness([first, dup], clips, require_full_roster=False)
+
+
+def test_b4_rejects_short_time_span() -> None:
+    clip = _make_clip({"times_s": np.linspace(0.0, 1.0, 30)})
+    with pytest.raises(ReplayCompatibilityError, match="times_s"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+def test_b4_rejects_pelvis_height_outside_band() -> None:
+    qpos = _make_replay_clip(nq=52).qpos.copy()
+    qpos[0, 2] = 0.40
+    with pytest.raises(ReplayCompatibilityError, match="pelvis"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), _make_clip({"qpos": qpos}))
+
+
+def test_b4_rejects_fewer_than_25_frames() -> None:
+    base = _make_replay_clip(nq=52)
+    n = 24
+    clip = dataclasses.replace(
+        base,
+        times_s=np.linspace(0.0, 1.5, n),
+        qpos=base.qpos[:n],
+        lead_grip_error_m=base.lead_grip_error_m[:n],
+        trail_grip_error_m=base.trail_grip_error_m[:n],
+        inter_hand_gap_m=base.inter_hand_gap_m[:n],
+        phase_indices=(0, 6, 12, 18, 23),
+    )
+    with pytest.raises(ReplayCompatibilityError, match="trajectory length"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+def test_b4_rejects_inter_hand_gap_outside_band() -> None:
+    gap = _make_replay_clip(nq=52).inter_hand_gap_m.copy()
+    gap[5] = 0.02
+    with pytest.raises(ReplayCompatibilityError, match="inter_hand_gap"):
+        evaluate_golfer_replay_compatibility(
+            _make_slot(0), _make_clip({"inter_hand_gap_m": gap})
+        )
+
+
+def test_b4_rejects_joint_position_beyond_limits() -> None:
+    qpos = _make_replay_clip(nq=52).qpos.copy()
+    qpos[3, 8] = 2.0
+    with pytest.raises(ReplayCompatibilityError, match="joint limit"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), _make_clip({"qpos": qpos}))
+
+
+def test_b4_rejects_lead_grip_over_limit() -> None:
+    lead = _make_replay_clip(nq=52).lead_grip_error_m.copy()
+    lead[3] = 0.02
+    with pytest.raises(ReplayCompatibilityError, match="lead_grip"):
+        evaluate_golfer_replay_compatibility(
+            _make_slot(0), _make_clip({"lead_grip_error_m": lead})
+        )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (0.0, 0.3, 0.7),
+        (0.5, 0.7, 1.2),
+        (0.5, 0.8, 1.0),
+    ],
+    ids=["d0-collapse", "d1-collapse", "d2-collapse"],
+)
+def test_b4_phase_collapse_thresholds_are_each_load_bearing(
+    rows: tuple[float, float, float],
+) -> None:
+    qpos = _make_replay_clip(nq=52).qpos.copy()
+    for frame, value in zip((8, 14, 29), rows, strict=True):
+        qpos[frame, 7:11] = 0.0
+        qpos[frame, 7] = value
+    with pytest.raises(ReplayCompatibilityError, match="phase collapse"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), _make_clip({"qpos": qpos}))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_b4_non_finite_slot_scalars_match_the_finite_message(bad: float) -> None:
+    slot = _with(_make_slot(0), stature_m=bad)
+    with pytest.raises(RosterReplayReadinessError, match="must be finite"):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_b4_inertia_authority_is_enforced() -> None:
+    slot = _with(_make_slot(0), inertia_authority="de_leva_1996_table5")
+    with pytest.raises(RosterHonestyContractError, match="inertia_authority"):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_b4_receipt_refuses_non_mapping_wave_counts() -> None:
+    bad: Any = None
+    with pytest.raises(RosterReplayReadinessError):
+        RosterReplayReadinessReceiptV1("v/1", True, 1, bad, (), "0" * 64)
+
+
+def test_b4_receipt_normalizes_negative_zero_in_arrays() -> None:
+    base = _make_replay_clip(nq=52)
+    neg = base.times_s.copy()
+    neg[0] = -0.0
+    assert np.signbit(neg[0])
+    assert _receipt(dataclasses.replace(base, times_s=neg)) == _receipt(base)
+
+
+def test_b4_req_f64_normalizes_negative_zero() -> None:
+    import src.shared.python.workspace.necromatcher_roster_replay_readiness as mod
+
+    assert math.copysign(1.0, mod._req_f64(-0.0, "x", -1.0, 1.0)) == 1.0

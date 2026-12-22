@@ -30,6 +30,9 @@ ALLOWED_MASS_PROVENANCE: frozenset[str] = frozenset(
 ALLOWED_PROVENANCE_BADGES: frozenset[str] = frozenset(
     {"observed", "derived", "model_scenario"}
 )
+# ``_req_f64`` accepts NumPy scalars, but ``json.dumps`` cannot serialize
+# them, so these fields are normalized to ``float`` before receipt hashing.
+_SLOT_FLOAT_FIELDS: frozenset[str] = frozenset({"stature_m", "total_mass_kg"})
 _SLOT_STR_FIELDS: tuple[str, ...] = (
     "golfer_slug",
     "wave_id",
@@ -49,7 +52,9 @@ _CLIP_STR_FIELDS: tuple[str, ...] = (
     "units",
     "handedness",
 )
-_ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
+# Issue #16432 spans Bobby Jones (1920s-1930s period attire) through modern
+# tour players, so the accepted decades run contiguously from 1920.
+_ERAS: frozenset[int] = frozenset(range(1920, 2030, 10))
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -137,7 +142,13 @@ class SlotReplayVerdictV1:
 
 @dataclass(frozen=True, slots=True)
 class RosterReplayReadinessReceiptV1:
-    """Deterministic readiness receipt for a NecroMatcher golfer roster."""
+    """Deterministic readiness receipt for a NecroMatcher golfer roster.
+
+    The receipt is not self-verifying and carries no signature: any caller can
+    construct one with arbitrary field values. A consumer must recompute
+    ``receipt_sha256`` from the evaluated inputs (slots, clips, the module's
+    validation rules) before trusting a receipt it did not build.
+    """
 
     schema_version: str
     ready: bool
@@ -148,9 +159,13 @@ class RosterReplayReadinessReceiptV1:
 
     def __post_init__(self) -> None:
         """Seal ``wave_counts`` so a sealed receipt cannot be mutated."""
-        object.__setattr__(
-            self, "wave_counts", MappingProxyType(dict(self.wave_counts))
-        )
+        try:
+            counts = dict(self.wave_counts)
+        except (TypeError, ValueError) as exc:
+            raise RosterReplayReadinessError(
+                "wave_counts must be a mapping of wave id to count"
+            ) from exc
+        object.__setattr__(self, "wave_counts", MappingProxyType(counts))
 
     def to_dict(self) -> dict[str, object]:
         """Serialize receipt to a JSON-compatible dictionary."""
@@ -182,7 +197,11 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
         f = float(val)
     except OverflowError as exc:
         raise RosterReplayReadinessError(f"{name} out of float range") from exc
-    _req(math.isfinite(f) and lo <= f <= hi, f"{name} not finite in [{lo}, {hi}]")
+    # Keep the two guards separate: with finite bounds a chained
+    # ``lo <= f <= hi`` already rejects NaN/inf, so a combined condition would
+    # make the finiteness check an unkillable mutant.
+    _req(math.isfinite(f), f"{name} must be finite")
+    _req(lo <= f <= hi, f"{name} not in [{lo}, {hi}]")
     return 0.0 if f == 0.0 else f
 
 
@@ -351,7 +370,7 @@ def evaluate_golfer_replay_compatibility(
     """Verify kinematic replay compatibility and physics/honesty invariants."""
     try:
         _validate_slot(slot)
-        return _evaluate_clip_for_valid_slot(slot, clip)
+        return _evaluate_clip_for_valid_slot(slot, clip)[0]
     except RosterReplayReadinessError:
         raise
     except Exception as exc:
@@ -362,10 +381,78 @@ def evaluate_golfer_replay_compatibility(
         ) from exc
 
 
+def _canonical_slot_provenance(s: GolferPeriodSlotV1) -> tuple[object, ...]:
+    """Return every validated slot field as a JSON-safe, hash-stable value.
+
+    ``_req_f64`` accepts ``np.float32``/``np.int64``, but ``json.dumps``
+    cannot serialize NumPy scalars, so the float fields are normalized to
+    ``float``. Deriving the tuple from the dataclass fields keeps a hand-picked
+    subset from silently leaving a validated field unbound.
+    """
+    out: list[object] = []
+    for field in dataclasses.fields(GolferPeriodSlotV1):
+        val = getattr(s, field.name)
+        out.append(float(val) if field.name in _SLOT_FLOAT_FIELDS else val)
+    return tuple(out)
+
+
+def _clip_hash_material(
+    clip: KinematicReplayClipV1,
+    *,
+    times_s: np.ndarray,
+    qpos: np.ndarray,
+    jnt_min_rad: np.ndarray,
+    jnt_max_rad: np.ndarray,
+    lead_grip_error_m: np.ndarray,
+    trail_grip_error_m: np.ndarray,
+    inter_hand_gap_m: np.ndarray,
+) -> bytes:
+    """Return a canonical encoding of every validated clip field.
+
+    A receipt that hashed only the verdict maxima and
+    ``(slug, wave, clip_id, compatible)`` could be transplanted onto a
+    different replay: two clips with different ``qpos``/``times_s``, or a
+    mirror-verified left-handed clip on a right-handed slot, shared one
+    receipt. Arrays here are the validated float64 copies (already
+    ``-0.0``-normalized); every part is length-prefixed so the concatenation
+    is unambiguous.
+    """
+    scalars = {
+        "clip_id": clip.clip_id,
+        "frame_id": clip.frame_id,
+        "units": clip.units,
+        "handedness": clip.handedness,
+        "mirrored_retarget_verified": bool(clip.mirrored_retarget_verified),
+        "phase_indices": list(clip.phase_indices),
+    }
+    parts: list[bytes] = [
+        json.dumps(scalars, sort_keys=True, separators=(",", ":")).encode()
+    ]
+    for name, arr in (
+        ("times_s", times_s),
+        ("qpos", qpos),
+        ("jnt_min_rad", jnt_min_rad),
+        ("jnt_max_rad", jnt_max_rad),
+        ("lead_grip_error_m", lead_grip_error_m),
+        ("trail_grip_error_m", trail_grip_error_m),
+        ("inter_hand_gap_m", inter_hand_gap_m),
+    ):
+        data = np.ascontiguousarray(arr, dtype="<f8").tobytes()
+        parts.append(name.encode())
+        parts.append(repr(tuple(arr.shape)).encode())
+        parts.append(len(data).to_bytes(8, "little"))
+        parts.append(data)
+    return b"".join(parts)
+
+
 def _evaluate_clip_for_valid_slot(
     slot: GolferPeriodSlotV1, clip: KinematicReplayClipV1
-) -> SlotReplayVerdictV1:
-    """Evaluate a clip whose slot already passed ``_validate_slot`` (DRY roster path)."""
+) -> tuple[SlotReplayVerdictV1, bytes]:
+    """Evaluate a validated slot/clip pair and return its verdict and hash material.
+
+    Shared by both public entry points (DRY roster path); the roster binds the
+    returned material into ``receipt_sha256``.
+    """
     _req(isinstance(clip, KinematicReplayClipV1), "clip must be KinematicReplayClipV1")
     for field in _CLIP_STR_FIELDS:
         _req(isinstance(getattr(clip, field), str), f"{field} must be str")
@@ -432,9 +519,20 @@ def _evaluate_clip_for_valid_slot(
     _req_c(norms_finite and d0 >= 0.40 and d1 >= 0.25 and d2 >= 0.60, "phase collapse")
     q_e, c_e = 0.0 if q_err == 0.0 else q_err, 0.0 if clamp == 0.0 else clamp
     g_e = float(max(np.max(lead), np.max(trail)))
-    return SlotReplayVerdictV1(
+    verdict = SlotReplayVerdictV1(
         slot.golfer_slug, slot.wave_id, clip.clip_id, True, q_e, c_e, g_e
     )
+    material = _clip_hash_material(
+        clip,
+        times_s=ts,
+        qpos=q,
+        jnt_min_rad=jmin,
+        jnt_max_rad=jmax,
+        lead_grip_error_m=lead,
+        trail_grip_error_m=trail,
+        inter_hand_gap_m=gap,
+    )
+    return verdict, material
 
 
 def evaluate_roster_replay_readiness(
@@ -500,13 +598,15 @@ def _evaluate_roster_replay_readiness_impl(
     seen: set[str] = set()
     waves: dict[str, int] = {"wave_a": 0, "wave_b": 0, "wave_c": 0}
     verdicts: list[SlotReplayVerdictV1] = []
+    clip_materials: list[bytes] = []
     for s in slot_list:
         _validate_slot(s)
         _req(s.golfer_slug not in seen, f"duplicate golfer_slug: {s.golfer_slug}")
         seen.add(s.golfer_slug)
         _req_c(s.golfer_slug in clips_snapshot, f"missing clip for {s.golfer_slug}")
-        v = _evaluate_clip_for_valid_slot(s, clips_snapshot[s.golfer_slug])
+        v, material = _evaluate_clip_for_valid_slot(s, clips_snapshot[s.golfer_slug])
         verdicts.append(v)
+        clip_materials.append(material)
         waves[s.wave_id] += 1
     _req(
         not require_full_roster or set(clips_snapshot) == seen,
@@ -526,14 +626,16 @@ def _evaluate_roster_replay_readiness_impl(
     # path, stature, mass or uncertainty note are different records and must
     # not share a receipt. Deriving the tuple from the dataclass fields keeps
     # a hand-picked subset from silently leaving a validated field unbound.
-    slot_fields = tuple(f.name for f in dataclasses.fields(GolferPeriodSlotV1))
-    provenance = [tuple(getattr(s, name) for name in slot_fields) for s in slot_list]
+    provenance = [_canonical_slot_provenance(s) for s in slot_list]
     raw = json.dumps(
         {"s": SCHEMA_VERSION, "w": waves, "v": rows, "p": provenance},
         separators=(",", ":"),
     )
     h = hashlib.sha256(raw.encode())
-    for v in verdicts:
+    for v, material in zip(verdicts, clip_materials, strict=True):
+        # Bind the replay itself, not only its verdict: a clip swapped under
+        # an unchanged receipt would otherwise go unnoticed.
+        h.update(material)
         vals = [v.max_quat_norm_error, v.max_joint_clamped_fraction, v.max_grip_error_m]
         h.update(np.array(vals, dtype="<f8").tobytes())
     ok, vt, hx = all(v.compatible for v in verdicts), tuple(verdicts), h.hexdigest()
