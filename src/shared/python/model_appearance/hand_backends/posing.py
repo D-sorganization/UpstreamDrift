@@ -31,7 +31,11 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from .tapered_grip import TaperedGripProfile, tapered_grip_distance
+from .tapered_grip import (
+    TaperedGripProfile,
+    tapered_grip_distance,
+    tapered_grip_radius,
+)
 
 Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -176,6 +180,45 @@ def cylinder_distance(
         """Signed distance to the linear-tapered infinite cylinder."""
         radius = radius_m + taper * points[:, 2]
         return (np.hypot(points[:, 0], points[:, 1]) - radius) / slant
+
+    return distance
+
+
+def tapered_grip_obstacle(
+    profile: TaperedGripProfile,
+    radius_m: float,
+    below_butt_m: float,
+) -> ObstacleDistance:
+    """Distance to the tapered grip with butt cap in a hand's build frame.
+
+    The frame is :func:`cylinder_distance`'s: ``+z`` runs from the butt toward
+    the club head, the hand origin sits ``below_butt_m`` below the butt, and the
+    grip is ``radius_m`` there. Below the cap edge this is exactly
+    ``cylinder_distance(radius_m, taper)`` with the profile's taper; above it
+    the cap's flare is added. The profile is anchored to ``radius_m`` so that a
+    solver's grip radius keeps the drawn proportions. Preconditions:
+    ``radius_m`` positive and finite; ``below_butt_m`` finite and on the grip,
+    ``[0, profile.length_m]`` (``ValueError`` otherwise).
+    """
+    if not math.isfinite(radius_m) or radius_m <= 0.0:
+        raise ValueError("grip radius must be positive and finite")
+    station = _finite(below_butt_m, "below_butt_m")
+    if not 0.0 <= station <= profile.length_m:
+        raise ValueError("below_butt_m must lie on the grip")
+    cap_edge_m = station - profile.butt_cap_height_m
+    anchor_m = float(tapered_grip_radius(-cap_edge_m, profile))
+
+    def distance(points: Array) -> Array:
+        """Signed distance to the anchored tapered grip with butt cap."""
+        shifted = np.array(points, dtype=np.float64)
+        if shifted.ndim != 2 or shifted.shape[1] != 3:
+            raise ValueError("points must have shape (N, 3)")
+        # The profile runs from the cap edge toward the head in -z; the hand
+        # frame runs toward the head in +z.
+        shifted[:, 2] = -shifted[:, 2] - cap_edge_m
+        return tapered_grip_distance(
+            shifted, profile, radius_offset_m=radius_m - anchor_m
+        )
 
     return distance
 

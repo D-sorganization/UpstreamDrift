@@ -114,14 +114,26 @@ def test_penetration_is_measured_against_the_taper() -> None:
     assert max_grip_cylinder_penetration_m(on_the_cone, 0.011) == pytest.approx(0.0015)
 
 
-def test_the_hands_hold_the_tapered_grip_by_default_and_it_can_be_switched_off() -> (
-    None
-):
+def test_the_hands_hold_the_tapered_grip_by_default_and_the_butt_cap_switches() -> None:
     raw = dict(load_settings_mapping())
-    assert settings_from_mapping(raw).grip_taper == load_golf_grip().taper
+    settings = settings_from_mapping(raw)
+    assert settings.grip_taper == load_golf_grip().taper
+    assert settings.grip_profile is None  # the butt cap is off by default
+    raw["grip"] = {**raw["grip"], "butt_cap": True}
+    assert (
+        settings_from_mapping(raw).grip_profile == load_golf_grip().to_tapered_profile()
+    )
+    raw["grip"] = {**raw["grip"], "butt_cap": False}
+    assert settings_from_mapping(raw).grip_profile is None
     raw["grip"] = {**raw["grip"], "shape": "cylinder"}
     assert settings_from_mapping(raw).grip_taper == 0.0
     raw["grip"] = {**raw["grip"], "shape": "cone"}
+    with pytest.raises(ValueError):
+        settings_from_mapping(raw)
+    raw["grip"] = {"shape": "cylinder", "butt_cap": True}
+    with pytest.raises(ValueError):
+        settings_from_mapping(raw)
+    raw["grip"] = {"shape": "tapered", "butt_cap": "yes"}
     with pytest.raises(ValueError):
         settings_from_mapping(raw)
 
