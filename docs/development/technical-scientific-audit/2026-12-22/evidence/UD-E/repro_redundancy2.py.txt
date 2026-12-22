@@ -1,0 +1,67 @@
+"""myofullbody.redundancy.solve_frame: does success=True imply the documented KKT gap < tol?"""
+import warnings, logging
+warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np
+from scipy.optimize import lsq_linear
+from src.shared.python.myofullbody.redundancy import solve_frame
+
+def exact(active, passive, moment, tau, w):
+    gain = moment.T * active[None, :]
+    offset = tau - moment.T @ passive
+    nm = len(active)
+    A = np.vstack([np.sqrt(w) * gain, np.eye(nm)])
+    b = np.concatenate([np.sqrt(w) * offset, np.zeros(nm)])
+    r = lsq_linear(A, b, bounds=(0, 1), method="bvls", tol=1e-14, max_iter=5000)
+    return r.x, float(np.sum((A @ r.x - b) ** 2))
+
+def gap_of(a, active, passive, moment, tau, w):
+    gain = moment.T * active[None, :]
+    offset = tau - moment.T @ passive
+    grad = 2 * a - 2 * w * (gain.T @ (offset - gain @ a))
+    return float(np.abs(a - np.clip(a - grad, 0, 1)).max())
+
+rng = np.random.default_rng(0)
+bad = 0; worst_gap = 0.0; worst_rel = 0.0; n = 0; nfail = 0
+for trial in range(300):
+    nm = int(rng.integers(20, 120)); nc = int(rng.integers(3, 20))
+    scale = 10 ** rng.uniform(1, 4)            # N, muscle strengths
+    active = scale * rng.uniform(0.0, 1.0, nm)
+    passive = scale * 0.05 * rng.uniform(0, 1, nm)
+    moment = 0.05 * rng.standard_normal((nm, nc)) * (rng.uniform(size=(nm, nc)) < 0.3)
+    tau = 10 ** rng.uniform(0, 2.5) * rng.standard_normal(nc)
+    w = 100.0
+    sol = solve_frame(active, passive, moment, tau, reserve_weight=w)
+    xe, ce = exact(active, passive, moment, tau, w)
+    g = gap_of(sol.activation, active, passive, moment, tau, w)
+    rel = (sol.cost - ce) / max(ce, 1e-30)
+    n += 1
+    if not sol.success:
+        nfail += 1
+    if sol.success and g > 1e-6:
+        bad += 1; worst_gap = max(worst_gap, g); worst_rel = max(worst_rel, rel)
+
+
+
+rng = np.random.default_rng(1)
+rows = []
+for trial in range(300):
+    nm = int(rng.integers(20, 120)); nc = int(rng.integers(3, 20))
+    scale = 10 ** rng.uniform(1, 4)
+    active = scale * rng.uniform(0.0, 1.0, nm)
+    passive = scale * 0.05 * rng.uniform(0, 1, nm)
+    moment = 0.05 * rng.standard_normal((nm, nc)) * (rng.uniform(size=(nm, nc)) < 0.3)
+    tau = 10 ** rng.uniform(0, 2.5) * rng.standard_normal(nc)
+    sol = solve_frame(active, passive, moment, tau, reserve_weight=100.0)
+    xe, ce = exact(active, passive, moment, tau, 100.0)
+    g = gap_of(sol.activation, active, passive, moment, tau, 100.0)
+    ge = gap_of(xe, active, passive, moment, tau, 100.0)
+    rows.append((sol.success, g, ge, float(np.abs(sol.activation - xe).max()), (sol.cost - ce) / max(ce, 1e-30),
+                 float(np.abs(sol.reserve - ( (tau - moment.T @ passive) - (moment.T * active[None, :]) @ xe)).max())))
+r = np.array(rows, dtype=float)
+ok = r[:, 0] == 1
+badm = ok & (r[:, 1] > 1e-6)
+print("success=True:", int(ok.sum()), "of", len(r), "; of those gap>1e-6:", int(badm.sum()))
+print("reference BVLS gap max over all cases:", r[:, 2].max())
+print("among flagged-success-but-gap>tol: max |a - a_BVLS| =", r[badm, 3].max(), " median =", np.median(r[badm, 3]),
+      " max reserve diff [N m] =", r[badm, 5].max(), " max rel cost excess =", r[badm, 4].max())
+print("among success with gap<=tol: max |a - a_BVLS| =", r[ok & ~badm, 3].max())

@@ -1,0 +1,6 @@
+import ud_boot  # noqa: F401
+from bunkershot3d.calibration.angle_of_repose import AngleOfReposeExperiment
+from bunkershot3d.calibration.optimizer import CalibrationOptimizer
+for i in range(4):
+    out = CalibrationOptimizer(AngleOfReposeExperiment(backend="mock")).optimize()
+    print(i, repr(out["friction_coefficient"]), repr(out["error"]))

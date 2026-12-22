@@ -1,0 +1,38 @@
+"""UD-M-01 reproduction: mobilised in-plane friction angle of the F1 return map."""
+import ud_boot  # noqa: F401
+import math
+import numpy as np
+from bunkershot3d.solvers.mpm import constitutive as c
+
+print("PLANE_STRAIN_DIMENSION =", c.PLANE_STRAIN_DIMENSION)
+mu, lam = 10.0e6, 15.0e6
+print(f"{'phi_in':>7} {'alpha(code)':>12} {'sin(phi)/sqrt2':>15} {'phi_mobilised':>14} {'tan ratio':>10} {'yield fn':>10}")
+for phi_deg in (25.0, 30.0, 34.0, 35.0, 40.0):
+    alpha = c.drucker_prager_alpha(phi_deg)
+    sin_phi = math.sin(math.radians(phi_deg))
+    # Compressive, strongly sheared trial Hencky strain (principal values), no cohesion.
+    trial = np.array([[-0.020, +0.012], [-0.030, +0.010], [-0.004, 0.0035]])
+    eps, yielded, capped = c.project_to_yield_surface(
+        trial, shear_modulus_pa=mu, lame_lambda_pa=lam, alpha=alpha,
+        tip_volumetric_strain=0.0, cap_volumetric_strain=-10.0)
+    assert yielded.all() and not capped.any(), (yielded, capped)
+    y = c.yield_function(eps, shear_modulus_pa=mu, lame_lambda_pa=lam, alpha=alpha,
+                         tip_volumetric_strain=0.0)
+    tau = 2.0 * mu * eps + lam * eps.sum(axis=1, keepdims=True)  # Kirchhoff principal, tension +
+    s1, s2 = tau.max(axis=1), tau.min(axis=1)
+    sin_mob = (s1 - s2) / (-(s1 + s2))
+    phi_mob = np.degrees(np.arcsin(sin_mob))
+    assert np.allclose(phi_mob, phi_mob[0])
+    print(f"{phi_deg:7.1f} {alpha:12.6f} {sin_phi/math.sqrt(2):15.6f} {phi_mob[0]:14.3f} "
+          f"{math.tan(math.radians(phi_mob[0]))/math.tan(math.radians(phi_deg)):10.4f} {np.abs(y).max():10.2e}")
+
+print()
+print("Check: with alpha = sin(phi)/sqrt(2) the same return map mobilises phi exactly")
+for phi_deg in (30.0, 35.0):
+    alpha = math.sin(math.radians(phi_deg)) / math.sqrt(2)
+    eps, yielded, _ = c.project_to_yield_surface(
+        np.array([[-0.020, +0.012]]), shear_modulus_pa=mu, lame_lambda_pa=lam, alpha=alpha,
+        tip_volumetric_strain=0.0, cap_volumetric_strain=-10.0)
+    tau = 2.0 * mu * eps + lam * eps.sum(axis=1, keepdims=True)
+    s1, s2 = tau.max(axis=1), tau.min(axis=1)
+    print(phi_deg, float(np.degrees(np.arcsin((s1 - s2) / (-(s1 + s2))))[0]))

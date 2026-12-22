@@ -1,0 +1,53 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np, math
+from scipy.linalg import eigh
+from src.shared.python.physics._shaft_fem import FiniteElementShaftModel
+from src.shared.python.physics._shaft_data import ShaftProperties
+from src.shared.python.physics._shaft_properties import compute_EI_profile, compute_mass_profile, create_standard_shaft
+from src.shared.python.physics._shaft_model import ModalShaftModel
+def uniform(L, D=0.012, t=0.001, E=130e9, rho=1600.0, ns=11):
+    return ShaftProperties(length=L, outer_diameter=np.full(ns,D), wall_thickness=np.full(ns,t), station_positions=np.linspace(0,L,ns), youngs_modulus=E, density=rho)
+print("=== 1. uniform cantilever, tip load 10 N: FEM vs P L^3/(3 EI); frequencies vs (beta L)^2 sqrt(EI/mu L^4)")
+L=1.0; p=uniform(L); EI=compute_EI_profile(p)[0]; mu=compute_mass_profile(p)[0]
+fem=FiniteElementShaftModel(10); fem.initialize(p)
+u=np.linalg.solve(fem.K, np.eye(fem.n_free_dof)[-2]*10.0)
+print("  direct K solve tip deflection %.9f m ; analytic %.9f m"%(u[-2], 10*L**3/(3*EI)))
+f=fem.compute_natural_frequencies(3); an=[b*b*math.sqrt(EI/(mu*L**4))/(2*math.pi) for b in (1.8751040687,4.6940911330,7.8547574382)]
+print("  FEM f1..3 [Hz] =",np.round(f,4)," analytic =",np.round(an,4))
+print("=== 2. compute_static_solution(load_position=length): which node receives the tip load?")
+bad=0; tot=0; examples=[]
+for n in (8,10,12,16,20,24,32):
+    for L in np.round(np.arange(0.80,1.2001,0.001),3):
+        tot+=1
+        idx=int(np.clip(L/(L/n),0,n))
+        if idx!=n:
+            bad+=1
+            if len(examples)<6: examples.append((float(L),n,idx))
+print("  lengths 0.800..1.200 m step 1 mm x n_elements in (8,10,12,16,20,24,32): tip load lands on a NON-tip node in %d of %d cases; e.g. (L, n, node) %s"%(bad,tot,examples))
+for (L,n,idx) in examples[:3]:
+    p=uniform(L); EI=compute_EI_profile(p)[0]; fem=FiniteElementShaftModel(n); fem.initialize(p)
+    st=fem.compute_static_solution(L,10.0)
+    print("   L=%.3f n=%d: compute_static_solution tip deflection %.6f m vs analytic %.6f m  (ratio %.4f)"%(L,n,st.deflections[-1],10*L**3/(3*EI),st.deflections[-1]/(10*L**3/(3*EI))))
+print("=== 3. interior load position: 'nearest node' is actually floor")
+L=1.0; p=uniform(L); fem=FiniteElementShaftModel(10); fem.initialize(p); EI=compute_EI_profile(p)[0]
+for a in (0.05,0.099,0.95,0.999):
+    st=fem.compute_static_solution(a,10.0); exact=10*a*a*(3*L-a)/(6*EI)
+    print("   load at a=%.3f m: FEM tip deflection %.6e, exact %.6e"%(a,st.deflections[-1],exact))
+print("=== 4. Rayleigh damping realised vs properties.damping_ratio (0.02) and the code comment")
+p=create_standard_shaft(); fem=FiniteElementShaftModel(10); fem.initialize(p)
+w2,phi=eigh(fem.K,fem.M)
+for i in range(3):
+    w=math.sqrt(w2[i]); z=(phi[:,i]@fem.C@phi[:,i])/(2*w)
+    print("   mode %d: f=%.2f Hz, modal damping ratio from C = %.5f (alpha/2w + beta w/2 = %.5f)"%(i+1,w/2/math.pi,z,0.1/(2*w)+1e-4*w/2))
+w1,w2_=2*math.pi*10,2*math.pi*100; print("   comment's own formula: alpha=2*zeta*w1*w2/(w1+w2)=%.4f (code uses 0.1), beta=2*zeta/(w1+w2)=%.3e (code uses 1e-4)"%(2*0.02*w1*w2_/(w1+w2_),2*0.02/(w1+w2_)))
+p2=create_standard_shaft(); p2.damping_ratio=0.2; fem2=FiniteElementShaftModel(10); fem2.initialize(p2)
+print("   C changes when damping_ratio 0.02 -> 0.2 ?", not np.allclose(fem.C,fem2.C))
+print("=== 5. apply_load overwrites instead of accumulating")
+fem=FiniteElementShaftModel(10); fem.initialize(uniform(1.0)); fem.apply_load(1.0,np.array([0,5.0,0])); fem.apply_load(1.0,np.array([0,5.0,0])); print("   two 5 N tip loads -> f_ext tip =",fem.f_ext[-2])
+print("=== 6. ModalShaftModel: sign and accumulation")
+m=ModalShaftModel(3); m.initialize(create_standard_shaft())
+m.apply_load(1.168,np.array([0,-10.0,0])); print("   tip deflection after apply_load(-10 N) =",m.get_state().deflections[-1])
+m=ModalShaftModel(3); m.initialize(create_standard_shaft())
+for _ in range(1000): m.apply_load(1.168,np.array([0,10.0,0]))
+print("   tip deflection after 1000 apply_load(+10 N) calls without step =",m.get_state().deflections[-1])
+pp=create_standard_shaft(); EIp=compute_EI_profile(pp); print("   static FEM tip deflection for 10 N on standard shaft:", (lambda f:(f.initialize(pp), np.linalg.solve(f.K,np.eye(f.n_free_dof)[-2]*10.0)[-2])[1])(FiniteElementShaftModel(40)))
