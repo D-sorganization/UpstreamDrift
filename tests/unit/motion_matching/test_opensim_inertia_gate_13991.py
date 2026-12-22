@@ -89,6 +89,167 @@ def test_mass_conservation_scale_ratio_and_steiner_consistency() -> None:
             )
 
 
+def _off_axis_segments() -> tuple[oig.SegmentInertiaSpec, ...]:
+    """Segments whose COMs are off every axis, so anisotropic scales move them."""
+    return (
+        oig.SegmentInertiaSpec(
+            name="pelvis",
+            mass_kg=11.2,
+            length_m=0.24,
+            com_m=np.array([0.02, -0.01, 0.09], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.092, 0.084, 0.110]),
+        ),
+        oig.SegmentInertiaSpec(
+            name="thigh_r",
+            mass_kg=9.8,
+            length_m=0.42,
+            com_m=np.array([-0.03, 0.04, -0.18], dtype=np.float64),
+            inertia_com_kgm2=np.array(
+                [[0.145, 0.004, 0.0], [0.004, 0.140, 0.0], [0.0, 0.0, 0.032]],
+                dtype=np.float64,
+            ),
+        ),
+    )
+
+
+def _direct_model_aggregate(
+    records: tuple[oig.ScaledSegmentRecord, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Independent parallel-axis definition of the whole-body COM and inertia."""
+    total = sum(r.mass_kg for r in records)
+    com = sum((r.mass_kg * r.com_m for r in records), np.zeros(3)) / total
+    inertia = np.zeros((3, 3))
+    for r in records:
+        d = r.com_m - com
+        inertia = (
+            inertia
+            + r.inertia_com_kgm2
+            + r.mass_kg * (float(d @ d) * np.eye(3) - np.outer(d, d))
+        )
+    return com, inertia
+
+
+def test_bundle_reports_model_com_whole_body_inertia_and_anisotropic_drift() -> None:
+    # F4: an anisotropic scale moves the model COM, so the bundle must carry the
+    # whole-body aggregate and the drift from the reference COM, not only the
+    # per-segment values about each segment COM and the model origin.
+    refs = _off_axis_segments()
+    scales = {"pelvis": (1.04, 0.96, 1.10), "thigh_r": (0.90, 1.08, 0.95)}
+    bundle = oig.scale_segments_mass_inertia(refs, scales, target_total_mass_kg=23.10)
+    ref_mass = sum(r.mass_kg for r in refs)
+    ref_com = sum((r.mass_kg * r.com_m for r in refs), np.zeros(3)) / ref_mass
+    com, inertia = _direct_model_aggregate(bundle.segments)
+    assert bundle.model_com_m == pytest.approx(com, rel=1e-12, abs=1e-12)
+    assert bundle.model_com_drift_m == pytest.approx(
+        com - ref_com, rel=1e-12, abs=1e-12
+    )
+    assert float(np.linalg.norm(bundle.model_com_drift_m)) > 1.0e-3
+    assert bundle.model_inertia_com_kgm2 == pytest.approx(inertia, rel=1e-12, abs=1e-12)
+    # A real aggregate, not the per-segment sum of COM inertias.
+    plain_sum = sum((r.inertia_com_kgm2 for r in bundle.segments), np.zeros((3, 3)))
+    assert not np.allclose(bundle.model_inertia_com_kgm2, plain_sum)
+
+
+def test_bundle_aggregate_zero_drift_at_identity_and_origin_independent() -> None:
+    # Negative control: an identity scale must report no COM drift, and the
+    # central inertia must not change when every segment origin is shifted.
+    refs = _off_axis_segments()
+    identity = {r.name: (1.0, 1.0, 1.0) for r in refs}
+    bundle = oig.scale_segments_mass_inertia(refs, identity, target_total_mass_kg=21.0)
+    assert bundle.model_com_drift_m == pytest.approx(np.zeros(3), abs=1e-15)
+    com, inertia = _direct_model_aggregate(bundle.segments)
+    assert bundle.model_com_m == pytest.approx(com, rel=1e-12)
+    assert bundle.model_inertia_com_kgm2 == pytest.approx(inertia, rel=1e-12)
+    shift = np.array([0.4, -0.3, 0.25])
+    shifted = tuple(replace(r, com_m=r.com_m + shift) for r in refs)
+    moved = oig.scale_segments_mass_inertia(
+        shifted, identity, target_total_mass_kg=21.0
+    )
+    assert moved.model_com_m == pytest.approx(bundle.model_com_m + shift, rel=1e-12)
+    assert moved.model_inertia_com_kgm2 == pytest.approx(
+        bundle.model_inertia_com_kgm2, rel=1e-9, abs=1e-12
+    )
+
+
+def test_bundle_refuses_a_non_finite_or_misshaped_whole_body_aggregate() -> None:
+    refs = _off_axis_segments()
+    identity = {r.name: (1.0, 1.0, 1.0) for r in refs}
+    bundle = oig.scale_segments_mass_inertia(refs, identity, target_total_mass_kg=21.0)
+    for bad_vector in (np.full(3, np.nan), np.zeros(4)):
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            replace(bundle, model_com_m=bad_vector)
+        with pytest.raises(oig.InertiaNumericHygieneError):
+            replace(bundle, model_com_drift_m=bad_vector)
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        replace(bundle, model_inertia_com_kgm2=np.full((3, 3), np.inf))
+
+
+@pytest.mark.parametrize(
+    "axis, scale",
+    [
+        ("x", (2.0, 1.0, 1.0)),
+        ("y", (1.0, 0.5, 2.0)),
+        ("z", (1.0, 1.0, 1.5)),
+    ],
+)
+def test_length_scales_along_the_declared_long_axis(
+    axis: str, scale: tuple[float, float, float]
+) -> None:
+    # F5: length_m must follow the declared long axis, not always z.
+    ref = oig.SegmentInertiaSpec(
+        name="shank_r",
+        mass_kg=4.0,
+        length_m=0.40,
+        com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+        inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+        long_axis=axis,  # type: ignore[arg-type]
+    )
+    bundle = oig.scale_segments_mass_inertia(
+        (ref,), {"shank_r": scale}, target_total_mass_kg=4.0
+    )
+    record = bundle.segments[0]
+    index = "xyz".index(axis)
+    assert record.length_m == pytest.approx(0.40 * scale[index])
+    oig.verify_scaled_segment_consistency(
+        ref, record, density_factor=bundle.density_factor
+    )
+    wrong_axis = (index + 1) % 3
+    forged = replace(record, length_m=0.40 * scale[wrong_axis])
+    with pytest.raises(oig.InertiaScalingConsistencyError):
+        oig.verify_scaled_segment_consistency(
+            ref, forged, density_factor=bundle.density_factor
+        )
+
+
+def test_default_long_axis_is_z_so_existing_lengths_are_unchanged() -> None:
+    # Negative control: omitting long_axis keeps the pre-fix z behaviour.
+    ref = oig.SegmentInertiaSpec(
+        name="shank_r",
+        mass_kg=4.0,
+        length_m=0.40,
+        com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+        inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+    )
+    assert ref.long_axis == "z"
+    bundle = oig.scale_segments_mass_inertia(
+        (ref,), {"shank_r": (0.5, 0.5, 2.0)}, target_total_mass_kg=4.0
+    )
+    assert bundle.segments[0].length_m == pytest.approx(0.80)
+
+
+@pytest.mark.parametrize("bad_axis", ["w", "", None, 2])
+def test_invalid_long_axis_rejected(bad_axis: object) -> None:
+    with pytest.raises(oig.InertiaNumericHygieneError):
+        oig.SegmentInertiaSpec(
+            name="shank_r",
+            mass_kg=4.0,
+            length_m=0.40,
+            com_m=np.array([0.0, 0.0, -0.15], dtype=np.float64),
+            inertia_com_kgm2=np.diag([0.05, 0.05, 0.01]),
+            long_axis=bad_axis,  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.parametrize(
     "bad_tensor",
     [
@@ -106,6 +267,82 @@ def test_rejects_asymmetric_non_spd_and_triangle_inequality_violations(
 ) -> None:
     with pytest.raises(oig.InertiaPhysicalRealizabilityError):
         oig.validate_inertia_realizability(5.0, 0.30, bad_tensor)
+
+
+def test_relative_asymmetry_rejected_for_tiny_tensor() -> None:
+    # A tensor on the order of 1e-18 carrying a 5e-13 asymmetry is asymmetric by
+    # 2e5 times its own scale. An absolute-only tolerance (1e-12 kg*m^2) admits
+    # it, so the check means nothing for scaled or sub-unit anthropometry
+    # (#16983).
+    tiny = np.array([[1.0e-18, 5.0e-13, 0.0], [0.0, 2.0e-18, 0.0], [0.0, 0.0, 2.5e-18]])
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError, match="asymmetric"):
+        oig.validate_inertia_realizability(1.0, 0.1, tiny)
+
+
+def test_symmetry_verdicts_at_normal_scale_unchanged() -> None:
+    # The relative tolerance must keep the verdicts the absolute check already
+    # got right at normal scale: a symmetric tensor is accepted and a genuinely
+    # asymmetric one is rejected.
+    symmetric = oig.validate_inertia_realizability(
+        5.0, 0.3, np.diag([0.05, 0.05, 0.01])
+    )
+    assert symmetric == pytest.approx((0.01, 0.05, 0.05), rel=1e-12)
+    asymmetric = np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]])
+    with pytest.raises(oig.InertiaPhysicalRealizabilityError, match="asymmetric"):
+        oig.validate_inertia_realizability(5.0, 0.3, asymmetric)
+
+
+_O_SYMMETRY_PROBE = """
+import sys
+
+import numpy as np
+
+from src.shared.python.motion_matching import opensim_inertia_gate as oig
+
+TENSORS = (
+    np.array([[1.0e-18, 5.0e-13, 0.0], [0.0, 2.0e-18, 0.0], [0.0, 0.0, 2.5e-18]]),
+    np.diag([0.05, 0.05, 0.01]),
+    np.array([[0.05, 0.02, 0.0], [0.0, 0.05, 0.0], [0.0, 0.0, 0.05]]),
+)
+verdicts = []
+for tensor in TENSORS:
+    try:
+        oig.validate_inertia_realizability(5.0, 0.3, tensor)
+        verdicts.append("accepted")
+    except oig.InertiaPhysicalRealizabilityError:
+        verdicts.append("rejected")
+print(sys.flags.optimize, ",".join(verdicts))
+"""
+
+
+def test_symmetry_verdicts_are_identical_under_python_O() -> None:
+    # The symmetry reject is a plain raise, never a bare assert, so -O must not
+    # change any verdict. The probe computes the verdicts from the gate itself
+    # in a fresh interpreter and prints "<optimize> <verdict per tensor>"; both
+    # modes must agree with each other and with the pinned expected verdicts, so
+    # an -O run that silently accepted everything cannot match by accident.
+    root = str(Path(__file__).resolve().parents[3])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    reports: list[str] = []
+    for flags in ([], ["-O"]):
+        probe = subprocess.run(
+            [sys.executable, *flags, "-c", _O_SYMMETRY_PROBE],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if probe.returncode != 0:
+            raise AssertionError(f"probe {flags} failed: {probe.stderr[-400:]}")
+        reports.append(probe.stdout.strip().splitlines()[-1])
+    if [report.split()[0] for report in reports] != ["0", "1"]:
+        raise AssertionError(f"probe did not run both modes: {reports}")
+    verdicts = [report.split()[1] for report in reports]
+    if verdicts != ["rejected,accepted,rejected"] * 2:
+        raise AssertionError(f"symmetry verdicts diverge under -O: {reports}")
 
 
 def test_exact_axisymmetric_planar_tensor_accepted() -> None:
@@ -463,12 +700,14 @@ def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> N
         "impact": [0.016],
         "finish": [0.022],
     }
-    ok = oig.evaluate_marker_residual_gate(seg_ok, evt_ok)
+    ok = oig.evaluate_marker_residual_gate(seg_ok, evt_ok, infer_expected_segments=True)
     assert ok.passed is True
     assert ok.failed_gates == ()
     seg_bad = {"pelvis": [0.008, 0.010], "shank_r": [0.029, 0.048]}
     evt_bad = {"address": [0.015], "impact": [0.023]}
-    bad = oig.evaluate_marker_residual_gate(seg_bad, evt_bad)
+    bad = oig.evaluate_marker_residual_gate(
+        seg_bad, evt_bad, infer_expected_segments=True
+    )
     assert bad.passed is False
     assert {
         "SEGMENT_RMS:shank_r",
@@ -479,7 +718,10 @@ def test_marker_residual_acceptance_gate_per_segment_and_event_thresholds() -> N
     assert bad.passed == (len(bad.failed_gates) == 0)
     with pytest.raises(oig.MarkerResidualGateError):
         oig.evaluate_marker_residual_gate(
-            seg_ok, evt_ok, policy=oig.MarkerGatePolicy(max_overall_rms_m=0.050)
+            seg_ok,
+            evt_ok,
+            policy=oig.MarkerGatePolicy(max_overall_rms_m=0.050),
+            infer_expected_segments=True,
         )
 
 
@@ -531,28 +773,39 @@ def test_event_gate_requires_exact_cover_of_default_events() -> None:
         "impact": [0.016],
         "finish": [0.05, 0.05],
     }
-    bad = oig.evaluate_marker_residual_gate(seg, evt)
+    bad = oig.evaluate_marker_residual_gate(seg, evt, infer_expected_segments=True)
     assert bad.passed is False
     assert "EVENT_RMS:finish" in bad.failed_gates
     dropped = {k: v for k, v in evt.items() if k != "finish"}
-    omitted = oig.evaluate_marker_residual_gate(seg, dropped)
+    omitted = oig.evaluate_marker_residual_gate(
+        seg, dropped, infer_expected_segments=True
+    )
     assert omitted.passed is False
     assert "MISSING_EVENT:finish" in omitted.failed_gates
-    empty = oig.evaluate_marker_residual_gate(seg, {})
+    empty = oig.evaluate_marker_residual_gate(seg, {}, infer_expected_segments=True)
     assert empty.passed is False
     assert {f"MISSING_EVENT:{name}" for name, _ in oig.DEFAULT_EVENT_LIMITS_M} <= set(
         empty.failed_gates
     )
     with pytest.raises(oig.MarkerResidualGateError):
         oig.evaluate_marker_residual_gate(
-            seg, {**_full_event_residuals(), "unknown": [0.005]}
+            seg,
+            {**_full_event_residuals(), "unknown": [0.005]},
+            infer_expected_segments=True,
         )
 
 
 def test_segment_coverage_rule_when_expected_segments_given() -> None:
     evt = _full_event_residuals()
     seg = {"pelvis": [0.008]}
-    assert oig.evaluate_marker_residual_gate(seg, evt).passed is True
+    # An omitted whole segment is only detectable against a declaration, so the
+    # undeclared call refuses instead of passing (#16984).
+    with pytest.raises(oig.MarkerResidualGateError):
+        oig.evaluate_marker_residual_gate(seg, evt)
+    assert (
+        oig.evaluate_marker_residual_gate(seg, evt, infer_expected_segments=True).passed
+        is True
+    )
     missing = oig.evaluate_marker_residual_gate(
         seg, evt, expected_segments=("pelvis", "thigh_r")
     )

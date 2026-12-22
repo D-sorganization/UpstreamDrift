@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,12 @@ RTOL, ATOL = 1e-12, 1e-13
 
 
 @pytest.fixture(scope="module")
-def generated() -> dict[str, dict[str, Any]]:
+def generators() -> Iterator[dict[str, Callable[[], dict[str, Any]]]]:
+    """The derivations by golden name, none of them run yet.
+
+    Each test runs the one it checks, so no single test pays for all of them
+    against the per-test timeout.
+    """
     sys.path.insert(0, str(DERIV))
     try:
         spec = importlib.util.spec_from_file_location(
@@ -36,10 +42,9 @@ def generated() -> dict[str, dict[str, Any]]:
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        data = module.generate_all()
+        yield module.GENERATORS
     finally:
         sys.path.remove(str(DERIV))
-    return json.loads(json.dumps(data))
 
 
 def _stored(name: str) -> dict[str, Any]:
@@ -72,6 +77,7 @@ NAMES = [
     "planar_straight_arm_rank_deficient",
     "spatial_counts",
     "restriction_counts",
+    "lower_body_observation",
     "envelope_analytic_lp",
     "grasp_map_worked_example",
     "c_pm_identity",
@@ -81,11 +87,16 @@ NAMES = [
 ]
 
 
+def test_every_derivation_is_checked(generators: dict) -> None:
+    assert sorted(generators) == sorted(NAMES)
+
+
 @pytest.mark.parametrize("name", NAMES)
-def test_checked_in_golden_matches_regeneration(name: str, generated: dict) -> None:
+def test_checked_in_golden_matches_regeneration(name: str, generators: dict) -> None:
     stored = _stored(name)
     assert stored["schema"] == "loop-nullspace-golden/1"
-    _compare(generated[name], stored, name)
+    generated = json.loads(json.dumps(generators[name]()))
+    _compare(generated, stored, name)
 
 
 def _planar_cases() -> list[tuple[str, dict[str, Any]]]:

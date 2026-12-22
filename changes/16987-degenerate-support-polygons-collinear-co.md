@@ -1,0 +1,4 @@
+---
+issue: 16987
+summary: "degenerate support polygons (collinear/coincident/near-zero signed area) now read as unsupported with an order-independent, overflow-safe span test; direct construction, footprint hulls and query points share one finite XY coordinate contract (bool/non-real/non-finite/malformed coordinates refused); contains is exactly distance_to_edge >= 0 with an explicit -1.0 outside sentinel; a failed convex hull is the named NO_VERIFIED_HULL state with a typed HullFailure (qhull_rejected, invalid_points, rank_probe_failed when the SVD rank probe cannot run), distinct from a flat set that the probe measured as rank-deficient at a 1e-12 singular-value tolerance rather than exactly collinear, never raw unordered points or an escaping exception; support geometry extracted to core/support_polygon.py"
+---

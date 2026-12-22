@@ -7,7 +7,8 @@ for it. This gate reads the OSV-backed pip-audit JSON report (``pip_audit
 --vulnerability-service osv --format json``) and fails when an advisory that no
 active waiver covers resolves to High or Critical. Severity is the worst the OSV
 record asserts: the CVSS v3 base score of each published vector, or the source's
-``database_specific.severity`` label.
+``database_specific.severity`` label. When OSV has no record under the reported id,
+the entry's aliases are looked up and the worst severity among them applies (#17054).
 
 Exit codes match ``scripts/security/triage_osv_findings.py`` so a toolchain problem
 cannot read as a pass: 0 clean, 1 blocked, 2 the check itself failed. ``OSV_API_BASE``
@@ -51,8 +52,15 @@ _WEIGHTS = {
 }
 
 
-def load_advisories(path: Path) -> list[tuple[str, str, str, tuple[str, ...]]]:
-    """Return ``(package, version, advisory id, fix versions)`` per reported advisory.
+class AdvisoryNotFoundError(OSError):
+    """OSV answered 404: it serves no record under this id."""
+
+
+Advisory = tuple[str, str, str, tuple[str, ...], tuple[str, ...]]
+
+
+def load_advisories(path: Path) -> list[Advisory]:
+    """Return ``(package, version, id, fix versions, aliases)`` per reported advisory.
 
     Postconditions: entries without a package name or advisory id are skipped, so a
     malformed dependency cannot invent a waiver target.
@@ -68,11 +76,17 @@ def load_advisories(path: Path) -> list[tuple[str, str, str, tuple[str, ...]]]:
             vuln_id = str(vuln.get("id", "")).strip() if isinstance(vuln, dict) else ""
             if vuln_id:
                 fixes = tuple(str(f) for f in (vuln.get("fix_versions") or []))
+                aliases = tuple(
+                    str(a).strip()
+                    for a in (vuln.get("aliases") or [])
+                    if str(a).strip()
+                )
                 row = (
                     str(dependency["name"]).strip(),
                     str(dependency.get("version", "")),
                     vuln_id,
                     fixes,
+                    aliases,
                 )
                 rows.append(row)
     return rows
@@ -165,7 +179,8 @@ def fetch_advisory(
     """Return the OSV record for one advisory id.
 
     Postconditions: returns a mapping, or raises ``OSError`` once every attempt failed
-    -- an unreachable service must not read as a clean dependency tree.
+    -- an unreachable service must not read as a clean dependency tree. The error is
+    :class:`AdvisoryNotFoundError` when the last attempt was answered with a 404.
     """
     url = f"{api_base.rstrip('/')}/{vuln_id.strip()}"
     parsed = urllib.parse.urlsplit(url)
@@ -187,6 +202,8 @@ def fetch_advisory(
                 "GET", target, headers={"User-Agent": "upstreamdrift-ci-severity-gate"}
             )
             response = conn.getresponse()
+            if response.status == http.HTTPStatus.NOT_FOUND:
+                raise AdvisoryNotFoundError(f"HTTP 404 {response.reason}")
             if response.status >= 400:
                 raise OSError(f"HTTP {response.status} {response.reason}")
             record = json.load(response)
@@ -199,9 +216,53 @@ def fetch_advisory(
                 time.sleep(2**attempt)
         finally:
             conn.close()
-    raise OSError(
+    error = (
+        AdvisoryNotFoundError if isinstance(last, AdvisoryNotFoundError) else OSError
+    )
+    raise error(
         f"advisory {vuln_id} could not be resolved after {retries} attempts: {last}"
     )
+
+
+def resolve_severity(
+    vuln_id: str,
+    aliases: tuple[str, ...],
+    *,
+    api_base: str,
+    timeout: float,
+    retries: int,
+) -> str:
+    """Return the severity of an advisory, falling back to its aliases on a 404.
+
+    Postconditions: the reported id wins when OSV serves it; otherwise the worst
+    severity among the aliases that resolve. Raises ``OSError`` when no id resolves,
+    or on any failure other than a 404, since the unread record could be the worst.
+    """
+
+    def lookup(advisory_id: str) -> str:
+        record = fetch_advisory(
+            advisory_id, api_base=api_base, timeout=timeout, retries=retries
+        )
+        return severity_from_osv_record(record)
+
+    try:
+        return lookup(vuln_id)
+    except AdvisoryNotFoundError as exc:
+        if not aliases:
+            raise
+        primary_error = exc
+    found: list[str] = []
+    for alias in aliases:
+        try:
+            found.append(lookup(alias))
+        except AdvisoryNotFoundError:
+            continue
+    if not found:
+        attempted = ", ".join((vuln_id, *aliases))
+        raise AdvisoryNotFoundError(
+            f"no OSV record for any of {attempted}: {primary_error}"
+        )
+    return max(found, key=SEVERITY_RANK.__getitem__)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -239,24 +300,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     api_base = os.environ.get("OSV_API_BASE", DEFAULT_OSV_API)
-    severities: dict[str, str] = {}
+    severities: dict[tuple[str, tuple[str, ...]], str] = {}
     try:
-        for _, _, vuln_id, _ in unwaived:
-            if vuln_id not in severities:
-                record = fetch_advisory(
+        for _, _, vuln_id, _, aliases in unwaived:
+            if (vuln_id, aliases) not in severities:
+                severities[vuln_id, aliases] = resolve_severity(
                     vuln_id,
+                    aliases,
                     api_base=api_base,
                     timeout=args.timeout,
                     retries=args.retries,
                 )
-                severities[vuln_id] = severity_from_osv_record(record)
     except (OSError, ValueError, TypeError) as exc:
         print(f"::error::severity gate failed: {exc}", file=sys.stderr)
         return 2
 
     blocked = False
-    for package, version, vuln_id, fixes in unwaived:
-        severity = severities[vuln_id]
+    for package, version, vuln_id, fixes, aliases in unwaived:
+        severity = severities[vuln_id, aliases]
         if SEVERITY_RANK[severity] < SEVERITY_RANK[args.fail_on]:
             print(
                 f"severity gate: {vuln_id} in {package}=={version} is {severity}, below the floor"

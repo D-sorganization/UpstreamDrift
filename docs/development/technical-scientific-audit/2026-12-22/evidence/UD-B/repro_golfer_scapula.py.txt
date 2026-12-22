@@ -1,0 +1,51 @@
+import _golfer_env  # noqa
+import numpy as np
+from src.shared.python.pendulum_simulator.physics_golfer import GolferParams
+from src.shared.python.pendulum_simulator import golfer_dynamics as gd
+from src.shared.python.pendulum_simulator import golfer_kinematics as gk
+from src.shared.python.pendulum_simulator import physics_golfer as pg
+
+np.set_printoptions(precision=5, suppress=True, linewidth=160)
+# "Address Position" preset, gui/controls_widget_golfer.py:~45-84 (masses/lengths) ; g = 9.81
+common = dict(m_hub=0.001, m_r_upper=3.5, m_r_fore=2.0, m_l_upper=3.5, m_l_fore=2.0, m_club=0.5,
+              L_hub=0.15, L_r_upper=0.35, L_r_fore=0.30, L_l_upper=0.35, L_l_fore=0.30, L_club=1.1,
+              d_rs=0.20, d_ls=0.20, grip_right=0.05, grip_left=0.25, m_clubhead=0.2)
+base = GolferParams(**common)                                                    # scapula disabled
+gui = GolferParams(**common, L_rscap=0.18, L_lscap=0.18, m_rscap=7.0, m_lscap=7.0)  # GUI preset
+print("forward_kinematics provided by:", gk.forward_kinematics.__module__)
+q = np.array([0.3, 0.4, -0.5, 0.2, -0.3, 0.6, 0.1, 0.25])
+
+fk0 = gk.forward_kinematics(q, base); fk1 = gk.forward_kinematics(q, gui)
+print("rs (no scap):", np.asarray(fk0["rs"]), "| rs (GUI scap):", np.asarray(fk1["rs"]))
+
+M0 = gd.analytical_mass_matrix(q, base); M1 = gd.analytical_mass_matrix(q, gui)
+G0 = gd.analytical_gravity_vector(q, base); G1 = gd.analytical_gravity_vector(q, gui)
+print("max|M(gui)-M(base)| =", np.abs(M1-M0).max(), "  (14 kg of scapula mass + 0.18 m offset)")
+print("max|G(gui)-G(base)| =", np.abs(G1-G0).max())
+
+J = gd.analytical_fk_jacobians(q, gui)
+J0 = gd.analytical_fk_jacobians(q, base)
+print("jacobian keys:", sorted(J))
+def fd_jac(key, p, h=1e-6):
+    out = np.zeros((2, 8))
+    for i in range(8):
+        dq = np.zeros(8); dq[i] = h
+        out[:, i] = (np.asarray(gk.forward_kinematics(q+dq, p)[key]) - np.asarray(gk.forward_kinematics(q-dq, p)[key]))/(2*h)
+    return out
+for key in ("rs", "re", "rh", "ls", "le", "lh", "club_tip"):
+    if key in J:
+        print(f"  max|J_dyn[{key}] - dFK[{key}]/dq|  GUI-scap: {np.abs(J[key]-fd_jac(key, gui)).max():.4e}   no-scap: {np.abs(J0[key]-fd_jac(key, base)).max():.2e}")
+
+# G vs dV/dq where V is the potential energy the result object reports (physics_golfer.potential_energy)
+def V(qq, p):
+    return float(pg.potential_energy(np.concatenate([qq, np.zeros(8)]), p))
+def gradV(p, h=1e-6):
+    g = np.zeros(8)
+    for i in range(8):
+        dq = np.zeros(8); dq[i] = h
+        g[i] = (V(q+dq, p) - V(q-dq, p))/(2*h)
+    return g
+print("potential_energy provided by:", pg.potential_energy.__module__)
+print("no-scap : G     =", gd.analytical_gravity_vector(q, base)); print("          dV/dq =", gradV(base))
+print("GUI-scap: G     =", gd.analytical_gravity_vector(q, gui));  print("          dV/dq =", gradV(gui))
+print("V(gui)-V(base) =", V(q, gui) - V(q, base), "J")

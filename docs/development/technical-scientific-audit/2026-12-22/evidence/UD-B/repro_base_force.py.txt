@@ -1,0 +1,35 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.pendulum_simulator import physics as ph
+np.set_printoptions(precision=4, suppress=True)
+p = ph.PendulumParams(m1=5.0, m2=0.30, L1=0.60, L2=1.00, mClub=0.20)   # docstring "typical" values, physics.py:64-68
+print("params: m1=%.3f m2=%.3f mClub=%.3f L1=%.3f L2=%.3f g=%.3f" % (p.m1, p.m2, p.mClub, p.L1, p.L2, p.g))
+Mtot = p.m1 + p.m2 + p.mClub
+zero = lambda t: (0.0, 0.0)
+
+def report(label, state, tau=(0.0, 0.0)):
+    sd = ph.equations_of_motion(state, 0.0, p, lambda t: tau)
+    qdd = sd[2:]
+    bf = ph.base_force(state, qdd, p)
+    njf = ph.net_joint_forces(state, qdd, p)["shoulder"]
+    # independent Newton sum using the SAME mass placement as the EOM (m1 at wrist, m2+mClub at tip):
+    acc = ph.linear_accelerations(state, qdd, p)
+    keys = sorted(acc)
+    print(f"--- {label}: state={state}, tau={tau}, qdd={qdd}")
+    print("   base_force            (fx, fy) = (%9.4f, %9.4f)" % (bf["fx"], bf["fy"]))
+    print("   net_joint_forces shoulder       = (%9.4f, %9.4f)" % tuple(njf))
+    return bf, njf
+
+# 1. static hang, holding torque zero: support force on the pendulum must be (0, +M g)
+report("static hang", np.array([0.0, 0.0, 0.0, 0.0]))
+print("   expected reaction on pendulum   = (%9.4f, %9.4f);  on base = (0, %.4f)" % (0.0, Mtot*p.g, -Mtot*p.g))
+# 2. steady whirl is not an equilibrium; use instantaneous state with large centripetal load:
+#    straight down, both links rotating at 10 rad/s, zero angular acceleration enforced by torque
+st = np.array([0.0, 0.0, 10.0, 0.0])
+M = ph.mass_matrix(st[1], p); C = ph.coriolis_vector(st[1], st[2], st[3], p); G = ph.gravity_vector(st[0], st[1], p)
+tau_hold = tuple(C + G)   # gives qdd = 0 (default params have zero damping? check below)
+bf, njf = report("bottom of swing, omega=10 rad/s, qdd forced to 0", st, tau_hold)
+me = p.m2 + p.mClub
+cent = p.m1*p.L1*100 + me*(p.L1+p.L2)*100
+print("   exact (point masses as in M): centripetal %.3f N up + weight %.3f N up -> on pendulum fy = %.3f" % (cent, Mtot*p.g, cent + Mtot*p.g))

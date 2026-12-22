@@ -13,7 +13,7 @@
   "clubs": {
     "driver": {
       "head_mass_kg": 0.2,
-      "head_moi_kg_m2": 0.005,
+      "head_moi_kg_m2": 0.00045,
       "cor": 0.83,
       "club_speed_mps": 45.0,
       "model_backspin_rpm": [
@@ -29,7 +29,7 @@
     },
     "iron7": {
       "head_mass_kg": 0.268,
-      "head_moi_kg_m2": 0.0021723,
+      "head_moi_kg_m2": 0.00019551,
       "cor": 0.83,
       "club_speed_mps": 40.0,
       "model_backspin_rpm": [

@@ -81,6 +81,18 @@ class ArmSizing:
     marker_spread_m: dict[str, tuple[float, float]]
     frames_used: dict[str, int]
 
+    def segment_scale_settings(self) -> dict[str, float]:
+        """The ``upper_arm_scale`` and ``forearm_scale`` subject settings.
+
+        Each is the mean of the two sides, as in ``arm_scale``: a subject has
+        one length per segment for both arms, so a left-right difference stays
+        in the per-side errors of ``evaluate_arm_sizing_against_preset``.
+        """
+        return {
+            "upper_arm_scale": sum(self.upper_arm_scale.values()) / len(SIDES),
+            "forearm_scale": sum(self.forearm_scale.values()) / len(SIDES),
+        }
+
 
 def _lengths(
     upper_d: float, fore_d: float, s: ArmMarkerSettings

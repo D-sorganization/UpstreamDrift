@@ -2763,7 +2763,7 @@ Rows dated up to 2026-12-06 (about 3,200 of them), the per-pull-request sections
 | 2026-12-20 | #16947 | Wire Simple mode Steps 2 and 3 into the capture rig panel: per-camera angle and auto-exposure assignment plus calibration verdict with preview-only continue |
 | 2026-12-20 | #16863 | Pure-logic Simple-mode Steps 2 and 3: camera angle/exposure assignment rows (unknown readings read Unavailable) and a calibration verdict where a preview-only calibration can never pass; Qt wiring is a follow-up |
 | 2026-12-20 | #16890 | Headless capture_rig Step 2/3 readback verifier and preview_only tier lock |
-| 2026-12-20 | #16857 | capture_rig: record --hackmotion supervises the hacking-motion API v1 sidecar (stdin token, kill-on-close job or parent-PID watchdog, loud port collision), owns session/swing UUIDs, prompts windowed wrist taps and writes an imu manifest block with partial_imu and ADR-0041 timing quality |
+| 2026-12-20 | #16857 | capture_rig: record --wrist-imu supervises a local wrist-IMU sidecar (stdin token, kill-on-close job or parent-PID watchdog, loud port collision), owns session/swing UUIDs, prompts windowed wrist taps and writes an imu manifest block with partial_imu and ADR-0041 timing quality |
 | 2026-12-20 | #16910 | capture_rig P1: match MLM2PRO shots to marked swings by host receipt time, delivery delay labelled unknown, ambiguity reported not guessed |
 | 2026-12-20 | #16862 | capture_rig P1: camera_health.py (FPS/drop counters, skew, throttled HUD cadence, live verdict), settings-backed |
 | 2026-12-20 | #16855 | capture_rig Simple mode: plan resolver (exact view-set match, no nearest plan), Step 4 Record and Step 5 Review widgets, resume-at-Record |

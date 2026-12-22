@@ -1,0 +1,48 @@
+"""UD-D check: convergence order of PinocchioPhysicsEngine RK4 on (a) revolute chain, (b) free-floating asymmetric body (SO(3) config)."""
+import warnings, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+import pinocchio as pin
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+
+FF_URDF = """<robot name="ff"><link name="base"><inertial><origin xyz="0.05 -0.02 0.03"/><mass value="1.3"/>
+<inertia ixx="0.02" iyy="0.05" izz="0.09" ixy="0.004" ixz="-0.003" iyz="0.002"/></inertial></link></robot>"""
+
+def run(eng_factory, q0, v0, T, n):
+    e = eng_factory(); e.set_state(q0.copy(), v0.copy())
+    dt = T / n
+    for _ in range(n):
+        e.step(dt)
+    q, v = e.get_state()
+    return np.array(q), np.array(v)
+
+def order(label, factory, q0, v0, T=0.4, diff=None):
+    ref_q, ref_v = run(factory, q0, v0, T, 3200)
+    errs = []
+    for n in (25, 50, 100, 200):
+        q, v = run(factory, q0, v0, T, n)
+        e = np.linalg.norm(diff(q, ref_q)) + np.linalg.norm(v - ref_v)
+        errs.append(e)
+    orders = [np.log2(errs[i] / errs[i + 1]) for i in range(len(errs) - 1)]
+    print(f"{label:40s} errs={['%.2e' % x for x in errs]} observed order={['%.2f' % o for o in orders]}")
+
+# (a) revolute chain
+dp = Path(__file__).with_name("dp_undamped.urdf").read_text()
+def f_dp():
+    e = PinocchioPhysicsEngine(); e.load_from_string(dp, "urdf"); return e
+order("double pendulum (vector space)", f_dp, np.array([0.7, -0.4]), np.array([2.0, -3.0]), diff=lambda a, b: a - b)
+
+# (b) free-flyer
+import tempfile, os
+def f_ff():
+    e = PinocchioPhysicsEngine()
+    e.model = pin.buildModelFromXML(FF_URDF, pin.JointModelFreeFlyer())
+    e.data = e.model.createData()
+    e.q = pin.neutral(e.model); e.v = np.zeros(e.model.nv); e.a = np.zeros(e.model.nv); e.tau = np.zeros(e.model.nv)
+    return e
+m = pin.buildModelFromXML(FF_URDF, pin.JointModelFreeFlyer())
+q0 = pin.neutral(m); v0 = np.array([0.3, -0.2, 0.5, 6.0, -4.0, 9.0])
+try:
+    order("free-flyer tumbling body (SE(3))", f_ff, q0, v0, diff=lambda a, b: pin.difference(m, b, a))
+except Exception as exc:  # noqa
+    print("free-flyer run failed:", type(exc).__name__, exc)

@@ -18,7 +18,8 @@ Rules encoded here:
 
 Design by Contract:
     Preconditions: one check per rung; outputs are ``.json`` (never ``.npz``).
-    Postconditions: the summary is JSON-serialisable and has one row per rung.
+    Postconditions: the summary is JSON-serialisable and has one row per rung;
+    ``pareto_front`` (SHOW-C5, #14561) holds accepted rungs only.
 """
 
 from __future__ import annotations
@@ -42,6 +43,11 @@ from src.shared.python.impact_optimization.kinematic_binding import (
     KinematicBinding,
     kinematic_binding,
     over_limit,
+)
+from src.shared.python.impact_optimization.pareto_rollback_closure import (
+    MPH_TO_MPS,
+    C5RungOutcome,
+    extract_speed_deviation_pareto,
 )
 from src.shared.python.impact_optimization.physiological_envelope import (
     PhysiologicalEnvelope,
@@ -181,6 +187,7 @@ def _row(
         "target_mph": point.speed_target_mph,
         "search_mph": check.search_speed_mph,
         "full_mph": check.full_speed_mph,
+        "deviation_from_fit": float(point.deviation_from_fit),
         "search_feasible": bool(point.feasible),
         "full_tolerances_met": check.tolerances_met,
         "accepted": bool(point.feasible and check.tolerances_met and not over),
@@ -199,6 +206,38 @@ def _row(
 def _num(value: float) -> float | None:
     """JSON-safe float: NaN (unobservable) becomes ``None``."""
     return None if math.isnan(value) else float(value)
+
+
+def _pareto(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Front of replay speed against deviation from the matched swing (#14561).
+
+    Only accepted rungs enter, so every feasibility flag holds by construction;
+    the others are counted, never scored (a diverged replay has no finite speed).
+    """
+    outcomes = [
+        C5RungOutcome(
+            rung_index=i,
+            target_speed_mps=row["target_mph"] * MPH_TO_MPS,
+            club_speed_mps=row["full_mph"] * MPH_TO_MPS,
+            deviation_norm=row["deviation_from_fit"],
+            accepted=True,
+            rom_ok=True,
+            torque_ok=True,
+            face_ok=True,
+        )
+        for i, row in enumerate(rows)
+        if row["accepted"]
+    ]
+    front = extract_speed_deviation_pareto(outcomes)
+    keys = ("target_mph", "full_mph", "deviation_from_fit")
+    kept = [{k: rows[o.rung_index][k] for k in keys} for o in front.frontier]
+    return {
+        "deviation": "weighted-RMS joint radians from the matched swing (search)",
+        "rungs": kept,
+        "max_feasible_mph": kept[-1]["full_mph"] if kept else None,
+        "dominated": front.dominated_count,
+        "not_accepted": len(rows) - len(outcomes),
+    }
 
 
 def _claim(top: dict[str, Any]) -> str:
@@ -267,6 +306,7 @@ def summarise_ladder(
         },
         "rungs": rows,
         "reached_full_mph": max(accepted, default=None),
+        "pareto_front": _pareto(rows),
         "claim_top_rung": _claim(rows[-1]),
         "limit_notes": {j: n for j, n in limit_notes.items() if j in bound},
     }

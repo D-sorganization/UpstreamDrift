@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ SETTINGS_PATH = Path(__file__).with_name("shaft_bend_fit_settings.json")
 AXES = np.eye(3)[[0, 2]]  # joint bending axes in primitive order: club x, z
 MAX_SHAPES = 2
 _BOUND_SLACK = 1e-9  # relative rounding allowance of the post-fit bound check
+_MAX_FALLOFF_EXPONENT = 1075.0  # 2 ** -1075 already underflows to 0.0 in float64
 
 
 @dataclass(frozen=True)
@@ -66,10 +68,158 @@ class BendSettings:
             raise ValueError(f"invalid shaft-bend settings: {self}")
 
 
-def load_bend_settings(path: Path | None = None) -> BendSettings:
+def _read_settings(path: Path | str | None) -> dict[str, Any]:
+    """The settings JSON at ``path`` (``str`` or ``Path``); default file if ``None``.
+
+    Only ``None`` selects the default file: a blank string is a caller error,
+    not a request for the defaults. The root must be a JSON object.
+    """
+    if path is None:
+        target = SETTINGS_PATH
+    else:
+        if not isinstance(path, str | Path):
+            raise TypeError(f"path must be a str or Path, got {path!r}")
+        if isinstance(path, str) and not path.strip():
+            raise ValueError("path must not be empty; pass None for the default file")
+        target = Path(path)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{target.name} must hold a JSON object, got {raw!r}")
+    return raw
+
+
+def load_bend_settings(path: Path | str | None = None) -> BendSettings:
     """Read the settings file; ``KeyError`` for a missing key, else as the class."""
-    raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    raw = _read_settings(path)
     return BendSettings(**{k: raw[k] for k in BendSettings.__dataclass_fields__})
+
+
+def _require_finite_real(value: object, what: str) -> float:
+    """``value`` as a float; ``TypeError`` for bool or non-real, else finite.
+
+    Any :class:`numbers.Real` is accepted, so a ``numpy`` integer or floating
+    scalar read from an array is a valid setting or rate.
+    """
+    if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{what} must be a real number, got {value!r}")
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number):
+        raise ValueError(f"{what} must be finite, got {value!r}")
+    return number
+
+
+@dataclass(frozen=True)
+class ImpactWeighting:
+    """Marker-residual weight profile near contact (#15443 F9; see ``sources``).
+
+    The weight is ``1 + (peak_gain - 1) * 2 ** -((t - t_contact) / half_width_s)
+    ** 2``: ``peak_gain`` at contact, halfway back to one at ``half_width_s``.
+    """
+
+    peak_gain: float
+    half_width_s: float
+
+    def __post_init__(self) -> None:
+        """Require ``peak_gain >= 1`` and ``half_width_s > 0``, both finite.
+
+        Both fields are rewritten as ``float``, so a ``numbers.Real`` such as
+        :class:`fractions.Fraction` cannot reach the numpy profile as an object.
+        """
+        gain = _require_finite_real(self.peak_gain, "peak_gain")
+        width = _require_finite_real(self.half_width_s, "half_width_s")
+        if gain < 1.0 or width <= 0.0:
+            raise ValueError(f"invalid impact weighting: {self}")
+        object.__setattr__(self, "peak_gain", gain)
+        object.__setattr__(self, "half_width_s", width)
+
+
+def load_impact_weighting(path: Path | str | None = None) -> ImpactWeighting:
+    """Read the ``impact_weight_*`` keys of the settings file."""
+    raw = _read_settings(path)
+    return ImpactWeighting(
+        peak_gain=raw["impact_weight_peak_gain"],
+        half_width_s=raw["impact_weight_half_width_s"],
+    )
+
+
+def impact_frame_weights(
+    frames: int | np.integer[Any],
+    contact_frame: int | np.integer[Any],
+    sample_rate_hz: float | np.floating[Any],
+    weighting: ImpactWeighting,
+) -> Array:
+    """Per-frame marker weights ``(frames,)`` peaking at ``contact_frame``.
+
+    Preconditions: ``frames >= 1``, ``0 <= contact_frame < frames`` (integers,
+    not bool), a positive finite ``sample_rate_hz`` and a validated
+    :class:`ImpactWeighting` (a duck-typed stand-in would skip its range
+    checks). Postcondition: every weight lies in ``[1, peak_gain]`` with the
+    maximum at ``contact_frame``.
+    """
+    if not isinstance(weighting, ImpactWeighting):
+        raise TypeError(f"weighting must be an ImpactWeighting, got {weighting!r}")
+    for value, what in ((frames, "frames"), (contact_frame, "contact_frame")):
+        if isinstance(value, bool | np.bool_) or not isinstance(
+            value, numbers.Integral
+        ):
+            raise TypeError(f"{what} must be an integer, got {value!r}")
+    if frames < 1 or not 0 <= contact_frame < frames:
+        raise ValueError(f"contact_frame {contact_frame} not in 0..{frames - 1}")
+    rate = _require_finite_real(sample_rate_hz, "sample_rate_hz")
+    if rate <= 0.0:
+        raise ValueError(f"sample_rate_hz must be positive, got {sample_rate_hz!r}")
+    offset_s = (np.arange(frames) - contact_frame) / rate
+    scaled = np.clip(
+        offset_s / weighting.half_width_s,
+        -_MAX_FALLOFF_EXPONENT,
+        _MAX_FALLOFF_EXPONENT,
+    )
+    falloff = np.exp2(-(scaled**2))
+    return np.asarray(1.0 + (weighting.peak_gain - 1.0) * falloff, dtype=np.float64)
+
+
+def _checked_frame_weights(
+    frame_weights: Array | None,
+    frames: int,
+    live: NDArray[np.bool_] | None = None,
+) -> Array:
+    """Validated ``(frames,)`` non-negative finite weights; ones when ``None``.
+
+    Every element is a real number in the sense of :func:`_require_finite_real`:
+    bool, complex, string, datetime and object elements that are not real (or
+    that overflow a float) are refused with the same error types the scalar
+    checks raise. A Python sequence is inspected element-wise so that numpy
+    cannot silently coerce a mixed list such as ``[True, 1.0, ...]`` to floats.
+    ``live`` marks frames that carry targets; at least one of those must keep a
+    positive weight, else the marker rows vanish and no bend is identified.
+    """
+    if frame_weights is None:
+        return np.ones(frames)
+    source = (
+        frame_weights
+        if isinstance(frame_weights, np.ndarray)
+        else np.asarray(frame_weights, dtype=object)
+    )
+    if source.dtype.kind not in "fiuO":
+        raise TypeError(f"frame_weights must be real numbers, got dtype {source.dtype}")
+    if source.dtype.kind == "O":
+        weights = np.asarray(
+            [_require_finite_real(value, "frame_weights") for value in source.flat],
+            dtype=float,
+        ).reshape(source.shape)
+    else:
+        weights = source.astype(float)
+    if weights.shape != (frames,):
+        raise ValueError(f"frame_weights must be ({frames},), got {weights.shape}")
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
+        raise ValueError("frame_weights must be finite and not negative")
+    kept = weights if live is None else weights[live]
+    if kept.size and not np.any(kept > 0.0):
+        raise ValueError("frame_weights must be positive in at least one marked frame")
+    return weights
 
 
 @dataclass(frozen=True)
@@ -238,6 +388,7 @@ def fit_shaft_bend(
     offsets: Array,
     settings: BendSettings,
     breaks: Sequence[int] = (),
+    frame_weights: Array | None = None,
 ) -> BendFit:
     """Least-squares bend history carrying ``offsets`` onto ``targets``.
 
@@ -252,6 +403,12 @@ def fit_shaft_bend(
     With two shapes the solver variables per plane are the total tip slope
     ``t`` (box-bounded, so the bound is exact) and the first amplitude ``u``
     (unbounded); the amplitudes are ``(u, t - u)``.
+
+    ``frame_weights`` ``(k,)`` (finite, not negative, positive in at least one
+    frame with markers; default ones) scale each frame's marker residual rows,
+    e.g. :func:`impact_frame_weights` to let the head markers near contact win
+    against the smoothness term (#15443 F9). The reported ``rms_m`` and
+    ``marker_rms_m`` stay unweighted.
     """
     offsets = np.asarray(offsets, dtype=float)
     if targets.ndim != 3 or targets.shape[1:] != offsets.shape:
@@ -261,8 +418,10 @@ def fit_shaft_bend(
     from scipy.optimize import least_squares
 
     frames, n_shapes = len(targets), settings.shapes_per_plane
-    basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
     valid = np.all(np.isfinite(targets), axis=2)
+    weights = _checked_frame_weights(frame_weights, frames, valid.any(axis=1))
+    row_weights = weights[:, None, None]
+    basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
     goal = np.where(valid[..., None], targets, 0.0)
     rows = np.arange(max(frames - 2, 0))
     keep = np.ones(len(rows))
@@ -287,6 +446,7 @@ def fit_shaft_bend(
         raw = amplitudes_of(x)
         amps = raw.reshape(frames, n_par)
         error = (_positions(geometry, bend_of(x), offsets) - goal) * valid[..., None]
+        error = error * row_weights
         smooth = (amps[2:] - 2.0 * amps[1:-1] + amps[:-2]) * keep[:, None]
         smooth = settings.smoothness_weight_m_per_rad * smooth.reshape(-1)
         ridge = settings.ridge_weight_m_per_rad * raw.reshape(-1)

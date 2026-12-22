@@ -1,0 +1,26 @@
+import re, sys
+import numpy as np
+import pinocchio as pin
+from src.shared.python.humanoid_character_builder.core.body_parameters import BodyParameters
+from src.shared.python.humanoid_character_builder.generators.urdf_generator import HumanoidURDFGenerator
+from src.shared.python.humanoid_character_builder.core.segment_definitions import HUMANOID_SEGMENTS
+for h,m in [(1.75,75.0)]:
+    g = HumanoidURDFGenerator(); xml = g.generate(BodyParameters(height_m=h, mass_kg=m))
+    masses = [float(x) for x in re.findall(r'<mass value="([^"]+)"', xml)]
+    print("sum of <mass> in URDF:", sum(masses), "n links", len(masses))
+    print("sum of main segment masses:", sum(l.mass for n,l in g._links.items() if n in HUMANOID_SEGMENTS))
+    print("sum SegmentDefinition.mass_ratio:", sum(s.mass_ratio for s in HUMANOID_SEGMENTS.values()))
+    model = pin.buildModelFromXML(xml, pin.JointModelFreeFlyer())
+    data = model.createData(); q = pin.neutral(model)
+    print("pin total mass (free-flyer root):", pin.computeTotalMass(model))
+    com = pin.centerOfMass(model, data, q)
+    pin.forwardKinematics(model, data, q); pin.updateFramePlacements(model, data)
+    z = lambda n: data.oMf[model.getFrameId(n)].translation[2]
+    print("whole-body COM z rel. pelvis origin:", com[2], " hip joint z:", z("left_thigh"), " knee z:", z("left_shin"), "ankle z:", z("left_foot"))
+    # world COM of thigh
+    for n in ["left_thigh","left_shin","left_foot","left_upper_arm","left_forearm","left_hand"]:
+        l = g._links[n]; print(f"  {n}: frame z={z(n):+.3f}  COM world z={z(n)+l.origin_xyz[2]:+.3f}")
+    # joint names & axes
+    for j in g._joints:
+        if "hip_joint" in j.name or "shoulder_to_upper_arm" in j.name or "ankle" in j.name:
+            print("  ", j.name, j.axis)

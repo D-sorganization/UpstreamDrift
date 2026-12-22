@@ -125,3 +125,77 @@ def test_cli_end_to_end(
     b["coverage_gates"][0]["min_coverage"] = 99.0
     b_f.write_text(json.dumps(b))
     assert main(["--coverage-json", str(c_f), "--budget-json", str(b_f)]) == 1
+
+
+# ---------------------------------------------------------------------------
+# The report shape the heavy runner actually produces (#16701).
+# ---------------------------------------------------------------------------
+
+_RUNNER_ROOT = "/home/runner/work/UpstreamDrift/UpstreamDrift"
+
+
+def _runner_keyed(files: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite report keys the way pytest-cov does on a runner: absolute paths.
+
+    ``coverage json`` in ``coverage-combine-ratchet`` therefore keys files as
+    ``/home/runner/work/UpstreamDrift/UpstreamDrift/src/api/routes/health.py``,
+    while every fixture in this file used repo-relative keys. Against the runner's
+    shape the gate matcher's ``startswith`` matched nothing, all six gates reported
+    "matches zero files", and the ratchet was a permanent red no-op that measured
+    nothing at all.
+    """
+    return {f"{_RUNNER_ROOT}/{name}": summary for name, summary in files.items()}
+
+
+def test_absolute_report_keys_still_measure_the_declared_gates(
+    sample_data: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    cov, b = sample_data
+    cov = {**cov, "files": _runner_keyed(cov["files"])}
+    report = evaluate_package_coverage_ratchet(cov, b)
+    assert all(r.matching_files > 0 for r in report.results), [
+        r.reason for r in report.results
+    ]
+    assert report.passed is True
+    by_name = {r.name: r for r in report.results}
+    assert by_name["data-io"].percent_covered == pytest.approx(55.0)
+    assert by_name["api-routes"].percent_covered == pytest.approx(90.0)
+
+
+def test_absolute_report_below_floor_still_fails(
+    tmp_path: Path, sample_data: tuple[dict[str, Any], dict[str, Any]]
+) -> None:
+    """Matching absolute keys must not soften a floor into a pass."""
+    cov, b = sample_data
+    cov = {
+        "meta": cov["meta"],
+        "files": {
+            **_runner_keyed({"src/api/routes/health.py": _s(40, 100)}),
+            **_runner_keyed({"src/shared/python/data_io/loader.py": _s(30, 50)}),
+        },
+    }
+    c_f, b_f = tmp_path / "c.json", tmp_path / "b.json"
+    c_f.write_text(json.dumps(cov))
+    b_f.write_text(json.dumps(b))
+    assert main(["--coverage-json", str(c_f), "--budget-json", str(b_f)]) == 1
+
+
+def test_gate_prefix_needs_a_path_boundary() -> None:
+    """``src/api`` must not measure ``src/apidocs``.
+
+    A substring matcher that ignores segment boundaries would silently merge a
+    sibling package into a gate and report a passing floor for the wrong tree.
+    """
+    cov = {
+        "meta": {"timestamp": datetime.now(timezone.utc).isoformat()},
+        "files": _runner_keyed(
+            {
+                "src/apidocs/index.py": _s(0, 100),
+                "src/api/routes/health.py": _s(100, 100),
+            }
+        ),
+    }
+    b = {"coverage_gates": [_g("api", "src/api", 99.0)]}
+    report = evaluate_package_coverage_ratchet(cov, b)
+    assert report.passed is True
+    assert report.results[0].matching_files == 1

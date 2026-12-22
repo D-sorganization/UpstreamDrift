@@ -13,7 +13,8 @@ context-band numbers.  There is no timestamp and no absolute path, so the same
 request on the same inputs gives byte-identical receipt JSON.
 
 Status is fail-closed: a licensed asset that is not ``QUALIFIED`` (including
-``MISSING``) gives ``unqualified`` and never ``pass``; a stage exception gives
+``MISSING``) gives ``unqualified`` and never ``pass``, and so does a bypassed
+input plausibility gate (``allow_implausible``); a stage exception gives
 ``failed``.  ``pass`` is a software statement only (``scientific_status`` stays
 ``unqualified``).  Context-band comparisons are reported, never acceptance.
 
@@ -103,6 +104,10 @@ UNSET_ALIGNMENT_REASON = (
     "torso alignment not supplied: drive assumed the identity (assumed_identity); "
     "a wrong alignment biases every per-level angle without raising the residual"
 )
+IMPLAUSIBLE_INPUT_REASON = (
+    "exploratory: allow_implausible bypassed the golf-input plausibility gate; "
+    "the result is not qualified evidence"
+)
 
 
 def _alignment_matrix(value: object) -> tuple[tuple[float, ...], ...]:
@@ -188,7 +193,8 @@ class SpineStudyRequest:
             else ``none``).  Cannot be combined with a movement variant;
             generated policies cannot be combined with ``external_loads``.
         allow_implausible: when True, the golf-input plausibility gate is
-            bypassed and recorded in the golf_input stage (#13434, #13427).
+            bypassed and recorded in the golf_input stage (#13434, #13427);
+            the receipt is then exploratory and can never be ``pass``.
         output_dir: where artifacts and the receipt are written (never
             recorded in the receipt).
 
@@ -560,6 +566,8 @@ def _judge(
     reasons = []
     if request.torso_alignment is None:
         reasons.append(UNSET_ALIGNMENT_REASON)
+    if request.allow_implausible:
+        reasons.append(IMPLAUSIBLE_INPUT_REASON)
     if asset is not None and asset.status is not SpineAssetStatus.QUALIFIED:
         reasons.append(f"asset {asset.asset_id} is {asset.status.value}")
     if outcome.failed:
@@ -632,7 +640,8 @@ def run_spine_study(
 
     Returns:
         The receipt.  Postconditions: it holds basenames and hashes only; a
-        licensed asset that is not QUALIFIED never gives ``pass``; a stage
+        licensed asset that is not QUALIFIED never gives ``pass``, nor does
+        a request with ``allow_implausible``; a stage
         exception gives ``failed`` with the failing stage last; artifacts are
         listed with their SHA-256.
 

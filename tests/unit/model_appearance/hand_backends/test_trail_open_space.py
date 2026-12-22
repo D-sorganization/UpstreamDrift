@@ -14,8 +14,10 @@ import numpy as np
 import pytest
 
 from src.shared.python.model_appearance.hand_backends.qa import (
+    hand_pair_penetration_m,
     load_hand_visual_quality,
     open_space_gaps_m,
+    skinning_residual_m,
 )
 from tests.unit.model_appearance.hand_backends.test_skinned_human import _pair
 
@@ -75,3 +77,22 @@ def test_the_trail_hand_holds_no_more_open_space_than_measured() -> None:
     assert share <= float(_Q["max_trail_open_space_share"]), (
         f"share of grip-facing skin standing open {share:.3f}"
     )
+
+
+def test_the_trail_hand_is_more_closed_than_the_hand_first_measured() -> None:
+    """The palm is brought down on the grip and the lead thumb: less open space
+    than the hand measured on 2026-12-03, by the configured drops, with the
+    hands no further into each other and the skin still on its bones."""
+    pair = _pair()
+    before, drop = _Q["trail_open_space_before"], _Q["min_trail_open_space_drop"]
+    gaps = _gaps(pair["lead"], pair["trail"])
+    median = float(np.median(gaps))
+    share = float(np.mean(gaps > float(_Q["trail_open_space_m"])))
+    assert median <= before["median_m"] - drop["median_m"], (
+        f"median open space {median * 1e3:.2f} mm"
+    )
+    assert share <= before["share"] - drop["share"], f"share open {share:.4f}"
+    depth = hand_pair_penetration_m(pair["lead"], pair["trail"])
+    assert depth <= float(_Q["pair_penetration_tolerance_m"])
+    for hand in pair.values():
+        assert skinning_residual_m(hand) <= float(_Q["max_corrective_shift_m"])

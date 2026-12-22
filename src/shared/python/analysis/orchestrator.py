@@ -57,7 +57,7 @@ INDUCED_ACCELERATION_KINDS = frozenset({"gravity", "drift", "control", "total"})
 #: supported must actually be computable end-to-end.
 COUNTERFACTUAL_KIND_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "ztcf": ("compute_ztcf",),
-    "zvcf": ("compute_control_acceleration_at_state",),
+    "zvcf": ("counterfactual_capability", "compute_zvcf_v2"),
     "gravity": ("compute_drift_acceleration",),
     "drift": ("compute_drift_acceleration",),
     "control": ("compute_control_acceleration",),
@@ -72,7 +72,6 @@ _POST_HOC_ENGINE_METHODS: tuple[str, ...] = (
     "set_control",
     "forward",
     "compute_ztcf",
-    "compute_control_acceleration_at_state",
     "compute_drift_acceleration",
     "compute_control_acceleration",
 )
@@ -100,10 +99,13 @@ def supported_counterfactual_kinds(engine: Any) -> list[str]:
         return []
     if not all(callable(getattr(engine, m, None)) for m in _POST_HOC_ENGINE_METHODS):
         return []
+    from src.shared.python.engine_core.zvcf_adapter import counterfactual_certified
+
     return sorted(
         kind
         for kind, methods in COUNTERFACTUAL_KIND_REQUIREMENTS.items()
         if all(callable(getattr(engine, m, None)) for m in methods)
+        and (kind != "zvcf" or counterfactual_certified(engine))
     )
 
 
@@ -277,7 +279,7 @@ class AnalysisOrchestrator:
 
         Raises:
             TypeError: If ``kind`` is not a string.
-            ValueError: If ``kind`` is not a recognized kind.
+            ValueError: If ``kind`` is unknown, or the engine refused ``zvcf/2``.
         """
         if not isinstance(kind, str):
             raise TypeError(f"kind must be a string, got {type(kind).__name__}")
@@ -294,6 +296,11 @@ class AnalysisOrchestrator:
                 logger.info("No stored '%s' data; running post-hoc analysis.", kind)
                 post_hoc()
                 times, values = self._fetch_counterfactual(kind)
+        refusal = getattr(self.recorder, "zvcf_refusal", None)
+        if kind == "zvcf" and times.size == 0 and isinstance(refusal, str):
+            from src.shared.python.engine_core.zvcf_adapter import ZvcfUnsupportedError
+
+            raise ZvcfUnsupportedError(refusal)
 
         values_2d = np.atleast_2d(np.asarray(values, dtype=float))
         if times.size == 0:

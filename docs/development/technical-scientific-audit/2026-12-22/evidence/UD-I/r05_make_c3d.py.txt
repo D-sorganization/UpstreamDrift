@@ -1,0 +1,52 @@
+"""Write small C3D files with ezc3d (independent reference library) for the Rust/Python comparison."""
+import sys
+import numpy as np
+import ezc3d
+out = sys.argv[1]
+
+def make(path, units="mm", first_frame=None, analog_scale=(0.5, 2.0), gen_scale=1.0, nan_frame=None):
+    c = ezc3d.c3d()
+    n_frames, rate, arate = 10, 100.0, 1000.0
+    c["parameters"]["POINT"]["RATE"]["value"] = [rate]
+    c["parameters"]["POINT"]["LABELS"]["value"] = ("LASI", "RASI")
+    c["parameters"]["POINT"]["UNITS"]["value"] = [units]
+    pts = np.ones((4, 2, n_frames))
+    pts[0, 0, :] = 100.0 + np.arange(n_frames); pts[1, 0, :] = 200.0; pts[2, 0, :] = 300.0
+    pts[0, 1, :] = 400.0; pts[1, 1, :] = 500.0; pts[2, 1, :] = 600.0
+    if nan_frame is not None:
+        pts[:3, 1, nan_frame] = np.nan
+    c["data"]["points"] = pts
+    c["parameters"]["ANALOG"]["RATE"]["value"] = [arate]
+    c["parameters"]["ANALOG"]["LABELS"]["value"] = ("Fz1", "Mx1")
+    c["parameters"]["ANALOG"]["UNITS"]["value"] = ("N", "Nmm")
+    an = np.zeros((1, 2, n_frames * 10))
+    an[0, 0, :] = 800.0          # 800 N
+    an[0, 1, :] = -12000.0       # -12000 N mm
+    c["data"]["analogs"] = an
+    c["parameters"]["ANALOG"]["SCALE"]["value"] = list(analog_scale)
+    c["parameters"]["ANALOG"]["GEN_SCALE"]["value"] = [gen_scale]
+    c.add_parameter("EVENT", "USED", 1)
+    c.add_parameter("EVENT", "LABELS", ("Impact",))
+    c.add_parameter("EVENT", "CONTEXTS", ("General",))
+    c.add_parameter("EVENT", "TIMES", np.array([[0.0], [1.05]]))   # [minutes; seconds]
+    c.write(path)
+    if first_frame is not None:
+        # patch header first/last frame words (bytes 6..9) the way a cropped export stores them
+        b = bytearray(open(path, "rb").read())
+        b[6:8] = int(first_frame).to_bytes(2, "little")
+        b[8:10] = int(first_frame + n_frames - 1).to_bytes(2, "little")
+        open(path, "wb").write(bytes(b))
+
+make(f"{out}/scaled_analog.c3d")
+make(f"{out}/cropped_first101.c3d", first_frame=101)
+make(f"{out}/units_millimeters.c3d", units="millimeters")
+make(f"{out}/units_cm.c3d", units="cm")
+for name in ("scaled_analog", "cropped_first101", "units_millimeters"):
+    r = ezc3d.c3d(f"{out}/{name}.c3d")
+    h = r["header"]
+    print(name, "| header first/last frame:", h["points"]["first_frame"], h["points"]["last_frame"],
+          "| float storage (scale<0):", r["parameters"]["POINT"]["SCALE"]["value"][0] < 0,
+          "| ezc3d analog ch0,ch1 =", r["data"]["analogs"][0, :, 0],
+          "| ANALOG:SCALE", r["parameters"]["ANALOG"]["SCALE"]["value"],
+          "| POINT:UNITS", r["parameters"]["POINT"]["UNITS"]["value"],
+          "| EVENT:TIMES", np.asarray(r["parameters"]["EVENT"]["TIMES"]["value"]).ravel())

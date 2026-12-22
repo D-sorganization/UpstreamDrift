@@ -3,7 +3,9 @@
 GitHub refuses a public repository's call to an internal repository's
 reusable workflow before any job is created, so such a workflow fails every
 run with 0 jobs. Conflict Disarm did exactly that; it now calls the public
-fleet-workflows provider instead (fleet-workflows#1).
+fleet-workflows provider instead (fleet-workflows#1). PR Body Lint (#16960) hit
+the same wall against a private target and now runs vendored modules from the
+PR base commit, so the same rule covers it without an exemption.
 """
 
 from __future__ import annotations
@@ -20,10 +22,6 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CONFLICT_DISARM = WORKFLOWS / "conflict-disarm.yml"
 PR_BODY_LINT = WORKFLOWS / "pr-body-lint.yml"
 INTERNAL_PREFIX = "D-sorganization/Repository_Management/.github/workflows/"
-PR_BODY_LINT_REUSABLE = (
-    "D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml"
-)
-PR_BODY_LINT_PIN = "3b5e9f54febbd730bc2a650dc9193d26922ff49f"
 FLEET_WORKFLOWS_CONFLICT_DISARM = (
     "D-sorganization/fleet-workflows/.github/workflows/reusable-conflict-disarm.yml"
 )
@@ -42,14 +40,30 @@ def _jobs(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
 
 
-@pytest.mark.parametrize(
-    "path",
-    sorted(p for p in WORKFLOWS.glob("*.y*ml") if p != PR_BODY_LINT),
-    ids=lambda p: p.name,
-)
+def _require(condition: bool, message: str) -> None:
+    """Fail explicitly; bare asserts vanish under ``python -O``."""
+    if not condition:
+        pytest.fail(message)
+
+
+def _workflows() -> list[Path]:
+    return sorted(path for path in WORKFLOWS.glob("*.y*ml") if path.is_file())
+
+
+@pytest.mark.parametrize("path", _workflows(), ids=lambda path: path.name)
 def test_no_job_calls_an_internal_reusable_workflow(path: Path) -> None:
     for name, job in _jobs(path).items():
         assert not str(job.get("uses", "")).startswith(INTERNAL_PREFIX), name
+
+
+def test_pr_body_lint_carries_no_exemption_and_no_reusable_call() -> None:
+    """#16960: the caller used to be exempted because it *was* the violation."""
+    names = [path.name for path in _workflows()]
+    _require(PR_BODY_LINT.name in names, "pr-body-lint.yml must not be exempted")
+    jobs = _jobs(PR_BODY_LINT)
+    _require(bool(jobs), "pr-body-lint.yml must still define a job")
+    for name, job in jobs.items():
+        _require("uses" not in job, f"{name} must run steps, not call a reusable")
 
 
 def _conflict_disarm_job() -> dict[str, Any]:
@@ -66,18 +80,6 @@ def test_conflict_disarm_calls_the_sha_pinned_public_provider() -> None:
     assert ref == FLEET_WORKFLOWS_PIN
     assert re.fullmatch(r"[0-9a-f]{40}", ref)
     assert "steps" not in job, "the inlined sweep must be gone"
-
-
-def test_pr_body_lint_calls_the_sha_pinned_rm_reusable() -> None:
-    """RM #2427: report-only caller; public repos may call this reviewed reusable."""
-    (job,) = _jobs(PR_BODY_LINT).values()
-    workflow, _, ref = str(job.get("uses", "")).partition("@")
-
-    assert workflow == PR_BODY_LINT_REUSABLE
-    assert ref == PR_BODY_LINT_PIN
-    assert re.fullmatch(r"[0-9a-f]{40}", ref)
-    assert set(job["with"]) == {"pr_number", "repo_owner", "repo_name"}
-    assert "steps" not in job
 
 
 def test_conflict_disarm_keeps_dry_run_and_the_12634_exclusion() -> None:

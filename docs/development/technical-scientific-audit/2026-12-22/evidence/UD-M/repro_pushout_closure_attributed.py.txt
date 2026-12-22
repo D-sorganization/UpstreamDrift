@@ -1,0 +1,46 @@
+"""Attribute the closure residual: same march as repro_pushout_closure.py, with push_out wrapped to sum m*dv."""
+import ud_boot  # noqa: F401
+import numpy as np
+from bunkershot3d.sand import playing_condition
+from bunkershot3d.sand.presets import PlayingCondition
+import bunkershot3d.solvers.mpm.body as body_mod
+from bunkershot3d.solvers.mpm.body import RigidSection
+from bunkershot3d.solvers.mpm.constitutive import SandContinuum
+from bunkershot3d.solvers.mpm.grid import PlaneStrainGrid
+from bunkershot3d.solvers.mpm.solver import PlaneStrainMPMSolver
+from bunkershot3d.solvers.mpm.state import DomainWalls, WallCondition, settled_bed
+
+log = []
+orig = body_mod.RigidSection.push_out
+def wrapped(self, positions_m, velocity_m_s):
+    pos, vel, n = orig(self, positions_m, velocity_m_s)
+    if n:
+        log.append(vel - velocity_m_s)
+    return pos, vel, n
+body_mod.RigidSection.push_out = wrapped
+
+material = SandContinuum.from_sand_state(playing_condition(PlayingCondition.FIRM))
+F = WallCondition.FREE
+free = DomainWalls(lower_x=F, upper_x=F, lower_z=F, upper_z=F)
+solver = PlaneStrainMPMSolver(material=material, cell_size_m=0.004, effective_width_m=0.03,
+                              bed_depth_m=0.02, walls=free)
+bounds = (-0.06, 0.06)
+grid = PlaneStrainGrid.covering((bounds[0] - 0.01, -0.05), (bounds[1] + 0.01, 0.06), solver.cell_size_m)
+particles = settled_bed(solver.material, x_bounds_m=bounds, free_surface_height_m=0.0,
+                        depth_m=solver.bed_depth_m, cell_size_m=solver.cell_size_m,
+                        particles_per_cell_axis=solver.particles_per_cell_axis,
+                        gravity_m_s2=solver.gravity_m_s2)
+club = RigidSection([[-0.05, 0.0], [-0.03, 0.0], [-0.03, 0.016], [-0.05, 0.016]],
+                    velocity_m_s=(10.0, -5.0), friction=0.3)
+total = particles.total_mass_kg
+start = particles.linear_momentum_kg_m_s().copy()
+run = solver.march_bodies(particles, (club,), grid, n_steps=400, time_step_s=2.0e-6,
+                          free_surface_height_m=0.0, bed_x_bounds_m=bounds)
+contact = sum(s.total_impulse_on_sand_n_s() for s in run.steps)
+gravity = np.array([0.0, -total * solver.gravity_m_s2 * 2.0e-6 * run.n_steps])
+residual = run.steps[-1].linear_momentum_kg_m_s - start - contact - gravity
+push = sum((particles.mass_kg[:, None] * dv).sum(axis=0) for dv in log)
+print("closure residual       =", residual)
+print("push-out sum(m dv)     =", push)
+print("residual - push-out    =", residual - push)
+print("steps with push-out    =", len(log), "of", run.n_steps)

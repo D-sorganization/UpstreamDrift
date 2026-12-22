@@ -172,7 +172,9 @@ class CameraChips(QWidget):
         self._flow = FlowLayout(self._cells, spacing=LayoutMetrics.SPACING_SM)
         self.rescan = QPushButton(NO_CAMERAS_TEXT)
         self.rescan.hide()
+        self.hud = preview.new_hud()  # live frame rate, drops, sync, verdict
         layout = QVBoxLayout(self)
+        layout.addWidget(self.hud)
         layout.addWidget(self._cells)
         layout.addWidget(self.rescan)
         preview.state_changed.connect(lambda _active: self.refresh())

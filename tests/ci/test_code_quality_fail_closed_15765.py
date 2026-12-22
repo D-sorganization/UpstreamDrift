@@ -63,3 +63,18 @@ def test_matlab_quality_check_fails_the_job() -> None:
     assert "set -euo pipefail" in script, script
     assert step.get("shell") == "bash"
     assert step.get("continue-on-error") is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('<inertial pos="0 0 0.215" mass="9.800"', 0),
+        ('<option gravity="0 0 -9.81"/>', 1),
+        ('<body mass="9.800"/>; g = 9.81', 1),
+    ],
+)
+def test_xml_mass_attribute_is_not_a_gravity_constant(line: str, expected: int) -> None:
+    """A body mass of 9.8 kg is data; gravity literals are still reported."""
+    from src.tools.code_quality_check import check_magic_numbers
+
+    assert len(check_magic_numbers([line], Path("model.py"))) == expected

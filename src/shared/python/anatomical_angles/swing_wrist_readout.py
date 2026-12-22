@@ -1,4 +1,4 @@
-"""Swing read-out of both wrists in wrist-sensor (HackMotion) quantities (#15275)."""
+"""Swing read-out of both wrists in wrist-sensor (wrist-IMU) quantities (#15275)."""
 
 from __future__ import annotations
 

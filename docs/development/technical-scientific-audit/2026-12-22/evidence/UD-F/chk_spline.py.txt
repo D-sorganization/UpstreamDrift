@@ -1,0 +1,32 @@
+"""Is the committed BASE table (2801 rows, dt=1e-4) just a cubic spline through 29 samples at 10 ms?
+MASTER_SCRIPT line 154: BaseDataMatched=retime(BaseDataTimetable,ZTCFTime,'spline')   (29 rows)
+MASTER_SCRIPT line 162: BASEUniform=retime(BaseDataMatched,'regular','spline','TimeStep',seconds(1e-4))"""
+import pickle, numpy as np
+from scipy.interpolate import CubicSpline
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl','rb'))
+B, T = ld('BASE'), ld('ZTCF')
+t = B['Time'].values.astype(float)
+k = np.arange(0, len(t), 100)            # every 10 ms
+print("rows", len(t), "dt", t[1]-t[0], "knots", len(k), "knot times", t[k][:3], "...", t[k][-1])
+worst = 0.0; n = 0
+report = ['CHS (mph)', 'TotalHandForceGlobal_1', 'LWonClubTGlobal_3', 'JointTorqueLWrist', 'MPx', 'LeftWristVelocity', 'EquivalentMidpointCoupleGlobal_2', 'HipPosition']
+for name, df in (('BASE', B), ('ZTCF', T)):
+    worst = 0.0; n = 0
+    for c in df.columns:
+        if c in ('Time',) or 'Work' in c or 'Impulse' in c or 'Power' in c: continue
+        y = df[c].values
+        try: y = y.astype(float)
+        except Exception: continue
+        if not np.all(np.isfinite(y)): continue
+        s = CubicSpline(t[k], y[k], bc_type='not-a-knot')(t)
+        scale = max(np.abs(y).max(), 1e-12)
+        err = np.abs(s - y).max()/scale
+        worst = max(worst, err); n += 1
+        if c in report: print(f"  {name} {c:34s} max|spline(29 knots) - table| / max|table| = {err:.2e}")
+    print(f"{name}: {n} numeric columns tested; worst relative deviation from 29-knot not-a-knot spline = {worst:.2e}")
+# internal consistency: derivative of splined position vs splined velocity
+for pos, vel in (('MPx','MPvx'),('LWx','LWvx'),('RWx','RWvx')):
+    x = B[pos].values.astype(float); v = B[vel].values.astype(float)
+    dx = np.gradient(x, t)
+    e = np.abs(dx - v)
+    print(f"d/dt({pos}) vs {vel}: max abs diff {e.max():.4f} m/s at t={t[e.argmax()]:.4f};  max|v| {np.abs(v).max():.3f};  rel {e.max()/np.abs(v).max():.3%}")

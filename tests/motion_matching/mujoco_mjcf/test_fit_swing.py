@@ -90,8 +90,17 @@ def _synthesize_target(
 
 
 def _small_truth(n_joints: int, rng: np.random.Generator) -> np.ndarray:
-    """Tiny θ within 5% of zero — keeps the synthetic rollout in-bounds."""
-    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 0.05
+    """Small joint torques in N·m (uniform in [-0.1, 0.1]) for the synthetic rollout.
+
+    ``gear="1"`` (#17073) makes ``θ`` the joint torque. The pre-#17073 gears
+    differed per joint (2-150), so a uniform N·m truth is NOT the old
+    effective forcing: it is unchanged on the spine only and up to ~6.7x
+    larger on the low-gear joints (wrists, club). 0.1 N·m keeps every joint
+    in the near-linear regime the SLSQP oracle was calibrated for; at 5 N·m
+    (the old spine forcing) the low-inertia joints go nonlinear and the fit
+    can no longer demonstrate its order-of-magnitude progress contract.
+    """
+    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 0.1
 
 
 # --- Fixtures ---------------------------------------------------------------
@@ -149,7 +158,10 @@ def test_synth_then_fit_recovers_trajectory(synth_pair_upper, sim_opts_short) ->
             method="SLSQP",
             maxiter=20,
             ftol=1e-9,
-            warm_start_scale=0.01,
+            # Bounds are +/-1000 N.m and ``gear="1"`` (#17073): 0.001 starts
+            # within +/-1 N.m, the near-linear regime of ``_small_truth``.
+            # At 0.01 SLSQP stalls in a local minimum near 4.4e-3.
+            warm_start_scale=0.001,
         ),
         rng_seed=42,
     )
