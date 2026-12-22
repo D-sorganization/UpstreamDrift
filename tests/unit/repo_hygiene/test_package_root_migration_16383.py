@@ -231,6 +231,18 @@ def test_statement_rewriter_keeps_comments_and_line_endings() -> None:
     assert rewrite_import_statements(crlf)[0].endswith("stays here\r\n")
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("x = 1\rimport src.a\r", "x = 1\rimport upstream_drift.a\r"),
+        ("\ufeffimport src.a\n", "\ufeffimport upstream_drift.a\n"),
+        ("from\\\n src.a import b\n", "from\\\n upstream_drift.a import b\n"),
+    ],
+)
+def test_statement_rewriter_handles_unusual_layouts(source: str, expected: str) -> None:
+    assert rewrite_import_statements(source) == (expected, 1)
+
+
 def test_statement_rewriter_reports_unparsable_source() -> None:
     with pytest.raises(SyntaxError):
         rewrite_import_statements("def broken(\n")
@@ -289,3 +301,37 @@ def test_the_live_tree_is_still_pre_move_and_the_gate_refuses_it() -> None:
     assert not (_REPO_ROOT / "upstream_drift").exists()
     with pytest.raises(PartialMigrationStateError):
         preflight(_REPO_ROOT)
+
+
+def test_entry_points_accept_a_relative_root(
+    moved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(moved)
+    assert len(scan_migration(Path("."))) == 3
+    assert preflight(Path(".")) == POST_MOVE
+
+
+def test_entry_points_accept_a_linked_root(tmp_path: Path) -> None:
+    _needs_links()
+    _write(tmp_path, "tree/upstream_drift/mod.py", "import src\n")
+    if not _make_dir_link(tmp_path / "tree", tmp_path / "link"):
+        pytest.skip("host cannot create a directory link or junction")
+    assert [e.relpath for e in scan_migration(tmp_path / "link")] == [
+        "upstream_drift/mod.py"
+    ]
+    assert preflight(tmp_path / "link") == POST_MOVE
+
+
+def test_path_headroom_grows_only_paths_still_under_the_old_root(
+    tmp_path: Path,
+) -> None:
+    rel = "tests/a_module_name.py"
+    _write(tmp_path, rel, "")
+    _write(tmp_path, "upstream_drift/m.py", "")
+    assert preflight(tmp_path, path_ceiling=len(rel)) == POST_MOVE
+    old = "src/a_module_name.py"
+    (tmp_path / "upstream_drift/m.py").unlink()
+    (tmp_path / "upstream_drift").rmdir()
+    _write(tmp_path, old, "")
+    with pytest.raises(MigrationDriverError, match="MAX_PATH"):
+        preflight(tmp_path, path_ceiling=len(rel), allow=frozenset({PRE_MOVE}))

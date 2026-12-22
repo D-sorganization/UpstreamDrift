@@ -19,6 +19,7 @@ imports ``src``, so the scanner keeps working mid-move.
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Iterator
@@ -146,8 +147,14 @@ def rewrite_import_statements(
         SyntaxError: *source* does not parse. Callers must not skip such a file -- an
         unread file understates the migration's own scope.
     """
+    if source.startswith("\ufeff"):
+        text, count = rewrite_import_statements(
+            source[1:], current=current, target=target
+        )
+        return "\ufeff" + text, count
     encoded = source.encode("utf-8")
-    starts = [0, *[i + 1 for i, byte in enumerate(encoded) if byte == 0x0A]]
+    # ``ast`` ends a line on CRLF, a bare CR, or LF.
+    starts = [0, *[found.end() for found in re.finditer(rb"\r\n?|\n", encoded)]]
     spans: list[tuple[int, int, str]] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
@@ -194,7 +201,7 @@ def _module_span(
     """Locate a ``from`` import's module, or refuse to guess it.
 
     ``ast`` records no position for ``ImportFrom.module``, so the offset is derived by
-    skipping the ``from`` keyword and any whitespace.
+    skipping the ``from`` keyword, any whitespace and backslash continuations.
     """
     if not isinstance(node, ast.ImportFrom) or node.level:
         return None
@@ -202,7 +209,7 @@ def _module_span(
     if encoded[begin : begin + 4] != b"from":
         return None
     cursor = begin + 4
-    while encoded[cursor : cursor + 1] in {b" ", b"\t"}:
+    while encoded[cursor : cursor + 1] in {b" ", b"\t", b"\f", b"\\", b"\r", b"\n"}:
         cursor += 1
     return _rooted_span(node.module or "", cursor, encoded, current, target)
 
@@ -230,7 +237,7 @@ def scan_migration(
         MigrationDriverError: A candidate is not valid UTF-8, which a text rewrite could
             not round-trip.
     """
-    root = Path(root)
+    root = Path(root).resolve()
     plan: list[FilePlan] = []
     for path in iter_python_files(root, max_depth=max_depth, excluded=excluded):
         raw = path.read_bytes()
@@ -262,7 +269,7 @@ def preflight(
             path would not fit under *path_ceiling*.
         PartialMigrationStateError: The state falls outside *allow*.
     """
-    root = Path(root)
+    root = Path(root).resolve()
     claimed = sorted(
         entry.name
         for entry in root.iterdir()
@@ -280,12 +287,17 @@ def preflight(
     offenders = sorted(
         rel
         for path in iter_python_files(root)
-        if len(rel := path.relative_to(root).as_posix()) + ROOT_GROWTH > path_ceiling
+        if _moved_length(rel := path.relative_to(root).as_posix()) > path_ceiling
     )
     if offenders:
         raise MigrationDriverError(
-            f"{len(offenders)} path(s) exceed {path_ceiling} characters once the root "
+            f"{len(offenders)} path(s) exceed {path_ceiling} characters once {CURRENT_ROOT}/ "
             f"grows by {ROOT_GROWTH}, crossing the Windows MAX_PATH limit unless "
             f"LongPathsEnabled is set: {offenders[:5]}"
         )
     return state
+
+
+def _moved_length(rel: str) -> int:
+    """Return the length *rel* will have after the move; only ``src/`` paths grow."""
+    return len(rel) + (ROOT_GROWTH if rel.startswith(f"{CURRENT_ROOT}/") else 0)
