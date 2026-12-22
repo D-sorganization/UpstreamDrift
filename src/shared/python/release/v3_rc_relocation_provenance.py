@@ -188,6 +188,11 @@ def _resolve_inside_bundle(
     return cur
 
 
+def _raise_unreadable(exc: OSError) -> None:
+    """Refuse a directory ``os.walk`` would otherwise skip without a trace."""
+    raise RelocationProvenanceError("UNREADABLE_BUNDLE_ENTRY", str(exc)) from exc
+
+
 def _iter_bundle_entries(bundle_root: Path) -> list[Path]:
     _check(
         isinstance(bundle_root, Path),
@@ -202,7 +207,7 @@ def _iter_bundle_entries(bundle_root: Path) -> list[Path]:
     _check(bundle_root.is_dir(), "MISSING_BUNDLE_ROOT", f"{bundle_root!r}")
     entries: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(
-        bundle_root, topdown=True, followlinks=False
+        bundle_root, topdown=True, onerror=_raise_unreadable, followlinks=False
     ):
         dirnames.sort()
         filenames.sort()
@@ -276,7 +281,15 @@ def _find_site_packages(root: Path) -> Path:
 def _check_pth_entries(root: Path, pth_file: Path, content: str, *, code: str) -> None:
     for line in content.splitlines():
         entry = line.strip()
-        if not entry or entry.startswith(("#", "import ")):
+        if not entry or entry.startswith("#"):
+            continue
+        # ``site`` executes import lines instead of adding them to sys.path.
+        if entry.startswith(("import ", "import\t")):
+            _check(
+                not _has_absolute_sys_path_insert(_parse_python(entry, code=code)),
+                code,
+                f"abs sys.path in .pth import line: {entry!r}",
+            )
             continue
         _check("\x00" not in entry, code, f"NUL in .pth entry: {entry!r}")
         _check(not _ABS_OR_DRIVE_RE.match(entry), code, f"abs .pth: {entry!r}")
@@ -380,14 +393,19 @@ def _has_absolute_sys_path_insert(tree: ast.AST) -> bool:
     return False
 
 
+def _parse_python(source: str, *, code: str) -> ast.AST:
+    """Parse Python source, refusing anything the parser cannot handle."""
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+        raise RelocationProvenanceError(
+            code, f"unparsable Python source: {exc}"
+        ) from exc
+
+
 def _require_live_file_anchor(py_text: str) -> None:
     """Require a live ``__file__`` AST Name and reject env/sys.path mutations."""
-    try:
-        tree = ast.parse(py_text)
-    except SyntaxError as exc:
-        raise RelocationProvenanceError(
-            _LAUNCHER, f"unparsable launcher: {exc}"
-        ) from exc
+    tree = _parse_python(py_text, code=_LAUNCHER)
     has_anchor = any(
         isinstance(node, ast.Name) and node.id == "__file__" for node in ast.walk(tree)
     )
@@ -418,7 +436,9 @@ def verify_launcher_relocatability(bundle_root: Path) -> None:
     ).lower()
     active_bat = _strip_bat_comments(bat_text)
     _check(
-        "%~dp0" in active_bat and "pythonpath" not in active_bat,
+        "%~dp0" in active_bat
+        and "pythonpath" not in active_bat
+        and "pythonhome" not in active_bat,
         _LAUNCHER,
         "bad .bat",
     )
@@ -427,12 +447,13 @@ def verify_launcher_relocatability(bundle_root: Path) -> None:
     )
     _require_live_file_anchor(py_text)
     all_files = _iter_bundle_files(root)
-    for cfg in [p for p in all_files if p.name == "pyvenv.cfg"]:
+    for cfg in [p for p in all_files if p.name.lower() == "pyvenv.cfg"]:
         cfg_text = _decode_strict_text(cfg.read_bytes(), name=cfg.name, code=_LAUNCHER)
         has_home = bool(re.search(r"(?im)^\s*home\s*=", cfg_text))
         _check(not has_home, _LAUNCHER, f"pyvenv.cfg home= in {cfg.name}")
     site_pkgs = _find_site_packages(root)
-    for pth in [p for p in all_files if p.parent == site_pkgs and p.suffix == ".pth"]:
+    site_files = [p for p in all_files if p.parent == site_pkgs]
+    for pth in [p for p in site_files if p.suffix.lower() == ".pth"]:
         pth_text = _decode_strict_text(pth.read_bytes(), name=pth.name, code=_LAUNCHER)
         _check_pth_entries(root, pth, pth_text, code=_LAUNCHER)
 
@@ -515,7 +536,7 @@ def _runtime_manifest_provenance(
         return
     try:
         data = _strict_json_loads(manifest_path.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise RelocationProvenanceError("INVALID_RUNTIME_MANIFEST", str(exc)) from exc
     if not isinstance(data, Mapping):
         raise RelocationProvenanceError(
@@ -581,6 +602,22 @@ def _record_row_under_site_packages(rel_posix: str) -> bool:
     return True
 
 
+def _read_record_rows(record_file: Path) -> list[list[str]]:
+    """Read a size-capped PEP 376 RECORD, refusing undecodable or malformed CSV."""
+    _check(
+        os.lstat(record_file).st_size <= _MAX_RECORD_BYTES,
+        "RECORD_TOO_LARGE",
+        f"RECORD too large: {record_file}",
+    )
+    try:
+        with record_file.open("r", encoding="utf-8", newline="") as handle:
+            return list(csv.reader(handle))
+    except (UnicodeDecodeError, csv.Error) as exc:
+        raise RelocationProvenanceError(
+            "INVALID_RECORD", f"malformed RECORD {record_file}: {exc}"
+        ) from exc
+
+
 def _collect_record_provenance(
     all_files: Sequence[Path],
     site_pkgs: Path,
@@ -607,42 +644,36 @@ def _collect_record_provenance(
         ):
             record_files.append(candidate)
     for record_file in record_files:
-        _check(
-            os.lstat(record_file).st_size <= _MAX_RECORD_BYTES,
-            "RECORD_TOO_LARGE",
-            f"RECORD too large: {record_file}",
-        )
         parent_dir = record_file.parent
         parent_name = parent_dir.name
         dist_name = parent_name.removesuffix(".dist-info").split("-", 1)[0]
         anchor = _match_anchor(dist_name, required_anchors)
-        with record_file.open("r", encoding="utf-8", newline="") as handle:
-            for row in csv.reader(handle):
-                if not row or not row[0].strip():
-                    continue
-                rel_posix = row[0].replace("\\", "/")
-                if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
-                    continue
-                if not _record_row_under_site_packages(rel_posix):
-                    continue
-                _check(len(row) >= 3, "INVALID_RECORD_DIGEST", rel_posix)
-                _check(
-                    bool(_PEP376_SHA256_RE.fullmatch(row[1])),
-                    "INVALID_RECORD_DIGEST",
-                    f"bad digest for {rel_posix}: {row[1]!r}",
-                )
-                size = _normalize_size(row[2], cap=cap)
-                bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
-                folded = bundle_rel.casefold()
-                _check(
-                    folded not in provenance,
-                    "DUPLICATE_RECORD_ENTRY",
-                    f"duplicate RECORD entry: {bundle_rel}",
-                )
-                target = _resolve_inside_bundle(site_pkgs, rel_posix, code=_BIN)
-                _check(target.is_file(), _BIN, f"missing binary: {rel_posix}")
-                provenance[folded] = (bundle_rel, row[1], size)
-                anchor_by_folded[folded] = anchor
+        for row in _read_record_rows(record_file):
+            if not row or not row[0].strip():
+                continue
+            rel_posix = row[0].replace("\\", "/")
+            if Path(rel_posix).suffix.lower() not in _NATIVE_BIN_SUFFIXES:
+                continue
+            if not _record_row_under_site_packages(rel_posix):
+                continue
+            _check(len(row) >= 3, "INVALID_RECORD_DIGEST", rel_posix)
+            _check(
+                bool(_PEP376_SHA256_RE.fullmatch(row[1])),
+                "INVALID_RECORD_DIGEST",
+                f"bad digest for {rel_posix}: {row[1]!r}",
+            )
+            size = _normalize_size(row[2], cap=cap)
+            bundle_rel = rel_posix if sp_rel == "." else f"{sp_rel}/{rel_posix}"
+            folded = bundle_rel.casefold()
+            _check(
+                folded not in provenance,
+                "DUPLICATE_RECORD_ENTRY",
+                f"duplicate RECORD entry: {bundle_rel}",
+            )
+            target = _resolve_inside_bundle(site_pkgs, rel_posix, code=_BIN)
+            _check(target.is_file(), _BIN, f"missing binary: {rel_posix}")
+            provenance[folded] = (bundle_rel, row[1], size)
+            anchor_by_folded[folded] = anchor
     return provenance, anchor_by_folded
 
 
@@ -795,7 +826,7 @@ def _load_strict_yaml(manifest_path: Path, *, max_yaml_bytes: int) -> object:
         raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
     try:
         data = yaml.load(text, Loader=_StrictYamlLoader)
-    except (yaml.YAMLError, RecursionError) as exc:
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise RelocationProvenanceError("INVALID_MANIFEST_YAML", str(exc)) from exc
     stack: list[object] = [data]
     while stack:

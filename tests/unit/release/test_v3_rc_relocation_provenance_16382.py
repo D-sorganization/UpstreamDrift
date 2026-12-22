@@ -6,6 +6,7 @@ import base64
 import hashlib
 import inspect
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -449,3 +450,107 @@ def test_out_of_scope_record_rows_skip_before_digest_validation(
     count, anchors = verify_native_binary_provenance(bundle)
     assert count == 5
     assert anchors == frozenset({"mujoco", "PyQt6"})
+
+
+def _site_packages(bundle: Path) -> Path:
+    return bundle / "python" / "Lib" / "site-packages"
+
+
+@pytest.mark.parametrize(
+    ("rel_file", "content"),
+    [
+        (
+            "launch_upstream_drift.bat",
+            '@echo off\nset PYTHONHOME=E:\\py\n"%~dp0python\\python.exe" x.py\n',
+        ),
+        ("python/PYVENV.CFG", "home = E:\\py\n"),
+        ("python/Lib/site-packages/leak.PTH", "E:\\build\\src\n"),
+        (
+            "python/Lib/site-packages/leak.pth",
+            "import sys; sys.path.insert(0, r'E:\\build\\src')\n",
+        ),
+        (
+            "python/Lib/site-packages/leak.pth",
+            "import\tsys; sys.path.append(r'E:\\build\\src')\n",
+        ),
+        ("python/Lib/site-packages/leak.pth", "import sys; sys.path.append(\n"),
+        ("launch_upstream_drift.py", "x = __file__\ny = " + "-" * 100_000 + "1\n"),
+    ],
+    ids=[
+        "bat-pythonhome",
+        "cfg-case",
+        "pth-case",
+        "pth-import-insert",
+        "pth-import-tab-append",
+        "pth-import-unparsable",
+        "py-parser-overflow",
+    ],
+)
+def test_launcher_rejects_host_bound_startup_surfaces(
+    tmp_path: Path, rel_file: str, content: str
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / rel_file).write_text(content, encoding="utf-8")
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_launcher_relocatability(bundle)
+    assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"
+
+
+def test_pth_import_line_without_absolute_path_is_accepted(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (_site_packages(bundle) / "distutils-precedence.pth").write_text(
+        "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; os.environ.get(var, 'local')\n",
+        encoding="utf-8",
+    )
+    verify_launcher_relocatability(bundle)
+
+
+@pytest.mark.parametrize(
+    "tail", [b"\xff\xfe.txt,,\n", b"a" * 200_000 + b",,\n"], ids=["utf8", "csv-field"]
+)
+def test_malformed_record_fails_closed_as_contract_error(
+    tmp_path: Path, tail: bytes
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    record = _site_packages(bundle) / "mujoco-3.2.0.dist-info" / "RECORD"
+    record.write_bytes(record.read_bytes() + tail)
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_native_binary_provenance(bundle)
+    assert exc_info.value.code == "INVALID_RECORD"
+
+
+def test_deeply_nested_runtime_manifest_fails_closed(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "python" / "python.exe").write_bytes(b"MZ")
+    (bundle / "RELEASE_MANIFEST.json").write_text("[" * 200_000, encoding="utf-8")
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_native_binary_provenance(bundle)
+    assert exc_info.value.code == "INVALID_RUNTIME_MANIFEST"
+
+
+@pytest.mark.parametrize("scalar", ["2026-13-45", "!!int abc"])
+def test_unconstructible_yaml_scalar_fails_closed(tmp_path: Path, scalar: str) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    models_yaml = bundle / "src" / "config" / "models.yaml"
+    with models_yaml.open("a", encoding="utf-8") as handle:
+        handle.write(f"    released: {scalar}\n")
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_bundled_model_assets(bundle)
+    assert exc_info.value.code == "INVALID_MANIFEST_YAML"
+
+
+def test_unreadable_directory_is_not_silently_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    real_scandir = os.scandir
+
+    def _deny_pyqt(path: str) -> object:
+        if Path(path).name == "PyQt6":
+            raise PermissionError(13, "denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _deny_pyqt)
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_zero_dev_path_leakage(bundle)
+    assert exc_info.value.code == "UNREADABLE_BUNDLE_ENTRY"
