@@ -27,6 +27,7 @@ import os
 import sys
 import time
 import urllib.parse
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -358,63 +359,67 @@ def _receipt_digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def build_receipt(
-    *,
-    advisory_id: str,
-    package_name: str,
-    package_version: str,
-    resolution_state: str,
-    failure_class: str,
-    alias_ids: tuple[str, ...] = (),
-    http_status: int | None = None,
-    no_fixed_release: bool = False,
-    waiver_expires_on: str | None = None,
-    evaluated_at_utc: str,
-    justification_reason: str = "",
-) -> dict[str, Any]:
+@dataclass(frozen=True, kw_only=True)
+class ReceiptFields:
+    """Inputs of one advisory-resolution receipt (#17054 §5)."""
+
+    advisory_id: str
+    package_name: str
+    package_version: str
+    resolution_state: str
+    failure_class: str
+    evaluated_at_utc: str
+    alias_ids: tuple[str, ...] = ()
+    http_status: int | None = None
+    no_fixed_release: bool = False
+    waiver_expires_on: str | None = None
+    justification_reason: str = ""
+
+
+def build_receipt(fields: ReceiptFields) -> dict[str, Any]:
     """Build a receipt whose digest a verifier can recompute (#17054 §5).
 
     Preconditions: ids/names are non-empty strings; ``http_status`` is ``None``
     or a strict non-bool int in ``[100, 599]``.
     """
     for label, value in (
-        ("advisory_id", advisory_id),
-        ("package_name", package_name),
-        ("package_version", package_version),
-        ("resolution_state", resolution_state),
-        ("failure_class", failure_class),
-        ("evaluated_at_utc", evaluated_at_utc),
+        ("advisory_id", fields.advisory_id),
+        ("package_name", fields.package_name),
+        ("package_version", fields.package_version),
+        ("resolution_state", fields.resolution_state),
+        ("failure_class", fields.failure_class),
+        ("evaluated_at_utc", fields.evaluated_at_utc),
     ):
         if isinstance(value, bool) or not isinstance(value, str) or not value.strip():
             raise ContractError(f"receipt field must be a non-empty string: {label}")
-    if http_status is not None and (
-        type(http_status) is not int or not 100 <= http_status <= 599
+    if fields.http_status is not None and (
+        type(fields.http_status) is not int or not 100 <= fields.http_status <= 599
     ):
         raise ContractError("receipt http_status must be an int in [100, 599]")
-    if not isinstance(no_fixed_release, bool):
+    if not isinstance(fields.no_fixed_release, bool):
         raise ContractError("receipt no_fixed_release must be a bool")
     payload: dict[str, Any] = {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "spec_ref": "UpstreamDrift#17054",
         "issue_ref": "#17054",
-        "advisory_id": advisory_id,
-        "alias_ids": list(alias_ids),
-        "package_name": package_name,
-        "package_version": package_version,
-        "resolution_state": resolution_state,
-        "failure_class": failure_class,
-        "http_status": http_status,
-        "no_fixed_release": no_fixed_release,
+        "advisory_id": fields.advisory_id,
+        "alias_ids": list(fields.alias_ids),
+        "package_name": fields.package_name,
+        "package_version": fields.package_version,
+        "resolution_state": fields.resolution_state,
+        "failure_class": fields.failure_class,
+        "http_status": fields.http_status,
+        "no_fixed_release": fields.no_fixed_release,
         "waiver_key": (
-            f"{advisory_id}|{package_name}|{waiver_expires_on}"
-            if waiver_expires_on
+            f"{fields.advisory_id}|{fields.package_name}|{fields.waiver_expires_on}"
+            if fields.waiver_expires_on
             else ""
         ),
-        "waiver_expires_on": waiver_expires_on,
-        "evaluated_at_utc": evaluated_at_utc,
-        "justification_reason": justification_reason,
+        "waiver_expires_on": fields.waiver_expires_on,
+        "evaluated_at_utc": fields.evaluated_at_utc,
+        "justification_reason": fields.justification_reason,
         "attempts": 1,
-        "waiver_applied": bool(waiver_expires_on),
+        "waiver_applied": bool(fields.waiver_expires_on),
     }
     payload["receipt_sha256"] = _receipt_digest(payload)
     return payload

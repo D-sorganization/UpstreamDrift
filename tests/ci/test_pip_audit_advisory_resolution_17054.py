@@ -284,7 +284,7 @@ def test_declared_alias_waiver_matches_exactly(tmp_path: Path) -> None:
 
 
 def test_receipt_digest_verifies_and_forgery_is_refused() -> None:
-    receipt = gate.build_receipt(
+    fields = gate.ReceiptFields(
         advisory_id=CVE,
         alias_ids=(GHSA,),
         package_name="pillow",
@@ -295,6 +295,7 @@ def test_receipt_digest_verifies_and_forgery_is_refused() -> None:
         waiver_expires_on="2027-01-04",
         evaluated_at_utc="2026-12-22T00:00:00Z",
     )
+    receipt = gate.build_receipt(fields)
     assert gate.verify_receipt(receipt) is True
     forged = {**receipt, "waiver_expires_on": "2099-01-01"}
     with pytest.raises(ValueError, match="receipt"):
