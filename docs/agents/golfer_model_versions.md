@@ -22,7 +22,9 @@ Golf shafts bend, so the current model carries the flexible chain shaft
 club is only a ballpark fallback: pass `shaft_model="rigid"` (or
 `--shaft-model rigid`) to get a quick first match when the flexible model
 will not solve, then reintroduce the flexible shaft. The fallback logs a
-warning, and `require_canonical_golfer` refuses a rigid spec.
+warning and is recorded in the spec (`club.shaft.fallback` is `ballpark_rigid`,
+and `club.shaft.replaces` names the flexible shaft to reintroduce), and
+`require_canonical_golfer` refuses a rigid spec.
 
 ## Putting a Spec on the Current Model
 
