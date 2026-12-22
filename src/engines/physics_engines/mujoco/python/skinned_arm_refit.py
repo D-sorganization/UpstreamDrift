@@ -192,6 +192,10 @@ class _Model:
         turn = Rotation.from_matrix(club_rotation.T @ hand_rotation).as_rotvec()
         return hand_point - club_point, turn
 
+    def body_points(self, names: Sequence[str]) -> Array:
+        """World origins (m) of the named bodies, one row each."""
+        return np.array([self.data.body(name).xpos for name in names])
+
     def forearm_lines(self) -> dict[str, Array]:
         """Unit direction from wrist joint to elbow joint, per hand, world."""
         lines = {}
@@ -330,6 +334,13 @@ def _report(
             side: _angle_deg(lines[side], cuffs[side]) for side in cuffs
         },
     )
+
+
+def body_positions_m(spec: Mapping[str, Any], q: Array, names: Sequence[str]) -> Array:
+    """World origins (m) of the named bodies of ``spec`` posed at ``q``."""
+    model = _Model(spec)
+    model.pose(np.asarray(q, dtype=float))
+    return model.body_points(names)
 
 
 def address_posture() -> dict[str, float]:

@@ -120,6 +120,10 @@ def test_candidate_session_api_endpoint(
     data = response.json()
     assert data["status"] == "verified"
     assert data["is_accepted"] is True
+    assert data["acceptance_source"] == "is_accepted"
+    assert data["hash_bound"] is True
+    # No marker error recorded is unknown, never a perfect 0.0 fit.
+    assert data["whole_marker_rmse_m"] is None
     assert data["engine"] == "pinocchio"
     assert "capabilities" in data
     assert data["capabilities"]["supports_forces"] is False

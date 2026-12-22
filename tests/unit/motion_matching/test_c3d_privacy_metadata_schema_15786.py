@@ -746,7 +746,7 @@ def test_capture_dir_errors_do_not_echo_the_raw_path(
         detail = info.value.detail
         if not isinstance(detail, mod.RedactedValueDetail):
             raise AssertionError(f"expected typed value detail, got {detail!r}")
-        if detail.kind not in ("str", "PosixPath"):
+        if detail.kind not in ("str", type(tmp_path).__name__):
             raise AssertionError(f"expected typed kind for the raw value: {detail!r}")
     uri_detail = uri_info.value.detail
     if not isinstance(uri_detail, mod.RedactedValueDetail):
@@ -1093,7 +1093,7 @@ def test_capture_dir_type_probe_is_typed_and_redacted(tmp_path: Path) -> None:
             raise AssertionError(
                 f"probe failure lost its typed value detail: {detail!r}"
             )
-        if detail.kind != "PosixPath":
+        if detail.kind != type(tmp_path).__name__:
             raise AssertionError(f"probe failure lost its typed kind: {detail!r}")
         if "CAPTURE_DATA_DIR" not in str(error):
             raise AssertionError("probe failure diagnostic lost the variable name")

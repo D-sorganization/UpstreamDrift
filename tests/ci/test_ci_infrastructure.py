@@ -70,11 +70,33 @@ def test_pre_push_hook_keeps_pytest_failure_and_gives_repair_guidance(
 
 def test_architecture_map_contract_uses_approved_fleet_runner() -> None:
     """The architecture contract must not route through an ungated hosted fallback."""
+    from scripts.ci.runner_routing import resolve_runner
+
     workflow_path = REPO_ROOT / ".github/workflows/architecture-map-contract.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     job = workflow["jobs"]["validate-map"]
 
-    assert job["runs-on"] == "d-sorg-fleet-docker"
+    # Resolved branch outcomes, not expression text: the job reaches the
+    # hosted label only on the explicit opt-in (public repo AND
+    # CI_RUNNER_MODE == 'hosted'); unset, unknown, 'local' and private runs
+    # all resolve to the approved fleet label.
+    assert (
+        resolve_runner(job["runs-on"], private=False, ci_runner_mode="hosted")
+        == "ubuntu-24.04"
+    )
+    for private, ci_runner_mode in (
+        (False, None),
+        (False, ""),
+        (False, "local"),
+        (False, "auto"),
+        (True, "hosted"),
+    ):
+        assert (
+            resolve_runner(
+                job["runs-on"], private=private, ci_runner_mode=ci_runner_mode
+            )
+            == "d-sorg-fleet-docker"
+        ), f"leaks with private={private}, CI_RUNNER_MODE={ci_runner_mode!r}"
 
 
 def _major_minor(version: str) -> tuple[int, int]:

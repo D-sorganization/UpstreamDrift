@@ -1,0 +1,50 @@
+"""UD-D check: DrakePhysicsEngine.step(dt)/set_control semantics."""
+import warnings, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+import pinocchio as pin
+from src.engines.physics_engines.drake.python.drake_physics_engine import DrakePhysicsEngine
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+np.set_printoptions(precision=8, suppress=True)
+here = Path(__file__).parent
+urdf = (here / "dp_undamped.urdf").read_text()
+q0 = np.array([0.7, -0.4]); v0 = np.array([0.0, 0.0])
+
+print("== A. step(dt) with dt smaller than the plant's discrete period (default engine, time_step=0.001)")
+de = DrakePhysicsEngine(); de.load_from_string(urdf, "urdf"); de.set_state(q0, v0)
+for k in range(4):
+    de.step(0.00025)
+    q, v = de.get_state()
+    print(f"  after step {k+1}: t={de.get_time():.5f} q={q} v={v}")
+print("== B. step(dt) with dt = 2.5 plant periods")
+de = DrakePhysicsEngine(); de.load_from_string(urdf, "urdf"); de.set_state(q0, v0)
+de.step(0.0025); print("  t =", de.get_time(), "state", *de.get_state())
+pe = PinocchioPhysicsEngine(); pe.load_from_string(urdf, "urdf"); pe.set_state(q0, v0); pe.step(0.0025)
+print("  pinocchio same dt   ", pe.get_time(), *pe.get_state())
+
+print("== C. set_control on a URDF without <transmission> (no actuators)")
+noact = (here / "dp_noact.urdf").read_text()
+de = DrakePhysicsEngine(); de.load_from_string(noact, "urdf"); de.set_state(q0, v0)
+print("  nv, nu =", de.plant.num_velocities(), de.plant.num_actuators())
+for u in (np.array([1.0, 2.0]), np.zeros(0)):
+    try:
+        de.set_control(u); print("  set_control(", u, ") accepted")
+    except Exception as e:
+        print("  set_control(", u, ") ->", type(e).__name__, str(e)[:160])
+pe = PinocchioPhysicsEngine(); pe.load_from_string(noact, "urdf"); pe.set_state(q0, v0)
+pe.set_control(np.array([1.0, 2.0])); print("  pinocchio set_control([1,2]) accepted; tau =", pe.tau)
+
+print("== D. set_control ordering: actuator order vs velocity order")
+# same robot but transmissions declared in reversed order
+rev = urdf
+i1 = rev.index('<transmission name="t1">'); i2 = rev.index('<transmission name="t2">'); end = rev.index('</robot>')
+rev = rev[:i1] + rev[i2:end] + rev[i1:i2] + rev[end:]
+de = DrakePhysicsEngine(time_step=0.0); de.load_from_string(rev, "urdf"); de.set_state(q0, v0)
+p = de.plant
+print("  B = MakeActuationMatrix():\n", p.MakeActuationMatrix())
+tau = np.array([3.0, 0.0])   # intended: 3 N m on joint j1 (velocity index 0)
+de.set_control(tau)
+a_plant = p.EvalTimeDerivatives(de.plant_context).CopyToVector()[2:]
+print("  plant vdot with set_control([3,0])            ", a_plant)
+print("  drift + compute_control_acceleration([3,0])   ", de.compute_drift_acceleration() + de.compute_control_acceleration(tau))
+print("  drift + compute_zvcf_v2(q,v,[3,0])            ", de.compute_drift_acceleration() + de.compute_zvcf_v2(q0, v0, tau))

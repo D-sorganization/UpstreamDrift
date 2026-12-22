@@ -1,0 +1,18 @@
+"""F-UD-018 reproduction (pure-Python EnhancedBallFlightSimulator path)."""
+import logging, math; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.physics.ball_launch_conditions import LaunchConditions
+from src.shared.python.physics.ball_enhanced_simulator import EnhancedBallFlightSimulator
+launch = LaunchConditions(velocity=70.0, launch_angle=math.radians(12.0), spin_rate=3000.0,
+                          azimuth_angle=0.0, spin_axis=np.array([0.0, -1.0, 0.0]))
+for dt in (0.01, 0.005, 0.001):
+    sim = EnhancedBallFlightSimulator()
+    traj = sim.simulate_trajectory(launch, max_time=15.0, dt=dt)
+    a = sim.analyze_trajectory(traj)
+    p0, p1 = traj[-2], traj[-1]
+    f = p0.position[2] / (p0.position[2] - p1.position[2])
+    land = p0.position + f * (p1.position - p0.position)
+    carry_interp = float(np.hypot(land[0], land[1]))
+    print(f"dt={dt:6.3f}  last z={p1.position[2]:+.4f} m  carry_distance={a['carry_distance']:.4f} m  "
+          f"interpolated(z=0)={carry_interp:.4f} m  overshoot={a['carry_distance']-carry_interp:+.4f} m  "
+          f"flight_time={a['flight_time']:.4f} s vs {p0.time + f*(p1.time-p0.time):.4f} s")

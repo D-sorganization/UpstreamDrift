@@ -1,0 +1,37 @@
+import logging, re, numpy as np, mujoco, pinocchio as pin
+logging.basicConfig(level=logging.ERROR)
+from src.shared.python.model_generation.converters.mjcf_converter import MJCFConverter
+URDF = """<?xml version="1.0"?>
+<robot name="arm">
+  <link name="base"><inertial><origin xyz="0 0 0"/><mass value="5"/><inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/></inertial></link>
+  <link name="upper">
+    <inertial><origin xyz="0.02 0 -0.15" rpy="0.3 0.2 0.1"/><mass value="2.0"/>
+      <inertia ixx="0.02" ixy="0.001" ixz="0.002" iyy="0.021" iyz="-0.0015" izz="0.004"/></inertial>
+    <visual><origin xyz="0 0 -0.15"/><geometry><cylinder radius="0.04" length="0.3"/></geometry></visual>
+  </link>
+  <link name="lower">
+    <inertial><origin xyz="0 0 -0.12"/><mass value="1.2"/><inertia ixx="0.008" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.0006"/></inertial>
+  </link>
+  <joint name="shoulder" type="revolute"><parent link="base"/><child link="upper"/>
+    <origin xyz="0 0.2 0.4" rpy="0.4 -0.3 0.7"/><axis xyz="0 1 0"/><limit lower="-1.5" upper="1.5" effort="50" velocity="5"/></joint>
+  <joint name="elbow" type="revolute"><parent link="upper"/><child link="lower"/>
+    <origin xyz="0 0 -0.3"/><axis xyz="1 0 0"/><limit lower="0" upper="2.4" effort="50" velocity="5"/></joint>
+</robot>"""
+out = MJCFConverter().urdf_to_mjcf(URDF)
+mjcf = out if isinstance(out, str) else str(out)
+print(mjcf[:420])
+try:
+    m = mujoco.MjModel.from_xml_string(mjcf)
+except Exception as e:
+    print("MuJoCo load FAILED:", str(e)[:300]); raise SystemExit
+d = mujoco.MjData(m)
+pm = pin.buildModelFromXML(URDF); pd = pm.createData()
+q = np.array([0.7, 1.1])
+d.qpos[:] = q; mujoco.mj_forward(m, d)
+M = np.zeros((m.nv, m.nv))
+for i in range(m.nv):
+    e = np.zeros(m.nv); e[i] = 1.0; r = np.zeros(m.nv); mujoco.mj_mulM(m, d, r, e); M[:, i] = r
+Mp = pin.crba(pm, pd, q); Mp = np.triu(Mp) + np.triu(Mp, 1).T
+print("MuJoCo M(q):\n", M.round(6)); print("Pinocchio M(q):\n", Mp.round(6))
+print("gravity torque mj:", d.qfrc_bias.round(5), " pin:", pin.rnea(pm, pd, q, np.zeros(2), np.zeros(2)).round(5))
+print("joint damping in MJCF:", m.dof_damping, " frictionloss:", m.dof_frictionloss, " n actuators:", m.nu, "gear", m.actuator_gear[:, 0])

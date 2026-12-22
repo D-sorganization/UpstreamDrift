@@ -1,0 +1,3 @@
+import ud_boot  # noqa: F401
+from bunkershot3d.calibration.angle_of_repose import _mujoco_angle_of_repose
+print("test case n_grains=80, settle_steps=1500 ->", _mujoco_angle_of_repose(friction=0.5, n_grains=80, settle_steps=1500))

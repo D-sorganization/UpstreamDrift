@@ -8,7 +8,8 @@ spec (``mirrored_spec``, #15652), so it is on the current model too.
 
 Last comes the current model's flexible shaft (#15684): a chain shaft with
 the registry's flex. A rigid club is only the explicit ballpark fallback
-(``shaft_model="rigid"``), and choosing it logs a warning.
+(``shaft_model="rigid"``); choosing it logs a warning and is recorded in
+``club.shaft``, so the spec itself says it is a fallback.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from src.shared.python.model_appearance.golfer_model_versions import (
 from src.shared.python.model_appearance.schema import appearance_path_for
 from src.shared.python.motion_matching.club_models import recorded_club
 from src.shared.python.motion_matching.club_shaft_chain import (
+    BALLPARK_RIGID,
     SHAFT_MODELS,
     apply_shaft_chain,
     build_shaft_chain,
@@ -82,15 +84,40 @@ def current_shaft(
     return model, chosen
 
 
+def _with_ballpark_record(document: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of a rigid ``document`` whose ``club.shaft`` names the fallback.
+
+    ``replaces`` is the flexible shaft to reintroduce; ``apply_shaft_chain``
+    then overwrites the whole record. The input is not mutated.
+    """
+    current = current_golfer_model()
+    record = {
+        "model": "rigid",
+        "fallback": BALLPARK_RIGID,
+        "replaces": {
+            "golfer_model_version": current.version,
+            "model": current.shaft_model,
+            "flex": current.shaft_flex,
+        },
+    }
+    return {**document, "club": {**document["club"], "shaft": record}}
+
+
 def with_current_shaft(
     document: Mapping[str, Any],
     requested: str | None = None,
     options: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``document`` with the current model's shaft; a chain spec is kept as is."""
+    """``document`` with the current model's shaft; a chain spec is kept as is.
+
+    The ``"rigid"`` ballpark fallback is recorded in ``club.shaft`` of a rigid
+    spec (#15684).
+    """
     model, chosen = current_shaft(requested, options)
-    if model == "rigid" or shaft_model(document) != "rigid":
+    if shaft_model(document) != "rigid":
         return dict(document)
+    if model == "rigid":
+        return _with_ballpark_record(document)
     club = recorded_club(document, document["club"]["name"])
     return apply_shaft_chain(document, build_shaft_chain(club, **chosen))
 
@@ -134,7 +161,7 @@ def with_current_golfer_model(
     ``document`` is a right-handed spec, or a mirrored left-handed one, which is
     mirrored back first. The skinned hand wrist revision, the registry's body
     and the current shaft are applied (:func:`with_current_shaft`;
-    ``shaft_model="rigid"`` is the logged ballpark fallback).
+    ``shaft_model="rigid"`` is the logged and recorded ballpark fallback).
     ``handedness="left"`` then mirrors the result through the sagittal plane
     (:func:`mirror_spec_to_left_handed`).
 

@@ -1,0 +1,28 @@
+import warnings, logging, sys
+warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np, opensim as osim
+W = sys.argv[1]
+print("CMCTool has getForceStorage:", hasattr(osim.CMCTool, "getForceStorage"), "; has getStateStorage/controls accessors:",
+      [n for n in dir(osim.CMCTool) if "Storage" in n or "Control" in n][:12])
+m = osim.Model(f"{W}/pend_muscle.osim"); s = m.initSystem()
+mu = osim.Millard2012EquilibriumMuscle.safeDownCast(m.getMuscles().get(0))
+c = m.getCoordinateSet().get(0)
+c.setValue(s, 0.3); c.setSpeedValue(s, 0.0)
+print("ignore_activation_dynamics =", mu.get_ignore_activation_dynamics(), " ignore_tendon_compliance =", mu.get_ignore_tendon_compliance(),
+      " minimum activation =", mu.getMinimumActivation())
+vals = {}
+for a in (0.0, 0.01, 0.5, 1.0):
+    mu.setActivation(s, a); m.realizeDynamics(s)
+    vals[a] = (mu.getActivation(s), mu.getActuation(s), mu.getActiveFiberForceAlongTendon(s), mu.getPassiveFiberForceAlongTendon(s))
+    print("setActivation(%.2f): getActivation=%.4f  actuation=%.6f N  active-along-tendon=%.6f  passive-along-tendon=%.6f" % (a, *vals[a]))
+f0, f1 = vals[0.0][1], vals[1.0][1]
+print("repo MuscleBasis.evaluate: passive := F(a=0) = %.6f ; active := F(1)-F(0) = %.6f" % (f0, f1 - f0))
+fh = vals[0.5][1]
+A = (f1 - fh) / 0.5; P = f1 - A
+print("true linear model F = P + a*A from a=0.5,1.0: P = %.6f  A = %.6f  -> repo passive is P + %.4f*A; repo active is %.4f*A" % (P, A, (f0 - P) / A, (f1 - f0) / A))
+# moment arm sign vs dL/dq
+h = 1e-6
+c.setValue(s, 0.3 + h); m.realizePosition(s); lp = mu.getLength(s)
+c.setValue(s, 0.3 - h); m.realizePosition(s); lm = mu.getLength(s)
+c.setValue(s, 0.3); m.realizePosition(s)
+print("computeMomentArm = %.8f ;  dL/dq = %.8f  (so r = -dL/dq)" % (mu.computeMomentArm(s, c), (lp - lm) / (2 * h)))

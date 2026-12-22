@@ -1,0 +1,28 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np
+from src.shared.python.physics.ball_enhanced_simulator import EnhancedBallFlightSimulator
+from src.shared.python.physics.ball_launch_conditions import LaunchConditions
+from src.shared.python.physics.aerodynamics import AerodynamicsConfig
+
+def check(label, cfg, launch):
+    sim = EnhancedBallFlightSimulator(aero_config=cfg)
+    tr = sim.simulate_trajectory(launch, max_time=12.0, dt=0.01)
+    t = np.array([p.time for p in tr]); v = np.array([p.velocity for p in tr]); a = np.array([p.acceleration for p in tr])
+    dv = np.gradient(v, t, axis=0)            # acceleration implied by the integrated trajectory
+    i = slice(2, 40)                           # early flight, interior points
+    rel = np.linalg.norm(dv[i]-a[i],axis=1)/np.linalg.norm(dv[i],axis=1)
+    an = sim.analyze_trajectory(tr)
+    print(f"{label:45s} carry={an['carry_distance']:8.3f} m  max|a_rec - dv/dt|/|dv/dt| (first 0.4 s) = {rel.max():.4f}")
+    return an['carry_distance']
+
+drv = LaunchConditions.from_user_units(70.0, 12.0, 0.0, 2700.0)
+wdg = LaunchConditions.from_user_units(40.0, 30.0, 0.0, 9500.0)
+print("--- driver 70 m/s 12 deg 2700 rpm")
+c0 = check("default config", AerodynamicsConfig(), drv)
+c1 = check("drag_coefficient=0.25", AerodynamicsConfig(drag_coefficient=0.25), drv)
+c2 = check("reynolds_correction_enabled=False", AerodynamicsConfig(reynolds_correction_enabled=False), drv)
+c3 = check("magnus_coefficient=0.10", AerodynamicsConfig(magnus_coefficient=0.10), drv)
+c4 = check("lift_coefficient=0.0", AerodynamicsConfig(lift_coefficient=0.0), drv)
+print("carry change from reynolds toggle:", c2-c0, " from magnus_coefficient=0.10:", c3-c0)
+print("--- wedge 40 m/s 30 deg 9500 rpm (spin ratio > 0.2: lift cap active)")
+check("default config (cap 0.25 recorded / 0.26 integrated)", AerodynamicsConfig(), wdg)

@@ -1,0 +1,14 @@
+"""UD-D check: arithmetic of the GRF 'gravity approximation' fallback (ground_reaction_forces.py:548-560)
+replicated on the Pinocchio adapter (which returns zero contact force). The shared module itself needs pandas to import."""
+import warnings, math, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+urdf = Path(__file__).with_name("dp_undamped.urdf").read_text()
+for q in ([0.0, 0.0], [0.7, -0.4], [np.pi / 2, 0.0]):
+    pe = PinocchioPhysicsEngine(); pe.load_from_string(urdf, "urdf"); pe.set_state(np.array(q), np.zeros(2)); pe.forward()
+    assert np.allclose(pe.compute_contact_forces(), 0.0)          # -> has_contact_data False -> fallback branch
+    g = np.asarray(pe.compute_gravity_forces(), dtype=float).reshape(-1)
+    fz = float(math.sqrt(np.dot(g, g)))                             # verbatim fallback formula
+    total_mass = sum(i.mass for i in pe.model.inertias)
+    print(f"q={np.round(q,3)}: fallback Fz={fz:8.3f} 'N'   true weight m*g={total_mass*9.80665:.3f} N   g(q)={np.round(g,3)} N*m")

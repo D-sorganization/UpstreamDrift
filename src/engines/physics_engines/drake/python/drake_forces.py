@@ -44,3 +44,33 @@ def gravity_external_forces(plant: Any, context: Any) -> Any:
         plant.CalcGravityGeneralizedForces(context)
     )
     return forces
+
+
+def passive_external_forces(plant: Any, context: Any) -> Any:
+    """Return ``MultibodyForces`` holding every passive force element's force.
+
+    ``CalcGravityGeneralizedForces`` covers gravity only: Drake keeps joint
+    viscous damping and spring elements out of both it and
+    ``CalcInverseDynamics``, so the drift of a damped or sprung plant needs
+    ``CalcForceElementsContribution`` (UD-D-01, SPEC.md §4 — ZTCF retains the
+    velocity-dependent and other autonomous terms of the declared plant).
+
+    Args:
+        plant: A finalized pydrake ``MultibodyPlant``.
+        context: The plant context holding the state to evaluate.
+
+    Returns:
+        A ``MultibodyForces`` whose generalized forces equal the plant's
+        gravity, spring and joint-damping contributions at ``context``.
+
+    Raises:
+        ImportError: If pydrake is not installed.
+        ValueError: If ``plant`` or ``context`` is ``None``.
+    """
+    if plant is None or context is None:
+        raise ValueError("plant and context must be provided")
+    if MultibodyForces is None:
+        raise ImportError("pydrake is required to build MultibodyForces")
+    forces = MultibodyForces(plant)
+    plant.CalcForceElementsContribution(context, forces)
+    return forces

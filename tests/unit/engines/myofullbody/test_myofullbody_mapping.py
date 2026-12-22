@@ -15,7 +15,8 @@ from src.shared.python.myofullbody import assets, mapping, mapping_report
 from src.shared.python.myofullbody.swing_pipeline import frame_steps
 
 pytestmark = pytest.mark.unit
-SPEC = Path("docs/development/full_body_models/full_body_spec_v2.json")
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SPEC = REPO_ROOT / "docs/development/full_body_models/full_body_spec_v2.json"
 
 
 def test_frame_steps_include_key_frames_sorted_unique() -> None:
