@@ -67,6 +67,7 @@ class CameraPlanRow:
         cameras: Sequence[CameraLocation],
         saved: CameraBinding | None = None,
     ) -> None:
+        """Offer the detected cameras in this row, keeping a saved choice selected."""
         current = saved if saved is not None else self.device.currentData()
         self.device.clear()
         self.device.addItem("Choose a Camera", None)
@@ -94,6 +95,7 @@ class CameraPlanRow:
         self.device.setCurrentIndex(selected)
 
     def binding(self) -> CameraBinding:
+        """Return this row's camera binding; raise ValueError if no camera is chosen."""
         selected = self.device.currentData()
         if not isinstance(selected, CameraBinding):
             raise ValueError(
@@ -175,7 +177,7 @@ class CameraSetupDialog(QDialog):
         layout = QVBoxLayout(self)
         instructions = QLabel(
             "1. Scan or load a setup.  2. Name each view and choose its camera and mode.  "
-            "3. Save and Use, then run Plan Check and Preview. Every save creates a new "
+            "3. Save and Use, then run Check Camera Assignments and Preview. Every save creates a new "
             "revision; existing plans and swing captures are preserved."
         )
         instructions.setWordWrap(True)
@@ -203,6 +205,7 @@ class CameraSetupDialog(QDialog):
             self.set_plan(plan)
 
     def add_view(self, binding: CameraBinding | None = None) -> None:
+        """Append a view row, up to the camera limit, optionally from a binding."""
         if len(self.rows) >= MAX_CAMERAS:
             self.status.setText(f"Use at most {MAX_CAMERAS} views in one setup.")
             return
@@ -218,11 +221,13 @@ class CameraSetupDialog(QDialog):
         row.remove.clicked.connect(lambda: self.remove_view(row))
 
     def remove_view(self, row: CameraPlanRow) -> None:
+        """Remove one view row from the table."""
         index = self.rows.index(row)
         self.rows.pop(index)
         self.table.removeRow(index)
 
     def set_plan(self, plan: RigPlan) -> None:
+        """Replace the dialog's contents with a validated copy of ``plan``."""
         checked = create_plan(plan.name, plan.cameras, plan.notes)
         self.table.setRowCount(0)
         self.rows.clear()
@@ -232,6 +237,7 @@ class CameraSetupDialog(QDialog):
             self.add_view(binding)
 
     def plan(self) -> RigPlan:
+        """Build the plan from the dialog; raise ValueError if it is not valid."""
         return create_plan(
             self.name.text(),
             [row.binding() for row in self.rows],
@@ -239,6 +245,7 @@ class CameraSetupDialog(QDialog):
         )
 
     def apply_devices(self, cameras: Sequence[CameraLocation]) -> None:
+        """Take a new list of detected cameras and refresh every row's choices."""
         self.cameras = list(cameras)
         if not self.rows:
             for index, camera in enumerate(self.cameras[:MAX_CAMERAS]):
@@ -254,6 +261,7 @@ class CameraSetupDialog(QDialog):
         )
 
     def scan(self) -> None:
+        """Start a background camera scan; a scan already running is left alone."""
         if self._future is not None:
             return
         self._cancelled = Event()
@@ -266,6 +274,7 @@ class CameraSetupDialog(QDialog):
         self._timer.start()
 
     def cancel_scan(self) -> None:
+        """Ask the running scan to stop, keeping the operator's choices."""
         self._cancelled.set()
         self.cancel_scan_button.setEnabled(False)
         self.status.setText(
@@ -273,6 +282,7 @@ class CameraSetupDialog(QDialog):
         )
 
     def poll_scan(self) -> None:
+        """Collect a finished scan's result; do nothing while it is running."""
         if self._future is None or not self._future.done():
             return
         future, self._future = self._future, None
@@ -302,6 +312,7 @@ class CameraSetupDialog(QDialog):
             )
 
     def check_connections(self) -> None:
+        """Report whether every view's camera is currently connected."""
         try:
             _ready, message = connection_status(self.plan(), self.cameras)
             self.status.setText(message)
@@ -309,6 +320,7 @@ class CameraSetupDialog(QDialog):
             self.status.setText(str(exc))
 
     def pick_plan(self) -> None:
+        """Let the operator choose a saved plan file and load it."""
         selected, _filter = QFileDialog.getOpenFileName(
             self,
             "Load Camera Plan",
@@ -328,6 +340,7 @@ class CameraSetupDialog(QDialog):
             )
 
     def save(self) -> None:
+        """Save the setup as a new revision; report the reason if it cannot be saved."""
         try:
             self.saved_path = save_revision(self.plan(), self.library)
         except (ValueError, OSError) as exc:

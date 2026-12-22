@@ -202,6 +202,34 @@ each reader is shifted by its whole-frame offset. Scrubbing, play/pause,
 speed, single-frame stepping and _Export PNG..._ (the canvas exactly as shown)
 sit under the canvas.
 
+### Advanced Mode Labels
+
+Advanced mode shows plain labels where it used to show ten pieces of jargon
+(#16851). Each label, and the control beside it, explains itself on hover. The
+commands, flags and file names are unchanged, so the headings in this document
+and the `rig` subcommands still use the original terms.
+
+| Was           | Now reads                 | Where                     |
+| ------------- | ------------------------- | ------------------------- |
+| Mode          | Resolution and Frame Rate | Capture form              |
+| Views         | Camera Angles             | Capture form              |
+| Gain          | Sensor Amplification      | Capture form              |
+| Auto-exposure | Automatic Shutter Time    | Capture form              |
+| Plan check    | Check Camera Assignments  | Action button             |
+| Proxies       | Make Preview Clips        | Action button             |
+| Ingest        | Detect Poses              | Action button             |
+| Reconstruct   | Build 3-D Motion          | Action button             |
+| Kinetics      | Joint Torques             | Action button, result tab |
+| Provenance    | Audit Trail               | Result tab                |
+
+Exposure reads **Shutter Time**. Shutter time and sensor amplification are
+still entered in the camera driver's own steps: the tooltips say so instead of
+promising milliseconds or decibels, which need the rig's control ranges
+measured first. A disabled action button keeps explaining why it is
+unavailable; once available, its tooltip says what it does. The wording lives
+in `src/config/capture_rig_advanced_labels.json`; `advanced_labels.py` decides
+where each entry is drawn.
+
 ### Panes, Layouts and Recording Controls
 
 The **live view is the middle of the tile** and every control sits in a dock
@@ -453,12 +481,12 @@ session is sufficient.
 
 The _Match_ tab names a variant, ticks the cameras to use and picks the
 observation set and the source (triangulate, or image space with the
-cameras of another variant). _Reconstruct_, _Fit model_, _Kinetics_,
+cameras of another variant). _Build 3-D Motion_, _Fit model_, _Joint Torques_,
 _Compare models_ and _Export_ all act on that variant. In the player, the
 _Model overlay_ checkboxes draw any registered variants' joints and model on
 the current view (views a variant never used are labelled held out); `rig
 overlay` writes the same as a clip. Clicking a row in any results table
-opens the _Provenance_ tab with the file's lineage down to the recordings
+opens the _Audit Trail_ tab with the file's lineage down to the recordings
 and the detector plug-in (`rig lineage`).
 
 ## Annotate and Edit Points
