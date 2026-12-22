@@ -271,6 +271,9 @@
   "trail_open_space_m": 0.005,
   "max_trail_open_space_median_m": 0.0088,
   "max_trail_open_space_share": 0.65,
+  "_trail_open_space_before": "#15278: the default pair's open space before the trail palm was closed further (measured 2026-12-03, again 2026-12-21 at 4183f96ad: median 8.73 mm, share 0.640), and the least the shipped hand must be below it.",
+  "trail_open_space_before": { "median_m": 0.00872, "share": 0.64 },
+  "min_trail_open_space_drop": { "median_m": 0.0005, "share": 0.005 },
   "thumb_wrap_trial_pad": {
     "reach_m": 0.03,
     "facing_full": 0.2,
