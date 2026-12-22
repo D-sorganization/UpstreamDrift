@@ -38,9 +38,15 @@ class SegmentRatios:
     height; ``com_proximal_ratio`` locates the centre of mass
     along the segment from the proximal end as a fraction of
     segment length; the three gyration radii are fractions of
-    segment length about the principal axes of the segment frame
-    (sagittal = mediolateral axis, transverse = anteroposterior
-    axis, longitudinal = the long axis).
+    segment length about the principal axes of the segment frame.
+    In that frame ``+z`` runs along the long axis from the proximal
+    end, ``+x`` points anteriorly and ``+y`` to the subject's right in
+    the anatomical position (for the foot, ``+z`` is heel to toe and
+    ``+x`` dorsal), so ``gyration_sagittal`` is the radius
+    about the anteroposterior (sagittal) axis, ``gyration_transverse``
+    the radius about the mediolateral (transverse) axis, and
+    ``gyration_longitudinal`` the radius about the long axis
+    (de Leva 1996 Table 4, following Zatsiorsky; #17074).
     """
 
     mass_ratio: float
