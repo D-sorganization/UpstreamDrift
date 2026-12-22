@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1083,3 +1084,41 @@ def test_a_reconciled_take_publishes_preview_only_beside_its_passing_predecessor
     assert published.verdict is CalibrationVerdict.PREVIEW_ONLY
     assert published.identity is None
     assert load_capture_record(saved).verdict is CalibrationVerdict.PASS
+
+
+def test_a_failed_resume_never_installs_the_stored_fail_over_live_evidence(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With live evidence present, a failed resume still shows the live reading."""
+    simple = rig.mode_shell.simple
+    root = _identified_session(tmp_path, verdict=CalibrationVerdict.FAIL)
+    _assign(simple, cam_a="FO", cam_b="DTL")
+
+    def refuse(_saved: object) -> Step:
+        raise OSError("camera refused to bind")
+
+    monkeypatch.setattr(simple, "resume_capture", refuse)
+    rig.capture.set_session_path(root)
+
+    assert rig.open_session() is not None
+
+    assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
+    assert "Cannot resume" in simple.banner.text()
+
+
+def test_an_unknown_angle_role_blocks_record(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simple = rig.mode_shell.simple
+    row = PlanCameraAssignment("cam_a", "FO")
+    monkeypatch.setattr(
+        simple.assign_step,
+        "assignments",
+        lambda: [SimpleNamespace(camera_id=row.device_id, role="SIDE")],
+    )
+
+    simple._refresh_record_plan()
+
+    assert not simple.record_step.record_button.isEnabled()
+    assert simple.record_step.resolution is not None
+    assert "SIDE" in simple.record_step.resolution.reason
