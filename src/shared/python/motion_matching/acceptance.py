@@ -25,6 +25,13 @@ class Horizon(enum.Enum):
     G3 = "G3"  # full capture (1.814 s driver / 1.827 s iron)
 
 
+# Verdict status strings written by :func:`evaluate`. Consumers compare against
+# these constants so a receipt's own verdict is never re-derived from another
+# field or spelled by hand.
+ACCEPTED_STATUS: str = "PASSED"
+REJECTED_STATUS: str = "REJECTED"
+
+
 class GateStatus(enum.Enum):
     """Evaluation outcome for an individual gate."""
 
@@ -1440,7 +1447,7 @@ def evaluate(
 
     # Overall verdict
     is_accepted = is_verdict_accepted(gate_results)
-    status_str = "PASSED" if is_accepted else "REJECTED"
+    status_str = ACCEPTED_STATUS if is_accepted else REJECTED_STATUS
 
     return AcceptanceVerdict(
         horizon=horizon,

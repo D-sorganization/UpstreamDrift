@@ -1031,7 +1031,10 @@ class MotionMatchingWidget(QWidget):
 
         gifs = ", ".join(str(p) for p in pipeline.artefacts(output_dir))
         self.results.setText(
-            json.dumps(summary, indent=1) + f"\nPlayback: {gifs or 'none'}"
+            "\n".join(
+                pipeline.acceptance_report_lines(summary, verdict)
+                + [json.dumps(summary, indent=1), f"Playback: {gifs or 'none'}"]
+            )
         )
 
         neural_info = summary.get("neural_inference") or metrics.get("neural_inference")
