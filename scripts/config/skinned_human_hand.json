@@ -196,7 +196,7 @@
     "palm_fold": {
       "max_deg": 45.0,
       "step_deg": 2.5,
-      "offset_m": 0.008,
+      "offset_m": 0.002,
       "blend_m": 0.012,
       "below_thumb_m": 0.0125,
       "fade": [0.4, 0.53],
@@ -239,6 +239,7 @@
       "rings": 3,
       "step": 0.5
     },
+    "_palm_pad": "2026-12-21 (#15278): reach_m 13 to 18 mm and max_shift_m 8 to 6 mm, with pair.palm_fold.offset_m 8 to 2 mm, so the trail palm closes further on the grip and the lead thumb while the skin of both hands stays within hand_visual_quality.json max_corrective_shift_m (8 mm, all correctives together: 7.5 trail, 7.3 lead). At 18 with max_shift_m 8 the skin moves 8.6 mm; at 16 with 6 a bent wrist moves 7 finger vertices 2.3 nm, past the wrist-bend test.",
     "palm_pad": {
       "bones": [
         "wrist",
@@ -249,12 +250,12 @@
         "thumb_meta",
         "thumb_prox"
       ],
-      "reach_m": 0.013,
+      "reach_m": 0.018,
       "clearance_m": 0.0003,
       "facing_full": 0.5,
       "smooth_iterations": 6,
       "passes": 2,
-      "max_shift_m": 0.008
+      "max_shift_m": 0.006
     },
     "lift_out": {
       "max_depth_m": 0.004,
