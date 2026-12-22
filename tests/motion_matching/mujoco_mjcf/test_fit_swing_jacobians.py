@@ -164,7 +164,9 @@ def test_qpos_jacobian_matches_finite_difference() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(0)
-    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.01
+    # Torque in N.m since gear="1" (#17073); 1 N.m keeps the FD perturbation
+    # above round-off without leaving the near-linear regime.
+    theta0 = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 1.0
 
     J_an = compute_qpos_jacobian(theta0, sim_opts)
     nv = J_an.shape[1]
@@ -259,9 +261,9 @@ def test_analytical_recovers_low_rmse_and_correct_concentration() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(13)
-    # Tiny truth: stays in the linear-dynamics regime so the analytical
-    # gradient is well-conditioned and SLSQP converges quickly.
-    theta_truth = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.005
+    # Small truth (0.5 N.m since gear="1", #17073): stays in the linear-dynamics
+    # regime so the analytical gradient is well-conditioned and SLSQP converges.
+    theta_truth = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.5
     target = _synth_target(theta_truth, sim_opts)
 
     common = {
@@ -343,7 +345,7 @@ def test_analytical_is_at_least_2x_faster_than_fd() -> None:
         clip_torque_to_ctrlrange=False,
     )
     rng = np.random.default_rng(27)
-    theta_truth = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 0.05
+    theta_truth = rng.uniform(-1.0, 1.0, size=nu * 7).astype(np.float64) * 5.0
     target = _synth_target(theta_truth, sim_opts)
 
     common_minimizer = {

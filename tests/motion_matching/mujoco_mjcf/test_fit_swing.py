@@ -90,8 +90,12 @@ def _synthesize_target(
 
 
 def _small_truth(n_joints: int, rng: np.random.Generator) -> np.ndarray:
-    """Tiny θ within 5% of zero — keeps the synthetic rollout in-bounds."""
-    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 0.05
+    """θ within 5% of the ±100 N·m actuator range.
+
+    ``gear="1"`` (#17073) makes ``θ`` the joint torque in N·m, so this keeps
+    the synthetic rollout's forcing at 5% of the declared limit.
+    """
+    return rng.uniform(-1.0, 1.0, size=n_joints * 7).astype(np.float64) * 5.0
 
 
 # --- Fixtures ---------------------------------------------------------------
