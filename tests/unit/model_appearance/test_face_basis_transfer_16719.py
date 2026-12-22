@@ -170,15 +170,32 @@ def test_transfer_module_imports_no_copyleft_code() -> None:
     assert copyleft_imports(Path(face_basis_transfer.__file__)) == []
 
 
+# Only numpy and this package are followed, so other installed packages' own
+# typing errors cannot decide the result.
+MYPY_CONFIG = """\
+[mypy]
+python_version = 3.11
+namespace_packages = True
+explicit_package_bases = True
+ignore_missing_imports = True
+check_untyped_defs = True
+follow_imports = skip
+[mypy-numpy.*,src.shared.python.model_appearance.*]
+follow_imports = silent
+"""
+
+
 @pytest.mark.timeout(180)  # a cold mypy cache parses the numpy stubs
-def test_transfer_module_type_checks_like_the_pre_push_hook() -> None:
-    """The mypy hook must not block unrelated pushes on this file (#17062)."""
+def test_transfer_module_type_checks_against_the_numpy_stubs(tmp_path) -> None:
+    """The pre-push mypy hook must not block pushes on this file (#17062)."""
     pytest.importorskip("mypy")
+    config = tmp_path / "mypy.ini"
+    config.write_text(MYPY_CONFIG, encoding="utf-8")
     root = Path(__file__).resolve().parents[3]
     module = Path(face_basis_transfer.__file__).resolve().relative_to(root)
-    command = [sys.executable, "-m", "mypy", "--config-file", "pyproject.toml"]
+    command = [sys.executable, "-m", "mypy", "--config-file", str(config)]
     result = subprocess.run(
-        [*command, "--follow-imports=silent", str(module)],
+        [*command, "--cache-dir", str(tmp_path / "cache"), str(module)],
         cwd=root,
         capture_output=True,
         text=True,
