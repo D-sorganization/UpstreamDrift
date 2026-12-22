@@ -172,6 +172,7 @@ def body_fixed_xyz(angles: np.ndarray) -> np.ndarray:
 
 
 def transform(rotation: np.ndarray, translation: np.ndarray) -> np.ndarray:
+    """Return the 4x4 homogeneous transform of a rotation and translation."""
     t = np.eye(4)
     t[:3, :3] = rotation
     t[:3, 3] = translation
@@ -211,6 +212,7 @@ def _vector(frame: Any, tag: str) -> np.ndarray:
 
 
 def read_osim(osim: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read body mass properties and joints from an OpenSim model file."""
     model = ET.parse(str(osim)).getroot().find("Model")
     if model is None:
         raise ValueError(f"No Model tag found in OpenSim file {osim}")
@@ -1151,6 +1153,7 @@ def _preset_kwargs(argv: Sequence[str] | None) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Build the anthropometric spec from command-line arguments."""
     preset = _preset_kwargs(argv)
     flags = {k: preset.pop(v) for k, v in _PRESET_FLAGS.items() if preset}
     parser = build_parser(flags)
