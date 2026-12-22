@@ -285,6 +285,29 @@ def test_harness_rejects_not_qualified_frame_without_reasons() -> None:
         validate_tradeoff_report(bad)
 
 
+def test_harness_rejects_accounting_that_drops_a_swept_frame() -> None:
+    """Deliverable 4: the NOT_QUALIFIED frame cannot be dropped from the evidence."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    entry = _myosuite_entry(bad)
+    entry["frame_accounting"] = [
+        row
+        for row in entry["frame_accounting"]
+        if row["net_torque_N_m"] != _NOT_QUALIFIED_TORQUE_NM
+    ]
+    with pytest.raises(ValueError, match="frame_accounting"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_accounting_for_a_frame_never_swept() -> None:
+    """A row for a frame the engine did not sweep is not evidence either."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"].append(
+        {"net_torque_N_m": 9.0, "status": "COMPUTED", "reasons": []}
+    )
+    with pytest.raises(ValueError, match="frame_accounting"):
+        validate_tradeoff_report(bad)
+
+
 # An int this large has no float image: ``float(10**400)`` raises OverflowError.
 _UNREPRESENTABLE_TORQUE = 10**400
 
