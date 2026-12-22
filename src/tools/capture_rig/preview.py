@@ -40,6 +40,14 @@ from src.shared.python.theme.palette import get_current_colors
 from src.shared.python.theme.typography import Sizes, Weights, get_qfont
 
 from . import styling
+from .camera_health import (
+    CameraCounters,
+    HealthReading,
+    HealthSettings,
+    load_health_settings,
+    read_health,
+)
+from .camera_hud import CameraHud
 from .commands import PlanSelection
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore as PresetStore
@@ -208,11 +216,19 @@ class CameraWorker(QThread):
     opened = pyqtSignal(str, str)  # view, effective mode text
 
     def __init__(
-        self, view: str, source: FrameSource, mode: CaptureMode, generation: int = 0
+        self,
+        view: str,
+        source: FrameSource,
+        mode: CaptureMode,
+        generation: int = 0,
+        *,
+        health: HealthSettings | None = None,
     ) -> None:
         super().__init__()
         self.view, self.source, self.mode = view, source, mode
         self.generation = generation
+        self.counters = CameraCounters(health)  # written here, read by the HUD
+        self.target_fps: float | None = None  # what the opened stream delivers
         self._stop = False
         self._closed = False
         self.frames = 0
@@ -246,6 +262,7 @@ class CameraWorker(QThread):
         except (ValueError, OSError, RuntimeError) as exc:
             self.failed.emit(self.view, str(exc))
             return
+        self.target_fps = float(effective.fps)
         self.opened.emit(
             self.view, f"{effective.width}x{effective.height}@{effective.fps}"
         )
@@ -263,6 +280,7 @@ class CameraWorker(QThread):
                     time.sleep(0.005)
                     continue
                 self.frames += 1
+                self.counters.record_frame(time.monotonic())
                 self.last_frame_ns = time.monotonic_ns()
                 now = time.monotonic()
                 if now - last >= DISPLAY_INTERVAL_S:
@@ -313,6 +331,8 @@ class PreviewPanel(QWidget):
         self._snapshot_dir: Path | None = None
         self._snapshot_stamps: dict[str, float] = {}
         self._stall_timeout_s = STALL_TIMEOUT_S
+        self._health = load_health_settings()
+        self.hud = self.new_hud()
         self._stall_timer = QTimer(self)
         self._stall_timer.setInterval(STALL_POLL_MS)
         self._stall_timer.timeout.connect(self._check_stalls)
@@ -334,6 +354,7 @@ class PreviewPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(LayoutMetrics.SPACING_SM)
         layout.addWidget(self.chooser)
+        layout.addWidget(self.hud)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.status)
 
@@ -389,6 +410,28 @@ class PreviewPanel(QWidget):
         if view in self._workers and self._frames.get(view, 0) > 0:
             return CameraState.LIVE
         return CameraState.MISSING
+
+    def health(self) -> HealthReading | None:
+        """Each view's live frame rate and a verdict; ``None`` while nothing streams.
+
+        The rate is judged against what the opened stream said it delivers (the
+        live view is lighter than the recording), not the plan's capture rate.
+        A planned view whose camera was released (stalled or failed) is still
+        reported, as delivering no frames, so the verdict cannot read Ready
+        while one of the views the take needs is dark.
+        """
+        if not self._workers:
+            return None
+        workers = {view: self._workers.get(view) for view in self._views}
+        counters = {v: w.counters if w else None for v, w in workers.items()}
+        targets = {v: w.target_fps if w else None for v, w in workers.items()}
+        return read_health(counters, targets, time.monotonic(), self._health)
+
+    def new_hud(self) -> CameraHud:
+        """A HUD row over :meth:`health` that runs while the preview streams."""
+        hud = CameraHud(self.health, self._health)
+        self.state_changed.connect(hud.set_running)
+        return hud
 
     @property
     def badge(self) -> str:
@@ -555,7 +598,9 @@ class PreviewPanel(QWidget):
             if view not in self._views:
                 continue
             mode = next(c.mode for c in plan.cameras if c.view == view)
-            worker = CameraWorker(view, source, mode, self._generation)
+            worker = CameraWorker(
+                view, source, mode, self._generation, health=self._health
+            )
             worker.frame_ready.connect(self._on_frame)
             worker.failed.connect(self._on_failed)
             worker.opened.connect(self._on_opened)

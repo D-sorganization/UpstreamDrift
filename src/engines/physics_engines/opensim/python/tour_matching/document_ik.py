@@ -18,6 +18,9 @@ from typing import Any
 
 import numpy as np
 
+from src.engines.physics_engines.opensim.python.osim46_units import (
+    table_in_degrees,
+)
 from src.engines.physics_engines.opensim.python.tour_matching.marker_map import (
     ANTHRO_DOCUMENT_MARKER_BODIES,
     build_ik_task_set,
@@ -149,7 +152,7 @@ def _load_mot_table(
     opensim = import_opensim()
 
     table = opensim.TimeSeriesTable(str(mot_path))
-    in_degrees = table.getTableMetaDataAsString("inDegrees") == "yes"
+    in_degrees = table_in_degrees(table)
     col_labels = list(table.getColumnLabels())
     n_rows = table.getNumRows()
 
