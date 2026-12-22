@@ -162,6 +162,19 @@ class TestSolveFiberLength:
             # Convergence failure or postcondition violation are acceptable
             pass
 
+    @pytest.mark.unit
+    @pytest.mark.parametrize("l_mt", [0.338356, 0.323312])
+    def test_near_slack_tendon_converges(self, l_mt: float) -> None:
+        """Newton misses the root when the tendon is nearly slack (#13888)."""
+        muscle = HillMuscleModel(
+            MuscleParameters(F_max=57600.0, l_opt=0.10, l_slack=0.25, v_max=12.0)
+        )
+        solver = EquilibriumSolver(muscle)
+        l_ce = solver.solve_fiber_length(l_mt, activation=0.001)
+        assert 0.0 < l_ce < l_mt - 0.25
+        residual = solver._equilibrium_residual(l_ce, l_mt, 0.001)
+        assert abs(residual) < 1e-9 * muscle.params.F_max
+
     def test_solution_satisfies_bounds(self, standard_muscle) -> None:
         """Test that solution is physically reasonable."""
         solver = EquilibriumSolver(standard_muscle)
