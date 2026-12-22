@@ -12,8 +12,6 @@
 | Suggested Labels         | `security`                                                                                  |
 | Size                     | S                                                                                           |
 | Suggested Assignee       | Low-level agent                                                                             |
-| Wave                     | 3                                                                                           |
-| Depends On               | None                                                                                        |
 | Owner Decision Needed    | No                                                                                          |
 | Baseline Commit          | `06eb3654b6e3`                                                                              |
 
@@ -25,4 +23,4 @@ repository owner privately. File it as a private security advisory, not a public
 
 ## Summary
 
-A low-severity security weakness was identified in the HTTP API and deployment surface. Auditor confidence: Confirmed-By-Reading. Estimated fix size: S. The owner holds the full write-up under the same audit ID (`UD-P-13`).
+A low-severity security weakness was identified. Its location and nature are withheld. Auditor confidence: Confirmed-By-Reading. Estimated fix size: S. The owner holds the full write-up under the same audit ID (`UD-P-13`).

@@ -4,9 +4,6 @@ Which issues can run in parallel, and which must wait for each other. Read the
 [implementation plan](IMPLEMENTATION_PLAN.md) first; it holds the agent protocol, gates and owner decisions. Each ID is the start
 of a file name in [issues/](issues/). Letters in brackets are the estimated size: S under 100 changed lines, M 100–400, L more.
 
-Security findings carry no file, dependency or ordering information here. The owner holds their sequencing in the private
-write-up; check it before assigning one.
-
 ## Shared Files
 
 These files are touched by 4 or more issues. Give each file one owner at a time and merge the issues in the order
@@ -52,25 +49,23 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 1.08 | `UD-L-02` (M) → `UD-L-03` (M)                 | –           | Low-level agent            |
 | 1.09 | `UD-L-05` (M) → `UD-L-06` (L)                 | –           | Senior agent               |
 | 1.10 | `UD-N-01` (S) → `UD-N-04` (S)                 | –           | Senior agent               |
-| 1.11 | `UD-P-03` (M)                                 | –           | Low-level agent            |
-| 1.12 | `UD-A-02` (S)                                 | –           | Low-level agent            |
-| 1.13 | `UD-C-01` (S)                                 | –           | Low-level agent            |
-| 1.14 | `UD-C-02` (S)                                 | –           | Low-level agent            |
-| 1.15 | `UD-C-03` (M)                                 | –           | Low-level agent            |
-| 1.16 | `UD-C-07` (S)                                 | –           | Low-level agent            |
-| 1.17 | `UD-D-01` (S)                                 | –           | Low-level agent            |
-| 1.18 | `UD-E-01` (S)                                 | –           | Low-level agent            |
-| 1.19 | `UD-F-03` (M)                                 | –           | Low-level agent            |
-| 1.20 | `UD-H-01` (M)                                 | –           | Low-level agent            |
-| 1.21 | `UD-H-03` (M)                                 | –           | Low-level agent            |
-| 1.22 | `UD-I-02` (M)                                 | –           | Low-level agent            |
-| 1.23 | `UD-I-04` (M)                                 | –           | Senior agent               |
-| 1.24 | `UD-J-04` (M)                                 | –           | Low-level agent            |
-| 1.25 | `UD-L-07` (M)                                 | –           | Low-level agent            |
-| 1.26 | `UD-M-01` (M)                                 | –           | Low-level agent            |
+| 1.11 | `UD-A-02` (S)                                 | –           | Low-level agent            |
+| 1.12 | `UD-C-01` (S)                                 | –           | Low-level agent            |
+| 1.13 | `UD-C-02` (S)                                 | –           | Low-level agent            |
+| 1.14 | `UD-C-03` (M)                                 | –           | Low-level agent            |
+| 1.15 | `UD-C-07` (S)                                 | –           | Low-level agent            |
+| 1.16 | `UD-D-01` (S)                                 | –           | Low-level agent            |
+| 1.17 | `UD-E-01` (S)                                 | –           | Low-level agent            |
+| 1.18 | `UD-F-03` (M)                                 | –           | Low-level agent            |
+| 1.19 | `UD-H-01` (M)                                 | –           | Low-level agent            |
+| 1.20 | `UD-H-03` (M)                                 | –           | Low-level agent            |
+| 1.21 | `UD-I-02` (M)                                 | –           | Low-level agent            |
+| 1.22 | `UD-I-04` (M)                                 | –           | Senior agent               |
+| 1.23 | `UD-J-04` (M)                                 | –           | Low-level agent            |
+| 1.24 | `UD-L-07` (M)                                 | –           | Low-level agent            |
+| 1.25 | `UD-M-01` (M)                                 | –           | Low-level agent            |
+| 1.26 | `UD-P-03` (M)                                 | –           | Low-level agent            |
 | 1.27 | `UD-P-04` (L)                                 | –           | Senior agent               |
-| 1.28 | `UD-R-01` (S)                                 | –           | Low-level agent            |
-| 1.29 | `UD-P-01` (S)                                 | –           | Low-level agent            |
 
 ### Wave 2
 
@@ -92,26 +87,26 @@ agents at work is limited by the repository's cap on open pull requests, not by 
 | 2.14 | `UD-H-04` (M) → `UD-H-08` (S) → `UD-H-10` (M)                                                                                                                                 | –                               | Low-level agent            |
 | 2.15 | `UD-L-09` (S) → `UD-L-10` (S) → `UD-L-11` (S)                                                                                                                                 | `UD-L-07`                       | Low-level agent            |
 | 2.16 | `UD-M-03` (M) → `UD-M-04` (M) → `UD-M-05` (M)                                                                                                                                 | `UD-M-01`                       | Low-level agent            |
-| 2.17 | `UD-P-12` (S) → `UD-P-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.18 | `UD-Q-03` (M) → `UD-Q-01` (M) → `UD-Q-10` (S)                                                                                                                                 | –                               | Low-level agent            |
-| 2.19 | `UD-R-10` (S) → `UD-R-11` (M) → `UD-R-15` (S)                                                                                                                                 | –                               | Low-level agent            |
-| 2.20 | `UD-A-05` (S) → `UD-A-08` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.21 | `UD-A-12` (S) → `UD-Q-09` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.22 | `UD-B-07` (S) → `UD-B-14` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.23 | `UD-C-04` (S) → `UD-C-11` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.24 | `UD-C-14` (M) → `UD-C-20` (M)                                                                                                                                                 | `UD-C-01`                       | Low-level agent            |
-| 2.25 | `UD-E-02` (M) → `UD-E-03` (S)                                                                                                                                                 | `UD-E-01`                       | Low-level agent            |
-| 2.26 | `UD-E-04` (S) → `UD-E-11` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.27 | `UD-I-06` (M) → `UD-I-12` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.28 | `UD-I-11` (S) → `UD-I-13` (M)                                                                                                                                                 | `UD-I-01`                       | Low-level agent            |
-| 2.29 | `UD-I-14` (S) → `UD-I-15` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.30 | `UD-J-08` (M) → `UD-J-09` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.31 | `UD-K-10` (M) → `UD-K-11` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.32 | `UD-N-08` (M) → `UD-N-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.33 | `UD-O-08` (S) → `UD-O-12` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.34 | `UD-O-11` (M) → `UD-O-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.35 | `UD-O-13` (M) → `UD-O-14` (S)                                                                                                                                                 | –                               | Low-level agent            |
-| 2.37 | `UD-Q-05` (S) → `UD-Q-07` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.17 | `UD-Q-03` (M) → `UD-Q-01` (M) → `UD-Q-10` (S)                                                                                                                                 | –                               | Low-level agent            |
+| 2.18 | `UD-R-10` (S) → `UD-R-11` (M) → `UD-R-15` (S)                                                                                                                                 | –                               | Low-level agent            |
+| 2.19 | `UD-A-05` (S) → `UD-A-08` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.20 | `UD-A-12` (S) → `UD-Q-09` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.21 | `UD-B-07` (S) → `UD-B-14` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.22 | `UD-C-04` (S) → `UD-C-11` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.23 | `UD-C-14` (M) → `UD-C-20` (M)                                                                                                                                                 | `UD-C-01`                       | Low-level agent            |
+| 2.24 | `UD-E-02` (M) → `UD-E-03` (S)                                                                                                                                                 | `UD-E-01`                       | Low-level agent            |
+| 2.25 | `UD-E-04` (S) → `UD-E-11` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.26 | `UD-I-06` (M) → `UD-I-12` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.27 | `UD-I-11` (S) → `UD-I-13` (M)                                                                                                                                                 | `UD-I-01`                       | Low-level agent            |
+| 2.28 | `UD-I-14` (S) → `UD-I-15` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.29 | `UD-J-08` (M) → `UD-J-09` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.30 | `UD-K-10` (M) → `UD-K-11` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.31 | `UD-N-08` (M) → `UD-N-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.32 | `UD-O-08` (S) → `UD-O-12` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.33 | `UD-O-11` (M) → `UD-O-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.34 | `UD-O-13` (M) → `UD-O-14` (S)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.35 | `UD-P-12` (S) → `UD-P-09` (M)                                                                                                                                                 | –                               | Low-level agent            |
+| 2.36 | `UD-Q-05` (S) → `UD-Q-07` (S)                                                                                                                                                 | –                               | Low-level agent            |
 
 Single-issue lanes, each independent of the others in this wave:
 
@@ -130,9 +125,9 @@ Single-issue lanes, each independent of the others in this wave:
 - UD-M: `UD-M-02` (S), `UD-M-07` (S), `UD-M-08` (S)
 - UD-N: `UD-N-02` (S, senior), `UD-N-06` (S), `UD-N-07` (S), `UD-N-10` (S), `UD-N-11` (S), `UD-N-12` (S)
 - UD-O: `UD-O-06` (M, senior), `UD-O-15` (S), `UD-O-16` (M), `UD-O-18` (M), `UD-O-19` (S)
-- UD-P: `UD-P-02` (M), `UD-P-05` (S), `UD-P-06` (S), `UD-P-07` (M), `UD-P-08` (S)
+- UD-P: `UD-P-05` (S), `UD-P-07` (M)
 - UD-Q: `UD-Q-04` (M), `UD-Q-06` (S), `UD-Q-08` (S)
-- UD-R: `UD-R-02` (M), `UD-R-06` (M), `UD-R-08` (S), `UD-R-12` (M), `UD-R-17` (S), `UD-R-18` (L, senior), `UD-R-19` (M)
+- UD-R: `UD-R-02` (M), `UD-R-06` (M), `UD-R-12` (M), `UD-R-17` (S), `UD-R-18` (L, senior), `UD-R-19` (M)
 
 ### Wave 3
 
@@ -159,6 +154,22 @@ Single-issue lanes, each independent of the others in this wave:
 - UD-M: `UD-M-06` (S), `UD-M-09` (S), `UD-M-12` (S)
 - UD-N: `UD-N-13` (S)
 - UD-O: `UD-O-22` (S), `UD-O-23` (S)
-- UD-P: `UD-P-10` (S), `UD-P-11` (M), `UD-P-13` (S)
 - UD-Q: `UD-Q-11` (S), `UD-Q-12` (S)
-- UD-R: `UD-R-23` (S), `UD-R-25` (S), `UD-R-28` (S, senior), `UD-R-29` (S), `UD-R-30` (S), `UD-R-39` (S)
+- UD-R: `UD-R-23` (S), `UD-R-25` (S), `UD-R-30` (S), `UD-R-39` (S)
+
+## Withheld Security Findings
+
+These are not in any lane above, because this repository is public and their files are withheld. They can share files with
+issues listed here. The owner's private write-up gives the files and the order.
+
+- Withheld: `UD-P-01` (High, S)
+- Withheld: `UD-P-02` (Medium, M)
+- Withheld: `UD-P-06` (Medium, S)
+- Withheld: `UD-P-08` (Medium, S)
+- Withheld: `UD-P-10` (Low, S)
+- Withheld: `UD-P-11` (Low, M)
+- Withheld: `UD-P-13` (Low, S)
+- Withheld: `UD-R-01` (High, S)
+- Withheld: `UD-R-08` (Medium, S)
+- Withheld: `UD-R-28` (Low, S)
+- Withheld: `UD-R-29` (Low, S)

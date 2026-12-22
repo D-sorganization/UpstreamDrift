@@ -219,5 +219,6 @@ automated check that every cited file exists. Every issue therefore starts by re
 
 ## Security Findings
 
-This repository is public. Findings in the security category appear here only as an identifier, a severity and a size. The full
-write-ups were given to the repository owner, who can open private advisories as `SECURITY.md` describes.
+This repository is public. Each finding in the security category appears here only by ID, audit domain, severity, size and how it
+was confirmed. The full write-ups, with the files to change and the order, were given to the repository owner, who can open private
+advisories as `SECURITY.md` describes.

@@ -47,8 +47,7 @@ used FastAPI `TestClient` in a private environment (FastAPI 0.168.4 and Python 3
   fallback/fake sinks; `src/api/routes/{aip,agent_sim_run,golf_simulator,opencap,necromatcher}.py` read in the cited
   ranges; `src/api/models/requests.py` (`SimulationRequest`); `src/api/middleware/upload_limits.py`
 - `src/api/local_server.py` (lines 140-1173), `src/api/auth/models.py` (ORM tables, quota table, key schemas),
-  `src/shared/python/ai/tools/file_ops.py` (tool bodies), `ui/src-tauri/src/lib.rs` (`find_repo_root`, `find_python`,
-  `start_backend`, `setup`), `ui/src-tauri/capabilities/main.json`
+  `src/shared/python/ai/tools/file_ops.py`, `ui/src-tauri/src/lib.rs`, `ui/src-tauri/capabilities/main.json`
 - Whole `src/` for `pickle`, `allow_pickle`, `torch.load`, `yaml.load`, `shell=True`
 - `src/sim_run/{agent_api,mcp,store}.py` (auth token, private mode, run-id and artifact path handling)
 - `src/launchers/upstream_drift_launcher.py`, `launcher_process_manager.py` (process spawning only)

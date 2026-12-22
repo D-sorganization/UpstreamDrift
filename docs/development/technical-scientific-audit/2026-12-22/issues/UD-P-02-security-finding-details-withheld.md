@@ -12,8 +12,6 @@
 | Suggested Labels         | `security`                                                                                  |
 | Size                     | M                                                                                           |
 | Suggested Assignee       | Low-level agent                                                                             |
-| Wave                     | 2                                                                                           |
-| Depends On               | Withheld                                                                                    |
 | Owner Decision Needed    | No                                                                                          |
 | Baseline Commit          | `06eb3654b6e3`                                                                              |
 
@@ -25,4 +23,4 @@ repository owner privately. File it as a private security advisory, not a public
 
 ## Summary
 
-A medium-severity security weakness was identified in the HTTP API and deployment surface. Auditor confidence: Confirmed-Reproduced. Estimated fix size: M. The owner holds the full write-up under the same audit ID (`UD-P-02`).
+A medium-severity security weakness was identified. Its location and nature are withheld. Auditor confidence: Confirmed-Reproduced. Estimated fix size: M. The owner holds the full write-up under the same audit ID (`UD-P-02`).

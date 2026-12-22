@@ -6,14 +6,14 @@ Findings in this domain: 21 (1 High, 13 Medium, 7 Low).
 
 _Written before independent verification. Where a count or severity here differs from the findings table, the table governs._
 
-The review of 2026-10-16 recorded 43 findings. Checked again on the current source, 5 are fixed, 10 are partly fixed and 28 are still
-present. The one Critical finding, an arbitrary file read, is fixed and has regression tests, and so is the ball-flight force
+The review of 2026-10-16 recorded 43 findings. Checked again on the current source, 5 are fixed, 9 are partly fixed, 25 are still
+present and 4 are withheld because they concern security. The one Critical finding, an arbitrary file read, is fixed and has regression tests, and so is the ball-flight force
 report that came from a different model than the trajectory. Most of the rest has not been touched.
 
 Findings that a new domain also reported are merged into that domain's issue. The findings on this page are the ones no other domain covers.
 The complete table, with evidence and the draft issue for each earlier finding, is in
-[prior-findings-status.md](../prior-findings-status.md). Four of the findings are security items. Their subjects are already public in the
-2026-10-16 review, and the new detail is withheld here.
+[prior-findings-status.md](../prior-findings-status.md). The security findings
+on this page appear only by ID, severity, size and how they were confirmed.
 
 ## Coverage Ledger
 
