@@ -23,7 +23,7 @@ Implementation split:
 from __future__ import annotations
 
 import contextlib
-import xml.etree.ElementTree as ET  # stdlib retained for Element/SubElement
+import xml.etree.ElementTree as ET  # noqa: S405  # nosec B405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only; never parses XML
 from pathlib import Path
 
 import mujoco

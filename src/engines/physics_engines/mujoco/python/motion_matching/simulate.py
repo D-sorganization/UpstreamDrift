@@ -156,10 +156,12 @@ class SimOut:
     # Aliases for cross-engine parity compatibility
     @property
     def t(self) -> NDArray[np.float64]:
+        """Return ``time`` under the cross-engine name."""
         return self.time
 
     @property
     def grip_position(self) -> NDArray[np.float64]:
+        """Return ``grip`` under the cross-engine name."""
         return self.grip
 
     @property
@@ -177,6 +179,7 @@ class SimOut:
 
     @property
     def clubhead_position(self) -> NDArray[np.float64]:
+        """Return ``clubhead`` under the cross-engine name."""
         return self.clubhead
 
     @property
