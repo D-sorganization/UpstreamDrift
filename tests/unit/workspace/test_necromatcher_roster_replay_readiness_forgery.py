@@ -5,9 +5,13 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
+from datetime import datetime, timezone
 
 import pytest
 
+from src.shared.python.workspace import (
+    necromatcher_roster_replay_readiness as module,
+)
 from src.shared.python.workspace.necromatcher_roster_replay_readiness import (
     ReceiptVerificationError,
     RosterReplayReadinessReceiptV1,
@@ -40,6 +44,20 @@ def honest_receipt(**over: object) -> RosterReplayReadinessReceiptV1:
     }
     kwargs.update(over)
     return mint_readiness_receipt(**kwargs)  # type: ignore[arg-type]
+
+
+def reseal(**over: object) -> RosterReplayReadinessReceiptV1:
+    """Tamper, then recompute hash and seal so only the named guard remains."""
+    r = dataclasses.replace(honest_receipt(), **over)  # type: ignore[arg-type]
+    digest = compute_receipt_hash(r)
+    return dataclasses.replace(
+        r, receipt_sha256=digest, issuance_seal=module._issue_seal(digest)
+    )
+
+
+def rejects(receipt: object, match: str) -> None:
+    with pytest.raises(ReceiptVerificationError, match=match):
+        verify_readiness_receipt(receipt, now=NOW, max_age_s=3600)  # type: ignore[arg-type]
 
 
 def test_honest_receipt_verifies() -> None:
@@ -84,23 +102,92 @@ def test_future_generated_at_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    "field,bad",
+    "field,bad,match",
     [
-        ("roster_digest", True),
-        ("roster_digest", 123),
-        ("receipt_sha256", None),
-        ("generated_at", 1724000000),
-        ("generated_at", None),
-        ("roster", [["a"]]),
-        ("ready", 1),
-        ("golfer_count", True),
-        ("golfer_count", 999),
+        ("schema_version", "other/9", "schema_version"),
+        ("ready", 1, "ready: must be bool"),
+        ("golfer_count", 2.0, "golfer_count: must be int"),
+        ("golfer_count", 999, "golfer_count: does not match"),
+        ("wave_counts", {}, "wave_counts"),
+        ("wave_counts", {"wave_a": True, "wave_b": 1}, "wave_counts"),
+        ("roster", [["a"]], "roster: entry"),
+        ("roster_digest", "0" * 64, "roster_digest: mismatch"),
+        ("generated_at", 1724000000, "generated_at: must be"),
+        ("generated_at", None, "generated_at: must be"),
     ],
 )
-def test_wrong_types_rejected(field: str, bad: object) -> None:
-    r = dataclasses.replace(honest_receipt(), **{field: bad})  # type: ignore[arg-type]
-    with pytest.raises(ReceiptVerificationError):
-        verify_readiness_receipt(r, now=NOW, max_age_s=3600)
+def test_resealed_bad_field_rejected(field: str, bad: object, match: str) -> None:
+    rejects(reseal(**{field: bad}), match)
+
+
+def test_datetime_generated_at_is_typed_error_not_json_crash() -> None:
+    instant = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
+    r = dataclasses.replace(honest_receipt(), generated_at=instant)  # type: ignore[arg-type]
+    rejects(r, "generated_at: must be")
+
+
+@pytest.mark.parametrize("field", ["roster_digest", "receipt_sha256"])
+@pytest.mark.parametrize("bad", [True, 123, None, "upper"])
+def test_non_sha_digest_rejected(field: str, bad: object) -> None:
+    r = honest_receipt()
+    value = getattr(r, field).upper() if bad == "upper" else bad
+    if field == "roster_digest":
+        forged = reseal(roster_digest=value)
+    else:
+        forged = dataclasses.replace(r, receipt_sha256=value)  # type: ignore[arg-type]
+    rejects(forged, f"{field}: must be lowercase")
+
+
+def test_hand_built_receipt_rejected() -> None:
+    honest = honest_receipt()
+    forged = RosterReplayReadinessReceiptV1(
+        **honest.to_dict()
+        | {  # type: ignore[arg-type]
+            "verdicts": honest.verdicts,
+            "roster": honest.roster,
+        }
+    )
+    assert compute_receipt_hash(forged) == forged.receipt_sha256
+    rejects(forged, "issuance_seal")
+
+
+@pytest.mark.parametrize(
+    "over,match",
+    [
+        (
+            {"verdicts": (dataclasses.replace(_verdicts()[0], compatible=False),)},
+            "ready: requires",
+        ),
+        ({"verdicts": _verdicts()[:1]}, "ready: requires"),
+        (
+            {
+                "verdicts": (
+                    dataclasses.replace(_verdicts()[0], golfer_slug="mallory"),
+                ),
+                "ready": False,
+            },
+            "does not belong",
+        ),
+    ],
+)
+def test_inconsistent_verdicts_rejected(over: dict[str, object], match: str) -> None:
+    rejects(reseal(**over), match)
+    with pytest.raises(ReceiptVerificationError, match=match):
+        honest_receipt(**over)
+
+
+@pytest.mark.parametrize(
+    "field,bad,match",
+    [
+        ("max_grip_error_m", math.inf, "must be finite"),
+        ("max_grip_error_m", 10**400, "exceeds float range"),
+        ("clip_id", 7, "clip_id: must be str"),
+    ],
+)
+def test_bad_verdict_value_rejected(field: str, bad: object, match: str) -> None:
+    first, second = _verdicts()
+    forged = dataclasses.replace(first, **{field: bad})  # type: ignore[arg-type]
+    rejects(reseal(verdicts=(forged, second)), match)
 
 
 @pytest.mark.parametrize(
@@ -119,12 +206,10 @@ def test_bad_now_rejected() -> None:
 
 
 def test_cyclic_roster_rejected_not_recursion_error() -> None:
-    r = honest_receipt()
-    bad: list[object] = list(r.roster)
+    bad: list[object] = list(ROSTER)
     bad.append(bad)
-    r2 = dataclasses.replace(r, roster=tuple(bad))  # type: ignore[arg-type]
-    with pytest.raises(ReceiptVerificationError):
-        verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
+    r = dataclasses.replace(honest_receipt(), roster=tuple(bad))  # type: ignore[arg-type]
+    rejects(r, "roster: entry")
 
 
 def test_verification_does_not_mutate_receipt() -> None:
@@ -132,21 +217,6 @@ def test_verification_does_not_mutate_receipt() -> None:
     before = copy.deepcopy(r.to_dict())
     verify_readiness_receipt(r, now=NOW, max_age_s=3600)
     assert r.to_dict() == before
-
-
-def test_uppercase_hex_digest_rejected() -> None:
-    r = honest_receipt()
-    r2 = dataclasses.replace(r, roster_digest=r.roster_digest.upper())
-    with pytest.raises(ReceiptVerificationError):
-        verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
-
-
-def test_non_finite_verdict_metric_rejected() -> None:
-    r = honest_receipt()
-    bad_verdict = dataclasses.replace(r.verdicts[0], max_grip_error_m=math.inf)
-    r2 = dataclasses.replace(r, verdicts=(bad_verdict, *r.verdicts[1:]))
-    with pytest.raises(ReceiptVerificationError):
-        verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
 
 
 def test_helpers_are_domain_separated() -> None:

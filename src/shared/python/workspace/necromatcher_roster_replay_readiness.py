@@ -1,11 +1,13 @@
 """NecroMatcher roster-replay readiness receipt and forgery verifier.
 
-The receipt is a plain frozen dataclass: any caller can construct one
-with arbitrary fields, so a stored digest is a claim, never authority.
-``verify_readiness_receipt`` recomputes both digests from the receipt
-fields under domain separation and checks freshness; it never trusts a
-stored flag and never mutates the receipt. ``mint_readiness_receipt``
-is the honest builder that seals a receipt from evaluated inputs.
+The receipt is a plain frozen dataclass, so a stored digest is a claim,
+never authority. ``mint_readiness_receipt`` is the only issuer: it seals
+the receipt hash with a module-private, per-process HMAC key.
+``verify_readiness_receipt`` recomputes both digests under domain
+separation, re-derives the roster census and ``ready`` consistency, checks
+freshness and then the issuance seal, so a hand-built record cannot pass
+as a verifier-issued one. Consequently a receipt verifies only in the
+process that minted it.
 
 Refs #16969 (forged-record test for ``RosterReplayReadinessReceiptV1``).
 
@@ -16,9 +18,11 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import hmac
 import json
 import math
 import re
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -32,6 +36,7 @@ _RECEIPT_DOMAIN: bytes = b"receipt\x00"
 _SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _MAX_ROSTER: int = 1024
 _MAX_VERDICTS: int = 1024
+_ISSUE_KEY: bytes = secrets.token_bytes(32)
 
 
 class RosterReplayReadinessError(ContractViolationError, ValueError):
@@ -62,9 +67,9 @@ class SlotReplayVerdictV1:
 class RosterReplayReadinessReceiptV1:
     """Deterministic readiness receipt for a NecroMatcher golfer roster.
 
-    Not self-verifying: construction accepts any field values, so a
-    hand-built (forged) receipt is rejected only by
-    ``verify_readiness_receipt`` recomputing the digests.
+    Not self-verifying: construction accepts any field values. A hand-built
+    (forged) receipt is rejected by ``verify_readiness_receipt``, which needs
+    the ``issuance_seal`` that only ``mint_readiness_receipt`` can produce.
     """
 
     schema_version: str
@@ -76,6 +81,7 @@ class RosterReplayReadinessReceiptV1:
     generated_at: str
     roster_digest: str
     receipt_sha256: str
+    issuance_seal: str = field(default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Seal ``wave_counts`` so a sealed receipt cannot be mutated."""
@@ -121,20 +127,14 @@ def _coerce_roster(roster: object) -> tuple[tuple[str, str], ...]:
         raise _fail("roster", "must be a sequence of (slug, wave) pairs")
     if len(roster) > _MAX_ROSTER:
         raise _fail("roster", f"exceeds {_MAX_ROSTER} entries")
-    seen: set[int] = set()
     out: list[tuple[str, str]] = []
     for row in roster:
-        if id(row) in seen:
-            raise _fail("roster", "cyclic roster entry")
-        seen.add(id(row))
         if isinstance(row, (str, bytes)) or not isinstance(row, Sequence):
             raise _fail("roster", "entry must be a (slug, wave) pair")
         if len(row) != 2:
             raise _fail("roster", "entry must be a (slug, wave) pair")
         slug, wave = row[0], row[1]
         if not isinstance(slug, str) or not isinstance(wave, str):
-            raise _fail("roster", "slug and wave must be str")
-        if isinstance(slug, bool) or isinstance(wave, bool):
             raise _fail("roster", "slug and wave must be str")
         out.append((slug, wave))
     return tuple(out)
@@ -149,6 +149,9 @@ def _coerce_verdicts(verdicts: object) -> tuple[SlotReplayVerdictV1, ...]:
     for row in verdicts:
         if not isinstance(row, SlotReplayVerdictV1):
             raise _fail("verdicts", "entry must be a SlotReplayVerdictV1")
+        for name in ("golfer_slug", "wave_id", "clip_id"):
+            if not isinstance(getattr(row, name), str):
+                raise _fail(f"verdicts.{name}", "must be str")
         if not isinstance(row.compatible, bool):
             raise _fail("verdicts.compatible", "must be bool")
         for name in (
@@ -159,7 +162,11 @@ def _coerce_verdicts(verdicts: object) -> tuple[SlotReplayVerdictV1, ...]:
             val = getattr(row, name)
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 raise _fail(f"verdicts.{name}", "must be a finite number")
-            if not math.isfinite(float(val)):
+            try:
+                finite = math.isfinite(val)
+            except OverflowError as exc:
+                raise _fail(f"verdicts.{name}", "exceeds float range") from exc
+            if not finite:
                 raise _fail(f"verdicts.{name}", "must be finite")
         out.append(row)
     return tuple(out)
@@ -195,6 +202,33 @@ def compute_receipt_hash(receipt: RosterReplayReadinessReceiptV1) -> str:
     return hashlib.sha256(_RECEIPT_DOMAIN + payload.encode()).hexdigest()
 
 
+def _wave_census(roster: tuple[tuple[str, str], ...]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for _, wave in roster:
+        counts[wave] = counts.get(wave, 0) + 1
+    return counts
+
+
+def _check_consistency(
+    roster: tuple[tuple[str, str], ...],
+    verdicts: tuple[SlotReplayVerdictV1, ...],
+    ready: bool,
+) -> None:
+    """Verdicts must belong to the roster; ``ready`` needs all of it passing."""
+    members = set(roster)
+    judged = {(v.golfer_slug, v.wave_id) for v in verdicts}
+    if not judged <= members:
+        raise _fail("verdicts", "row does not belong to the roster")
+    if ready and (
+        not members or judged != members or not all(v.compatible for v in verdicts)
+    ):
+        raise _fail("ready", "requires a compatible verdict for every roster entry")
+
+
+def _issue_seal(receipt_sha256: str) -> str:
+    return hmac.new(_ISSUE_KEY, receipt_sha256.encode(), hashlib.sha256).hexdigest()
+
+
 def mint_readiness_receipt(
     *,
     roster: Sequence[tuple[str, str]],
@@ -207,23 +241,23 @@ def mint_readiness_receipt(
     verdict_rows = _coerce_verdicts(verdicts)
     if not isinstance(ready, bool):
         raise _fail("ready", "must be bool")
-    _parse_instant(generated_at, "generated_at")
-    wave_counts: dict[str, int] = {}
-    for _, wave in rows:
-        wave_counts[wave] = wave_counts.get(wave, 0) + 1
+    _require_str_instant(generated_at)
+    _check_consistency(rows, verdict_rows, ready)
     draft = RosterReplayReadinessReceiptV1(
         schema_version=SCHEMA_VERSION,
         ready=ready,
         golfer_count=len(rows),
-        wave_counts=wave_counts,
+        wave_counts=_wave_census(rows),
         verdicts=verdict_rows,
         roster=rows,
         generated_at=generated_at,
         roster_digest=compute_roster_digest(rows),
         receipt_sha256="",
     )
-    sealed = dataclasses.replace(draft, receipt_sha256=compute_receipt_hash(draft))
-    return sealed
+    digest = compute_receipt_hash(draft)
+    return dataclasses.replace(
+        draft, receipt_sha256=digest, issuance_seal=_issue_seal(digest)
+    )
 
 
 def _parse_instant(value: object, field_name: str) -> datetime:
@@ -244,6 +278,13 @@ def _parse_instant(value: object, field_name: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _require_str_instant(value: object) -> datetime:
+    """A receipt's ``generated_at`` is hashed as JSON, so it must be a str."""
+    if not isinstance(value, str):
+        raise _fail("generated_at", "must be an ISO-8601 string")
+    return _parse_instant(value, "generated_at")
+
+
 def _check_preconditions(now: object, max_age_s: object) -> tuple[datetime, int]:
     if isinstance(max_age_s, bool) or not isinstance(max_age_s, int):
         raise _fail("max_age_s", "must be a positive int (bool rejected)")
@@ -262,9 +303,9 @@ def verify_readiness_receipt(
 
     Pure: never mutates ``receipt`` and never trusts a stored flag.
     """
-    now_dt, max_age = _check_preconditions(now, max_age_s)
     if not isinstance(receipt, RosterReplayReadinessReceiptV1):
         raise _fail("receipt", "must be a RosterReplayReadinessReceiptV1")
+    now_dt, max_age = _check_preconditions(now, max_age_s)
     if receipt.schema_version != SCHEMA_VERSION:
         raise _fail("schema_version", f"must be {SCHEMA_VERSION!r}")
     if not isinstance(receipt.ready, bool):
@@ -277,18 +318,24 @@ def verify_readiness_receipt(
     verdicts = _coerce_verdicts(receipt.verdicts)
     if receipt.golfer_count != len(roster):
         raise _fail("golfer_count", "does not match roster length")
+    census = _wave_census(roster)
+    if dict(receipt.wave_counts) != census or any(
+        type(count) is not int for count in receipt.wave_counts.values()
+    ):
+        raise _fail("wave_counts", "does not match the roster census")
+    generated = _require_str_instant(receipt.generated_at)
     if not _is_sha(receipt.roster_digest):
         raise _fail("roster_digest", "must be lowercase sha256 hex")
     if not _is_sha(receipt.receipt_sha256):
         raise _fail("receipt_sha256", "must be lowercase sha256 hex")
     if compute_roster_digest(roster) != receipt.roster_digest:
         raise _fail("roster_digest", "mismatch with recomputed roster digest")
+    _check_consistency(roster, verdicts, receipt.ready)
     # Rebuild the canonical view from coerced rows so type-smuggled
     # verdict/roster values cannot hide behind a stored hash.
     checked = dataclasses.replace(receipt, roster=roster, verdicts=verdicts)
     if compute_receipt_hash(checked) != receipt.receipt_sha256:
         raise _fail("receipt_hash", "mismatch with recomputed receipt_sha256")
-    generated = _parse_instant(receipt.generated_at, "generated_at")
     age_s = (now_dt - generated).total_seconds()
     if age_s < 0:
         raise _fail("generated_at", "in the future")
@@ -296,3 +343,8 @@ def verify_readiness_receipt(
         raise _fail(
             "generated_at", f"stale: age {age_s:.0f}s exceeds max_age_s {max_age}s"
         )
+    seal = receipt.issuance_seal
+    if not _is_sha(seal) or not hmac.compare_digest(
+        str(seal), _issue_seal(receipt.receipt_sha256)
+    ):
+        raise _fail("issuance_seal", "receipt was not issued by this verifier")
