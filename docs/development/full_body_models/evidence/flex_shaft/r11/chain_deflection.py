@@ -60,6 +60,7 @@ def deflection_series(
 
 
 def series(bundle_path: Path, engine: str, out: Path) -> None:
+    """Roll ``engine`` out on the bundle and save its Clubhead deflection series."""
     from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
     from src.shared.python.motion_matching.same_input import (
         InputBundle,
@@ -106,6 +107,7 @@ def _to_impact(run: dict) -> np.ndarray:
 
 
 def plot(paths: list[Path], out: Path) -> None:
+    """Overlay the saved per-engine deflection series in one figure."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -251,6 +253,7 @@ def update_receipt(
 
 
 def main() -> None:
+    """Command line: ``series`` for one engine, ``plot`` for the overlay."""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("series")
