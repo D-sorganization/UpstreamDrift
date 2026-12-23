@@ -258,7 +258,7 @@ def test_ac05_pre_coercion_rejects_bool_nan_inf_out_of_range_and_wrong_type(
 
 def test_ac06_ast_purity_no_assert_no_print() -> None:
     src_path = (
-        Path(__file__).resolve().parents[2]
+        Path(__file__).resolve().parents[3]
         / "src/optimization/show_c3_trust_region_step.py"
     )
     tree = ast.parse(src_path.read_text(encoding="utf-8"))
