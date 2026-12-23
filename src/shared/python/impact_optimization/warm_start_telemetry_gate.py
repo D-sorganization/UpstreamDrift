@@ -6,7 +6,7 @@ import hmac
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import Literal, NoReturn
 
 import numpy as np
 
@@ -30,7 +30,7 @@ class WarmStartScheduleError(WarmStartTelemetryContractError):
     pass
 
 
-def _fail(msg: str, value: object = None) -> None:
+def _fail(msg: str, value: object = None) -> NoReturn:
     raise WarmStartTelemetryContractError(msg, value)
 
 
@@ -73,7 +73,11 @@ def _array(name: str, value: object, ndim: int) -> np.ndarray:
 def _joints(value: object) -> tuple[str, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise TypeError("joint_names must be a sequence of names")
-    names = tuple(value)
+    try:
+        names = tuple(value)
+    except RecursionError:
+        # A Sequence whose own __iter__ recurses must fail closed, not blow up.
+        _fail("joint_names must be a flat sequence of names", type(value).__name__)
     if (
         not names
         or any(not isinstance(n, str) or not n for n in names)
@@ -253,6 +257,7 @@ class StepScheduleTelemetryReport:
     max_feasible_speed_mps: float | None
     max_feasible_speed_mph: float | None
     accepted_steps: tuple[ContinuationStepTelemetry, ...]
+    joint_names: tuple[str, ...]
     stopping_reason: str | None
     stopping_binding_joints: tuple[BindingJointMargin, ...]
     tolerances: GateTolerances
@@ -304,6 +309,13 @@ class StepScheduleTelemetryReport:
             self.limits.tau_max_nm,
             theta_fit.shape[0],
         )
+        joints = _joints(self.joint_names)
+        if len(joints) != theta_fit.shape[0]:
+            _fail(
+                "joint_names must match the sealed dimension",
+                (len(joints), theta_fit.shape[0]),
+            )
+        object.__setattr__(self, "joint_names", joints)
         object.__setattr__(self, "theta_fit_nm", theta_fit)
         object.__setattr__(self, "limits", JointLimits(*bounds))
         if not isinstance(self.receipt_sha256, str):
@@ -508,6 +520,7 @@ def _payload(r: StepScheduleTelemetryReport) -> dict[str, object]:
         "joint_limits": {
             k: getattr(r.limits, k).tolist() for k in JointLimits.__slots__
         },
+        "joint_names": list(r.joint_names),
         "max_feasible_speed_mph": _opt(r.max_feasible_speed_mph),
         "max_feasible_speed_mps": _opt(r.max_feasible_speed_mps),
         "reached_target_125_mph": bool(r.reached_target_125_mph),
@@ -604,7 +617,8 @@ def build_step_schedule_telemetry_report(
     An empty candidate sequence is refused. The target is reached only by an
     accepted 125 mph rung; ``speed_tol_mps`` never lowers that target, so a
     schedule ending below it records ``SCHEDULE_EXHAUSTED_BELOW_TARGET``. The
-    report and receipt carry the tolerances, joint limits and ``theta_fit_nm``.
+    report and receipt carry the tolerances, joint limits, ``theta_fit_nm`` and
+    the ordered ``joint_names`` the limits are assigned against.
     """
     if (
         not isinstance(run_id, str)
@@ -666,6 +680,7 @@ def build_step_schedule_telemetry_report(
         max_feasible_speed_mps=accepted[-1].achieved_speed_mps if accepted else None,
         max_feasible_speed_mph=accepted[-1].achieved_speed_mph if accepted else None,
         accepted_steps=tuple(accepted),
+        joint_names=joints,
         stopping_reason=stopping_reason,
         stopping_binding_joints=stopping,
         tolerances=tols,

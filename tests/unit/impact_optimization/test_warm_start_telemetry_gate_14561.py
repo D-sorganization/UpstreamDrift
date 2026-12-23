@@ -442,3 +442,135 @@ def test_ztcf_zvcf_arrays_must_match_the_joint_count(length: int) -> None:
     )
     with pytest.raises(WarmStartTelemetryContractError):
         _report((cand,))
+
+
+# --- #17111: the sealed receipt must name the joints it judged -----------------
+# Every pair below differs only in `joint_names`; the limits, trajectories,
+# errors, tolerances and steps are byte-identical, so a receipt that ignores the
+# names cannot tell the two runs apart.
+
+J3 = ("hip", "knee", "ankle")
+QMIN3, QMAX3 = (
+    np.array([-1.0, -0.8, -0.6]),
+    np.array([1.0, 0.8, 0.6]),
+)
+TMIN3, TMAX3 = (
+    np.array([-40.0, -120.0, -90.0]),
+    np.array([40.0, 120.0, 90.0]),
+)
+FIT3 = np.array([10.0, 50.0, 30.0])
+
+
+def _cand3(i: int, target_mph: float) -> ContinuationStepCandidate:
+    """A 3-DOF candidate whose clearances and impact errors are inside tolerance."""
+    return _cand(
+        i,
+        target_mph,
+        target_mph,
+        np.array([[0.1, 0.2, 0.3]]),
+        np.array([[15.0, 60.0, 45.0]]),
+        np.array([13.0, 54.0, 32.0]),
+        a_ztcf=np.array([1.2, -0.8, 0.4]),
+        a_zvcf=np.array([3.8, 2.3, -1.1]),
+    )
+
+
+def _report3(names: object):  # type: ignore[no-untyped-def]
+    """Seal a reaching run for the given joint names with otherwise fixed inputs."""
+    return build_step_schedule_telemetry_report(
+        run_id="show_c5_joint_names",
+        joint_names=names,  # type: ignore[arg-type]
+        theta_fit_nm=FIT3,
+        limits=JointLimits(QMIN3, QMAX3, TMIN3, TMAX3),
+        candidates=(_cand3(0, 100.0), _cand3(1, 125.0)),
+    )
+
+
+def test_receipt_changes_when_one_joint_is_renamed() -> None:
+    """AC-02: a rename must be visible in the sealed digest."""
+    assert (
+        _report3(J3).receipt_sha256 != _report3(("hip", "KNEE", "ankle")).receipt_sha256
+    )
+
+
+def test_receipt_changes_when_adjacent_joints_swap() -> None:
+    """AC-02: swapping two adjacent names re-assigns every limit box."""
+    assert (
+        _report3(J3).receipt_sha256 != _report3(("knee", "hip", "ankle")).receipt_sha256
+    )
+
+
+def test_receipt_changes_when_three_joints_reorder() -> None:
+    """Beyond the tracker ACs: order is identity, not presentation (INV-17111-01)."""
+    assert (
+        _report3(J3).receipt_sha256 != _report3(("ankle", "knee", "hip")).receipt_sha256
+    )
+
+
+def test_verify_rejects_report_whose_names_were_changed_after_sealing() -> None:
+    """AC-03: altering the names of a sealed report breaks verification."""
+    sealed = _report3(J3)
+    assert verify_telemetry_receipt_sha256(sealed) is True
+    forged = replace(sealed, joint_names=("hip", "knee", "wrist"))
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
+def test_payload_carries_joint_names_in_caller_order() -> None:
+    """AC-01: the payload seals the names as given, in order, as a tuple."""
+    sealed = _report3(("ankle", "hip", "knee"))
+    assert sealed.joint_names == ("ankle", "hip", "knee")
+    assert telemetry_gate._payload(sealed)["joint_names"] == ["ankle", "hip", "knee"]
+
+
+def test_name_permutation_changes_no_other_payload_key() -> None:
+    """The rename/reorder receipts differ *because of the names* and nothing else."""
+    first, second = (
+        dict(telemetry_gate._payload(_report3(J3))),
+        dict(telemetry_gate._payload(_report3(("ankle", "hip", "knee")))),
+    )
+    assert first.pop("joint_names") == ["hip", "knee", "ankle"]
+    assert second.pop("joint_names") == ["ankle", "hip", "knee"]
+    assert first == second
+
+
+@pytest.mark.parametrize(
+    "bad_names",
+    [
+        "hip",
+        b"hip",
+        None,
+        42,
+        {"hip": 1},
+        [],
+        ["hip", "hip"],
+        ["hip", 3],
+        ["hip", ""],
+        ["hip", None],
+        ["hip", True],
+        (name for name in ("hip", "knee", "ankle")),
+    ],
+)
+def test_sealing_a_report_rejects_malformed_joint_names(bad_names: object) -> None:
+    """PRE-17111-01/02: the seal reuses the existing `_joints` guard unchanged."""
+    with pytest.raises((WarmStartTelemetryContractError, TypeError)):
+        _report3(bad_names)
+
+
+def test_direct_report_construction_validates_joint_names() -> None:
+    """A report built outside the builder still fails closed on bad names."""
+    sealed = _report3(J3)
+    with pytest.raises((WarmStartTelemetryContractError, TypeError)):
+        replace(sealed, joint_names=("hip", "hip"))
+    with pytest.raises((WarmStartTelemetryContractError, TypeError)):
+        replace(sealed, joint_names="hip")
+
+
+def test_recursive_joint_name_sequence_fails_closed_never_recurses() -> None:
+    """A hostile Sequence must raise the typed contract error, never RecursionError."""
+
+    class _RecursiveNames(list):
+        def __iter__(self) -> object:
+            return iter(self)
+
+    with pytest.raises((WarmStartTelemetryContractError, TypeError)):
+        _report3(_RecursiveNames(["hip", "knee", "ankle"]))
