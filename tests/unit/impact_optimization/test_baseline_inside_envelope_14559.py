@@ -14,6 +14,7 @@ unclipped rollout and cannot see that, so both entry points refuse it by name.
 from __future__ import annotations
 
 import hashlib
+import json
 
 import numpy as np
 import pytest
@@ -177,3 +178,49 @@ def test_a_bundle_without_a_spec_is_refused() -> None:
 
     with pytest.raises(ContractViolationError, match="embeds no spec"):
         full_body_ladder_run.run_spec(None, _Empty())
+
+
+def test_the_committed_driver_fit_is_refused_by_name() -> None:
+    """The blocker of #14559 acceptance line 1, pinned on the committed fit.
+
+    Over the 100 ms search window before the recorded impact, the fit's efforts
+    exceed the capacity of eleven of the twelve controlled joints.  When a fit
+    inside the envelope replaces this bundle, this test fails and is rewritten
+    to assert that the fit is accepted.
+    """
+    from src.shared.python.impact_optimization.full_body_rollout import (
+        envelope_subset,
+    )
+    from src.shared.python.impact_optimization.impact_sample import (
+        recorded_impact_frame,
+    )
+    from src.shared.python.impact_optimization.physiological_envelope import (
+        DEFAULT_LIMITS_PATH,
+        load_limits,
+    )
+    from src.shared.python.loop_nullspace.capacity import CapacitySubject
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+
+    path = full_body_ladder_run.BUNDLE
+    bundle = InputBundle.load(path)
+    order = tuple(bundle.coordinate_order)
+    joints = full_body_ladder_run.select_controlled(order)
+    env = envelope_subset(
+        PhysiologicalEnvelope.from_spec(
+            json.loads(bundle.spec_bytes),
+            CapacitySubject(mass_kg=78.0, stature_m=1.71),
+            load_limits(DEFAULT_LIMITS_PATH),
+        ),
+        joints,
+    )
+    start = full_body_ladder_run.WINDOW_START
+    stop = recorded_impact_frame(path.parent / "receipt.json")
+    cols = [order.index(j) for j in joints]
+    efforts = np.asarray(bundle.efforts, dtype=float)[start:stop][:, cols]
+
+    peak = dict(zip(joints, env.peak_utilisation(efforts), strict=True))
+    assert sorted(j for j, u in peak.items() if u <= 1.0) == ["NeckInputZ"]
+    assert peak["thoracic_axial_rotation"] == pytest.approx(12.77, abs=0.01)
+    assert peak["LWInputX"] == pytest.approx(42.32, abs=0.01)
+    with pytest.raises(ContractViolationError, match="LWInputX 42.32x"):
+        env.require_inside(efforts)

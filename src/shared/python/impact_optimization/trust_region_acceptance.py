@@ -516,6 +516,9 @@ def optimize_impact_targets_on_matched_swing(
         "envelope must cover exactly the controlled joints",
         (len(envelope.names), base.shape[1]),
     )
+    # The search clips to the envelope; a fit outside it would be scored from a
+    # different swing than the one the trust region is centred on.
+    envelope.require_inside(base)
     seed = rollout(base)
     require(
         seed.impact.face_deg is not None and seed.impact.path_deg is not None,
