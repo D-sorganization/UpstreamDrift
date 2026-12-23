@@ -132,6 +132,8 @@ def test_resealed_bad_field_rejected(field: str, bad: object, match: str) -> Non
     [
         [["wave_a", 1], ["wave_b", 1]],
         "x",
+        None,
+        7,
     ],
 )
 def test_tampered_non_mapping_wave_counts_is_typed_error(bad: object) -> None:
