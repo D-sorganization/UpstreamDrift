@@ -43,7 +43,14 @@ _STAGING_RE: Final = re.compile(r"\Astaging/r10/[a-z0-9._-]+(?:/[a-z0-9._-]+)*\Z
 _CLEAN_RE: Final = re.compile(r"\A[a-z0-9._-]+(?:/[a-z0-9._-]+)*\Z")
 _SHA_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
 _RAW_EXTS: Final = (".c3d", ".mat", ".mp4", ".mov", ".avi")
-_PRIV_PRE: Final = ("/users/", "/home/", "/tmp/", "file://", "\\\\", "//")
+_PRIV_PRE: Final = (
+    "/users/",
+    "/home/",
+    "/tmp/",  # nosec B108 -- denylist literal; never opened as a temp dir
+    "file://",
+    "\\\\",
+    "//",
+)
 _MIN_UTC: Final = datetime(2000, 1, 1, tzinfo=UTC)
 
 

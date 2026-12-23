@@ -95,6 +95,7 @@ def test_ac01_rejects_live_private_traversal_and_raw_capture_paths() -> None:
     bad_paths = (
         r"D:\FleetData\swing-datastore\canonical_driver.npz",
         "/Users/dev/staging/r10/canonical_driver.npz",
+        "/tmp/dev/staging/r10/canonical_driver.npz",
         "staging/r10/../live/canonical_driver.npz",
         "live_datastore/r10/canonical_driver.npz",
         "staging/r10/raw_capture.c3d",
