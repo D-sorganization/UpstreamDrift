@@ -704,6 +704,21 @@ def _closure_residual_reason(value: Any, limit_m: float) -> str | None:
     return None
 
 
+def _spec_permutation(bundle: Any) -> tuple[list[str], list[int]]:
+    """Spec coordinate order and the bundle columns that put it in that order.
+
+    ``ValueError`` unless the bundle and spec name the same distinct joints.
+    """
+    native = list(getattr(bundle, "spec_order", ())) or None
+    if native is None:
+        spec = json.loads(bundle.spec_bytes)
+        native = list(spec["coordinate_order"])
+    order = list(bundle.coordinate_order)
+    if len(set(order)) != len(order) or sorted(order) != sorted(native):
+        raise ValueError("bundle and spec coordinate sets differ")
+    return native, [order.index(name) for name in native]
+
+
 def feedback_tracked_kinetic_match(
     bundle: Any,
     settings: KineticMatchSettings,
@@ -723,14 +738,7 @@ def feedback_tracked_kinetic_match(
     ``passive_names`` are the unactuated joints (a flexible shaft): their
     departure from the target is reported apart from the joint band.
     """
-    native = list(getattr(bundle, "spec_order", ())) or None
-    if native is None:
-        spec = json.loads(bundle.spec_bytes)
-        native = list(spec["coordinate_order"])
-    order = list(bundle.coordinate_order)
-    if len(set(order)) != len(order) or sorted(order) != sorted(native):
-        raise ValueError("bundle and spec coordinate sets differ")
-    perm = [order.index(name) for name in native]
+    native, perm = _spec_permutation(bundle)
     passive = _passive_columns(passive_names, native)
     frames = bundle.reference_q.shape[0]
     if frames < MIN_FRAMES:
