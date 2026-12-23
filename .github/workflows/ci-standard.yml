@@ -622,13 +622,26 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           # Only real ui/ changes trigger the UI gate. Non-PR events must never
           # force changed=true: that made live-network `npm audit` block every
           # merge_group run (outages UD#11594, UD#16130).
+          #
+          # A pull_request checkout is a merge of current main (HEAD^1) and the
+          # PR head (HEAD^2). The recorded base is an ancestor of that merge, so
+          # diffing from it, or from its merge base with HEAD, blames the PR for
+          # every later main-side ui/ commit (#17096). Diff from HEAD^1 once
+          # HEAD^2 is proven to be the PR head; otherwise keep the wider diff.
           case "$EVENT_NAME" in
-            pull_request) base="$PR_BASE_SHA" ;;
+            pull_request)
+              base="$PR_BASE_SHA"
+              merged_head=$(git rev-parse --quiet --verify "HEAD^2" || true)
+              if [ -n "$merged_head" ] && [ "$merged_head" = "$PR_HEAD_SHA" ]; then
+                base=$(git rev-parse --verify "HEAD^1")
+              fi
+              ;;
             merge_group) base="$MG_BASE_SHA" ;;
             *) base="" ;;
           esac
