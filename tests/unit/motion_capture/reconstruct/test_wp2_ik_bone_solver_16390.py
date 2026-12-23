@@ -250,3 +250,28 @@ def test_pelvis_outside_world_volume_is_a_contract_error() -> None:
     payload = KeypointIkSolverInput(pts + 25.0, conf, JOINTS, BONES, None, SRC)
     with pytest.raises(TopologyShapeContractError):
         solve_keypoint_ik(payload)
+
+
+def test_solve_keypoint_ik_meets_the_function_lines_budget_without_a_waiver() -> None:
+    """The seam fits the repo architecture budget unaided.
+
+    The changed-file architecture check measures every function in the file,
+    so the seam must stay inside ``max_function_lines`` and carry no expiry
+    waiver to reach green.
+    """
+    from scripts.ci import check_architecture_budget as mod
+    from tests.scripts.wave10_quality.test_architecture_budget_dec31_removable import (
+        _REPO_ROOT,
+        _load_config,
+        _rows_for,
+    )
+
+    rel = "src/motion_capture/reconstruct/wp2_ik_bone_solver.py"
+    config = _load_config()
+    assert _rows_for(config, rel, "solve_keypoint_ik", "function-lines") == []
+    findings = mod.analyze_python_file(
+        _REPO_ROOT / rel,
+        max_function_lines=int(config["max_function_lines"]),
+        max_parameters=int(config["max_parameters"]),
+    )
+    assert findings == []

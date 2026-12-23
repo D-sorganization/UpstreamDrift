@@ -27,6 +27,7 @@ import hashlib
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeAlias
 
 import numpy as np
 import numpy.typing as npt
@@ -39,7 +40,7 @@ from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
 
 from .acquisition_receipt import restricted_token_hits
 
-Array = npt.NDArray[np.float64]
+Array: TypeAlias = npt.NDArray[np.float64]
 WP2_TIER = "wp2_l4_monocular_seed"
 COUPLING_LAW_ID = "bruno2015_regional"
 NVARS, NQ, CORE_MIN_CONF = 23, 30, 0.50
@@ -363,6 +364,87 @@ def validate_keypoint_ik_input(
     _prepare(payload, min_conf)
 
 
+def _to_cam(pos: Array, ext: Array) -> Array:
+    """Map ``z_up_rh`` world positions into the D=2 camera frame."""
+    return pos @ ext[:, :3].T + ext[:, 3]
+
+
+def _monocular_depth(kp: Array, kmat: Array, lengths: dict[str, float]) -> float:
+    """Cheirality-safe start depth from the shoulder span, clamped to bounds."""
+    i_l, i_r = _IDX["left_shoulder"], _IDX["right_shoulder"]
+    width = kmat[0, 0] * (lengths["left_shoulder"] + lengths["right_shoulder"])
+    du = max(abs(float(kp[0, i_l, 0] - kp[0, i_r, 0])), 1e-9)
+    return float(np.clip(width / du, 0.5, 12.0))
+
+
+def _assert_rigid_and_coupled(
+    qpos: Array, fk: Array, cons: _Cons, d: int, active: Array, ext: Array
+) -> tuple[float, Array]:
+    """DBC-IKS-06 checks that need no residual; returns ``(drift, cam)``."""
+    pj, cj = np.array([[_IDX[c.parent_joint], _IDX[c.child_joint]] for c in cons]).T
+    lens = np.array([float(c.length_m) for c in cons])
+    drift = float(np.max(np.abs(np.linalg.norm(fk[:, cj] - fk[:, pj], axis=-1) - lens)))
+    qerr = float(np.max(np.abs(np.linalg.norm(qpos[:, 3:7], axis=-1) - 1.0)))
+    # fmt: off
+    c6 = float(np.max(np.abs(qpos[:, 7:13] - qpos[:, 13:16] @ ADR0059_TRUNK_COUPLING.T)))
+    cam = _to_cam(fk, ext)
+    # fmt: on
+    # fmt: off
+    if drift > MAX_BONE_DRIFT_M or qerr > MAX_QUAT_NORM_ERR or np.any(qpos[:, 3] < 0.0):
+        raise BoneLengthInvarianceError(f"drift {drift:.3g} m / quat {qerr:.3g}")
+    if (c6 > COUPLING_TOL or np.any(np.abs(qpos[:, 9:]) > math.pi)
+            or not bool(np.all(np.isfinite(qpos)))):
+        raise CoupledTrunkContractError("solved qpos left the bounded coupled set")
+    if d == 2 and np.any(cam[active, 2] < MIN_CHEIRALITY_Z_M):
+        raise DegenerateBoneContractError("active landmark closer than 0.20 m")
+    # fmt: on
+    return drift, cam
+
+
+def _gated_fit_rms(
+    proj: Array, kp: Array, active: Array, w: Array, limit: float
+) -> float:
+    """Raise on any frame above ``limit``; return the pooled weighted RMS."""
+    sq = np.sum((proj - kp) ** 2, axis=-1)
+    weighted = np.where(active, sq, 0.0) * w
+    frame_rms = np.sqrt(np.sum(weighted, axis=1) / np.sum(w, axis=1))
+    if np.any(frame_rms > limit):
+        worst = int(np.argmax(frame_rms))
+        raise FitConvergenceError(f"frame {worst} RMS {frame_rms[worst]:.3g} > {limit}")
+    return float(np.sqrt(np.sum(weighted) / np.sum(w)))
+
+
+def _solution_digest(
+    payload: KeypointIkSolverInput,
+    names: tuple[str, ...],
+    kp: Array,
+    conf: Array,
+    cons: _Cons,
+    kmat: Array,
+    ext: Array,
+    min_conf: float,
+) -> str:
+    """Content digest over every solver input and the declared bone table."""
+    head = f"{payload.tier}|{payload.source_model_id}|{names}|{kp.shape}"
+    digest = hashlib.sha256(head.encode("utf-8"))
+    digest.update(np.ascontiguousarray(kp).tobytes())
+    digest.update(np.ascontiguousarray(conf).tobytes())
+    bones = sorted(
+        (c.segment_name, c.parent_joint, c.child_joint, float(c.length_m)) for c in cons
+    )
+    digest.update(f"|{bones}|{float(min_conf)}".encode())
+    digest.update(np.ascontiguousarray(kmat).tobytes())
+    digest.update(np.ascontiguousarray(ext).tobytes())
+    return digest.hexdigest()
+
+
+def _read_only(arr: np.ndarray) -> np.ndarray:
+    """Return a write-protected copy so callers never mutate solver state."""
+    out = np.array(arr, copy=True)
+    out.flags.writeable = False
+    return out
+
+
 def solve_keypoint_ik(
     payload: KeypointIkSolverInput, min_conf: float = DEFAULT_MIN_CONF
 ) -> KeypointIkSolution:
@@ -378,12 +460,7 @@ def solve_keypoint_ik(
     """
     names, kp, conf, d, kmat, ext, cons, active, w = _prepare(payload, min_conf)
     lengths = {c.child_joint: float(c.length_m) for c in cons}
-    depth0 = 3.0
-    if d == 2:
-        i_l, i_r = _IDX["left_shoulder"], _IDX["right_shoulder"]
-        width = kmat[0, 0] * (lengths["left_shoulder"] + lengths["right_shoulder"])
-        du = max(abs(float(kp[0, i_l, 0] - kp[0, i_r, 0])), 1e-9)
-        depth0 = float(np.clip(width / du, 0.5, 12.0))
+    depth0 = 3.0 if d == 3 else _monocular_depth(kp, kmat, lengths)
 
     def fit(
         x0: Array, free: npt.NDArray[np.intp], rf: Callable[[Array], Array]
@@ -399,14 +476,11 @@ def solve_keypoint_ik(
         v[free] = out.x
         return v
 
-    def to_cam(pos: Array) -> Array:
-        return pos @ ext[:, :3].T + ext[:, 3]
-
     def resid(obs: Array, sw: Array, v: Array) -> Array:
         pos = _fk_frame(v, lengths)
         if d == 3:
             return np.nan_to_num((pos - obs) * sw[:, None]).ravel()
-        cam = to_cam(pos)
+        cam = _to_cam(pos, ext)
         z = np.where(np.abs(cam[:, 2]) < 1e-3, 1e-3, cam[:, 2])
         uv = (cam @ kmat.T)[:, :2] / z[:, None]
         r = np.clip((uv - obs) * sw[:, None], -1e6, 1e6)
@@ -438,47 +512,16 @@ def solve_keypoint_ik(
         coords = ADR0059_TRUNK_COUPLING @ x[6:9]
         qpos[row] = np.concatenate((x[0:3], _quat(x[3:6]), coords, x[6:9], x[9:]))
         fk[row] = _fk_frame(x, lengths)
-    pj, cj = np.array([[_IDX[c.parent_joint], _IDX[c.child_joint]] for c in cons]).T
-    lens = np.array([float(c.length_m) for c in cons])
-    drift = float(np.max(np.abs(np.linalg.norm(fk[:, cj] - fk[:, pj], axis=-1) - lens)))
-    qerr = float(np.max(np.abs(np.linalg.norm(qpos[:, 3:7], axis=-1) - 1.0)))
-    # fmt: off
-    c6 = float(np.max(np.abs(qpos[:, 7:13] - qpos[:, 13:16] @ ADR0059_TRUNK_COUPLING.T)))
-    # fmt: on
-    # fmt: off
-    if drift > MAX_BONE_DRIFT_M or qerr > MAX_QUAT_NORM_ERR or np.any(qpos[:, 3] < 0.0):
-        raise BoneLengthInvarianceError(f"drift {drift:.3g} m / quat {qerr:.3g}")
-    if (c6 > COUPLING_TOL or np.any(np.abs(qpos[:, 9:]) > math.pi)
-            or not bool(np.all(np.isfinite(qpos)))):
-        raise CoupledTrunkContractError("solved qpos left the bounded coupled set")
-    cam = to_cam(fk)
-    if d == 2 and np.any(cam[active, 2] < MIN_CHEIRALITY_Z_M):
-        raise DegenerateBoneContractError("active landmark closer than 0.20 m")
-    # fmt: on
+    drift, cam = _assert_rigid_and_coupled(qpos, fk, cons, d, active, ext)
     proj = fk if d == 3 else (cam @ kmat.T)[..., :2] / cam[..., 2:3]
-    sq = np.sum((proj - kp) ** 2, axis=-1)
-    weighted = np.where(active, sq, 0.0) * w
-    frame_rms = np.sqrt(np.sum(weighted, axis=1) / np.sum(w, axis=1))
     limit = MAX_FIT_RMS_M if d == 3 else MAX_FIT_RMS_PX
-    if np.any(frame_rms > limit):
-        worst = int(np.argmax(frame_rms))
-        raise FitConvergenceError(f"frame {worst} RMS {frame_rms[worst]:.3g} > {limit}")
-    rms = float(np.sqrt(np.sum(weighted) / np.sum(w)))
-    head = f"{payload.tier}|{payload.source_model_id}|{names}|{kp.shape}"
-    digest = hashlib.sha256(head.encode("utf-8"))
-    digest.update(np.ascontiguousarray(kp).tobytes())
-    digest.update(np.ascontiguousarray(conf).tobytes())
-    bones = sorted(
-        (c.segment_name, c.parent_joint, c.child_joint, float(c.length_m)) for c in cons
+    rms = _gated_fit_rms(proj, kp, active, w, limit)
+    return KeypointIkSolution(
+        _read_only(qpos),
+        _read_only(fk),
+        _read_only(active),
+        drift,
+        rms,
+        MODEL_SCENARIO,
+        _solution_digest(payload, names, kp, conf, cons, kmat, ext, min_conf),
     )
-    digest.update(f"|{bones}|{float(min_conf)}".encode())
-    digest.update(np.ascontiguousarray(kmat).tobytes())
-    digest.update(np.ascontiguousarray(ext).tobytes())
-
-    def ro(arr: np.ndarray) -> np.ndarray:
-        out = np.array(arr, copy=True)
-        out.flags.writeable = False
-        return out
-
-    parts = (ro(qpos), ro(fk), ro(active), drift, rms, MODEL_SCENARIO)
-    return KeypointIkSolution(*parts, digest.hexdigest())
