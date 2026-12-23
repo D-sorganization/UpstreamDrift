@@ -210,6 +210,23 @@ def test_t11_box_qp_fails_closed_on_rank_deficient_kkt_system() -> None:
         )
 
 
+def test_t13_box_active_optimum_is_scale_relative_at_extreme_scales() -> None:
+    # Bare absolute tolerances break both ways: at 1e9 the feasible-point
+    # search never reaches a 1e-10 absolute residual; at 1e-9 a 1e-11
+    # absolute step tolerance stops the active set ~6% from the optimum.
+    for scale in (1e9, 1e-9):
+        prob = _prob(
+            a_zvcf=_AZ * scale,
+            tau_particular=_TP * scale,
+            tau_min=np.full(4, -5.0) * scale,
+            tau_max=_a([1.0, 5.0, 1.0, 5.0]) * scale,
+        )
+        res = optimize_zvcf_nullspace(prob)
+        expected = _a([1.0, 2.0, 1.0, 2.0]) * scale
+        assert res.is_box_active
+        assert np.max(np.abs(res.tau_opt - expected)) <= 1e-6 * scale
+
+
 def test_t12_rcond_rejects_wrong_types_bool_nan_and_inf() -> None:
     for bad in (True, np.bool_(True), float("nan"), float("inf"), "1e-11", None):
         with pytest.raises(ZvcfNullspaceContractError):
