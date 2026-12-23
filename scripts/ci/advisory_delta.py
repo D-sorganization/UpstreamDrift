@@ -3,7 +3,8 @@
 
 Live ``npm audit`` is non-deterministic (outages UD#11594, UD#16130), so this gate
 audits the base and head lockfiles in one run, keys findings by ``(advisory ID,
-package)`` and fails only on findings new at head at or above ``--fail-on``.
+package)`` and fails only on findings new at head at or above ``--fail-on`` — a
+finding that escalates across ``--fail-on`` between base and head counts as new.
 
 Both sides are read from the commits the event names — ``--base-sha`` and
 ``--head-sha`` resolved through ``git rev-parse``, never from the working tree.
@@ -30,7 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from scripts.ci.check_pip_audit_waivers import (
     Waiver,
@@ -46,6 +47,9 @@ AUDIT_RETRY_DELAY_S = 5.0
 GIT_TIMEOUT_S = 60
 AUDIT_REPORT_VERSION = 2
 ABSENT_DIGEST = "absent"
+# A real ``npm audit`` report for this workspace carries tens of via nodes; an
+# unbounded walk lets a corrupt or hostile document exhaust the runner.
+MAX_VIA_NODES = 10_000
 PROVENANCE_KEYS = frozenset({"commit", "lockfile_sha256"})
 _TRANSIENT_RE = re.compile(
     r"ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|"
@@ -147,16 +151,30 @@ def _check_report_header(raw: object) -> dict[str, Any]:
     return vulnerabilities
 
 
+def _via_node_count(vulnerabilities: dict[str, Any]) -> int:
+    """Count the ``via`` nodes a report asks the gate to walk."""
+    return sum(
+        len(entry["via"])
+        for entry in vulnerabilities.values()
+        if isinstance(entry, dict) and isinstance(entry.get("via"), list)
+    )
+
+
 def parse_audit_report(raw: object) -> dict[Finding, str]:
     """Map ``(advisory id, package)`` to its highest severity in one report.
 
     Postconditions: string ``via`` entries point at another package's own entry
     and are skipped. An empty document, a non-audit report, an ``error`` payload,
     an unknown report version, a ``via`` that is not a list, an unknown severity,
-    or entries that yield no resolvable advisory raise instead of passing as "no
-    findings".
+    a graph beyond ``MAX_VIA_NODES``, or entries that yield no resolvable advisory
+    raise instead of passing as "no findings".
     """
     vulnerabilities = _check_report_header(raw)
+    nodes = _via_node_count(vulnerabilities)
+    if nodes > MAX_VIA_NODES:
+        raise AdvisoryDeltaError(
+            f"audit graph node limit exceeded: {nodes} via nodes over {MAX_VIA_NODES}"
+        )
     findings: dict[Finding, str] = {}
     for name, entry in vulnerabilities.items():
         _entry_findings(str(name), entry, findings)
@@ -167,9 +185,19 @@ def parse_audit_report(raw: object) -> dict[Finding, str]:
     return findings
 
 
+def _reject_non_finite(token: str) -> NoReturn:
+    """Refuse ``NaN``/``Infinity``/``-Infinity``, which ``json`` parses as data.
+
+    Left alone they become advisory ids such as ``"nan"``, so a corrupt document
+    reads as a finding instead of the contract violation it is.
+    """
+    msg = f"non-finite JSON token {token!r}"
+    raise AdvisoryDeltaError(msg)
+
+
 def _json_object(text: str, label: str) -> dict[str, Any]:
     try:
-        raw = json.loads(text)
+        raw = json.loads(text, parse_constant=_reject_non_finite)
     except json.JSONDecodeError as exc:
         raise AdvisoryDeltaError(f"{label} is not JSON: {exc}") from exc
     if not isinstance(raw, dict):
@@ -187,8 +215,18 @@ def parse_audit_text(text: str) -> dict[Finding, str]:
 def new_findings(
     base: dict[Finding, str], head: dict[Finding, str]
 ) -> dict[Finding, str]:
-    """Return the findings present at head and absent at base."""
-    return {key: sev for key, sev in head.items() if key not in base}
+    """Return the findings head introduces, absent at base or escalated at head.
+
+    A ``(advisory, package)`` pair already present at base whose severity rank
+    rises at head is newly blocking, so it counts as introduced. Keying on
+    presence alone let a moderate-to-critical rescoring of an existing advisory
+    pass the gate without ever being compared with ``--fail-on``.
+    """
+    return {
+        key: severity
+        for key, severity in head.items()
+        if key not in base or _rank(severity) > _rank(base[key])
+    }
 
 
 def blocking_findings(
