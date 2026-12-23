@@ -22,3 +22,13 @@ always false, because parsed row counts and locator text are internal
 consistency, not verification against the primary source. The monolith register
 row was regenerated for the larger module.
 
+Fail-closed slice for exact-head review 6484284232: `_SECTION_ANCHOR_RE` now
+requires a word end after each anchor alternative (so `tablet`, `figment`,
+`Sectional` and `abstraction` no longer read as concrete anchors), JSON
+`access_channel` is checked against the documented five-value list on
+unverified blocks with a rows-empty block required to be `not_accessed` and a
+rows-bearing unverified block required to be `secondary`, and every `rows`
+entry must be a non-empty object with non-empty keys. Tests now pin the
+`verified_from_primary` type guard and the `rows_in` escape and self-reference
+guards by matching their own refusals (previously covered only by later
+fallback checks).

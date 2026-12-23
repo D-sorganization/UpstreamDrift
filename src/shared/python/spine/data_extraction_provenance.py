@@ -99,10 +99,20 @@ _ANCHOR_RE = re.compile(
 )
 _UNVERIFIED_RE = re.compile(r"(?i)\b(?:unverified|tbd|pending|unknown)\b")
 _SECTION_ANCHOR_RE = re.compile(
-    r"(?i)\b(?:main\s+text|sections?|results?|abstract|table|fig\.?|figure|supplement)"
+    r"(?i)(?:\b(?:main\s+texts?|sections?|results?|abstracts?|tables?|figures?|supplements?)\b"
+    r"|\bfigs?\.)"
 )
 _PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
     {"primary_html_full_text", "primary_abstract"}
+)
+_ALLOWED_ACCESS_CHANNELS: frozenset[str] = frozenset(
+    {
+        "primary_pdf_text",
+        "primary_html_full_text",
+        "primary_abstract",
+        "secondary",
+        "not_accessed",
+    }
 )
 _BULLET_RE = re.compile(r"^-\s+\*\*([a-z_]+):\*\*\s*(.+?)\s*$", re.MULTILINE)
 # Backticked ledger tokens may be a bare ``source_id`` or a full
@@ -788,6 +798,20 @@ def _require_finite_row_numbers(rows: list[Any], key: str) -> None:
     )
 
 
+def _require_row_mappings(rows: list[Any], key: str) -> None:
+    """Require every JSON ``rows`` entry to be a non-empty object with keys."""
+    _check(
+        all(
+            isinstance(row, dict)
+            and bool(row)
+            and all(isinstance(k, str) and bool(k.strip()) for k in row)
+            for row in rows
+        ),
+        f"{key}: every rows entry must be a non-empty object with non-empty keys",
+        post=True,
+    )
+
+
 def _audit_one_json_block(
     data: dict[str, Any],
     dois: dict[str, str],
@@ -808,6 +832,7 @@ def _audit_one_json_block(
     rows = data.get("rows")
     if not isinstance(rows, list):
         raise ProvenanceValidationError(f"{key}: rows must be a list")
+    _require_row_mappings(rows, key)
     _check_optional_block_meta(data, key, bool(verified), rows)
     units, units_assumed = _block_units(data, key)
     channel = data.get("access_channel", "")
@@ -819,10 +844,22 @@ def _audit_one_json_block(
     if not verified:
         owner_key = key
         _check(
-            not rows or channel == "secondary",
-            f"{key}: unverified block carries rows without a secondary citation",
+            channel in _ALLOWED_ACCESS_CHANNELS,
+            f"{key}: access_channel {channel!r} is not a documented value",
             post=True,
         )
+        if rows:
+            _check(
+                channel == "secondary",
+                f"{key}: unverified block carries rows without a secondary citation",
+                post=True,
+            )
+        else:
+            _check(
+                channel == "not_accessed",
+                f"{key}: unverified block with no rows must use access_channel 'not_accessed'",
+                post=True,
+            )
         if rows:
             _check(
                 not _contains_null(rows),

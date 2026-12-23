@@ -265,6 +265,112 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         audit_repo_data_extraction(_write_json_doc(tmp_path, vague))
 
 
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "tablet notes",
+        "figment of memory",
+        "figuratively recalled",
+        "Sectional hearsay",
+        "resultsless recollection",
+        "abstraction by a colleague",
+    ],
+)
+@pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
+def test_json_verified_locator_word_prefix_does_not_pass(
+    tmp_path: Path, locator: str, channel: str
+) -> None:
+    # _SECTION_ANCHOR_RE had no trailing word end, so a bare prefix such as
+    # "tablet" or "figment" read as a concrete section anchor and a hollow
+    # block could be promoted to verified_from_primary: true.
+    block = _json_block(locator=locator, access_channel=channel)
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "tablet notes",
+        "figment of memory",
+        "figuratively recalled",
+        "Sectional hearsay",
+        "resultsless recollection",
+        "abstraction by a colleague",
+    ],
+)
+def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
+    block = CitationBlockProvenance(
+        "lim2012:T1",
+        "10.1080/14763141.2012.670662",
+        locator,
+        ("N",),
+        True,
+        1,
+        False,
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        is_spn0b_fully_verified(DataExtractionAuditReport((block,), frozenset()))
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "Table 2",
+        "Tables 2-3",
+        "Fig. 4",
+        "Figs. 4-6",
+        "Figure 4",
+        "Figures 4-6",
+        "Abstract",
+        "Results",
+        "Section 2.1",
+        "Main text",
+        "Supplement",
+    ],
+)
+def test_json_verified_section_anchor_word_forms_are_accepted(
+    tmp_path: Path, locator: str
+) -> None:
+    block = _json_block(locator=locator, access_channel="primary_html_full_text")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+    assert report.blocks[0].verified_from_primary is True
+
+
+@pytest.mark.parametrize(
+    "channel", [None, "", "banana", "PRIMARY_PDF_TEXT", " primary_abstract"]
+)
+def test_json_unverified_empty_rows_require_not_accessed_channel(
+    tmp_path: Path, channel: object
+) -> None:
+    # data_extraction.md documents access_channel as one of five values and a
+    # rows-empty block as not_accessed; missing/blank/unknown/padded values
+    # must not slip past on an unverified block.
+    unverified = _json_block(
+        verified_from_primary=False, access_channel=channel, rows=[]
+    )
+    with pytest.raises(ProvenanceValidationError, match="access_channel"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, unverified))
+
+
+@pytest.mark.parametrize(
+    "channel",
+    [None, "", "banana", "PRIMARY_PDF_TEXT", " secondary", "not_accessed"],
+)
+def test_json_unverified_rows_require_secondary_channel(
+    tmp_path: Path, channel: object
+) -> None:
+    block = _json_block(
+        source_id="hosea1990",
+        verified_from_primary=False,
+        access_channel=channel,
+        locator="Citing review PMC4335481; 1990 chapter not read",
+        rows=[{"group": "amateur", "compression_N": 6100.0}],
+    )
+    with pytest.raises(ProvenanceValidationError, match="access_channel|secondary"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
 def test_json_unverified_block_with_rows_fails_closed(tmp_path: Path) -> None:
     estimated = _json_block(
         verified_from_primary=False,
@@ -324,6 +430,42 @@ def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> 
     missing_sibling = _json_block(rows=[], rows_in="lim_2012_extraction.md")
     with pytest.raises(ProvenanceValidationError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, missing_sibling))
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[5], [[1, 2]], [[[9]]], [{"": 1.0}], [{" ": 1.0}], [{}]],
+)
+def test_json_verified_rows_must_be_non_empty_mappings(
+    tmp_path: Path, rows: list[object]
+) -> None:
+    block = _json_block(rows=rows)
+    with pytest.raises(ProvenanceValidationError, match="rows"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize("rows", [["abc"], [{}], [[]], [5]])
+def test_json_secondary_rows_must_be_non_empty_mappings(
+    tmp_path: Path, rows: list[object]
+) -> None:
+    block = _json_block(
+        source_id="hosea1990",
+        verified_from_primary=False,
+        access_channel="secondary",
+        locator="Citing review PMC4335481; 1990 chapter not read",
+        rows=rows,
+    )
+    with pytest.raises(ProvenanceValidationError, match="rows"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+@pytest.mark.parametrize("bad_verified", ["false", "true", 0, 1, [], {}])
+def test_json_verified_from_primary_must_be_a_real_bool(
+    tmp_path: Path, bad_verified: object
+) -> None:
+    block = _json_block(verified_from_primary=bad_verified)
+    with pytest.raises(ProvenanceValidationError, match="verified_from_primary"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
 def test_json_malformed_or_non_object_block_fails_closed(tmp_path: Path) -> None:
@@ -400,16 +542,23 @@ def test_json_rows_in_must_stay_inside_the_document_directory(tmp_path: Path) ->
     docdir = tmp_path / "doc"
     docdir.mkdir()
     outside = tmp_path / "outside.md"
-    outside.write_text("| downswing | 6.1 |\n", encoding="utf-8")
+    # The sibling is otherwise fully valid (names Lim and carries numbers), so
+    # only the confinement guard can refuse the escape.
+    outside.write_text(
+        "# Lim 2012\n\n| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n",
+        encoding="utf-8",
+    )
     for name in (str(outside), "../outside.md"):
         block = _json_block(rows=[], rows_in=name)
-        with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        with pytest.raises(
+            ProvenanceValidationError, match="escapes the document directory"
+        ):
             audit_repo_data_extraction(_write_json_doc(docdir, block))
 
 
 def _owner_doc(tmp_path: Path, owner_section: str) -> Path:
     unverified = _json_block(
-        verified_from_primary=False, rows=[], access_channel="abstract_only"
+        verified_from_primary=False, rows=[], access_channel="not_accessed"
     )
     doc = _write_json_doc(tmp_path, unverified)
     head = doc.read_text(encoding="utf-8").split("## Owner Action", 1)[0]
@@ -738,8 +887,20 @@ def test_json_rows_in_self_reference_and_unbound_sibling_fail_closed(
     tmp_path: Path,
 ) -> None:
     self_ref = _json_block(rows=[], rows_in="data_extraction.md")
-    with pytest.raises(ProvenanceValidationError, match="rows_in"):
-        audit_repo_data_extraction(_write_json_doc(tmp_path, self_ref))
+    doc = _write_json_doc(tmp_path, self_ref)
+    # Give the audited document itself a numeric Markdown table so the
+    # sibling mention/count checks would pass if the self-reference guard
+    # were absent.
+    doc.write_text(
+        doc.read_text(encoding="utf-8")
+        + "\n### Copied numbers\n\n| item | value |\n| :--- | :--- |\n"
+        "| x | 1.0 |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ProvenanceValidationError, match="must not reference the audited document"
+    ):
+        audit_repo_data_extraction(doc)
 
     sibling = tmp_path / "lim_2012_extraction.md"
     sibling.write_text(
@@ -747,7 +908,7 @@ def test_json_rows_in_self_reference_and_unbound_sibling_fail_closed(
         encoding="utf-8",
     )
     unbound = _json_block(rows=[], rows_in=sibling.name)
-    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+    with pytest.raises(ProvenanceValidationError, match="does not name source"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, unbound))
 
 
