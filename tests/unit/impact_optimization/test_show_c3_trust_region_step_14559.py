@@ -19,6 +19,7 @@ from src.shared.python import contracts
 from src.shared.python.impact_optimization import show_c3_trust_region_step as c3
 from src.shared.python.impact_optimization.show_c3_trust_region_step import (
     DECOMPOSITION_CONTRACT_14497,
+    BindingConstraint,
     ImpactMetrics,
     ImpactTargetSpec,
     ReducedModelRegressionResult,
@@ -206,6 +207,38 @@ def test_ac05_seed_hygiene() -> None:
     for bad_seed in (True, np.bool_(False), -1, 1.5, "0", None):
         with pytest.raises(ShowC3TrustRegionError):
             run_reduced_model_determinism_gate(np.zeros(4), env4, tgt, seed=bad_seed)
+
+
+@pytest.mark.parametrize(
+    "bad", [True, np.bool_(False), math.nan, math.inf, -math.inf, "0.5", None]
+)
+def test_ac05_impact_metrics_rejects_bool_nan_inf_and_type(bad: object) -> None:
+    with pytest.raises(ShowC3TrustRegionError):
+        ImpactMetrics(bad, 0.0, 0.0, 46.5)  # type: ignore[arg-type]
+    with pytest.raises(ShowC3TrustRegionError):
+        check_impact_tolerances(
+            ImpactMetrics(bad, 0.0, 0.0, 46.5),  # type: ignore[arg-type]
+            ImpactTargetSpec(0.0, 0.0, 0.0, 46.5),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_index", [True, np.bool_(False), -2, 1.5, "0", None, math.nan]
+)
+@pytest.mark.parametrize("bad_clearance", [True, math.nan, math.inf, -1.0, "0.0", None])
+def test_ac05_binding_constraint_rejects_bad_index_and_clearance(
+    bad_index: object, bad_clearance: object
+) -> None:
+    with pytest.raises(ShowC3TrustRegionError):
+        BindingConstraint(bad_index, "lower", 0.0)  # type: ignore[arg-type]
+    with pytest.raises(ShowC3TrustRegionError):
+        BindingConstraint(0, "lower", bad_clearance)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_side", ["", "LOWER", "radius", None, 0])
+def test_ac05_binding_constraint_rejects_unknown_side(bad_side: object) -> None:
+    with pytest.raises(ShowC3TrustRegionError):
+        BindingConstraint(0, bad_side, 0.0)  # type: ignore[arg-type]
 
 
 def test_ac06_ast_purity_no_assert_no_print() -> None:

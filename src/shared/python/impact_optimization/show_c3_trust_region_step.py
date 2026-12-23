@@ -118,6 +118,9 @@ class ImpactMetrics:
     aoa_deg: float
     club_speed_mps: float
 
+    def __post_init__(self) -> None:
+        _freeze_scalars(self, tuple(f.name for f in fields(self)))
+
 
 @dataclass(frozen=True, slots=True)
 class ImpactTargetSpec:
@@ -196,6 +199,18 @@ class BindingConstraint:
     index: int
     side: str
     clearance_nm: float
+
+    def __post_init__(self) -> None:
+        index = _strict_int("index", self.index, minimum=-1)
+        clearance = _f64_scalar("clearance_nm", self.clearance_nm)
+        _guard(clearance >= 0.0, "clearance_nm must be >= 0", clearance)
+        _guard(
+            self.side in ("lower", "upper", "trust_radius"),
+            "side must be lower, upper or trust_radius",
+            self.side,
+        )
+        object.__setattr__(self, "index", index)
+        object.__setattr__(self, "clearance_nm", clearance)
 
 
 @dataclass(frozen=True, slots=True)
