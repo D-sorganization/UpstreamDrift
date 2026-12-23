@@ -24,6 +24,7 @@ from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (
     CLUB_CARRY_TOL_M,
     WRIST_ANCHOR_TOL_M,
     largest_coordinate_step,
+    refit_arms_over_swing,
 )
 
 pytestmark = pytest.mark.unit
@@ -33,6 +34,11 @@ SCRIPT = EVIDENCE / "render_swing_refit.py"
 REPORT = EVIDENCE / "swing_refit_report.json"
 #: Agreement of a fresh solve with the committed one, across platforms.
 ANGLE_TOL_DEG = 0.1
+#: Follow-through samples where the source trail elbow passes nearly straight.
+STRAIGHT_ELBOW_FRAMES = (1400, 1410, 1420)
+#: The source turns that elbow about 1 deg per sample there; a solve that falls
+#: into the overextended solution jumps about 34 deg.
+MAX_ELBOW_STEP_DEG = 5.0
 
 
 @pytest.fixture(scope="module")
@@ -113,3 +119,25 @@ def test_each_event_solves_to_the_committed_figures(
     fresh = script.event_record(committed["frame"], solved)
     for key in ("elbow_flexion_deg", "joint_limit_margin_deg", "forearm_to_cuff_deg"):
         assert fresh[key] == pytest.approx(committed[key], abs=ANGLE_TOL_DEG), key
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(300)
+def test_the_trail_elbow_does_not_jump_in_the_follow_through(
+    script: ModuleType, golfer: dict[str, Any]
+) -> None:
+    """A nearly straight source elbow must not flip one frame to overextended."""
+    spec, frames = script.load_swing()
+    swing = refit_arms_over_swing(spec, golfer, frames[list(STRAIGHT_ELBOW_FRAMES)])
+    flexion = [frame.elbow_flexion_deg["trail"] for frame in swing.frames]
+    assert np.abs(np.diff(flexion)).max() <= MAX_ELBOW_STEP_DEG, flexion
+    assert swing.worst_club_carry_m <= CLUB_CARRY_TOL_M
+    assert swing.worst_anchor_error_m <= WRIST_ANCHOR_TOL_M
+
+
+def test_the_largest_refit_step_is_not_in_the_follow_through(
+    report: dict[str, Any],
+) -> None:
+    """The arms move fastest into impact; a later maximum is a solver jump."""
+    impact = report["events"]["impact"]["frame"]
+    assert report["largest_step_refit"]["from_frame"] <= impact
