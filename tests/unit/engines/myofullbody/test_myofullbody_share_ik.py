@@ -15,7 +15,8 @@ from scipy.spatial.transform import Rotation
 from src.shared.python.myofullbody import assets, mapping, share_ik
 
 pytestmark = pytest.mark.unit
-SPEC = Path("docs/development/full_body_models/full_body_spec_v2.json")
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SPEC = REPO_ROOT / "docs/development/full_body_models/full_body_spec_v2.json"
 
 
 def test_left_jacobian_inverse_matches_finite_differences() -> None:

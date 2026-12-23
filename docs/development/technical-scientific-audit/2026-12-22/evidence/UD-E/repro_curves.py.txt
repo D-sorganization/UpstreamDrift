@@ -1,0 +1,73 @@
+"""Compare repo Hill curves (Python source of truth of the Rust port) with OpenSim 4.6 reference muscles."""
+import warnings, logging
+warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np
+import opensim as osim
+from src.shared.python.biomechanics.hill_muscle import HillMuscleModel, MuscleParameters
+
+repo = HillMuscleModel(MuscleParameters(F_max=1000.0, l_opt=0.1, l_slack=0.2))
+
+th = osim.Thelen2003Muscle()
+print("OpenSim Thelen2003Muscle defaults: FmaxTendonStrain=%.4f FmaxMuscleStrain=%.3f KshapeActive=%.3f KshapePassive=%.3f Af=%.3f Flen=%.3f"
+      % (th.get_FmaxTendonStrain(), th.get_FmaxMuscleStrain(), th.get_KshapeActive(), th.get_KshapePassive(), th.get_Af(), th.get_Flen()))
+
+def thelen_model(lopt=0.1, lts=0.2, fmax=1000.0):
+    m = osim.Model(); m.setGravity(osim.Vec3(0))
+    b = osim.Body("b", 1.0, osim.Vec3(0), osim.Inertia(1, 1, 1))
+    m.addBody(b)
+    j = osim.SliderJoint("s", m.getGround(), b)
+    j.updCoordinate().setName("x")
+    j.updCoordinate().setRangeMin(-10); j.updCoordinate().setRangeMax(10)
+    m.addJoint(j)
+    mu = osim.Thelen2003Muscle("t", fmax, lopt, lts, 0.0)
+    mu.addNewPathPoint("o", m.getGround(), osim.Vec3(0)); mu.addNewPathPoint("i", b, osim.Vec3(0))
+    m.addForce(mu); m.finalizeConnections()
+    s = m.initSystem()
+    return m, s, osim.Thelen2003Muscle.safeDownCast(m.getMuscles().get(0))
+
+m, s, mu = thelen_model()
+x = m.getCoordinateSet().get(0)
+print("\n-- Tendon force-strain: OpenSim Thelen2003 (equilibrated) vs repo f_t --")
+print(" strain      OpenSim F/F0   repo f_t     Thelen k_lin=1.712/e0   repo/OpenSim")
+def thelen_ft(strain, e0=0.04, klin_num=1.712):
+    etoe = 0.609 * e0
+    if strain <= etoe:
+        return 0.33 * (np.exp(3 * strain / etoe) - 1) / (np.exp(3) - 1)
+    return 0.33 + klin_num / e0 * (strain - etoe)
+for L, a in [(0.302, 0.3), (0.305, 0.6), (0.306, 1.0), (0.3075, 1.0), (0.309, 1.0), (0.330, 1.0), (0.345, 1.0)]:
+    x.setValue(s, L); mu.setActivation(s, a)
+    try:
+        m.equilibrateMuscles(s)
+    except Exception as e:
+        print("  equilibrate failed at", L, a); continue
+    m.realizeDynamics(s)
+    strain = mu.getTendonStrain(s); ft = mu.getTendonForce(s) / 1000.0
+    r = repo.tendon_force(1.0 + strain)
+    print(" %.6f   %.6f      %.6f     %.6f               %.4f" % (strain, ft, r, thelen_ft(strain), r / ft if ft else float("nan")))
+
+print("\n-- Passive fibre force-length --")
+print(" l/lopt   repo f_p   Thelen2003(OpenSim, passive, a=0.01 equil.)   Millard2012 curve   DeGrooteFregly2016   repo/DeGroote")
+mill = osim.FiberForceLengthCurve()
+dg = osim.DeGrooteFregly2016Muscle()
+def thelen_fp(ln, k=th.get_KshapePassive(), e0=th.get_FmaxMuscleStrain()):
+    return (np.exp(k * (ln - 1) / e0) - 1) / (np.exp(k) - 1) if ln > 1 else 0.0
+for ln in [1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7]:
+    print(" %.2f     %.5f    %.5f (formula w/ library defaults)            %.5f             %.5f              %.3f" % (
+        ln, repo.force_length_passive(ln), thelen_fp(ln), mill.calcValue(ln),
+        dg.calcPassiveForceMultiplier(ln), repo.force_length_passive(ln) / dg.calcPassiveForceMultiplier(ln)))
+
+# Thelen passive measured from the library itself (near-zero activation, long MT length)
+print("\n-- Thelen2003 passive force measured in OpenSim (a=min) --")
+for L in [0.33, 0.35, 0.36]:
+    x.setValue(s, L); mu.setActivation(s, 0.01); m.equilibrateMuscles(s); m.realizeDynamics(s)
+    ln = mu.getNormalizedFiberLength(s)
+    print("  l/lopt=%.4f  OpenSim passive F/F0=%.5f   formula(k=4,e0=0.6)=%.5f   repo f_p=%.5f" % (
+        ln, mu.getPassiveFiberForce(s) / 1000.0, thelen_fp(ln), repo.force_length_passive(ln)))
+
+print("\n-- Active force-length / force-velocity vs references --")
+afl = osim.ActiveForceLengthCurve(); fv = osim.ForceVelocityCurve()
+for ln in [0.5, 0.7, 1.0, 1.3, 1.6]:
+    print("  f_l(%.1f): repo=%.4f  Millard=%.4f  DeGroote=%.4f  Thelen gauss(0.45)=%.4f" % (
+        ln, repo.force_length_active(ln), afl.calcValue(ln), dg.calcActiveForceLengthMultiplier(ln), np.exp(-(ln - 1) ** 2 / 0.45)))
+for vn in [-1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0]:
+    print("  f_v(%+.1f): repo=%.4f  Millard=%.4f  DeGroote=%.4f" % (vn, repo.force_velocity(vn), fv.calcValue(vn), dg.calcForceVelocityMultiplier(vn)))

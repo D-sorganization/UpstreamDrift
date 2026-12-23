@@ -1,0 +1,31 @@
+"""When is the top of the backswing on each fixture vs the hard-coded 0.83 s?"""
+import numpy as np
+from pathlib import Path
+from src.shared.python.motion_matching.tour_capture_contract import load_tour_capture
+from src.shared.python.model_appearance import club_face
+for name in ("Driver", "Iron"):
+    cap = load_tour_capture(Path(f"data/C3D_TA_{name}.c3d"))
+    labels = list(cap.labels)
+    idx = [labels.index(f"Marker_2:2:{k}") for k in (1, 2, 3)]
+    head = np.nanmean(cap.points_m[:, idx, :], axis=1)
+    t = np.asarray(cap.time_s)
+    # capture frame is Y-up (vertical = column 1) per loaders/_optical.y_up_to_z_up
+    for axis, nm in ((1, "y(up, raw)"),):
+        ok = np.isfinite(head[:, axis])
+        # top of backswing = highest head-cluster point before peak speed
+        sp = np.linalg.norm(np.gradient(head, t, axis=0), axis=1)
+        k_imp = int(np.nanargmax(sp))
+        seg = head[: k_imp + 1, axis]
+        k_top = int(np.nanargmax(seg))
+        print(name, "rate", 1/(t[1]-t[0]), "impact-ish frame", k_imp, "t", round(t[k_imp],4),
+              "| highest pre-impact head-cluster frame", k_top, "t", round(t[k_top],4),
+              "| frame used by receipt", int(round(0.83/(t[1]-t[0]))), "t=0.83")
+    # direction reversal of the clubhead about the vertical axis (hand-path independent): min of x-z angular position
+    try:
+        zup = np.stack([head[:,0], -head[:,2], head[:,1]], axis=1)
+        good = np.isfinite(zup).all(axis=1)
+        tt, hh = t[good], zup[good]
+        print("   club_face.top_of_backswing_index:", end=" ")
+        k = int(club_face.top_of_backswing_index(tt, hh)); print(k, "t", round(float(tt[k]),4))
+    except Exception as e:
+        print("unavailable:", type(e).__name__, e)

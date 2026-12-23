@@ -11,6 +11,10 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching import kinetic_match as km
+from src.shared.python.motion_matching.multi_engine_torque_allocator import (
+    DrakeSyntheticForceAdapter,
+    MultiEngineTorqueAllocator,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -70,7 +74,14 @@ def _bundle(frames: int = 40, dt: float = 0.01):
     )
 
 
-def _fake_allocate(peak_tau: float = 10.0, grip: float = 100.0, root: float = 0.0):
+def _fake_allocate(
+    peak_tau: float = 10.0,
+    grip: float = 100.0,
+    root: float = 0.0,
+    success: bool | None = True,
+    failed_frames: tuple[int, ...] = (),
+    residual: float = 1e-9,
+):
     calls: dict[str, Any] = {}
 
     def allocate(adapter, t, q, v, a, settings):
@@ -82,15 +93,19 @@ def _fake_allocate(peak_tau: float = 10.0, grip: float = 100.0, root: float = 0.
         lam[:, 0] = grip
         rootw = np.zeros((n, 6))
         rootw[n // 2 :, 0] = root
-        return SimpleNamespace(
+        result = SimpleNamespace(
             time_s=t,
             tau_actuated=tau,
             f_ground=np.zeros((n, 3)),
             lambda_grip=lam,
             delta_tau_root=rootw,
-            max_equilibrium_residual=1e-9,
-            as_dict=lambda: {"success": True},
+            max_equilibrium_residual=residual,
         )
+        if success is not None:
+            result.success = success
+            result.as_dict = lambda: {"success": success}
+            result.frame_success = tuple(i not in failed_frames for i in range(n))
+        return result
 
     return allocate, calls
 
@@ -121,6 +136,8 @@ def test_efforts_come_back_in_bundle_order_and_receipt_passes() -> None:
     np.testing.assert_allclose(out.efforts[:, 6:], np.tile([2.0, 10.0, 1.0], (39, 1)))
     assert not out.efforts[:, :6].any()
     assert receipt["verdict"] == "plausible"
+    assert receipt["allocation_success"] is True
+    assert receipt["failed_frames"] == {"count": 0, "first_time_s": None}
     assert receipt["method"] == "inverse_dynamics_allocation"
     assert out.provenance["kinetic_match"] == receipt
     assert out.provenance["replay_mode"] == "inverse_dynamics"
@@ -135,6 +152,124 @@ def test_implausible_peaks_and_root_residual_are_reported_not_hidden() -> None:
     assert "grip" in reasons and "torque" in reasons and "root" in reasons
     assert receipt["root_residual_window_s"][1] < 0.39
     assert receipt["peaks"]["joint_torque_coordinate"] == "b"
+
+
+def test_a_failed_allocation_is_never_a_plausible_receipt() -> None:
+    """The allocator's own flag gates the verdict (UD-G-01, #17068).
+
+    A failed solve returns the zero iterate, so every peak sits under its
+    limit; only ``success`` separates that rejection from an accepted match.
+    """
+    adapter = _Adapter()
+    allocate, _ = _fake_allocate(
+        peak_tau=0.0, grip=0.0, root=0.0, success=False, failed_frames=(3, 9)
+    )
+    result = allocate(adapter, np.arange(40) * 0.01, None, None, None, _settings())
+    view = km._body_view(result, adapter, [])
+    receipt = km._receipt(view, adapter, _settings(), _bundle())
+    assert receipt["allocation_success"] is False
+    assert receipt["verdict"] == "implausible"
+    assert receipt["failed_frames"] == {"count": 2, "first_time_s": 0.03}
+    reasons = " ".join(receipt["reasons"])
+    assert "allocation did not solve on 2 of 40 frames" in reasons
+
+
+def test_a_run_with_a_failed_frame_writes_no_zero_effort_table() -> None:
+    allocate, _ = _fake_allocate(success=False, failed_frames=(5,))
+    with pytest.raises(
+        km.AllocationFailedError, match="did not solve on 1 of 40 frames"
+    ) as failure:
+        _match(_bundle(), _settings(), allocate)
+    receipt = failure.value.receipt
+    assert receipt["verdict"] == "implausible"
+    assert receipt["allocation_success"] is False
+    assert receipt["failed_frames"] == {"count": 1, "first_time_s": 0.05}
+
+
+def test_a_wholly_failed_run_reports_its_equilibrium_residual() -> None:
+    allocate, _ = _fake_allocate(
+        peak_tau=0.0,
+        grip=0.0,
+        success=False,
+        failed_frames=tuple(range(40)),
+        residual=812.0,
+    )
+    with pytest.raises(km.AllocationFailedError) as failure:
+        _match(_bundle(), _settings(), allocate)
+    reasons = " ".join(failure.value.receipt["reasons"])
+    assert "allocation did not solve on 40 of 40 frames" in reasons
+    assert "equilibrium residual 812" in reasons
+
+
+class _OneFrameFails(MultiEngineTorqueAllocator):
+    """The real trajectory loop with frame 4's solve reported as failed."""
+
+    solved = 0
+
+    def allocate_frame(self, *args: Any, **kwargs: Any) -> Any:
+        frame = super().allocate_frame(*args, **kwargs)
+        failed = self.solved == 4
+        self.solved += 1
+        return replace(frame, success=not failed)
+
+
+def test_the_trajectory_allocator_marks_the_frame_that_refuses_the_run() -> None:
+    """``frame_success`` comes from the real producer, not from a fake."""
+    results = []
+
+    def allocate(adapter, t, q, v, a, settings):
+        producer = _OneFrameFails(DrakeSyntheticForceAdapter(nv=44, n_spheres=6))
+        rest = np.zeros((len(t), 44))
+        pose = rest.copy()
+        pose[:, 2] = 0.85
+        result = producer.allocate_trajectory(t, pose, rest, rest)
+        results.append(result)
+        columns = len(adapter.actuated_indices)
+        return replace(result, tau_actuated=result.tau_actuated[:, :columns])
+
+    with pytest.raises(km.AllocationFailedError, match=r"1 of 40 .*at 0\.04 s"):
+        _match(_bundle(), _settings(), allocate)
+    assert results[0].success is False
+    assert results[0].frame_success == tuple(i != 4 for i in range(40))
+
+
+def test_cli_exits_nonzero_when_the_allocation_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        receipt = {"verdict": "implausible", "reasons": ["allocation did not solve"]}
+        raise km.AllocationFailedError("no efforts written", receipt)
+
+    monkeypatch.setattr(km, "run_kinetic_match", refuse)
+    assert km.main([str(tmp_path / "in.npz"), str(tmp_path / "out.npz")]) == 1
+
+
+def test_an_allocation_without_a_success_flag_fails_closed() -> None:
+    allocate, _ = _fake_allocate(success=None)
+    with pytest.raises(ValueError, match="reported failure"):
+        _match(_bundle(), _settings(), allocate)
+
+
+def test_an_equilibrium_residual_over_the_limit_is_implausible() -> None:
+    allocate, _ = _fake_allocate(residual=1.0)
+    _, receipt = _match(_bundle(), _settings(), allocate)
+    assert receipt["allocation_success"] is True
+    assert receipt["verdict"] == "implausible"
+    assert any("equilibrium residual" in reason for reason in receipt["reasons"])
+
+
+def test_cli_reports_a_rejected_receipt_through_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    argv = [str(tmp_path / "in.npz"), str(tmp_path / "out.npz")]
+    for verdict, code in (("implausible", 1), ("plausible", 0)):
+        receipt = {"verdict": verdict, "reasons": [f"{verdict} receipt"]}
+        monkeypatch.setattr(
+            km,
+            "run_kinetic_match",
+            lambda *a, receipt=receipt, **k: {"receipt": receipt},
+        )
+        assert km.main(argv) == code
 
 
 def test_preconditions() -> None:
@@ -502,3 +637,118 @@ def test_feedback_rejects_unaligned_tracker_output() -> None:
 
     with pytest.raises(ValueError, match="spec order"):
         km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+
+
+def _track_with_closure(value: Any, *, omit: bool = False):
+    """The fake tracker with its recorded closure residual replaced (or removed)."""
+    inner, _ = _fake_track()
+
+    def track(spec_bytes, times, q_native, gains):
+        out = inner(spec_bytes, times, q_native, gains)
+        out.provenance = {} if omit else {"max_pose_drift_m": value}
+        return out
+
+    return track
+
+
+def _tracked_receipt(track: Any) -> dict[str, Any]:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    return receipt
+
+
+@pytest.mark.parametrize(
+    "value",
+    [float("nan"), float("inf"), -1e-9, True, "1e-9", None],
+    ids=["nan", "inf", "negative", "bool", "string", "none"],
+)
+def test_tracked_receipt_fails_closed_on_unusable_closure_residual(value: Any) -> None:
+    """K1 (#15685): a closure residual that cannot be trusted is never plausible."""
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r for r in receipt["reasons"])
+    json.dumps(receipt)
+
+
+def test_tracked_receipt_fails_closed_when_closure_residual_is_missing() -> None:
+    receipt = _tracked_receipt(_track_with_closure(None, omit=True))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r for r in receipt["reasons"])
+
+
+@pytest.mark.parametrize("value", [0, 0.0, 1e-9, 1e-3])
+def test_tracked_receipt_accepts_a_closure_residual_within_its_limit(
+    value: Any,
+) -> None:
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "plausible"
+    assert receipt["closure_residual_m"] == pytest.approx(float(value))
+
+
+@pytest.mark.parametrize("value", [1.01e-3, 0.05, 3])
+def test_tracked_receipt_rejects_a_closure_drift_over_its_limit(value: Any) -> None:
+    """The projection removed motion the efforts did not produce (#15685)."""
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r and "limit" in r for r in receipt["reasons"])
+    assert receipt["closure_residual_m"] == pytest.approx(float(value))
+
+
+def _track_with_pelvis_turn(turn: Any, start: int = 0):
+    """The fake tracker with the root angles offset by ``turn`` from ``start``."""
+    inner, _ = _fake_track(drift_joint=0.0)
+
+    def track(*args):
+        out = inner(*args)
+        out.reference_q[start:, 3:6] += turn
+        return out
+
+    return track
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_tracked_receipt_scores_the_pelvis_orientation(axis: int) -> None:
+    """A turned pelvis fails the bands although every joint tracks (#15685)."""
+    turn = np.zeros(3)
+    turn[axis] = 0.3
+    receipt = _tracked_receipt(_track_with_pelvis_turn(turn))
+    error = receipt["tracking_error"]
+    window = error["through_impact"]
+    assert error["joint_max_abs_rad"] == pytest.approx(0.0, abs=1e-12)
+    for scored in (error, window):
+        assert scored["pelvis_rotation_max_rad"] == pytest.approx(0.3)
+        assert scored["at_impact"]["pelvis_rotation_rad"] == pytest.approx(0.3)
+    assert len(error["series"]["pelvis_rotation_rad"]) == len(error["series"]["time_s"])
+    assert not window["within_bands"]
+    assert receipt["verdict"] == "implausible"
+    assert any("pelvis rotation" in r for r in receipt["reasons"])
+
+
+def test_pelvis_rotation_is_a_geodesic_angle_not_an_euler_difference() -> None:
+    """A full turn and the (pi, pi, pi) twin are the same orientation."""
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.0, 0.0, 2 * np.pi]))
+    assert receipt["verdict"] == "plausible"
+    receipt = _tracked_receipt(_track_with_pelvis_turn(np.pi))
+    error = receipt["tracking_error"]
+    assert error["pelvis_rotation_max_rad"] == pytest.approx(0.0, abs=1e-7)
+    # Two axes combine as a rotation, below the Euclidean sum of the angles.
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.1, 0.1, 0.0]))
+    angle = receipt["tracking_error"]["pelvis_rotation_max_rad"]
+    assert angle == pytest.approx(2 * np.arccos(np.cos(0.05) ** 2))
+
+
+def test_late_pelvis_turn_fails_the_run_but_not_the_impact_window() -> None:
+    receipt = _tracked_receipt(_track_with_pelvis_turn([0.0, 0.0, 0.3], start=30))
+    assert receipt["tracking_error"]["through_impact"]["within_bands"]
+    assert receipt["verdict"] == "implausible"
+
+
+@pytest.mark.parametrize(
+    "name", ["max_closure_drift_m", "tracking_pelvis_rotation_limit_rad"]
+)
+def test_tracked_limits_are_committed_and_validated(name: str) -> None:
+    assert name in json.loads(km.SETTINGS_PATH.read_text(encoding="utf-8"))
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match=name):
+            replace(km.load_settings(), **{name: bad})

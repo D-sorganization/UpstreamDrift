@@ -2,6 +2,7 @@
   "schema_version": "capture_rig_simple_steps.v1",
   "_comment": "Simple mode Steps 2 and 3 (#16854). Labels only; no measured values live here.",
   "unavailable_text": "Unavailable",
+  "choose_angle_text": "Choose an angle",
   "auto_exposure_label": "Auto (may blur fast motion)",
   "exposure_unit_label": "UVC units (driver-specific)",
   "roles": {
@@ -14,5 +15,6 @@
     "FAIL": "Calibration failed",
     "PREVIEW_ONLY": "Preview only - not calibrated"
   },
-  "continue_for_preview_label": "Continue for preview"
+  "continue_for_preview_label": "Continue for preview",
+  "continue_label": "Continue to Record"
 }

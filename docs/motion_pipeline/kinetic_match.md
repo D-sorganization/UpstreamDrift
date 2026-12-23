@@ -33,11 +33,21 @@ target. For a fit carrying `impact_time_s` in seconds from its first frame,
 with the **unfiltered** fit in spec order. It includes the exact impact
 errors and maxima from time zero through impact. Both trajectories are
 linearly interpolated at the union of their sample times and impact.
-Between knots the error is linear, so its norm reaches a maximum at an
-endpoint. The configured bands are 0.20 rad for the largest absolute
-joint error after the six root coordinates and 0.10 m for the Euclidean
-pelvis translation error. Missing impact yields a null window. An impact
+Between knots the joint and translation errors are linear, so their norms
+reach a maximum at an endpoint; the pelvis rotation error is sampled at the
+knots. The configured bands are 0.20 rad for the largest absolute joint
+error after the six root coordinates, 0.10 m for the Euclidean pelvis
+translation error and 0.20 rad for the pelvis rotation error, the geodesic
+angle between the two pelvis orientations. Missing impact yields a null window. An impact
 outside either trajectory is invalid.
+
+`closure_residual_m` is the largest hand-on-club pose drift that one step
+left before the integrator projected it away; it is not the gap in the shown
+motion. The largest absolute row of the weld residual is used, which mixes
+metres and radians. The projection applies no force, so motion it removes is
+not produced by the reported efforts. A drift over `max_closure_drift_m`
+(1 mm) is implausible. This is a plausibility limit, not a qualified
+tolerance, and the energy the projection changes is not reported yet.
 
 A missed band makes the receipt implausible. Later drift can still fail
 the full-run verdict. Peak effort includes every controller hold, timed
@@ -74,14 +84,28 @@ measured. State the objective with any figure that shows these forces.
 
 ## Reading the Receipt
 
-| Field | Meaning |
-|---|---|
-| `verdict` | `plausible` when every peak is within the configured limits |
-| `reasons` | Each limit exceeded, with its value |
-| `root_residual_window_s` | Time span from the start where the root residual stays under its limit |
-| `peaks` | Peak grip force, peak joint torque and its coordinate, peak root residual |
-| `closure_gap_max_m` | Largest hand-on-club pose gap closed before inverse dynamics |
-| `max_equilibrium_residual` | Consistency of the allocation; should be near zero |
+| Field                      | Meaning                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `verdict`                  | `plausible` when the allocation solved and every peak and residual is within its limit                   |
+| `reasons`                  | Each limit exceeded, each failed allocation, with its value                                               |
+| `root_residual_window_s`   | Time span from the start where the root residual stays under its limit                                    |
+| `peaks`                    | Peak grip force, peak joint torque and its coordinate, peak root residual                                 |
+| `closure_gap_max_m`        | Largest hand-on-club pose gap closed before inverse dynamics                                              |
+| `max_equilibrium_residual` | Consistency of the allocation; must stay under `max_equilibrium_residual`                                 |
+| `allocation_success`       | The allocator's own flag; `false` makes the receipt implausible                                           |
+| `failed_frames`            | Count of frames the solver did not solve, and the time of the first one                                  |
+
+`allocation_success` and `failed_frames` belong to the inverse-dynamics
+receipt only. A run with any unsolved frame writes no bundle and no receipt
+file, because the allocator returns the zero iterate there, which is no
+solution. `kinetic_match()` raises `AllocationFailedError` (a `ValueError`)
+naming the count and the first failed time; its `receipt` attribute is the
+`implausible` receipt. The CLI logs that verdict and its reasons. It exits
+non-zero for any implausible receipt.
+
+The allocator already fails a frame whose equilibrium residual reaches its own
+`1e-4` bound, so `max_equilibrium_residual` is a cross-check on that flag: its
+reason appears beside the failed-allocation reason.
 
 Render forces only inside the root-residual window, and only from a plausible
 result, unless the figure says otherwise.

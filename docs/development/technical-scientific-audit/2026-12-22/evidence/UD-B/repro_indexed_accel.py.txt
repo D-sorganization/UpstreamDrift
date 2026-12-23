@@ -1,0 +1,26 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.engines.physics_engines.pendulum.python.pendulum_physics_engine import PendulumPhysicsEngine
+from src.shared.python.spatial_algebra.indexed_acceleration import compute_indexed_acceleration_from_engine
+np.set_printoptions(precision=6, suppress=True)
+
+eng = PendulumPhysicsEngine()
+q = np.array([0.6, -0.4]); v = np.zeros(2)       # at rest: Coriolis/centrifugal must be exactly 0
+eng.set_state(q, v)
+tau = np.zeros(2)
+eng.set_control(tau)
+ia = compute_indexed_acceleration_from_engine(eng, tau)
+M = eng.compute_mass_matrix(); g = eng.compute_gravity_forces()
+qdd = eng.compute_drift_acceleration() + eng.compute_control_acceleration(tau)
+print("engine total accel drift+control (v=0,tau=0):", qdd)
+print("true gravity acceleration  -M^-1 g(q)      :", -np.linalg.solve(M, g))
+print("engine gravity-only accel (its own method) :", eng.compute_gravity_only_acceleration(q))
+print("IndexedAcceleration.gravity                :", ia.gravity)
+print("IndexedAcceleration.coriolis (v = 0!)      :", ia.coriolis)
+print("sum of components                          :", ia.gravity+ia.coriolis+ia.applied_torque)
+try:
+    ia.assert_closure(qdd); print("assert_closure: PASSED (errors cancel in the sum)")
+except Exception as e:
+    print("assert_closure raised:", type(e).__name__, e)
+print("contribution %:", {k: round(x, 1) for k, x in ia.get_contribution_percentages().items()})

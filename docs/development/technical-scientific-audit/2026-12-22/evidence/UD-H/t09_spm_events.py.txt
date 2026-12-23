@@ -1,0 +1,34 @@
+"""Starting Pose Matcher: workbook event sample numbers vs the DataFrame returned by load_mocap_xlsx's adapter.
+
+The private workbook is not in the checkout, so the raw sheet is replaced by a synthetic 240 Hz swing with
+the same event sample numbers the repository pins for sheet TW_wiffle (club_only/workbook_identity.py:56):
+A=240, T=412, I=519, F=832. Everything downstream of the raw arrays is the repository's own code.
+"""
+import numpy as np
+from src.shared.python.motion_matching.club_target import AlignOptions, ClubTarget, SourceProvenance
+from src.shared.python.motion_matching.loaders._align import detect_impact_index, resample_target
+from src.tools.starting_pose_matcher.core import MocapEvents, _clubtarget_to_dataframe
+
+A, T, I, F, n, fs = 240, 412, 519, 832, 900, 240.0
+t = np.arange(n) / fs
+# club angular velocity: rest until A, backswing to T, accelerating to a peak at I, decelerating to F
+k = np.arange(n)
+om = np.interp(k, [0, A - 1, (A + T) // 2, T - 1, I - 1, F - 1, n - 1], [0.0, 0.0, -8.0, 0.0, 40.0, 0.0, 0.0])
+ang = np.cumsum(om) / fs
+butt = np.c_[0.0 * t, 0.0 * t, 0.9 + 0.0 * t]
+head = butt + 1.0 * np.c_[np.sin(ang), 0 * t, -np.cos(ang)]
+quat = np.tile([1.0, 0, 0, 0], (n, 1))
+k_imp = detect_impact_index(t, head)
+sim_t, b, h, q, imp = resample_target(t, butt, head, quat, k_imp, AlignOptions())   # what load_club_target_excel does
+ct = ClubTarget(time=sim_t, butt=b, clubhead=h, club_quat=q, impact_idx=int(imp),
+                source=SourceProvenance("x.xlsx", "excel", "TW", "TW_wiffle", "0" * 64))
+df = _clubtarget_to_dataframe(ct)                                                   # what load_mocap_xlsx returns
+ev = MocapEvents(A_sample=A, T_sample=T, I_sample=I, F_sample=F)
+print(f"raw sheet: {n} rows at {fs:.0f} Hz ({n/fs:.2f} s); detected raw impact row {k_imp + 1} (sheet says I={I})")
+print(f"DataFrame handed to the GUI: {len(df)} rows, time {df.time.iloc[0]:.3f}..{df.time.iloc[-1]:.3f} s, impact row {ct.impact_idx} (1-based)")
+t_imp = float(df.time.iloc[ct.impact_idx - 1])
+for lab, true_t in (("A", (A - 1) / fs), ("T", (T - 1) / fs), ("I", (I - 1) / fs), ("F", (F - 1) / fs)):
+    f = ev.frame_for(lab)
+    g = max(0, min(f, len(df) - 1))                     # gui_render_mixin._frame_for
+    print(f"  event {lab}: sheet row {f + 1:4d} -> GUI row {g:3d} = {1000 * (float(df.time.iloc[g]) - t_imp):+7.1f} ms from impact;"
+          f" the event is really {1000 * (true_t - (I - 1) / fs):+8.1f} ms from impact")

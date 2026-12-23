@@ -390,6 +390,39 @@ def test_receipt_refuses_pass_with_assumed_identity(tmp_path) -> None:
         replace(receipt, status="pass", asset=None)
 
 
+def _clean_stage_receipt(tmp_path, monkeypatch, **kw) -> SpineStudyReceipt:
+    """Receipt of a study whose stages all succeed without any reason (stubbed)."""
+    from src.engines.physics_engines.opensim.python.spine import study_stages
+
+    monkeypatch.setattr(
+        study_stages, "run_stages", lambda *_args: study_stages.StageOutcome()
+    )
+    model = tmp_path / "model.osim"
+    model.write_text("<OpenSimDocument/>", encoding="utf-8")
+    inputs = {"motion": _write_motion(tmp_path / "swing.sto"), "model": model}
+    request = _request(inputs, tmp_path / "out", **kw)
+    return run_spine_study(request, code_version="c", env={})
+
+
+@pytest.mark.unit
+def test_implausible_override_is_exploratory_never_pass(tmp_path, monkeypatch) -> None:
+    """Owner ruling 2026-11-12 (#13427): gate-bypassed input is never qualified."""
+    receipt = _clean_stage_receipt(tmp_path, monkeypatch, allow_implausible=True)
+    assert receipt.status == "unqualified"
+    assert any("exploratory" in r for r in receipt.status_reasons)
+
+
+@pytest.mark.unit
+def test_receipt_refuses_pass_with_implausible_override(tmp_path, monkeypatch) -> None:
+    from dataclasses import replace
+
+    receipt = _clean_stage_receipt(tmp_path, monkeypatch)
+    assert receipt.status == "pass"  # control: the gated path is unaffected
+    bypassed = {**receipt.request, "allow_implausible": True}
+    with pytest.raises(ValueError, match="allow_implausible"):
+        replace(receipt, request=bypassed)
+
+
 # ------------------------------------------------------------ native pipeline
 
 

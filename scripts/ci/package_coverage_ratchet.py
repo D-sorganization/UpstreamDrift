@@ -57,17 +57,93 @@ class RatchetReport:
     total_percent: float
     freshness_passed: bool = True
     freshness_message: str = ""
+    unbound_files: int = 0
+    unbound_example: str = ""
 
 
 def _normalize_path(path_str: str) -> str:
     return path_str.replace("\\", "/").removeprefix("./")
 
 
+def bind_checkout_root(path: str | Path | None) -> Path:
+    """The checkout every root match and every denominator is bound to.
+
+    Raises ``ValueError`` when the directory is absent or holds no
+    ``pyproject.toml``: evaluating a budget against a tree that is not this
+    repository is worse than refusing to evaluate it, because the numbers still
+    print and read as measured (#16701).
+    """
+    if path is None or str(path).strip() == "":
+        raise ValueError("no checkout root given")
+    root = Path(path)
+    if not root.is_dir():
+        raise ValueError(f"checkout root {root} is not a directory")
+    if not (root / "pyproject.toml").is_file():
+        raise ValueError(f"checkout root {root.resolve()} holds no pyproject.toml")
+    return root.resolve()
+
+
+def _bind_key(raw: str, checkout_root: Path) -> str | None:
+    """Resolve a report key against ``checkout_root``, or None when it is foreign.
+
+    ``coverage json`` keys files by the name pytest-cov stored: absolute on a
+    runner, relative when the report was written from the checkout. Resolving both
+    spellings against one root means a sibling checkout can never satisfy a gate
+    while the denominator belongs to that other tree (#16701).
+    """
+    candidate = Path(_normalize_path(str(raw)))
+    try:
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (checkout_root / candidate).resolve()
+        )
+        return resolved.relative_to(checkout_root).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _bound_files(
+    files: dict[str, Any], checkout_root: Path | None
+) -> tuple[dict[str, Any], list[str]]:
+    """Root-relative report entries, plus the raw keys lying outside the root."""
+    if checkout_root is None:
+        return dict(files), []
+    bound: dict[str, Any] = {}
+    unbound: list[str] = []
+    for raw, info in files.items():
+        key = _bind_key(raw, checkout_root)
+        if key is None:
+            unbound.append(str(raw))
+            continue
+        bound[key] = info
+    return bound, unbound
+
+
+def _lies_under(path: str, prefix: str) -> bool:
+    """Whether ``path`` is inside ``prefix``, at a segment boundary.
+
+    pytest-cov records absolute file names, so a combined report written on a
+    runner keys files as
+    ``/home/runner/work/UpstreamDrift/UpstreamDrift/src/api/routes/x.py`` while the
+    budget declares ``src/api/routes/``. A bare ``startswith`` matched none of
+    them, every gate reported "matches zero files", and the ratchet stopped
+    measuring anything (#16701). Anchoring the prefix with a leading ``/`` keeps
+    ``src/api`` from matching ``src/apidocs``.
+    """
+    if not prefix:
+        return False
+    anchored = prefix if prefix.endswith("/") else f"{prefix}/"
+    if path.startswith(anchored):
+        return True
+    return f"/{anchored}" in f"/{path}"
+
+
 def _sum_coverage_for_path(files: dict[str, Any], prefix: str) -> tuple[int, int, int]:
     cov, stmts, matched = 0, 0, 0
     norm_pfx = _normalize_path(prefix)
     for p, info in files.items():
-        if _normalize_path(p).startswith(norm_pfx):
+        if _lies_under(_normalize_path(p), norm_pfx):
             matched += 1
             s = info.get("summary", {}) if isinstance(info, dict) else {}
             cov += int(s.get("covered_lines", 0))
@@ -75,13 +151,32 @@ def _sum_coverage_for_path(files: dict[str, Any], prefix: str) -> tuple[int, int
     return cov, stmts, matched
 
 
+def _gate_files(
+    coverage_data: dict[str, Any], checkout_root: Path | None
+) -> tuple[dict[str, Any], list[str]]:
+    """The report's file map bound to ``checkout_root``, with the keys left outside."""
+    if not isinstance(coverage_data, dict) or "files" not in coverage_data:
+        raise ValueError("coverage_data must contain 'files' dictionary")
+    return _bound_files(coverage_data.get("files", {}), checkout_root)
+
+
 def compute_package_coverage(
     coverage_data: dict[str, Any],
     package_gates: Sequence[dict[str, Any]] | None = None,
+    *,
+    checkout_root: Path | None = None,
 ) -> dict[str, PackageCoverageSummary]:
-    if not isinstance(coverage_data, dict) or "files" not in coverage_data:
-        raise ValueError("coverage_data must contain 'files' dictionary")
-    files = coverage_data.get("files", {})
+    """Aggregate covered/total statements for every configured package gate.
+
+    ``checkout_root`` binds both the matching and the denominator; a report whose
+    keys name a different tree is refused instead of being measured against it.
+    """
+    files, unbound = _gate_files(coverage_data, checkout_root)
+    if unbound:
+        raise ValueError(
+            f"{len(unbound)} measured file(s) lie outside the bound checkout root "
+            f"{checkout_root}; first: {unbound[0]}"
+        )
     if package_gates is not None:
         gates = list(package_gates)
     else:
@@ -113,8 +208,11 @@ def compute_package_coverage(
             if np.startswith("src/shared/python/") and len(pts) >= 4
             else (pts[1] if len(pts) >= 2 else np)
         )
-        s = info.get("summary", {}) if isinstance(info, dict) else {}
-        cov, stmts = int(s.get("covered_lines", 0)), int(s.get("num_statements", 0))
+        summary = info.get("summary", {}) if isinstance(info, dict) else {}
+        cov, stmts = (
+            int(summary.get("covered_lines", 0)),
+            int(summary.get("num_statements", 0)),
+        )
         cur = sums.get(k)
         c = (cur.covered_lines if cur else 0) + cov
         sm = (cur.num_statements if cur else 0) + stmts
@@ -125,11 +223,21 @@ def compute_package_coverage(
 
 
 def evaluate_package_coverage_ratchet(
-    coverage_data: dict[str, Any], budget_data: dict[str, Any]
+    coverage_data: dict[str, Any],
+    budget_data: dict[str, Any],
+    *,
+    checkout_root: Path | None = None,
 ) -> RatchetReport:
+    """Compare each gate's measured coverage against its ratchet floor.
+
+    With ``checkout_root`` the denominator is that tree only: a key resolving
+    outside it never enters a gate total, and any such key fails the report
+    instead of diluting it, so a run from another working directory cannot
+    silently shift the denominator (#16701).
+    """
     if not isinstance(budget_data, dict) or "coverage_gates" not in budget_data:
         raise ValueError("budget_data must contain a 'coverage_gates' list")
-    files = coverage_data.get("files", {}) if isinstance(coverage_data, dict) else {}
+    files, unbound = _gate_files(coverage_data, checkout_root)
     results, tot_cov, tot_stmts = [], 0, 0
     for g in budget_data.get("coverage_gates", []):
         if not isinstance(g, dict):
@@ -153,13 +261,16 @@ def evaluate_package_coverage_ratchet(
         results.append(
             RatchetResult(name, path, cov, stmts, pct, floor, passed, reason, matched)
         )
-    return RatchetReport(
-        bool(results) and all(r.passed for r in results),
+    report = RatchetReport(
+        bool(results) and all(r.passed for r in results) and not unbound,
         results,
         tot_cov,
         tot_stmts,
         100.0 * tot_cov / tot_stmts if tot_stmts > 0 else 0.0,
+        unbound_files=len(unbound),
+        unbound_example=unbound[0] if unbound else "",
     )
+    return report
 
 
 def ratchet_from_measured(
@@ -167,8 +278,13 @@ def ratchet_from_measured(
     budget_data: dict[str, Any],
     *,
     ratchet_up_only: bool = True,
+    checkout_root: Path | None = None,
 ) -> dict[str, float]:
-    files = coverage_data.get("files", {}) if isinstance(coverage_data, dict) else {}
+    """Return the per-gate floor to persist, optionally never lowering a floor."""
+    files, _ = _gate_files(
+        coverage_data if isinstance(coverage_data, dict) else {"files": {}},
+        checkout_root,
+    )
     ratchets: dict[str, float] = {}
     for g in budget_data.get("coverage_gates", []):
         if not isinstance(g, dict):
@@ -189,6 +305,7 @@ def check_coverage_freshness(
     max_age_days: float = 7.0,
     now: datetime | None = None,
 ) -> tuple[bool, str]:
+    """Reject a report whose ``meta.timestamp`` is absent, future or stale."""
     meta = coverage_data.get("meta") if isinstance(coverage_data, dict) else None
     if not isinstance(meta, dict) or "timestamp" not in meta:
         return False, "Missing meta.timestamp in coverage report"
@@ -221,15 +338,49 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-age-days", type=float, default=7.0)
     p.add_argument("--summary-out")
     p.add_argument("--ratchet-up", action="store_true", default=True)
+    p.add_argument(
+        "--checkout-root",
+        default=None,
+        help="Checkout the denominator is bound to; report keys outside it are "
+        "refused rather than averaged in (#16701). When omitted the working "
+        "directory is used only if it is a checkout, and the run says so.",
+    )
     return p.parse_args(argv)
 
 
+def _resolve_checkout_root(explicit: str | None) -> Path | None:
+    """The root to bind to, or None when nothing trustworthy is available.
+
+    An explicit ``--checkout-root`` is validated strictly: the CI job always passes
+    ``$GITHUB_WORKSPACE``, so a wrong tree is an error, not a warning. Without it the
+    working directory is used only when it really is a checkout; otherwise the run
+    prints that the denominator is unbound instead of pretending it is not (#16701).
+    """
+    if explicit is not None:
+        return bind_checkout_root(explicit)
+    cwd = Path(".")
+    if (cwd / "pyproject.toml").is_file():
+        return cwd.resolve()
+    print(
+        "::warning::no --checkout-root given and the working directory holds no "
+        "pyproject.toml: the coverage denominator is unbound",
+        file=sys.stderr,
+    )
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    """Evaluate the gates and exit nonzero when any package drops below its floor."""
     args = _parse_args(argv)
     c_p, b_p = Path(args.coverage_json), Path(args.budget_json)
     if not c_p.is_file() or not b_p.is_file():
         print(f"File missing: {c_p} or {b_p}", file=sys.stderr)
         return 1
+    try:
+        root = _resolve_checkout_root(args.checkout_root)
+    except ValueError as exc:
+        print(f"Checkout root refused: {exc}", file=sys.stderr)
+        return 2
     try:
         cov = json.loads(c_p.read_text(encoding="utf-8"))
         b = json.loads(b_p.read_text(encoding="utf-8"))
@@ -242,12 +393,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Freshness failed: {msg}", file=sys.stderr)
             return 1
     if args.write_ratchet:
-        up = ratchet_from_measured(cov, b, ratchet_up_only=args.ratchet_up)
+        up = ratchet_from_measured(
+            cov, b, ratchet_up_only=args.ratchet_up, checkout_root=root
+        )
         for g in b.get("coverage_gates", []):
             if g.get("name") in up:
                 g["min_coverage"] = up[g["name"]]
         b_p.write_text(json.dumps(b, indent=2) + "\n", encoding="utf-8")
-    rep = evaluate_package_coverage_ratchet(cov, b)
+    rep = evaluate_package_coverage_ratchet(cov, b, checkout_root=root)
+    if rep.unbound_files:
+        print(
+            f"Denominator refused: {rep.unbound_files} unbound measured file(s) "
+            f"outside {root}; first: {rep.unbound_example}",
+            file=sys.stderr,
+        )
+    print(
+        f"Denominator bound to checkout root: {root or 'UNBOUND (no --checkout-root)'}"
+    )
     for r in rep.results:
         tag = "PASS" if r.passed else "FAIL"
         print(

@@ -1,0 +1,28 @@
+"""Numpy re-implementation of the formulas in the two 3D work/power/impulse functions."""
+import numpy as np
+rng = np.random.default_rng(1)
+t = np.linspace(0, 0.3, 301)
+def ctz(y, x): return np.concatenate([[0.0], np.cumsum(0.5*(y[1:]+y[:-1])*np.diff(x))])
+# --- calculateWorkPowerAndAngularImpulse3D.m:115-120,160 -------------------------------------
+w = np.c_[np.zeros_like(t), np.zeros_like(t), 30*t/0.3]           # both hands grip one rigid club: same omega
+T_L = np.c_[0*t, 0*t, 6+0*t]; T_R = np.c_[0*t, 0*t, 4+0*t]        # per-hand couples; total 10 N.m
+T_total = T_L + T_R
+true_power = np.einsum('ij,ij->i', T_L, w) + np.einsum('ij,ij->i', T_R, w)
+code_power = np.einsum('ij,ij->i', T_total, w) + np.einsum('ij,ij->i', T_total, w)   # LH_Torque and RH_Torque both = TotalHandTorqueGlobal
+print("hand angular work: true %.3f J | as coded %.3f J | ratio %.3f" % (ctz(true_power, t)[-1], ctz(code_power, t)[-1], ctz(code_power, t)[-1]/ctz(true_power, t)[-1]))
+# --- :130-135 scalar elbow actuator torque replicated onto X,Y,Z -------------------------------
+tau_e = 20*np.ones_like(t)                                         # hinge torque about the elbow axis
+axis = np.array([0.0, 1.0, 0.0])                                   # true global axis direction
+true_imp = ctz(tau_e, t)[-1]*axis
+code_imp = np.array([ctz(tau_e, t)[-1]]*3)
+print("elbow angular impulse (N.m.s): true", np.round(true_imp, 3), "| as coded", np.round(code_imp, 3), "| norm ratio %.3f" % (np.linalg.norm(code_imp)/np.linalg.norm(true_imp)))
+# --- calculateWorkPowerAndGranularAngularImpulse3D.m:248,381-390 -------------------------------
+tau = rng.normal(size=(len(t), 3)); om = rng.normal(size=(len(t), 3))
+prox = np.einsum('ij,ij->i', tau, om); dist = -prox; total = prox + dist
+print("granular: max|Power_Total| = %.1e with max|Power_Proximal| = %.3f  (total is identically zero)" % (np.abs(total).max(), np.abs(prox).max()))
+ti_prox = ctz(tau[:, 0], t)[-1]; ti_total = ti_prox + (-ti_prox)
+print("granular: joint-torque impulse proximal %.4f, total %.1e" % (ti_prox, ti_total))
+# --- PostProcessingModule.m:255-257 forward difference with last sample forced to 0 -----------
+x = 0.5*40*t**2                                                     # constant acceleration 40 m/s^2 -> v = 40 t
+vx = np.r_[np.diff(x)/np.diff(t), 0.0]
+print("forward-diff velocity: true v(end) %.3f, coded v(end) %.3f; bias at interior samples %.4f m/s (= a*dt/2)" % (40*t[-1], vx[-1], (vx[:-1]-40*t[:-1]).mean()))

@@ -37,6 +37,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.responsive import wrap_in_scroll_area
 
+from .control_tips import describe
 from .flow_layout import FlowLayout
 from .view_windows import CentralView, window_shortcuts
 
@@ -409,7 +410,7 @@ class LayoutBar(QWidget):
         self._ask_name = ask_name or self._dialog_name
         self.combo = QComboBox()
         self.combo.setMinimumContentsLength(12)
-        self.combo.setToolTip("Saved pane arrangements")
+        describe(self.combo, "Saved pane arrangements", name="Saved layout")
         self.load_button = QPushButton("Load")
         self.load_button.setToolTip("Apply the selected saved layout")
         self.save_button = QPushButton("Save as…")

@@ -216,6 +216,29 @@ class TrustRegionTargetReport:
         object.__setattr__(self, "seed_controls", _freeze(self.seed_controls))
 
 
+def box_bound_bindings(
+    values: np.ndarray, lower: np.ndarray, upper: np.ndarray, tol: float
+) -> tuple[tuple[str, int], ...]:
+    """SHOW-C3 box-binding definition: ``(side, i)`` within ``tol`` of a finite bound.
+
+    The single classifier shared by :func:`_collect_bindings` and the
+    target-deviation ledger (#14559 DRY).  Lower is reported before upper for each
+    coordinate, in index order; infinite bounds never bind.
+    """
+    hits: list[tuple[str, int]] = []
+    for i, v in enumerate(values):
+        if np.isfinite(lower[i]) and v <= lower[i] + tol:
+            hits.append(("lower", i))
+        if np.isfinite(upper[i]) and v >= upper[i] - tol:
+            hits.append(("upper", i))
+    return tuple(hits)
+
+
+def trust_region_binding(l2_dev: float, radius: float, tol: float) -> bool:
+    """SHOW-C3 trust-region binding definition: ``l2_dev >= radius - tol``."""
+    return bool(l2_dev >= radius - tol)
+
+
 def _collect_bindings(
     x_fin: np.ndarray,
     out: RolloutOutcome,
@@ -226,12 +249,9 @@ def _collect_bindings(
     """Identify active trust-region, control, and envelope constraints."""
     c_lb, c_ub, e_lb, e_ub = bnds
     tol = cfg.bound_tol
-    hits = ["trust_region_radius"] if l2_dev >= cfg.trust_radius - tol else []
-    for i, v in enumerate(x_fin):
-        if np.isfinite(c_lb[i]) and v <= c_lb[i] + tol:
-            hits.append(f"control[{i}]:lower")
-        if np.isfinite(c_ub[i]) and v >= c_ub[i] - tol:
-            hits.append(f"control[{i}]:upper")
+    tr_hit = trust_region_binding(l2_dev, cfg.trust_radius, tol)
+    hits = ["trust_region_radius"] if tr_hit else []
+    hits += [f"control[{i}]:{s}" for s, i in box_bound_bindings(x_fin, c_lb, c_ub, tol)]
     max_util = 0.0
     if cfg.envelope is not None:
         env = cfg.envelope

@@ -5,8 +5,8 @@ Panels over one session directory, driven by the workflow step model
 
 * **Workflow** — the :class:`~.step_rail.StepRail` naming every step, where
   the operator is and the one obvious action to press next, over
-  :class:`WorkflowPanel` with the current step's purpose, requirements and
-  instructions.
+  :class:`~.workflow_panel.WorkflowPanel` with the current step's purpose,
+  requirements and instructions.
 * **Capture** — plan file, capture mode, view subset, UVC controls, duration,
   or an import of existing files; single or multi-camera alike.
 * **Process** — estimator with its settings, comparison, reliability, joint
@@ -24,13 +24,17 @@ that toggle and the pane layout bar; the action buttons sit in
 and style comes from :mod:`.styling`, which follows the application theme.
 
 Every command is built by :mod:`.commands`; every file is found by
-:mod:`.session`. This module only arranges widgets and forwards clicks.
+:mod:`.session`. The Simple page's take rules (launch, the recorder's own
+acknowledgement, finalizing Review, resuming a saved session) live in
+:mod:`.simple_take`; this module arranges widgets, owns the recorder process
+and forwards clicks.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +59,6 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -65,8 +68,9 @@ from src.motion_capture.rig.plan import CameraControls, CaptureMode
 from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
-from . import commands, styling, workflow
+from . import advanced_labels, commands, styling, workflow
 from .action_grid import ActionGrid
+from .control_tips import tip_panels
 from .annotate_widget import AnnotateDialog, BaseSet
 from .commands import (
     MODE_PRESETS,
@@ -91,8 +95,15 @@ from .preview import PreviewPanel
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
+from .simple_panel import ModeShell, SimplePanel
+from .simple_steps import CaptureRecord
+from .simple_take import (
+    SelectionMismatch,
+    SimpleTakeController,
+    refusal_for,
+)
 from .step_rail import StepRail
-from .simple_panel import ModeShell
+from .workflow_panel import WorkflowPanel
 from .estimator_settings import EstimatorSettings
 from .session import SessionMedia, flatten_numbers, load_session
 
@@ -114,59 +125,6 @@ def _optional_float(text: str) -> float | None:
 
 def _csv(text: str) -> tuple[str, ...]:
     return tuple(v.strip() for v in text.split(",") if v.strip())
-
-
-class WorkflowPanel(QGroupBox):
-    """The current step's purpose, requirements and instructions.
-
-    The navigating is the :class:`~.step_rail.StepRail`'s job (#9845): this
-    panel sits under the rail in the same dock and spells out the step the
-    rail marks as current, so the two never show the same thing twice.
-    """
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Step details", parent)
-        self.guidance = QTextBrowser()
-        self.guidance.setOpenExternalLinks(False)
-        self._states: tuple[workflow.StepState, ...] = ()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-            LayoutMetrics.SPACING_SM,
-        )
-        layout.addWidget(self.guidance, 1)
-
-    def refresh(self, states: tuple[workflow.StepState, ...]) -> None:
-        """Show the guidance for the current step of ``states``.
-
-        Postcondition: :meth:`statuses` reports exactly ``states``.
-        """
-        self._states = states
-        current = workflow.current(states)
-        self._show(states.index(current) if current is not None else 0)
-
-    def _show(self, row: int) -> None:
-        if not (0 <= row < len(self._states)):
-            self.guidance.clear()
-            return
-        state = self._states[row]
-        step = state.step
-        html = [f"<h3>{step.title}</h3><p>{step.purpose}</p>"]
-        html.append(f"<p><b>Status:</b> {state.status.value}")
-        if state.reason:
-            html.append(f" &mdash; {state.reason}")
-        html.append("</p><p><b>You need</b></p><ul>")
-        html.extend(f"<li>{r}</li>" for r in step.requirements)
-        html.append("</ul><p><b>Do</b></p><ol>")
-        html.extend(f"<li>{s}</li>" for s in step.instructions)
-        html.append("</ol>")
-        self.guidance.setHtml("".join(html))
-
-    def statuses(self) -> dict[str, workflow.Status]:
-        """``{step key: status}`` of every workflow step shown in the panel."""
-        return {s.step.key: s.status for s in self._states}
 
 
 def live_dir(session: Path) -> Path:
@@ -203,28 +161,18 @@ class CapturePanel(QGroupBox):
         self.dry_run_check = QCheckBox("dry run (write the bundle, record nothing)")
         self.pending_import: list[tuple[str, Path]] = []
         form = QFormLayout(self)
-        form.addRow("Plan file", self._with_browse(self.plan_edit, self._pick_plan))
         form.addRow(
-            "Session folder", self._with_browse(self.session_edit, self._pick_session)
+            "Plan file",
+            advanced_labels.browse_row(self.plan_edit, self._pick_plan, "plan file"),
         )
-        form.addRow("Mode", self.mode_combo)
-        form.addRow("Views", self.views_edit)
-        form.addRow("Exposure", self.exposure_edit)
-        form.addRow("Gain", self.gain_edit)
-        form.addRow("Auto-exposure", self.auto_exposure_combo)
+        form.addRow(
+            "Session folder",
+            advanced_labels.browse_row(
+                self.session_edit, self._pick_session, "session folder"
+            ),
+        )
+        advanced_labels.add_capture_rows(form, self)
         form.addRow(self.dry_run_check)
-
-    def _with_browse(self, edit: QLineEdit, on_click: Callable[[], None]) -> QWidget:
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(LayoutMetrics.SPACING_SM)
-        button = QPushButton("…")
-        button.setFixedWidth(LayoutMetrics.ICON_BUTTON_WIDTH)
-        button.clicked.connect(on_click)
-        layout.addWidget(edit)
-        layout.addWidget(button)
-        return row
 
     def _pick_plan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Rig plan", "", "Plan (*.json)")
@@ -502,28 +450,30 @@ def _grade(score: float) -> str:
 class CaptureRigWidget(QWidget):
     """The whole tool; embeddable in the launcher or shown in its own window."""
 
-    _ACTIONS: tuple[tuple[str, str], ...] = (
-        ("plan_check", "Plan check"),
-        ("preview", "Preview cameras"),
-        ("record", "Record"),
-        ("import", "Import videos"),
-        ("proxy", "Proxies"),
-        ("ingest", "Ingest"),
-        ("compare", "Compare"),
-        ("reliability", "Reliability"),
-        ("calibrate", "Calibrate intrinsics"),
-        ("reconstruct", "Reconstruct"),
-        ("fit_model", "Fit model"),
-        ("kinetics", "Kinetics"),
-        ("compare_models", "Compare models"),
-        ("analyze", "Analyze 2-D"),
-        ("export", "Export"),
-        ("clip", "Export clip"),
-        ("multipicture", "Export multiview"),
-        ("compare_takes", "Compare takes"),
-        ("annotate", "Annotate / edit points"),
-        ("stop", "Stop"),
-        ("load", "Load session"),
+    _ACTIONS: tuple[tuple[str, str], ...] = advanced_labels.plain_actions(
+        (
+            ("plan_check", "Plan check"),
+            ("preview", "Preview cameras"),
+            ("record", "Record"),
+            ("import", "Import videos"),
+            ("proxy", "Proxies"),
+            ("ingest", "Ingest"),
+            ("compare", "Compare"),
+            ("reliability", "Reliability"),
+            ("calibrate", "Calibrate intrinsics"),
+            ("reconstruct", "Reconstruct"),
+            ("fit_model", "Fit model"),
+            ("kinetics", "Kinetics"),
+            ("compare_models", "Compare models"),
+            ("analyze", "Analyze 2-D"),
+            ("export", "Export"),
+            ("clip", "Export clip"),
+            ("multipicture", "Export multiview"),
+            ("compare_takes", "Compare takes"),
+            ("annotate", "Annotate / edit points"),
+            ("stop", "Stop"),
+            ("load", "Load session"),
+        )
     )
 
     def open_in_inspect_targets(self) -> None:
@@ -540,6 +490,7 @@ class CaptureRigWidget(QWidget):
         self.rail.action_triggered.connect(self.trigger)
         self.capture = CapturePanel(settings=settings)
         self.process = ProcessPanel()
+        tip_panels(self.capture, self.process)
         self.match = MatchPanel()
         self.preview = PreviewPanel()
         self.preview.state_changed.connect(self._on_preview_state)
@@ -559,9 +510,9 @@ class CaptureRigWidget(QWidget):
         self.results.addTab(self.reliability_table, "Reliability")
         self.kinetics_table = SourcedTable()
         self.results.addTab(self.model_table, "Model fit")
-        self.results.addTab(self.kinetics_table, "Kinetics")
+        advanced_labels.add_tab(self.results, self.kinetics_table, "kinetics")
         self.provenance = ProvenanceTab()
-        self.results.addTab(self.provenance, "Provenance")
+        advanced_labels.add_tab(self.results, self.provenance, "provenance")
         for table in (
             self.swing_table,
             self.analysis_table,
@@ -577,6 +528,16 @@ class CaptureRigWidget(QWidget):
         self.runner.output.connect(self._append_log)
         self.runner.finished.connect(self._on_command_finished)
         self._take_running = False
+        self.simple_take = SimpleTakeController(
+            panel=lambda: self.simple,
+            busy=lambda: self.runner.busy,
+            launch=self._launch_recording,
+            append_log=self._append_log,
+            stop_file=stop_file,
+            current_session=self.capture.session_dir,
+            refresh_session=self.refresh_session,
+            media=lambda: self.media,
+        )
         self.buttons = self._buttons()
         self.media: SessionMedia | None = None
         self.library_actions = LibraryActions(
@@ -677,7 +638,13 @@ class CaptureRigWidget(QWidget):
         layout.setSpacing(LayoutMetrics.SPACING_SM)
         layout.addWidget(self.header)
         self.mode_shell = ModeShell(self, advanced=(self.journey, self.panes))
+        self.simple.connect_take(self.simple_take.start, self.stop_take)
         layout.addWidget(self.mode_shell, 1)
+
+    @property
+    def simple(self) -> SimplePanel:
+        """The Simple page over this controller (the take-wiring seam)."""
+        return self.mode_shell.simple
 
     def _input_tabs(self) -> QTabWidget:
         """Capture, Process and Match settings as one tabbed dock."""
@@ -765,13 +732,19 @@ class CaptureRigWidget(QWidget):
         return pane
 
     # -- commands -----------------------------------------------------------
-    def command_for(self, action: str) -> list[str]:
-        """The argv an action would run; raises on missing inputs."""
+    def command_for(self, action: str, views: Sequence[str] | None = None) -> list[str]:
+        """The argv an action would run; raises on missing inputs.
+
+        ``views`` binds ``record`` to an explicit camera set (the admitted
+        plan), overriding the panel's Views field; other actions ignore it.
+        """
         session = self.capture.session_dir()
         builder = {
             "plan_check": lambda: commands.plan_check_command(self.capture.selection()),
             "record": lambda: commands.record_command(
-                self.capture.selection(),
+                self.capture.selection()
+                if views is None
+                else replace(self.capture.selection(), views=tuple(views)),
                 session,
                 duration_s=self.record_bar.duration_s(),
                 dry_run=self.capture.dry_run(),
@@ -918,12 +891,15 @@ class CaptureRigWidget(QWidget):
         self.journey_actions.trigger(action)
 
     def _on_command_finished(self, code: int) -> None:
+        take_session = self.simple_take.take_session
         if self._take_running:
             self._take_running = False
             self.status_strip.set_last_take(code)
         if code == 0:
             self.capture.pending_import = []
-            self.refresh_session()
+            # A finished take refreshes its own folder, not whatever the
+            # operator has selected meanwhile (#17000).
+            self.refresh_session(take_session)
         self.preview.stop_watching()
         self.record_bar.recording_finished()
         if self._resume_preview:
@@ -932,10 +908,11 @@ class CaptureRigWidget(QWidget):
         self.library_actions.command_finished(code)
         self.journey.set_capture(self.media)
         self.journey_actions.complete(code)
+        self.simple_take.finish(code)
 
     # -- recording ------------------------------------------------------------
-    def start_take(self) -> None:
-        """Launch the recorder; the preview switches to the recorder's snapshots.
+    def start_take(self) -> bool:
+        """Launch the recorder from the record bar; ``False`` when it could not start.
 
         The cameras belong to ffmpeg during a take, so the direct preview is
         released first and resumed when the take is written.
@@ -943,38 +920,70 @@ class CaptureRigWidget(QWidget):
         if self.runner.busy:
             self._append_log("a command is still running; press Stop first\n")
             self.record_bar.recording_finished()
-            return
+            return False
         try:
-            self.capture.selection()
-            target = self.library_actions.recording_destination(
-                self.capture.session_dir()
-            )
-            self.capture.set_session_path(target)
-            argv = self.command_for("record")
-            session = self.capture.session_dir()
+            self._launch_recording()
         except (ValueError, TypeError, OSError) as exc:
-            self.journey.notice(f"Cannot record: {exc}", retry="record")
-            self._append_log(f"cannot record: {exc}\n")
+            error = refusal_for(exc)
+            self.journey.notice(error.text, retry="record")
+            self._append_log(error.log_line)
             self.record_bar.recording_finished()
-            return
-        views = self.preview.views() or tuple(self.capture.selection().views)
-        self._resume_preview = self.preview.active or not views
-        self.preview.stop()
+            return False
+        return True
+
+    def _launch_recording(
+        self, record: CaptureRecord | None = None
+    ) -> tuple[Path, tuple[str, ...]]:
+        """Prepare the session and start the recorder; raises when it cannot.
+
+        Precondition: no rig command is running. With ``record`` (a Simple
+        take) the recorder is bound to exactly that admission: the Views the
+        take records, a contradicting Views field in the Capture panel is a
+        typed :class:`SelectionMismatch`, and the returned folder is the one
+        the take owns from then on. Postcondition: on return the recorder is
+        running; a raise leaves nothing started -- the preview this call took
+        down is restored before the exception reaches the caller.
+        """
+        require(not self.runner.busy, "a rig command is already running")
+        selection = self.capture.selection()  # raises when the plan is missing
+        admitted: tuple[str, ...] | None = None
+        if record is not None:
+            admitted = tuple(item.device_id for item in record.assignments)
+            if selection.views and set(selection.views) != set(admitted):
+                raise SelectionMismatch
+        target = self.library_actions.recording_destination(self.capture.session_dir())
+        self.capture.set_session_path(target)
+        argv = self.command_for("record", views=admitted)
+        session = self.capture.session_dir()
+        views = admitted or self.preview.views() or tuple(selection.views)
         live_dir(session).mkdir(parents=True, exist_ok=True)
         stop_file(session).unlink(missing_ok=True)
-        if views:
-            self.preview.watch_snapshots(live_dir(session), views)
+
+        was_active = self.preview.active
+        self._resume_preview = was_active or not views
+        self.preview.stop()
+        try:
+            if views:
+                self.preview.watch_snapshots(live_dir(session), views)
+            self.runner.run(argv)
+        except (ValueError, TypeError, OSError):
+            # A launch that died after the teardown must not leave the
+            # operator looking at a dead preview (#17000).
+            self.preview.stop_watching()
+            if was_active:
+                self._resume_preview = False
+                self.toggle_preview(on=True)
+            raise
         self._take_running = True
         self.journey_actions.begin("record")
-        self.runner.run(argv)
-        self.record_bar.recording_started()
+        if self.record_bar.phase is not Phase.IDLE:
+            # The record bar owns the takes it armed; a Simple take never arms it.
+            self.record_bar.recording_started()
+        return session, tuple(views)
 
     def stop_take(self) -> None:
         """End the running take early (the recorder sees the stop file)."""
-        try:
-            stop_file(self.capture.session_dir()).write_text("stop", encoding="utf-8")
-        except (ValueError, OSError) as exc:
-            self._append_log(f"cannot stop the take: {exc}\n")
+        self.simple_take.stop()
 
     def toggle_preview(self, on: bool | None = None) -> None:
         """Start (or stop) the live preview of the Capture panel's plan."""
@@ -1004,11 +1013,22 @@ class CaptureRigWidget(QWidget):
     def _append_log(self, text: str) -> None:
         self.log.moveCursor(self.log.textCursor().MoveOperation.End)
         self.log.insertPlainText(text)
+        self.simple_take.on_output(text)
 
     # -- session ------------------------------------------------------------
     def _open_library_capture(self, root: Path) -> None:
         self.capture.set_session_path(root)
-        self.refresh_session()
+        self.open_session()
+
+    def open_session(self) -> SessionMedia | None:
+        """Load the session folder and resume Simple mode where it belongs.
+
+        One path reads the bundle (:meth:`refresh_session`), so Playback and
+        resume never read the session twice; the Simple controller refuses a
+        session whose capture record is missing or invalid in the banner
+        rather than skipping it silently.
+        """
+        return self.simple_take.open_session()
 
     def _import_library_videos(self, target: Path) -> None:
         self.capture.choose_import_files()
@@ -1016,10 +1036,12 @@ class CaptureRigWidget(QWidget):
             self.capture.set_session_path(target)
             self.trigger("import")
 
-    def refresh_session(self) -> SessionMedia | None:
-        """Re-read the session folder and refresh every panel."""
+    def refresh_session(self, session: Path | None = None) -> SessionMedia | None:
+        """Re-read ``session`` (default: the chosen folder) and refresh every panel."""
         try:
-            media = load_session(self.capture.session_dir())
+            media = load_session(
+                self.capture.session_dir() if session is None else session
+            )
         except (ValueError, TypeError, OSError) as exc:
             self.media = None
             self.journey_actions.clear_capture(str(exc))
@@ -1031,7 +1053,7 @@ class CaptureRigWidget(QWidget):
         kind = "single-camera" if len(media.views) == 1 else "multi-camera"
         self.session_label.setText(
             f"{media.root} · plan {media.plan_name} · {len(media.views)} views ({kind})"
-            + (" · ingested" if media.ingested else "")
+            + (" · poses detected" if media.ingested else "")
             + (f" · problems: {'; '.join(media.problems)}" if media.problems else "")
         )
         self.playback.load(media)
@@ -1069,6 +1091,8 @@ class CaptureRigWidget(QWidget):
         self.library_actions.refresh()
         self.equipment_actions.refresh()
         self.calibration_actions.refresh()
+        # Step 3 follows the calibration actually applied to this session (#16854).
+        self.mode_shell.refresh_calibration(media)
         states = workflow.evaluate(media)
         self.workflow.refresh(states)
         enabled = workflow.enabled_actions(states) | ALWAYS_ENABLED
@@ -1076,7 +1100,7 @@ class CaptureRigWidget(QWidget):
         if busy:
             enabled = frozenset({"stop"})
         self.journey.set_steps(states, busy=busy)
-        hints = workflow.action_hints(states, ALWAYS_ENABLED)
+        hints = advanced_labels.plain_hints(states, ALWAYS_ENABLED)
         if busy:
             hints = {
                 key: "Wait for the current action, or press Stop."

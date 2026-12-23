@@ -115,11 +115,20 @@ class TestRunScriptedSwing:
 
 class TestRunReferenceSwing:
     def test_calibrates_toward_target_speed(self):
-        target = 45.0
+        target = 18.0
         state, metadata = run_reference_swing(target)
         assert state.speed == pytest.approx(target, rel=0.10)
         assert metadata["achieved_speed_ms"] == pytest.approx(state.speed)
         assert metadata["target_speed_ms"] == target
+        assert metadata["target_reached"] is True
+
+    def test_unreachable_target_is_flagged_at_full_torque(self):
+        """The torque limits (#17073) cap this model well below 45 m/s."""
+        state, metadata = run_reference_swing(45.0)
+        assert metadata["target_reached"] is False
+        assert metadata["torque_scale"] == pytest.approx(1.0, abs=1e-3)
+        assert state.speed < 30.0
+        assert metadata["achieved_speed_ms"] == pytest.approx(state.speed)
 
     def test_metadata_is_honest_about_method(self):
         _, metadata = run_reference_swing(40.0)

@@ -1,0 +1,10 @@
+"""F-UD-035: is the live safe_eval safe on the inputs the quarantined tests cover?"""
+import logging, time; logging.disable(logging.CRITICAL)
+import src.shared.python.safe_eval as m
+from src.shared.python.safe_eval import safe_eval
+print("resolved module:", m.__file__)
+for ex in ("9**9**9**9", "2**5000", "10000000 ** 50", "2**10", "__import__('os').getcwd()", "(1).__class__"):
+    t = time.perf_counter()
+    try: r = safe_eval(ex, {}); out = f"-> {str(r)[:30]}"
+    except Exception as e: out = f"-> {type(e).__name__}: {str(e)[:70]}"
+    print(f"{ex:28s} {out}  ({time.perf_counter()-t:.3f} s)")
