@@ -213,6 +213,7 @@ def add_engine(bundle: Path, series: Path, environment: str, out: Path) -> None:
 
 
 def main() -> None:
+    """Command line: render one engine's stills and record them in the manifest."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--series", type=Path, required=True)
