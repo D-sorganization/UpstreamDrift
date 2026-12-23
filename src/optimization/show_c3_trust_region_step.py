@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NoReturn
 
 import numpy as np
 
@@ -43,7 +44,7 @@ class ShowC3TrustRegionError(ContractViolationError, ValueError):
         ValueError.__init__(self, message)
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     raise ShowC3TrustRegionError(message)
 
 
@@ -162,6 +163,20 @@ class TrustRegionConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class StepObjectives:
+    """Objective values judging one step; only ``candidate`` may be non-finite."""
+
+    current: float
+    candidate: float
+    predicted_reduction: float
+
+    def __post_init__(self) -> None:
+        values = _objective_values(self)
+        for n, v in zip(self.__slots__, values, strict=True):
+            object.__setattr__(self, n, v)
+
+
+@dataclass(frozen=True, slots=True)
 class BindingConstraint:
     index: int
     side: str
@@ -236,6 +251,16 @@ def _target_values(target: object) -> tuple[float, ...]:
     return v
 
 
+def _objective_values(obj: object) -> tuple[float, float, float]:
+    if not isinstance(obj, StepObjectives):
+        _fail(f"objectives must be StepObjectives, got {type(obj).__name__}")
+    return (
+        _scalar(obj.current, "current_obj"),
+        _scalar(obj.candidate, "candidate_obj", allow_nonfinite=True),
+        _pos(obj.predicted_reduction, "predicted_reduction"),
+    )
+
+
 def _bounds(curr: np.ndarray, lo: np.ndarray, hi: np.ndarray, *o: np.ndarray) -> None:
     for arr in (lo, hi, *o):
         if arr.size != curr.size:
@@ -298,9 +323,7 @@ def apply_spline_torque_perturbation(
 
 def evaluate_trust_region_step(
     theta_curr_nm: object,
-    current_obj: object,
-    candidate_obj: object,
-    predicted_reduction: object,
+    objectives: object,
     delta_theta_nm: object,
     *,
     tau_min_nm: object,
@@ -314,9 +337,7 @@ def evaluate_trust_region_step(
     hi = _array(tau_max_nm, "tau_max_nm")
     _bounds(curr, lo, hi, _array(delta_theta_nm, "delta_theta"))
     radius = _pos(trust_radius_nm, "trust_radius_nm")
-    cur_obj = _scalar(current_obj, "current_obj")
-    cand_obj = _scalar(candidate_obj, "candidate_obj", allow_nonfinite=True)
-    pred = _pos(predicted_reduction, "predicted_reduction")
+    cur_obj, cand_obj, pred = _objective_values(objectives)
     cand, realized, binding = apply_spline_torque_perturbation(
         curr,
         delta_theta_nm,
@@ -366,6 +387,23 @@ def check_impact_tolerances(measured: object, target: object) -> bool:
     )
 
 
+def _reduced_model(
+    seed: int, atols: tuple[float, ...]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return seeded drift, control matrix and tolerance weights."""
+    rng = np.random.Generator(np.random.PCG64(seed))
+    drift = rng.uniform(-1.0, 1.0, size=4) * np.array([1.4, 2.2, 1.6, 0.9])
+    mat = np.array(
+        [
+            [1.20, 0.10, 0.05, 0.0],
+            [0.10, 1.00, 0.08, 0.05],
+            [0.05, 0.08, 1.10, 0.10],
+            [0.30, 0.15, 0.10, 1.50],
+        ]
+    )
+    return drift, mat, 1.0 / np.array(atols, dtype=np.float64)
+
+
 def run_reduced_model_determinism_gate(
     theta0_nm: object,
     *,
@@ -388,17 +426,7 @@ def run_reduced_model_determinism_gate(
         _fail(f"reduced-model gate requires n=4, got {theta.size}")
     _bounds(theta, lo, hi)
     radius = _pos(initial_radius_nm, "initial_radius_nm")
-    rng = np.random.Generator(np.random.PCG64(seed_val))
-    drift = rng.uniform(-1.0, 1.0, size=4) * np.array([1.4, 2.2, 1.6, 0.9])
-    mat = np.array(
-        [
-            [1.20, 0.10, 0.05, 0.0],
-            [0.10, 1.00, 0.08, 0.05],
-            [0.05, 0.08, 1.10, 0.10],
-            [0.30, 0.15, 0.10, 1.50],
-        ]
-    )
-    w = np.array([1.0 / tv[4], 1.0 / tv[5], 1.0 / tv[6], 1.0 / tv[7]])
+    drift, mat, w = _reduced_model(seed_val, tv[4:])
     wj = mat * w[:, None]
     origin = np.array(tv[:4], dtype=np.float64)
 
@@ -434,9 +462,7 @@ def run_reduced_model_determinism_gate(
             continue
         verdict = evaluate_trust_region_step(
             theta,
-            obj,
-            obj_of(cand),
-            pred_red,
+            StepObjectives(obj, obj_of(cand), pred_red),
             step,
             tau_min_nm=lo,
             tau_max_nm=hi,

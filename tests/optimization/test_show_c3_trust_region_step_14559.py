@@ -14,6 +14,7 @@ from src.optimization.show_c3_trust_region_step import (
     ImpactMetrics,
     ImpactTargetSpec,
     ShowC3TrustRegionError,
+    StepObjectives,
     TrustRegionConfig,
     apply_spline_torque_perturbation,
     check_impact_tolerances,
@@ -59,9 +60,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
 
     r_exp = evaluate_trust_region_step(
         curr,
-        10.0,
-        7.3,
-        3.0,
+        StepObjectives(10.0, 7.3, 3.0),
         delta,
         tau_min_nm=lo,
         tau_max_nm=hi,
@@ -83,9 +82,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
 
     r_keep = evaluate_trust_region_step(
         curr,
-        10.0,
-        8.5,
-        3.0,
+        StepObjectives(10.0, 8.5, 3.0),
         delta,
         tau_min_nm=lo,
         tau_max_nm=hi,
@@ -100,9 +97,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
 
     r_rej = evaluate_trust_region_step(
         curr,
-        10.0,
-        9.7,
-        3.0,
+        StepObjectives(10.0, 9.7, 3.0),
         delta,
         tau_min_nm=lo,
         tau_max_nm=hi,
@@ -121,9 +116,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
 
     r_nan = evaluate_trust_region_step(
         curr,
-        10.0,
-        float("nan"),
-        3.0,
+        StepObjectives(10.0, float("nan"), 3.0),
         delta,
         tau_min_nm=lo,
         tau_max_nm=hi,
@@ -137,9 +130,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
 
     r_flr = evaluate_trust_region_step(
         curr,
-        10.0,
-        10.5,
-        1.0,
+        StepObjectives(10.0, 10.5, 1.0),
         delta,
         tau_min_nm=lo,
         tau_max_nm=hi,
