@@ -51,6 +51,7 @@ from scipy.spatial.transform import Rotation
 
 from src.shared.python.motion_matching.execution.downswing import condition
 from src.shared.python.motion_matching.passive_response import (
+    ROOT_DOF,
     passive_indices,
     passive_response,
 )
@@ -538,22 +539,46 @@ def _tracker_gains(settings: KineticMatchSettings) -> dict[str, Any]:
     }
 
 
+def _passive_columns(names: tuple[str, ...], native: list[str]) -> np.ndarray:
+    """Spec columns of the passive coordinates ``names``.
+
+    ``ValueError`` unless they are distinct joints of ``native``: an unknown
+    or root name must not drop out of the tracking bands unseen.
+    """
+    joints = native[ROOT_DOF:]
+    if len(set(names)) != len(names) or not set(names) <= set(joints):
+        raise ValueError(f"passive_names must be distinct spec joints, got {names}")
+    return np.array([native.index(name) for name in names], dtype=int)
+
+
+def _peak(series: np.ndarray | None, index: int | None = None) -> float | None:
+    """Maximum of ``series``, or its value at ``index``; ``None`` without one."""
+    if series is None:
+        return None
+    return float(series.max() if index is None else series[index])
+
+
 def _tracking_errors(
-    actual: np.ndarray, target: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per-frame joint (rad), pelvis translation (m) and rotation (rad) error.
+    actual: np.ndarray, target: np.ndarray, passive: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    """Per-frame joint (rad), pelvis (m, rad) and passive-joint (rad) error.
 
     Both are in spec order: root translation, root ``Rx Ry Rz`` angles, then
     the joints. The rotation error is the geodesic angle between the two
-    pelvis orientations, so equivalent angle triples score zero.
+    pelvis orientations, so equivalent angle triples score zero. The columns
+    ``passive`` (a flexible shaft) have no actuator to track with, so they
+    are left out of the joint error and returned last, ``None`` without any.
     """
     error = actual - target
-    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
+    size = np.abs(error)
+    tracked = np.setdiff1d(np.arange(ROOT_DOF, error.shape[1]), passive)
+    joint = np.max(size[:, tracked], axis=1, initial=0.0)
+    bend = np.max(size[:, passive], axis=1) if passive.size else None
     pelvis = np.linalg.norm(error[:, :3], axis=1)
     turned = Rotation.from_euler("XYZ", actual[:, 3:6])
     relative = Rotation.from_euler("XYZ", target[:, 3:6]).inv() * turned
     turn = np.atleast_1d(relative.magnitude())
-    return joint, pelvis, turn
+    return joint, pelvis, turn, bend
 
 
 def _fit_window(
@@ -563,6 +588,7 @@ def _fit_window(
     fit_times: np.ndarray,
     impact: float | None,
     settings: KineticMatchSettings,
+    passive: np.ndarray,
 ) -> dict[str, Any] | None:
     """Compare piecewise-linear trajectories at every knot through impact."""
     if impact is None:
@@ -571,14 +597,16 @@ def _fit_window(
         raise ValueError("tracked run ends before impact_time_s")
     knots = np.union1d(times[times < impact], fit_times[fit_times < impact])
     clock: np.ndarray = np.append(knots, impact)
-    joint, pelvis, turn = _tracking_errors(
+    joint, pelvis, turn, bend = _tracking_errors(
         np.column_stack([np.interp(clock, times, state) for state in actual.T]),
         np.column_stack([np.interp(clock, fit_times, target) for target in fit.T]),
+        passive,
     )
     return {
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
         "pelvis_rotation_max_rad": float(turn.max()),
+        "passive_max_abs_rad": _peak(bend),
         "within_bands": bool(
             joint.max() <= settings.tracking_joint_limit_rad
             and pelvis.max() <= settings.tracking_pelvis_limit_m
@@ -589,12 +617,13 @@ def _fit_window(
             "joint_max_abs_rad": float(joint[-1]),
             "pelvis_translation_m": float(pelvis[-1]),
             "pelvis_rotation_rad": float(turn[-1]),
+            "passive_max_abs_rad": _peak(bend, -1),
         },
     }
 
 
 def _tracking_receipt(
-    tracked: Any, settings: KineticMatchSettings, bundle: Any
+    tracked: Any, settings: KineticMatchSettings, bundle: Any, passive: np.ndarray
 ) -> dict[str, Any]:
     """Tracking error of the actual states against the kept target."""
     actual = np.asarray(tracked.reference_q, dtype=float)
@@ -609,7 +638,7 @@ def _tracking_receipt(
             for j in range(actual.shape[1])
         ]
     )
-    joint, pelvis, turn = _tracking_errors(actual, target)
+    joint, pelvis, turn, bend = _tracking_errors(actual, target, passive)
     impact_time = bundle.provenance.get("impact_time_s")
     at_impact = None
     if impact_time is not None:
@@ -619,6 +648,7 @@ def _tracking_receipt(
             "joint_max_abs_rad": float(joint[k]),
             "pelvis_translation_m": float(pelvis[k]),
             "pelvis_rotation_rad": float(turn[k]),
+            "passive_max_abs_rad": _peak(bend, k),
         }
     stride = max(1, len(times) // 200)
     reasons: list[str] = []
@@ -641,12 +671,16 @@ def _tracking_receipt(
         "joint_max_abs_rad": float(joint.max()),
         "pelvis_translation_max_m": float(pelvis.max()),
         "pelvis_rotation_max_rad": float(turn.max()),
+        "passive_max_abs_rad": _peak(bend),
         "at_impact": at_impact,
         "series": {
             "time_s": [float(t) for t in times[::stride]],
             "joint_max_abs_rad": [float(v) for v in joint[::stride]],
             "pelvis_translation_m": [float(v) for v in pelvis[::stride]],
             "pelvis_rotation_rad": [float(v) for v in turn[::stride]],
+            "passive_max_abs_rad": (
+                None if bend is None else [float(v) for v in bend[::stride]]
+            ),
         },
         "reasons": reasons,
     }
@@ -670,6 +704,21 @@ def _closure_residual_reason(value: Any, limit_m: float) -> str | None:
     return None
 
 
+def _spec_permutation(bundle: Any) -> tuple[list[str], list[int]]:
+    """Spec coordinate order and the bundle columns that put it in that order.
+
+    ``ValueError`` unless the bundle and spec name the same distinct joints.
+    """
+    native = list(getattr(bundle, "spec_order", ())) or None
+    if native is None:
+        spec = json.loads(bundle.spec_bytes)
+        native = list(spec["coordinate_order"])
+    order = list(bundle.coordinate_order)
+    if len(set(order)) != len(order) or sorted(order) != sorted(native):
+        raise ValueError("bundle and spec coordinate sets differ")
+    return native, [order.index(name) for name in native]
+
+
 def feedback_tracked_kinetic_match(
     bundle: Any,
     settings: KineticMatchSettings,
@@ -686,15 +735,11 @@ def feedback_tracked_kinetic_match(
     tracking over time and at impact, records peak effort and the closure
     residual, and labels the replay ``feedback_tracked_dynamics`` — one
     null-space solution chosen by the tracker settings, never unique.
+    ``passive_names`` are the unactuated joints (a flexible shaft): their
+    departure from the target is reported apart from the joint band.
     """
-    native = list(getattr(bundle, "spec_order", ())) or None
-    if native is None:
-        spec = json.loads(bundle.spec_bytes)
-        native = list(spec["coordinate_order"])
-    order = list(bundle.coordinate_order)
-    if len(set(order)) != len(order) or sorted(order) != sorted(native):
-        raise ValueError("bundle and spec coordinate sets differ")
-    perm = [order.index(name) for name in native]
+    native, perm = _spec_permutation(bundle)
+    passive = _passive_columns(passive_names, native)
     frames = bundle.reference_q.shape[0]
     if frames < MIN_FRAMES:
         raise ValueError(f"need at least {MIN_FRAMES} frames, got {frames}")
@@ -717,9 +762,15 @@ def feedback_tracked_kinetic_match(
     hold_s = float(getattr(tracked, "effort_hold_s", tracked.dt_s))
     if not np.isfinite(actual).all() or not np.isfinite(efforts).all():
         raise ValueError("tracked states and efforts must be finite")
-    tracking = _tracking_receipt(tracked, settings, bundle)
+    tracking = _tracking_receipt(tracked, settings, bundle, passive)
     window = _fit_window(
-        actual, np.arange(len(actual)) * tracked.dt_s, fit, times, impact, settings
+        actual,
+        np.arange(len(actual)) * tracked.dt_s,
+        fit,
+        times,
+        impact,
+        settings,
+        passive,
     )
     tracking["through_impact"] = window
     frame, column = np.unravel_index(int(np.argmax(np.abs(efforts))), efforts.shape)
