@@ -172,13 +172,17 @@ def evaluate_closes_link(
             reason_code="not_applicable",
         )
 
+    return _linkage_verdict(body_text, WAIVER_LABEL in label_tuple)
+
+
+def _linkage_verdict(body_text: str, waiver: bool) -> ClosesVerdict:
+    """Judge the closing linkage of an applicable (feat/fix) PR body."""
     normalized = _HTML_COMMENT.sub(
         "", body_text.replace("\r\n", "\n").replace("\r", "\n")
     )
     keyword_present = bool(CLOSING_KEYWORD.search(normalized))
     closing_refs = tuple(_ref_text(found) for found in CLOSING_REF.finditer(normalized))
     refs = tuple(found.group(1) for found in _REFS.finditer(normalized))
-    waiver = WAIVER_LABEL in label_tuple
     linked_issue = closing_refs[0] if len(closing_refs) == 1 else None
     if linked_issue is not None:
         return ClosesVerdict(
@@ -209,6 +213,13 @@ def evaluate_closes_link(
             keyword_present=keyword_present,
             reason_code="waiver_refs_only" if refs else "waiver_no_link",
         )
+    return _unlinked_verdict(closing_refs, refs, keyword_present)
+
+
+def _unlinked_verdict(
+    closing_refs: tuple[str, ...], refs: tuple[str, ...], keyword_present: bool
+) -> ClosesVerdict:
+    """Explain why a feat/fix body without exactly one link is refused."""
     if closing_refs:
         return ClosesVerdict(
             False,
@@ -255,7 +266,6 @@ def evaluate_closes_link(
         closing_refs=closing_refs,
         refs=refs,
         keyword_present=keyword_present,
-        linked_issue=linked_issue,
         reason_code="no_keyword_no_linkage",
     )
 
