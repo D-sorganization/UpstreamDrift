@@ -17,11 +17,11 @@ PIP_PIN_RE = re.compile(r"\bpip==([0-9][0-9.]+)")
 
 # Hard-required engines that Dockerfile.heavy_test must never install masked.
 OPTIONAL_ENGINE_PACKAGES = ("PyQt6", "drake", "opensim", "myosuite")
-# Dispositions after ``||`` that still fail the layer (mirror of the accepted
-# maturin ``|| exit 1`` shape in dockerfile_maturin_loop_failures).
-FAIL_CLOSED_DISPOSITIONS = frozenset({"exit", "false", "return"})
 _PIP_INSTALL_RE = re.compile(r"\bpip3?\s+install\b")
 _LINE_CONTINUATION_RE = re.compile(r"\\\r?\n[ \t]*")
+# Whitespace inside an extra bracket is shell-irrelevant: ``.[dev, test]`` is
+# one token once quoted, so drop it before word splitting.
+_EXTRA_BRACKET_RE = re.compile(r"\[([^\]]*)\]")
 # A pip target rooted at this checkout, with or without extras: ``.``, ``./``,
 # ``.[dev]``, ``./[dev,test]``.
 _PROJECT_TARGET_RE = re.compile(r"^\./?(\[[^\]]+\])?$")
@@ -350,12 +350,47 @@ def _run_bodies(dockerfile: str) -> list[str]:
     return [m.group(1) for m in re.finditer(r"(?im)^\s*RUN\s+(.*)$", joined)]
 
 
+def _always_fails(disposition: str) -> bool:
+    """True when a ``||`` right-hand side cannot exit 0.
+
+    Pre: disposition is one unquoted shell segment.
+    Post: only simple dispositions are proven (`exit`/`return` with no status or
+    a non-zero one, `false`, `true`, optionally negated by leading ``!``);
+    anything else returns False and is therefore treated as masking. So
+    ``exit 0``, ``return 0`` and ``! false`` are not fail-closed.
+    """
+    tokens = disposition.split()
+    negated = False
+    while tokens and tokens[0] == "!":
+        negated = not negated
+        tokens.pop(0)
+    if not tokens:
+        return False
+    command, *args = tokens
+    if command in ("exit", "return"):
+        if not args:
+            fails = True
+        else:
+            try:
+                fails = int(args[0]) != 0
+            except ValueError:
+                return False
+    elif command == "false":
+        fails = True
+    elif command == "true":
+        fails = False
+    else:
+        return False
+    return fails != negated
+
+
 def _masked_or_lists(body: str) -> list[tuple[str, str]]:
     """(left side, disposition) pairs whose ``||`` can swallow a failure.
 
     A ``;``-delimited chunk ``a || b`` exits 0 whenever b does, so a failed
-    install on the left of ``||`` is masked unless b always fails
-    (``exit``/``false``/``return``). Pre: body is one RUN instruction shell.
+    install on the left of ``||`` is masked unless b always fails (see
+    `_always_fails`; ``exit``/``false``/``return`` alone, not ``exit 0``).
+    Pre: body is one RUN instruction shell.
     """
     pairs: list[tuple[str, str]] = []
     for chunk in re.split(r"[;\n]", body):
@@ -364,8 +399,7 @@ def _masked_or_lists(body: str) -> list[tuple[str, str]]:
             continue
         for index in range(1, len(segments)):
             disposition = _unquote(segments[index]).strip()
-            first_word = disposition.lstrip("! ").split()[:1]
-            if first_word and first_word[0] in FAIL_CLOSED_DISPOSITIONS:
+            if _always_fails(disposition):
                 continue
             pairs.append(("||".join(segments[:index]), disposition))
     return pairs
@@ -374,20 +408,28 @@ def _masked_or_lists(body: str) -> list[tuple[str, str]]:
 def _project_targets(command: str) -> list[str]:
     """Pip install targets in one simple command that resolve to this checkout.
 
-    Post: ``-e``/``--editable`` flag order and extra brackets are accepted in any
-    arrangement; only ``.``/``./`` roots are returned, so ``/wheels/*.whl`` and
-    ``./vendor/...`` targets are not project installs.
+    Post: ``-e``/``--editable`` flag order, the ``--editable=`` form and extra
+    brackets (even spaced, ``".[dev, test]"``) are accepted in any arrangement;
+    a trailing flag yields no target; only ``.``/``./`` roots are returned, so
+    ``/wheels/*.whl`` and ``./vendor/...`` targets are not project installs.
     """
     if not _PIP_INSTALL_RE.search(command):
         return []
-    tokens = _unquote(command).split()
+    unquoted = _unquote(command)
+    collapsed = _EXTRA_BRACKET_RE.sub(
+        lambda match: "[" + re.sub(r"\s+", "", match.group(1)) + "]", unquoted
+    )
+    tokens = collapsed.split()
     targets: list[str] = []
     for index, token in enumerate(tokens):
-        value = tokens[index + 1] if token in ("-e", "--editable") else token
-        if token in ("-e", "--editable") and (
-            index + 1 >= len(tokens) or value.startswith("-")
-        ):
-            continue
+        if token in ("-e", "--editable"):
+            if index + 1 >= len(tokens) or tokens[index + 1].startswith("-"):
+                continue
+            value = tokens[index + 1]
+        elif token.startswith("--editable="):
+            value = token.partition("=")[2]
+        else:
+            value = token
         if _PROJECT_TARGET_RE.match(value):
             targets.append(value)
     return sorted(set(targets))
