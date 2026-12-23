@@ -513,3 +513,80 @@ def test_t30_large_cancelling_tau_particular_reconstructs_zero_target() -> None:
         )
     )
     assert np.max(np.abs(res.tau_opt)) <= 1e-6
+
+
+def test_t31_feasible_problem_is_not_rejected_by_the_active_set_qp() -> None:
+    # Exact-head review at 70df613d: [0, 4, 2, 2] is in-box and satisfies
+    # B @ x == 0, yet the solver raised ZvcfSolverConvergenceError. The
+    # active-set loop stalled at the optimum: the blocking constraint was
+    # linearly dependent on the working set, so no step was ever taken.
+    b_mat = _a([[-1.0, 1.0, -3.0, 1.0]])
+    prob = ZvcfNullspaceProblem(
+        np.eye(1),
+        b_mat,
+        np.zeros((0, 1)),
+        np.zeros(1),
+        np.zeros(4),
+        np.eye(4),
+        np.zeros(4),
+        _a([-2.0, 4.0, 2.0, 1.0]),
+        _a([0.0, 4.0, 3.0, 3.0]),
+    )
+    res = optimize_zvcf_nullspace(prob)
+    assert np.all(res.tau_opt >= prob.tau_min - 1e-9) and np.all(
+        res.tau_opt <= prob.tau_max + 1e-9
+    )
+    assert np.max(np.abs(b_mat @ res.tau_opt)) <= 1e-12
+    # The returned torque is a genuine optimum: no feasible null-space
+    # torque nearby (the witness) has a smaller objective.
+    witness_obj = 0.5 * float(np.sum(_a([0.0, 4.0, 2.0, 2.0]) ** 2))
+    assert res.objective_value <= witness_obj + 1e-12
+
+
+def test_t32_randomized_feasible_by_construction_problems_all_solve() -> None:
+    # Exact-head review at 70df613d: a randomized sweep built around a
+    # known in-box, ZVCF-consistent witness produced many spurious
+    # ZvcfInfeasibleBoundsError rejections (the 800-sweep cyclic search
+    # in _find_z does not converge for narrow boxes). Every problem here
+    # is feasible by construction, so any typed rejection is a defect.
+    rng = np.random.default_rng(17137)
+    solved = 0
+    for _ in range(150):
+        nv = int(rng.integers(2, 6))
+        nc = int(rng.integers(0, nv))
+        nu = int(rng.integers(nv + 1, nv + 9))
+        m_mat = np.eye(nv)
+        b_mat = rng.standard_normal((nv, nu))
+        j_c = rng.standard_normal((nc, nv)) if nc else np.zeros((0, nv))
+        basis = compute_zvcf_nullspace_basis(m_mat=m_mat, b_mat=b_mat, j_c=j_c)
+        if basis.nullity == 0:
+            continue
+        n = basis.null_basis
+        tp = n @ (rng.standard_normal(basis.nullity) * 2.0)
+        witness = tp + n @ rng.standard_normal(basis.nullity)
+        scale_t = max(float(np.max(np.abs(witness))), 1e-9)
+        recon = basis.a_op @ tp
+        if float(np.max(np.abs(recon))) > zno._eq_tol(
+            1e-10, basis.a_op, (recon, np.zeros(nv)), tp
+        ):
+            continue  # ill-conditioned draw: tp itself fails reconstruction
+        margin = float(rng.choice([0.02, 0.05, 0.1, 0.3]))
+        half = margin * scale_t * rng.uniform(0.3, 1.0, size=nu)
+        tmin, tmax = witness - half, witness + half
+        prob = ZvcfNullspaceProblem(
+            m_mat,
+            b_mat,
+            j_c,
+            np.zeros(nv),
+            tp,
+            np.eye(nu),
+            rng.standard_normal(nu) * scale_t,
+            tmin,
+            tmax,
+        )
+        res = optimize_zvcf_nullspace(prob)
+        solved += 1
+        assert np.all(res.tau_opt >= tmin - 1e-9 * scale_t)
+        assert np.all(res.tau_opt <= tmax + 1e-9 * scale_t)
+        assert float(np.max(np.abs(basis.a_op @ res.tau_opt))) <= 1e-9 * scale_t
+    assert solved >= 100

@@ -174,18 +174,16 @@ def compute_zvcf_nullspace_basis(
     return ZvcfNullspaceBasis(a_op, n_mat, s, rank, nu - rank)
 
 
-def _find_z(
-    n: np.ndarray, lb: np.ndarray, ub: np.ndarray, z0: np.ndarray
-) -> np.ndarray:
+def _cyclic_feasible(
+    n: np.ndarray,
+    lb: np.ndarray,
+    ub: np.ndarray,
+    z0: np.ndarray,
+    scale: float,
+) -> np.ndarray | None:
     nu, k = n.shape
     nsq = np.sum(n * n, axis=1)
-    bound_tol = 1e-12 * _mag(lb, ub, z0)
-    if np.any((nsq <= 1e-24) & ((lb > bound_tol) | (ub < -bound_tol))):
-        raise ZvcfInfeasibleBoundsError("Fixed actuator row violates bounds")
     z, incs = z0.copy(), np.zeros((nu, k))
-    # A zero-width box at the particular torque has lb = ub = 0, so the start
-    # point must anchor the scale or roundoff in ``nz`` is never acceptable.
-    scale = _mag(lb, ub, z0)
     for _ in range(800):
         for i in range(nu):
             if nsq[i] > 1e-24:
@@ -196,6 +194,64 @@ def _find_z(
         nz = n @ z
         if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-11 * max(scale, _mag(nz)):
             return z
+    return None
+
+
+def _lp_feasible(
+    n: np.ndarray, lb: np.ndarray, ub: np.ndarray, scale: float
+) -> np.ndarray | None:
+    """Phase-1 LP feasibility point for ``lb <= n z <= ub`` (HiGHS).
+
+    Cyclic projections converge only linearly and stall on narrow boxes,
+    falsely reporting infeasibility. The LP decides feasibility exactly
+    (in scaled variables, so extreme torque scales stay well conditioned);
+    its point is then polished by the cyclic sweeps. Returns ``None``
+    only when the LP proves the box empty.
+    """
+    from scipy.optimize import linprog
+
+    s = scale if scale > 0.0 else 1.0
+    res = linprog(
+        np.zeros(n.shape[1]),
+        A_ub=np.vstack([n, -n]),
+        b_ub=np.concatenate([ub, -lb]) / s,
+        bounds=(None, None),
+        method="highs",
+        options={
+            "primal_feasibility_tolerance": 1e-10,
+            "dual_feasibility_tolerance": 1e-10,
+        },
+    )
+    if res.status == 2:
+        return None
+    if res.status != 0 or res.x is None:
+        raise ZvcfSolverConvergenceError(f"Feasibility LP failed: {res.message}")
+    return s * np.asarray(res.x, dtype=np.float64)
+
+
+def _find_z(
+    n: np.ndarray, lb: np.ndarray, ub: np.ndarray, z0: np.ndarray
+) -> np.ndarray:
+    nu, k = n.shape
+    nsq = np.sum(n * n, axis=1)
+    bound_tol = 1e-12 * _mag(lb, ub, z0)
+    if np.any((nsq <= 1e-24) & ((lb > bound_tol) | (ub < -bound_tol))):
+        raise ZvcfInfeasibleBoundsError("Fixed actuator row violates bounds")
+    # A zero-width box at the particular torque has lb = ub = 0, so the start
+    # point must anchor the scale or roundoff in ``nz`` is never acceptable.
+    scale = _mag(lb, ub, z0)
+    z = _cyclic_feasible(n, lb, ub, z0, scale)
+    if z is not None:
+        return z
+    z_lp = _lp_feasible(n, lb, ub, scale)
+    if z_lp is None:
+        raise ZvcfInfeasibleBoundsError("No ZVCF-consistent torque satisfies bounds")
+    z = _cyclic_feasible(n, lb, ub, z_lp, scale)
+    if z is not None:
+        return z
+    nz = n @ z_lp
+    if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-11 * max(scale, _mag(nz)):
+        return z_lp
     raise ZvcfInfeasibleBoundsError("No ZVCF-consistent torque satisfies bounds")
 
 
@@ -215,6 +271,7 @@ def _box_qp(
     nd, neq, m = q.shape[0], a_eq.shape[0], a_in.shape[0]
     x, ops = x0.copy(), 0
     w: list[int] = []
+    seen: set[tuple[tuple[int, ...], bytes]] = set()
     for _ in range(max(40, 3 * m) if max_iter is None else max_iter):
         a_w = a_in[w] if w else np.zeros((0, nd))
         a_c = np.vstack([a_eq, a_w]) if neq + len(w) else np.zeros((0, nd))
@@ -245,9 +302,32 @@ def _box_qp(
             if float(steps[cand]) < 1.0:
                 alpha, blk = float(steps[cand]), cand
         x = x + alpha * d
+        added = False
         if blk >= 0:
             if np.linalg.matrix_rank(np.vstack([a_c, a_in[blk : blk + 1]])) > nc:
                 w.append(blk)
+                added = True
+        if blk < 0 or added:
+            seen.discard((tuple(w), x.tobytes()))
+            continue
+        # Degenerate stall: the blocking constraint is linearly dependent
+        # on the working set, so it cannot be added and alpha == 0 repeats
+        # forever (exact-head review at 70df613d). The iterate may already
+        # be the optimum -- accept it only through the same KKT gate used
+        # at stationarity; otherwise drop the least-favourable working
+        # constraint (smallest multiplier) to break the cycle.
+        try:
+            _check_kkt(q, g, a_eq, a_c, (a_in, b_in), (x, x0), sol[nd:], scale)
+            return x, ops
+        except ZvcfSolverConvergenceError:
+            pass
+        state = (tuple(w), x.tobytes())
+        if state in seen or not w:
+            raise ZvcfSolverConvergenceError(
+                "Active-set QP stalled on a dependent blocking constraint"
+            )
+        seen.add(state)
+        w.pop(int(np.argmin(mu)))
     raise ZvcfSolverConvergenceError("Active-set QP exhausted its iteration budget")
 
 
