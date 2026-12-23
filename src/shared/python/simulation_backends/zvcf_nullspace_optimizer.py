@@ -129,6 +129,19 @@ def _mag(*arrs: object) -> float:
     return scale
 
 
+def _eq_tol(
+    rel: float, a_op: np.ndarray, sides: tuple[np.ndarray, ...], *taus: np.ndarray
+) -> float:
+    """Equality tolerance: ``rel`` of the two sides, floored at roundoff.
+
+    A zero target makes both sides pure roundoff, so a purely relative test
+    would reject valid solutions; the floor is the rounding error of ``A tau``.
+    """
+    norm = float(np.linalg.norm(a_op, np.inf)) if a_op.size else 0.0
+    floor = 64.0 * float(np.finfo(np.float64).eps) * norm * _mag(*taus)
+    return max(rel * _mag(*sides), floor)
+
+
 def compute_zvcf_nullspace_basis(
     *, m_mat: np.ndarray, b_mat: np.ndarray, j_c: np.ndarray, rcond: float = 1e-11
 ) -> ZvcfNullspaceBasis:
@@ -253,8 +266,8 @@ def _check_kkt(
     x, x0 = iterate
     if float(np.max(a_in @ x - b_in)) > 1e-9 * max(scale, _mag(b_in, a_in @ x)):
         raise ZvcfSolverConvergenceError("Active-set result violates the box")
-    if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > 1e-9 * _mag(
-        a_eq @ x, a_eq @ x0
+    if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > _eq_tol(
+        1e-9, a_eq, (a_eq @ x, a_eq @ x0), x, x0
     ):
         raise ZvcfSolverConvergenceError("Active-set result left the equality set")
     stationarity = float(np.max(np.abs(q @ x + g + a_c.T @ lam), initial=0.0))
@@ -272,7 +285,9 @@ def _pinned_coords(
     projection misses the pin; raises if the pin violates the ZVCF equality.
     """
     recon = basis.a_op @ pin
-    if float(np.max(np.abs(recon - a_zvcf))) > 1e-10 * _mag(recon, a_zvcf):
+    if float(np.max(np.abs(recon - a_zvcf))) > _eq_tol(
+        1e-10, basis.a_op, (recon, a_zvcf), pin, tp
+    ):
         raise ZvcfInfeasibleBoundsError("Pinned torque violates the ZVCF equality")
     n = basis.null_basis
     z = n.T @ (pin - tp)
@@ -298,7 +313,9 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
     if not np.all(tmin <= tmax):
         raise _Err("tau_min must be <= tau_max elementwise")
     recon = basis.a_op @ tp
-    if float(np.max(np.abs(recon - a_zvcf))) > 1e-10 * _mag(recon, a_zvcf):
+    if float(np.max(np.abs(recon - a_zvcf))) > _eq_tol(
+        1e-10, basis.a_op, (recon, a_zvcf), tp
+    ):
         raise _Err("tau_particular does not reconstruct a_zvcf within 1e-10 relative")
     k = basis.nullity
     if k == 0:
@@ -335,7 +352,9 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
     obj = float(0.5 * (df @ w @ df))
     a_tau = basis.a_op @ tau_opt
     res = float(np.max(np.abs(a_tau - a_zvcf)))
-    if not np.isfinite(tau_opt).all() or res > 1e-11 * _mag(a_tau, a_zvcf):
+    if not np.isfinite(tau_opt).all() or res > _eq_tol(
+        1e-11, basis.a_op, (a_tau, a_zvcf), tau_opt, tp, tpr
+    ):
         raise _Err("Postcondition failed: ZVCF relative residual exceeded 1e-11")
     box_tol = 1e-9 * _mag(tau_opt, tmin, tmax)
     if np.any(tau_opt < tmin - box_tol) or np.any(tau_opt > tmax + box_tol):
@@ -377,7 +396,7 @@ def benchmark_nullspace_vs_full_solver(
     res_f = float(np.max(np.abs(a_f - a_zvcf)))
     f_box_tol = 1e-9 * _mag(tau_f, tmin, tmax)
     if (
-        res_f > 1e-11 * _mag(a_f, a_zvcf)
+        res_f > _eq_tol(1e-11, basis.a_op, (a_f, a_zvcf), tau_f, tpr)
         or np.any(tau_f < tmin - f_box_tol)
         or np.any(tau_f > tmax + f_box_tol)
     ):

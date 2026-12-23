@@ -408,3 +408,89 @@ def test_t24_fully_pinned_box_recovers_the_unique_feasible_torque(
                 tau_max=np.zeros(4),
             )
         )
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
+def test_t25_zero_zvcf_target_is_accepted(scale: float) -> None:
+    # Both residual sides are pure roundoff for a zero target; a purely
+    # relative postcondition rejected this valid problem.
+    prob = _prob(
+        a_zvcf=np.zeros(2),
+        tau_particular=np.zeros(4),
+        tau_prior=_a([1.0, 2.0, 3.0, 4.0]) * scale,
+        tau_min=np.full(4, -20.0) * scale,
+        tau_max=np.full(4, 20.0) * scale,
+    )
+    res = optimize_zvcf_nullspace(prob)
+    a_op = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J).a_op
+    assert np.max(np.abs(a_op @ res.tau_opt)) <= 1e-12 * scale
+    # A nonzero null-space particular torque also reconstructs the zero target.
+    null_tp = np.array(res.tau_opt, copy=True)
+    again = optimize_zvcf_nullspace(replace(prob, tau_particular=null_tp))
+    assert np.max(np.abs(again.tau_opt - res.tau_opt)) <= 1e-12 * scale
+    pinned = optimize_zvcf_nullspace(
+        replace(prob, tau_min=null_tp.copy(), tau_max=null_tp.copy())
+    )
+    assert np.max(np.abs(pinned.tau_opt - null_tp)) <= 1e-12 * scale
+    report = benchmark_nullspace_vs_full_solver(prob, n_repeats=1)
+    assert report.max_tau_diff_inf <= 1e-10 * scale
+
+
+def test_t26_fully_pinned_box_never_enters_the_iterative_solvers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _forbidden(*args: object, **kw: object) -> None:
+        raise AssertionError("pinned box must be recovered by projection")
+
+    monkeypatch.setattr(zno, "_find_z", _forbidden)
+    monkeypatch.setattr(zno, "_box_qp", _forbidden)
+    res = optimize_zvcf_nullspace(_prob(tau_min=_TP.copy(), tau_max=_TP.copy()))
+    assert res.is_box_active
+    assert np.max(np.abs(res.tau_opt - _TP)) <= 1e-12
+
+
+def test_t27_equality_guards_report_their_own_failure() -> None:
+    with pytest.raises(ZvcfInfeasibleBoundsError, match="Pinned torque violates"):
+        optimize_zvcf_nullspace(_prob(tau_min=np.zeros(4), tau_max=np.zeros(4)))
+    with pytest.raises(ZvcfNullspaceContractError, match="does not reconstruct"):
+        optimize_zvcf_nullspace(_prob(tau_particular=np.zeros(4)))
+
+
+def test_t28_bound_guards_for_zero_nullity_and_fixed_actuator_rows() -> None:
+    one, zero = _a([[1.0]]), _a([0.0])
+    determined = ZvcfNullspaceProblem(
+        2 * one,
+        one,
+        np.zeros((0, 1)),
+        _a([3.0]),
+        _a([6.0]),
+        one,
+        zero,
+        _a([-1.0]),
+        _a([1.0]),
+    )
+    with pytest.raises(ZvcfInfeasibleBoundsError, match="Zero-nullity"):
+        optimize_zvcf_nullspace(determined)
+    # Actuator 0 has no null-space freedom; actuators 1 and 2 are redundant.
+    fixed_row = _prob(
+        b_mat=_a([[1.0, 0.0, 0.0], [0.0, 1.0, 1.0]]),
+        j_c=np.zeros((0, 2)),
+        a_zvcf=_a([1.5, 0.0]),
+        tau_particular=_a([3.0, 0.0, 0.0]),
+        weight_mat=np.eye(3),
+        tau_prior=np.zeros(3),
+        tau_min=np.full(3, -1.0),
+        tau_max=np.full(3, 1.0),
+    )
+    with pytest.raises(ZvcfInfeasibleBoundsError, match="Fixed actuator row"):
+        optimize_zvcf_nullspace(fixed_row)
+
+
+def test_t29_condition_number_and_matrix_shape_guards() -> None:
+    with pytest.raises(ZvcfNullspaceContractError, match="condition number"):
+        optimize_zvcf_nullspace(_prob(weight_mat=np.diag(_a([1.0, 1.0, 1.0, 1e13]))))
+    with pytest.raises(ZvcfNullspaceContractError, match="b_mat must have shape"):
+        compute_zvcf_nullspace_basis(m_mat=_M, b_mat=np.ones((3, 2)), j_c=_J)
+    for bad_j in (np.ones((1, 3)), np.ones((3, 2))):
+        with pytest.raises(ZvcfNullspaceContractError, match="j_c must have shape"):
+            compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=bad_j)
