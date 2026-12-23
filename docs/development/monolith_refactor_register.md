@@ -109,6 +109,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1036 | `src/tools/bunker_shot_gui/report.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
+| 1023 | `src/shared/python/workspace/necromatcher_roster_replay_readiness.py` |
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
 | 1021 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1021 | `src/tools/bunker_shot_gui/slices.py` |
@@ -166,7 +167,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 939 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py` |
 | 938 | `src/robotics/control/whole_body/wbc_controller.py` |
 | 936 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
-| 934 | `src/shared/python/motion_matching/club_shaft_chain.py` |
+| 935 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
 | 928 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
