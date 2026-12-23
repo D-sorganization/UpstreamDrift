@@ -17,11 +17,11 @@ _Z2, _Z3 = np.zeros((10, 2)), np.zeros((10, 3, 3))
 _T = np.linspace(0.0, 0.9, 10)
 
 
-def _anc(tip=H_TIP, idx=3, model=H1):  # type: ignore[no-untyped-def]
+def _anc(tip=H_TIP, idx=3, model=H1):
     return g.LineageChainAnchorV1(model, H1, H1, tip, idx)
 
 
-def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True, idx=3, eng="drake"):  # type: ignore[no-untyped-def]
+def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True, idx=3, eng="drake"):
     return g.BoundedTorqueSummaryV1(
         ok,
         tot,
@@ -35,17 +35,17 @@ def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True, idx=3, eng="drake"):  # typ
     )
 
 
-def _sub(eng, q=_Z2, p=_Z3, rmse=0.01, anc=None, t=_T):  # type: ignore[no-untyped-def]
+def _sub(eng, q=_Z2, p=_Z3, rmse=0.01, anc=None, t=_T):
     return g.EngineFitSubmissionV1(eng, "z_up_rh", "SI", t, q, p, rmse, anc or _anc())
 
 
-def _eval(ref, cand, tau=None, slices=()):  # type: ignore[no-untyped-def]
+def _eval(ref, cand, tau=None, slices=()):
     return g.evaluate_lineage_parity_admission(
         ref, cand, tau or _tau(), H_TIP, 3, quat_wxyz_slices=slices
     )
 
 
-def _receipt(**kw):  # type: ignore[no-untyped-def]
+def _receipt(**kw):
     base = {
         "admitted": True,
         "reason_codes": (),
@@ -153,7 +153,7 @@ def test_evaluate_rejects_wrong_argument_types() -> None:
         g.evaluate_lineage_parity_admission(sub, _sub("drake"), None, H_TIP, 3)  # type: ignore[arg-type]
 
 
-def _reasons(ref, cand, tau=None):  # type: ignore[no-untyped-def]
+def _reasons(ref, cand, tau=None):
     return set(_eval(ref, cand, tau).reason_codes)
 
 
@@ -170,7 +170,7 @@ TRUNC = {"TORQUE_GATE_FRAME_TRUNCATION_16812"}
         (_anc(tip="9" * 64), None),
     ],
 )
-def test_each_lineage_mismatch_alone_is_stale(cand_anc, ref_anc) -> None:  # type: ignore[no-untyped-def]
+def test_each_lineage_mismatch_alone_is_stale(cand_anc, ref_anc) -> None:
     assert _reasons(_sub("mujoco", anc=ref_anc), _sub("drake", anc=cand_anc)) == STALE
 
 
@@ -208,7 +208,7 @@ def test_q_rms_and_q_inf_ceilings_are_isolated() -> None:
         (_tau(10, 9), TRUNC),
     ],
 )
-def test_each_torque_defect_alone(tau, expected) -> None:  # type: ignore[no-untyped-def]
+def test_each_torque_defect_alone(tau, expected) -> None:
     assert _reasons(_sub("mujoco"), _sub("drake"), tau) == expected
 
 

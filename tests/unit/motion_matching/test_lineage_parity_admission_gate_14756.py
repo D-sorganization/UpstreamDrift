@@ -16,11 +16,11 @@ _Z2, _Z3 = np.zeros((10, 2), dtype=np.float64), np.zeros((10, 3, 3), dtype=np.fl
 _Q1 = np.full((10, 2), 0.01, dtype=np.float64)
 
 
-def _anc(tip=H_TIP, idx=3):  # type: ignore[no-untyped-def]
+def _anc(tip=H_TIP, idx=3):
     return g.LineageChainAnchorV1(H1, H1, H1, tip, idx)
 
 
-def _tau(tot=10, ev=10, cap=None, err=4e-4):  # type: ignore[no-untyped-def]
+def _tau(tot=10, ev=10, cap=None, err=4e-4):
     return g.BoundedTorqueSummaryV1(
         True,
         tot,
@@ -34,12 +34,12 @@ def _tau(tot=10, ev=10, cap=None, err=4e-4):  # type: ignore[no-untyped-def]
     )
 
 
-def _sub(eng, q, p, rmse=0.01, anc=None):  # type: ignore[no-untyped-def]
+def _sub(eng, q, p, rmse=0.01, anc=None):
     t = np.linspace(0.0, 0.9, q.shape[0], dtype=np.float64)
     return g.EngineFitSubmissionV1(eng, "z_up_rh", "SI", t, q, p, rmse, anc or _anc())
 
 
-def _eval(ref, cand, tau=None):  # type: ignore[no-untyped-def]
+def _eval(ref, cand, tau=None):
     return g.evaluate_lineage_parity_admission(ref, cand, tau or _tau(), H_TIP, 3)
 
 
@@ -101,7 +101,7 @@ def test_tv05_pre_coercion_rejects_bool_nan_inf_and_preserves_caller_buffers(
     bad: object,
 ) -> None:
     with pytest.raises((TypeError, g.LineageAdmissionContractError)):
-        _tau(err=bad)  # type: ignore[arg-type]
+        _tau(err=bad)
     q_raw = np.linspace(0.0, 0.02, 20, dtype=np.float64).reshape(10, 2)
     q_snap, sub = q_raw.copy(), _sub("mujoco", q_raw, _Z3)
     with pytest.raises(ValueError):

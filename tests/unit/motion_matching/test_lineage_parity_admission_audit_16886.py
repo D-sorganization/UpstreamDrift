@@ -15,11 +15,11 @@ pytestmark = pytest.mark.unit
 H1, H_TIP, H_TAU = "1" * 64, "a" * 64, "5" * 64
 
 
-def _anc(tip=H_TIP, idx=1, model=H1):  # type: ignore[no-untyped-def]
+def _anc(tip=H_TIP, idx=1, model=H1):
     return g.LineageChainAnchorV1(model, H1, H1, tip, idx)
 
 
-def _tau(tot=4, ev=4, cap=None, err=1e-4, tip=H_TIP, idx=1, eng="drake"):  # type: ignore[no-untyped-def]
+def _tau(tot=4, ev=4, cap=None, err=1e-4, tip=H_TIP, idx=1, eng="drake"):
     return g.BoundedTorqueSummaryV1(
         True,
         tot,
@@ -33,7 +33,7 @@ def _tau(tot=4, ev=4, cap=None, err=1e-4, tip=H_TIP, idx=1, eng="drake"):  # typ
     )
 
 
-def _sub(eng, q, p=None, anc=None, t=None, rmse=0.01):  # type: ignore[no-untyped-def]
+def _sub(eng, q, p=None, anc=None, t=None, rmse=0.01):
     n = q.shape[0]
     if t is None:
         t = np.linspace(0.0, 0.03, n)
@@ -42,7 +42,7 @@ def _sub(eng, q, p=None, anc=None, t=None, rmse=0.01):  # type: ignore[no-untype
     return g.EngineFitSubmissionV1(eng, "z_up_rh", "SI", t, q, p, rmse, anc or _anc())
 
 
-def _eval(ref, cand, tau=None, slices=()):  # type: ignore[no-untyped-def]
+def _eval(ref, cand, tau=None, slices=()):
     return g.evaluate_lineage_parity_admission(
         ref, cand, tau or _tau(), H_TIP, 1, quat_wxyz_slices=slices
     )
@@ -90,7 +90,7 @@ def test_rejects_newline_smuggled_empty_sha256() -> None:
             )
 
 
-def _receipt(**kw):  # type: ignore[no-untyped-def]
+def _receipt(**kw):
     base = {
         "admitted": True,
         "reason_codes": (),
@@ -161,7 +161,7 @@ def test_quat_unit_norm_and_geodesic_angle_gate() -> None:
         (0.0, g.LineageAdmissionContractError),
     ],
 )
-def test_compute_pairwise_metrics_max_skew_hygiene(bad, exc) -> None:  # type: ignore[no-untyped-def]
+def test_compute_pairwise_metrics_max_skew_hygiene(bad, exc) -> None:
     q = np.zeros((4, 2))
     with pytest.raises(exc):
         _sub("drake", q).compute_pairwise_metrics(_sub("mujoco", q), max_skew_s=bad)
@@ -227,4 +227,4 @@ def test_terminal_time_window_and_torque_cap_and_bad_slice() -> None:
             engine_id="drake",
         )
     with pytest.raises(g.LineageAdmissionContextError):
-        g._check_quat_slices((("bad", 4), (0, 4)), 8)  # type: ignore[arg-type]
+        g._check_quat_slices((("bad", 4), (0, 4)), 8)
