@@ -256,6 +256,7 @@ class StepScheduleTelemetryReport:
     stopping_reason: str | None
     stopping_binding_joints: tuple[BindingJointMargin, ...]
     tolerances: GateTolerances
+    joint_names: tuple[str, ...]
     limits: JointLimits = field(compare=False)  # arrays: the receipt compares them
     theta_fit_nm: np.ndarray = field(compare=False)
     receipt_sha256: str
@@ -296,7 +297,11 @@ class StepScheduleTelemetryReport:
             raise TypeError("tolerances must be GateTolerances")
         if not isinstance(self.limits, JointLimits):
             raise TypeError("limits must be JointLimits")
+        joints = _joints(self.joint_names)
+        object.__setattr__(self, "joint_names", joints)
         theta_fit = _array("theta_fit_nm", self.theta_fit_nm, 1)
+        if theta_fit.shape != (len(joints),):
+            _fail("theta_fit_nm shape must match joint count", theta_fit.shape)
         bounds = _b4(
             self.limits.q_min_rad,
             self.limits.q_max_rad,
@@ -505,6 +510,7 @@ def _payload(r: StepScheduleTelemetryReport) -> dict[str, object]:
     return {
         "accepted_steps": [_sdict(s) for s in r.accepted_steps],
         "frame_id": r.frame_id,
+        "joint_names": list(r.joint_names),
         "joint_limits": {
             k: getattr(r.limits, k).tolist() for k in JointLimits.__slots__
         },
@@ -604,7 +610,8 @@ def build_step_schedule_telemetry_report(
     An empty candidate sequence is refused. The target is reached only by an
     accepted 125 mph rung; ``speed_tol_mps`` never lowers that target, so a
     schedule ending below it records ``SCHEDULE_EXHAUSTED_BELOW_TARGET``. The
-    report and receipt carry the tolerances, joint limits and ``theta_fit_nm``.
+    report and receipt carry the tolerances, joint limits, ``theta_fit_nm`` and
+    the ordered ``joint_names`` those numbers are sealed against.
     """
     if (
         not isinstance(run_id, str)
@@ -669,6 +676,7 @@ def build_step_schedule_telemetry_report(
         stopping_reason=stopping_reason,
         stopping_binding_joints=stopping,
         tolerances=tols,
+        joint_names=joints,
         limits=limits,
         theta_fit_nm=theta_fit,
         receipt_sha256=EMPTY_SHA256,

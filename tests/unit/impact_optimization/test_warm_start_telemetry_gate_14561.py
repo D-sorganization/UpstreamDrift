@@ -442,3 +442,48 @@ def test_ztcf_zvcf_arrays_must_match_the_joint_count(length: int) -> None:
     )
     with pytest.raises(WarmStartTelemetryContractError):
         _report((cand,))
+
+
+@pytest.mark.parametrize(
+    "joint_names",
+    [("lead_wrist", "wrist_x"), ("lumbar_rot", "lead_wrist")],
+    ids=["renamed", "swapped"],
+)
+def test_joint_names_are_sealed_by_the_receipt(joint_names: tuple[str, ...]) -> None:
+    """A rename or an adjacent swap re-assigns every limit, so it must reseal."""
+    assert _criteria_receipt(joint_names=joint_names) != _criteria_receipt()
+
+
+def _sealed_joint_report():  # type: ignore[no-untyped-def]
+    return build_step_schedule_telemetry_report(
+        run_id="show_c5_joint_seal",
+        joint_names=J,
+        theta_fit_nm=FIT,
+        limits=JointLimits(QMIN, QMAX, TMIN, TMAX),
+        candidates=_ladder(125.0),
+    )
+
+
+def test_report_carries_the_ordered_joint_names() -> None:
+    report = _sealed_joint_report()
+    assert report.joint_names == J
+    assert verify_telemetry_receipt_sha256(report) is True
+
+
+def test_swapping_joint_names_after_sealing_breaks_the_receipt() -> None:
+    report = _sealed_joint_report()
+    swapped = replace(report, joint_names=(J[1], J[0]))
+    assert swapped.receipt_sha256 == report.receipt_sha256
+    assert verify_telemetry_receipt_sha256(swapped) is False
+
+
+@pytest.mark.parametrize(
+    "joint_names",
+    [(), ("lead_wrist",), ("lead_wrist", ""), ("lead_wrist", "lead_wrist")],
+    ids=["empty", "short", "blank-name", "duplicate"],
+)
+def test_report_refuses_joint_lists_the_gate_guard_rejects(
+    joint_names: tuple[str, ...],
+) -> None:
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(_sealed_joint_report(), joint_names=joint_names)
