@@ -208,3 +208,36 @@ def test_tv15_frequency_floor_breaches_parity_at_4_percent_stiffness() -> None:
         "damped_mode_2_rel_err",
         "param_identity_err",
     ]
+
+
+@pytest.mark.parametrize(
+    ("exported", "rewrite"),
+    [
+        (True, {"max_real_eig": -99.0}),
+        (False, {"max_real_eig": -99.0}),
+        (False, {"undamped_f_hz": (1.0, 2.0)}),
+        (False, {"damped_f_hz": (1.0, 2.0)}),
+        (False, {"freq_rel_err_max": 0.0}),
+    ],
+)
+def test_tv16_resealed_spectrum_rewrite_rejected_against_the_chains(
+    exported: bool, rewrite: dict[str, object]
+) -> None:
+    mj = _chain("mujoco")
+    sim = _chain("simscape") if exported else None
+    rec = ev(sim, mj, host_r2025b_available=exported)
+    gate.verify_r11b_chain_receipt(rec, simscape_chain=sim, mujoco_ref=mj)
+    forged = dataclasses.replace(rec, **rewrite)  # type: ignore[arg-type]
+    seal = gate.seal_r11b_receipt_sha256(forged)
+    forged = dataclasses.replace(forged, receipt_sha256=seal)
+    with pytest.raises(gate.R11bContractError, match="recompute"):
+        gate.verify_r11b_chain_receipt(forged, simscape_chain=sim, mujoco_ref=mj)
+
+
+def test_tv17_frequency_floor_alone_breaches_parity() -> None:
+    # Near critical damping a sub-1e-12 damping delta moves damped mode 1 by >20 %.
+    sim = _chain("simscape", damping_matrix=np.diag([4.0 - 1.2e-12, 0.1]))
+    mj = _chain("mujoco", damping_matrix=np.diag([4.0 - 2.0e-12, 0.1]))
+    rec = ev(sim, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["damped_mode_1_rel_err"]

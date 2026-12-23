@@ -341,8 +341,8 @@ def verify_r11b_chain_receipt(
     and internally consistent (``passed``/``status``/margins/``violations``),
     which is all an unkeyed digest can enforce on its own. Supplying
     ``mujoco_ref`` (with ``simscape_chain=None`` meaning "no export", i.e. a
-    SKIPPED receipt) additionally recomputes the evidence digest and every
-    margin, violation label and mode from the chains themselves, so a
+    SKIPPED receipt) additionally recomputes the evidence digest, the spectrum
+    and every margin and violation label from the chains themselves, so a
     rewritten-and-re-sealed receipt raises ``R11bContractError``.
     """
     if type(receipt) is not R11bChainGateReceiptV1:
@@ -373,23 +373,27 @@ def verify_r11b_chain_receipt(
     digest = evidence_r11b_chain_sha256(simscape_chain, mujoco_ref)
     if receipt.evidence_sha256 != digest:
         raise R11bContractError("evidence digest does not cover these chains", digest)
+    chain = mujoco_ref if simscape_chain is None else simscape_chain
+    max_real, undamped, damped = _metrics_of(chain)
+    spectrum = (receipt.max_real_eig, receipt.undamped_f_hz, receipt.damped_f_hz)
+    if spectrum != (max_real, undamped, damped):
+        raise R11bContractError("spectrum disagrees with the recompute", spectrum)
     if simscape_chain is None:
         if receipt.status is not R11bGateStatus.SKIPPED_HOST_UNAVAILABLE:
             raise R11bContractError("no export supplied but receipt is not SKIPPED")
+        margins = (receipt.tip_deflection_err_m, receipt.freq_rel_err_max)
+        margins += (receipt.param_abs_err,)
+        if margins != (None, None, None) or receipt.violations:
+            raise R11bContractError("SKIPPED margins disagree with the recompute")
         return
     violations, tip, freq, param = _parity_violations(simscape_chain, mujoco_ref, tol)
     status = R11bGateStatus.FAILED_PARITY if violations else R11bGateStatus.VERIFIED
-    _, undamped, damped = _metrics_of(simscape_chain)
     if (receipt.tip_deflection_err_m, receipt.freq_rel_err_max) != (tip, freq):
         raise R11bContractError("margins disagree with the recompute", (tip, freq))
     if (receipt.param_abs_err, receipt.status) != (param, status):
         raise R11bContractError("param/status disagree with the recompute", param)
-    if (receipt.violations, receipt.undamped_f_hz) != (violations, undamped):
-        raise R11bContractError(
-            "violations/modes disagree with the recompute", violations
-        )
-    if receipt.damped_f_hz != damped:
-        raise R11bContractError("damped modes disagree with the recompute", damped)
+    if receipt.violations != violations:
+        raise R11bContractError("violations disagree with the recompute", violations)
 
 
 def _parity_violations(
