@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 from typing import Any
 
@@ -48,6 +48,7 @@ from src.shared.python.model_appearance.hand_backends.skinned_pair import (
     build_grip_hands,
 )
 from src.shared.python.model_appearance.hand_backends.skinned_settings import (
+    THUMB_TARGETS,
     SkinnedHumanSettings,
     default_settings,
     load_settings_mapping,
@@ -208,7 +209,14 @@ class TrailSeat:
     and the set arch of its metacarpals (#15329), per ray its flexion and its
     lean toward the little finger, as ``metacarpal_arch`` of the hand settings;
     and the knuckles it abducts toward the little finger and holds in their
-    sideways range, as ``side_close.knuckle_abduction_deg`` of the same."""
+    sideways range, as ``side_close.knuckle_abduction_deg`` of the same.
+
+    Three more are ``None`` where the seat keeps what the hand settings have:
+    how far its trigger forefinger is held apart
+    (``side_close.trigger_spread_deg``, zero closes it), what its thumb is laid
+    to (one of ``THUMB_TARGETS``; ``knuckle`` closes the V on the forefinger)
+    and the half width of the blend from forearm to hand
+    (``wrist.trail.blend_half_width_m``, zero is no blend)."""
 
     name: str
     club_cross_angle_deg: float
@@ -217,9 +225,13 @@ class TrailSeat:
     palm_centre_wrap_deg: float
     metacarpal_arch: tuple[tuple[str, tuple[float, float]], ...] = ()
     knuckle_abduction_deg: tuple[tuple[str, float], ...] = ()
+    trigger_spread_deg: float | None = None
+    thumb_target: str | None = None
+    wrist_blend_half_width_m: float | None = None
 
     def __post_init__(self) -> None:
-        """Require finite seat angles and a cross angle under 90 degrees."""
+        """Require finite seat angles, a cross angle under 90 degrees, a trigger
+        spread and wrist blend of zero or more and a known thumb target."""
         angles = (
             self.club_cross_angle_deg,
             self.wrist_extension_deg,
@@ -230,6 +242,25 @@ class TrailSeat:
             raise ValueError(f"trail seat {self.name!r} needs finite angles")
         if not 0.0 <= self.club_cross_angle_deg < 90.0:
             raise ValueError("the club lies 0 to 90 degrees across the trail hand")
+        for key in ("trigger_spread_deg", "wrist_blend_half_width_m"):
+            value = getattr(self, key)
+            if value is not None and not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(
+                    f"trail seat {self.name!r}: {key} must be finite and not negative"
+                )
+        if self.thumb_target is not None and self.thumb_target not in THUMB_TARGETS:
+            raise ValueError(
+                f"trail seat {self.name!r}: thumb_target must be one of {THUMB_TARGETS}"
+            )
+
+
+#: What an entry of ``owner_trail_seats`` may set.
+_SEAT_KEYS = frozenset(field.name for field in fields(TrailSeat)) - {"name"}
+
+
+def _optional_float(value: Any) -> float | None:
+    """``value`` as a float, or ``None`` where a seat leaves it out."""
+    return None if value is None else float(value)
 
 
 def trail_seat(name: str | None = None) -> TrailSeat:
@@ -238,9 +269,10 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     ``None`` is the seat named by ``owner_trail_seat``. What a seat leaves out
     is ``owner_trail_cross_angle_deg``, and ``wrist.trail``,
     ``placement.palm_centre_wrap_deg.trail``, ``metacarpal_arch.trail`` and
-    ``side_close.knuckle_abduction_deg.trail`` of the hand settings.
-    Preconditions: ``name`` is a string in the table (``TypeError`` /
-    ``ValueError`` otherwise). Postcondition: finite angles, validated.
+    ``side_close.knuckle_abduction_deg.trail`` of the hand settings; the
+    trigger spread, thumb target and wrist blend are then ``None``.
+    Preconditions: ``name`` is a string in the table and its entry sets only
+    fields of :class:`TrailSeat` (``TypeError`` / ``ValueError`` otherwise). Postcondition: finite angles, validated.
     """
     quality: Mapping[str, Any] = load_hand_visual_quality()
     if name is None:
@@ -251,6 +283,8 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     if name not in seats:
         raise ValueError(f"no trail seat named {name!r}; have {sorted(seats)}")
     seat, hand = seats[name], load_settings_mapping()
+    if unknown := sorted(set(seat) - _SEAT_KEYS):
+        raise ValueError(f"trail seat {name!r} sets unknown keys {unknown}")
     wrist = hand["wrist"]["trail"]
     wrap = hand["placement"]["palm_centre_wrap_deg"]["trail"]
     cross = seat.get("club_cross_angle_deg", quality["owner_trail_cross_angle_deg"])
@@ -272,6 +306,9 @@ def trail_seat(name: str | None = None) -> TrailSeat:
             for ray, a in arch.items()
         ),
         knuckle_abduction_deg=tuple((str(f), float(d)) for f, d in swings.items()),
+        trigger_spread_deg=_optional_float(seat.get("trigger_spread_deg")),
+        thumb_target=seat.get("thumb_target"),
+        wrist_blend_half_width_m=_optional_float(seat.get("wrist_blend_half_width_m")),
     )
 
 
@@ -281,19 +318,14 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     Precondition: ``seat`` is a :class:`TrailSeat` whose arch the hand
     settings accept (``ValueError`` otherwise). Postcondition: the default
     settings themselves when the seat has what they have; else a copy that
-    differs in the trail wrist's bend, the trail palm's roll and the trail
-    hand's set metacarpal arch and abducted knuckles alone.
+    differs in the trail wrist's bend and blend, the trail palm's roll and the
+    trail hand's set metacarpal arch, abducted knuckles, trigger spread and
+    thumb target alone.
     """
     if not isinstance(seat, TrailSeat):
         raise TypeError("seat_settings needs a TrailSeat")
     bend = (seat.wrist_extension_deg, seat.wrist_ulnar_deviation_deg)
     usual = default_settings()
-    same_wrap = dict(usual.palm_centre_wrap_deg)["trail"] == seat.palm_centre_wrap_deg
-    same_arch = dict(usual.metacarpal_arch.hands)["trail"] == seat.metacarpal_arch
-    swings = dict(usual.side_close_knuckle_abduction_deg)["trail"]
-    same_arch = same_arch and swings == seat.knuckle_abduction_deg
-    if dict(usual.wrist_deg)["trail"] == bend and same_wrap and same_arch:
-        return usual
     raw = load_settings_mapping()
     raw["side_close"]["knuckle_abduction_deg"]["trail"] = dict(
         seat.knuckle_abduction_deg
@@ -315,7 +347,17 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
         **wraps,
         "trail": seat.palm_centre_wrap_deg,
     }
-    return settings_from_mapping(raw)
+    if seat.trigger_spread_deg is not None:
+        raw["side_close"]["trigger_spread_deg"]["trail"] = seat.trigger_spread_deg
+    if seat.wrist_blend_half_width_m is not None:
+        raw["wrist"]["trail"]["blend_half_width_m"] = seat.wrist_blend_half_width_m
+    if seat.thumb_target is not None:
+        targets = raw["thumb"]["toward_index_target_of"]
+        targets.pop("trail", None)
+        if seat.thumb_target != raw["thumb"]["toward_index_target"]:
+            targets["trail"] = seat.thumb_target
+    settings = settings_from_mapping(raw)
+    return usual if settings == usual else settings
 
 
 def _check_grip(grip: GripPose | None) -> None:

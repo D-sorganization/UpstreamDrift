@@ -74,10 +74,6 @@ def test_export_script_invokes_smwritevideo_and_receipt() -> None:
     content = SCRIPT_PATH.read_text(encoding="utf-8")
 
     assert "smwritevideo" in content
-    assert "CameraPosition" in content
-    assert "CameraTarget" in content
-    assert "CameraUpVector" in content
-    assert "CameraViewAngle" in content
 
     # Check MP4 naming pattern
     for view in ["face_on", "down_the_line", "overhead", "perspective"]:
@@ -89,6 +85,52 @@ def test_export_script_invokes_smwritevideo_and_receipt() -> None:
     assert "11673" in content
     assert "sha256" in content
     assert "jsonencode" in content
+
+
+# Complete Name-Value list of the MathWorks smwritevideo reference page.
+SMWRITEVIDEO_ARGUMENTS = {
+    "playbackspeedratio",
+    "framerate",
+    "videoformat",
+    "framesize",
+    "tile",
+}
+
+
+def _smwritevideo_arguments() -> dict[str, str]:
+    """Return the Name-Value pairs of the single smwritevideo call, names lowered."""
+    code = "\n".join(
+        line
+        for line in SCRIPT_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("%")
+    ).replace("...", "")
+    calls = re.findall(r"smwritevideo\((.*?)\);", code, flags=re.DOTALL)
+    assert len(calls) == 1, "expected exactly one smwritevideo call"
+    pairs = re.findall(r"'(\w+)'\s*,\s*('[^']*'|[\w.()]+)", calls[0])
+    return {name.lower(): value for name, value in pairs}
+
+
+def test_smwritevideo_gets_only_documented_arguments() -> None:
+    """smwritevideo has no camera argument; CameraPosition errors out (#16153)."""
+    undocumented = set(_smwritevideo_arguments()) - SMWRITEVIDEO_ARGUMENTS
+    assert not undocumented, f"undocumented smwritevideo arguments: {undocumented}"
+
+
+def test_smwritevideo_records_one_tile_per_view_as_mp4() -> None:
+    """The viewpoint is the tile's, and the default format is AVI, not MP4."""
+    arguments = _smwritevideo_arguments()
+    assert arguments.get("tile") == "options.Tiles(k)"
+    assert arguments.get("videoformat") == "'mpeg-4'"
+    assert arguments.get("framerate") == "options.FrameRate"
+
+
+def test_export_fails_closed_and_does_not_claim_the_camera_was_applied() -> None:
+    """Views come from operator-set tiles, so the receipt must not claim a pose."""
+    content = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "options.TilesConfigured (1,1) logical = false" in content
+    assert "assert(options.DryRun || options.TilesConfigured" in content
+    assert "assert(isfile(mp4_path)" in content
+    assert "receipt.camera_pose_verified = false;" in content
 
 
 def test_deferred_catalog_bundle_contains_nv8_and_validates() -> None:

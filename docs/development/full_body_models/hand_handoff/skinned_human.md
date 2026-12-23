@@ -253,3 +253,14 @@ the skin at the wrist joint is already stretched to 1.30 with no wrist bend,
 from the way the hand is posed on the grip, and reaches 1.51 at 30 degrees of
 extension (1.54 with 10 degrees of ulnar deviation). No blend width is
 set by default.
+
+### Trigger, Thumb V and Wrist Blend per Seat (#15329)
+
+An entry of `owner_trail_seats` (`hand_visual_quality.json`) may set
+`trigger_spread_deg` (zero closes the forefinger), `thumb_target` (`azimuth`,
+`knuckle` or `fingertip`; `knuckle` closes the V) and
+`wrist_blend_half_width_m` for the trail hand alone. A key left out keeps the
+value in `skinned_human_hand.json`; an unknown key is refused. No shipped seat
+sets them, so every seat is drawn as before. A seat that sets them still has to
+pass the pair penetration, cuff and swing margin bounds: on `square_on_thumb`
+the `knuckle` target put the palm pad 4.4 mm into the lead hand.

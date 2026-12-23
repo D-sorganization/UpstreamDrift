@@ -4,8 +4,8 @@ This module implements the required counterfactual experiments per project desig
 guidelines Section G:
 
 - ZTCF (Zero-Torque Counterfactual): What happens with no actuation?
-- ZVCF (Zero-Velocity Counterfactual): the control component M(q)^-1 tau
-  (torques on, velocity and gravity off); ZTCF is the complementary drift.
+- ZVCF (Zero-Velocity Counterfactual): the control component, ADR-0062
+  zvcf/2 = a(q, v, tau) - a(q, v, 0); ZTCF is the complementary drift.
 
 These are MANDATORY features for causal interpretation of golf swing dynamics.
 
@@ -18,6 +18,9 @@ from typing import Literal
 import mujoco
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (  # noqa: E501
+    same_branch_zvcf,
+)
 from src.shared.python.engine_core.counterfactual_contract import (
     COUNTERFACTUAL_DEFINITION_VERSION,
 )
@@ -73,8 +76,8 @@ class CounterfactualAnalyzer:
     This is a MANDATORY feature per project design guidelines Section G.
     Enables causal interpretation by answering:
     - ZTCF: "What motion is due to actuation vs passive dynamics?"
-    - ZVCF: "What motion is the control component M(q)^-1 tau, with velocity
-      and gravity off?" (ZTCF is the complementary drift; #14495)
+    - ZVCF: "What motion do the applied torques add at this state?" (ADR-0062
+      zvcf/2, constraint response included; ZTCF is the complementary drift)
 
     Example (ZTCF):
         >>> model = mujoco.MjModel.from_xml_path("humanoid.xml")
@@ -95,7 +98,7 @@ class CounterfactualAnalyzer:
     Example (ZVCF):
         >>> result = analyzer.zvcf(qpos, qvel, ctrl)
         >>>
-        >>> # The counterfactual is the control component M^-1 tau
+        >>> # The counterfactual is the control component zvcf/2
         >>> print(f"Control component: {result.counterfactual_acceleration}")
         >>> # Delta is the drift (observed minus control)
     """
@@ -289,7 +292,10 @@ class CounterfactualAnalyzer:
         )
 
     def control_component_at(self, qpos: np.ndarray, ctrl: np.ndarray) -> np.ndarray:
-        """SPEC §4 ZVCF control acceleration ``M(q)⁻¹ τ`` at ``q`` (#14943).
+        """Unconstrained control acceleration ``M(q)⁻¹ τ`` at ``q`` (#14943).
+
+        Equals ZVCF only when no constraint is active; :meth:`zvcf` publishes
+        the constrained ``zvcf/2`` (ADR-0062).
 
         ``ctrl`` names the legacy parameter; the vector is generalized force
         ``τ`` with ``nv`` entries, not MuJoCo actuator commands (``nu``).
@@ -304,15 +310,22 @@ class CounterfactualAnalyzer:
         return np.linalg.solve(mass, tau_arr)
 
     def _control_acceleration(
-        self, data: mujoco.MjData, qpos: np.ndarray, ctrl: np.ndarray
+        self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
     ) -> np.ndarray:
-        """Return ``M(q)^-1 tau``: torques on, velocity and gravity off."""
+        """ADR-0062 ``zvcf/2`` for the actuator torque applied at the state.
+
+        The torque is read at the observed ``(qpos, qvel, ctrl)``, because servo
+        and damper forces depend on velocity. Actuation is then disabled so the
+        zero-torque solve is exactly the one :meth:`ztcf` publishes.
+        """
+        data = self._data_counterfactual
         data.qpos[:] = qpos
-        data.qvel[:] = 0
+        data.qvel[:] = qvel
         data.ctrl[:] = ctrl
         mujoco.mj_forward(self.model, data)
-        mass = full_mass_matrix(mujoco, self.model, data)
-        return np.linalg.solve(mass, data.qfrc_actuator)
+        tau = data.qfrc_actuator.copy()
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+            return same_branch_zvcf(self.model, data, qpos, qvel, tau)
 
     def zvcf(
         self,
@@ -325,9 +338,9 @@ class CounterfactualAnalyzer:
         """Zero-Velocity Counterfactual (ZVCF) - Guideline G2.
 
         ZVCF is the *control component* of the acceleration at a fixed state
-        (owner decision, #14495): the applied torques with velocity and gravity
-        turned off, ``qddot_zvcf = M(q)^-1 tau``. It matches
-        ``simulation_backends.ztcf_zvcf.zvcf_acceleration``. The complementary
+        (ADR-0062 ``zvcf/2``): ``a(q, v, tau) - a(q, v, 0)``, with ``tau`` the
+        actuator torque at the observed state and the constraint branch frozen.
+        Without active constraints this is ``M(q)^-1 tau``. The complementary
         ZTCF is the drift, so ``ztcf + zvcf`` is the observed acceleration with
         gravity counted once. The identity is pointwise only; integrated
         counterfactual trajectories do not generally sum.
@@ -341,19 +354,22 @@ class CounterfactualAnalyzer:
 
         Args:
             qpos: Joint positions [nv]
-            qvel: Joint velocities [nv] (observed state only)
+            qvel: Joint velocities [nv]
             ctrl: Applied control torques [nu]
             dt: Timestep for trajectory prediction [s]
             compute_trajectories: If True, integrate forward one step
 
         Returns:
             CounterfactualResult with the control component
+
+        Raises:
+            UnsupportedCounterfactualError: If ``zvcf/2`` cannot be certified,
+                e.g. the torque changes the contact branch (see
+                :mod:`zvcf_same_branch`). No fallback value is returned.
         """
         qpos, qvel, ctrl = self._validate_state(qpos, qvel, ctrl)
         qacc_observed = self._validated_observed_acceleration(qpos, qvel, ctrl)
-        qacc_counterfactual = self._control_acceleration(
-            self._data_counterfactual, qpos, ctrl
-        )
+        qacc_counterfactual = self._control_acceleration(qpos, qvel, ctrl)
         delta_qacc = qacc_observed - qacc_counterfactual
 
         qpos_obs = None
