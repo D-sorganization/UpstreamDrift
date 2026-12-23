@@ -563,6 +563,8 @@ def test_direct_report_construction_validates_joint_names() -> None:
         replace(sealed, joint_names=("hip", "hip"))
     with pytest.raises((WarmStartTelemetryContractError, TypeError)):
         replace(sealed, joint_names="hip")
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(sealed, joint_names=("hip", "knee"))
 
 
 def test_recursive_joint_name_sequence_fails_closed_never_recurses() -> None:
