@@ -185,12 +185,22 @@ class MeshContinuationPolicy:
         _req(f2 <= f1 and m2 <= m1, "residual caps")
 
 
+def _reestablish_bounds(
+    validate: Callable[[Any], None], record: Any, name: str
+) -> None:
+    """Re-run ``validate``; a property-shadowed slot field fails closed, typed."""
+    try:
+        validate(record)
+    except AttributeError:
+        _req(False, f"{name}: field shadowed by a subclass property")
+
+
 def _require_valid_policy(policy: object) -> None:
     """Admit only a policy whose bounds were established by ``__post_init__``."""
     _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
     # ``isinstance`` proves nothing about the bounds: a subclass may override
     # ``__post_init__`` and skip them, so the invariants are re-established here.
-    MeshContinuationPolicy.__post_init__(cast(MeshContinuationPolicy, policy))
+    _reestablish_bounds(MeshContinuationPolicy.__post_init__, policy, "policy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,7 +237,7 @@ class MeshRungReceipt:
 def _require_valid_rung(rung: object) -> None:
     """Admit only a rung whose bounds were established by ``__post_init__``."""
     _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
-    MeshRungReceipt.__post_init__(cast(MeshRungReceipt, rung))
+    _reestablish_bounds(MeshRungReceipt.__post_init__, rung, "rung")
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,7 +290,7 @@ class Stage1ConvergedTrajectory:
 def _require_valid_stage1(stage1: object) -> None:
     """Admit only a Stage-1 trajectory whose bounds were established."""
     _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
-    Stage1ConvergedTrajectory.__post_init__(cast(Stage1ConvergedTrajectory, stage1))
+    _reestablish_bounds(Stage1ConvergedTrajectory.__post_init__, stage1, "stage1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +403,7 @@ def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
     try:
         # A subclass may skip __post_init__ and carry a recomputed seal over
         # out-of-bound fields; re-establish the bounds before trusting it.
-        Stage2HandoffBundle.__post_init__(cast(Stage2HandoffBundle, bundle))
+        _reestablish_bounds(Stage2HandoffBundle.__post_init__, bundle, "bundle")
         digest = _seal_sha256(_seal_payload(bundle))
     except (
         ContinuationContractError,
@@ -448,15 +458,18 @@ def validate_continuation_ledger(
     # Every bound below is read off ``policy``; only a validated policy is admitted.
     _require_valid_policy(policy)
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
-    for idx, rung in enumerate(rungs):
+    # Snapshot once: every read below (validation, sums, final gate) sees the
+    # same rung objects, so a flipping sequence cannot change the verdict.
+    seq = tuple(rungs)
+    for idx, rung in enumerate(seq):
         _require_valid_rung(rung)
         _req(rung.mesh_intervals in policy.mesh_intervals, "rung not in pol")
         if idx > 0:
-            _req(rungs[idx - 1].mesh_intervals < rung.mesh_intervals, "non-inc")
-    it, wl = sum(r.iterations for r in rungs), sum(r.wall_clock_s for r in rungs)
+            _req(seq[idx - 1].mesh_intervals < rung.mesh_intervals, "non-inc")
+    it, wl = sum(r.iterations for r in seq), sum(r.wall_clock_s for r in seq)
     _dbc(require, it <= policy.max_total_iterations, "iter", _bgt)
     _dbc(require, wl <= policy.max_total_wall_clock_s, "wall", _bgt)
-    fin = rungs[-1]
+    fin = seq[-1]
     _dbc(require, fin.converged is True and fin.solver_status == "Optimal", "opt", _cvg)
     _dbc(
         require,

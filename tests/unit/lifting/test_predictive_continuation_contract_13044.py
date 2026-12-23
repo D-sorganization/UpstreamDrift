@@ -7,7 +7,7 @@ import json
 import types
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, overload
 
 import numpy as np
 import pytest
@@ -549,3 +549,110 @@ def test_tv19_forged_bundle_subclass_with_recomputed_seal_fails_verification() -
         **kw, handoff_sha256=_seal_sha256(_seal_payload(kw))
     )
     assert verify_handoff_seal(honest_forged_class) is True
+
+
+def test_tv20_property_forged_records_fail_closed_typed() -> None:
+    """A subclass property shadowing a slot field cannot smuggle bounds past a gate."""
+
+    class PropertyPolicy(MeshContinuationPolicy):
+        @property
+        def max_total_iterations(self) -> int:
+            return 2500
+
+    policy = cast(MeshContinuationPolicy, object.__new__(PropertyPolicy))
+    for name in cast(Any, MeshContinuationPolicy).__dataclass_fields__:
+        if name != "max_total_iterations":
+            object.__setattr__(policy, name, getattr(_valid_policy(), name))
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger(
+            (MeshRungReceipt(51, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),),
+            policy=policy,
+        )
+
+    class PropertyRung(MeshRungReceipt):
+        @property
+        def iterations(self) -> int:
+            return 10
+
+    rung = cast(MeshRungReceipt, object.__new__(PropertyRung))
+    for name in cast(Any, MeshRungReceipt).__dataclass_fields__:
+        if name != "iterations":
+            object.__setattr__(
+                rung,
+                name,
+                getattr(
+                    MeshRungReceipt(51, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),
+                    name,
+                ),
+            )
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger((rung,), policy=_valid_policy())
+
+    # Control: a plain honest subclass (no property shadowing) stays usable.
+    class HonestRung(MeshRungReceipt):
+        pass
+
+    honest_rung = HonestRung(51, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+    assert validate_continuation_ledger((honest_rung,), policy=_valid_policy()) == (
+        10,
+        1.0,
+    )
+
+
+def test_tv21_ledger_verdict_uses_one_snapshot_of_the_rung_sequence() -> None:
+    """The ledger gate reads a rung sequence once; later flips cannot change the verdict."""
+    from collections.abc import Sequence
+
+    good = MeshRungReceipt(51, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+    forged = cast(MeshRungReceipt, object.__new__(MeshRungReceipt))
+    for name in cast(Any, MeshRungReceipt).__dataclass_fields__:
+        object.__setattr__(
+            forged,
+            name,
+            -99999 if name == "iterations" else getattr(good, name),
+        )
+
+    class FlipSequence(Sequence[MeshRungReceipt]):
+        def __init__(self) -> None:
+            self._reads = 0
+
+        def __len__(self) -> int:
+            return 1
+
+        @overload
+        def __getitem__(self, index: int, /) -> MeshRungReceipt: ...
+
+        @overload
+        def __getitem__(self, index: slice, /) -> Sequence[MeshRungReceipt]: ...
+
+        def __getitem__(
+            self, index: int | slice
+        ) -> MeshRungReceipt | Sequence[MeshRungReceipt]:
+            if isinstance(index, slice):
+                return (good,)[index]
+            if index < 0 or index >= len(self):
+                raise IndexError(index)
+            self._reads += 1
+            return good if self._reads == 1 else forged
+
+    assert validate_continuation_ledger(FlipSequence(), policy=_valid_policy()) == (
+        10,
+        1.0,
+    )
+
+
+def test_tv22_property_forged_bundle_never_raises_in_verify() -> None:
+    """verify_handoff_seal returns False (never raises) for a property-shadowed bundle."""
+    honest = _single_joint_bundle(0.5)
+
+    class PropertyBundle(Stage2HandoffBundle):
+        @property
+        def activation_seed(self) -> np.ndarray:
+            return honest.activation_seed
+
+    forged = cast(Stage2HandoffBundle, object.__new__(PropertyBundle))
+    for name in cast(Any, Stage2HandoffBundle).__dataclass_fields__:
+        if name != "activation_seed":
+            object.__setattr__(forged, name, getattr(honest, name))
+    assert verify_handoff_seal(forged) is False
+    assert verify_handoff_seal(honest) is True
