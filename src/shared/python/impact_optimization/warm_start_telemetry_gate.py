@@ -19,6 +19,13 @@ MPH_TO_MPS: float = 0.44704
 EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _MIN_MPS, _MAX_MPS = 100.0 * MPH_TO_MPS, 125.0 * MPH_TO_MPS
 _DECOMP: tuple[str, str] = ("ztcf/1", "zvcf/2")
+_CLOSURE_RTOL: float = 1e-10
+_STOP_REASONS: tuple[str, ...] = (
+    "TORQUE_OR_ROM_VIOLATION",
+    "IMPACT_TOLERANCE_BREACH",
+    "SPEED_TARGET_MISS",
+    "SCHEDULE_EXHAUSTED_BELOW_TARGET",
+)
 
 
 class WarmStartTelemetryContractError(ContractViolationError, ValueError):
@@ -48,7 +55,10 @@ def _scalar(
         or not isinstance(value, (int, float, np.integer, np.floating))
     ):
         raise TypeError(f"{name} must be a real scalar, got {type(value).__name__}")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        raise err(f"{name} must be finite", value) from None
     if not np.isfinite(out):
         raise err(f"{name} must be finite", value)
     return out + 0.0
@@ -103,6 +113,11 @@ def _b4(
 
 def _n0(x: float) -> float:
     return float(x) + 0.0
+
+
+def _increasing(values: Sequence[float]) -> bool:
+    """True when every value strictly exceeds the one before it."""
+    return all(b > a for a, b in zip(values, values[1:], strict=False))
 
 
 def _step_index(value: object) -> int:
@@ -401,7 +416,11 @@ def interpolate_warm_start_guess(
         denom = v_prev - _scalar("v_prev2_mps", v_prev2_mps)
         if denom == 0.0:
             _fail("v_prev_mps must differ from v_prev2_mps", denom)
-        raw = prev + ((v_next - v_prev) / denom) * (prev - prev2)
+        with np.errstate(over="ignore", invalid="ignore"):
+            slope = (v_next - v_prev) / denom
+            raw = prev + slope * (prev - prev2)
+        if not np.isfinite(slope) or not np.all(np.isfinite(raw)):
+            _fail("warm-start slope must be finite", slope)
     guess = np.clip(raw, lo, hi)
     delta, dist = guess - prev, float(np.linalg.norm(guess - prev))
     if dist > radius:
@@ -526,8 +545,87 @@ def _payload(r: StepScheduleTelemetryReport) -> dict[str, object]:
     }
 
 
+def _same(x: float, y: float) -> bool:
+    """True when two derived floats agree to the resolution of the gate."""
+    return abs(x - y) <= 1e-12 * max(1.0, abs(y))
+
+
+def _verdict_fault(r: StepScheduleTelemetryReport) -> str | None:
+    """Return the first gate verdict the stored telemetry contradicts.
+
+    Verification recomputes every verdict the gate stamped from the criteria
+    the receipt also seals, so a report cannot pass merely by resealing its
+    verdict fields. The sealed criteria and attested columns stay
+    attacker-controlled; only their internal consistency is checked.
+    """
+    tols, steps = r.tolerances, r.accepted_steps
+    for s in steps:
+        if (
+            s.face_err_deg > tols.face_tol_deg
+            or s.path_err_deg > tols.path_tol_deg
+            or s.aoa_err_deg > tols.aoa_tol_deg
+        ):
+            return "accepted step breaches an impact tolerance"
+        if abs(s.achieved_speed_mps - s.target_speed_mps) > tols.speed_tol_mps:
+            return "accepted step misses its speed target"
+        if not (
+            _MIN_MPS - 1e-9 <= s.target_speed_mps <= _MAX_MPS + 1e-9
+            and _same(s.achieved_speed_mph, _n0(s.achieved_speed_mps / MPH_TO_MPS))
+        ):
+            return "accepted step speed pair outside the gate"
+        if any(
+            m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
+            for m in s.binding_joints
+        ):
+            return "accepted step names a violated or distant joint as binding"
+    if not _increasing([s.step_index for s in steps]) or not _increasing(
+        [s.target_speed_mps for s in steps]
+    ):
+        return "accepted steps are not strictly increasing"
+    if r.reached_target_125_mph != (r.stopping_reason is None):
+        return "reached_target_125_mph contradicts stopping_reason"
+    if r.stopping_reason is None:
+        if not steps or not steps[-1].target_speed_mps >= _MAX_MPS - 1e-9:
+            return "target reached without a 125 mph accepted rung"
+        if r.stopping_binding_joints:
+            return "reached report still names stopping joints"
+    elif r.stopping_reason not in _STOP_REASONS:
+        return "unknown stopping_reason"
+    elif r.stopping_reason == "TORQUE_OR_ROM_VIOLATION":
+        if not r.stopping_binding_joints or any(
+            m.min_clearance >= 0.0 for m in r.stopping_binding_joints
+        ):
+            return "torque/ROM stop without a violated clearance"
+    elif r.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET":
+        # The builder exhausts a schedule only after accepting every candidate.
+        if not steps or not steps[-1].target_speed_mps < _MAX_MPS - 1e-9:
+            return "exhausted schedule without a last accepted rung below 125 mph"
+        if r.stopping_binding_joints != steps[-1].binding_joints:
+            return "exhausted stop joints differ from the last accepted rung's"
+    elif any(
+        m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
+        for m in r.stopping_binding_joints
+    ):
+        return "impact/speed stop names a violated or distant joint"
+    last = steps[-1] if steps else None
+    if last is None:
+        return (
+            None
+            if r.max_feasible_speed_mps is None and r.max_feasible_speed_mph is None
+            else "max feasible speed set without an accepted step"
+        )
+    if r.max_feasible_speed_mps is None or r.max_feasible_speed_mph is None:
+        return "max feasible speed dropped from an accepted ladder"
+    if not (
+        _same(r.max_feasible_speed_mps, last.achieved_speed_mps)
+        and _same(r.max_feasible_speed_mph, last.achieved_speed_mph)
+    ):
+        return "max feasible speed contradicts the accepted steps"
+    return None
+
+
 def verify_telemetry_receipt_sha256(report: StepScheduleTelemetryReport) -> bool:
-    """Return True when the report's receipt matches its recomputed SHA-256."""
+    """Return True when the receipt matches and its verdicts recompute."""
     if not isinstance(report, StepScheduleTelemetryReport):
         raise TypeError("report must be a StepScheduleTelemetryReport")
     receipt = report.receipt_sha256
@@ -540,9 +638,10 @@ def verify_telemetry_receipt_sha256(report: StepScheduleTelemetryReport) -> bool
         return False
     try:
         expected = _canon(_payload(report))
+        fault = _verdict_fault(report)
     except (TypeError, ValueError, AttributeError):
         return False
-    return hmac.compare_digest(expected, receipt)
+    return hmac.compare_digest(expected, receipt) and fault is None
 
 
 def _candidates(candidates: object, dim: int) -> tuple[ContinuationStepCandidate, ...]:
@@ -561,15 +660,22 @@ def _candidates(candidates: object, dim: int) -> tuple[ContinuationStepCandidate
         closure = float(
             np.max(np.abs((c.a_ztcf_rad_s2 + c.a_zvcf_rad_s2) - c.a_full_rad_s2))
         )
-        if closure > 1e-10:
-            _fail("ZTCF/ZVCF affine closure breached", closure)
-    pairs = tuple(zip(cands, cands[1:], strict=False))
-    if any(b.step_index <= a.step_index for a, b in pairs):
-        _fail("step_index values must strictly increase", [c.step_index for c in cands])
-    if any(b.target_speed_mps <= a.target_speed_mps for a, b in pairs):
-        _fail(
-            "target speeds must strictly increase", [c.target_speed_mps for c in cands]
+        scale = float(
+            max(
+                1.0,
+                np.max(np.abs(c.a_ztcf_rad_s2)),
+                np.max(np.abs(c.a_zvcf_rad_s2)),
+                np.max(np.abs(c.a_full_rad_s2)),
+            )
         )
+        if closure > _CLOSURE_RTOL * scale:
+            _fail("ZTCF/ZVCF affine closure breached", closure)
+    indices = [c.step_index for c in cands]
+    if not _increasing(indices):
+        _fail("step_index values must strictly increase", indices)
+    speeds = [c.target_speed_mps for c in cands]
+    if not _increasing(speeds):
+        _fail("target speeds must strictly increase", speeds)
     return cands
 
 
