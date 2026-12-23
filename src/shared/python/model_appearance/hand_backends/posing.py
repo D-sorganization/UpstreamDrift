@@ -35,8 +35,8 @@ from scipy.spatial import cKDTree
 
 from .tapered_grip import (
     TaperedGripProfile,
+    hand_frame_anchor,
     tapered_grip_distance,
-    tapered_grip_radius,
 )
 
 Array = NDArray[np.float64]
@@ -213,13 +213,7 @@ def tapered_grip_obstacle(
     ``radius_m`` positive and finite; ``below_butt_m`` finite and on the grip,
     ``[0, profile.length_m]`` (``ValueError`` otherwise).
     """
-    if not math.isfinite(radius_m) or radius_m <= 0.0:
-        raise ValueError("grip radius must be positive and finite")
-    station = _finite(below_butt_m, "below_butt_m")
-    if not 0.0 <= station <= profile.length_m:
-        raise ValueError("below_butt_m must lie on the grip")
-    cap_edge_m = station - profile.butt_cap_height_m
-    anchor_m = float(tapered_grip_radius(-cap_edge_m, profile))
+    cap_edge_m, radius_offset_m = hand_frame_anchor(profile, radius_m, below_butt_m)
 
     def distance(points: Array) -> Array:
         """Signed distance to the anchored tapered grip with butt cap."""
@@ -229,9 +223,7 @@ def tapered_grip_obstacle(
         # The profile runs from the cap edge toward the head in -z; the hand
         # frame runs toward the head in +z.
         shifted[:, 2] = -shifted[:, 2] - cap_edge_m
-        return tapered_grip_distance(
-            shifted, profile, radius_offset_m=radius_m - anchor_m
-        )
+        return tapered_grip_distance(shifted, profile, radius_offset_m=radius_offset_m)
 
     return distance
 

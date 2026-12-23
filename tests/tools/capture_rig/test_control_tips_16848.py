@@ -34,16 +34,10 @@ _MAPS = (
     control_tips.JOURNEY_TIPS,
     control_tips.OVERLAY_TIPS,
     control_tips.PLAYBACK_TIPS,
-)
-# Simple mode's controls are being rewritten by the open Record/Review slice
-# (#16850); they get their tooltips with it, not here.
-_PENDING_OWNERS = frozenset(
-    {"SimplePanel", "ErrorBanner", "ModeShell", "CalibrateStep", "CameraChips"}
-)
-# The capture-mode, angle and exposure fields get plain labels and tooltips in
-# the Advanced-label slice of #16851.
-_PENDING_CAPTURE_FIELDS = frozenset(
-    {"mode_combo", "views_edit", "exposure_edit", "gain_edit", "auto_exposure_combo"}
+    control_tips.BANNER_TIPS,
+    control_tips.CHIP_TIPS,
+    control_tips.CALIBRATE_TIPS,
+    control_tips.SHELL_TIPS,
 )
 
 
@@ -66,6 +60,10 @@ def _owner(widget: QWidget) -> QWidget | None:
 
 
 def _is_qt_internal(widget: QWidget) -> bool:
+    # The blank button in a table's corner has no object name before PyQt6 6.12.
+    meta = widget.metaObject()
+    if meta is not None and meta.className() == "QTableCornerButton":
+        return True
     name = widget.objectName()
     if name.startswith("qt_") or name in ("ScrollLeftButton", "ScrollRightButton"):
         return True
@@ -73,23 +71,19 @@ def _is_qt_internal(widget: QWidget) -> bool:
 
 
 def _unexplained(window: QWidget) -> list[str]:
-    capture = getattr(window, "capture")  # noqa: B009 - the panel under audit
-    pending = {getattr(capture, name) for name in _PENDING_CAPTURE_FIELDS}
     missing = []
     for widget in window.findChildren(QWidget):
         if not isinstance(widget, _INTERACTIVE) or _is_qt_internal(widget):
             continue
-        if widget.toolTip() or widget in pending:
+        if widget.toolTip():
             continue
         owner = _owner(widget)
         owner_name = type(owner).__name__ if owner is not None else "?"
-        if owner_name in _PENDING_OWNERS:
-            continue
         missing.append(f"{owner_name}: {type(widget).__name__} {widget.objectName()}")
     return missing
 
 
-def test_every_advanced_control_has_a_tooltip() -> None:
+def test_every_control_in_both_modes_has_a_tooltip() -> None:
     """The audit that found the gaps, kept as the guard against new ones."""
     _app()
     assert _unexplained(CaptureRigWidget()) == []

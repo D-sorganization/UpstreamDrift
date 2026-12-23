@@ -761,6 +761,91 @@ def test_docker_contracts_report_extras_when_pyproject_unreadable(
     assert any("pyproject.toml" in failure for failure in _failures(tmp_path))
 
 
+@pytest.mark.parametrize("flag", ["-e", "--editable"])
+def test_project_targets_tolerate_trailing_editable_flag(flag: str) -> None:
+    """Issue #17114: a trailing -e/--editable must not raise IndexError."""
+    assert guard._project_targets(f"pip install {flag}") == []
+    assert (
+        guard.undeclared_extra_failures("D", f"RUN pip install {flag}\n", {"dev"}) == []
+    )
+
+
+@pytest.mark.parametrize("disposition", ["exit 0", "return 0", "! false"])
+def test_docker_contracts_reject_masking_disposition_that_exits_zero(
+    tmp_path: Path, disposition: str
+) -> None:
+    """Issue #17114: a ``||`` arm that exits 0 still swallows the install failure."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        f'RUN pip install -e ".[dev,test]" || {disposition}\n', encoding="utf-8"
+    )
+
+    assert any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize("disposition", ["exit 1", "false"])
+def test_docker_contracts_accept_always_failing_disposition(
+    tmp_path: Path, disposition: str
+) -> None:
+    """Issue #17114 acceptance: ``|| exit 1`` and ``|| false`` stay accepted."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        f'RUN pip install -e ".[dev,test]" || {disposition}\n', encoding="utf-8"
+    )
+
+    assert not any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    "install_run",
+    [
+        "RUN pip install --editable=.[dev,notreal]\n",
+        'RUN pip install -e ".[dev, notreal]"\n',
+    ],
+)
+def test_docker_contracts_reject_undeclared_extra_from_alternate_install_forms(
+    tmp_path: Path, install_run: str
+) -> None:
+    """Issue #17114: ``--editable=`` and spaced extras reach the extras check."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev",))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        "notreal" in failure and "undeclared" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    "install_run",
+    [
+        "RUN pip install --editable=.[dev] || true\n",
+        'RUN pip install -e ".[dev, test]" || true\n',
+    ],
+)
+def test_docker_contracts_reject_masked_project_install_from_alternate_forms(
+    tmp_path: Path, install_run: str
+) -> None:
+    """Issue #17114: masking is seen through ``--editable=`` and spaced extras."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
 def test_repository_dockerfiles_satisfy_contracts() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     assert guard.docker_contract_failures(repo_root) == []

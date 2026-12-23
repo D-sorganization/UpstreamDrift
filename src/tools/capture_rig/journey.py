@@ -306,7 +306,7 @@ class JourneyPanel(QFrame):
             actions.addWidget(button)
         layout.addLayout(actions)
         note = QLabel(
-            "Available files are not quality approval. Use Results → Provenance to review their source inputs and model settings."
+            "Available files are not quality approval. Use Results → Audit Trail to review their source inputs and model settings."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

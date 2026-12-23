@@ -27,6 +27,15 @@ class JourneyActions:
         return dict(self.host._ACTIONS).get(action, action.replace("_", " "))
 
     def trigger(self, action: str) -> None:
+        """Dispatch one journey action by name.
+
+        The actions needing no subprocess answer themselves (log, stop, load,
+        preview, record, annotate, inspect targets); the rest resolve a
+        command through the rig and start it with :meth:`begin`. While a
+        command or action is already live only ``stop`` gets through, and a
+        command that cannot be built is reported with a retry rather than
+        raised.
+        """
         host = self.host
         if action == "show_log":
             host._show_log(True)
@@ -46,7 +55,7 @@ class JourneyActions:
             )
             return
         if action == "load":
-            if host.refresh_session() is not None:
+            if host.open_session() is not None:
                 host.journey.notice(
                     "Capture loaded. Review its status or continue with the next step."
                 )
@@ -101,6 +110,13 @@ class JourneyActions:
         host.calibration_actions.refresh()
 
     def begin(self, action: str) -> None:
+        """Register ``action`` as the live one and lock the input panels.
+
+        Precondition: no other action is running (``trigger`` enforces it, a
+        direct caller does not). The operation is stamped with the session it
+        was started for, so :meth:`complete` reports against that session even
+        after the operator switches to another.
+        """
         self.active_action = action
         self.cancelled = False
         host = self.host
@@ -138,6 +154,13 @@ class JourneyActions:
             self.host._append_log(self.history_warning + "\n")
 
     def complete(self, code: int) -> None:
+        """Close the live action with the recorder's ``code`` and unlock panels.
+
+        Postcondition: no action is active and the panels are enabled again;
+        the history row is finished with ``code`` (or ``cancelled`` when Stop
+        was pressed), so a failed run still leaves its record behind. Safe to
+        call when nothing was begun.
+        """
         action = self.active_action
         self.active_action = None
         host = self.host
@@ -207,6 +230,12 @@ class JourneyActions:
         )
 
     def clear_capture(self, reason: str) -> None:
+        """Empty every capture-derived view and say why in the journey panel.
+
+        Postcondition: no panel still shows data from the capture that was
+        rejected, so a session that fails to load cannot leave stale results
+        on screen behind the refusal.
+        """
         host = self.host
         host.playback.clear_capture()
         host.match.load(None)

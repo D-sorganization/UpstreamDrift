@@ -59,7 +59,7 @@ code: resolution, frame rate, exposure and gain are per camera, and the plan
 travels with the session it produced. `RigPlan.load` rejects other schema
 versions rather than guessing.
 
-## Plan Check
+## Check Camera Assignments
 
 ```bash
 python3 -m motion_capture.rig plan-check --plan plans/three-view-driver.json
@@ -202,6 +202,34 @@ each reader is shifted by its whole-frame offset. Scrubbing, play/pause,
 speed, single-frame stepping and _Export PNG..._ (the canvas exactly as shown)
 sit under the canvas.
 
+### Advanced Mode Labels
+
+Advanced mode shows plain labels where it used to show ten pieces of jargon
+(#16851). Each label, and the control beside it, explains itself on hover. The
+commands, flags and file names are unchanged, so the headings in this document
+and the `rig` subcommands still use the original terms.
+
+| Was           | Now reads                 | Where                     |
+| ------------- | ------------------------- | ------------------------- |
+| Mode          | Resolution and Frame Rate | Capture form              |
+| Views         | Camera Angles             | Capture form              |
+| Gain          | Sensor Amplification      | Capture form              |
+| Auto-exposure | Automatic Shutter Time    | Capture form              |
+| Plan check    | Check Camera Assignments  | Action button             |
+| Proxies       | Make Preview Clips        | Action button             |
+| Ingest        | Detect Poses              | Action button             |
+| Reconstruct   | Build 3-D Motion          | Action button             |
+| Kinetics      | Joint Torques             | Action button, result tab |
+| Provenance    | Audit Trail               | Result tab                |
+
+Exposure reads **Shutter Time**. Shutter time and sensor amplification are
+still entered in the camera driver's own steps: the tooltips say so instead of
+promising milliseconds or decibels, which need the rig's control ranges
+measured first. A disabled action button keeps explaining why it is
+unavailable; once available, its tooltip says what it does. The wording lives
+in `src/config/capture_rig_advanced_labels.json`; `advanced_labels.py` decides
+where each entry is drawn.
+
 ### Panes, Layouts and Recording Controls
 
 The **live view is the middle of the tile** and every control sits in a dock
@@ -314,16 +342,26 @@ view alive: with `--live-preview DIR` each ffmpeg process also decodes its strea
 resolution and rewrites `DIR/<view>.jpg` eight times a second (atomically), and the
 tile shows those snapshots until the take is written, then returns to the
 direct preview. **Stop** ends a take early through `--stop-file PATH`: the
-recorder polls for the file, stops every camera together and removes it.
+recorder polls for the file, stops every camera together and removes it. On
+startup the CLI deletes a stale stop file; the GUI deletes it itself before
+launching and passes `--keep-stop-file`, so a Stop pressed while the recorder
+is still loading is honoured.
 
 ### Hover Help
 
-Every control in Advanced mode explains itself on hover (#16848): what it
+Every control in both modes explains itself on hover (#16848): what it
 does and, where it matters, what leaving it empty means. A form's row label
 carries the same text as its field. The wording is data in
 `src/tools/capture_rig/control_tips.py`, one map per panel; a control added
 without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
-which audits the whole window.
+which audits the whole window. That audit sees the window before a session is
+loaded, so the checkboxes a session creates (one per camera angle, one per
+match) are covered by `test_control_tips_loaded_16848.py` instead, and Simple
+mode's rows for each camera by `test_simple_tips_16848.py`, which also requires
+a screen-reader description on every Simple mode control and a name on every
+input. A control
+given its text through that module also carries it as its accessible
+description, for screen readers.
 
 ## Recording a Session
 
@@ -449,12 +487,12 @@ session is sufficient.
 
 The _Match_ tab names a variant, ticks the cameras to use and picks the
 observation set and the source (triangulate, or image space with the
-cameras of another variant). _Reconstruct_, _Fit model_, _Kinetics_,
+cameras of another variant). _Build 3-D Motion_, _Fit model_, _Joint Torques_,
 _Compare models_ and _Export_ all act on that variant. In the player, the
 _Model overlay_ checkboxes draw any registered variants' joints and model on
 the current view (views a variant never used are labelled held out); `rig
 overlay` writes the same as a clip. Clicking a row in any results table
-opens the _Provenance_ tab with the file's lineage down to the recordings
+opens the _Audit Trail_ tab with the file's lineage down to the recordings
 and the detector plug-in (`rig lineage`).
 
 ## Annotate and Edit Points
