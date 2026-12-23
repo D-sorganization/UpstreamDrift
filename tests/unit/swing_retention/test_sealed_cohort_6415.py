@@ -166,3 +166,65 @@ def test_symlink_escaping_root_is_rejected(tmp_path):
     rec["artifact_relpath"] = "link/out_1.bin"
     with pytest.raises(SealedCohortError, match="escapes root"):
         verify_seal(rec, root, recompute)
+
+
+def sealed_bytes(tmp_path, data, cohort="cohort_a", outcome="out_1"):
+    """Record whose digest matches ``data``, so only ID binding can refuse it."""
+    (tmp_path / "art.bin").write_bytes(data)
+    return {
+        "cohort_id": cohort,
+        "outcome_id": outcome,
+        "artifact_relpath": "art.bin",
+        "provenance_sha256": hashlib.sha256(data).hexdigest(),
+        "outcome_value": 42,
+        "sealed": True,
+    }
+
+
+def value_only(path):
+    return 42
+
+
+@pytest.mark.parametrize(
+    "claimed", [{"cohort": "cohort_b"}, {"outcome": "out_2"}], ids=["cohort", "outcome"]
+)
+def test_json_artifact_recording_other_ids_is_refused(tmp_path, claimed):
+    data = b'{"cohort_id": "cohort_a", "outcome_id": "out_1", "value": 42}'
+    assert seal_cohort(tmp_path, sealed_bytes(tmp_path, data), value_only)
+    with pytest.raises(CrossBindingError):
+        seal_cohort(tmp_path, sealed_bytes(tmp_path, data, **claimed), value_only)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x89BIN\x00\xffcohort_a|out_1|42",
+        b"measured cohort_a out_1 42",
+        b'["cohort_a", "out_1", 42]',
+        b'{"value": 42}',
+    ],
+    ids=["binary", "free-text", "json-array", "json-without-ids"],
+)
+def test_artifact_without_readable_ids_is_refused(tmp_path, data):
+    with pytest.raises(CrossBindingError, match="cannot be read"):
+        seal_cohort(tmp_path, sealed_bytes(tmp_path, data), value_only)
+
+
+def test_header_id_with_space_is_read_whole(tmp_path):
+    data = b"cohort a|out 1|42"
+    whole = sealed_bytes(tmp_path, data, "cohort a", "out 1")
+    assert seal_cohort(tmp_path, whole, value_only)["cohort_id"] == "cohort a"
+    with pytest.raises(CrossBindingError):
+        seal_cohort(tmp_path, sealed_bytes(tmp_path, data, "cohort", "out"), value_only)
+
+
+def test_cohort_only_callable_with_wrong_outcome_is_refused(tmp_path):
+    def cohort_only(path):
+        return {"cohort_id": "cohort_a", "value": 42}
+
+    data = b"cohort_a|out_1|42"
+    assert seal_cohort(tmp_path, sealed_bytes(tmp_path, data), cohort_only)
+    with pytest.raises(CrossBindingError):
+        seal_cohort(
+            tmp_path, sealed_bytes(tmp_path, data, outcome="out_2"), cohort_only
+        )

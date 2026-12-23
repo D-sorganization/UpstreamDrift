@@ -3,7 +3,9 @@
 Ties cohort/outcome ids to artifact bytes under an allowed root: SHA-256
 must match ``provenance_sha256`` and a value recomputed from the artifact
 by an injected callable must match ``outcome_value`` (exact for ints,
-relative tolerance for floats). The seal is an unkeyed digest binding a
+relative tolerance for floats). Both ids must be readable, from the
+callable, a JSON object or a ``cohort|outcome|value`` header line, and every
+source that states an id must agree, or the binding is refused. The seal is an unkeyed digest binding a
 number to bytes, not proof of who produced them.
 """
 
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import math
 import re
 import struct
@@ -202,22 +205,52 @@ def sha256_of(path: Path) -> str:
     return d.hexdigest()
 
 
-def _header(path: Path) -> tuple[str, str] | None:
-    """Best-effort ``cohort|outcome|value`` header for scalar recomputes."""
+def _artifact_ids(path: Path) -> tuple[Any, Any]:
+    """Ids the artifact records; ``None`` marks an id that cannot be read.
+
+    A JSON object is read by key, any other UTF-8 text only as a
+    ``cohort|outcome|value`` first line. Ids are never split on spaces.
+    """
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
-        return None
+        return None, None
+    try:
+        doc = json.loads(text)
+    except (ValueError, RecursionError):
+        return _header_ids(text)
+    if not isinstance(doc, dict):
+        return None, None
+    return doc.get("cohort_id"), doc.get("outcome_id")
+
+
+def _header_ids(text: str) -> tuple[str | None, str | None]:
     p = (text.splitlines()[0] if text else "").split("|")
     if len(p) < 3:
-        return None
+        return None, None
     c, o = p[0].strip(), p[1].strip()
     try:
         val = float(p[2].strip())
     except ValueError:
-        return None
-    bad = not c or not o or " " in c or " " in o or not math.isfinite(val)
-    return None if bad or any(ord(x) < 0x20 for x in c + o) else (c, o)
+        return None, None
+    bad = not c or not o or not math.isfinite(val)
+    if bad or any(ord(x) < 0x20 for x in c + o):
+        return None, None
+    return c, o
+
+
+def _check_ids(path: Path, reported: tuple[Any, Any], f: dict[str, Any]) -> None:
+    """Refuse unless each id is readable and every reading matches the record."""
+    recorded = _artifact_ids(path)
+    for name, *readings in zip(
+        ("cohort_id", "outcome_id"), reported, recorded, strict=True
+    ):
+        found = [r for r in readings if r is not None]
+        if not found:
+            raise CrossBindingError(f"artifact {name} cannot be read")
+        for got in found:
+            if got != f[name]:
+                raise CrossBindingError(f"artifact {name} {got!r} != record {name}")
 
 
 def _binding(path: Path, recompute: Any, f: dict[str, Any]) -> None:
@@ -247,14 +280,7 @@ def _binding(path: Path, recompute: Any, f: dict[str, Any]) -> None:
         else:
             raise InvalidRecordError("recompute sequence must be (value,) or triple")
     got = _num(value, "recompute outcome_value")
-    if cohort is not None and cohort != f["cohort_id"]:
-        raise CrossBindingError(f"artifact cohort {cohort!r} != record cohort")
-    if outcome is not None and outcome != f["outcome_id"]:
-        raise CrossBindingError(f"artifact outcome {outcome!r} != record outcome")
-    if cohort is None and outcome is None:
-        h = _header(path)
-        if h is not None and h != (f["cohort_id"], f["outcome_id"]):
-            raise CrossBindingError(f"artifact binding {h!r} != record binding")
+    _check_ids(path, (cohort, outcome), f)
     rec = f["outcome_value"]
     same = (
         rec == got
