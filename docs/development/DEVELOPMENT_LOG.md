@@ -1062,32 +1062,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
-### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16384
-- **Branch:** merged via #16384
-- **PR:** #16384
-- **Paths:** see #16384
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`80248160`; collated from changes/16384-refuse-linked-or-non-regular-ai-memory-p.md)
-- **Summary:** Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0)
-- **Next step:** Shipped in PR #16384.
-
-### DL-#16370 · PR-Tier Dependency Audit Now Reads the OSV Feed and Blocks Unwaived High/Critical Advisories
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16370
-- **Branch:** merged via #16375
-- **PR:** #16375
-- **Paths:** see #16375
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`e1a8fbdf`; collated from changes/16370-pr-tier-dependency-audit-now-reads-the-o.md)
-- **Summary:** PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories
-- **Next step:** Shipped in PR #16375.
-
 ### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
 
 - **State:** shipped
@@ -1101,19 +1075,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
 - **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
 - **Next step:** Shipped in PR #16385.
-
-### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15141
-- **Branch:** merged via #15142
-- **PR:** #15142
-- **Paths:** see #15142
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`698cb4c7`; collated from changes/15141-signed-triangle-penetration-repair.md)
-- **Summary:** Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.
-- **Next step:** Shipped in PR #15142.
 
 ### DL-#16929 · Fix(Model-Generation): Far COM Is Not Stable on Degenerate Support (FC-020); Mark TestStaticStability Unit and Cast Mock Links for Mypy
 
