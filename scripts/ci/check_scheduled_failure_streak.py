@@ -19,9 +19,11 @@ Contract
   last. The swept window bounds the reported count — a lane failing longer than
   the window is reported at the window size, which still alerts.
 * Only completed runs with ``event == "schedule"`` are evidence. A
-  ``failure``/``timed_out`` verdict extends a streak and ``success``/``neutral``
+  ``failure``/``timed_out``/``startup_failure`` verdict extends a streak and ``success``/``neutral``
   ends it; ``cancelled``/``skipped``/``action_required`` say nothing about lane
   health, so they neither extend nor end it.
+* A run repeated across concatenated payloads counts once; two different
+  records sharing a run id raise :class:`ValueError`.
 * A record the watcher cannot classify raises :class:`ValueError`. The script
   never guesses, because a silently wrong "all clear" is the failure mode this
   exists to prevent.
@@ -69,7 +71,7 @@ from typing import Any
 DEFAULT_MIN_STREAK = 2
 DEFAULT_WORKFLOWS_DIR = Path(".github") / "workflows"
 ISSUE_TITLE = "Scheduled workflows failing on consecutive runs"
-FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out"})
+FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 CLEAR_CONCLUSIONS = frozenset({"success", "neutral"})
 NON_VERDICT_CONCLUSIONS = frozenset({"cancelled", "skipped", "action_required"})
 _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
@@ -181,6 +183,21 @@ def _validated_run(record: Any) -> ScheduledRun | None:
         created_at=created_at,
         html_url=html_url,
     )
+
+
+def _unique_runs(records: Iterable[Any]) -> list[ScheduledRun]:
+    """Return the scheduled evidence in *records*, one entry per run id.
+
+    Raises:
+        ValueError: a record cannot be classified, or two records share a run
+            id but disagree.
+    """
+    unique: dict[int, ScheduledRun] = {}
+    for record in records:
+        run = _validated_run(record)
+        if run is not None and unique.setdefault(run.run_id, run) != run:
+            raise ValueError(f"Conflicting records for run id {run.run_id}")
+    return list(unique.values())
 
 
 def _ordered_runs(runs: Iterable[ScheduledRun]) -> list[ScheduledRun]:
@@ -321,10 +338,7 @@ def scheduled_failure_streaks(
     if min_streak < 1:
         raise ValueError(f"min_streak must be at least 1, got {min_streak}")
     by_workflow: dict[str, list[ScheduledRun]] = {}
-    for record in runs:
-        run = _validated_run(record)
-        if run is None:
-            continue
+    for run in _unique_runs(runs):
         by_workflow.setdefault(run.workflow, []).append(run)
     streaks: list[FailureStreak] = []
     for workflow, workflow_runs in by_workflow.items():
