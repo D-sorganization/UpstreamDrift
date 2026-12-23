@@ -31,6 +31,7 @@ EPS_MACH = 2.220446049250313e-16  # IEEE-754 float64 machine epsilon
 CHAIN_RTOL = 1.0e-8
 _GRIP_FACTOR = 16.0  # grip gate is 16*eps_mach*kappa, capped at CHAIN_RTOL
 _REAL_TYPES = (int, float, np.integer, np.floating)
+_REAL_KINDS = ("f", "i", "u")
 _DOMAINS = {
     "ei_nm2": (0.5, 5.0e3, True, "N*m^2"),
     "stiffness_scale": (1.0e-2, 1.0e6, False, "dimensionless"),
@@ -53,6 +54,27 @@ def _real(key: str, value: Any) -> float:
     if not math.isfinite(val):
         raise ValueError(f"{key} must be finite (no NaN/Inf), got {val!r}")
     return val
+
+
+def _real_array(name: str, value: Any) -> NDArray[np.float64]:
+    """Real float64 array; TypeError on bool/complex/str/object/datetime input.
+
+    Mirrors :func:`_real` for arrays: a dtype that is not real-valued is refused
+    before coercion instead of silently losing information (NumPy drops the
+    imaginary part of a complex trajectory with only a ``ComplexWarning``).
+    """
+    try:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            f"{name} must hold real SI numbers, got {type(value).__name__}"
+        ) from exc
+    if raw.dtype.kind not in _REAL_KINDS:
+        raise TypeError(
+            f"{name} must hold real SI numbers, got dtype {raw.dtype} "
+            f"(kind {raw.dtype.kind!r})"
+        )
+    return raw.astype(np.float64)
 
 
 def _domain(key: str, value: Any) -> float:
@@ -126,7 +148,12 @@ def _gates(kappa: float) -> dict[str, float]:
 
 @dataclass(frozen=True)
 class EngineShaftTrace:
-    """One engine's chain-shaft observables over the shared prescribed grip."""
+    """One engine's chain-shaft observables over the shared prescribed grip.
+
+    Post: the three trajectories are float64.  TypeError on a non-real array
+    dtype (bool/complex/str/object); ValueError on a non-chain mode, a shape
+    mismatch or a non-finite value.
+    """
 
     engine: str
     shaft_mode: str
@@ -141,9 +168,9 @@ class EngineShaftTrace:
             raise TypeError("engine must be a non-empty str")
         if self.shaft_mode != REQUIRED_SHAFT_MODE:
             raise ValueError(f"shaft_mode must be 'chain', got {self.shaft_mode!r}")
-        grip = np.asarray(self.grip_pos_m, dtype=np.float64)
-        defl = np.asarray(self.tip_deflection_m, dtype=np.float64)
-        speed = np.asarray(self.head_speed_mps, dtype=np.float64)
+        grip = _real_array("grip_pos_m", self.grip_pos_m)
+        defl = _real_array("tip_deflection_m", self.tip_deflection_m)
+        speed = _real_array("head_speed_mps", self.head_speed_mps)
         if grip.ndim != 2 or grip.shape[1:] != (3,) or grip.shape[0] == 0:
             raise ValueError("grip_pos_m must be a non-empty (N, 3) m trajectory")
         if defl.shape != (grip.shape[0],) or speed.shape != defl.shape:

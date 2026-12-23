@@ -227,6 +227,115 @@ def test_rejects_trace_whose_engine_does_not_match_its_roster_key(
         evaluate_five_engine_parity(ref, traces, _valid_config())
 
 
+_HOSTILE_ARRAYS: dict[str, Any] = {
+    "complex": lambda a: a.astype(np.complex128) + 1000.0j,
+    "bool": lambda a: a > 0.5,
+    "str": lambda a: np.array([f"{v:.9f}" for v in a.ravel()], dtype="<U16").reshape(
+        a.shape
+    ),
+    "object": lambda a: a.astype(object),
+}
+
+
+@pytest.mark.parametrize("field", ["grip_pos_m", "tip_deflection_m", "head_speed_mps"])
+@pytest.mark.parametrize("kind", sorted(_HOSTILE_ARRAYS))
+def test_trace_rejects_non_real_array_dtypes(field: str, kind: str) -> None:
+    ref = _ref_trace()
+    hostile = _HOSTILE_ARRAYS[kind](getattr(ref, field))
+    with pytest.raises(TypeError, match="real SI numbers"):
+        EngineShaftTrace(**{**ref.__dict__, field: hostile})
+
+
+def test_trace_accepts_integral_arrays_as_float64() -> None:
+    trace = EngineShaftTrace(
+        "mujoco",
+        "chain",
+        np.ones((8, 3), dtype=np.int64),
+        np.ones(8, dtype=np.int64),
+        np.ones(8, dtype=np.int64),
+        np.int64(4),
+        None,
+    )
+    assert trace.grip_pos_m.dtype == np.float64
+
+
+def test_reference_must_be_the_mujoco_chain_trace() -> None:
+    ref = _ref_trace()
+    with pytest.raises(ValueError, match="reference engine must be 'mujoco'"):
+        evaluate_five_engine_parity(
+            _traces(ref)["drake"], _traces(ref), _valid_config()
+        )
+
+
+def test_engine_roster_must_be_exactly_the_five_engines() -> None:
+    ref = _ref_trace()
+    missing = _traces(ref)
+    del missing["drake"]
+    with pytest.raises(ValueError, match="roster must be exactly"):
+        evaluate_five_engine_parity(ref, missing, _valid_config())
+    extra = {**_traces(ref), "mujoco": ref}
+    with pytest.raises(ValueError, match="roster must be exactly"):
+        evaluate_five_engine_parity(ref, extra, _valid_config())
+
+
+def test_zero_reference_norm_is_rejected_before_scoring() -> None:
+    ref = _ref_trace()
+    frozen_grip = EngineShaftTrace(
+        "mujoco",
+        "chain",
+        np.full_like(ref.grip_pos_m, 0.25),
+        ref.tip_deflection_m.copy(),
+        ref.head_speed_mps.copy(),
+        ref.f1_hz,
+        None,
+    )
+    with pytest.raises(ValueError, match="reference norms"):
+        evaluate_five_engine_parity(frozen_grip, _traces(frozen_grip), _valid_config())
+    zero_defl = EngineShaftTrace(
+        "mujoco",
+        "chain",
+        ref.grip_pos_m.copy(),
+        np.zeros_like(ref.tip_deflection_m),
+        ref.head_speed_mps.copy(),
+        ref.f1_hz,
+        None,
+    )
+    with pytest.raises(ValueError, match="reference norms"):
+        evaluate_five_engine_parity(zero_defl, _traces(zero_defl), _valid_config())
+
+
+def test_mismatched_sampling_grid_is_rejected() -> None:
+    ref = _ref_trace()
+    traces = _traces(ref)
+    half = ref.grip_pos_m.shape[0] // 2
+    traces["drake"] = EngineShaftTrace(
+        "drake",
+        "chain",
+        ref.grip_pos_m[:half].copy(),
+        ref.tip_deflection_m[:half].copy(),
+        ref.head_speed_mps[:half].copy(),
+        ref.f1_hz,
+        None,
+    )
+    with pytest.raises(ValueError, match="sampling grid"):
+        evaluate_five_engine_parity(ref, traces, _valid_config())
+
+
+def test_evaluate_rejects_wrong_argument_types() -> None:
+    ref = _ref_trace()
+    traces = _traces(ref)
+    with pytest.raises(TypeError, match="reference must be an EngineShaftTrace"):
+        evaluate_five_engine_parity(object(), traces, _valid_config())  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="engines must be a mapping"):
+        evaluate_five_engine_parity(ref, list(traces.values()), _valid_config())  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="drake trace must be an EngineShaftTrace"):
+        evaluate_five_engine_parity(
+            ref,
+            {**traces, "drake": object()},
+            _valid_config(),  # type: ignore[dict-item]
+        )
+
+
 def test_report_rejects_duck_typed_metrics() -> None:
     ref = _ref_trace()
     report = evaluate_five_engine_parity(ref, _traces(ref), _valid_config())
