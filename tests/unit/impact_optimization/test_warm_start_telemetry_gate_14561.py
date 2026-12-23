@@ -8,6 +8,7 @@ import pytest
 from src.shared.python.impact_optimization.warm_start_telemetry_gate import (
     MPH_TO_MPS,
     ContinuationStepCandidate,
+    JointLimits,
     WarmStartScheduleError,
     WarmStartTelemetryContractError,
     build_speed_schedule_mps,
@@ -136,10 +137,7 @@ def _report(cands: tuple[ContinuationStepCandidate, ...], **kw: object):  # type
         run_id="show_c5_test_01",
         joint_names=J,
         theta_fit_nm=FIT,
-        q_min_rad=QMIN,
-        q_max_rad=QMAX,
-        tau_min_nm=TMIN,
-        tau_max_nm=TMAX,
+        limits=JointLimits(QMIN, QMAX, TMIN, TMAX),
         candidates=cands,
         **kw,
     )  # type: ignore[arg-type]

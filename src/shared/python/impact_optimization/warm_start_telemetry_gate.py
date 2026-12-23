@@ -243,6 +243,34 @@ class StepScheduleTelemetryReport:
             raise TypeError("receipt_sha256 must be str")
 
 
+@dataclass(frozen=True, slots=True)
+class JointLimits:
+    """Per-joint ROM (rad) and actuator torque (N m) box; validated by the gate."""
+
+    q_min_rad: np.ndarray
+    q_max_rad: np.ndarray
+    tau_min_nm: np.ndarray
+    tau_max_nm: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class GateTolerances:
+    """Binding, impact-error and speed tolerances; all finite and >= 0."""
+
+    binding_tol: float = 1e-4
+    face_tol_deg: float = 0.5
+    path_tol_deg: float = 1.5
+    aoa_tol_deg: float = 1.0
+    speed_tol_mps: float = 0.5
+
+    def __post_init__(self) -> None:
+        for name in self.__slots__:
+            value = _scalar(name, getattr(self, name))
+            if value < 0.0:
+                _fail("tolerances must be >= 0", (name, value))
+            object.__setattr__(self, name, value)
+
+
 def build_speed_schedule_mps(
     speeds_mph: Sequence[float] = (100.0, 105.0, 110.0, 115.0, 120.0, 125.0),
 ) -> tuple[float, ...]:
@@ -442,23 +470,59 @@ def verify_telemetry_receipt_sha256(report: StepScheduleTelemetryReport) -> bool
     return hmac.compare_digest(expected, receipt)
 
 
+def _candidates(candidates: object, dim: int) -> tuple[ContinuationStepCandidate, ...]:
+    if isinstance(candidates, (str, bytes)) or not isinstance(candidates, Sequence):
+        raise TypeError("candidates must be a sequence of ContinuationStepCandidate")
+    cands = tuple(candidates)
+    for c in cands:
+        if not isinstance(c, ContinuationStepCandidate):
+            raise TypeError("candidates must be ContinuationStepCandidate items")
+        if c.q_traj_rad.shape[1] != dim or c.theta_opt_nm.shape != (dim,):
+            _fail("candidate shapes must match joint count", c.q_traj_rad.shape)
+        closure = float(
+            np.max(np.abs((c.a_ztcf_rad_s2 + c.a_zvcf_rad_s2) - c.a_full_rad_s2))
+        )
+        if closure > 1e-10:
+            _fail("ZTCF/ZVCF affine closure breached", closure)
+    pairs = tuple(zip(cands, cands[1:], strict=False))
+    if any(b.step_index <= a.step_index for a, b in pairs):
+        _fail("step_index values must strictly increase", [c.step_index for c in cands])
+    if any(b.target_speed_mps <= a.target_speed_mps for a, b in pairs):
+        _fail(
+            "target speeds must strictly increase", [c.target_speed_mps for c in cands]
+        )
+    return cands
+
+
+def _accept(
+    c: ContinuationStepCandidate,
+    theta_fit: np.ndarray,
+    binding: tuple[BindingJointMargin, ...],
+) -> ContinuationStepTelemetry:
+    return ContinuationStepTelemetry(
+        step_index=c.step_index,
+        target_speed_mps=c.target_speed_mps,
+        achieved_speed_mps=c.achieved_speed_mps,
+        achieved_speed_mph=_n0(c.achieved_speed_mps / MPH_TO_MPS),
+        face_err_deg=c.face_err_deg,
+        path_err_deg=c.path_err_deg,
+        aoa_err_deg=c.aoa_err_deg,
+        deviation_norm_nm=_n0(float(np.linalg.norm(c.theta_opt_nm - theta_fit))),
+        binding_joints=binding,
+        decomposition_contract=_DECOMP,
+    )
+
+
 def build_step_schedule_telemetry_report(
     *,
     run_id: str,
     joint_names: Sequence[str],
     theta_fit_nm: np.ndarray,
-    q_min_rad: np.ndarray,
-    q_max_rad: np.ndarray,
-    tau_min_nm: np.ndarray,
-    tau_max_nm: np.ndarray,
+    limits: JointLimits,
     candidates: Sequence[ContinuationStepCandidate],
     frame_id: str = "z_up_rh",
     units: str = "SI",
-    binding_tol: float = 1e-4,
-    face_tol_deg: float = 0.5,
-    path_tol_deg: float = 1.5,
-    aoa_tol_deg: float = 1.0,
-    speed_tol_mps: float = 0.5,
+    tolerances: GateTolerances | None = None,
 ) -> StepScheduleTelemetryReport:
     if (
         not isinstance(run_id, str)
@@ -467,69 +531,32 @@ def build_step_schedule_telemetry_report(
         or units != "SI"
     ):
         _fail("run_id/frame/units invalid", (run_id, frame_id, units))
-    tols = {
-        n: _scalar(n, v)
-        for n, v in (
-            ("binding_tol", binding_tol),
-            ("face_tol_deg", face_tol_deg),
-            ("path_tol_deg", path_tol_deg),
-            ("aoa_tol_deg", aoa_tol_deg),
-            ("speed_tol_mps", speed_tol_mps),
-        )
-    }
-    if any(v < 0.0 for v in tols.values()):
-        _fail("tolerances must be >= 0", tols)
+    tols = GateTolerances() if tolerances is None else tolerances
+    if not isinstance(tols, GateTolerances):
+        raise TypeError("tolerances must be GateTolerances")
+    if not isinstance(limits, JointLimits):
+        raise TypeError("limits must be JointLimits")
     joints = _joints(joint_names)
     theta_fit = _array("theta_fit_nm", theta_fit_nm, 1)
-    qmin, qmax, tmin, tmax = _b4(
-        q_min_rad, q_max_rad, tau_min_nm, tau_max_nm, len(joints)
+    bounds = _b4(
+        limits.q_min_rad,
+        limits.q_max_rad,
+        limits.tau_min_nm,
+        limits.tau_max_nm,
+        len(joints),
     )
     if theta_fit.shape != (len(joints),):
         _fail("theta_fit_nm shape must match joint count", theta_fit.shape)
-    if isinstance(candidates, (str, bytes)) or candidates is None:
-        raise TypeError("candidates must be a sequence of ContinuationStepCandidate")
-    cands = tuple(candidates)
-    for c in cands:
-        if not isinstance(c, ContinuationStepCandidate):
-            raise TypeError("candidates must be ContinuationStepCandidate items")
-        if c.q_traj_rad.shape[1] != len(joints) or c.theta_opt_nm.shape != (
-            len(joints),
-        ):
-            _fail("candidate shapes must match joint count", c.q_traj_rad.shape)
-        closure = float(
-            np.max(np.abs((c.a_ztcf_rad_s2 + c.a_zvcf_rad_s2) - c.a_full_rad_s2))
-        )
-        if closure > 1e-10:
-            _fail("ZTCF/ZVCF affine closure breached", closure)
-    if any(
-        b.step_index <= a.step_index for a, b in zip(cands, cands[1:], strict=False)
-    ):
-        _fail("step_index values must strictly increase", [c.step_index for c in cands])
-    if any(
-        b.target_speed_mps <= a.target_speed_mps
-        for a, b in zip(cands, cands[1:], strict=False)
-    ):
-        _fail(
-            "target speeds must strictly increase", [c.target_speed_mps for c in cands]
-        )
+    cands = _candidates(candidates, len(joints))
     accepted: list[ContinuationStepTelemetry] = []
     stopping_reason: str | None = None
     stopping: tuple[BindingJointMargin, ...] = ()
     for c in cands:
-        audit = _audit(
-            joints,
-            c.q_traj_rad,
-            c.tau_traj_nm,
-            qmin,
-            qmax,
-            tmin,
-            tmax,
-            tols["binding_tol"],
-        )
+        audit = _audit(joints, c.q_traj_rad, c.tau_traj_nm, *bounds, tols.binding_tol)
         breach = (
-            c.face_err_deg > tols["face_tol_deg"]
-            or c.path_err_deg > tols["path_tol_deg"]
-            or c.aoa_err_deg > tols["aoa_tol_deg"]
+            c.face_err_deg > tols.face_tol_deg
+            or c.path_err_deg > tols.path_tol_deg
+            or c.aoa_err_deg > tols.aoa_tol_deg
         )
         if not audit.is_feasible or breach:
             stopping_reason = (
@@ -539,26 +566,11 @@ def build_step_schedule_telemetry_report(
             )
             stopping = audit.violated_joints or audit.binding_joints
             break
-        accepted.append(
-            ContinuationStepTelemetry(
-                step_index=c.step_index,
-                target_speed_mps=c.target_speed_mps,
-                achieved_speed_mps=c.achieved_speed_mps,
-                achieved_speed_mph=_n0(c.achieved_speed_mps / MPH_TO_MPS),
-                face_err_deg=c.face_err_deg,
-                path_err_deg=c.path_err_deg,
-                aoa_err_deg=c.aoa_err_deg,
-                deviation_norm_nm=_n0(
-                    float(np.linalg.norm(c.theta_opt_nm - theta_fit))
-                ),
-                binding_joints=audit.binding_joints,
-                decomposition_contract=_DECOMP,
-            )
-        )
+        accepted.append(_accept(c, theta_fit, audit.binding_joints))
     reached = bool(
         stopping_reason is None
         and accepted
-        and accepted[-1].achieved_speed_mps >= _MAX_MPS - tols["speed_tol_mps"]
+        and accepted[-1].achieved_speed_mps >= _MAX_MPS - tols.speed_tol_mps
     )
     draft = StepScheduleTelemetryReport(
         run_id=run_id,
