@@ -296,6 +296,25 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
         utol = 1e-12 * _mag(tu, tmin, tmax)
         if np.all(tu >= tmin - utol) and np.all(tu <= tmax + utol):
             z_opt, active = z_u, False
+        elif np.array_equal(tmin, tmax):
+            # A fully pinned box admits exactly one candidate torque, so
+            # feasibility is a projection, not an iterative search: its
+            # outcome must not depend on the null basis LAPACK returned.
+            recon_c = basis.a_op @ tmin
+            if float(np.max(np.abs(recon_c - a_zvcf))) > 1e-10 * _mag(recon_c, a_zvcf):
+                raise ZvcfInfeasibleBoundsError(
+                    "Pinned torque violates the ZVCF equality"
+                )
+            z_c = n.T @ (tmin - tp)
+            if float(np.max(np.abs(tp + n @ z_c - tmin))) <= 1e-11 * _mag(tmin, tp):
+                z_opt, active = z_c, True
+            else:
+                lb, ub = tmin - tp, tmax - tp
+                z0 = _find_z(n, lb, ub, z_u)
+                z_opt, a_ops = _box_qp(
+                    qz, gz, np.zeros((0, k)), n, lb, ub, z0, scale=_mag(z_u)
+                )
+                ops, active = ops + a_ops, True
         else:
             lb, ub = tmin - tp, tmax - tp
             z0 = _find_z(n, lb, ub, z_u)

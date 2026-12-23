@@ -370,3 +370,42 @@ def test_t23_zero_width_box_is_independent_of_nullspace_basis_rotation(
     for _ in range(25):
         res = optimize_zvcf_nullspace(prob)
         assert np.max(np.abs(res.tau_opt - tp)) <= 1e-11 * scale
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
+def test_t24_fully_pinned_box_recovers_the_unique_feasible_torque(
+    scale: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # tau_min == tau_max admits exactly one candidate torque. When that
+    # candidate is ZVCF-consistent it is the optimum, recoverable from the
+    # nullspace projection alone; routing it through the iterative
+    # feasibility/QP path left a basis-dependent ~1e-11-relative error.
+    original = zno.compute_zvcf_nullspace_basis
+    rng = np.random.default_rng(17137)
+
+    def _rotated(**kw: object) -> zno.ZvcfNullspaceBasis:
+        basis = original(**kw)  # type: ignore[arg-type]
+        rot = np.linalg.qr(rng.standard_normal((basis.nullity, basis.nullity)))[0]
+        return replace(basis, null_basis=basis.null_basis @ rot)
+
+    monkeypatch.setattr(zno, "compute_zvcf_nullspace_basis", _rotated)
+    basis = original(m_mat=_M, b_mat=_B, j_c=_J)
+    cand = (_TP + basis.null_basis @ _a([0.7, -1.3, 2.1])) * scale
+    prob = _prob(
+        a_zvcf=_AZ * scale,
+        tau_particular=_TP * scale,
+        tau_min=cand.copy(),
+        tau_max=cand.copy(),
+    )
+    for _ in range(10):
+        res = optimize_zvcf_nullspace(prob)
+        assert np.max(np.abs(res.tau_opt - cand)) <= 1e-12 * scale
+    with pytest.raises(ZvcfInfeasibleBoundsError):
+        optimize_zvcf_nullspace(
+            _prob(
+                a_zvcf=_AZ * scale,
+                tau_particular=_TP * scale,
+                tau_min=np.zeros(4),
+                tau_max=np.zeros(4),
+            )
+        )
