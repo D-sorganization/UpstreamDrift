@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.contracts import ContractViolationError, ensure, require
+from src.shared.python.contracts import ContractViolationError, require
 
 DECOMPOSITION_CONTRACT_14497 = "ztcf_drift_zvcf_control_14497"
 FACE_ATOL_CEILING_DEG = 0.5
@@ -26,8 +26,8 @@ PATH_ATOL_CEILING_DEG = 1.5
 AOA_ATOL_CEILING_DEG = 1.0
 SPEED_ATOL_CEILING_MPS = 0.5
 _N_DIM = 4
-#: Stop once the solve sits five orders of magnitude inside the tightest AC-03
-#: ceiling (relative tolerance, so a narrowed spec tightens it too).
+#: Fixed stop threshold, five orders of magnitude inside the face ceiling; it
+#: does not scale with a narrowed spec (the final AC-03 guard still fails closed).
 _STOP_TOL = 1.0e-5 * FACE_ATOL_CEILING_DEG
 _ROWS = np.array([30, 5, 0, 0, 5, 30, 0, 0, 0, 10, 40, 0, 0, 0, 5, 90])
 _SENSITIVITY = _ROWS.reshape(4, 4) / 100.0
@@ -288,8 +288,8 @@ def apply_spline_torque_perturbation(
     _, cand, step_norm, binding = _project_and_clip(theta_nm, delta_nm, bounds, tol)
     lo, hi = bounds.tau_min_nm, bounds.tau_max_nm
     in_box = bool(np.all((cand >= lo - 1e-12) & (cand <= hi + 1e-12)))
-    ensure(in_box, "candidate outside envelope")
-    ensure(step_norm <= bounds.trust_radius_nm + 1e-12, "radius exceeded", step_norm)
+    _guard(in_box, "candidate outside envelope")
+    _guard(step_norm <= bounds.trust_radius_nm + 1e-12, "radius exceeded", step_norm)
     return cand, step_norm, binding
 
 
@@ -333,8 +333,8 @@ def evaluate_trust_region_step(
     else:
         next_radius, decision = radius, "ACCEPT_KEEP"
         next_theta, next_obj, next_norm, next_binding = cand, f_cand, step_norm, binding
-    ensure(not accepted or next_obj < f_curr, "accepted step must reduce objective")
-    ensure(r_lo <= next_radius <= r_hi, "radius update out of range", next_radius)
+    _guard(not accepted or next_obj < f_curr, "accepted step must reduce objective")
+    _guard(r_lo <= next_radius <= r_hi, "radius update out of range", next_radius)
     return StepAcceptanceResult(
         accepted,
         decision,
@@ -361,17 +361,37 @@ def check_impact_tolerances(measured: ImpactMetrics, target: ImpactTargetSpec) -
     return bool(face_ok and path_ok and aoa_ok and spd_ok)
 
 
-def _reduced_plant_rollout(
-    theta_nm: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Drift a_ZTCF, control a_ZVCF = B theta and full a_full over the horizon."""
-    a_ztcf = np.outer(_DRIFT_SHAPE, _CHANNEL_SCALE)
-    control_col = _SENSITIVITY @ theta_nm
-    a_zvcf = np.outer(_CONTROL_SHAPE, control_col)
-    a_full = a_ztcf + _CONTROL_SHAPE[:, None] * np.tile(
-        control_col, (_HORIZON_S.size, 1)
-    )
-    return a_ztcf, a_zvcf, a_full
+def _ztcf_rollout() -> np.ndarray:
+    """Drift a_ZTCF over the horizon (control input removed)."""
+    return np.outer(_DRIFT_SHAPE, _CHANNEL_SCALE)
+
+
+def _zvcf_rollout(theta_nm: np.ndarray) -> np.ndarray:
+    """Control a_ZVCF = shape(t) * (B theta) over the horizon (drift removed)."""
+    return np.outer(_CONTROL_SHAPE, _SENSITIVITY @ theta_nm)
+
+
+def _full_rollout(theta_nm: np.ndarray) -> np.ndarray:
+    """Full a_full, stepped with drift and applied torque together per sample.
+
+    Deliberately does not reuse the ZTCF/ZVCF rollouts, so the closure check
+    compares two separate formulations.
+    """
+    rows = [
+        _CHANNEL_SCALE * drift + _SENSITIVITY @ (shape * theta_nm)
+        for drift, shape in zip(_DRIFT_SHAPE, _CONTROL_SHAPE, strict=True)
+    ]
+    return np.stack(rows)
+
+
+def _decomposition_closure_err(theta_nm: np.ndarray) -> float:
+    """#14497 gate: return the closure error, raising if the contract is broken."""
+    split = _ztcf_rollout() + _zvcf_rollout(theta_nm)
+    closure = float(np.max(np.abs(split - _full_rollout(theta_nm))))
+    zvcf_zero = _zvcf_rollout(np.zeros(_N_DIM, dtype=np.float64))
+    zero_ok = float(np.max(np.abs(zvcf_zero))) <= 1.0e-15
+    _guard(closure <= 1.0e-12 and zero_ok, "#14497 ZTCF/ZVCF closure violated", closure)
+    return closure
 
 
 def _objective_and_grad(
@@ -436,13 +456,8 @@ def run_reduced_model_determinism_gate(
         float(impact[0]), float(impact[1]), float(impact[2]), float(impact[3])
     )
     met = check_impact_tolerances(metrics, target)
-    a_ztcf, a_zvcf, a_full = _reduced_plant_rollout(theta_cur)
-    closure = float(np.max(np.abs((a_ztcf + a_zvcf) - a_full)))
-    _, zvcf_zero, _ = _reduced_plant_rollout(np.zeros(_N_DIM, dtype=np.float64))
-    zero_ok = float(np.max(np.abs(zvcf_zero))) <= 1.0e-15
-    if closure > 1.0e-12 or not zero_ok:
-        raise ShowC3TrustRegionError("#14497 ZTCF/ZVCF closure violated", closure)
-    ensure(met, "gate must reach the AC-03 ceilings", metrics)
+    closure = _decomposition_closure_err(theta_cur)
+    _guard(met, "gate must reach the AC-03 ceilings", metrics)
     theta_opt = np.array(theta_cur, dtype=np.float64)
     theta_opt.setflags(write=False)
     return ReducedModelRegressionResult(

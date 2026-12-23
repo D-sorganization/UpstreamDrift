@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src.shared.python import contracts
+from src.shared.python.impact_optimization import show_c3_trust_region_step as c3
 from src.shared.python.impact_optimization.show_c3_trust_region_step import (
     DECOMPOSITION_CONTRACT_14497,
     ImpactMetrics,
@@ -105,7 +107,9 @@ def test_ac03_impact_tolerances_and_non_widening() -> None:
 def test_ac04_reduced_model_fixed_seed_determinism_and_ztcf_zvcf() -> None:
     theta0 = np.zeros(4, dtype=np.float64)
     env = _bounds(np.full(4, -3.0), np.full(4, 3.0), 1.0)
-    tgt = ImpactTargetSpec(0.0, 0.0, 0.0, 46.5)
+    tgt = ImpactTargetSpec(0.9, -0.9, 0.8, 47.5)
+    baseline = ImpactMetrics(*(float(v) for v in c3._BASELINE_IMPACT))
+    assert not check_impact_tolerances(baseline, tgt), "Gate must be able to fail"
     rng_before = np.random.get_state()[1].copy()
     res_a = run_reduced_model_determinism_gate(theta0, env, tgt, seed=0)
     res_b = run_reduced_model_determinism_gate(theta0, env, tgt, seed=0)
@@ -140,6 +144,36 @@ def test_ac04_forged_record_is_caught_by_recomputation() -> None:
         objective_history=(1.0, 0.5),
     )
     assert forged.recompute_targets_met(ImpactTargetSpec(0.0, 0.0, 0.0, 46.5)) is False
+
+
+@pytest.mark.parametrize("level", list(contracts.ContractLevel))
+def test_ac03_unreached_target_raises_at_every_contract_level(
+    level: contracts.ContractLevel,
+) -> None:
+    """OFF is what python -O resolves to; the gate must still fail closed."""
+    env = _bounds(np.full(4, -0.01), np.full(4, 0.01), 1.0)
+    tgt = ImpactTargetSpec(5.0, -5.0, 5.0, 40.0)
+    previous = contracts.get_contract_level()
+    contracts.set_contract_level(level)
+    try:
+        with pytest.raises(ShowC3TrustRegionError, match="AC-03 ceilings"):
+            run_reduced_model_determinism_gate(
+                np.zeros(4), env, tgt, seed=0, max_iterations=2
+            )
+    finally:
+        contracts.set_contract_level(previous)
+
+
+@pytest.mark.parametrize("component", ["_full_rollout", "_zvcf_rollout"])
+def test_ac04_injected_decomposition_error_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, component: str
+) -> None:
+    original = getattr(c3, component)
+    monkeypatch.setattr(c3, component, lambda theta: original(theta) + 1.0e-6)
+    env = _bounds(np.full(4, -3.0), np.full(4, 3.0), 1.0)
+    tgt = ImpactTargetSpec(0.9, -0.9, 0.8, 47.5)
+    with pytest.raises(ShowC3TrustRegionError, match="closure violated"):
+        run_reduced_model_determinism_gate(np.zeros(4), env, tgt, seed=0)
 
 
 @pytest.mark.parametrize(
