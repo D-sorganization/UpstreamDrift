@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
@@ -706,3 +707,213 @@ def test_bundle_refuses_set_comparison_fields(field: str) -> None:
     _kw, honest = _honest_bundle_kwargs()
     with pytest.raises(ContinuationContractError, match="exploratory lock"):
         replace(honest, **{field: 1.0})
+
+
+# Third exact-head review round (00e8b8746c): one single-bad-field case per
+# remaining blocking-table row. Each starts from a passing input and breaks
+# exactly one field, so deleting the named guard turns the case red.
+
+
+def test_rung_refuses_negative_wall_clock_s() -> None:
+    with pytest.raises(ContinuationContractError, match="wall_clock_s below min"):
+        MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, -3000.0)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("iterations", 10.9), ("mesh_intervals", 15.9)],
+    ids=("rung_iterations", "rung_mesh_intervals"),
+)
+def test_rung_refuses_fractional_integer_fields(field: str, value: Any) -> None:
+    with pytest.raises(ContinuationContractError, match=f"{field} not int"):
+        replace(_valid_rungs()[0], **{field: value})
+
+
+def test_policy_refuses_fractional_mesh_intervals() -> None:
+    with pytest.raises(ContinuationContractError, match="mesh_intervals not int"):
+        MeshContinuationPolicy(mesh_intervals=cast(Any, (15.9, 51)))
+
+
+def test_build_refuses_fractional_target_mesh_intervals() -> None:
+    s1 = _coherent_stage1(32, (15, 31), tau_nm=np.zeros((32, 2)))
+    with pytest.raises(
+        ContinuationContractError, match="target_mesh_intervals not int"
+    ):
+        _build_target(s1, cast(Any, 51.5), _R_OK, _F_OK)
+
+
+def test_stage1_refuses_nan_q_rad_and_inf_tau_nm() -> None:
+    q_nan = np.zeros((32, 2))
+    q_nan[0, 0] = np.nan
+    with pytest.raises(ContinuationContractError, match="q_rad not finite"):
+        _coherent_stage1(32, (15, 31), q_rad=q_nan)
+    tau_inf = np.full((32, 2), 5.0)
+    tau_inf[0, 0] = np.inf
+    with pytest.raises(ContinuationContractError, match="tau_nm not finite"):
+        _coherent_stage1(32, (15, 31), tau_nm=tau_inf)
+
+
+def test_forged_resealed_bundle_refuses_negative_excitation_seed() -> None:
+    excitation = np.array(_honest_bundle_kwargs()[1].excitation_seed, copy=True)
+    excitation[0, 0] = -0.5
+    with pytest.raises(ContinuationContractError, match="excitation_seed bounds"):
+        _resealed(excitation_seed=excitation)
+
+
+def test_forged_resealed_bundle_refuses_negative_activation_seed() -> None:
+    activation = np.array(_honest_bundle_kwargs()[1].activation_seed, copy=True)
+    activation[0, 0] = -0.5
+    with pytest.raises(ContinuationContractError, match="act"):
+        _resealed(activation_seed=activation)
+
+
+@pytest.mark.parametrize("row", [3, 4, 5], ids=("row3", "row4", "row5"))
+def test_build_refuses_nonzero_spatial_root_moment_rows(row: int) -> None:
+    s1 = _coherent_stage1(
+        16,
+        (15,),
+        n_joints=7,
+        tau_nm=np.zeros((16, 7)),
+        coordinate_semantics="spatial_root_6dof_prefix",
+    )
+    r_m = np.zeros((7, 2))
+    r_m[row, 0] = 0.05
+    r_m[6, :] = [0.05, 0.04]
+    with pytest.raises(ContinuationContractError, match="must be zero"):
+        _build_target(s1, 15, r_m, _F_OK)
+
+
+def test_forged_resealed_bundle_refuses_swapped_time() -> None:
+    swapped = np.array(_honest_bundle_kwargs()[1].time_s, copy=True)[::-1].copy()
+    with pytest.raises(ContinuationContractError, match="bad time_s"):
+        _resealed(time_s=swapped)
+
+
+def test_forged_resealed_bundle_refuses_three_row_seeds() -> None:
+    three_rows = np.array(_honest_bundle_kwargs()[1].q_seed_rad, copy=True)[:3]
+    with pytest.raises(ContinuationContractError, match="bad q_seed_rad"):
+        _resealed(q_seed_rad=three_rows)
+
+
+def test_forged_resealed_bundle_refuses_mesh_intervals_one() -> None:
+    with pytest.raises(ContinuationContractError, match="mesh_intervals >= 15"):
+        _resealed(mesh_intervals=1)
+
+
+def test_forged_resealed_bundle_refuses_mesh_intervals_over_max() -> None:
+    with pytest.raises(ContinuationContractError, match="mesh_intervals above max"):
+        _resealed(mesh_intervals=10001)
+
+
+def test_forged_resealed_bundle_refuses_zero_muscles() -> None:
+    honest = _honest_bundle_kwargs()[1]
+    empty_q = np.zeros((honest.mesh_intervals + 1, 0), dtype=np.float64)
+    with pytest.raises(ContinuationContractError, match="bad q_seed_rad"):
+        _resealed(q_seed_rad=empty_q)
+
+
+def test_forged_resealed_bundle_refuses_negative_cumulative_iterations() -> None:
+    with pytest.raises(ContinuationContractError, match="cumulative_iterations >= 0"):
+        _resealed(cumulative_iterations=-5)
+
+
+def test_forged_resealed_bundle_refuses_negative_cumulative_wall_clock_s() -> None:
+    with pytest.raises(
+        ContinuationContractError, match="cumulative_wall_clock_s below min"
+    ):
+        _resealed(cumulative_wall_clock_s=-5.0)
+
+
+def test_resealed_bundle_cumulative_wall_clock_has_no_upper_bound() -> None:
+    # Review 00e8b8746c non-mutation point: no upper limit is checked on the
+    # bundle slot (the policy budget is enforced at the ledger gate), so a
+    # re-sealed 1e9 currently verifies. Pin that behaviour explicitly.
+    bundle = _resealed(cumulative_wall_clock_s=1.0e9)
+    assert bundle.cumulative_wall_clock_s == 1.0e9
+    assert verify_handoff_seal(bundle) is True
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "max_total_wall_clock_s",
+        "max_constraint_violation",
+        "stage1_max_residual_force_n",
+        "stage2_max_residual_force_n",
+        "stage1_max_residual_moment_nm",
+        "stage2_max_residual_moment_nm",
+    ],
+)
+def test_policy_refuses_negative_lower_bounds(field: str) -> None:
+    with pytest.raises(ContinuationContractError, match=f"{field} below min"):
+        replace(MeshContinuationPolicy(), **{field: -1.0})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "scaled_constraint_violation",
+        "residual_peak_force_n",
+        "residual_peak_moment_nm",
+    ],
+)
+def test_rung_refuses_negative_lower_bounds(field: str) -> None:
+    with pytest.raises(ContinuationContractError, match=f"{field} below min"):
+        replace(_valid_rungs()[0], **{field: -1.0})
+
+
+@pytest.mark.parametrize("bad_status", ["", "   ", 5], ids=("blank", "spaces", "int"))
+def test_rung_refuses_blank_or_non_string_solver_status(bad_status: Any) -> None:
+    with pytest.raises(ContinuationContractError, match="bad solver_status"):
+        MeshRungReceipt(15, True, bad_status, 10, 0.0, 0.0, 0.0, 1.0)
+
+
+def test_rung_refuses_mesh_intervals_one() -> None:
+    with pytest.raises(ContinuationContractError, match="mesh_intervals >= 15"):
+        MeshRungReceipt(1, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+
+
+def test_policy_refuses_single_rung_schedule() -> None:
+    with pytest.raises(ContinuationContractError, match="bad schedule"):
+        MeshContinuationPolicy(mesh_intervals=(51,))
+
+
+def test_stage1_refuses_q_rad_with_zero_columns() -> None:
+    with pytest.raises(ContinuationContractError, match="bad q_rad"):
+        _coherent_stage1(32, (15, 31), q_rad=np.zeros((32, 0)))
+
+
+def test_converter_refuses_string_array() -> None:
+    with pytest.raises(ContinuationContractError, match="vectors: real"):
+        convert_kinematics_y_up_to_z_up(np.array([["1.0", "2.0", "3.0"]]))
+
+
+def test_converter_refuses_complex_array() -> None:
+    with pytest.raises(ContinuationContractError, match="vectors: real"):
+        convert_kinematics_y_up_to_z_up(np.array([[1.0 + 0.0j, 0.0, 0.0]]))
+
+
+def test_converter_refuses_fraction_object_array() -> None:
+    arr: np.ndarray = np.empty((1, 3), dtype=object)
+    arr[0, 0] = Fraction(1, 2)
+    arr[0, 1] = 0.0
+    arr[0, 2] = 0.0
+    with pytest.raises(
+        ContinuationContractError, match="vectors: non-real scalar rejected"
+    ):
+        convert_kinematics_y_up_to_z_up(cast(Any, arr))
+
+
+def test_converter_refuses_3d_shape() -> None:
+    with pytest.raises(ContinuationContractError, match=r"\] shape$"):
+        convert_kinematics_y_up_to_z_up(np.zeros((1, 1, 3)))
+
+
+def test_converter_refuses_wrong_last_axis_with_z_up_rh() -> None:
+    with pytest.raises(ContinuationContractError, match=r"\] shape$"):
+        convert_kinematics_y_up_to_z_up(np.zeros((2, 4)), source_frame="z_up_rh")
+
+
+def test_converter_refuses_magnitude_over_bound() -> None:
+    with pytest.raises(ContinuationContractError, match="magnitude"):
+        convert_kinematics_y_up_to_z_up(np.array([[1.0e151, 0.0, 0.0]]))
