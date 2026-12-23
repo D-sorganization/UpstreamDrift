@@ -305,7 +305,7 @@ def test_t20_residual_postcondition_is_scale_relative(scale: float) -> None:
     assert np.max(np.abs(res.tau_opt - expected)) <= 1e-6 * scale
     a_op = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J).a_op
     recomputed = float(np.max(np.abs(a_op @ res.tau_opt - prob.a_zvcf)))
-    assert recomputed <= 1e-11 * max(1.0, float(np.max(np.abs(prob.a_zvcf))))
+    assert recomputed <= 1e-11 * scale
     width = np.asarray(prob.tau_max) - np.asarray(prob.tau_min)
     assert np.all(np.asarray(res.tau_opt) >= np.asarray(prob.tau_min) - 1e-9 * width)
     assert np.all(np.asarray(res.tau_opt) <= np.asarray(prob.tau_max) + 1e-9 * width)
@@ -494,3 +494,22 @@ def test_t29_condition_number_and_matrix_shape_guards() -> None:
     for bad_j in (np.ones((1, 3)), np.ones((3, 2))):
         with pytest.raises(ZvcfNullspaceContractError, match="j_c must have shape"):
             compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=bad_j)
+
+
+def test_t30_large_cancelling_tau_particular_reconstructs_zero_target() -> None:
+    # ``tau_particular`` deep in the null space at 1e8: ``A @ tp`` cancels
+    # to roundoff (~1e-8), so the reconstruction tolerance must floor at
+    # the roundoff of ``A @ tp`` itself, not only at the zero target.
+    basis = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J)
+    tp = (basis.null_basis @ _a([3.0, -2.0, 5.0])) * 1e8
+    assert float(np.max(np.abs(basis.a_op @ tp))) > 0.0
+    res = optimize_zvcf_nullspace(
+        _prob(
+            a_zvcf=np.zeros(2),
+            tau_particular=tp,
+            tau_prior=np.zeros(4),
+            tau_min=np.full(4, -1e10),
+            tau_max=np.full(4, 1e10),
+        )
+    )
+    assert np.max(np.abs(res.tau_opt)) <= 1e-6
