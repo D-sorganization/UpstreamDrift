@@ -34,10 +34,10 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1195 | `src/launchers/launcher_process_manager.py` |
 | 1195 | `src/launchers/upstream_drift_launcher.py` |
 | 1195 | `src/tools/shot_pattern_analysis/matched_supplement_figures.py` |
-| 1193 | `src/tools/capture_rig/gui.py` |
 | 1191 | `src/config/launcher_manifest_loader.py` |
 | 1190 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py` |
 | 1189 | `src/tools/native_viewer_export/core.py` |
+| 1186 | `src/tools/capture_rig/gui.py` |
 | 1185 | `src/engines/Simscape_Multibody_Models/shared/+golfviz/GolfSwingVisualizer.m` |
 | 1184 | `src/bunkershot3d/ball/splash.py` |
 | 1183 | `src/engines/physics_engines/opensim/python/msk_lift_ik_id.py` |
@@ -172,10 +172,10 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 928 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
 | 924 | `src/research/differentiable/engine.py` |
 | 923 | `src/tools/bunker_shot_gui/export.py` |
-| 920 | `src/shared/python/model_appearance/hand_backends/posing.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
 | 917 | `src/shared/python/workspace/necromatcher.py` |
 | 913 | `src/engines/physics_engines/opensim/python/tour_matching/native_diagnostic_contract.py` |
+| 912 | `src/shared/python/model_appearance/hand_backends/posing.py` |
 | 912 | `src/tools/model_explorer/gui.py` |
 | 911 | `src/tools/qc_gates/pixel_flicker_gate.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from PyQt6.QtWidgets import QFormLayout, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QFormLayout, QLabel, QWidget
 
 __all__ = [
     "ANGLE_TIP",
@@ -268,6 +268,9 @@ def explain(widget: QWidget, text: str) -> None:
 def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
     """Give each named control of ``owner`` its tooltip, and its row label too.
 
+    The row label also becomes the name a screen reader gives the field, unless
+    the field already has one or is a button with its own caption.
+
     Precondition: every key names a ``QWidget`` attribute of ``owner`` and
     every tooltip is non-empty; anything else is a programming error and
     raises. A control that already explains itself is left alone, so a panel's
@@ -283,6 +286,9 @@ def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
         label = _form_label(widget)
         if label is not None and not label.toolTip():
             label.setToolTip(widget.toolTip())
+        captioned = isinstance(widget, QAbstractButton)
+        if isinstance(label, QLabel) and not (captioned or widget.accessibleName()):
+            widget.setAccessibleName(label.text())
 
 
 def tip_panels(capture: object, process: object) -> None:

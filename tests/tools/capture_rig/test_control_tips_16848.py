@@ -89,6 +89,57 @@ def test_every_control_in_both_modes_has_a_tooltip() -> None:
     assert _unexplained(CaptureRigWidget()) == []
 
 
+def _unnamed(window: QWidget) -> list[str]:
+    """Controls a screen reader cannot name: no name, row label or worded caption.
+
+    A field without its own name can otherwise be announced as the title of the
+    group box around it, or as nothing.
+    """
+    labelled = [label.buddy() for label in window.findChildren(QLabel)]
+    missing = []
+    for widget in window.findChildren(QWidget):
+        if not isinstance(widget, _INTERACTIVE) or _is_qt_internal(widget):
+            continue
+        caption = widget.text() if isinstance(widget, QAbstractButton) else ""
+        if (
+            widget.accessibleName().strip()
+            or widget in labelled
+            or any(char.isalpha() for char in caption)
+        ):
+            continue
+        missing.append(f"{type(widget.parentWidget()).__name__}: {widget.toolTip()}")
+    return missing
+
+
+def test_every_control_in_both_modes_has_a_name() -> None:
+    _app()
+    assert _unnamed(CaptureRigWidget()) == []
+
+
+def test_a_field_is_named_after_its_row() -> None:
+    _app()
+    capture = CaptureRigWidget().capture
+    assert capture.plan_edit.accessibleName() == "Plan file"
+    assert capture.session_edit.accessibleName() == "Session folder"
+    names = {b.accessibleName() for b in capture.findChildren(QAbstractButton)}
+    assert {"Browse for the plan file", "Browse for the session folder"} <= names
+
+
+def test_a_name_the_control_already_has_is_kept() -> None:
+    _app()
+
+    class Panel(QWidget):
+        def __init__(self) -> None:
+            super().__init__()
+            self.own_edit = QLineEdit()
+            self.own_edit.setAccessibleName("Its own name")
+            QFormLayout(self).addRow("Row", self.own_edit)
+
+    panel = Panel()
+    apply_tips(panel, {"own_edit": "Explains the field."})
+    assert panel.own_edit.accessibleName() == "Its own name"
+
+
 def test_every_tooltip_is_a_sentence_not_a_label() -> None:
     for tips in _MAPS:
         for name, text in tips.items():
