@@ -8,6 +8,10 @@ so a strategy the campaign could not run is never silently missing.
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import math
+
 import pytest
 
 pytest.importorskip("highspy")
@@ -24,6 +28,8 @@ from src.shared.python.loop_nullspace.strategy_spec import (  # noqa: E402
 from src.shared.python.loop_nullspace.strategy_stability import (  # noqa: E402
     HeldOutCheck,
     PairCheck,
+    PriorRanking,
+    Reversal,
     StabilityStatus,
     rank_under_priors,
 )
@@ -160,3 +166,169 @@ def test_a_served_pair_the_holdout_skipped_is_not_stable() -> None:
     assert f"not checked: {first} over {third}" in hold["reason"]
     full = section((first, second), (second, third), (first, third))
     assert full["status"] == "stable" and full["reason"] == ""
+
+
+# ----------------------------------------------------------- uncertainty
+def test_pair_and_failure_rate_intervals_reach_the_served_body(ranking) -> None:
+    pair = PairCheck(
+        "S1",
+        "S2 soft",
+        -0.2,
+        -0.1,
+        True,
+        StabilityStatus.CONFIRMED,
+        paired_sd_diff_ci=(-0.3, -0.1),
+        holdout_sd_diff_ci=(-0.15, -0.05),
+    )
+    check = HeldOutCheck(
+        outcome="y",
+        pairs=(pair,),
+        failure_rates={"S1": 0.0, "S2 soft": 0.25},
+        flags=(),
+        failure_rate_cis={"S1": (0.0, 0.01), "S2 soft": (0.2, 0.3)},
+        ci_level=0.95,
+    )
+    hold = json.loads(json.dumps(ranking_stability_dict(ranking, check)))["holdout"]
+    (served,) = hold["pairs"]
+    assert served["paired_sd_diff_ci"] == [-0.3, -0.1]
+    assert served["holdout_sd_diff_ci"] == [-0.15, -0.05]
+    assert hold["failure_rate_cis"] == {"S1": [0.0, 0.01], "S2 soft": [0.2, 0.3]}
+    assert hold["ci_level"] == 0.95
+
+
+def test_a_missing_interval_is_served_as_null_not_omitted(ranking) -> None:
+    hold = ranking_stability_dict(ranking, _holdout(StabilityStatus.CONFIRMED))[
+        "holdout"
+    ]
+    (served,) = hold["pairs"]
+    assert served["paired_sd_diff_ci"] is None
+    assert served["holdout_sd_diff_ci"] is None
+    assert hold["failure_rate_cis"] == {"S1": None, "S2 soft": None}
+    not_run = ranking_stability_dict(ranking, None)["holdout"]
+    assert set(not_run) == set(hold)
+
+
+@pytest.mark.parametrize("name", ["paired_sd_diff", "holdout_sd_diff"])
+@pytest.mark.parametrize(
+    ("interval", "match"),
+    [
+        ((-0.05, -0.15), "ordered"),
+        ((-math.inf, -0.05), "finite"),
+        ((-0.15, math.nan), "finite"),
+        ((-0.15,), "two bounds"),
+        ((-0.05, -0.01), "contain"),
+    ],
+)
+def test_a_malformed_sd_interval_is_refused(name: str, interval, match: str) -> None:
+    pair = PairCheck("a", "b", -0.1, -0.1, True, StabilityStatus.INCONCLUSIVE)
+    with pytest.raises(ValueError, match=match):
+        dataclasses.replace(pair, **{f"{name}_ci": interval})
+    with pytest.raises(ValueError, match="without an estimate"):
+        dataclasses.replace(pair, **{name: None, f"{name}_ci": (-0.2, 0.0)})
+
+
+@pytest.mark.parametrize(
+    ("status", "estimate"),
+    [(StabilityStatus.CONFIRMED, -0.1), (StabilityStatus.REVERSED, 0.1)],
+)
+def test_a_verdict_its_interval_does_not_support_is_refused(status, estimate) -> None:
+    with pytest.raises(ValueError, match=status.value):
+        PairCheck(
+            "a", "b", estimate, estimate, True, status, holdout_sd_diff_ci=(-0.2, 0.2)
+        )
+
+
+@pytest.mark.parametrize(
+    ("cis", "match"),
+    [
+        ({"S1": (0.3, 0.2)}, "ordered"),
+        ({"S1": (0.1, math.nan)}, "finite"),
+        ({"S1": (0.3, 0.4)}, "contain"),
+        ({"S1": (-0.1, 0.4)}, r"\[0, 1\]"),
+        ({"ghost": (0.0, 0.4)}, "ghost"),
+    ],
+)
+def test_a_malformed_failure_rate_interval_is_refused(cis, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        HeldOutCheck("y", (), {"S1": 0.25}, (), failure_rate_cis=cis)
+
+
+@pytest.mark.parametrize("level", [0.0, 1.0, math.nan])
+def test_a_confidence_level_outside_the_unit_interval_is_refused(level) -> None:
+    with pytest.raises(ValueError, match="ci_level"):
+        HeldOutCheck("y", (), {}, (), ci_level=level)
+
+
+# ------------------------------------------- S8 and the per-arm budget
+@pytest.fixture(scope="module")
+def s8_ranking() -> PriorRanking:
+    """S8's speed cases carry the strong prior's model into both priors."""
+    strong, weak = sf.comparison(), sf.comparison(k=(0.02, 0.04))
+    alloc = strong.allocation
+    specs = (
+        ArmSpec(StrategyId.S1, "S1"),
+        ArmSpec(StrategyId.S2, "S2 soft", impedance=sf.impedance(k=1.0, d=0.5)),
+        ArmSpec(
+            StrategyId.S8,
+            "S8",
+            speed_cases=(sf.nominal_case(alloc), sf.slow_case(alloc)),
+            reference_case="nominal",
+            effort_cap=sf.EFFORT_CAP,
+        ),
+        ArmSpec(StrategyId.S4, "S4"),
+    )
+    priors = {"strong": strong, "weak": weak}
+    return rank_under_priors(specs, priors, ComparisonMode.MATCHED_CHS)
+
+
+def test_a_fixed_case_s8_arm_cannot_create_a_prior_reversal(s8_ranking) -> None:
+    ranks = [
+        {r.arm.label: r.rank for r in rep.ranked} for rep in s8_ranking.reports.values()
+    ]
+    # the raw order of S1 and S8 does flip: only S1 saw the alternative prior
+    assert ranks[0]["S1"] < ranks[0]["S8:nominal"]
+    assert ranks[1]["S1"] > ranks[1]["S8:nominal"]
+    body = ranking_stability_dict(s8_ranking, None)
+    (rev,) = body["reversals"]  # the genuine S1 / S2 flip is kept
+    assert {rev["better_in_first"], rev["better_in_second"]} == {"S1", "S2 soft"}
+
+
+def test_a_reversal_naming_a_prior_independent_arm_is_refused(s8_ranking) -> None:
+    fake = Reversal("strong", "weak", "S1", "S8:nominal")
+    with pytest.raises(ValueError, match="S8:nominal"):
+        dataclasses.replace(s8_ranking, reversals=(fake,))
+
+
+def test_s8_is_flagged_prior_independent_and_never_stable(s8_ranking) -> None:
+    flagged = ranking_stability_dict(s8_ranking, None)["prior_independent"]
+    assert [row["label"] for row in flagged] == ["S8:nominal", "S8:slow"]
+    assert all(row["strategy"] == "S8" and row["reason"] for row in flagged)
+    # the only reversal gone, S8 is still an untested part of the ranking
+    alone = PriorRanking(
+        {"a": s8_ranking.reports["strong"], "b": s8_ranking.reports["strong"]}, ()
+    )
+    assert ranking_stability_dict(alone, None)["stable_under_priors"] is False
+
+
+def test_every_arm_has_a_variance_budget_or_a_reason_per_prior(s8_ranking) -> None:
+    body = json.loads(json.dumps(ranking_stability_dict(s8_ranking, None)))
+    budgets = body["variance_budget_by_prior"]
+    assert list(budgets) == list(s8_ranking.reports)
+    for prior, table in budgets.items():
+        rows = {row["label"]: row for row in table["arms"]}
+        arms = [r.arm.label for r in s8_ranking.reports[prior].rows]
+        assert list(rows) == arms
+        for label in ("S1", "S2 soft"):
+            shares = rows[label]["fractions"]
+            assert sum(shares.values()) == pytest.approx(1.0, abs=1e-9)
+            assert set(shares) <= set(table["classes"]) and not rows[label]["reason"]
+        for label in ("S8:nominal", "S8:slow", "S4"):
+            assert rows[label]["fractions"] is None and rows[label]["reason"]
+        assert "not_implemented" in rows["S4"]["reason"]
+    signal = [
+        next(r for r in t["arms"] if r["label"] == "S1")["fractions"][
+            "signal_dependent"
+        ]
+        for t in budgets.values()
+    ]
+    assert signal[0] > signal[1]  # each prior has its own budget

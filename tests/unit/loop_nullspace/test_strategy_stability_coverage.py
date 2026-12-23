@@ -15,7 +15,10 @@ import pytest
 pytest.importorskip("highspy")
 pytest.importorskip("clarabel")
 
-from src.shared.python.loop_nullspace.paired_monte_carlo import Strategy  # noqa: E402
+from src.shared.python.loop_nullspace.paired_monte_carlo import (  # noqa: E402
+    Strategy,
+    wilson_interval,
+)
 from src.shared.python.loop_nullspace.replay_spec import ReplayMode  # noqa: E402
 from src.shared.python.loop_nullspace.strategy_arms import ArmSpec  # noqa: E402
 from src.shared.python.loop_nullspace.strategy_campaign import (  # noqa: E402
@@ -106,6 +109,19 @@ def test_a_fully_covered_confirmed_ranking_stays_stable(arms) -> None:
     better, worse = _ranked_labels(arms)
     check = _check(arms, {better: 1.0, worse: 2.0})
     assert check.stable and check.unchecked == ()
+
+
+def test_the_campaign_intervals_are_carried_into_the_check(arms) -> None:
+    better, worse = _ranked_labels(arms)
+    check = _check(arms, {better: 1.0, worse: 2.0})
+    (pair,) = check.pairs
+    paired, held = pair.paired_sd_diff_ci, pair.holdout_sd_diff_ci
+    assert paired[0] <= pair.paired_sd_diff <= paired[1]
+    assert held[0] <= pair.holdout_sd_diff <= held[1] < 0.0
+    assert paired != held  # each seed set has its own interval
+    expected = wilson_interval(0, 400)
+    assert check.failure_rate_cis == {better: expected, worse: expected}
+    assert check.ci_level == 0.95
 
 
 def test_an_arm_that_leaves_the_ranking_between_priors_is_reported() -> None:

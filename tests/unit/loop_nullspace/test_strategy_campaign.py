@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("highspy")
 pytest.importorskip("clarabel")
 
+from src.shared.python.core.contracts import PostconditionError  # noqa: E402
 from src.shared.python.loop_nullspace.noise_aware_allocation import (  # noqa: E402
     minimise_face_variance,
 )
@@ -214,6 +215,12 @@ def test_variance_budget_table_has_input_class_fractions(arms) -> None:
         assert sum(fractions.values()) == pytest.approx(1.0, abs=1e-9), label
     assert {"initial_state", "additive_noise", "signal_dependent"} <= set(table.classes)
     assert table.rows["S1 capped"]["signal_dependent"] > 0.5
+
+
+def test_a_budget_whose_shares_do_not_sum_to_one_is_refused(arms) -> None:
+    broken = dataclasses.replace(arms[0], budget={"initial_state": float("inf")})
+    with pytest.raises(PostconditionError, match="sum to one"):
+        variance_budget_table((broken,))
 
 
 # --------------------------------------------------------- priors
