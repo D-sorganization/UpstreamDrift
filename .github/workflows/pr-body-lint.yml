@@ -1,28 +1,218 @@
 name: PR Body Lint
 
-# Report-only caller for the fleet reusable PR body linter (RM #2427).
-# pull_request_target runs the trusted default-branch workflow copy and must
-# not check out or execute PR head code in this file.
+# Report-only PR body lint (RM #2427, #16925), run from this repository's own
+# base commit. The fleet reusable lives in the private Repository_Management,
+# which GitHub will not expand into a public run, so the linter is vendored
+# into shared_scripts/ and executed from the trusted BASE revision: this job
+# never checks out or runs PR head code.
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
+      - synchronize
+      - reopened
+      # a waiver label change must re-lint instead of keeping the old verdict
+      - labeled
+      - unlabeled
+      - ready_for_review
+  merge_group:
 
+# Every scope is read-only: the lint reads the PR event and resolves a closing
+# reference. `issues: read` serves the REST issue lookup, `pull-requests: read`
+# the closing-reference confirmation. Without them the closing-reference step
+# runs unauthenticated on a hosted runner, `gh` never reaches GitHub, and the
+# validator can only ever report a lookup it did not perform (#16960 review).
 permissions:
   contents: read
   issues: read
   pull-requests: read
 
 concurrency:
-  group: pr-body-lint-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-body-lint-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
-    uses: D-sorganization/Repository_Management/.github/workflows/reusable-pr-body-lint.yml@3b5e9f54febbd730bc2a650dc9193d26922ff49f
-    with:
-      pr_number: ${{ github.event.pull_request.number }}
-      repo_owner: ${{ github.event.repository.owner.login }}
-      repo_name: ${{ github.event.repository.name }}
+    name: PR Body Lint
+    # Fork PRs never run on the self-hosted fleet (RM#1989), and merge_group
+    # has no PR body to lint.
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      github.event_name == 'pull_request'
+    # Runner routing is an explicit hosted opt-in (shared decision shape with
+    # #16993): only `CI_RUNNER_MODE=hosted` on a public repository selects
+    # `ubuntu-latest`. An unset, unknown or `local` mode -- or any private
+    # repository -- selects `d-sorg-fleet-docker`. Nothing falls back to the
+    # hosted runner implicitly, and the first step below fails on an unset or
+    # unknown selection instead of guessing on the operator's behalf.
+    #
+    # PR title/body/labels/author are deliberately NOT bound as step `env:`.
+    # The runner prints every step's resolved `env:` block verbatim in its
+    # preamble, so binding an untrusted pull-request body there writes the whole
+    # body into the log (#16960). The probe reads them instead from
+    # `$GITHUB_EVENT_PATH` -- the event-bound, read-only source -- and injects
+    # them into the vendored module's process env at runtime, where nothing is
+    # logged. Every verdict is a warning plus a job summary line; making the
+    # closes-link check required stays owner-gated.
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 5
+    steps:
+      - name: Refuse an implicit runner selection
+        shell: bash
+        env:
+          CI_RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+        run: |
+          selection=${CI_RUNNER_MODE:-}
+          case "$selection" in
+            hosted | local) exit 0 ;;
+            "") reason="CI_RUNNER_MODE is unset" ;;
+            *) reason="CI_RUNNER_MODE='$selection' is not a runner selection" ;;
+          esac
+          # A warning after the job has been placed is not a refusal. `runs-on`
+          # resolves before any step, so the runner assignment cannot be gated
+          # here; failing this first step is the earliest refusal available: no
+          # checkout and no lint run after it.
+          printf '::error::%s; refusing to run this job. Accepted values are %s. The runs-on selector had already assigned %s before this step could execute; set the repository variable and re-run.\n' \
+            "$reason" "'hosted', 'local'" "d-sorg-fleet-docker" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Checkout trusted base
+        id: base_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Report closing-reference validation
+        id: closing_ref_probe
+        # Gated on the checkout, never on a sibling probe: a validator that
+        # faults must not stop the other validator from emitting its own
+        # terminal record. An explicit `if` replaces the implicit `success()`,
+        # so this step runs after the other probe failed, and the job still
+        # ends non-green because that probe's own non-zero status stands.
+        if: ${{ steps.base_checkout.outcome == 'success' }}
+        # The probe is one shared layer in scripts/ci/pr_body_lint_status.py:
+        # event reading, child isolation, fault typing, verdict parsing,
+        # redaction and the bounded local detail file live there once, for
+        # both modules. This step only names the module; no PR field is bound
+        # here (the runner prints a step's env: block verbatim).
+        shell: bash
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The closing-reference lookup calls `gh api`, which is authenticated
+          # only by this token on a stock hosted runner (the checkout persists
+          # no credentials). It is the read-only job token, masked by the
+          # runner in the preamble, and it is not pull-request data.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          module=shared_scripts.pr_closing_ref
+          if ! command -v python3 >/dev/null 2>&1; then
+            printf '::notice::pr-body-lint validator=%s state=unavailable outcome=no_interpreter verdict=unverified detail_ref=%s.detail.log\n' "$module" "$module"
+            printf '::warning::%s: no python3 interpreter is available on this runner, so its lint script cannot be run (outcome=no_interpreter); report-only, so this skip is not a pass\n' "$module" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The shared layer itself is base code. Until it lands, the pull
+          # request that introduces it has a base commit without it: a typed,
+          # visible skip, never an untyped traceback or a silent pass.
+          if [ ! -f scripts/ci/pr_body_lint_status.py ]; then
+            printf '::notice::pr-body-lint validator=%s state=unavailable outcome=absent_from_base verdict=unverified detail_ref=%s.detail.log\n' "$module" "$module"
+            printf '::warning::%s: the shared status layer is not on the base commit yet (outcome=absent_from_base); report-only, so this skip is not a pass\n' "$module" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -m scripts.ci.pr_body_lint_status "$module"
+      - name: Report closes-link check (feat/fix PRs)
+        id: closes_link_probe
+        # Same gate as the probe above: whichever validator faults, the other
+        # still reports its own terminal record.
+        if: ${{ steps.base_checkout.outcome == 'success' }}
+        # The probe is one shared layer in scripts/ci/pr_body_lint_status.py:
+        # event reading, child isolation, fault typing, verdict parsing,
+        # redaction and the bounded local detail file live there once, for
+        # both modules. This step only names the module; no PR field is bound
+        # here (the runner prints a step's env: block verbatim).
+        shell: bash
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ENFORCE_CLOSES: "false"
+        run: |
+          module=shared_scripts.pr_closes_check
+          if ! command -v python3 >/dev/null 2>&1; then
+            printf '::notice::pr-body-lint validator=%s state=unavailable outcome=no_interpreter verdict=unverified detail_ref=%s.detail.log\n' "$module" "$module"
+            printf '::warning::%s: no python3 interpreter is available on this runner, so its lint script cannot be run (outcome=no_interpreter); report-only, so this skip is not a pass\n' "$module" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The shared layer itself is base code. Until it lands, the pull
+          # request that introduces it has a base commit without it: a typed,
+          # visible skip, never an untyped traceback or a silent pass.
+          if [ ! -f scripts/ci/pr_body_lint_status.py ]; then
+            printf '::notice::pr-body-lint validator=%s state=unavailable outcome=absent_from_base verdict=unverified detail_ref=%s.detail.log\n' "$module" "$module"
+            printf '::warning::%s: the shared status layer is not on the base commit yet (outcome=absent_from_base); report-only, so this skip is not a pass\n' "$module" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '::warning::policy=report_only: this check is advisory and does not gate this pull request\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -m scripts.ci.pr_body_lint_status "$module"
+
+      - name: Remove local diagnostics
+        # Retention boundary: detail files live under $RUNNER_TEMP/pr-body-lint
+        # only for the lifetime of this job. They are never uploaded as
+        # artifacts; this step removes them even when a probe failed, and the
+        # runner purges its temp directory afterwards. An operator sees the
+        # terminal record and the job summary, never the payload.
+        if: always()
+        shell: bash
+        run: |
+          detail_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/pr-body-lint"
+          case "$detail_dir" in
+            */pr-body-lint) ;;
+            *)
+              printf '::error::refusing to remove an unexpected diagnostics path\n'
+              exit 1
+              ;;
+          esac
+          if [ "$detail_dir" = "/pr-body-lint" ] || [ "$detail_dir" = "$HOME/pr-body-lint" ]; then
+            printf '::error::refusing to remove an unsafe diagnostics path\n'
+            exit 1
+          fi
+          if [ -d "$detail_dir" ]; then
+            printf 'pr-body-lint kept its payload for this job only; removing the local diagnostics now\n'
+            rm -rf -- "$detail_dir"
+          fi
+  merge-group-noop:
+    name: PR Body Lint (merge_group no-op)
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      github.event_name == 'merge_group'
+    # Same explicit hosted opt-in as the lint job above, and the same refusal
+    # of an unset or unknown selection.
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE == 'hosted' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Refuse an implicit runner selection
+        shell: bash
+        env:
+          CI_RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+        run: |
+          selection=${CI_RUNNER_MODE:-}
+          case "$selection" in
+            hosted | local) exit 0 ;;
+            "") reason="CI_RUNNER_MODE is unset" ;;
+            *) reason="CI_RUNNER_MODE='$selection' is not a runner selection" ;;
+          esac
+          # A warning after the job has been placed is not a refusal. `runs-on`
+          # resolves before any step, so the runner assignment cannot be gated
+          # here; failing this first step is the earliest refusal available: no
+          # checkout and no lint run after it.
+          printf '::error::%s; refusing to run this job. Accepted values are %s. The runs-on selector had already assigned %s before this step could execute; set the repository variable and re-run.\n' \
+            "$reason" "'hosted', 'local'" "d-sorg-fleet-docker" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: No-op on merge_group
+        run: echo "merge_group no-op success"

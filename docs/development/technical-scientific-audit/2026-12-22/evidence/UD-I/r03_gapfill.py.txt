@@ -1,0 +1,51 @@
+"""UD-I: Python gap fill anchors on the union window; CUBIC is linear; resample copies frame-0 flags."""
+import numpy as np
+from scipy.interpolate import CubicSpline
+from src.shared.python.motion_pipeline.contracts import (
+    Marker, MarkerFrame, MarkerTrajectory, Keypoint, KeypointFrame, KeypointSequence)
+from src.shared.python.motion_pipeline.preprocessing import gap_fill, resample, GapFillStrategy
+
+import importlib; G = importlib.import_module("src.shared.python.motion_pipeline.preprocessing.gap_fill")
+print("Rust kernel available:", G._RUST_AVAILABLE)
+
+n = 14
+truth = lambda i: float(i * i)            # accelerating marker (x = i^2)
+def build(occ_a, occ_b):
+    frames = []
+    for i in range(n):
+        frames.append(MarkerFrame(timestamp=i / 100.0, frame_index=i, markers={
+            "A": Marker(name="A", x=truth(i), y=0.0, z=0.0, occluded=i in occ_a),
+            "B": Marker(name="B", x=0.0, y=0.0, z=0.0, occluded=i in occ_b)}))
+    return MarkerTrajectory(id="t", frames=frames)
+
+# A occluded 5..6 ; B occluded 3..8  -> union window 3..8
+for strat in (GapFillStrategy.LINEAR, GapFillStrategy.CUBIC):
+    out = gap_fill(build({5, 6}, {3, 4, 5, 6, 7, 8}), strategy=strat, max_gap=10)
+    xa = [f.markers["A"].x for f in out.frames]
+    print(f"{strat.value:6s} A.x frames 4..7 = {xa[4:8]}   (truth {[truth(i) for i in range(4, 8)]})",
+          "| metadata strategy:", out.metadata["strategy"])
+loc = [16 + (49 - 16) * k / 3 for k in (1, 2)]
+print("correct local linear fill (anchors = frames 4 and 7):", np.round(loc, 3))
+vis = [i for i in range(n) if i not in (5, 6)]
+cs = CubicSpline(vis, [truth(i) for i in vis], bc_type="natural")
+print("scipy natural cubic spline at 5,6                 :", np.round(cs([5, 6]), 3))
+
+# same marker gap but no other marker occluded -> different answer for the same data
+out = gap_fill(build({5, 6}, set()), strategy=GapFillStrategy.LINEAR, max_gap=10)
+print("LINEAR, A alone occluded: A.x frames 5,6 =", [out.frames[i].markers["A"].x for i in (5, 6)])
+
+# union window longer than max_gap blocks a 2-frame gap
+out = gap_fill(build({5, 6}, set(range(2, 13))), strategy=GapFillStrategy.LINEAR, max_gap=10)
+print("A (2-frame gap) while B is out for 11 frames, max_gap=10 -> A filled?",
+      not out.frames[5].markers["A"].occluded)
+
+# resample: per-frame flags replaced by frame-0 flags
+t = build({5, 6, 7, 8, 9, 10, 11, 12}, set())
+r = resample(t, target_fps=100.0)
+print("resample: source frames with A.occluded =", sum(f.markers['A'].occluded for f in t.frames),
+      "-> output frames with A.occluded =", sum(f.markers['A'].occluded for f in r.frames))
+ks = KeypointSequence(id="k", frames=[KeypointFrame(timestamp=i / 30.0, frame_index=i, schema_name="custom",
+        keypoints=[Keypoint(x=float(i), y=0.0, confidence=0.9 if i == 0 else 0.1, name="wrist")]) for i in range(10)])
+rk = resample(ks, target_fps=30.0)
+print("resample keypoints: source confidences", sorted({f.keypoints[0].confidence for f in ks.frames}),
+      "-> output confidences", sorted({f.keypoints[0].confidence for f in rk.frames}))

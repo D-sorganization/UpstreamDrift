@@ -1,0 +1,55 @@
+\subsection{Bruno 2015 Integration Fidelity}
+\label{sec:spn-11a}
+
+This section documents the comparison of our outputs with the outputs published
+by Bruno, Bouxsein and Anderson (2015) (issue \#12763, epic \#12735). The code is
+\texttt{src/shared/python/spine/fidelity.py}. It tests whether our integration
+reproduces the authors' model. It does not validate golf loads.
+
+\paragraph{Status: UNQUALIFIED.}
+Only the comparator exists. No Bruno task has been run for this comparison, no
+tolerance has been declared, and no published-versus-reproduced table exists.
+
+\paragraph{Comparison.}
+For task $k$ with published value $p_k$, reproduced value $q_k$ and tolerance
+$\tau_k > 0$, all in the same unit,
+\[
+  e_k = \lvert q_k - p_k \rvert, \qquad
+  \text{task } k \text{ passes} \iff e_k \le \tau_k .
+\]
+The table passes only if every requested task passes. One task out of tolerance
+makes it \texttt{fail}. Otherwise a missing published value, reproduced value or
+model run makes it \texttt{UNQUALIFIED}.
+
+The Pearson correlation of $p$ and $q$ is reported but never decides a status:
+$q = 2p$ has $r = 1$ and is wrong. It is left undefined for fewer than three
+tasks, mixed units or zero variance.
+
+\paragraph{Declared Tolerance.}
+Each $\tau_k$ carries the reference and time of its public declaration. The
+comparison is refused if a task has no tolerance, or if the tolerance was not
+declared before the run started. The caller supplies both times; the code does
+not check them against the issue tracker.
+
+\paragraph{Missing Inputs.}
+\begin{itemize}
+  \item Per-task model and measured values behind Bruno Figures 4--6. Table B5 of
+        \texttt{data\_extraction.md} has only aggregate statistics and the L1
+        extension percentages.
+  \item Per-task posture and load definitions. Table B4 has one-line summaries.
+  \item A source for the vertebral area $\mathrm{CSA}_{\mathrm{vert}}$ in
+        $\mathrm{IDP} = 0.66\,F_C / \mathrm{CSA}_{\mathrm{vert}}$ (Bruno Eq.~2),
+        and the pressure unit of Figure 4.
+  \item The per-task tolerances, recorded on issue \#12763 before the first run.
+\end{itemize}
+None of these is estimated here. The IDP conversion and the model runner are not
+implemented.
+
+\paragraph{Deviations and Failed Attempts.}
+None to report, because no run has been made.
+
+\paragraph{Reproduction.}
+The tests use invented numbers only.
+\begin{verbatim}
+python3 -m pytest tests/shared/python/spine/test_fidelity.py -q
+\end{verbatim}

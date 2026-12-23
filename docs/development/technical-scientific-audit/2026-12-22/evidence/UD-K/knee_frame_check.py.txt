@@ -1,0 +1,16 @@
+"""If one ISB-labelled femur frame (X anterior, Y proximal, Z right) is used for both the hip
+and knee terms, what does knee_flexion report for a pure 60 deg knee flexion?"""
+import numpy as np
+from scipy.spatial.transform import Rotation as R
+from src.shared.python.spine import golf_terms
+from src.shared.python.biomechanics.joint_conventions import ANATOMICAL_PROFILES as P
+print("grood_suntay_knee profile:", P["grood_suntay_knee"])
+print("isb_hip profile calibration:", P["isb_hip"].calibration if hasattr(P["isb_hip"],'calibration') else P["isb_hip"])
+# pure knee flexion in ISB-labelled frames = rotation about the mediolateral Z axis
+for ang in (30.0, 60.0, 90.0):
+    Rk = R.from_euler("Z", -ang, degrees=True).as_matrix()[None]  # flexion = -Z for the knee in ISB axes
+    v = golf_terms.evaluate("lead_knee_flexion", {"tibia_in_femur_rotation": Rk}, handedness="right")
+    # and a pure 20 deg varus/valgus (about anterior X)
+    Rv = R.from_euler("X", 20.0, degrees=True).as_matrix()[None]
+    v2 = golf_terms.evaluate("lead_knee_flexion", {"tibia_in_femur_rotation": Rv}, handedness="right")
+    print(f"ISB-axes knee flexion {ang:5.1f} deg -> knee_flexion term = {float(v[0]):7.2f} deg ; pure 20 deg ab/adduction about anterior X -> {float(v2[0]):6.2f} deg")

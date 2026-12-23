@@ -41,6 +41,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
+from .control_tips import PLAYBACK_TIPS, apply_tips, describe
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -105,23 +106,23 @@ class PlaybackPanel(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.step)
         self.view_combo = QComboBox()
-        self.view_combo.setToolTip(HELP["view"])
+        describe(self.view_combo, HELP["view"], name="Camera angle")
         self.view_combo.currentIndexChanged.connect(self._on_view_changed)
         self.set_combo = QComboBox()
-        self.set_combo.setToolTip(HELP["set"])
+        describe(self.set_combo, HELP["set"], name="Pose set")
         self.set_combo.currentIndexChanged.connect(self._on_set_changed)
         self.overlay_check = QCheckBox("pose overlay")
-        self.overlay_check.setToolTip(HELP["overlay"])
+        describe(self.overlay_check, HELP["overlay"])
         self.overlay_check.setChecked(True)
         self.overlay_check.toggled.connect(lambda _: self._invalidate())
         self.confidence_spin = QDoubleSpinBox()
-        self.confidence_spin.setToolTip(HELP["confidence"])
+        describe(self.confidence_spin, HELP["confidence"], name="Confidence")
         self.confidence_spin.setRange(0.0, 1.0)
         self.confidence_spin.setSingleStep(0.05)
         self.confidence_spin.setValue(0.5)
         self.confidence_spin.valueChanged.connect(lambda _: self._invalidate())
         self.play_button = QPushButton("Play")
-        self.play_button.setToolTip(HELP["play"])
+        describe(self.play_button, HELP["play"])
         self.play_button.clicked.connect(self.toggle_play)
         self.variants = VariantOverlayBox()
         self.variants.changed.connect(self._invalidate)
@@ -138,6 +139,8 @@ class PlaybackPanel(QWidget):
         self.image.setMinimumSize(*PLAYBACK_MIN_SIZE)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.show_frame)
+        apply_tips(self, PLAYBACK_TIPS)
+        self.slider.setAccessibleName("Position")
         self.status = QLabel("")
         self._build(self._transport())
         self._resize_timer = QTimer(self)
@@ -150,19 +153,25 @@ class PlaybackPanel(QWidget):
     def _transport(self) -> QHBoxLayout:
         """Play / speed / frame-step / export, under the canvas."""
         self.speed_spin = QDoubleSpinBox()
-        self.speed_spin.setToolTip(HELP["speed"])
+        describe(self.speed_spin, HELP["speed"], name="Playback speed")
         self.speed_spin.setRange(*SPEED_RANGE)
         self.speed_spin.setSingleStep(0.25)
         self.speed_spin.setValue(1.0)
         self.speed_spin.valueChanged.connect(lambda _: self._retime())
         self.step_back_button = QPushButton("◀|")
-        self.step_back_button.setToolTip(_hint(HELP["step_back"], True, ""))
+        describe(
+            self.step_back_button, _hint(HELP["step_back"], True, ""), name="Step back"
+        )
         self.step_back_button.clicked.connect(lambda: self.step_by(-1))
         self.step_forward_button = QPushButton("|▶")
-        self.step_forward_button.setToolTip(_hint(HELP["step_forward"], True, ""))
+        describe(
+            self.step_forward_button,
+            _hint(HELP["step_forward"], True, ""),
+            name="Step forward",
+        )
         self.step_forward_button.clicked.connect(lambda: self.step_by(1))
         self.export_button = QPushButton("Export PNG…")
-        self.export_button.setToolTip(HELP["export"])
+        describe(self.export_button, HELP["export"])
         self.export_button.clicked.connect(self._export_clicked)
         row = QHBoxLayout()
         row.setSpacing(LayoutMetrics.SPACING_SM)
@@ -199,10 +208,12 @@ class PlaybackPanel(QWidget):
     # -- state -------------------------------------------------------------
     @property
     def frame_index(self) -> int:
+        """Index of the frame on screen."""
         return self._index
 
     @property
     def playing(self) -> bool:
+        """Whether playback is running."""
         return self._timer.isActive()
 
     @property
@@ -216,9 +227,11 @@ class PlaybackPanel(QWidget):
         return self.chooser.layout_name()
 
     def set_layout_name(self, name: str) -> bool:
+        """Switch to the layout called ``name``; ``False`` when there is none."""
         return self.chooser.set_layout_name(name)
 
     def layout_spec(self) -> LayoutSpec:
+        """The layout currently chosen."""
         return self.chooser.spec()
 
     def canvas_frame(self) -> npt.NDArray[np.uint8] | None:
@@ -230,10 +243,12 @@ class PlaybackPanel(QWidget):
         return dict(self._offsets)
 
     def current_view_name(self) -> str | None:
+        """Name of the selected view, or ``None`` with no session."""
         view = self.view_combo.currentData()
         return None if view is None else str(view.view)
 
     def current_set_name(self) -> str | None:
+        """Name of the selected observation set, or ``None`` when empty."""
         text = self.set_combo.currentText()
         return text or None
 
@@ -375,6 +390,7 @@ class PlaybackPanel(QWidget):
         self._timer.setInterval(max(int(1000.0 / max(rate, 0.01)), 1))
 
     def toggle_play(self) -> None:
+        """Start or pause playback; does nothing without a recording."""
         if self._reader is None:
             return
         if self.playing:
@@ -385,6 +401,7 @@ class PlaybackPanel(QWidget):
             self.play_button.setText("Pause")
 
     def step(self) -> None:
+        """Advance one frame, pausing at the end of the recording."""
         reader = self._reader
         if reader is None:
             return
@@ -479,6 +496,7 @@ class PlaybackPanel(QWidget):
         self.status.setText(f"frame {self._index + 1}/{total} · {detected}{extra}")
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Redraw the current frame at the new size."""
         super().resizeEvent(event)
         if self._reader is not None:
             self.show_frame(self._index)

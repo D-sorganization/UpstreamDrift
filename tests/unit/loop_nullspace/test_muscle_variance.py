@@ -28,7 +28,6 @@ import numpy as np
 import pytest
 from scipy.linalg import solve_discrete_lyapunov
 
-from src.shared.python.loop_nullspace import tangent_linearization as tl
 from src.shared.python.loop_nullspace.evidence import AllocationDependence
 from src.shared.python.loop_nullspace.muscle_cocontraction import SweepConfig
 from src.shared.python.loop_nullspace.muscle_fiber import total_activation
@@ -52,57 +51,20 @@ from tests.unit.loop_nullspace._muscle_fixtures import (
     PAIR_FORCE,
     PAIR_KAPPA,
     PAIR_RHO,
+    VARIANCE_DT,
+    VARIANCE_STEPS,
     elbow_frame,
     pair_frame,
 )
+from tests.unit.loop_nullspace._muscle_fixtures import pair_sweep_config as _config
+from tests.unit.loop_nullspace._muscle_fixtures import pair_variance_model as _model
 
 pytestmark = pytest.mark.unit
 
-DT = 2e-3
-STEPS = 1500
+DT = VARIANCE_DT
+STEPS = VARIANCE_STEPS
 TAU = 8.0
 OFFSET = TAU / (PAIR_ARM * PAIR_FORCE)  # d = 0.2
-
-
-def _external() -> DisturbanceSpec:
-    return DisturbanceSpec(
-        name="external-torque",
-        stage=InjectionStage.TORQUE,
-        channels=("joint",),
-        units="N m",
-        covariance=np.array([[EXTERNAL_PSD]]),
-        spectrum=Spectrum.WHITE,
-    )
-
-
-def _model() -> VarianceModel:
-    manifold = tl.EuclideanManifold(1)
-    routine = tl.FiniteDifferenceDerivatives(OneJoint(), manifold)
-    q, v, tau = np.array([0.4]), np.array([0.0]), np.array([1.0])
-    return VarianceModel(
-        derivs=routine.constrained_acceleration_derivatives(q, v, tau),
-        q=q,
-        v=v,
-        manifold=manifold,
-        basis_field=lambda _q: np.array([[1.0]]),
-        coordinate_indices=(0,),
-        dt=DT,
-        n_steps=STEPS,
-        outcome_rows=np.array([[1.0, 0.0]]),
-        external=_external(),
-        initial_covariance=np.zeros((2, 2)),
-        outcome_units="rad",
-    )
-
-
-def _config(frame, *, kappa: float, stiffness: bool, n_levels: int = 13):
-    return SweepConfig(
-        noise=muscle_noise_spec(frame, kappa=kappa),
-        dt=DT,
-        stiffness_model=StiffnessModel.FORCE_PROPORTIONAL if stiffness else None,
-        force_gain=PAIR_RHO if stiffness else None,
-        n_levels=n_levels,
-    )
 
 
 def _closed_form(level: np.ndarray) -> np.ndarray:

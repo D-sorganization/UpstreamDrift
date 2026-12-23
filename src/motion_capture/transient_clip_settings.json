@@ -1,0 +1,7 @@
+{
+  "description": "WP-2 transient trimmed-clip policy (#16390): the longest trimmed swing window accepted, the largest clip accepted, the container suffixes accepted, and the private temp-directory prefix. Clips are deleted after one processing call.",
+  "max_duration_s": 2.0,
+  "max_bytes": 67108864,
+  "allowed_suffixes": [".mov", ".mp4", ".webm"],
+  "temp_prefix": "ud_wp2_clip_"
+}

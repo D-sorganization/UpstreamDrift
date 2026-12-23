@@ -33,6 +33,7 @@ from src.shared.python.loop_nullspace.derivative_capability import (
     default_registry,
     require_adapter_derivatives,
 )
+from tests.unit.engines.real_engine import import_real_engine
 
 pytestmark = [pytest.mark.unit, pytest.mark.requires_drake]
 
@@ -62,7 +63,7 @@ def scaled(x: np.ndarray, ref: np.ndarray) -> float:
 
 @pytest.fixture(scope="module")
 def adapter():
-    pytest.importorskip("pydrake")
+    import_real_engine("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )

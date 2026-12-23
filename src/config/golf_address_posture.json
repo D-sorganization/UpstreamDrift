@@ -1,0 +1,11 @@
+{
+  "provenance": {
+    "issue": "#15277",
+    "source": "Owner request 2026-11-18: lower back near neutral, slight thoracic forward bend",
+    "convention": "degrees, flexion positive"
+  },
+  "targets_deg": {"lumbar_flexion": 2.0, "thoracic_flexion": 10.0},
+  "bands_deg": {"lumbar_flexion": 5.0, "thoracic_flexion": 5.0},
+  "posture_weight": 20.0,
+  "max_foot_shift_m": 1e-6
+}

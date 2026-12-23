@@ -1,0 +1,12 @@
+# Approved interpreter for the ci-standard tool-cache seeding canary (#17003).
+#
+# Consumed by scripts/ci/seed_python_tool_cache.sh, which seeds the job-local
+# Python tool cache from the runner's persistent tool cache and refuses to
+# publish a tree whose interpreter does not report exactly this version and
+# architecture. Two-part versions approve the newest matching patch release
+# found in the cache; a three-part version pins the patch.
+#
+# Keep in sync with the `python-version` passed to actions/setup-python by the
+# canary job in .github/workflows/ci-standard.yml.
+python_version=3.11
+architecture=x64

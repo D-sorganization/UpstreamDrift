@@ -1,0 +1,30 @@
+import logging, numpy as np, pinocchio as pin
+logging.basicConfig(level=logging.ERROR)
+from src.shared.python.model_generation.converters.urdf_parser import URDFParser
+from src.shared.python.model_generation.builders.urdf_writer import URDFWriter
+SRC = """<?xml version="1.0"?>
+<robot name="rt">
+  <link name="base_link"/>
+  <link name="body">
+    <inertial><origin xyz="0 0 0.2" rpy="0 1.5707963267948966 0"/><mass value="2.0"/>
+      <inertia ixx="0.02" ixy="0" ixz="0" iyy="0.05" iyz="0" izz="0.30"/></inertial>
+  </link>
+  <link name="tool_frame"/>
+  <joint name="base_to_body" type="fixed"><parent link="base_link"/><child link="body"/></joint>
+  <joint name="wrist" type="revolute"><parent link="body"/><child link="tool_frame"/>
+    <origin xyz="0 0 0.4"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="5" velocity="2"/></joint>
+</robot>"""
+m = URDFParser().parse(SRC)
+out = URDFWriter().write(m.name, m.links, m.joints, m.materials)
+def summary(xml):
+    model = pin.buildModelFromXML(xml, pin.JointModelFreeFlyer())
+    tot = sum(I.mass for I in model.inertias)
+    I1 = model.inertias[1]                      # base_link + body (fixed joint merged)
+    return tot, I1.mass, I1.lever.round(4), np.diag(I1.inertia).round(4)
+for tag, xml in (("original ", SRC), ("roundtrip", out)):
+    tot, m1, lever, diag = summary(xml)
+    print(f"{tag}: total mass {tot:.3f} kg | root body mass {m1:.3f} kg, COM {lever}, diag(I_com) {diag}")
+import re
+print([ (n, re.search(r'<mass value="([^"]+)"', b).group(1), re.search(r'<inertia [^>]*>', b).group(0)[:60])
+        for n, b in re.findall(r'<link name="([^"]+)">(.*?)</link>', out, re.S)])
+print(re.search(r'<link name="body">.*?</inertial>', out, re.S).group(0))

@@ -1,0 +1,29 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.spatial_algebra.pose6dof import rotations as R
+np.set_printoptions(precision=6, suppress=True)
+rng = np.random.default_rng(1)
+# random round trips
+worst = 0
+for _ in range(2000):
+    e = rng.uniform([-np.pi, -1.5, -np.pi], [np.pi, 1.5, np.pi])
+    Rm = R.euler_to_rotation_matrix(e)
+    q = R.euler_to_quaternion(e)
+    worst = max(worst, np.abs(R.quaternion_to_rotation_matrix(q) - Rm).max(),
+                np.abs(R.euler_to_rotation_matrix(R.rotation_matrix_to_euler(Rm)) - Rm).max(),
+                np.abs(R.euler_to_rotation_matrix(R.quaternion_to_euler(q)) - Rm).max(),
+                np.abs(R.quaternion_to_rotation_matrix(R.rotation_matrix_to_quaternion(Rm)) - Rm).max(),
+                np.abs(Rm @ Rm.T - np.eye(3)).max())
+print("generic round-trip worst error:", worst)
+# gimbal lock
+for pitch in (np.pi/2, -np.pi/2, np.pi/2 - 1e-9, np.pi/2 - 1e-6):
+    e = np.array([0.3, pitch, 0.5]); Rm = R.euler_to_rotation_matrix(e); q = R.euler_to_quaternion(e)
+    e_m = R.rotation_matrix_to_euler(Rm); e_q = R.quaternion_to_euler(q)
+    print(f"pitch={pitch:+.9f}: matrix->euler {e_m} err {np.abs(R.euler_to_rotation_matrix(e_m)-Rm).max():.2e} | quat->euler {e_q} err {np.abs(R.euler_to_rotation_matrix(e_q)-Rm).max():.2e}")
+# non-unit quaternion
+e = np.array([0.3, 0.4, 0.5]); q = R.euler_to_quaternion(e)
+print("quat->euler unit:", R.quaternion_to_euler(q), " 2*q:", R.quaternion_to_euler(2*q), " (quaternion_to_rotation_matrix normalises, quaternion_to_euler does not)")
+from src.shared.python.math_utils import quaternion as mq
+import inspect
+print([n for n in dir(mq) if not n.startswith("_")])

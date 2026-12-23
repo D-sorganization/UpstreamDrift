@@ -24,14 +24,20 @@ here: this is the visual model, and the obstacle is any signed distance field
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
-from .tapered_grip import TaperedGripProfile, tapered_grip_distance
+from .tapered_grip import (
+    TaperedGripProfile,
+    hand_frame_anchor,
+    tapered_grip_distance,
+)
 
 Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -140,6 +146,17 @@ class PosableHand(Protocol):
         """Indices of every skin point that moves when ``bone`` rotates."""
 
 
+class ManyPosesHand(ABC):
+    """Base of a :class:`PosableHand` that also poses its skin many times at
+    once. (A base class, not a protocol: it is asked for in the inner loop.)"""
+
+    @abstractmethod
+    def points_of(
+        self, poses: Sequence[Mapping[str, float]], ids: IntArray | None = None
+    ) -> Array:
+        """``(K, N, 3)``: ``points(pose, ids)`` of each of the ``K`` poses."""
+
+
 @dataclass(frozen=True)
 class CurlResult:
     """Solved hinge angles, the gap left under each segment, and solve order."""
@@ -176,6 +193,37 @@ def cylinder_distance(
         """Signed distance to the linear-tapered infinite cylinder."""
         radius = radius_m + taper * points[:, 2]
         return (np.hypot(points[:, 0], points[:, 1]) - radius) / slant
+
+    return distance
+
+
+def tapered_grip_obstacle(
+    profile: TaperedGripProfile,
+    radius_m: float,
+    below_butt_m: float,
+) -> ObstacleDistance:
+    """Distance to the tapered grip with butt cap in a hand's build frame.
+
+    The frame is :func:`cylinder_distance`'s: ``+z`` runs from the butt toward
+    the club head, the hand origin sits ``below_butt_m`` below the butt, and the
+    grip is ``radius_m`` there. Below the cap edge this is exactly
+    ``cylinder_distance(radius_m, taper)`` with the profile's taper; above it
+    the cap's flare is added. The profile is anchored to ``radius_m`` so that a
+    solver's grip radius keeps the drawn proportions. Preconditions:
+    ``radius_m`` positive and finite; ``below_butt_m`` finite and on the grip,
+    ``[0, profile.length_m]`` (``ValueError`` otherwise).
+    """
+    cap_edge_m, radius_offset_m = hand_frame_anchor(profile, radius_m, below_butt_m)
+
+    def distance(points: Array) -> Array:
+        """Signed distance to the anchored tapered grip with butt cap."""
+        shifted = np.array(points, dtype=np.float64)
+        if shifted.ndim != 2 or shifted.shape[1] != 3:
+            raise ValueError("points must have shape (N, 3)")
+        # The profile runs from the cap edge toward the head in -z; the hand
+        # frame runs toward the head in +z.
+        shifted[:, 2] = -shifted[:, 2] - cap_edge_m
+        return tapered_grip_distance(shifted, profile, radius_offset_m=radius_offset_m)
 
     return distance
 
@@ -265,9 +313,178 @@ def may_reach(vertices: Array, reach_m: float) -> Callable[[Array], NDArray[np.b
     return flagged
 
 
+class NearObstacle(ABC):
+    """Base of an obstacle that can be asked only for what is near.
+
+    To know whether anything is deeper in than is allowed, the distance of a
+    point that is well clear does not matter, only that it is.
+    """
+
+    @abstractmethod
+    def __call__(self, points: Array) -> Array:
+        """Signed distance to every point."""
+
+    @abstractmethod
+    def nearer(self, points: Array, limit_m: float) -> Array:
+        """The distance of every point where that is less than ``limit_m``,
+        and elsewhere some value that is not less than ``limit_m``."""
+
+
+@dataclass(frozen=True)
+class JoinedObstacle:
+    """Two obstacles as one: the distance to the nearer of them."""
+
+    one: ObstacleDistance
+    other: ObstacleDistance
+
+    def __call__(self, points: Array) -> Array:
+        """Signed distance to the nearer obstacle."""
+        return np.minimum(self.one(points), self.other(points))
+
+
+@dataclass(frozen=True)
+class MovedObstacle(NearObstacle):
+    """``still`` made ``margin_m`` thicker, for points of another frame:
+    ``points @ turn + shift`` are those points in the frame of ``still``."""
+
+    still: NearObstacle
+    turn: Array
+    shift: Array
+    margin_m: float = 0.0
+
+    def __call__(self, points: Array) -> Array:
+        """Signed distance to the moved, thickened obstacle."""
+        return self.still(points @ self.turn + self.shift) - self.margin_m
+
+    def nearer(self, points: Array, limit_m: float) -> Array:
+        """See :class:`NearObstacle`."""
+        # A little more is asked for than is needed, against rounding.
+        limit = limit_m + self.margin_m + _ROUNDING_M
+        moved = points @ self.turn + self.shift
+        return self.still.nearer(moved, limit) - self.margin_m
+
+
+#: Allowance for rounding in a bound on a distance (metres).
+_ROUNDING_M = 1e-9
+#: The table of least heights: cells per reach, the vertices looked at for a
+#: cell, the fewest vertices worth a table and the most cells it may span.
+_HEIGHT_CELLS_PER_REACH = 10
+_HEIGHT_NEIGHBOURS = 64
+_HEIGHT_MIN_VERTICES = 1000
+_HEIGHT_MAX_CELLS = 8_000_000
+
+
+class _LeastHeights:
+    """A bound, by cell of space, on how low over a skin a point can be.
+
+    The height of a point over a skin is that above the tangent plane of its
+    nearest vertex. Every point of a cell is within ``half`` (half the cell's
+    diagonal) of the cell's centre, so its nearest vertex is at most
+    ``2 half`` farther from the centre than the centre's own nearest one is,
+    and its height is at least the centre's height over that vertex less
+    ``half``. The least of that over all such vertices bounds the cell. A
+    cell with too many of them to look at has no bound (minus infinity).
+    Cells are filled in when a point first falls in them.
+    """
+
+    def __init__(
+        self, tree: cKDTree, vertices: Array, normals: Array, reach_m: float
+    ) -> None:
+        self._tree, self._vertices, self._normals = tree, vertices, normals
+        self._cell = cell = reach_m / _HEIGHT_CELLS_PER_REACH
+        self._low = vertices.min(axis=0) - reach_m - cell
+        self._shape = np.ceil((vertices.max(axis=0) + reach_m - self._low) / cell)
+        self._shape += 1.0
+        sides = self._shape.astype(np.int64)
+        self._strides = np.array([sides[1] * sides[2], sides[2], 1])
+        self._least = np.full(int(np.prod(sides)), np.nan)  # not a number: unknown
+
+    @staticmethod
+    def worthwhile(vertices: Array, reach_m: float) -> bool:
+        """Whether a table for this skin saves more than it costs."""
+        if not math.isfinite(reach_m) or len(vertices) < _HEIGHT_MIN_VERTICES:
+            return False
+        sides = np.ptp(vertices, axis=0) + 2.0 * reach_m
+        cells = np.prod(sides * _HEIGHT_CELLS_PER_REACH / reach_m + 3.0)
+        return bool(cells <= _HEIGHT_MAX_CELLS)
+
+    def __call__(self, points: Array) -> Array:
+        """A height that no point is below, for each of ``points``."""
+        at = (points - self._low) / self._cell
+        inside = ((at >= 0.0) & (at < self._shape)).all(axis=1)
+        cells = np.where(inside[:, None], at, 0.0).astype(np.int64) @ self._strides
+        least = self._least[cells]
+        unknown = np.isnan(least) & inside
+        if unknown.any():
+            self._fill(np.unique(cells[unknown]))
+            least = self._least[cells]
+        return np.where(inside, least, -np.inf)
+
+    def _fill(self, cells: IntArray) -> None:
+        sides = tuple(self._shape.astype(np.int64))
+        at = np.stack(np.unravel_index(cells, sides), axis=1)
+        centres = self._low + (at + 0.5) * self._cell
+        half = 0.5 * math.sqrt(3.0) * self._cell + _ROUNDING_M
+        found = self._tree.query(centres, k=_HEIGHT_NEIGHBOURS)
+        far, near = np.asarray(found[0]), np.asarray(found[1])
+        away = centres[:, None, :] - self._vertices[near]
+        height = np.einsum("ijk,ijk->ij", away, self._normals[near])
+        nearest = far <= far[:, :1] + 2.0 * half  # may be, for a point of the cell
+        least = np.where(nearest, height, np.inf).min(axis=1) - half
+        least[nearest[:, -1]] = -np.inf  # there may be more than were looked at
+        self._least[cells] = least
+
+
+class _SkinDistance(NearObstacle):
+    """The distance :func:`skin_distance` returns."""
+
+    def __init__(self, vertices: Array, normals: Array, reach_m: float) -> None:
+        self._vertices, self._normals = vertices, normals
+        self._reach_m = reach_m
+        self._tree = cKDTree(vertices)
+        self._spacing = float(
+            np.median(np.asarray(self._tree.query(vertices, k=2)[0])[:, 1])
+        )
+        self._close = may_reach(vertices, reach_m)
+        self._heights: _LeastHeights | None = None
+        if _LeastHeights.worthwhile(vertices, reach_m):
+            self._heights = _LeastHeights(self._tree, vertices, normals, reach_m)
+
+    def __call__(self, points: Array) -> Array:
+        """Signed distance to the skin (see :func:`skin_distance`)."""
+        # Only points that may be within reach are searched for: the others
+        # would come back unfound, and are reported the reach away as they are.
+        return self._searched(points, np.flatnonzero(self._close(points)))
+
+    def nearer(self, points: Array, limit_m: float) -> Array:
+        """See :class:`NearObstacle`. A point surely higher over the skin than
+        ``limit_m`` is not searched for, but reported the reach away."""
+        if self._heights is None or limit_m > self._reach_m:
+            return self(points)
+        asked = np.flatnonzero(self._close(points))
+        # A distance is as large as the height it has the sign of, or larger.
+        low = self._heights(points[asked]) <= max(limit_m, 0.0)
+        return self._searched(points, asked[low])
+
+    def _searched(self, points: Array, asked: IntArray) -> Array:
+        """The distances of the points ``asked``; the reach for the others."""
+        out = np.full(len(points), self._reach_m)
+        if len(asked) == 0:
+            return out
+        found = self._tree.query(points[asked], distance_upper_bound=self._reach_m)
+        reach, nearest = np.asarray(found[0]), np.asarray(found[1])
+        hit = np.isfinite(reach)
+        near, nearest = asked[hit], nearest[hit]
+        away = points[near] - self._vertices[nearest]
+        height = np.einsum("ij,ij->i", away, self._normals[nearest])
+        size = np.maximum(np.abs(height), reach[hit] - self._spacing)
+        out[near] = np.where(height < 0.0, -size, size)
+        return out
+
+
 def skin_distance(
     vertices: Array, normals: Array, reach_m: float = math.inf
-) -> ObstacleDistance:
+) -> NearObstacle:
     """Signed distance to a closed skin given by ``vertices`` and outward ``normals``.
 
     Near the skin the distance is the height above the tangent plane of the
@@ -277,35 +494,13 @@ def skin_distance(
     every vertex are simply reported ``reach_m`` away, which keeps the search
     short. Used to pose one hand around the other hand's actual skin.
     """
-    from scipy.spatial import cKDTree
-
     v = np.asarray(vertices, dtype=float).reshape(-1, 3)
     n = np.asarray(normals, dtype=float).reshape(-1, 3)
     if len(v) != len(n) or len(v) < 4 or not np.isfinite(np.c_[v, n]).all():
         raise ValueError("a skin needs matching finite vertices and normals")
     if not reach_m > 0.0:
         raise ValueError("skin reach_m must be positive")
-    tree = cKDTree(v)
-    spacing = float(np.median(np.asarray(tree.query(v, k=2)[0])[:, 1]))
-    close = may_reach(v, reach_m)
-
-    def distance(points: Array) -> Array:
-        # Only points that may be within reach are searched for: the others
-        # would come back unfound, and are reported ``reach_m`` away as they are.
-        asked = np.flatnonzero(close(points))
-        if len(asked) == 0:
-            return np.full(len(points), reach_m)
-        found = tree.query(points[asked], distance_upper_bound=reach_m)
-        reach, nearest = np.asarray(found[0]), np.asarray(found[1])
-        hit = np.isfinite(reach)
-        near, nearest = asked[hit], nearest[hit]
-        height = np.einsum("ij,ij->i", points[near] - v[nearest], n[nearest])
-        size = np.maximum(np.abs(height), reach[hit] - spacing)
-        out = np.full(len(points), reach_m)
-        out[near] = np.where(height < 0.0, -size, size)
-        return out
-
-    return distance
+    return _SkinDistance(v, n, reach_m)
 
 
 def _apply(
@@ -318,55 +513,101 @@ def _apply(
     return out
 
 
-def _curl_joint(
+def _skins(
     hand: PosableHand,
-    joint: CurlJoint,
-    obstacle: ObstacleDistance,
-    settings: CurlSettings,
-    angles: dict[str, float],
-) -> tuple[dict[str, float], float]:
-    """Close one joint until its segment touches or something would penetrate."""
-    # Only the skin this joint moves can change its clearance.
-    watched = np.union1d(hand.moved_ids(joint.bone), hand.segment_ids(joint.bone))
-    segment = np.searchsorted(watched, hand.segment_ids(joint.bone))
-    moved = np.searchsorted(watched, hand.moved_ids(joint.bone))
+    poses: Sequence[Mapping[str, float]],
+    ids: IntArray | None = None,
+) -> Array:
+    """Skin points ``(K, N, 3)`` of ``hand`` in each of the ``K`` ``poses``."""
+    if len(poses) > 1 and isinstance(hand, ManyPosesHand):
+        return hand.points_of(poses, ids)
+    return np.stack([hand.points(pose, ids) for pose in poses])
 
-    seen: dict[float, tuple[float, float]] = {}
 
-    def clearances(angle: float) -> tuple[float, float]:
-        if angle not in seen:  # the angle settled on was tried on the way
-            d = obstacle(hand.points(_apply(joint, angle, angles), watched))
-            seen[angle] = float(d[segment].min()), float(d[moved].min())
-        return seen[angle]
+def _free(
+    obstacle: ObstacleDistance, skins: Array, settings: CurlSettings
+) -> NDArray[np.bool_]:
+    """Whether each pose's points ``skins[k]``, asked for at once, are no
+    deeper in ``obstacle`` than is allowed."""
+    if isinstance(obstacle, JoinedObstacle):
+        free = _free(obstacle.one, skins, settings)
+        if free.any():  # what is in one of the two need not be asked of the other
+            free[free] = _free(obstacle.other, skins[free], settings)
+        return free
+    limit, points = -settings.penetration_allowance_m, skins.reshape(-1, 3)
+    if isinstance(obstacle, NearObstacle):
+        far = obstacle.nearer(points, limit)
+    else:
+        far = obstacle(points)
+    return np.asarray(far.reshape(skins.shape[:2]).min(axis=1) >= limit)
 
-    def free(angle: float) -> bool:
-        return clearances(angle)[1] >= -settings.penetration_allowance_m
 
-    # A joint that an earlier coupling has already curled carries on from there.
-    angle = min(
-        joint.upper_rad, max(joint.start_rad, angles.get(joint.bone, joint.start_rad))
-    )
-    if not free(angle):
+def _closing(
+    joint: CurlJoint, settings: CurlSettings, angle: float
+) -> Generator[float, bool, float]:
+    """The angle at which ``joint``, starting from ``angle``, is closed.
+
+    Yields each angle it has to try and is sent whether the joint is free
+    there: whether nothing it moves is deeper in than is allowed.
+    """
+    if not (yield angle):
         # Already inside the obstacle: open the joint until it is clear.
-        while angle > joint.lower_rad and not free(angle):
+        while angle > joint.lower_rad:
             angle = max(joint.lower_rad, angle - settings.step_rad)
-        return _apply(joint, angle, angles), clearances(angle)[0]
+            if (yield angle):
+                break
+        return angle
     low = high = angle
     blocked = False
     while high < joint.upper_rad:
         high = min(joint.upper_rad, low + settings.step_rad)
-        if not free(high):
+        if not (yield high):
             blocked = True
             break
         low = high
     if blocked:
         for _ in range(settings.bisection_steps):
             mid = 0.5 * (low + high)
-            if free(mid):
+            if (yield mid):
                 low = mid
             else:
                 high = mid
-    return _apply(joint, low, angles), clearances(low)[0]
+    return low
+
+
+def _curl_joint(
+    hand: PosableHand,
+    joint: CurlJoint,
+    obstacle: ObstacleDistance,
+    settings: CurlSettings,
+    poses: Sequence[dict[str, float]],
+) -> list[dict[str, float]]:
+    """Close one joint, in each of ``poses`` on its own, until its segment
+    touches or something would penetrate.
+
+    The poses do not affect each other. They are closed side by side so that
+    the skin and the obstacle are asked about one angle of each at a time,
+    which costs far less than asking about each angle by itself.
+    """
+    moved = hand.moved_ids(joint.bone)  # only this skin can change its clearance
+    out = [dict(pose) for pose in poses]
+    asked: dict[int, float] = {}
+    searches: dict[int, Generator[float, bool, float]] = {}
+    for k, pose in enumerate(poses):
+        # A joint an earlier coupling has already curled carries on from there.
+        start = max(joint.start_rad, pose.get(joint.bone, joint.start_rad))
+        searches[k] = _closing(joint, settings, min(joint.upper_rad, start))
+        asked[k] = next(searches[k])
+    while asked:
+        tried = [_apply(joint, angle, poses[k]) for k, angle in asked.items()]
+        free = _free(obstacle, _skins(hand, tried, moved), settings)
+        for k, clear in zip(tuple(asked), free, strict=True):
+            try:
+                asked[k] = searches[k].send(bool(clear))
+            except StopIteration as closed:
+                out[k] = _apply(joint, closed.value, poses[k])
+                del asked[k]
+    return out
 
 
 def curl_to_contact(
@@ -393,12 +634,10 @@ def curl_to_contact(
     order: list[str] = []
     for chain in chains:
         for joint in chain.joints:
-            angles, gaps[joint.bone] = _curl_joint(
-                hand, joint, obstacle, settings, angles
-            )
+            (angles,) = _curl_joint(hand, joint, obstacle, settings, (angles,))
             order.append(joint.bone)
     # A later, more distal joint moves the skin near the joints before it, so
-    # report every gap again in the final pose.
+    # every gap is measured in the final pose.
     final = obstacle(hand.points(angles))
     for bone in order:
         gaps[bone] = float(final[hand.segment_ids(bone)].min())
@@ -419,11 +658,12 @@ def _chain_cost(
     obstacle: ObstacleDistance,
     settings: CurlSettings,
     angles: Mapping[str, float],
+    skin: Array,
 ) -> tuple[float, float]:
-    """(contact shortfall in metres, largest fraction of a joint's range used)."""
+    """(contact shortfall in metres, largest fraction of a joint's range used)
+    of the pose ``angles``, whose skin points are ``skin``."""
     wanted = chain.must_touch or tuple(joint.bone for joint in chain.joints)
     # A point's distance is its own: only the skin that is judged is asked for.
-    skin = hand.points(angles)
     shortfall = sum(
         max(
             0.0,
@@ -457,8 +697,9 @@ def wrap_to_contact(
     ``samples`` angles across its range, the joints after it are closed to
     contact in order, and the pose is kept that leaves the chain's
     ``must_touch`` segments closest to the obstacle; among equally good poses
-    the one that uses the smallest share of any joint's range wins. No pose
-    that penetrates beyond the allowance is considered. ``target``, if given,
+    the one that uses the smallest share of any joint's range wins. Apart from
+    the greedy curl, which is what there is to improve on, no pose that
+    penetrates beyond the allowance is considered. ``target``, if given,
     is what the ``must_touch`` segments should lie on, when that is only part
     of ``obstacle`` (the grip, with the other hand also in the way).
 
@@ -473,24 +714,29 @@ def wrap_to_contact(
     for chain in chains:
         first, rest = chain.joints[0], chain.joints[1:]
         moved = hand.moved_ids(first.bone)
-        best_angles = curl_to_contact(hand, (chain,), obstacle, settings, angles).angles
-        best_cost = _chain_cost(hand, chain, wanted, settings, best_angles)
+        greedy = _curl_joint(hand, first, obstacle, settings, (angles,))
+        best_angles, best_cost = greedy[0], (math.inf, math.inf)
         span = first.upper_rad - first.lower_rad
         # A coarse pass over the whole range, then a fine pass around the best.
+        # The greedy curl is closed with the coarse pass, and judged first.
         for width in (span, 2.0 * span / (samples - 1)):
             centre = best_angles[first.bone] if width < span else first.lower_rad
             low = max(first.lower_rad, centre - 0.5 * width) if width < span else centre
             high = min(first.upper_rad, low + width)
-            for angle in np.linspace(low, high, samples):
-                candidate = _apply(first, float(angle), angles)
-                for joint in rest:
-                    candidate, _ = _curl_joint(
-                        hand, joint, obstacle, settings, candidate
-                    )
-                clear = float(obstacle(hand.points(candidate)[moved]).min())
-                if clear < -settings.penetration_allowance_m:
+            tries = np.linspace(low, high, samples)
+            candidates = [_apply(first, float(angle), angles) for angle in tries]
+            if width == span:
+                candidates = greedy + candidates
+            for joint in rest:
+                candidates = _curl_joint(hand, joint, obstacle, settings, candidates)
+            skins = _skins(hand, candidates)
+            free = _free(obstacle, skins[:, moved], settings)
+            if width == span:  # what else there is to choose from is no matter
+                free[0] = True
+            for k, candidate in enumerate(candidates):
+                if not free[k]:
                     continue
-                cost = _chain_cost(hand, chain, wanted, settings, candidate)
+                cost = _chain_cost(hand, chain, wanted, settings, candidate, skins[k])
                 closer = cost[0] < best_cost[0] - 1e-9
                 level = cost[0] <= best_cost[0] + 1e-9
                 if closer or (level and cost[1] < best_cost[1]):

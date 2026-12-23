@@ -1,0 +1,4 @@
+{
+  "description": "CI jobs that install the project before fetching the pinned Tools, each tied to an open issue. Checked by scripts/ci/check_pinned_tools_install.py; an entry must be deleted once its job adds ./.github/actions/fetch-pinned-tools.",
+  "known_gaps": []
+}

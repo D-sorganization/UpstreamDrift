@@ -1,0 +1,27 @@
+"""Compare repo capsule inertia against closed form and MuJoCo."""
+import sys, math
+sys.path.insert(0, "<checkouts>/UpstreamDrift")
+import numpy as np
+import mujoco
+from src.shared.python.model_generation.inertia.primitives import capsule_inertia
+from src.shared.python.humanoid_character_builder.mesh.primitive_inertia import PrimitiveInertiaCalculator
+
+def exact(m, r, L):
+    vc = math.pi*r*r*L; vs = 4/3*math.pi*r**3
+    mc = m*vc/(vc+vs); ms = m*vs/(vc+vs)
+    ax = 0.5*mc*r*r + 0.4*ms*r*r
+    perp = mc*(3*r*r+L*L)/12 + ms*(0.4*r*r + L*L/4 + 3*L*r/8)
+    return ax, perp
+
+def mj(m, r, L):
+    geom = f'type="capsule" size="{r} {L/2}"' if L > 0 else f'type="sphere" size="{r}"'
+    xml = f"""<mujoco><worldbody><body><geom {geom} mass="{m}"/></body></worldbody></mujoco>"""
+    model = mujoco.MjModel.from_xml_string(xml)
+    return model.body_inertia[1]
+
+for (m, r, L) in [(1.0, 0.05, 0.0), (1.0, 0.05, 0.05), (7.0, 0.07, 0.30), (1.2, 0.04, 0.20), (10.0, 0.1, 0.01)]:
+    rep = capsule_inertia(m, r, L)
+    rep2 = PrimitiveInertiaCalculator.compute_capsule(m, r, L)
+    ax, perp = exact(m, r, L)
+    I = mj(m, r, L)
+    print(f"m={m} r={r} L={L}: repo perp={rep['ixx']:.6e} (hcb {rep2.ixx:.6e}) exact={perp:.6e} mujoco={I[0]:.6e}  err={100*(rep['ixx']/perp-1):+.2f}%  axial repo={rep['izz']:.6e} exact={ax:.6e} mj={I[2]:.6e}")

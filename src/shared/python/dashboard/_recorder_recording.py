@@ -78,12 +78,11 @@ class _RecordingMixin:
                 logger.warning("Failed to compute ZTCF at frame %d: %s", idx, e)
 
         if self.analysis_config["zvcf"] and self.data["zvcf_accel"] is not None:
-            try:
-                self.data["zvcf_accel"][idx] = (
-                    self.engine.compute_control_acceleration_at_state(q, tau)
-                )
-            except (ValueError, RuntimeError, AttributeError) as e:
-                logger.warning("Failed to compute ZVCF at frame %d: %s", idx, e)
+            zvcf = self._certified_zvcf(idx, q, v, tau)  # type: ignore[attr-defined]
+            if zvcf is None:
+                self.data["zvcf_accel"] = None
+            else:
+                self.data["zvcf_accel"][idx] = zvcf
 
         if self.analysis_config["track_drift"] and self.data["drift_accel"] is not None:
             try:
