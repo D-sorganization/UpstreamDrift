@@ -7,7 +7,7 @@ import json
 import types
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast, overload
+from typing import Any, Literal, cast, overload
 
 import numpy as np
 import pytest
@@ -662,6 +662,8 @@ def test_tv23_flipping_property_records_cannot_change_ledger_verdict() -> None:
     """A getter that flips after validation cannot widen the budget or forge Optimal."""
 
     class FlipPolicy(MeshContinuationPolicy):
+        _reads: int
+
         def __init__(self) -> None:
             object.__setattr__(self, "_reads", 0)
 
@@ -685,6 +687,8 @@ def test_tv23_flipping_property_records_cannot_change_ledger_verdict() -> None:
         validate_continuation_ledger((over_budget,), policy=policy)
 
     class FlipRung(MeshRungReceipt):
+        _reads: int
+
         def __init__(self) -> None:
             object.__setattr__(self, "_reads", 0)
 
@@ -713,13 +717,16 @@ def test_tv24_flipping_property_bundle_cannot_forge_seal_verification() -> None:
     honest = _single_joint_bundle(0.5)
 
     class FlipBundle(Stage2HandoffBundle):
+        _reads: int
+
         def __init__(self) -> None:
             object.__setattr__(self, "_reads", 0)
 
         @property
-        def frame_id(self) -> str:
+        def frame_id(self) -> Literal["z_up_rh"]:
             object.__setattr__(self, "_reads", int(cast(Any, self._reads)) + 1)
-            return "z_up_rh" if int(cast(Any, self._reads)) == 1 else "y_up_rh"
+            flipped = "z_up_rh" if int(cast(Any, self._reads)) == 1 else "y_up_rh"
+            return cast(Literal["z_up_rh"], flipped)
 
         @frame_id.setter
         def frame_id(self, value: str) -> None:

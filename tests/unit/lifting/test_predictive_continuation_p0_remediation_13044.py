@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import subprocess
@@ -14,12 +15,15 @@ import numpy as np
 import pytest
 
 from src.shared.python.lifting.predictive_continuation_contract import (
+    ContinuationBudgetExceededError,
     ContinuationContractError,
     MeshContinuationPolicy,
     MeshRungReceipt,
     Stage1ConvergedTrajectory,
+    StageHandoffConvergenceError,
     build_stage2_initial_guess,
     convert_kinematics_y_up_to_z_up,
+    validate_continuation_ledger,
     verify_handoff_seal,
 )
 
@@ -205,3 +209,178 @@ def test_p0_4_cast_is_used_not_suppressed_for_bad_argument_probes() -> None:
         convert_kinematics_y_up_to_z_up(cast(Any, cyc))
     with pytest.raises(ContinuationContractError):
         convert_kinematics_y_up_to_z_up(cast(Any, [True, 0.0, 1.0]))
+
+
+# One discriminating case per gate: each starts from a fully passing input and
+# makes exactly one thing bad, one step outside its limit, so that deleting any
+# single gate turns at least one case red.
+
+
+def _up(limit: float) -> float:
+    return math.nextafter(limit, math.inf)
+
+
+def _rung_at_limits(**bad: Any) -> MeshRungReceipt:
+    """A final rung sitting exactly on every default-policy limit, then ``bad``."""
+    policy = MeshContinuationPolicy()
+    rung = MeshRungReceipt(
+        mesh_intervals=51,
+        converged=True,
+        solver_status="Optimal",
+        iterations=policy.max_total_iterations,
+        scaled_constraint_violation=policy.max_constraint_violation,
+        residual_peak_force_n=policy.stage1_max_residual_force_n,
+        residual_peak_moment_nm=policy.stage1_max_residual_moment_nm,
+        wall_clock_s=policy.max_total_wall_clock_s,
+    )
+    return replace(rung, **bad)
+
+
+def test_ledger_gates_admit_a_rung_exactly_on_every_limit() -> None:
+    policy = MeshContinuationPolicy()
+    assert validate_continuation_ledger((_rung_at_limits(),), policy=policy) == (
+        policy.max_total_iterations,
+        policy.max_total_wall_clock_s,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bad", "error", "gate"),
+    [
+        ({"converged": False}, StageHandoffConvergenceError, "opt"),
+        ({"solver_status": "Solved"}, StageHandoffConvergenceError, "opt"),
+        (
+            {"scaled_constraint_violation": _up(1e-4)},
+            StageHandoffConvergenceError,
+            "viol",
+        ),
+        ({"residual_peak_force_n": _up(50.0)}, StageHandoffConvergenceError, "frc"),
+        ({"residual_peak_moment_nm": _up(25.0)}, StageHandoffConvergenceError, "mom"),
+        ({"iterations": 2501}, ContinuationBudgetExceededError, "iter"),
+        ({"wall_clock_s": _up(3600.0)}, ContinuationBudgetExceededError, "wall"),
+        ({"mesh_intervals": 52}, ContinuationContractError, "rung not in pol"),
+    ],
+    ids=("converged", "status", "violation", "force", "moment", "iter", "wall", "mesh"),
+)
+def test_each_ledger_gate_refuses_its_own_single_bad_field(
+    bad: dict[str, Any], error: type[ContinuationContractError], gate: str
+) -> None:
+    with pytest.raises(error, match=gate):
+        validate_continuation_ledger(
+            (_rung_at_limits(**bad),), policy=MeshContinuationPolicy()
+        )
+
+
+@pytest.mark.parametrize("second_mesh", [15, 31], ids=("decreasing", "repeated"))
+def test_ledger_refuses_rungs_that_do_not_strictly_increase(second_mesh: int) -> None:
+    first = MeshRungReceipt(31, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+    with pytest.raises(ContinuationContractError, match="non-inc"):
+        validate_continuation_ledger(
+            (first, replace(first, mesh_intervals=second_mesh)),
+            policy=MeshContinuationPolicy(),
+        )
+
+
+def _build_spatial_root(column: int, torque_nm: float) -> Any:
+    """Build with one torque column loaded; root rows carry no muscle, so it all
+    lands in the reserve."""
+    zeros: np.ndarray = np.zeros((16, 7), dtype=np.float64)
+    tau: np.ndarray = np.zeros((16, 7), dtype=np.float64)
+    tau[:, column] = torque_nm
+    stage1 = _valid_stage1(
+        time_s=np.linspace(0.0, 1.0, 16),
+        q_rad=zeros,
+        u_rad_s=zeros,
+        tau_nm=tau,
+        barbell_pos_m=np.zeros((16, 3)),
+        coordinate_semantics="spatial_root_6dof_prefix",
+        rungs=(MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),),
+    )
+    r_m: np.ndarray = np.zeros((7, 2), dtype=np.float64)
+    r_m[6, :] = [0.05, 0.04]
+    return build_stage2_initial_guess(
+        stage1=stage1,
+        policy=MeshContinuationPolicy(),
+        target_mesh_intervals=15,
+        moment_arm_matrix_m=r_m,
+        max_isometric_force_n=np.array([1000.0, 1000.0]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "cap"),
+    [(0, 25.0), (2, 25.0), (3, 15.0), (5, 15.0)],
+    ids=("force_x", "force_z", "moment_x", "moment_z"),
+)
+def test_each_stage2_root_reserve_cap_refuses_on_its_own(
+    column: int, cap: float
+) -> None:
+    for sign in (1.0, -1.0):
+        admitted = _build_spatial_root(column, sign * cap)
+        assert np.all(admitted.reserve_torque_seed_nm[:, column] == sign * cap)
+        with pytest.raises(StageHandoffConvergenceError, match="root reserve"):
+            _build_spatial_root(column, sign * _up(cap))
+
+
+def test_stage2_actuated_reserve_cap_refuses_on_its_own() -> None:
+    # Both muscles pull positive, so at min_activation they give +0.9 N*m and the
+    # reserve carries tau - 0.9 against the 15 N*m cap.
+    _build_spatial_root(6, -14.0)
+    with pytest.raises(StageHandoffConvergenceError, match="actuated reserve"):
+        _build_spatial_root(6, -14.2)
+
+
+# ``np.timedelta64`` subclasses ``np.signedinteger``, so integer/number checks
+# admit it and ``int``/``float`` silently discard its unit.
+
+_DURATION = np.timedelta64(20, "ms")
+
+
+def _object_array_of_durations() -> np.ndarray:
+    # ``np.full(..., dtype=object)`` would convert to ``datetime.timedelta``.
+    out: np.ndarray = np.empty((2, 3), dtype=object)
+    for index in np.ndindex(out.shape):
+        out[index] = _DURATION
+    assert isinstance(out[0, 0], np.timedelta64)
+    return out
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "mesh_intervals",
+        "iterations",
+        "scaled_constraint_violation",
+        "residual_peak_force_n",
+        "residual_peak_moment_nm",
+        "wall_clock_s",
+    ],
+)
+def test_timedelta64_rung_scalar_is_refused_typed(field: str) -> None:
+    bad: dict[str, Any] = {field: _DURATION}
+    with pytest.raises(ContinuationContractError, match="timedelta64"):
+        replace(_valid_rungs()[0], **bad)
+
+
+@pytest.mark.parametrize(
+    "field", ["max_total_iterations", "max_total_wall_clock_s", "mesh_intervals"]
+)
+def test_timedelta64_policy_scalar_is_refused_typed(field: str) -> None:
+    value: Any = (15, _DURATION + 40) if field == "mesh_intervals" else _DURATION
+    with pytest.raises(ContinuationContractError, match="timedelta64"):
+        replace(MeshContinuationPolicy(), **{field: value})
+
+
+@pytest.mark.parametrize(
+    "vectors",
+    [
+        np.ones((2, 3), dtype="timedelta64[ms]"),
+        _object_array_of_durations(),
+        [[_DURATION, 0.0, 0.0]],
+        _DURATION,
+    ],
+    ids=("typed_array", "object_array", "list_leaf", "scalar"),
+)
+def test_timedelta64_array_input_is_refused_typed(vectors: object) -> None:
+    with pytest.raises(ContinuationContractError, match="timedelta64"):
+        convert_kinematics_y_up_to_z_up(cast(Any, vectors))

@@ -67,13 +67,21 @@ def _set(obj: Any, k: str, v: Any) -> None:
     object.__setattr__(obj, k, v)
 
 
+def _req_not_duration(val: Any, name: str) -> None:
+    # ``np.timedelta64`` subclasses ``np.signedinteger``, so it passes the integer
+    # and number checks below, and coercing it silently discards its unit.
+    _req(not isinstance(val, np.timedelta64), f"{name}: timedelta64 rejected")
+
+
 def _int(val: Any, name: str) -> int:
+    _req_not_duration(val, name)
     _req(not isinstance(val, (bool, np.bool_)), f"{name} bool")
     _req(isinstance(val, (int, np.integer)), f"{name} not int")
     return int(val)
 
 
 def _f64(val: Any, name: str) -> float:
+    _req_not_duration(val, name)
     _req(not isinstance(val, (bool, np.bool_)), f"{name} bool")
     _req(isinstance(val, (int, float, np.integer, np.floating)), f"{name} bad")
     try:
@@ -86,6 +94,7 @@ def _f64(val: Any, name: str) -> float:
 
 
 def _check_leaf(x: Any, name: str) -> None:
+    _req_not_duration(x, name)
     _req(not isinstance(x, (bool, np.bool_, str, bytes)), f"{name}: bad leaf")
     _req(
         isinstance(x, (int, float, np.number))
@@ -108,6 +117,7 @@ def _check_container(val: Any, name: str) -> None:
             stack.extend((item, depth + 1, nxt) for item in node)
         elif isinstance(node, np.ndarray):
             _req(node.dtype != np.bool_, f"{name}: bool dtype")
+            _req(node.dtype.kind != "m", f"{name}: timedelta64 dtype rejected")
             if node.dtype == object:
                 for item in cast(list[Any], list(node.flat)):
                     _check_leaf(item, name)
