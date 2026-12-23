@@ -674,79 +674,74 @@ def authorize_run_input_deletion(
     return DeletionPermitV1(sid, True, _canon_sha(request.to_dict()))
 
 
-def _eval_entry(
-    e: SwingRegenerationEntryV1, tol_mm: float, validator: ProvenanceValidatorFn
+def _receipt_bound_regen(e: SwingRegenerationEntryV1) -> tuple[float | None, str]:
+    """Bind a default-validator entry to its own receipt.
+
+    The artifact is authoritative over the caller's restatement: swing id,
+    commit and recorded FD must agree, and the returned regenerated FD/status
+    are the artifact's, not the entry's.
+    """
+    receipt = assess_default_provenance_receipt(e.artifact_relpath, e.provenance_sha256)
+    _req(
+        not receipt.missing,
+        f"receipt incomplete: {e.swing_id}",
+        ProvenanceDelegationError,
+    )
+    _req(receipt.swing_id == e.swing_id, f"receipt swing_id mismatch: {e.swing_id}")
+    _req(receipt.commit == e.commit_sha, f"receipt commit mismatch: {e.swing_id}")
+    rec = receipt.recorded_fd_mm
+    _req(
+        rec is not None
+        and _rel_close(
+            rec,
+            e.recorded_fd_mm,
+            _BASELINE_REL_TOL,
+            max(abs(rec), abs(e.recorded_fd_mm)),
+        ),
+        f"receipt recorded_fd_mm mismatch: {e.swing_id}",
+    )
+    return receipt.regenerated_fd_mm, receipt.status
+
+
+def _delegated_regen(
+    e: SwingRegenerationEntryV1, validator: ProvenanceValidatorFn
+) -> float | None:
+    """Fail-closed delegated validator call; returns the caller's regenerated FD."""
+    try:
+        verdict = validator(e.artifact_relpath, e.provenance_sha256)
+    except ProvenanceDelegationError:
+        raise
+    except Exception as err:
+        raise ProvenanceDelegationError(f"validator raised: {err}") from err
+    _req(
+        verdict is True,
+        f"validator failed: {e.swing_id}",
+        ProvenanceDelegationError,
+    )
+    return e.regenerated_fd_mm
+
+
+def _check_receipt_status(
+    receipt_status: str, repro: bool, reg: float | None, swing_id: str
+) -> None:
+    expected_status = (
+        "reproduced"
+        if repro
+        else "not_reproduced"
+        if reg is not None
+        else "inputs_lost"
+    )
+    _req(receipt_status == expected_status, f"receipt status mismatch: {swing_id}")
+
+
+def _outcome(
+    e: SwingRegenerationEntryV1,
+    reg: float | None,
+    d_mm: float | None,
+    d_m: float | None,
+    repro: bool,
 ) -> SwingCohortOutcomeV1:
-    receipt_status: str | None = None
-    if validator is default_script_provenance_validator:
-        receipt = assess_default_provenance_receipt(
-            e.artifact_relpath, e.provenance_sha256
-        )
-        _req(
-            not receipt.missing,
-            f"receipt incomplete: {e.swing_id}",
-            ProvenanceDelegationError,
-        )
-        _req(receipt.swing_id == e.swing_id, f"receipt swing_id mismatch: {e.swing_id}")
-        _req(receipt.commit == e.commit_sha, f"receipt commit mismatch: {e.swing_id}")
-        _req(
-            receipt.recorded_fd_mm is not None
-            and _rel_close(
-                receipt.recorded_fd_mm,
-                e.recorded_fd_mm,
-                _BASELINE_REL_TOL,
-                max(abs(receipt.recorded_fd_mm), abs(e.recorded_fd_mm)),
-            ),
-            f"receipt recorded_fd_mm mismatch: {e.swing_id}",
-        )
-        # The artifact's regenerated value is authoritative over the
-        # caller's restatement.
-        reg = receipt.regenerated_fd_mm
-        receipt_status = receipt.status
-    else:
-        try:
-            verdict = validator(e.artifact_relpath, e.provenance_sha256)
-        except ProvenanceDelegationError:
-            raise
-        except Exception as err:
-            raise ProvenanceDelegationError(f"validator raised: {err}") from err
-        _req(
-            verdict is True,
-            f"validator failed: {e.swing_id}",
-            ProvenanceDelegationError,
-        )
-        reg = e.regenerated_fd_mm
-    base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
-    d_mm = None if reg is None else _nz(abs(reg - base_mm))
-    d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
-    repro = _reproduced(e.brick_inputs_present, d_mm, tol_mm)
-    _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
-    _req(
-        not (e.claimed_status == "not_reproduced" and repro),
-        f"underclaimed: {e.swing_id}",
-    )
-    _req(
-        e.brick_inputs_present or reg is None,
-        f"regenerated without brick inputs: {e.swing_id}",
-    )
-    if receipt_status is not None:
-        expected_status = (
-            "reproduced"
-            if repro
-            else "not_reproduced"
-            if reg is not None
-            else "inputs_lost"
-        )
-        _req(
-            receipt_status == expected_status,
-            f"receipt status mismatch: {e.swing_id}",
-        )
-    derived = "recoverable" if repro else "unrecoverable"
-    _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
-    _req(repro or bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
-    _req(e.gap_reason is None or not repro, f"gap_reason on reproduced: {e.swing_id}")
     if not repro:
-        _req(bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
         return SwingCohortOutcomeV1(
             e.swing_id,
             e.recorded_fd_mm,
@@ -781,6 +776,36 @@ def _eval_entry(
         e.claimed_status,
         None,
     )
+
+
+def _eval_entry(
+    e: SwingRegenerationEntryV1, tol_mm: float, validator: ProvenanceValidatorFn
+) -> SwingCohortOutcomeV1:
+    receipt_status: str | None = None
+    if validator is default_script_provenance_validator:
+        reg, receipt_status = _receipt_bound_regen(e)
+    else:
+        reg = _delegated_regen(e, validator)
+    base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
+    d_mm = None if reg is None else _nz(abs(reg - base_mm))
+    d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
+    repro = _reproduced(e.brick_inputs_present, d_mm, tol_mm)
+    _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
+    _req(
+        not (e.claimed_status == "not_reproduced" and repro),
+        f"underclaimed: {e.swing_id}",
+    )
+    _req(
+        e.brick_inputs_present or reg is None,
+        f"regenerated without brick inputs: {e.swing_id}",
+    )
+    if receipt_status is not None:
+        _check_receipt_status(receipt_status, repro, reg, e.swing_id)
+    derived = "recoverable" if repro else "unrecoverable"
+    _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
+    _req(repro or bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
+    _req(e.gap_reason is None or not repro, f"gap_reason on reproduced: {e.swing_id}")
+    return _outcome(e, reg, d_mm, d_m, repro)
 
 
 def evaluate_2026_10_11_cohort_record(
