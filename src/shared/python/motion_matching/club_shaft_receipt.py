@@ -25,6 +25,12 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.motion_matching.same_input.five_engine_flex_parity_contract import (
+    EngineShaftTrace,
+    FiveEngineParityReport,
+    evaluate_five_engine_parity,
+)
+
 #: Engines whose spec adapters apply the chain's joint springs and pass the
 #: chain parity gate (MuJoCo #12686; OpenSim, MyoSuite, Drake and Pinocchio
 #: #12691).
@@ -404,4 +410,39 @@ def verify_chain_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
         "scale_m": scale,
         "reference_engine": RECEIPT_REFERENCE_ENGINE,
         "engines": verdict_engines,
+    }
+
+
+def verify_chain_receipt_with_five_engine_parity(
+    receipt: Mapping[str, Any],
+    reference: EngineShaftTrace,
+    engines: Mapping[str, EngineShaftTrace],
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Gate the R11 receipt and the five-engine trace parity together (#12691).
+
+    The receipt verifier covers :data:`CHAIN_ENGINES` on deflection and
+    coordinate summaries and refuses Simscape; the trace contract adds the
+    Simscape (R2025b) roster member plus grip, head-speed and f1 relative
+    gates at ``CHAIN_RTOL``. Neither verdict substitutes for the other.
+
+    Preconditions: ``receipt`` passes :func:`verify_chain_receipt`, and
+    ``reference``/``engines``/``config`` satisfy
+    :func:`evaluate_five_engine_parity`. Raises ``ValueError`` when the
+    recomputed receipt verdict is not a pass, or on any parity breach.
+    Postcondition: ``pass`` is True only when both recomputations pass.
+    """
+    receipt_verdict = verify_chain_receipt(receipt)
+    if receipt_verdict["pass"] is not True:
+        raise ValueError(
+            "r11_chain_receipt recomputes to fail; five-engine parity "
+            "cannot override the receipt verdict"
+        )
+    report: FiveEngineParityReport = evaluate_five_engine_parity(
+        reference, engines, config
+    )
+    return {
+        "pass": report.passed is True,
+        "receipt": receipt_verdict,
+        "five_engine_report": report,
     }

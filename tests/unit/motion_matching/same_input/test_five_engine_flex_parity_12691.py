@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -239,6 +241,55 @@ def test_evaluate_is_pure_never_mutating_caller_data() -> None:
     evaluate_five_engine_parity(ref, _traces(ref), cfg)
     np.testing.assert_array_equal(ref.grip_pos_m, before)
     assert cfg == _valid_config()
+
+
+def _committed_receipt() -> dict[str, Any]:
+    path = (
+        Path(__file__).resolve().parents[4]
+        / "docs/development/full_body_models/evidence/flex_shaft/r11/r11_chain_receipt.json"
+    )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _reseal(receipt: dict[str, Any]) -> dict[str, Any]:
+    body = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
+    canonical = json.dumps(
+        body, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    ).encode("ascii")
+    return {**receipt, "receipt_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def test_receipt_wrapper_gates_on_both_receipt_and_five_engine_traces() -> None:
+    from src.shared.python.motion_matching.club_shaft_receipt import (
+        verify_chain_receipt_with_five_engine_parity,
+    )
+
+    ref = _ref_trace()
+    result = verify_chain_receipt_with_five_engine_parity(
+        _committed_receipt(), ref, _traces(ref), _valid_config()
+    )
+    assert result["pass"] is True
+    assert result["receipt"]["pass"] is True
+    assert result["five_engine_report"].passed is True
+    forged = _committed_receipt()
+    forged["impact_window"]["engines"]["drake"][
+        "max_deflection_difference_vs_mujoco_m"
+    ] = 0.5
+    with pytest.raises(ValueError, match="receipt"):
+        verify_chain_receipt_with_five_engine_parity(
+            _reseal(forged), ref, _traces(ref), _valid_config()
+        )
+    bad = _traces(ref, 0.0)
+    bad["drake"] = EngineShaftTrace(
+        **{
+            **bad["drake"].__dict__,
+            "tip_deflection_m": ref.tip_deflection_m * (1.0 + 2.0e-8),
+        }
+    )
+    with pytest.raises(ValueError, match=r"drake: rel_tip_deflection_err"):
+        verify_chain_receipt_with_five_engine_parity(
+            _committed_receipt(), ref, bad, _valid_config()
+        )
 
 
 def test_ast_hygiene_zero_bare_assert_print_pyqt6_or_bpy() -> None:

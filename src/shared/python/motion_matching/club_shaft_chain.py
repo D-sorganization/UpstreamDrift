@@ -104,6 +104,7 @@ from src.shared.python.motion_matching.club_shaft_receipt import (  # noqa: F401
     RECEIPT_UNITS,
     seal_chain_receipt,
     verify_chain_receipt,
+    verify_chain_receipt_with_five_engine_parity,
 )
 
 SHAFT_MODELS: tuple[str, ...] = ("rigid", "chain")
