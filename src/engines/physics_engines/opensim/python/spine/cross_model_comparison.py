@@ -19,7 +19,8 @@ Fail-closed rules (:class:`ComparisonIntegrityError`):
 
 ``base_model`` and ``passive_stiffness`` are declared by the caller.  The hashes
 prove that a passive variant is a different file, not that only its passive
-elements changed.  ``scientific_status`` is always ``unqualified``.
+elements changed; that its own couplers are unchanged rests on the same
+declaration.  ``scientific_status`` is always ``unqualified``.
 """
 
 from __future__ import annotations
@@ -180,14 +181,32 @@ def _check_pair(left: _Run, right: _Run) -> None:
         )
 
 
+def _distribution_identity(run: _Run) -> tuple[str | None, str | None]:
+    """Law and source of a run, without the hash of the run's own model.
+
+    The drive versions couplers read from a model ``sha256:<model hash>``, so a
+    passive variant of one model would otherwise never share its law.  Any other
+    version is kept and still counts as a difference.
+    """
+    receipt = run.receipt
+    law, source = receipt.law, receipt.distribution_source
+    if receipt.request.get("coupling_law_id") is not None:
+        return law, source
+    stamp = f"@sha256:{_model_sha(run)[:12]}"
+    return (
+        law and law.removesuffix(stamp),
+        source and source.removesuffix(stamp),
+    )
+
+
 def _same_distribution(left: _Run, right: _Run) -> bool:
-    a, b = left.receipt, right.receipt
-    if (a.law, a.distribution_source) != (b.law, b.distribution_source):
+    if _distribution_identity(left) != _distribution_identity(right):
         return False
     # Couplers extracted from two different models are never one common law.
+    receipt = left.receipt
     return (
         left.arm.base_model == right.arm.base_model
-        or a.request.get("coupling_law_id") is not None
+        or receipt.request.get("coupling_law_id") is not None
     )
 
 

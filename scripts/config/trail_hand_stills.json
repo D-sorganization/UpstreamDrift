@@ -1,0 +1,30 @@
+{
+  "_about": "#15278: the before and after stills of the trail hand on the grip, and the measures printed with them. Drawn by docs/development/full_body_models/evidence/trail_hand/render_trail_hand_stills.py; read by hand_backends/trail_hand_stills.py.",
+  "output_dir": "docs/development/full_body_models/evidence/trail_hand",
+  "manifest": "trail_hand_stills.json",
+  "still_name": "trail_hand_{view}_before_after.png",
+  "_views": "Presets of golf_view_presets: face-on, down-the-line and top-down.",
+  "views": ["face_on", "down_the_line", "overhead"],
+  "_shaft_lie_deg": "The shaft's angle above level in the stills, a drawing choice: near a driver's at address.",
+  "shaft_lie_deg": 55.0,
+  "frame_px": 700,
+  "frame_fill": 0.85,
+  "hand_rgb": { "lead": [0.55, 0.66, 0.8], "trail": [0.86, 0.66, 0.54] },
+  "_before": "The settings #15278 changed, at their values before it (PRs #15288 and #17053). Today's code draws both cases, so the stills show what the settings did and not other work merged in between.",
+  "before": {
+    "trail_thumb_azimuth_deg": 20.0,
+    "hand": {
+      "side_close": { "trigger_spread_deg": { "trail": 0.0 } },
+      "thumb": { "mcp_limits_deg": [-10.0, 50.0] },
+      "pair": { "palm_fold": { "offset_m": 0.008 } },
+      "correctives": { "palm_pad": { "reach_m": 0.013, "max_shift_m": 0.008 } }
+    }
+  },
+  "_after_tolerance": "How far the shipped hand may measure from the recorded after case before the stills must be drawn again.",
+  "after_tolerance": {
+    "thumb_target_side_deg": 1.0,
+    "open_space_median_mm": 0.2,
+    "open_space_share": 0.01,
+    "pair_penetration_mm": 0.2
+  }
+}

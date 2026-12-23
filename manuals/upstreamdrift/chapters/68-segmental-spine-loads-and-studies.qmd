@@ -356,7 +356,10 @@ Receipt contents:
 - **Artifacts.** The hashed `<study_id>_coordinates.mot` and
   `<study_id>_loads.npz`.
 - **Results.** Residual statistics, reserve flags, context comparisons and,
-  with a variant, a `variant` record.
+  with a variant, a `variant` record. At each named event the static
+  optimisation stage records the reserve share and the joint-reaction stage
+  records signed compression per level in body weights
+  (`compression_bw_by_event`, positive in compression) (#13427).
 
 The receipt has no timestamp. Recorded paths are scrubbed of directories.
 Floats are rounded to ten significant digits, and JSON is written with sorted

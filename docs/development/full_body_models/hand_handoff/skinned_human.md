@@ -166,6 +166,37 @@ Targets of a hand live in `skinned_targets.py`.
 - Do not wait on a background test run with `pgrep -f` of a pattern that is
   also in the waiting command: it matches itself and never returns.
 
+## Trail Hand Before and After Stills (#15278)
+
+`evidence/trail_hand/render_trail_hand_stills.py` draws the owner's pair before
+#15278 (left) and as shipped (right), face-on, down-the-line and top-down, and
+writes the measures of both to `evidence/trail_hand/trail_hand_stills.json`.
+Settings: `scripts/config/trail_hand_stills.json`. "Before" is today's code
+with the settings #15278 changed put back, not a checkout of the old code.
+
+- Thumb angle: `qa.thumb_azimuth_deg`, read from the posed thumb pad.
+- Open space: `qa.open_space_gaps_m`, as in `hand_visual_quality.json`.
+- Limitations: appearance only, and the shaft lie in the views is a drawing
+  choice. `test_trail_hand_stills_15278.py` fails when the shipped hand
+  drifts from the recorded one; draw the stills again then.
+
+| Measure | Before | Shipped |
+| --- | --- | --- |
+| Trail thumb to the target side | 19.6 degrees | 37.4 degrees |
+| Open space, median | 7.57 mm | 8.06 mm |
+| Open space, share over 5 mm | 0.624 | 0.631 |
+| Hand inside hand | 0.00 mm | 0.00 mm |
+
+**The open space is not better than before #15278.** The 8.73 to 8.06 mm gain
+above is measured with the trigger forefinger already on. That finger
+(owner's choice) stands off the grip: with it closed the shipped hand
+measures 7.64 mm. Tried 2026-12-23, one at a time on the shipped hand, none
+of which recovers it: trigger spread 15 or 22 degrees (8.04), `palm_fold`
+`blend_m` 8 mm (8.06), `press_m` 1 mm (8.04) and `below_thumb_m` 9 mm (8.12),
+`palm_pad.reach_m` 22 mm (8.03, but lead skin travel 8.06 mm is over the 8 mm
+limit), `squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm
+(8.40).
+
 ## Knuckle Sideways Range (#15278)
 
 Owner review 2026-11-19: the lead forefinger had a crooked kink; fingers bend
@@ -253,3 +284,14 @@ the skin at the wrist joint is already stretched to 1.30 with no wrist bend,
 from the way the hand is posed on the grip, and reaches 1.51 at 30 degrees of
 extension (1.54 with 10 degrees of ulnar deviation). No blend width is
 set by default.
+
+### Trigger, Thumb V and Wrist Blend per Seat (#15329)
+
+An entry of `owner_trail_seats` (`hand_visual_quality.json`) may set
+`trigger_spread_deg` (zero closes the forefinger), `thumb_target` (`azimuth`,
+`knuckle` or `fingertip`; `knuckle` closes the V) and
+`wrist_blend_half_width_m` for the trail hand alone. A key left out keeps the
+value in `skinned_human_hand.json`; an unknown key is refused. No shipped seat
+sets them, so every seat is drawn as before. A seat that sets them still has to
+pass the pair penetration, cuff and swing margin bounds: on `square_on_thumb`
+the `knuckle` target put the palm pad 4.4 mm into the lead hand.

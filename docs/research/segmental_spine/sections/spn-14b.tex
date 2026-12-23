@@ -23,6 +23,9 @@ muscles and passive stiffness. The pair is attributed to $f$ only if
 $F(a,b)=\{f\}$; otherwise it is \emph{confounded}. Two base models always differ
 in both geometry and muscles, so every cross-model pair is confounded, even
 under a common law. Couplers extracted from two models never count as one law.
+A model's own couplers are versioned by the model-file hash; that stamp is ignored
+when two arms of one base model are compared, so a passive variant keeps its
+distribution. That its couplers are unchanged is declared, not proven.
 Only within-model pairs can isolate distribution or passive stiffness.
 
 \paragraph{Fail-Closed Rules.}

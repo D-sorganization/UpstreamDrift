@@ -752,3 +752,67 @@ def test_tracked_limits_are_committed_and_validated(name: str) -> None:
     for bad in (0.0, -1.0, float("nan"), float("inf")):
         with pytest.raises(ValueError, match=name):
             replace(km.load_settings(), **{name: bad})
+
+
+def _track_with_shaft_bend(bend: float, *, start: int = 0, drift_joint: float = 0.0):
+    """The fake tracker with coordinate ``b`` offset by ``bend`` from ``start``."""
+    inner, _ = _fake_track(drift_joint=drift_joint)
+
+    def track(*args):
+        out = inner(*args)
+        out.reference_q[start:, NATIVE.index("b")] += bend
+        return out
+
+    return track
+
+
+def _shaft_receipt(track: Any, passive: tuple[str, ...] = ("b",)) -> dict[str, Any]:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    _, receipt = km.feedback_tracked_kinetic_match(
+        bundle, _settings(), track, passive_names=passive
+    )
+    return receipt
+
+
+def test_passive_shaft_bend_is_reported_apart_from_the_joint_band() -> None:
+    """No actuator tracks a passive shaft, so its bend is no joint miss (#15685)."""
+    receipt = _shaft_receipt(_track_with_shaft_bend(0.3, drift_joint=0.03))
+    error = receipt["tracking_error"]
+    window = error["through_impact"]
+    for scored in (error, window):
+        assert scored["joint_max_abs_rad"] == pytest.approx(0.03)
+        assert scored["passive_max_abs_rad"] == pytest.approx(0.3)
+        assert scored["at_impact"]["joint_max_abs_rad"] == pytest.approx(0.03)
+        assert scored["at_impact"]["passive_max_abs_rad"] == pytest.approx(0.3)
+    assert error["series"]["passive_max_abs_rad"] == pytest.approx(
+        [0.3] * len(error["series"]["time_s"])
+    )
+    assert window["within_bands"]
+    assert receipt["verdict"] == "plausible"
+    json.dumps(receipt)
+
+
+def test_an_actuated_joint_miss_still_fails_beside_a_passive_shaft() -> None:
+    receipt = _shaft_receipt(_track_with_shaft_bend(0.0, drift_joint=0.3))
+    assert receipt["tracking_error"]["joint_max_abs_rad"] == pytest.approx(0.3)
+    assert not receipt["tracking_error"]["through_impact"]["within_bands"]
+    assert receipt["verdict"] == "implausible"
+    # The same bend on a coordinate not declared passive is a joint miss.
+    receipt = _shaft_receipt(_track_with_shaft_bend(0.3), passive=())
+    assert receipt["verdict"] == "implausible"
+
+
+def test_a_rigid_model_reports_no_passive_error() -> None:
+    error = _shaft_receipt(_track_with_shaft_bend(0.0), passive=())["tracking_error"]
+    for scored in (error, error["through_impact"]):
+        assert scored["passive_max_abs_rad"] is None
+        assert scored["at_impact"]["passive_max_abs_rad"] is None
+    assert error["series"]["passive_max_abs_rad"] is None
+
+
+@pytest.mark.parametrize("passive", [("nope",), ("r1",), ("b", "b")])
+def test_passive_names_must_be_distinct_joints_of_the_spec(passive) -> None:
+    """A typo or a root coordinate must not drop out of the bands unseen."""
+    with pytest.raises(ValueError, match="passive_names"):
+        _shaft_receipt(_track_with_shaft_bend(0.0), passive=passive)

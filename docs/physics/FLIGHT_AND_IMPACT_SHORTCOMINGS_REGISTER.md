@@ -183,6 +183,18 @@ Sizes quoted from tests are the band a test asserts, not a published value.
   than dry air at 30 C (`test_humid_air_is_less_dense_than_dry_air`).
 - **Tracking:** none.
 
+### Flight Time Limit
+
+- **Missing:** a landing when the ball is still in the air at the integration
+  time limit (`max_flight_time`, 10 s by default in `SwingBallFlightPipeline`).
+- **Instead:** the trajectory stops in the air. `assess_trajectory_validity` in
+  `src/shared/python/physics/ball_flight_validity.py` marks it invalid, so the
+  flight report shows no carry. `PipelineResult.carry_m` still holds the
+  distance to the last point, so a caller must check `flight_valid`. The
+  shot-model landing simulator and the swing optimizer do not check it yet.
+- **Effect:** none on a flight that lands within the limit.
+- **Tracking:** #15443.
+
 ### Drag Law Range
 
 - **Missing:** validity of the spin-drag term at high spin ratio.
