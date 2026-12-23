@@ -18,8 +18,7 @@ flex_shaft/r11/chain_deflection.py series --bundle B.npz --engine opensim \\
         --out series_opensim.npz
     ... plot --series series_*.npz --out deflection.png
 
-Figures are evidence of identical dynamics, not a native render: the native
-viewers draw the club on the club body, so they show a straight shaft.
+Figures are evidence of identical dynamics, not a native render.
 """
 
 from __future__ import annotations
