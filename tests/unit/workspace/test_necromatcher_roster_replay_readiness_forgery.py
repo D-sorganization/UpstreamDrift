@@ -127,6 +127,18 @@ def test_resealed_bad_field_rejected(field: str, bad: object, match: str) -> Non
     rejects(reseal(**{field: bad}), match)
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [[("wave_a", 1), ("wave_b", 1)], "x", None, 7],
+    ids=["census-matching-pairs", "str", "none", "int"],
+)
+def test_non_mapping_wave_counts_is_typed_error(bad: object) -> None:
+    """A non-mapping census is a typed error at verify and at construction."""
+    rejects(tamper(honest_receipt(), wave_counts=bad), "wave_counts: must be a mapping")
+    with pytest.raises(ReceiptVerificationError, match="wave_counts: must be a map"):
+        dataclasses.replace(honest_receipt(), wave_counts=bad)  # type: ignore[arg-type]
+
+
 def test_datetime_generated_at_is_typed_error_not_json_crash() -> None:
     instant = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
     r = tamper(honest_receipt(), generated_at=instant)
