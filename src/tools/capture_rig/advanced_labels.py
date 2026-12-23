@@ -13,12 +13,23 @@ rather than promise milliseconds or decibels the rig has not been measured for.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 
-from PyQt6.QtWidgets import QFormLayout, QLabel, QTabWidget, QWidget
+from PyQt6.QtWidgets import (
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTabWidget,
+    QWidget,
+)
+
+from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import workflow
+from .control_tips import describe
 from .exposure_and_labels import AdvancedLabelCatalog, load_advanced_label_catalog
 
 __all__ = [
@@ -28,6 +39,7 @@ __all__ = [
     "CAPTURE_ROWS",
     "add_capture_rows",
     "add_tab",
+    "browse_row",
     "plain",
     "plain_actions",
     "plain_hints",
@@ -114,8 +126,23 @@ def plain_hints(
 def _row(form: QFormLayout, text: str, tooltip: str, field: QWidget) -> None:
     label = QLabel(text)
     label.setToolTip(tooltip)
-    field.setToolTip(tooltip)
+    describe(field, tooltip, name=text)
     form.addRow(label, field)
+
+
+def browse_row(edit: QLineEdit, on_click: Callable[[], None], what: str) -> QWidget:
+    """``edit`` beside a "…" button that calls ``on_click`` to browse for ``what``."""
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(LayoutMetrics.SPACING_SM)
+    button = QPushButton("…")
+    button.setFixedWidth(LayoutMetrics.ICON_BUTTON_WIDTH)
+    button.clicked.connect(on_click)
+    describe(button, f"Browse for the {what}", name=f"Browse for the {what}")
+    layout.addWidget(edit)
+    layout.addWidget(button)
+    return row
 
 
 def add_capture_rows(form: QFormLayout, panel: object) -> None:

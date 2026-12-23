@@ -125,6 +125,7 @@ class MatchPanel(QGroupBox):
         self.triangulate_radio.setChecked(True)
         self.cameras_combo = QComboBox()
         self.cameras_combo.setEnabled(False)
+        self.cameras_combo.setAccessibleName("Match to take cameras from")
         self.image_radio.toggled.connect(self.cameras_combo.setEnabled)
         self.summary = QLabel("no session loaded")
         source = QHBoxLayout()
