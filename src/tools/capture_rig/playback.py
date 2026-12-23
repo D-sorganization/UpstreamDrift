@@ -41,7 +41,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
-from .control_tips import PLAYBACK_TIPS, apply_tips
+from .control_tips import PLAYBACK_TIPS, apply_tips, describe
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -106,23 +106,23 @@ class PlaybackPanel(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.step)
         self.view_combo = QComboBox()
-        self.view_combo.setToolTip(HELP["view"])
+        describe(self.view_combo, HELP["view"], name="Camera angle")
         self.view_combo.currentIndexChanged.connect(self._on_view_changed)
         self.set_combo = QComboBox()
-        self.set_combo.setToolTip(HELP["set"])
+        describe(self.set_combo, HELP["set"], name="Pose set")
         self.set_combo.currentIndexChanged.connect(self._on_set_changed)
         self.overlay_check = QCheckBox("pose overlay")
-        self.overlay_check.setToolTip(HELP["overlay"])
+        describe(self.overlay_check, HELP["overlay"])
         self.overlay_check.setChecked(True)
         self.overlay_check.toggled.connect(lambda _: self._invalidate())
         self.confidence_spin = QDoubleSpinBox()
-        self.confidence_spin.setToolTip(HELP["confidence"])
+        describe(self.confidence_spin, HELP["confidence"], name="Confidence")
         self.confidence_spin.setRange(0.0, 1.0)
         self.confidence_spin.setSingleStep(0.05)
         self.confidence_spin.setValue(0.5)
         self.confidence_spin.valueChanged.connect(lambda _: self._invalidate())
         self.play_button = QPushButton("Play")
-        self.play_button.setToolTip(HELP["play"])
+        describe(self.play_button, HELP["play"])
         self.play_button.clicked.connect(self.toggle_play)
         self.variants = VariantOverlayBox()
         self.variants.changed.connect(self._invalidate)
@@ -140,6 +140,7 @@ class PlaybackPanel(QWidget):
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.show_frame)
         apply_tips(self, PLAYBACK_TIPS)
+        self.slider.setAccessibleName("Position")
         self.status = QLabel("")
         self._build(self._transport())
         self._resize_timer = QTimer(self)
@@ -152,19 +153,25 @@ class PlaybackPanel(QWidget):
     def _transport(self) -> QHBoxLayout:
         """Play / speed / frame-step / export, under the canvas."""
         self.speed_spin = QDoubleSpinBox()
-        self.speed_spin.setToolTip(HELP["speed"])
+        describe(self.speed_spin, HELP["speed"], name="Playback speed")
         self.speed_spin.setRange(*SPEED_RANGE)
         self.speed_spin.setSingleStep(0.25)
         self.speed_spin.setValue(1.0)
         self.speed_spin.valueChanged.connect(lambda _: self._retime())
         self.step_back_button = QPushButton("◀|")
-        self.step_back_button.setToolTip(_hint(HELP["step_back"], True, ""))
+        describe(
+            self.step_back_button, _hint(HELP["step_back"], True, ""), name="Step back"
+        )
         self.step_back_button.clicked.connect(lambda: self.step_by(-1))
         self.step_forward_button = QPushButton("|▶")
-        self.step_forward_button.setToolTip(_hint(HELP["step_forward"], True, ""))
+        describe(
+            self.step_forward_button,
+            _hint(HELP["step_forward"], True, ""),
+            name="Step forward",
+        )
         self.step_forward_button.clicked.connect(lambda: self.step_by(1))
         self.export_button = QPushButton("Export PNG…")
-        self.export_button.setToolTip(HELP["export"])
+        describe(self.export_button, HELP["export"])
         self.export_button.clicked.connect(self._export_clicked)
         row = QHBoxLayout()
         row.setSpacing(LayoutMetrics.SPACING_SM)

@@ -41,7 +41,7 @@ from PyQt6.QtWidgets import (
 from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
-from . import styling
+from . import control_tips, styling
 from .flow_layout import FlowLayout
 from .layout_model import SourceRef
 from .layout_presets import LayoutStore
@@ -138,14 +138,18 @@ class ErrorBanner(QFrame):
         self.label.setStyleSheet(styling.chip_style("record"))
         self.details_button = QPushButton("Show details")
         self.details_button.setCheckable(True)
-        dismiss = QPushButton("Dismiss")
-        dismiss.clicked.connect(self.clear)
+        self.dismiss_button = QPushButton("Dismiss")
+        self.dismiss_button.clicked.connect(self.clear)
+        control_tips.apply_tips(self, control_tips.BANNER_TIPS)
         self.detail_view = QPlainTextEdit()
         self.detail_view.setReadOnly(True)
+        control_tips.describe(
+            self.detail_view, control_tips.DETAILS_TIP, name="Error details"
+        )
         self.detail_view.hide()
         self.details_button.toggled.connect(self.detail_view.setVisible)
         row = QHBoxLayout()
-        for widget in (self.label, self.details_button, dismiss):
+        for widget in (self.label, self.details_button, self.dismiss_button):
             row.addWidget(widget, 1 if widget is self.label else 0)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -198,6 +202,7 @@ class CameraChips(QWidget):
         self._flow = FlowLayout(self._cells, spacing=LayoutMetrics.SPACING_SM)
         self.rescan = QPushButton(NO_CAMERAS_TEXT)
         self.rescan.hide()
+        control_tips.apply_tips(self, control_tips.CHIP_TIPS)
         self.hud = preview.new_hud()  # live frame rate, drops, sync, verdict
         layout = QVBoxLayout(self)
         layout.addWidget(self.hud)
@@ -313,6 +318,10 @@ class AssignStep(QWidget):
             combo.currentIndexChanged.connect(lambda _i: self._refresh_warning())
             check = QCheckBox(self._settings.auto_exposure_label)
             check.toggled.connect(lambda _on: self._refresh_warning())
+            control_tips.explain(combo, control_tips.ANGLE_TIP)
+            control_tips.explain(check, control_tips.AUTO_EXPOSURE_TIP)
+            combo.setAccessibleName(f"Angle of {view}")
+            check.setAccessibleName(f"{check.text()}, {view}")
             self._roles[view] = combo
             self._auto[view] = check
             if view in previous:
@@ -426,6 +435,7 @@ class CalibrateStep(QWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.continue_button = QPushButton(settings.continue_for_preview_label)
+        control_tips.apply_tips(self, control_tips.CALIBRATE_TIPS)
         self.continue_button.clicked.connect(
             lambda: self.continue_requested.emit(self._verdict)
         )
@@ -500,6 +510,10 @@ class SimplePanel(QWidget):
         stepper, self.step_buttons = _button_row(
             dict(zip(Step, STEP_TITLES, strict=True)), self.go_to
         )
+        for button, tip in zip(
+            self.step_buttons.values(), control_tips.STEP_TIPS, strict=True
+        ):
+            control_tips.explain(button, tip)
         self.chips = CameraChips(rig.preview)
         self.chips.rescan.clicked.connect(self._connect_cameras)
         for page in self._pages():
@@ -515,8 +529,9 @@ class SimplePanel(QWidget):
         self.go_to(Step.CONNECT)
 
     def _pages(self) -> list[QWidget]:
-        connect = QPushButton("Connect cameras")
-        connect.clicked.connect(self._connect_cameras)
+        self.connect_button = QPushButton("Connect cameras")
+        self.connect_button.clicked.connect(self._connect_cameras)
+        control_tips.explain(self.connect_button, control_tips.CONNECT_TIP)
         if self._steps_settings is None:
             unavailable = QLabel(f"Steps 2-3 unavailable: {self._steps_error}")
             assign: QWidget = _page(unavailable)
@@ -534,7 +549,7 @@ class SimplePanel(QWidget):
         review.bind_host(self)
         self.record_step, self.review_step = record, review
         return [
-            _page(connect, self.chips),
+            _page(self.connect_button, self.chips),
             assign,
             calibrate,
             record,
@@ -917,6 +932,7 @@ class ModeShell(QWidget):
         self.stack.addWidget(self.simple)
         self.stack.addWidget(advanced_page)
         self.toggle = QPushButton()
+        control_tips.apply_tips(self, control_tips.SHELL_TIPS)
         self.toggle.clicked.connect(lambda: self.set_mode(self._other()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

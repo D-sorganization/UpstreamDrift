@@ -46,6 +46,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import styling
+from .control_tips import describe
 from .layout_presets import LayoutStore
 from .plan_resolver import (
     DEFAULT_CATALOG,
@@ -736,7 +737,11 @@ class RecordStep(QWidget):
         self.reason_label = QLabel("")
         self.reason_label.setWordWrap(True)
         self.plan_picker = QComboBox()
-        self.plan_picker.setToolTip("Choose the capture plan this take records with.")
+        describe(
+            self.plan_picker,
+            "Choose the capture plan this take records with.",
+            name="Capture plan",
+        )
         self.plan_picker.currentIndexChanged.connect(self._picked)
         self.record_button = QPushButton("●  Record")
         self.record_button.clicked.connect(self._record_clicked)
@@ -913,10 +918,13 @@ class RecordStep(QWidget):
         self.record_button.setEnabled(
             resolution.record_allowed and not running and not self._pending
         )
-        self.record_button.setToolTip(resolution.reason or "Start a take")
+        describe(self.record_button, resolution.reason or "Start a take")
         self.stop_button.setEnabled((running or self._pending) and not self._stopping)
-        self.stop_button.setToolTip(
-            "Waiting for the recorder to finish…" if self._stopping else "End the take"
+        describe(
+            self.stop_button,
+            "Waiting for the recorder to finish…"
+            if self._stopping
+            else "End the take, even while it is still starting",
         )
         self.restyle()
 
@@ -949,7 +957,7 @@ class ReviewStep(QWidget):
         self.verdict_banner.setWordWrap(True)
         self.verdict_banner.setVisible(False)
         self.next_button = QPushButton("Record next swing")
-        self.next_button.setToolTip("Go back to Record and start the next swing.")
+        describe(self.next_button, "Go back to Record and start the next swing.")
         self.next_button.setMinimumHeight(LayoutMetrics.TRANSPORT_BUTTON_HEIGHT)
         self.next_button.clicked.connect(self._next_clicked)
         column = QVBoxLayout(self)

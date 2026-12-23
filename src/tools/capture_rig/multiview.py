@@ -47,6 +47,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.palette import get_current_colors
 
 from . import styling
+from .control_tips import describe
 from .layout_editor import LayoutEditor
 from .layout_editor_canvas import FrameProvider
 from .layout_model import (
@@ -184,10 +185,12 @@ class CanvasLabel(QLabel):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def resizeEvent(self, event: object) -> None:  # noqa: N802
+        """Announce every resize, so the owner can redraw at the new size."""
         super().resizeEvent(event)  # type: ignore[arg-type]
         self.resized.emit()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Ask for full screen on a left double-click."""
         if event is not None and event.button() == Qt.MouseButton.LeftButton:
             self.fullscreen_requested.emit()
             event.accept()
@@ -195,9 +198,11 @@ class CanvasLabel(QLabel):
         super().mouseDoubleClickEvent(event)
 
     def restyle(self) -> None:
+        """Re-apply the tile style after a theme change."""
         self.setStyleSheet(styling.tile_style())
 
     def canvas_size(self) -> tuple[int, int]:
+        """``(width, height)`` of the canvas in pixels."""
         return self.width(), self.height()
 
 
@@ -236,13 +241,13 @@ class LayoutChooser(QWidget):
         self._editor: LayoutEditor | None = None
         self._spec = preset(self._options.default, self._sources)
         self.combo = QComboBox()
-        self.combo.setToolTip(HELP["layout"])
+        describe(self.combo, HELP["layout"], name="Layout")
         self.combo.setMinimumContentsLength(MIN_COMBO_CHARS)
         self.combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.edit_button = QPushButton(EDIT_BUTTON_TEXT)
-        self.edit_button.setToolTip(HELP["edit"])
+        describe(self.edit_button, HELP["edit"])
         self.edit_button.clicked.connect(lambda: self.open_editor())
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -271,6 +276,7 @@ class LayoutChooser(QWidget):
         return self._options.default
 
     def sources(self) -> tuple[SourceRef, ...]:
+        """The sources the layouts are offered for."""
         return self._sources
 
     def entries(self) -> list[PresetEntry]:
