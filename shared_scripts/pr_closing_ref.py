@@ -14,6 +14,11 @@ CLOSING_REF = re.compile(
     r"(?:(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+))?#(?P<number>\d+)\s*$"
 )
 CLOSING_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b", re.I)
+"""The closing *verb*, independent of any reference (#17125).
+
+``pr_closes_check`` imports this to report ``keyword_present``; it is never a
+substitute for ``CLOSING_REF``, which is the only honoured closing syntax.
+"""
 ALLOWED_CROSS_REPO = {"D-sorganization/Tools_Private": "D-sorganization/Tools"}
 BOT_AUTHORS = {"dependabot[bot]", "github-actions[bot]"}
 
@@ -121,13 +126,20 @@ def validate_closing_reference(
     lookup: Lookup = _lookup_github,
     author: str = "",
 ) -> ValidationResult:
-    """Require exactly one valid, open issue reference; API errors stay neutral."""
+    """Require exactly one valid, open issue reference; API errors stay neutral.
+
+    The count is over anchored closing references, never over closing verbs in
+    the narrative: a body carrying one ``Closes #N`` line plus ordinary prose
+    ("the pre-fix head", "this resolves the gate") used to be refused as if it
+    held two references (#17125). Which verb, which reference and whether the
+    target is open stay three separate measures.
+    """
     if not repo or "/" not in repo or pr_number < 1:
         raise ValueError("repo must be Owner/Repo and pr_number must be positive")
     if "no-issue" in labels and author in BOT_AUTHORS:
         return ValidationResult(True, "Exempt bot PR labeled no-issue.")
     refs = list(CLOSING_REF.finditer(body))
-    if len(refs) != 1 or len(CLOSING_KEYWORD.findall(body)) != 1:
+    if len(refs) != 1:
         return ValidationResult(
             False, "PR body must contain exactly one closing reference."
         )
