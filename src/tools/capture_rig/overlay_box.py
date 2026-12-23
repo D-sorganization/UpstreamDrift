@@ -48,6 +48,7 @@ class VariantOverlayBox(QWidget):
         self.scale_slider.setValue(100)
         self.scale = self.scale_slider
         apply_tips(self, OVERLAY_TIPS)
+        self.scale_slider.setAccessibleName("Overlay size")
 
         for widget in (
             self.joint_torques,

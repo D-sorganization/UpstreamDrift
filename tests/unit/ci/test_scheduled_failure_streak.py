@@ -160,6 +160,32 @@ def test_timeouts_count_as_failures() -> None:
     assert [streak.consecutive_failures for streak in streaks] == [2]
 
 
+def test_startup_failures_count_as_failures() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "startup_failure", run_id=2),
+        _run("Weekly Lane", "failure", run_id=1),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+def test_a_repeated_run_is_counted_once() -> None:
+    mod = _load_module()
+    run = _run("Weekly Lane", "failure", run_id=1)
+    assert mod.scheduled_failure_streaks([run, dict(run)], min_streak=2) == []
+
+
+def test_conflicting_records_for_one_run_id_fail_closed() -> None:
+    mod = _load_module()
+    runs = [
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "success", run_id=1),
+    ]
+    with pytest.raises(ValueError, match="Conflicting records"):
+        mod.scheduled_failure_streaks(runs, min_streak=2)
+
+
 def test_non_verdict_conclusions_neither_extend_nor_reset_a_streak() -> None:
     """Cancellation and skipping say nothing about the lane's health."""
     mod = _load_module()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from .store import SimulationRunStore
@@ -13,6 +14,17 @@ INLINE_PAYLOAD_LIMIT_BYTES = 64 * 1024
 def canonical_json(value: Any) -> str:
     """Deterministic JSON for hashing and size checks."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def finite_json(value: Any) -> Any:
+    """Copy of a JSON value with NaN and infinities as ``None`` (strict JSON)."""
+    if isinstance(value, dict):
+        return {key: finite_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite_json(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 
 def payload_size_bytes(payload: Any) -> int:

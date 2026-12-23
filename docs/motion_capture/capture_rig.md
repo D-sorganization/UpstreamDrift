@@ -59,7 +59,7 @@ code: resolution, frame rate, exposure and gain are per camera, and the plan
 travels with the session it produced. `RigPlan.load` rejects other schema
 versions rather than guessing.
 
-## Plan Check
+## Check Camera Assignments
 
 ```bash
 python3 -m motion_capture.rig plan-check --plan plans/three-view-driver.json
@@ -342,20 +342,27 @@ view alive: with `--live-preview DIR` each ffmpeg process also decodes its strea
 resolution and rewrites `DIR/<view>.jpg` eight times a second (atomically), and the
 tile shows those snapshots until the take is written, then returns to the
 direct preview. **Stop** ends a take early through `--stop-file PATH`: the
-recorder polls for the file, stops every camera together and removes it.
+recorder polls for the file, stops every camera together and removes it. On
+startup the CLI deletes a stale stop file; the GUI deletes it itself before
+launching and passes `--keep-stop-file`, so a Stop pressed while the recorder
+is still loading is honoured.
 
 ### Hover Help
 
-Every control in Advanced mode explains itself on hover (#16848): what it
+Every control in both modes explains itself on hover (#16848): what it
 does and, where it matters, what leaving it empty means. A form's row label
 carries the same text as its field. The wording is data in
 `src/tools/capture_rig/control_tips.py`, one map per panel; a control added
 without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
 which audits the whole window. That audit sees the window before a session is
 loaded, so the checkboxes a session creates (one per camera angle, one per
-match) are covered by `test_control_tips_loaded_16848.py` instead. A control
-given its text through that module also carries it as its accessible
-description, for screen readers.
+match) are covered by `test_control_tips_loaded_16848.py` instead, and Simple
+mode's rows for each camera by `test_simple_tips_16848.py`, which also requires
+a screen-reader description on every Simple mode control and a name on every
+input. Elsewhere Qt gives a screen reader the hover text when no description is
+set. A field takes its accessible name from its row label; the window audit
+fails for a control in either mode that has no name, row label or worded
+caption.
 
 ## Recording a Session
 

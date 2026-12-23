@@ -29,11 +29,7 @@ from src.shared.python.model_appearance.hand_backends.metrics import (
     inter_finger_penetration_fraction,
     palm_arch_angle_deg,
 )
-from src.shared.python.model_appearance.hand_backends.placement import (
-    mesh_in_shared_visual_frame,
-)
 from src.shared.python.model_appearance.hand_backends.preview import (
-    club_context_drawables,
     render_shaded_scene_rgb,
     skin_tone_rgb,
     view_rotation,
@@ -43,6 +39,8 @@ from src.shared.python.model_appearance.hand_backends.procedural_skin import (
 )
 from src.shared.python.model_appearance.hand_backends.comparison import (
     build_for_comparison,
+    build_pair_for_comparison,
+    club_under_hand,
     comparison_backend_names,
 )
 from src.shared.python.model_appearance.hand_backends.procedural_settings import (
@@ -155,7 +153,6 @@ def render_contact_sheet(
     spec = GripSpec.legacy()
     n_rows = len(ROW_SPECS)
     n_cols = len(backends)
-    club = club_context_drawables(DEFAULT_VISUAL_GRIP_RADIUS_M)
 
     cell_h = HEADER_PX + CELL_PX
     canvas = Image.new(
@@ -186,7 +183,7 @@ def render_contact_sheet(
                 metrics.append(_metrics_for_backend(backend_id, spec, role, settings))
                 color = skin_tone_rgb(settings.skin_material_for_role(role))
                 rgb = render_shaded_scene_rgb(
-                    [(mesh, color, 0.09), *club],
+                    [(mesh, color, 0.09), *club_under_hand(vis, spec)],
                     focus_vertices=mesh.vertices,
                     view_rot=rot,
                     width_px=CELL_PX,
@@ -194,30 +191,21 @@ def render_contact_sheet(
                     target_fill=settings.render_frame_fill,
                 )
             else:
-                meshes = []
-                drawables: list[tuple[Any, tuple[float, float, float], float]] = []
-                for r in ("lead", "trail"):
-                    vis = build_for_comparison(
-                        backend_id,
-                        spec,
-                        r,
-                        grip_radius_m=DEFAULT_VISUAL_GRIP_RADIUS_M,
-                        settings=settings,
-                    )
-                    mesh = vis.mesh
-                    shared = mesh_in_shared_visual_frame(mesh, spec, r)
-                    meshes.append(shared.vertices)
-                    drawables.append(
-                        (
-                            shared,
-                            skin_tone_rgb(settings.skin_material_for_role(r)),
-                            0.09,
-                        )
-                    )
-                drawables.extend(club)
+                lead, trail_mesh = build_pair_for_comparison(
+                    backend_id,
+                    spec,
+                    grip_radius_m=DEFAULT_VISUAL_GRIP_RADIUS_M,
+                    settings=settings,
+                )
+                pair = {"lead": lead.mesh, "trail": trail_mesh}
+                drawables = [
+                    (mesh, skin_tone_rgb(settings.skin_material_for_role(r)), 0.09)
+                    for r, mesh in pair.items()
+                ]
+                drawables.extend(club_under_hand(lead, spec))
                 rgb = render_shaded_scene_rgb(
                     drawables,
-                    focus_vertices=np.vstack(meshes),
+                    focus_vertices=np.vstack([m.vertices for m in pair.values()]),
                     view_rot=rot,
                     width_px=CELL_PX,
                     height_px=CELL_PX,

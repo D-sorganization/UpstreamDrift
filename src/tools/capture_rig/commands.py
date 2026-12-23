@@ -54,6 +54,7 @@ class PlanSelection:
         require(str(self.plan).strip() != "", "plan path must not be blank")
 
     def args(self) -> list[str]:
+        """``--plan`` plus the mode, views and control overrides given."""
         out = ["--plan", str(self.plan)]
         if self.mode is not None:
             out += ["--mode", mode_text(self.mode)]
@@ -84,6 +85,7 @@ def python_module_command(args: Sequence[str]) -> list[str]:
 
 
 def plan_check_command(selection: PlanSelection) -> list[str]:
+    """``rig plan-check`` for the selected plan and its overrides."""
     return python_module_command(["plan-check", *selection.args()])
 
 
@@ -100,6 +102,10 @@ def record_command(
 ) -> list[str]:
     """Precondition: a positive duration. ``live_preview``/``stop_file`` pass
     the recorder's live snapshot directory and early-stop file through.
+
+    With ``stop_file`` the caller must remove any stale file before launching:
+    the recorder is told to keep one it finds, so that a Stop requested while
+    it is still loading is not lost.
     """
     require(duration_s > 0, "duration must be positive", duration_s)
     args = ["record", *selection.args(), "--duration", f"{duration_s:g}", "--out"]
@@ -107,7 +113,7 @@ def record_command(
     if live_preview is not None:
         args += ["--live-preview", str(live_preview)]
     if stop_file is not None:
-        args += ["--stop-file", str(stop_file)]
+        args += ["--stop-file", str(stop_file), "--keep-stop-file"]
     for view, instance in (cameras or {}).items():
         args += ["--camera", f"{view}={instance}"]
     if warmup_s is not None:
@@ -118,6 +124,7 @@ def record_command(
 
 
 def proxy_command(session: Path, *, encoder: str | None = None) -> list[str]:
+    """``rig proxy``, with ``encoder`` overriding the default H.264 encoder."""
     args = ["proxy", "--session", str(session)]
     if encoder:
         args += ["--encoder", encoder]
@@ -186,6 +193,7 @@ def compare_command(
     estimators: tuple[str, str] = ("mediapipe", "openpose_dnn"),
     max_frames: int | None = None,
 ) -> list[str]:
+    """``rig compare``: two named estimators over the session's views."""
     args = ["compare", "--session", str(session), "--estimators", ",".join(estimators)]
     if max_frames is not None:
         args += ["--max-frames", str(max_frames)]
@@ -195,6 +203,7 @@ def compare_command(
 def import_command(
     out: Path, views: Sequence[tuple[str, Path]], *, name: str | None = None
 ) -> list[str]:
+    """``rig import``: one or more ``view=path`` videos into a new session."""
     require(len(views) >= 1, "import needs at least one view")
     args = ["import", "--out", str(out)]
     for view, path in views:
@@ -205,10 +214,12 @@ def import_command(
 
 
 def reliability_command(session: Path) -> list[str]:
+    """``rig reliability`` for the session's recorded takes."""
     return python_module_command(["reliability", "--session", str(session)])
 
 
 def analyze_command(session: Path, *, observations: str = "observations") -> list[str]:
+    """``rig analyze`` over one observation set of the session."""
     args = ["analyze", "--session", str(session), "--observations", observations]
     return python_module_command(args)
 
@@ -223,6 +234,7 @@ def clip_command(
     speed: float = 0.25,
     observation_set: str | None = None,
 ) -> list[str]:
+    """``rig clip``: one view between two named events, at ``speed``."""
     require(view.strip() != "", "view must be named")
     require(0.0 < speed <= 1.0, "speed must be in (0, 1]", speed)
     args = ["clip", "--session", str(session), "--view", view, "--from", start]
@@ -242,6 +254,7 @@ def compare_takes_command(
     align: str = "top",
     speed: float = 0.5,
 ) -> list[str]:
+    """``rig compare-takes``: the same view of two sessions side by side."""
     require(align in ("address", "top", "peak", "finish"), "align event", align)
     args = ["compare-takes", "--session", str(session), "--view", view]
     args += ["--other-session", str(other_session), "--other-view", other_view]
@@ -269,6 +282,7 @@ class ImageSpaceArgs:
         require(len(self.views) >= 1, "an image-space fit needs a view")
 
     def args(self) -> list[str]:
+        """``--from-views`` and borrowings as ``rig fit-model`` parses them."""
         return [
             "--from-views",
             ",".join(self.views),
@@ -309,6 +323,7 @@ def compare_models_command(
     fit_lengths: bool = False,
     variant: str = "",
 ) -> list[str]:
+    """``rig compare-models`` over the named fitted models."""
     args = ["compare-models", "--session", str(session)]
     if models:
         args += ["--models", ",".join(models)]
@@ -320,6 +335,7 @@ def compare_models_command(
 def kinetics_command(
     session: Path, *, model: str, body_mass_kg: float, variant: str = ""
 ) -> list[str]:
+    """``rig kinetics`` with the body mass its scaled outputs need."""
     require(body_mass_kg > 0, "body mass must be positive kg", body_mass_kg)
     args = ["kinetics", "--session", str(session), "--model", model]
     args += ["--body-mass", f"{body_mass_kg:g}"]
@@ -391,6 +407,7 @@ def multipicture_command(
 
 
 def compare_variants_command(session: Path, *, reference: str = "") -> list[str]:
+    """``rig compare-variants`` against ``reference`` (the default match)."""
     return python_module_command(
         ["compare-variants", "--session", str(session), "--reference", reference]
     )
@@ -423,6 +440,7 @@ def model_choices() -> tuple[tuple[str, str], ...]:
 
 
 def export_command(session: Path, *, variant: str = "") -> list[str]:
+    """``rig export`` for one variant (the session's default match when blank)."""
     return python_module_command(
         ["export", "--session", str(session)] + variant_args(variant)
     )
@@ -470,6 +488,7 @@ def reconstruct_command(
 def calibrate_command(
     session: Path, *, board: str = "9x6", square_m: float = 0.025, every: int = 10
 ) -> list[str]:
+    """``rig calibrate-intrinsics`` over every ``every``-th frame."""
     require(square_m > 0, "square size must be positive", square_m)
     args = ["calibrate-intrinsics", "--session", str(session), "--board", board]
     if not board.lower().startswith("charuco:"):

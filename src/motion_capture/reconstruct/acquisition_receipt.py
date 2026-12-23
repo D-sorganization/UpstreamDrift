@@ -17,9 +17,10 @@ from stays a separate claim, which the declared ``ReleaseGates.origin`` still
 carries as a secondary assertion.
 
 Restricted benchmark tokens are screened on every identifier that crosses this
-boundary -- capture camera ids, receipt stream names and registered rig camera
-ids -- with case and punctuation normalised, so ``H36M``, ``h-36-m`` and
-``Human3.6M`` are refused alongside ``h36m``.
+boundary -- capture camera ids, receipt stream names, registered rig camera
+ids, and the receipt's and rig's ``rig_id`` and ``session_id`` -- with case and
+punctuation normalised, so ``H36M``, ``h-36-m`` and ``Human3.6M`` are refused
+alongside ``h36m``.
 
 Every guard is an explicit ``raise`` so ``python -O`` keeps it.
 """
@@ -75,7 +76,7 @@ class AcquisitionReceiptError(AcquisitionBindingError):
 
 
 class RestrictedCaptureIdentifierError(AcquisitionBindingError):
-    """A camera or stream identifier names a restricted benchmark source."""
+    """An identifier names a restricted benchmark source."""
 
 
 def restricted_token_hits(text: str) -> tuple[str, ...]:
@@ -173,6 +174,7 @@ class RigRegistration:
             raise AcquisitionReceiptError(
                 "rig_registration_malformed", "rig_id must be a non-empty string"
             )
+        screen_identifiers("rig_id", (self.rig_id,))
         cameras = tuple(self.camera_ids)
         if not cameras or len(set(cameras)) != len(cameras):
             raise AcquisitionReceiptError(
@@ -426,6 +428,8 @@ class AcquisitionReceipt:
             "acquisition receipt stream name",
             tuple(name for _, name in self.assignments),
         )
+        screen_identifiers("acquisition receipt rig_id", (self.rig_id,))
+        screen_identifiers("acquisition receipt session_id", (self.session_id,))
         registered = registry.for_rig(self.rig_id)
         if set(registered.camera_ids) != set(capture_ids):
             raise AcquisitionReceiptError(

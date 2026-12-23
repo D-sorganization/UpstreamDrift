@@ -1,4 +1,4 @@
-"""Hover explanations for Advanced-mode controls that had none (#16848, P2).
+"""Hover explanations for capture rig controls that had none (#16848, P2).
 
 A control's placeholder text disappears once something is typed, and a bare
 spin box says nothing about what it feeds. Each entry here states what the
@@ -11,19 +11,29 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from PyQt6.QtWidgets import QFormLayout, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QFormLayout, QLabel, QWidget
 
 __all__ = [
+    "ANGLE_TIP",
+    "AUTO_EXPOSURE_TIP",
+    "BANNER_TIPS",
+    "CALIBRATE_TIPS",
     "CAPTURE_TIPS",
+    "CHIP_TIPS",
+    "CONNECT_TIP",
+    "DETAILS_TIP",
     "JOURNEY_TIPS",
     "MATCH_TIPS",
     "OVERLAY_TIPS",
     "PLAYBACK_TIPS",
     "PROCESS_TIPS",
+    "SHELL_TIPS",
     "SOURCE_TIP",
+    "STEP_TIPS",
     "VARIANT_TIP",
     "VIEW_TIP",
     "apply_tips",
+    "describe",
     "explain",
     "tip_panels",
 ]
@@ -156,6 +166,55 @@ PLAYBACK_TIPS: Mapping[str, str] = {
     "slider": "Drag to move through the recording; each step is one frame.",
 }
 
+# -- Simple mode ------------------------------------------------------------------
+SHELL_TIPS: Mapping[str, str] = {
+    "toggle": (
+        "Switch between the guided five-step Simple mode and the full Advanced "
+        "window. The cameras keep running."
+    ),
+}
+
+#: One per Simple step, in step order.
+STEP_TIPS: tuple[str, ...] = (
+    "Step 1: start the cameras and check that each one shows a live picture.",
+    "Step 2: say which angle each camera films, so the right plan is chosen.",
+    "Step 3: see whether this camera setup is calibrated for 3-D measurement.",
+    "Step 4: record a swing. Closed while the calibration is failing.",
+    "Step 5: replay the swing just recorded. Opens once a take has finished.",
+)
+
+CONNECT_TIP = "Start the live picture from every camera in the rig plan."
+ANGLE_TIP = (
+    "Where this camera stands. The set of angles you choose decides which "
+    "capture plan records the swing."
+)
+AUTO_EXPOSURE_TIP = (
+    "A note of your preference, not used when recording: takes use the exposure "
+    "set in the camera plan or in Advanced mode."
+)
+
+CHIP_TIPS: Mapping[str, str] = {
+    "rescan": (
+        "Look for the cameras again. Check first that they are plugged in and "
+        "not open in another program."
+    ),
+}
+
+CALIBRATE_TIPS: Mapping[str, str] = {
+    "continue_button": (
+        "Go on to Record. Until this setup has a passing calibration, takes are "
+        "marked preview only. Unavailable while the calibration is failing."
+    ),
+}
+
+DETAILS_TIP = "The recent command output behind each message shown above."
+BANNER_TIPS: Mapping[str, str] = {
+    "details_button": "Show the recent command output behind this message.",
+    "dismiss_button": (
+        "Hide this message and clear its details. It stays until you do."
+    ),
+}
+
 
 def _form_label(widget: QWidget) -> QWidget | None:
     """The label of the form row holding ``widget``, or ``None``.
@@ -175,6 +234,23 @@ def _form_label(widget: QWidget) -> QWidget | None:
     return None
 
 
+def describe(widget: QWidget, text: str, *, name: str = "") -> None:
+    """Set ``widget``'s tooltip and screen-reader description to ``text``.
+
+    Replaces what was there, so a control whose explanation changes stays in
+    step in both places. ``name`` is what a screen reader calls a control that
+    shows no caption of its own. Raises ``ValueError`` when ``text`` is blank.
+    """
+    if not text.strip():
+        raise ValueError("empty tooltip")
+    if widget.toolTip() != text:  # some callers repaint several times a second
+        widget.setToolTip(text)
+    if widget.accessibleDescription() != text:
+        widget.setAccessibleDescription(text)
+    if name:
+        widget.setAccessibleName(name)
+
+
 def explain(widget: QWidget, text: str) -> None:
     """Give ``widget`` its tooltip and the same words for a screen reader.
 
@@ -192,6 +268,9 @@ def explain(widget: QWidget, text: str) -> None:
 def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
     """Give each named control of ``owner`` its tooltip, and its row label too.
 
+    The row label also becomes the name a screen reader gives the field, unless
+    the field already has one or is a button with its own caption.
+
     Precondition: every key names a ``QWidget`` attribute of ``owner`` and
     every tooltip is non-empty; anything else is a programming error and
     raises. A control that already explains itself is left alone, so a panel's
@@ -207,6 +286,9 @@ def apply_tips(owner: object, tips: Mapping[str, str]) -> None:
         label = _form_label(widget)
         if label is not None and not label.toolTip():
             label.setToolTip(widget.toolTip())
+        captioned = isinstance(widget, QAbstractButton)
+        if isinstance(label, QLabel) and not (captioned or widget.accessibleName()):
+            widget.setAccessibleName(label.text())
 
 
 def tip_panels(capture: object, process: object) -> None:

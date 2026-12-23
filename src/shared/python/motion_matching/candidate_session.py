@@ -38,8 +38,15 @@ __all__ = ["CandidateSession", "ingest_candidate_session"]
 # key no production writer emits and is read only when the engine's key is absent.
 ACCEPTANCE_ENGINE_KEY = "is_physically_accepted"
 LEGACY_ACCEPTANCE_KEY = "is_accepted"
-REJECTING_ACCEPTANCE_STATUSES = frozenset({"REJECTED", "rejected", "FAILED"})
+# Compared against ``status.strip().casefold()``, so a receipt cannot dodge the
+# veto by varying its case or padding the value.
+REJECTING_ACCEPTANCE_STATUSES = frozenset({"rejected", "failed", "error", "blocked"})
 UNVERIFIED_STATUS = "unverified"
+
+
+def _normalised_status(status: str) -> str:
+    """Return a receipt status reduced to its case-folded, unpadded form."""
+    return status.strip().casefold()
 
 
 def _make_readonly(arr: np.ndarray | None) -> None:
@@ -445,7 +452,7 @@ def _parse_acceptance(
     else:
         is_accepted = flag
 
-    if status in REJECTING_ACCEPTANCE_STATUSES:
+    if _normalised_status(status) in REJECTING_ACCEPTANCE_STATUSES:
         if is_accepted:
             problems.append(f"acceptance status {status} contradicts {source}=True")
             logger.warning(
