@@ -15,6 +15,7 @@ from src.shared.python.impact_optimization import (
 from src.shared.python.impact_optimization.warm_start_telemetry_gate import (
     MPH_TO_MPS,
     ContinuationStepCandidate,
+    GateTolerances,
     JointLimits,
     WarmStartScheduleError,
     WarmStartTelemetryContractError,
@@ -349,3 +350,95 @@ def test_ac06_rejects_ztcf_zvcf_closure_breach_and_wrong_frame() -> None:
         _report((bad_cand,))
     with pytest.raises(WarmStartTelemetryContractError):
         _report((), frame_id="y_up_rh")
+
+
+@pytest.mark.parametrize(
+    ("target_mph", "achieved_mph", "speed_tol_mps"),
+    [(100.0, 100.0, 12.0), (123.9, 122.8, 0.5)],
+)
+def test_reached_flag_requires_a_125_mph_target_whatever_the_speed_tolerance(
+    target_mph: float, achieved_mph: float, speed_tol_mps: float
+) -> None:
+    report = _report(
+        (_clean_cand(0, target_mph, achieved_mph),),
+        tolerances=GateTolerances(speed_tol_mps=speed_tol_mps),
+    )
+    assert len(report.accepted_steps) == 1
+    assert report.reached_target_125_mph is False
+    assert report.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+
+
+def _criteria_receipt(**overrides: object) -> str:
+    """Receipt for a run with no accepted step, so only the criteria can differ."""
+    kwargs: dict[str, object] = {
+        "run_id": "show_c5_criteria",
+        "joint_names": J,
+        "theta_fit_nm": FIT,
+        "limits": JointLimits(QMIN, QMAX, TMIN, TMAX),
+        "candidates": (_clean_cand(0, 100.0, 130.0),),
+    }
+    kwargs.update(overrides)
+    report = build_step_schedule_telemetry_report(**kwargs)  # type: ignore[arg-type]
+    assert report.accepted_steps == ()
+    assert verify_telemetry_receipt_sha256(report) is True
+    return report.receipt_sha256
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"tolerances": GateTolerances(binding_tol=2e-4)},
+        {"tolerances": GateTolerances(face_tol_deg=90.0)},
+        {"tolerances": GateTolerances(path_tol_deg=2.0)},
+        {"tolerances": GateTolerances(aoa_tol_deg=2.0)},
+        {"tolerances": GateTolerances(speed_tol_mps=0.4)},
+        {"limits": JointLimits(QMIN - 0.1, QMAX, TMIN, TMAX)},
+        {"limits": JointLimits(QMIN, QMAX + 0.1, TMIN, TMAX)},
+        {"limits": JointLimits(QMIN, QMAX, TMIN - 1.0, TMAX)},
+        {"limits": JointLimits(QMIN, QMAX, TMIN, TMAX + 1.0)},
+        {"theta_fit_nm": FIT + 1.0},
+    ],
+)
+def test_receipt_changes_when_any_gate_criterion_changes(
+    overrides: dict[str, object],
+) -> None:
+    assert _criteria_receipt(**overrides) != _criteria_receipt()
+
+
+def test_report_carries_read_only_copies_of_the_gate_criteria() -> None:
+    qmax, theta_fit = QMAX.copy(), FIT.copy()
+    report = build_step_schedule_telemetry_report(
+        run_id="show_c5_criteria",
+        joint_names=J,
+        theta_fit_nm=theta_fit,
+        limits=JointLimits(QMIN, qmax, TMIN, TMAX),
+        candidates=_ladder(125.0),
+    )
+    qmax += 1.0
+    theta_fit += 1.0
+    assert report.tolerances == GateTolerances()
+    assert np.array_equal(report.limits.q_max_rad, QMAX)
+    assert np.array_equal(report.theta_fit_nm, FIT)
+    assert not report.limits.q_max_rad.flags.writeable
+    assert not report.theta_fit_nm.flags.writeable
+    assert report == replace(report)
+    tampered = replace(report, tolerances=GateTolerances(face_tol_deg=90.0))
+    assert verify_telemetry_receipt_sha256(tampered) is False
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(report, theta_fit_nm=np.array([np.nan, 0.0]))
+
+
+@pytest.mark.parametrize("length", [1, 7])
+def test_ztcf_zvcf_arrays_must_match_the_joint_count(length: int) -> None:
+    cand = _cand(
+        0,
+        125.0,
+        125.0,
+        np.array([[0.1, 0.2]]),
+        np.array([[15.0, 60.0]]),
+        np.array([13.0, 54.0]),
+        a_ztcf=np.zeros(length),
+        a_zvcf=np.zeros(length),
+    )
+    with pytest.raises(WarmStartTelemetryContractError):
+        _report((cand,))

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -255,6 +255,9 @@ class StepScheduleTelemetryReport:
     accepted_steps: tuple[ContinuationStepTelemetry, ...]
     stopping_reason: str | None
     stopping_binding_joints: tuple[BindingJointMargin, ...]
+    tolerances: GateTolerances
+    limits: JointLimits = field(compare=False)  # arrays: the receipt compares them
+    theta_fit_nm: np.ndarray = field(compare=False)
     receipt_sha256: str
 
     def __post_init__(self) -> None:
@@ -289,6 +292,20 @@ class StepScheduleTelemetryReport:
         if any(not isinstance(m, BindingJointMargin) for m in stopping):
             raise TypeError("stopping_binding_joints must be BindingJointMargin items")
         object.__setattr__(self, "stopping_binding_joints", stopping)
+        if not isinstance(self.tolerances, GateTolerances):
+            raise TypeError("tolerances must be GateTolerances")
+        if not isinstance(self.limits, JointLimits):
+            raise TypeError("limits must be JointLimits")
+        theta_fit = _array("theta_fit_nm", self.theta_fit_nm, 1)
+        bounds = _b4(
+            self.limits.q_min_rad,
+            self.limits.q_max_rad,
+            self.limits.tau_min_nm,
+            self.limits.tau_max_nm,
+            theta_fit.shape[0],
+        )
+        object.__setattr__(self, "theta_fit_nm", theta_fit)
+        object.__setattr__(self, "limits", JointLimits(*bounds))
         if not isinstance(self.receipt_sha256, str):
             raise TypeError("receipt_sha256 must be str")
 
@@ -488,12 +505,17 @@ def _payload(r: StepScheduleTelemetryReport) -> dict[str, object]:
     return {
         "accepted_steps": [_sdict(s) for s in r.accepted_steps],
         "frame_id": r.frame_id,
+        "joint_limits": {
+            k: getattr(r.limits, k).tolist() for k in JointLimits.__slots__
+        },
         "max_feasible_speed_mph": _opt(r.max_feasible_speed_mph),
         "max_feasible_speed_mps": _opt(r.max_feasible_speed_mps),
         "reached_target_125_mph": bool(r.reached_target_125_mph),
         "run_id": r.run_id,
         "stopping_binding_joints": [_mdict(m) for m in r.stopping_binding_joints],
         "stopping_reason": r.stopping_reason,
+        "theta_fit_nm": r.theta_fit_nm.tolist(),
+        "tolerances": {k: getattr(r.tolerances, k) for k in GateTolerances.__slots__},
         "units": r.units,
     }
 
@@ -528,6 +550,8 @@ def _candidates(candidates: object, dim: int) -> tuple[ContinuationStepCandidate
             raise TypeError("candidates must be ContinuationStepCandidate items")
         if c.q_traj_rad.shape[1] != dim or c.theta_opt_nm.shape != (dim,):
             _fail("candidate shapes must match joint count", c.q_traj_rad.shape)
+        if c.a_full_rad_s2.shape != (dim,):  # ZTCF/ZVCF shapes already match it
+            _fail("ZTCF/ZVCF shapes must match joint count", c.a_full_rad_s2.shape)
         closure = float(
             np.max(np.abs((c.a_ztcf_rad_s2 + c.a_zvcf_rad_s2) - c.a_full_rad_s2))
         )
@@ -577,9 +601,10 @@ def build_step_schedule_telemetry_report(
 
     A step is accepted only when its ROM/torque clearances, its impact errors
     and its ``abs(achieved - target)`` speed residual are all within tolerance.
-    An empty candidate sequence is refused, and a schedule that ends below the
-    125 mph band records ``SCHEDULE_EXHAUSTED_BELOW_TARGET`` rather than sealing
-    an all-clear report.
+    An empty candidate sequence is refused. The target is reached only by an
+    accepted 125 mph rung; ``speed_tol_mps`` never lowers that target, so a
+    schedule ending below it records ``SCHEDULE_EXHAUSTED_BELOW_TARGET``. The
+    report and receipt carry the tolerances, joint limits and ``theta_fit_nm``.
     """
     if (
         not isinstance(run_id, str)
@@ -628,7 +653,7 @@ def build_step_schedule_telemetry_report(
             break
         accepted.append(_accept(c, theta_fit, audit.binding_joints))
     if stopping_reason is None and (
-        not accepted or accepted[-1].target_speed_mps < _MAX_MPS - tols.speed_tol_mps
+        not accepted or accepted[-1].target_speed_mps < _MAX_MPS - 1e-9
     ):
         stopping_reason = "SCHEDULE_EXHAUSTED_BELOW_TARGET"
         stopping = accepted[-1].binding_joints if accepted else ()
@@ -643,6 +668,9 @@ def build_step_schedule_telemetry_report(
         accepted_steps=tuple(accepted),
         stopping_reason=stopping_reason,
         stopping_binding_joints=stopping,
+        tolerances=tols,
+        limits=limits,
+        theta_fit_nm=theta_fit,
         receipt_sha256=EMPTY_SHA256,
     )
     digest = _canon(_payload(draft))
