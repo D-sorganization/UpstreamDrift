@@ -180,10 +180,13 @@ def _cyclic_feasible(
     ub: np.ndarray,
     z0: np.ndarray,
     scale: float,
+    *,
+    stall_limit: int | None = None,
 ) -> np.ndarray | None:
     nu, k = n.shape
     nsq = np.sum(n * n, axis=1)
     z, incs = z0.copy(), np.zeros((nu, k))
+    ref, stale = np.inf, 0
     for _ in range(800):
         for i in range(nu):
             if nsq[i] > 1e-24:
@@ -192,8 +195,19 @@ def _cyclic_feasible(
                 z = prev + ((float(np.clip(val, lb[i], ub[i])) - val) / nsq[i]) * n[i]
                 incs[i] = prev - z
         nz = n @ z
-        if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-11 * max(scale, _mag(nz)):
+        viol = float(np.max(np.maximum(lb - nz, nz - ub)))
+        if viol <= 1e-11 * max(scale, _mag(nz)):
             return z
+        if stall_limit is not None:
+            # Bail to the exact LP once the violation stops improving;
+            # burning all 800 sweeps on a stalled narrow box is pure cost
+            # (t33 profiling: ~39 s of 44 s, against a 60 s test timeout).
+            if viol < 0.99 * ref:
+                ref, stale = viol, 0
+            else:
+                stale += 1
+                if stale >= stall_limit:
+                    return None
     return None
 
 
@@ -244,7 +258,7 @@ def _find_z(
     # A zero-width box at the particular torque has lb = ub = 0, so the start
     # point must anchor the scale or roundoff in ``nz`` is never acceptable.
     scale = _mag(lb, ub, z0)
-    z = _cyclic_feasible(n, lb, ub, z0, scale)
+    z = _cyclic_feasible(n, lb, ub, z0, scale, stall_limit=40)
     if z is not None:
         return z
     z_lp = _lp_feasible(n, lb, ub, scale)

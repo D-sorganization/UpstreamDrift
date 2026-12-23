@@ -622,3 +622,50 @@ def test_t33_narrow_feasible_boxes_are_not_reported_infeasible() -> None:
                 tau_max=centre + half,
             )
         )
+
+
+def test_t34_stalled_cyclic_search_bails_to_lp_instead_of_burning_800_sweeps() -> None:
+    # CI shard 2/3 at a8ef1ccf: gw1 died running t33. Locally t33 takes
+    # ~47 s against the gate's 60 s per-test timeout, and profiling shows
+    # ~39 s of it is the first cyclic search burning all 800 sweeps on
+    # narrow boxes where it stalls, before the LP decides feasibility in
+    # ~2 s total. The first attempt must bail out on stall (the LP polish
+    # keeps the full sweep budget) yet still find the feasible point.
+    rng = np.random.default_rng(1)
+    found = None
+    for _ in range(3000):
+        nv = int(rng.integers(1, 6))
+        nu = int(rng.integers(nv + 1, 10))
+        nc = int(rng.integers(0, nv + 1))
+        b_mat, j_c = rng.normal(size=(nv, nu)), rng.normal(size=(nc, nv))
+        tau_p = rng.normal(size=nu)
+        basis = zno.compute_zvcf_nullspace_basis(m_mat=np.eye(nv), b_mat=b_mat, j_c=j_c)
+        witness = tau_p + basis.null_basis @ rng.normal(size=basis.nullity)
+        half = rng.choice([0, 1e-9, 1e-3, 0.3, 2.0]) * rng.uniform(size=nu)
+        centre = witness + rng.uniform(-1, 1, nu) * half
+        prior = rng.normal(size=nu)
+        if not 0.0 < half.max() < 1e-8 or basis.nullity == 0:
+            continue
+        lb, ub = centre - half - tau_p, centre + half - tau_p
+        scale = float(np.max(np.abs(np.concatenate([lb, ub]))))
+        if (
+            zno._cyclic_feasible(
+                basis.null_basis, lb, ub, np.zeros(basis.nullity), scale
+            )
+            is None
+        ):
+            found = (basis, lb, ub, scale)
+            break
+    assert found is not None, "no stalled narrow box generated (seed drift?)"
+    basis, lb, ub, scale = found
+    # Stalled first attempt must give up via the stall budget, not sweep 800x.
+    assert (
+        zno._cyclic_feasible(
+            basis.null_basis, lb, ub, np.zeros(basis.nullity), scale, stall_limit=40
+        )
+        is None
+    )
+    # ...while _find_z still returns a feasible point (via LP + polish).
+    z = zno._find_z(basis.null_basis, lb, ub, np.zeros(basis.nullity))
+    nz = basis.null_basis @ z
+    assert float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-9 * max(scale, 1.0)
