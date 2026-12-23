@@ -1,10 +1,11 @@
-"""Five-engine norm/condition-scaled flexible-shaft same-input parity (#12691).
+"""Five-engine norm-scaled flexible-shaft same-input parity (#12691).
 
 Pure, ``python -O``-safe R11 verifier: sanitizes chain-shaft configs with an
 iterative cycle/depth guard and SI-domain bounds, then scores each engine's
 grip, tip-deflection, head-speed and clamped-mode-1 observables against the
-MuJoCo chain trace with relative errors scaled by Phi(kappa); bare absolute
-tolerances are forbidden.
+MuJoCo chain trace with relative errors at the existing chain tolerance
+(``CHAIN_RTOL`` of ``tests/cross_engine/test_flex_shaft_parity.py``); bare
+absolute tolerances are forbidden.
 """
 
 from __future__ import annotations
@@ -26,10 +27,9 @@ REQUIRED_SHAFT_MODE = "chain"
 SIMSCAPE_RELEASE = "R2025b"
 MAX_CONFIG_DEPTH = 16
 EPS_MACH = 2.220446049250313e-16  # IEEE-754 float64 machine epsilon
-_GRIP_FACTOR = 16.0  # grip gate is 16*eps_mach*kappa, never Phi-scaled
-_TAU_TIP = 1.0e-2
-_TAU_SPEED = 2.5e-3
-_TAU_F1 = 5.0e-3
+#: Existing engine-to-engine chain tolerance (#12691: do not loosen it).
+CHAIN_RTOL = 1.0e-8
+_GRIP_FACTOR = 16.0  # grip gate is 16*eps_mach*kappa, capped at CHAIN_RTOL
 _REAL_TYPES = (int, float, np.integer, np.floating)
 _DOMAINS = {
     "ei_nm2": (0.5, 5.0e3, True, "N*m^2"),
@@ -65,6 +65,25 @@ def _domain(key: str, value: Any) -> float:
     return val
 
 
+def _reject_cycles_and_depth(config: Mapping[str, Any]) -> None:
+    """Iterative walk; a cycle is a reference back to an ancestor container."""
+    deepest: dict[int, int] = {}
+    stack: list[tuple[Any, frozenset[int]]] = [(config, frozenset({id(config)}))]
+    while stack:
+        node, ancestors = stack.pop()
+        depth = len(ancestors)
+        for value in node.values() if isinstance(node, Mapping) else node:
+            if not isinstance(value, (Mapping, list, tuple)):
+                continue
+            if id(value) in ancestors:
+                raise ValueError(f"cyclic shaft config reference at depth {depth}")
+            if depth > MAX_CONFIG_DEPTH:
+                raise ValueError(f"shaft config nested too deep (> {MAX_CONFIG_DEPTH})")
+            if deepest.get(id(value), 0) < depth:
+                deepest[id(value)] = depth
+                stack.append((value, ancestors | {id(value)}))
+
+
 def validate_shaft_config_mapping(config: Mapping[str, Any]) -> dict[str, Any]:
     """DbC sanitizer for a chain-shaft config; pure, iterative, recursion-safe.
 
@@ -92,35 +111,16 @@ def validate_shaft_config_mapping(config: Mapping[str, Any]) -> dict[str, Any]:
         out[key] = _domain(key, value)
     if out["ei_nm2"] * out["stiffness_scale"] > 1.0e300:
         raise ValueError("ei_nm2 * stiffness_scale overflows (<= 1.0e300) N*m^2")
-    visited = {id(config)}
-    stack: list[tuple[int, Any]] = [(0, config)]
-    while stack:
-        depth, node = stack.pop()
-        for value in node.values() if isinstance(node, Mapping) else node:
-            if isinstance(value, str) or not isinstance(value, (Mapping, list, tuple)):
-                continue
-            if id(value) in visited:
-                raise ValueError(f"cyclic shaft config reference at depth {depth + 1}")
-            if depth + 1 > MAX_CONFIG_DEPTH:
-                raise ValueError(f"shaft config nested too deep (> {MAX_CONFIG_DEPTH})")
-            visited.add(id(value))
-            stack.append((depth + 1, value))
+    _reject_cycles_and_depth(config)
     return out
 
 
-def condition_amplification_factor(kappa: float) -> float:
-    """Phi(kappa) = 1 + 0.05 * log10(max(1, kappa)); pre: finite kappa >= 0."""
-    val = _real("kappa", kappa)
-    return 1.0 + 0.05 * math.log10(max(1.0, val))
-
-
 def _gates(kappa: float) -> dict[str, float]:
-    phi = condition_amplification_factor(kappa)
     return {
-        "rel_grip_err": _GRIP_FACTOR * EPS_MACH * kappa,
-        "rel_tip_deflection_err": _TAU_TIP * phi,
-        "rel_head_speed_err": _TAU_SPEED * phi,
-        "rel_f1_err": _TAU_F1 * phi,
+        "rel_grip_err": min(_GRIP_FACTOR * EPS_MACH * kappa, CHAIN_RTOL),
+        "rel_tip_deflection_err": CHAIN_RTOL,
+        "rel_head_speed_err": CHAIN_RTOL,
+        "rel_f1_err": CHAIN_RTOL,
     }
 
 
@@ -184,7 +184,6 @@ class FiveEngineParityReport:
 
     metrics: Mapping[str, EngineParityMetrics]
     kappa: np.float64
-    condition_factor: np.float64
     passed: bool
     verified_engines: tuple[str, ...]
 
@@ -198,9 +197,8 @@ class FiveEngineParityReport:
         if not isinstance(self.passed, bool):
             raise TypeError("passed must be a bool")
         kappa = _domain("kappa_eq", self.kappa)
-        phi = condition_amplification_factor(kappa)
-        if not math.isclose(float(self.condition_factor), phi, rel_tol=1e-12):
-            raise ValueError(f"forged verdict: condition_factor != {phi:.6g}")
+        if not all(isinstance(m, EngineParityMetrics) for m in self.metrics.values()):
+            raise TypeError("metrics values must be EngineParityMetrics")
         bad = [
             f"{eng}:{name} {float(getattr(m, name)):.3e}>{bound:.3e}"
             for eng, m in sorted(self.metrics.items())
@@ -211,7 +209,6 @@ class FiveEngineParityReport:
             raise ValueError("forged: passed != recomputation " + "; ".join(bad))
         object.__setattr__(self, "metrics", MappingProxyType(dict(self.metrics)))
         object.__setattr__(self, "kappa", np.float64(kappa))
-        object.__setattr__(self, "condition_factor", np.float64(phi))
 
 
 def evaluate_five_engine_parity(
@@ -224,8 +221,9 @@ def evaluate_five_engine_parity(
     Pre: reference is the mujoco chain trace, engines carries exactly the
     five-engine roster (simscape captured with R2025b), config passes
     :func:`validate_shaft_config_mapping`, every engine shares the reference
-    grid.  Post: immutable all-pass report, gates are relative norms scaled by
-    Phi(kappa) (grip: 16*eps_mach*kappa).  TypeError on wrong argument types;
+    grid.  Post: immutable all-pass report, gates are relative norms at
+    CHAIN_RTOL (grip: min(16*eps_mach*kappa, CHAIN_RTOL)); the grip norm is
+    taken about the reference centroid, so it ignores the frame origin.  TypeError on wrong argument types;
     ValueError on roster, release-lock, zero-norm reference or parity breach.
     """
     if not isinstance(reference, EngineShaftTrace):
@@ -239,7 +237,7 @@ def evaluate_five_engine_parity(
     sanitized = validate_shaft_config_mapping(config)
     kappa = float(sanitized["kappa_eq"])
     norms = (
-        float(np.linalg.norm(reference.grip_pos_m, "fro")),
+        float(np.linalg.norm(reference.grip_pos_m - reference.grip_pos_m.mean(axis=0))),
         float(np.linalg.norm(reference.tip_deflection_m)),
         float(np.linalg.norm(reference.head_speed_mps)),
         float(reference.f1_hz),
@@ -278,7 +276,6 @@ def evaluate_five_engine_parity(
     return FiveEngineParityReport(
         metrics=metrics,
         kappa=np.float64(kappa),
-        condition_factor=np.float64(condition_amplification_factor(kappa)),
         passed=True,
         verified_engines=VERIFIED_ENGINES,
     )

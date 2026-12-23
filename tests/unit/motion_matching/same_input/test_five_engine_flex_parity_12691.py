@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -51,7 +52,7 @@ def _ref_trace() -> EngineShaftTrace:
 
 
 def _traces(
-    ref: EngineShaftTrace, perturb: float = 1.5e-3
+    ref: EngineShaftTrace, perturb: float = 1.0e-9
 ) -> dict[str, EngineShaftTrace]:
     out: dict[str, EngineShaftTrace] = {}
     for idx, eng in enumerate(sorted(FIVE_PARITY_ENGINES), start=1):
@@ -82,7 +83,7 @@ def _scaled(trace: EngineShaftTrace, alpha: float) -> EngineShaftTrace:
 def test_five_engine_relative_parity_passes_and_preserves_scale_invariance() -> None:
     cfg = _valid_config(kappa_eq=1.0e4)
     ref = _ref_trace()
-    report = evaluate_five_engine_parity(ref, _traces(ref, 1.2e-3), cfg)
+    report = evaluate_five_engine_parity(ref, _traces(ref, 1.2e-9), cfg)
     assert report.passed is True
     assert report.verified_engines == (
         "drake",
@@ -91,26 +92,28 @@ def test_five_engine_relative_parity_passes_and_preserves_scale_invariance() -> 
         "pinocchio",
         "simscape",
     )
-    assert math.isclose(float(report.condition_factor), 1.2, rel_tol=1e-12)  # Phi(1e4)
     scaled = evaluate_five_engine_parity(
         _scaled(ref, 7.5),
-        {k: _scaled(v, 7.5) for k, v in _traces(ref, 1.2e-3).items()},
+        {k: _scaled(v, 7.5) for k, v in _traces(ref, 1.2e-9).items()},
         cfg,
     )
     for eng in sorted(FIVE_PARITY_ENGINES):
         assert math.isclose(
             report.metrics[eng].rel_tip_deflection_err,
             scaled.metrics[eng].rel_tip_deflection_err,
-            rel_tol=1e-12,
+            rel_tol=1e-5,
         )
 
 
 def test_relative_tolerance_violation_and_simscape_release_lock_rejected() -> None:
-    cfg = _valid_config(kappa_eq=10.0)  # Phi(10) = 1.05 -> head-speed bound 2.625e-3
+    cfg = _valid_config(kappa_eq=10.0)
     ref = _ref_trace()
-    bad = _traces(ref, 1.0e-4)
+    bad = _traces(ref)
     bad["pinocchio"] = EngineShaftTrace(
-        **{**bad["pinocchio"].__dict__, "head_speed_mps": ref.head_speed_mps * 1.004}
+        **{
+            **bad["pinocchio"].__dict__,
+            "head_speed_mps": ref.head_speed_mps * (1.0 + 4.0e-8),
+        }
     )
     with pytest.raises(ValueError, match=r"pinocchio.*rel_head_speed"):
         evaluate_five_engine_parity(ref, bad, cfg)
@@ -174,24 +177,66 @@ def test_cyclic_and_deeply_nested_configs_prevent_recursion_error() -> None:
 
 def test_forged_parity_report_is_rejected_by_recomputation() -> None:
     ref = _ref_trace()
-    report = evaluate_five_engine_parity(ref, _traces(ref, 1.0e-4), _valid_config())
+    report = evaluate_five_engine_parity(ref, _traces(ref), _valid_config())
     forged = dict(report.metrics)
     forged["drake"] = EngineParityMetrics(
-        np.float64(0.0), np.float64(9.9e-1), np.float64(1.0e-6), np.float64(1.0e-6)
+        np.float64(0.0), np.float64(9.9e-1), np.float64(0.0), np.float64(0.0)
     )
     with pytest.raises(ValueError, match="forged"):
-        FiveEngineParityReport(
-            forged, report.kappa, report.condition_factor, True, report.verified_engines
-        )
+        FiveEngineParityReport(forged, report.kappa, True, report.verified_engines)
     with pytest.raises(TypeError):
         report.metrics["drake"] = report.metrics["pinocchio"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("field", "name", "factor", "kappa_eq"),
+    [
+        ("grip_pos_m", "rel_grip_err", 1.0 + 1.0e-9, 1.0e3),
+        ("grip_pos_m", "rel_grip_err", 1.0 + 5.0e-8, 1.0e8),
+        ("tip_deflection_m", "rel_tip_deflection_err", 1.0 + 2.0e-8, 1.0e8),
+        ("head_speed_mps", "rel_head_speed_err", 1.0 + 2.0e-8, 1.0e8),
+        ("f1_hz", "rel_f1_err", 1.0 + 2.0e-8, 1.0e8),
+    ],
+)
+def test_each_gate_rejects_a_breach_of_the_chain_tolerance(
+    field: str, name: str, factor: float, kappa_eq: float
+) -> None:
+    ref = _ref_trace()
+    traces = _traces(ref, 0.0)
+    value = getattr(ref, field)
+    if field == "grip_pos_m":
+        centre = value.mean(axis=0)
+        value = centre + (value - centre) * factor
+    else:
+        value = value * factor
+    traces["drake"] = EngineShaftTrace(**{**traces["drake"].__dict__, field: value})
+    with pytest.raises(ValueError, match=rf"drake: {name}"):
+        evaluate_five_engine_parity(ref, traces, _valid_config(kappa_eq))
+
+
+def test_report_rejects_duck_typed_metrics() -> None:
+    ref = _ref_trace()
+    report = evaluate_five_engine_parity(ref, _traces(ref), _valid_config())
+    duck = SimpleNamespace(**dict.fromkeys(vars(report.metrics["drake"]), math.nan))
+    with pytest.raises(TypeError, match="EngineParityMetrics"):
+        FiveEngineParityReport(
+            dict.fromkeys(report.metrics, duck),  # type: ignore[arg-type]
+            report.kappa,
+            True,
+            report.verified_engines,
+        )
+
+
+def test_shared_non_cyclic_reference_is_accepted() -> None:
+    shared = [1.0]
+    validate_shaft_config_mapping({**_valid_config(), "a": shared, "b": shared})
 
 
 def test_evaluate_is_pure_never_mutating_caller_data() -> None:
     cfg = _valid_config()
     ref = _ref_trace()
     before = np.array(ref.grip_pos_m, copy=True)
-    evaluate_five_engine_parity(ref, _traces(ref, 1.0e-4), cfg)
+    evaluate_five_engine_parity(ref, _traces(ref), cfg)
     np.testing.assert_array_equal(ref.grip_pos_m, before)
     assert cfg == _valid_config()
 
