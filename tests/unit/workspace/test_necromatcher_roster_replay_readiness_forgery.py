@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import math
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,13 +47,21 @@ def honest_receipt(**over: object) -> RosterReplayReadinessReceiptV1:
     return mint_readiness_receipt(**kwargs)  # type: ignore[arg-type]
 
 
+def tamper(
+    receipt: RosterReplayReadinessReceiptV1, **over: object
+) -> RosterReplayReadinessReceiptV1:
+    """Alter a copy behind ``__post_init__`` so ``verify``'s guards are reached."""
+    forged = copy.copy(receipt)
+    for name, value in over.items():
+        object.__setattr__(forged, name, value)
+    return forged
+
+
 def reseal(**over: object) -> RosterReplayReadinessReceiptV1:
     """Tamper, then recompute hash and seal so only the named guard remains."""
-    r = dataclasses.replace(honest_receipt(), **over)  # type: ignore[arg-type]
+    r = tamper(honest_receipt(), **over)
     digest = compute_receipt_hash(r)
-    return dataclasses.replace(
-        r, receipt_sha256=digest, issuance_seal=module._issue_seal(digest)
-    )
+    return tamper(r, receipt_sha256=digest, issuance_seal=module._issue_seal(digest))
 
 
 def rejects(receipt: object, match: str) -> None:
@@ -66,23 +75,21 @@ def test_honest_receipt_verifies() -> None:
 
 def test_swapped_hashes_rejected() -> None:
     r = honest_receipt()
-    r2 = dataclasses.replace(
-        r, roster_digest=r.receipt_sha256, receipt_sha256=r.roster_digest
-    )
+    r2 = tamper(r, roster_digest=r.receipt_sha256, receipt_sha256=r.roster_digest)
     with pytest.raises(ReceiptVerificationError, match="digest|hash"):
         verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
 
 
 def test_tampered_roster_digest_rejected() -> None:
     r = honest_receipt()
-    r2 = dataclasses.replace(r, roster=(("alice", "wave_a"), ("mallory", "wave_b")))
+    r2 = tamper(r, roster=(("alice", "wave_a"), ("mallory", "wave_b")))
     with pytest.raises(ReceiptVerificationError, match="roster_digest"):
         verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
 
 
 def test_tampered_ready_flag_rejected() -> None:
     r = honest_receipt()
-    r2 = dataclasses.replace(r, ready=False)
+    r2 = tamper(r, ready=False)
     with pytest.raises(ReceiptVerificationError, match="receipt_hash|receipt_sha256"):
         verify_readiness_receipt(r2, now=NOW, max_age_s=3600)
 
@@ -122,7 +129,7 @@ def test_resealed_bad_field_rejected(field: str, bad: object, match: str) -> Non
 
 def test_datetime_generated_at_is_typed_error_not_json_crash() -> None:
     instant = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
-    r = dataclasses.replace(honest_receipt(), generated_at=instant)  # type: ignore[arg-type]
+    r = tamper(honest_receipt(), generated_at=instant)
     rejects(r, "generated_at: must be")
 
 
@@ -134,21 +141,63 @@ def test_non_sha_digest_rejected(field: str, bad: object) -> None:
     if field == "roster_digest":
         forged = reseal(roster_digest=value)
     else:
-        forged = dataclasses.replace(r, receipt_sha256=value)  # type: ignore[arg-type]
+        forged = tamper(r, receipt_sha256=value)
     rejects(forged, f"{field}: must be lowercase")
 
 
-def test_hand_built_receipt_rejected() -> None:
+def hand_built(**over: object) -> RosterReplayReadinessReceiptV1:
+    """A caller's own record, with both digests computed by the public helpers."""
+    fields: dict[str, object] = {
+        "schema_version": module.SCHEMA_VERSION,
+        "ready": True,
+        "golfer_count": len(ROSTER),
+        "wave_counts": {"wave_a": 1, "wave_b": 1},
+        "verdicts": _verdicts(),
+        "roster": ROSTER,
+        "generated_at": NOW,
+        "roster_digest": compute_roster_digest(ROSTER),
+        "receipt_sha256": "",
+    }
+    fields.update(over)
+    draft = SimpleNamespace(**fields)
+    fields["receipt_sha256"] = compute_receipt_hash(draft)  # type: ignore[arg-type]
+    return RosterReplayReadinessReceiptV1(**fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "over,match",
+    [
+        ({}, "issuance_seal"),
+        ({"issuance_seal": "0" * 64}, "issuance_seal"),
+        (
+            {
+                "verdicts": (
+                    *_verdicts(),
+                    SlotReplayVerdictV1("mallory", "wave_z", "c", True, 0, 0, 0),
+                )
+            },
+            "does not belong",
+        ),
+        ({"wave_counts": {}}, "wave_counts"),
+    ],
+)
+def test_hand_built_receipt_cannot_be_constructed(
+    over: dict[str, object], match: str
+) -> None:
+    with pytest.raises(ReceiptVerificationError, match=match):
+        hand_built(**over)
+
+
+def test_borrowed_hash_and_seal_cannot_carry_other_claims() -> None:
+    """A genuine receipt's public hash and seal do not authorise new contents."""
     honest = honest_receipt()
-    forged = RosterReplayReadinessReceiptV1(
-        **honest.to_dict()
-        | {  # type: ignore[arg-type]
-            "verdicts": honest.verdicts,
-            "roster": honest.roster,
-        }
-    )
-    assert compute_receipt_hash(forged) == forged.receipt_sha256
-    rejects(forged, "issuance_seal")
+    failing = tuple(dataclasses.replace(v, compatible=False) for v in honest.verdicts)
+    with pytest.raises(ReceiptVerificationError, match="ready: requires"):
+        dataclasses.replace(honest, verdicts=failing)
+    with pytest.raises(ReceiptVerificationError, match="receipt_hash"):
+        dataclasses.replace(honest, verdicts=failing, ready=False)
+    with pytest.raises(ReceiptVerificationError, match="roster_digest"):
+        dataclasses.replace(honest, roster=(("alice", "wave_a"), ("mallory", "wave_b")))
 
 
 @pytest.mark.parametrize(
@@ -236,7 +285,7 @@ def test_bad_now_rejected() -> None:
 def test_cyclic_roster_rejected_not_recursion_error() -> None:
     bad: list[object] = list(ROSTER)
     bad.append(bad)
-    r = dataclasses.replace(honest_receipt(), roster=tuple(bad))  # type: ignore[arg-type]
+    r = tamper(honest_receipt(), roster=tuple(bad))
     rejects(r, "roster: entry")
 
 
@@ -252,3 +301,29 @@ def test_helpers_are_domain_separated() -> None:
     assert compute_roster_digest(r.roster) == r.roster_digest
     assert compute_receipt_hash(r) == r.receipt_sha256
     assert r.roster_digest != r.receipt_sha256
+
+
+@pytest.mark.parametrize("bad", ["0.0", None, math.nan])
+def test_bad_metric_is_typed_error_at_mint_and_verify(bad: object) -> None:
+    first, second = _verdicts()
+    forged = dataclasses.replace(first, max_grip_error_m=bad)  # type: ignore[arg-type]
+    with pytest.raises(ReceiptVerificationError, match="max_grip_error_m"):
+        honest_receipt(verdicts=(forged, second))
+    rejects(tamper(honest_receipt(), verdicts=(forged, second)), "max_grip_error_m")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-time",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+    ],
+)
+def test_bad_instant_is_typed_error(bad: str) -> None:
+    """Unparsable or out-of-range instants never escape as raw exceptions."""
+    with pytest.raises(ReceiptVerificationError, match="generated_at"):
+        honest_receipt(generated_at=bad)
+    rejects(tamper(honest_receipt(), generated_at=bad), "generated_at")
+    with pytest.raises(ReceiptVerificationError, match="now"):
+        verify_readiness_receipt(honest_receipt(), now=bad, max_age_s=3600)
