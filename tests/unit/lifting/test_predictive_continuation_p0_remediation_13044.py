@@ -20,6 +20,7 @@ from src.shared.python.lifting.predictive_continuation_contract import (
     MeshContinuationPolicy,
     MeshRungReceipt,
     Stage1ConvergedTrajectory,
+    Stage2HandoffBundle,
     StageHandoffConvergenceError,
     build_stage2_initial_guess,
     convert_kinematics_y_up_to_z_up,
@@ -432,3 +433,276 @@ def test_masked_array_input_is_refused_typed_not_silently_unmasked() -> None:
         _valid_stage1(q_rad=np.ma.array(np.zeros((32, 2)), mask=False))
     with pytest.raises(ContinuationContractError, match="masked"):
         _valid_stage1(tau_nm=np.ma.masked_array(np.zeros((32, 2)), mask=False))
+
+
+# Second exact-head review round (ceded59c3e): one single-bad-field case per
+# remaining gate, each starting from a passing input so deleting that gate
+# alone turns the case red. Reserve-masked gates use zero/small torque and
+# gains small enough that the Stage-2 reserve caps cannot fire instead.
+
+
+def _rungs(*meshes: int) -> tuple[MeshRungReceipt, ...]:
+    return tuple(
+        MeshRungReceipt(m, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0) for m in meshes
+    )
+
+
+def _coherent_stage1(
+    n_samples: int, meshes: tuple[int, ...], *, n_joints: int = 2, **kw: Any
+) -> Stage1ConvergedTrajectory:
+    t = np.linspace(0.0, 1.2, n_samples)
+    zeros = np.zeros((n_samples, n_joints), dtype=np.float64)
+    defaults: dict[str, Any] = {
+        "time_s": t,
+        "q_rad": zeros.copy(),
+        "u_rad_s": zeros.copy(),
+        "tau_nm": np.full((n_samples, n_joints), 5.0),
+        "barbell_pos_m": np.zeros((n_samples, 3)),
+        "source_frame": "z_up_rh",
+        "rungs": _rungs(*meshes),
+    }
+    defaults.update(kw)
+    return Stage1ConvergedTrajectory(**defaults)
+
+
+def test_stage1_refuses_sample_count_that_disagrees_with_final_rung() -> None:
+    _coherent_stage1(32, (15, 31))  # positive control: 32 samples for 31 intervals
+    with pytest.raises(ContinuationContractError, match=r"time_s != N1\+1"):
+        _coherent_stage1(40, (15, 31))
+
+
+def test_stage1_refuses_non_strictly_increasing_time() -> None:
+    t = np.linspace(0.0, 1.2, 32)
+    t[0], t[1] = t[1], t[0]
+    with pytest.raises(ContinuationContractError, match="bad time_s"):
+        _coherent_stage1(32, (15, 31), time_s=t)
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_shape"),
+    [
+        ("tau_nm", (32, 1)),
+        ("tau_nm", (32, 3)),
+        ("u_rad_s", (32, 1)),
+        ("u_rad_s", (32, 3)),
+    ],
+)
+def test_stage1_refuses_tau_or_u_column_count_mismatch(
+    field: str, bad_shape: tuple[int, int]
+) -> None:
+    with pytest.raises(ContinuationContractError, match=f"{field} shape"):
+        _coherent_stage1(32, (15, 31), **{field: np.zeros(bad_shape)})
+
+
+def test_stage1_refuses_bool_dtype_q_rad() -> None:
+    with pytest.raises(ContinuationContractError, match="bool dtype"):
+        _coherent_stage1(32, (15, 31), q_rad=np.zeros((32, 2), dtype=bool))
+
+
+def _build_target(
+    s1: Stage1ConvergedTrajectory, target: int, r_m: Any, f_max: Any
+) -> Any:
+    return build_stage2_initial_guess(
+        stage1=s1,
+        policy=MeshContinuationPolicy(),
+        target_mesh_intervals=target,
+        moment_arm_matrix_m=r_m,
+        max_isometric_force_n=f_max,
+    )
+
+
+_R_OK = np.array([[0.05, -0.05], [0.04, 0.06]])
+_F_OK = np.array([1000.0, 1000.0])
+
+
+@pytest.mark.parametrize(
+    ("meshes", "n_samples", "target"),
+    [
+        ((15, 31), 32, 40),  # not in policy schedule
+        ((15, 31), 32, 17),  # not in policy schedule and coarser than Stage-1
+        ((15, 31, 51), 52, 31),  # in policy but coarser than the final 51 rung
+    ],
+)
+def test_build_refuses_target_not_in_policy_or_coarser_than_stage1(
+    meshes: tuple[int, ...], n_samples: int, target: int
+) -> None:
+    s1 = _coherent_stage1(n_samples, meshes)
+    with pytest.raises(ContinuationContractError, match="tn"):
+        _build_target(s1, target, _R_OK, _F_OK)
+
+
+def test_build_refuses_moment_arm_over_one_metre_without_reserve_mask() -> None:
+    s1 = _coherent_stage1(32, (15, 31), tau_nm=np.zeros((32, 2)))
+    r_m = np.array([[2.0, -0.05], [0.04, 0.06]])
+    with pytest.raises(
+        ContinuationContractError, match="moment_arm_matrix_m exceeds 1 m"
+    ):
+        _build_target(s1, 51, r_m, np.array([100.0, 100.0]))
+
+
+def test_build_refuses_rank_deficient_arms_when_torque_in_row_space() -> None:
+    tau = np.column_stack([np.full(32, 10.0), np.full(32, 20.0)])
+    s1 = _coherent_stage1(32, (15, 31), tau_nm=tau)
+    r_rank1 = np.array([[0.05, -0.04], [0.10, -0.08]])
+    with pytest.raises(ContinuationContractError, match="rank-deficient"):
+        _build_target(s1, 51, r_rank1, np.array([1500.0, 1500.0]))
+
+
+@pytest.mark.parametrize("bad_fmax", [_up(5.0e4), 1.0e6])
+def test_build_refuses_fmax_over_ceiling_without_reserve_mask(bad_fmax: float) -> None:
+    s1 = _coherent_stage1(32, (15, 31), tau_nm=np.zeros((32, 2)))
+    r_tiny = np.array([[0.001, 0.0], [0.0, 0.001]])
+    with pytest.raises(
+        ContinuationContractError, match="max_isometric_force_n outside"
+    ):
+        _build_target(s1, 51, r_tiny, np.array([bad_fmax, bad_fmax]))
+
+
+def test_build_refuses_nonzero_spatial_root_muscle_rows() -> None:
+    s1 = _coherent_stage1(
+        16,
+        (15,),
+        n_joints=7,
+        tau_nm=np.zeros((16, 7)),
+        coordinate_semantics="spatial_root_6dof_prefix",
+    )
+    r_m = np.zeros((7, 2))
+    r_m[0, 0] = 0.05
+    r_m[6, :] = [0.05, 0.04]
+    with pytest.raises(ContinuationContractError, match="must be zero"):
+        _build_target(s1, 15, r_m, _F_OK)
+
+
+@pytest.mark.parametrize(
+    ("bad", "gate"),
+    [
+        ({"max_total_iterations": 3001}, "max_total_iterations"),
+        ({"max_total_iterations": 0}, "max_total_iterations"),
+        ({"max_total_wall_clock_s": _up(3600.0)}, "max_total_wall_clock_s"),
+        ({"max_constraint_violation": _up(1e-4)}, "max_constraint_violation"),
+        ({"stage1_max_residual_force_n": _up(100.0)}, "stage1_max_residual_force_n"),
+        ({"stage2_max_residual_force_n": _up(100.0)}, "stage2_max_residual_force_n"),
+        ({"stage1_max_residual_moment_nm": _up(50.0)}, "stage1_max_residual_moment_nm"),
+        ({"stage2_max_residual_moment_nm": _up(50.0)}, "stage2_max_residual_moment_nm"),
+        ({"min_activation": 0.009}, "min_activation"),
+        ({"min_activation": _up(0.05)}, "min_activation"),
+    ],
+)
+def test_policy_refuses_each_over_ceiling_value(bad: dict[str, Any], gate: str) -> None:
+    with pytest.raises(ContinuationContractError, match=gate):
+        replace(MeshContinuationPolicy(), **bad)
+
+
+def test_policy_admits_values_exactly_on_ceilings() -> None:
+    policy = MeshContinuationPolicy(
+        mesh_intervals=(15, 51),
+        max_total_iterations=3000,
+        max_total_wall_clock_s=3600.0,
+        max_constraint_violation=1e-4,
+        stage1_max_residual_force_n=100.0,
+        stage2_max_residual_force_n=100.0,
+        stage1_max_residual_moment_nm=50.0,
+        stage2_max_residual_moment_nm=50.0,
+        min_activation=0.05,
+    )
+    assert policy.max_total_iterations == 3000
+    assert policy.min_activation == 0.05
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"stage1_max_residual_force_n": 50.0, "stage2_max_residual_force_n": 99.0},
+        {"stage1_max_residual_moment_nm": 25.0, "stage2_max_residual_moment_nm": 40.0},
+    ],
+)
+def test_policy_refuses_stage2_cap_looser_than_stage1(bad: dict[str, Any]) -> None:
+    with pytest.raises(ContinuationContractError, match="residual caps"):
+        replace(MeshContinuationPolicy(), **bad)
+
+
+@pytest.mark.parametrize("bad", ["False", "True", 1, 0, 1.5, None, float("nan")])
+def test_rung_refuses_non_bool_converged(bad: Any) -> None:
+    with pytest.raises(ContinuationContractError, match="converged bool"):
+        MeshRungReceipt(15, bad, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+
+
+@pytest.mark.parametrize("bad", ["x_up", "Y_UP_RH", "", "z-up", "y_up"])
+def test_stage1_and_converter_refuse_wrong_frame_strings(bad: str) -> None:
+    with pytest.raises(ContinuationContractError, match="bad source_frame"):
+        _valid_stage1(source_frame=bad)
+    with pytest.raises(ContinuationContractError, match="bad source_frame"):
+        convert_kinematics_y_up_to_z_up(np.zeros((1, 3)), source_frame=bad)
+
+
+@pytest.mark.parametrize("bad", ["bogus", "spatial_root", "z_up", ""])
+def test_stage1_refuses_wrong_coordinate_semantics_string(bad: str) -> None:
+    with pytest.raises(ContinuationContractError, match="bad coordinate_semantics"):
+        _valid_stage1(coordinate_semantics=bad)
+
+
+def test_ledger_refuses_empty_rungs_typed() -> None:
+    with pytest.raises(StageHandoffConvergenceError, match="empty"):
+        validate_continuation_ledger((), policy=MeshContinuationPolicy())
+
+
+def _honest_bundle_kwargs() -> tuple[dict[str, Any], Any]:
+    honest = _build(_valid_stage1(tau_scale=5.0), _R_OK, _F_OK)
+    kw: dict[str, Any] = {
+        "mesh_intervals": honest.mesh_intervals,
+        "time_s": honest.time_s,
+        "q_seed_rad": honest.q_seed_rad,
+        "u_seed_rad_s": honest.u_seed_rad_s,
+        "excitation_seed": honest.excitation_seed,
+        "activation_seed": honest.activation_seed,
+        "reserve_torque_seed_nm": honest.reserve_torque_seed_nm,
+        "barbell_pos_z_up_m": honest.barbell_pos_z_up_m,
+        "cumulative_iterations": honest.cumulative_iterations,
+        "cumulative_wall_clock_s": honest.cumulative_wall_clock_s,
+        "frame_id": "z_up_rh",
+        "units": "SI",
+        "manuscript_label": "exploratory",
+    }
+    return kw, honest
+
+
+def _resealed(**bad: Any) -> Stage2HandoffBundle:
+    from src.shared.python.lifting.predictive_continuation_contract import (
+        _seal_payload,
+        _seal_sha256,
+    )
+
+    kw, _honest = _honest_bundle_kwargs()
+    kw.update(bad)
+    return Stage2HandoffBundle(**kw, handoff_sha256=_seal_sha256(_seal_payload(kw)))
+
+
+def test_forged_resealed_bundle_refuses_out_of_bounds_excitation() -> None:
+    excitation = np.array(_honest_bundle_kwargs()[1].excitation_seed, copy=True)
+    excitation[0, 0] = 5.0
+    with pytest.raises(ContinuationContractError, match="excitation_seed bounds"):
+        _resealed(excitation_seed=excitation)
+    assert verify_handoff_seal(_resealed()) is True
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("frame_id", "y_up_rh"),
+        ("frame_id", "validated"),
+        ("units", "imperial"),
+        ("manuscript_label", "validated"),
+    ],
+)
+def test_forged_resealed_bundle_refuses_broken_exploratory_lock(
+    field: str, bad_value: str
+) -> None:
+    with pytest.raises(ContinuationContractError, match="exploratory lock"):
+        _resealed(**{field: bad_value})
+
+
+@pytest.mark.parametrize("field", ["stage2_objective", "tracked_comparison_rmse_rad"])
+def test_bundle_refuses_set_comparison_fields(field: str) -> None:
+    _kw, honest = _honest_bundle_kwargs()
+    with pytest.raises(ContinuationContractError, match="exploratory lock"):
+        replace(honest, **{field: 1.0})

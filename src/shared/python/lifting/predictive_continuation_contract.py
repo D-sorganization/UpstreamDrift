@@ -280,7 +280,15 @@ def _require_valid_rung(rung: object) -> MeshRungReceipt:
 
 @dataclass(frozen=True, slots=True)
 class Stage1ConvergedTrajectory:
-    """Validated Stage-1 torque-driven trajectory ready for Stage-2 seeding."""
+    """Validated Stage-1 torque-driven trajectory ready for Stage-2 seeding.
+
+    ``spatial_root_6dof_prefix`` column layout: columns 0-2 are the root
+    force-like translation block and columns 3-5 are the root moment-like
+    rotation block, followed by intrinsic joint columns from column 6. Under
+    a ``y_up_rh`` source frame both root blocks rotate as plain 3-vectors
+    under ``ISB_Y_UP_TO_Z_UP_SO3``; the Stage-2 reserve caps key columns
+    0-2 to the force cap and columns 3-5 to the moment cap.
+    """
 
     time_s: np.ndarray
     q_rad: np.ndarray
