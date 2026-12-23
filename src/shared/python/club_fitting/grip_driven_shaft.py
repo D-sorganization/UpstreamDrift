@@ -91,6 +91,9 @@ class ShaftRun:
     ``impact_chain_club_m`` holds the chain joint centres then the tip site
     at impact, ``(n_links + 1, 3)`` in the rigid club-body frame (``None``
     when not recorded; see :mod:`shaft_shape`).
+    ``max_grip_deviation_m`` is the largest distance between the simulated
+    club-body origin and its prescribed position over the run (``None`` when
+    not recorded). The hands are prescribed, so anything but 0.0 is a defect.
     """
 
     times_s: np.ndarray
@@ -107,6 +110,7 @@ class ShaftRun:
     lie_delta_deg: np.ndarray
     repaired_times_s: np.ndarray
     impact_chain_club_m: np.ndarray | None = None
+    max_grip_deviation_m: float | None = None
 
     @property
     def head_speed_mps(self) -> np.ndarray:
@@ -232,7 +236,8 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv")
     }
     out |= {k: np.zeros((n, 3, 3)) for k in ("R_tip", "R_rigid")}
-    out |= {k: np.zeros(n) for k in ("face", "loft", "lie")}
+    out |= {k: np.zeros(n) for k in ("face", "loft", "lie", "grip_dev")}
+    club = int(m.jnt_bodyid[0])
     for i, t in enumerate(times):
         sim.set_state(t, qcs[i], vcs[i])
         mj.mj_kinematics(m, d)
@@ -243,7 +248,8 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         d.qpos[7:] = 0.0  # straight chain: the rigid club in the same motion
         mj.mj_kinematics(m, d)
         Rs = d.site_xmat[site].reshape(3, 3).copy()
-        Rm, _, vo, w, _, _ = sim.motion.state(t)
+        Rm, po, vo, w, _, _ = sim.motion.state(t)
+        out["grip_dev"][i] = np.linalg.norm(d.xpos[club] - po)
         out["defl"][i], out["R_tip"][i], out["R_rigid"][i] = (
             p - d.site_xpos[site],
             R,
@@ -348,4 +354,5 @@ def simulate_grip_driven_shaft(
         o["lie"],
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
+        float(np.max(o["grip_dev"])),
     )
