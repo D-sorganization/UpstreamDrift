@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,8 @@ import pytest
 # fmt: off
 from src.motion_capture.reconstruct.wp2_ik_bone_solver import (
     ADR0059_TRUNK_COUPLING, BoneSegmentConstraint, ConfidenceDomainContractError,
-    DegenerateBoneContractError, KeypointIkSolverInput, NumericHygieneContractError,
+    DegenerateBoneContractError, FitConvergenceError, KeypointIkSolverInput,
+    NumericHygieneContractError,
     RestrictedProvenanceError, TopologyShapeContractError, solve_keypoint_ik,
 )
 # fmt: on
@@ -52,6 +54,25 @@ def _synthetic_3d_fixture(frames: int = 3) -> tuple[np.ndarray, np.ndarray]:
     return pts, conf
 
 
+K_MAT = np.array([[900.0, 0.0, 640.0], [0.0, 900.0, 360.0], [0.0, 0.0, 1.0]])
+# World z_up_rh -> camera (x right, y down, z forward), camera looking along +X.
+EXTRINSICS = np.array(
+    [[0.0, -1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 1.2], [1.0, 0.0, 0.0, 3.0]]
+)
+
+
+def _project(pts: np.ndarray) -> np.ndarray:
+    cam = pts @ EXTRINSICS[:, :3].T + EXTRINSICS[:, 3]
+    return (cam @ K_MAT.T)[..., :2] / cam[..., 2:3]
+
+
+def _payload_2d(pts: np.ndarray, conf: np.ndarray) -> KeypointIkSolverInput:
+    # fmt: off
+    return KeypointIkSolverInput(_project(pts), conf, JOINTS, BONES, K_MAT, SRC,
+                                 camera_extrinsics=EXTRINSICS)
+    # fmt: on
+
+
 def test_rigid_bone_length_invariance_3d_and_2d_coupled_trunk() -> None:
     pts, conf = _synthetic_3d_fixture(frames=4)
     pts[1, JOINTS.index("left_wrist"), 0] += 0.09  # +15% detector depth stretch
@@ -76,11 +97,7 @@ def test_rigid_bone_length_invariance_3d_and_2d_coupled_trunk() -> None:
     # fmt: on
 
     k_mat = np.array([[900.0, 0.0, 640.0], [0.0, 900.0, 360.0], [0.0, 0.0, 1.0]])
-    cam = np.stack([pts[..., 1], -pts[..., 2] + 1.2, pts[..., 0] + 3.0], axis=-1)
-    uv = (cam @ k_mat.T)[..., :2] / cam[..., 2:3]
-    # fmt: off
-    sol2d = solve_keypoint_ik(KeypointIkSolverInput(uv, conf, JOINTS, BONES, k_mat, SRC))
-    # fmt: on
+    sol2d = solve_keypoint_ik(_payload_2d(pts, conf))
     assert sol2d.max_bone_drift_m <= 1e-9
 
 
@@ -156,3 +173,80 @@ def test_module_ast_contains_zero_assert_or_print() -> None:
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Call)
                 and isinstance(n.func, ast.Name) and n.func.id == "print"]
     # fmt: on
+
+
+def _yawed(degrees: float) -> tuple[np.ndarray, np.ndarray]:
+    a = np.radians(degrees)
+    # fmt: off
+    rot = np.array([[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0],
+                    [0.0, 0.0, 1.0]])
+    # fmt: on
+    pts, conf = _synthetic_3d_fixture(frames=1)
+    return pts @ rot.T, conf
+
+
+@pytest.mark.parametrize("dims", [3, 2])
+@pytest.mark.parametrize("degrees", [150.0, 180.0, -135.0])
+def test_fk_fits_observations_in_world_frame(degrees: float, dims: int) -> None:
+    """Off-axis headings need real optimisation; output stays z_up_rh."""
+    pts, conf = _yawed(degrees)
+    payload = (
+        _payload_2d(pts, conf)
+        if dims == 2
+        else KeypointIkSolverInput(pts, conf, JOINTS, BONES, None, SRC)
+    )
+    sol = solve_keypoint_ik(payload)
+    error = np.linalg.norm(sol.fk_positions_m - pts, axis=-1)
+    assert float(error.max()) < 0.03
+    assert sol.weighted_rms_residual < (1.0 if dims == 2 else 0.01)
+    np.testing.assert_allclose(sol.qpos[0, :3], pts[0, 0], atol=0.01)
+
+
+def test_unfittable_pose_raises_instead_of_returning() -> None:
+    pts, conf = _synthetic_3d_fixture(frames=2)
+    pts[1, JOINTS.index("right_wrist")] += [0.0, 0.0, 1.5]
+    with pytest.raises(FitConvergenceError, match="frame 1"):
+        solve_keypoint_ik(KeypointIkSolverInput(pts, conf, JOINTS, BONES, None, SRC))
+
+
+def test_receipt_covers_every_solver_input() -> None:
+    pts, conf = _synthetic_3d_fixture(frames=1)
+    base = KeypointIkSolverInput(pts, conf, JOINTS, BONES, None, SRC)
+    longer = (replace(BONES[0], length_m=0.11), *BONES[1:])
+    receipts = [
+        solve_keypoint_ik(base).receipt_sha256,
+        solve_keypoint_ik(replace(base, bone_constraints=longer)).receipt_sha256,
+        solve_keypoint_ik(base, min_conf=0.3).receipt_sha256,
+    ]
+    flat = _payload_2d(pts, conf)
+    # Sub-pixel intrinsic/extrinsic edits: same pixels, different declared camera.
+    shifted_k = K_MAT + np.diag([0.5, 0.5, 0.0])
+    shifted_ext = EXTRINSICS.copy()
+    shifted_ext[1, 3] += 0.001
+    receipts += [
+        solve_keypoint_ik(flat).receipt_sha256,
+        solve_keypoint_ik(
+            replace(flat, camera_intrinsics_px=shifted_k)
+        ).receipt_sha256,
+        solve_keypoint_ik(
+            replace(flat, camera_extrinsics=shifted_ext)
+        ).receipt_sha256,
+    ]
+    assert len(set(receipts)) == len(receipts)
+
+
+@pytest.mark.parametrize(
+    "extrinsics", [None, np.eye(4), np.diag([1.0, 1.0, -1.0, 0.0])[:3]]
+)
+def test_2d_requires_a_proper_world_to_camera_transform(extrinsics) -> None:
+    pts, conf = _synthetic_3d_fixture(frames=1)
+    payload = replace(_payload_2d(pts, conf), camera_extrinsics=extrinsics)
+    with pytest.raises(TopologyShapeContractError):
+        solve_keypoint_ik(payload)
+
+
+def test_pelvis_outside_world_volume_is_a_contract_error() -> None:
+    pts, conf = _synthetic_3d_fixture(frames=1)
+    payload = KeypointIkSolverInput(pts + 25.0, conf, JOINTS, BONES, None, SRC)
+    with pytest.raises(TopologyShapeContractError):
+        solve_keypoint_ik(payload)

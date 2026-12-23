@@ -14,6 +14,9 @@ quarantined (below ``min_conf``, 0.50 core floor, or NaN) landmarks never pull
 the root pose. Guards are explicit ``if ... raise`` (DBC-IKS-01..05 typed
 errors) surviving ``python -O``; DBC-IKS-06 postconditions recompute rigidity,
 unit quaternions, coupling and bounds, and a forged solution cannot pass.
+2-D input needs world->camera extrinsics ``[R|t]`` so qpos stays ``z_up_rh``.
+The root is solved from several yaw starts, and a frame whose weighted RMS stays
+above the gate raises instead of returning a wrong pose.
 Outputs badge ``model_scenario`` (ADR 0041): an IK seed, not a measurement.
 Callers' buffers are never mutated.
 """
@@ -44,6 +47,8 @@ MIN_BONE_LEN_M, MAX_BONE_LEN_M = 1e-6, 1.30
 MAX_ROOT_REACH_M, MIN_CHEIRALITY_Z_M = 2.50, 0.20
 MAX_BONE_DRIFT_M, MAX_QUAT_NORM_ERR, COUPLING_TOL = 1e-9, 1e-12, 1e-12
 LAMBDA_REG, NFEV, DEFAULT_MIN_CONF = 1e-3, 300, 0.25
+MAX_FIT_RMS_M, MAX_FIT_RMS_PX, ROTATION_TOL = 0.10, 30.0, 1e-6
+ROOT_YAW_STARTS = (0.0, math.pi / 2, math.pi, -math.pi / 2)
 # fmt: off
 _EDGE_DEFS: dict[str, tuple[str, tuple[float, float, float]]] = {
     "left_hip": ("pelvis", (0.0, 1.0, 0.0)), "right_hip": ("pelvis", (0.0, -1.0, 0.0)),
@@ -60,6 +65,7 @@ IS_CORE = np.array([n in CORE_ANCHORS for n in REQUIRED_JOINTS])
 _IDX = {name: i for i, name in enumerate(REQUIRED_JOINTS)}
 _BND_LO, _BND_HI = np.full(NVARS, -math.pi), np.full(NVARS, math.pi)
 _BND_LO[:3], _BND_HI[:3] = -20.0, 20.0
+_BND_LO[5], _BND_HI[5] = -2.0 * math.pi, 2.0 * math.pi  # root yaw: no seam at pi
 
 
 class KeypointIkSolverContractError(ValueError):
@@ -74,6 +80,7 @@ class DegenerateBoneContractError(KeypointIkSolverContractError): ...
 class RestrictedProvenanceError(KeypointIkSolverContractError): ...
 class BoneLengthInvarianceError(KeypointIkSolverContractError): ...
 class CoupledTrunkContractError(KeypointIkSolverContractError): ...
+class FitConvergenceError(KeypointIkSolverContractError): ...
 # fmt: on
 
 
@@ -98,6 +105,7 @@ class KeypointIkSolverInput:
     camera_intrinsics_px: npt.ArrayLike | None
     source_model_id: str
     tier: str = WP2_TIER
+    camera_extrinsics: npt.ArrayLike | None = None  # (3, 4) world->camera [R|t]
 
 
 @dataclass(frozen=True)
@@ -114,7 +122,7 @@ class KeypointIkSolution:
 
 
 _Cons = tuple[BoneSegmentConstraint, ...]
-_Parsed = tuple[tuple[str, ...], Array, Array, int, Array, _Cons, Array, Array]
+_Parsed = tuple[tuple[str, ...], Array, Array, int, Array, Array, _Cons, Array, Array]
 _BOOLS, _NUMS = (bool, np.bool_), (int, float, np.number)
 
 
@@ -269,12 +277,34 @@ def _require_intrinsics(kmat_raw: object, d: int) -> Array:
     return kmat
 
 
+def _require_extrinsics(ext_raw: object, d: int) -> Array:
+    """World->camera ``[R|t]``; required for 2-D so qpos is never camera-framed."""
+    if d == 3:
+        if ext_raw is not None:
+            raise TopologyShapeContractError("3-D keypoints must already be z_up_rh")
+        return np.eye(3, 4)
+    if ext_raw is None:
+        raise TopologyShapeContractError("extrinsics required for 2-D input")
+    raw = np.asarray(ext_raw)
+    _kind_ok(raw, "camera_extrinsics")
+    if raw.shape != (3, 4):
+        raise TopologyShapeContractError("camera_extrinsics must be (3, 4)")
+    ext = np.array(raw, dtype=np.float64)
+    if not np.all(np.isfinite(ext)):
+        raise NumericHygieneContractError("camera_extrinsics must be finite")
+    rot = ext[:, :3]
+    ortho = np.allclose(rot @ rot.T, np.eye(3), atol=ROTATION_TOL)
+    if not ortho or np.linalg.det(rot) <= 0.0:
+        raise TopologyShapeContractError("extrinsics rotation must be proper")
+    return ext
+
+
 def _prepare(payload: KeypointIkSolverInput, min_conf: float) -> _Parsed:
     """DBC-IKS-01..05 require phase; returns canonical-order solver state."""
-    src = payload.source_model_id
     # fmt: off
     if not isinstance(payload, KeypointIkSolverInput):
         raise KeypointIkSolverContractError("payload must be a KeypointIkSolverInput")
+    src = payload.source_model_id
     if not isinstance(src, str) or not src.strip():
         raise RestrictedProvenanceError("source_model_id must be a non-empty str")
     if hits := sorted(restricted_token_hits(src)):
@@ -295,6 +325,7 @@ def _prepare(payload: KeypointIkSolverInput, min_conf: float) -> _Parsed:
         raise TopologyShapeContractError("keypoints/confidence must be (T, J, .)")
     d = int(kp_raw.shape[2])
     kmat = _require_intrinsics(payload.camera_intrinsics_px, d)
+    ext = _require_extrinsics(payload.camera_extrinsics, d)
     perm = np.array([names.index(n) for n in REQUIRED_JOINTS])
     kp = np.array(kp_raw[:, perm], dtype=np.float64)
     conf = np.array(conf_raw[:, perm], dtype=np.float64)
@@ -319,8 +350,10 @@ def _prepare(payload: KeypointIkSolverInput, min_conf: float) -> _Parsed:
             raise DegenerateBoneContractError("observed parent-child bone collapsed")
         if np.any(reach[active] > MAX_ROOT_REACH_M):
             raise DegenerateBoneContractError("landmark exceeds the pelvis reach")
+        if np.any(np.abs(kp[:, 0]) > _BND_HI[:3]):
+            raise TopologyShapeContractError("pelvis outside the +-20 m world volume")
         # fmt: on
-    return REQUIRED_JOINTS, kp, conf, d, kmat, cons, active, w
+    return REQUIRED_JOINTS, kp, conf, d, kmat, ext, cons, active, w
 
 
 def validate_keypoint_ik_input(
@@ -336,12 +369,14 @@ def solve_keypoint_ik(
     """Solve the WP-2 seam: permissive keypoints -> rigid coupled qpos.
 
     Precondition: DBC-IKS-01..05 pass (:func:`validate_keypoint_ik_input`).
+    Raises :class:`FitConvergenceError` when a frame's weighted RMS exceeds
+    ``0.10 m`` (D=3) or ``30 px`` (D=2).
     Postconditions (DBC-IKS-06): ``max_bone_drift_m <= 1e-9``, unit root
     quaternions with ``q_w >= 0``, ``qpos[7:13] == qpos[13:16] @ C.T`` within
     ``1e-12``, solved angles inside the declared bounds and, for D=2,
     cheirality ``Z >= 0.20 m``; the badge is ``model_scenario``.
     """
-    names, kp, conf, d, kmat, cons, active, w = _prepare(payload, min_conf)
+    names, kp, conf, d, kmat, ext, cons, active, w = _prepare(payload, min_conf)
     lengths = {c.child_joint: float(c.length_m) for c in cons}
     depth0 = 3.0
     if d == 2:
@@ -364,25 +399,37 @@ def solve_keypoint_ik(
         v[free] = out.x
         return v
 
+    def to_cam(pos: Array) -> Array:
+        return pos @ ext[:, :3].T + ext[:, 3]
+
     def resid(obs: Array, sw: Array, v: Array) -> Array:
         pos = _fk_frame(v, lengths)
         if d == 3:
             return np.nan_to_num((pos - obs) * sw[:, None]).ravel()
-        z = np.where(np.abs(pos[:, 2]) < 1e-3, 1e-3, pos[:, 2])
-        uv = (pos @ kmat.T)[:, :2] / z[:, None]
+        cam = to_cam(pos)
+        z = np.where(np.abs(cam[:, 2]) < 1e-3, 1e-3, cam[:, 2])
+        uv = (cam @ kmat.T)[:, :2] / z[:, None]
         r = np.clip((uv - obs) * sw[:, None], -1e6, 1e6)
         return np.nan_to_num(r).ravel()
 
     def solve_frame(obs: Array, sw: Array) -> Array:
-        x: Array = np.zeros(NVARS)
         pel = obs[0]
         if d == 2:
             xy = (pel[:2] - kmat[:2, 2]) * depth0 / np.diag(kmat)[:2]
-            pel = np.append(xy, depth0)
-        x[0:3] = pel
-        x = fit(x, np.arange(0, 9), lambda v: resid(obs, sw * IS_CORE, v))
-        x = fit(x, np.arange(9, NVARS), lambda v: resid(obs, sw, v))
-        return x
+            pel = (np.append(xy, depth0) - ext[:, 3]) @ ext[:, :3]
+            pel = np.clip(pel, _BND_LO[:3], _BND_HI[:3])
+        core_sw = sw * IS_CORE
+
+        def core_fit(yaw: float) -> Array:
+            x0: Array = np.zeros(NVARS)
+            x0[0:3], x0[5] = pel, yaw
+            return fit(x0, np.arange(0, 9), lambda v: resid(obs, core_sw, v))
+
+        x = min(
+            (core_fit(yaw) for yaw in ROOT_YAW_STARTS),
+            key=lambda v: float(np.sum(resid(obs, core_sw, v) ** 2)),
+        )
+        return fit(x, np.arange(9, NVARS), lambda v: resid(obs, sw, v))
 
     qpos = np.zeros((kp.shape[0], NQ))
     fk = np.zeros((kp.shape[0], len(names), 3))
@@ -404,16 +451,29 @@ def solve_keypoint_ik(
     if (c6 > COUPLING_TOL or np.any(np.abs(qpos[:, 9:]) > math.pi)
             or not bool(np.all(np.isfinite(qpos)))):
         raise CoupledTrunkContractError("solved qpos left the bounded coupled set")
-    if d == 2 and np.any(fk[active, 2] < MIN_CHEIRALITY_Z_M):
+    cam = to_cam(fk)
+    if d == 2 and np.any(cam[active, 2] < MIN_CHEIRALITY_Z_M):
         raise DegenerateBoneContractError("active landmark closer than 0.20 m")
     # fmt: on
-    proj = fk if d == 3 else (fk @ kmat.T)[..., :2] / fk[..., 2:3]
+    proj = fk if d == 3 else (cam @ kmat.T)[..., :2] / cam[..., 2:3]
     sq = np.sum((proj - kp) ** 2, axis=-1)
-    rms = float(np.sqrt(np.sum(sq[active] * w[active]) / np.sum(w[active])))
+    weighted = np.where(active, sq, 0.0) * w
+    frame_rms = np.sqrt(np.sum(weighted, axis=1) / np.sum(w, axis=1))
+    limit = MAX_FIT_RMS_M if d == 3 else MAX_FIT_RMS_PX
+    if np.any(frame_rms > limit):
+        worst = int(np.argmax(frame_rms))
+        raise FitConvergenceError(f"frame {worst} RMS {frame_rms[worst]:.3g} > {limit}")
+    rms = float(np.sqrt(np.sum(weighted) / np.sum(w)))
     head = f"{payload.tier}|{payload.source_model_id}|{names}|{kp.shape}"
     digest = hashlib.sha256(head.encode("utf-8"))
     digest.update(np.ascontiguousarray(kp).tobytes())
     digest.update(np.ascontiguousarray(conf).tobytes())
+    bones = sorted(
+        (c.segment_name, c.parent_joint, c.child_joint, float(c.length_m)) for c in cons
+    )
+    digest.update(f"|{bones}|{float(min_conf)}".encode())
+    digest.update(np.ascontiguousarray(kmat).tobytes())
+    digest.update(np.ascontiguousarray(ext).tobytes())
 
     def ro(arr: np.ndarray) -> np.ndarray:
         out = np.array(arr, copy=True)
