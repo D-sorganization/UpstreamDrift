@@ -292,6 +292,10 @@ Catalogue status.
 
 A not-implemented or unavailable arm returns its reason and no numbers; the
 campaign lists it under `not_attempted` and excludes it from the failure rate.
+S10 stays unavailable although a chain shaft model now exists
+(`motion_matching/club_shaft_chain.py`, #12686): both catalogue representations
+carry a rigid club, and no flexural phase, matching rule or cost is defined for
+the chain club.
 
 Declared choices (ambiguities resolved conservatively).
 
@@ -333,6 +337,20 @@ Declared choices (ambiguities resolved conservatively).
   The served section also checks the hold-out against the ranking it is served
   with: a pair no prior ranks in that order, a ranked pair left out, or a ranked
   arm the check never mentions is named in `reason` and is never `stable`.
+- Prior-independent arms. The S8 `speed_cases` carry their own noise model, so an
+  S8 arm never sees an alternative prior. It is listed in `prior_independent`
+  with the reason, a pair that contains it is never a reversal (`PriorRanking`
+  refuses one), and a ranking that includes it is not `stable`, because that arm
+  was not tested. No per-prior speed cases are invented.
+- Uncertainty in the served body. Each hold-out pair carries `paired_sd_diff_ci`
+  and `holdout_sd_diff_ci` (percentile bootstrap) and each arm its Wilson
+  interval in `failure_rate_cis`, all at `ci_level`. An interval that was not
+  supplied is `null`. A non-finite or reversed interval, one that misses its
+  estimate, or one that contradicts the pair's verdict raises `ValueError`.
+- Variance budget. `variance_budget_by_prior` gives, per prior, the shares of the
+  face-angle variance of every arm by input class (they sum to one within 1e-9).
+  An arm without a budget (not evaluated, or S8, whose front reports the total
+  variance only) has `fractions: null` and a `reason`.
 
 Fixtures used in the tests (invented demonstrations, none a golfer measurement):
 the NSX-92 pendulum for S1/S5/S8, the NSX-93 double integrator for S2/S3/S7 and

@@ -7,7 +7,9 @@ together with the ways it can fail:
   context (a *prior* is a full :class:`~.strategy_arms.ComparisonContext`: other
   noise amplitudes, mechanisms declared or not, a different baseline swing) and
   lists every pair of arms whose order flips between two priors as a
-  :class:`Reversal`.  Nothing is averaged away: a flip is a finding.
+  :class:`Reversal`.  Nothing is averaged away: a flip is a finding.  An arm on
+  fixed cases (S8) never sees the alternative prior, so a flip against it is not
+  evidence: it is named in :attr:`PriorRanking.prior_independent` instead.
 * :func:`heldout_stability` re-checks the linear ranking against the NSX-91
   paired Monte Carlo campaign run on independent hold-out seeds, using the
   campaign machinery (:func:`~.paired_monte_carlo.run_campaign`,
@@ -26,8 +28,9 @@ Non-claim: conditional on the declared priors; not coaching advice.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -42,7 +45,11 @@ from src.shared.python.loop_nullspace.paired_statistics import (
     compare_strategies,
     holdout_consistent,
 )
-from src.shared.python.loop_nullspace.strategy_arms import ArmSpec, ComparisonContext
+from src.shared.python.loop_nullspace.strategy_arms import (
+    ArmResult,
+    ArmSpec,
+    ComparisonContext,
+)
 from src.shared.python.loop_nullspace.strategy_campaign import (
     ComparisonMode,
     ComparisonReport,
@@ -62,6 +69,11 @@ __all__ = [
     "heldout_stability",
     "rank_under_priors",
 ]
+
+Interval = tuple[float, float]
+_CI_LEVEL = 0.95
+# Wilson bounds equal the rate at 0 and 1 only up to round-off
+_RATE_ATOL = 1e-12
 
 
 @dataclass(frozen=True)
@@ -89,11 +101,34 @@ def _ranked_labels(report: ComparisonReport) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class PriorRanking:
-    """One report per prior and the reversals between them."""
+    """One report per prior and the reversals between them.
+
+    Invariant (``ValueError``): no reversal names a prior-independent arm.
+    """
 
     reports: dict[str, ComparisonReport]
     reversals: tuple[Reversal, ...]
     non_claim: str = NON_CLAIM
+
+    def __post_init__(self) -> None:
+        fixed = {arm.label for arm in self.prior_independent}
+        for rev in self.reversals:
+            named = fixed & {rev.better_in_first, rev.better_in_second}
+            if named:
+                raise ValueError(
+                    f"prior-independent arms cannot reverse: {sorted(named)}"
+                )
+
+    @property
+    def prior_independent(self) -> tuple[ArmResult, ...]:
+        """Attempted arms that never saw the priors, one per label."""
+        arms = {
+            row.arm.label: row.arm
+            for rep in self.reports.values()
+            for row in rep.rows
+            if row.arm.prior_independent and row.arm.status.attempted
+        }
+        return tuple(arms.values())
 
     @property
     def membership_changes(self) -> tuple[MembershipChange, ...]:
@@ -112,13 +147,23 @@ class PriorRanking:
 
     @property
     def stable(self) -> bool:
-        """Every prior ranks the same two or more arms and no pair changes order."""
+        """Every prior ranks the same two or more arms and no pair changes order.
+
+        A ranked prior-independent arm was not tested, so it is never ``stable``.
+        """
+        fixed = {arm.label for arm in self.prior_independent}
         return (
             bool(self.reports)
             and not self.reversals
+            and not any(fixed & {*_ranked_labels(r)} for r in self.reports.values())
             and not self.membership_changes
             and all(len(_ranked_labels(rep)) >= 2 for rep in self.reports.values())
         )
+
+
+def _testable_ranks(report: ComparisonReport) -> dict[str, int | None]:
+    """Ranks of the arms that saw the prior of ``report``."""
+    return {r.arm.label: r.rank for r in report.ranked if not r.arm.prior_independent}
 
 
 def _reversals(reports: Mapping[str, ComparisonReport]) -> tuple[Reversal, ...]:
@@ -126,9 +171,8 @@ def _reversals(reports: Mapping[str, ComparisonReport]) -> tuple[Reversal, ...]:
     names = list(reports)
     for i, first in enumerate(names):
         for second in names[i + 1 :]:
-            a, b = reports[first], reports[second]
-            rank_a = {r.arm.label: r.rank for r in a.ranked}
-            rank_b = {r.arm.label: r.rank for r in b.ranked}
+            rank_a = _testable_ranks(reports[first])
+            rank_b = _testable_ranks(reports[second])
             shared = [lab for lab in rank_a if lab in rank_b]
             for j, x in enumerate(shared):
                 for y in shared[j + 1 :]:
@@ -151,7 +195,8 @@ def rank_under_priors(
     Preconditions (``ValueError``): at least two priors.  ``settings`` defaults to
     each prior's own clubhead speed (matched effort needs explicit settings).
     Postcondition: ``reversals`` contains every pair ranked in both of two priors
-    whose strict order is opposite (ties are not reversals).
+    whose strict order is opposite (ties are not reversals), except pairs with a
+    prior-independent arm, which was not tested under the alternative prior.
     """
     if len(priors) < 2:
         raise ValueError("rank_under_priors needs at least two priors")
@@ -172,12 +217,29 @@ class StabilityStatus(str, Enum):
     REVERSED = "reversed"
 
 
+def _check_interval(name: str, interval: Interval, value: float, atol: float) -> None:
+    """``ValueError`` unless finite, ordered and containing its estimate."""
+    if len(interval) != 2:
+        raise ValueError(f"{name} needs two bounds, got {interval!r}")
+    low, high = interval
+    if not (math.isfinite(low) and math.isfinite(high)):
+        raise ValueError(f"{name} must be finite, got {interval!r}")
+    if low > high:
+        raise ValueError(f"{name} must be ordered, got {interval!r}")
+    if not low - atol <= value <= high + atol:
+        raise ValueError(f"{name} {interval!r} must contain its estimate {value!r}")
+
+
 @dataclass(frozen=True)
 class PairCheck:
     """``better`` is ranked above ``worse`` by the linear model.
 
     ``*_sd_diff`` is ``SD(better) - SD(worse)`` of the Monte Carlo outcome (the
-    linear order predicts it negative) on the paired and the hold-out seed sets.
+    linear order predicts it negative) on the paired and the hold-out seed sets;
+    ``*_sd_diff_ci`` is its bootstrap interval, ``None`` when not supplied.
+
+    Invariants (``ValueError``): an interval is finite, ordered and contains its
+    estimate; a decisive ``status`` has a hold-out interval on its side of zero.
     """
 
     better: str
@@ -186,6 +248,27 @@ class PairCheck:
     holdout_sd_diff: float | None
     holdout_agrees: bool
     status: StabilityStatus
+    paired_sd_diff_ci: Interval | None = None
+    holdout_sd_diff_ci: Interval | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("paired_sd_diff", "holdout_sd_diff"):
+            value, interval = getattr(self, name), getattr(self, f"{name}_ci")
+            if interval is None:
+                continue
+            if value is None:
+                raise ValueError(f"{name}_ci is given without an estimate")
+            _check_interval(f"{name}_ci", interval, value, 0.0)
+        if self.holdout_sd_diff_ci is None:
+            return
+        low, high = self.holdout_sd_diff_ci
+        if (self.status is StabilityStatus.CONFIRMED and not high < 0.0) or (
+            self.status is StabilityStatus.REVERSED and not low > 0.0
+        ):
+            raise ValueError(
+                f"a {self.status.value} pair needs a hold-out interval that "
+                f"excludes zero on its side, got {self.holdout_sd_diff_ci!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -193,6 +276,11 @@ class HeldOutCheck:
     """Pair checks, per-arm hold-out failure rates and the campaign flags.
 
     ``unchecked`` names the ranked arms that had no Monte Carlo strategy.
+    ``failure_rate_cis`` holds the Wilson interval of each rate, and ``ci_level``
+    is the confidence level of every interval of the check (pairs included).
+
+    Invariants (``ValueError``): each rate interval belongs to a reported rate, is
+    finite, ordered, within [0, 1] and contains it; ``ci_level`` is in (0, 1).
     """
 
     outcome: str
@@ -201,6 +289,19 @@ class HeldOutCheck:
     flags: tuple[str, ...]
     non_claim: str = NON_CLAIM
     unchecked: tuple[str, ...] = ()
+    failure_rate_cis: dict[str, Interval] = field(default_factory=dict)
+    ci_level: float | None = None
+
+    def __post_init__(self) -> None:
+        for label, interval in self.failure_rate_cis.items():
+            if label not in self.failure_rates:
+                raise ValueError(f"failure-rate interval of unknown arm {label!r}")
+            name = f"failure-rate interval of {label!r}"
+            _check_interval(name, interval, self.failure_rates[label], _RATE_ATOL)
+            if interval[0] < 0.0 or interval[1] > 1.0:
+                raise ValueError(f"{name} must lie in [0, 1], got {interval!r}")
+        if self.ci_level is not None and not 0.0 < self.ci_level < 1.0:
+            raise ValueError(f"ci_level must be in (0, 1), got {self.ci_level}")
 
     @property
     def reversals(self) -> tuple[PairCheck, ...]:
@@ -249,6 +350,8 @@ def _check_pair(
         None if second is None else second.sd_diff,
         bool(agrees),
         status,
+        paired_sd_diff_ci=None if first is None else first.sd_diff_ci,
+        holdout_sd_diff_ci=None if second is None else second.sd_diff_ci,
     )
 
 
@@ -271,7 +374,8 @@ def heldout_stability(
     Preconditions (``ValueError``): two or more ranked arms with a strategy, each
     ``Strategy.name`` equal to its label, ``outcome`` a channel of ``spec``.
     Postconditions: every pair of differently ranked checked arms is reported,
-    reversals included; the per-arm failure rate is the hold-out tally.
+    reversals included; the per-arm failure rate and its Wilson interval are the
+    hold-out tally; every interval has the level ``ci_level``.
     """
     names = [r.arm.label for r in report.ranked if r.arm.label in strategies]
     ranks = {r.arm.label: r.rank for r in report.ranked}
@@ -287,17 +391,20 @@ def heldout_stability(
     if outcome not in [o.name for o in spec.outcomes]:
         raise ValueError(f"unknown outcome {outcome!r}")
     camp = run_campaign(spec, [strategies[n] for n in names])
-    kw = {"n_boot": n_boot, "seed": seed}
+    kw = {"n_boot": n_boot, "seed": seed, "ci_level": _CI_LEVEL}
     pairs = tuple(
         _check_pair(spec, camp, better, worse, outcome, **kw)
         for i, better in enumerate(names)
         for worse in names[i + 1 :]
         if ranks[better] != ranks[worse]
     )
+    tallies = {n: tally(camp.holdout.records[n], _CI_LEVEL) for n in names}
     return HeldOutCheck(
         outcome=outcome,
         pairs=pairs,
-        failure_rates={n: tally(camp.holdout.records[n]).failure_rate for n in names},
+        failure_rates={n: t.failure_rate for n, t in tallies.items()},
         flags=camp.flags,
         unchecked=tuple(n for n in _ranked_labels(report) if n not in strategies),
+        failure_rate_cis={n: t.failure_rate_ci for n, t in tallies.items()},
+        ci_level=_CI_LEVEL,
     )

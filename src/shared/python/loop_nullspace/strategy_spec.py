@@ -98,9 +98,10 @@ class Availability(str, Enum):
 class ModelClass(str, Enum):
     """Model classes a strategy can be represented on.
 
-    A flexible-shaft class is deliberately absent: the stack has no flexible
-    shaft model, which is exactly why S10 is ``UNAVAILABLE`` rather than
-    estimated.
+    A flexible-shaft class is deliberately absent.  The classes below carry a
+    rigid club, on which S10 is ``UNAVAILABLE``.  A chain shaft model exists
+    (``motion_matching.club_shaft_chain``, #12686), but no flexural phase,
+    matching rule or cost is defined for it here, so S10 is not estimated.
     """
 
     RIGID_JOINT_TORQUE = "rigid_joint_torque"

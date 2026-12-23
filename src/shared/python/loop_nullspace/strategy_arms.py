@@ -34,6 +34,10 @@ from src.shared.python.loop_nullspace.noise_aware_model import NoiseAwareModel
 from src.shared.python.loop_nullspace.strategy_spec import NON_CLAIM, StrategyId
 from src.shared.python.loop_nullspace.variance_records import VarianceDeclaration
 
+# S8 speed cases carry their own feasible sets and noise model, so the arm never
+# sees the disturbance model of the context it is evaluated in.
+_FIXED_CASE_STRATEGIES = frozenset({StrategyId.S8})
+
 __all__ = [
     "AllocationContext",
     "ArmResult",
@@ -231,6 +235,11 @@ class ArmResult:
     diagnostics: Mapping[str, float] = field(default_factory=dict)
     record: QuantityRecord | None = None
     non_claim: str = NON_CLAIM
+
+    @property
+    def prior_independent(self) -> bool:
+        """The arm runs on fixed cases, not on the model of the prior context."""
+        return self.strategy in _FIXED_CASE_STRATEGIES
 
     @property
     def ratio(self) -> float:
