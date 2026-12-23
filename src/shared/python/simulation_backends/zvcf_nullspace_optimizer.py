@@ -191,13 +191,13 @@ def _box_qp(
     g: np.ndarray,
     a_eq: np.ndarray,
     c: np.ndarray,
-    lb: np.ndarray,
-    ub: np.ndarray,
+    bounds: tuple[np.ndarray, np.ndarray],
     x0: np.ndarray,
     *,
     max_iter: int | None = None,
     scale: float = 0.0,
 ) -> tuple[np.ndarray, int]:
+    lb, ub = bounds
     a_in, b_in = np.vstack([-c, c]), np.concatenate([-lb, ub])
     nd, neq, m = q.shape[0], a_eq.shape[0], a_in.shape[0]
     x, ops = x0.copy(), 0
@@ -218,7 +218,7 @@ def _box_qp(
         d, mu = sol[:nd], sol[nd + neq :]
         if float(np.max(np.abs(d))) <= 1e-12 * max(scale, _mag(x, x0, lb, ub)):
             if not w or float(np.min(mu)) >= -1e-10 * _mag(g, q @ x):
-                _check_kkt(q, g, a_eq, a_c, (a_in, b_in), x, x0, sol[nd:], scale)
+                _check_kkt(q, g, a_eq, a_c, (a_in, b_in), (x, x0), sol[nd:], scale)
                 return x, ops
             w.pop(int(np.argmin(mu)))
             continue
@@ -244,13 +244,13 @@ def _check_kkt(
     a_eq: np.ndarray,
     a_c: np.ndarray,
     ineq: tuple[np.ndarray, np.ndarray],
-    x: np.ndarray,
-    x0: np.ndarray,
+    iterate: tuple[np.ndarray, np.ndarray],
     lam: np.ndarray,
     scale: float = 0.0,
 ) -> None:
     """Fail closed unless ``x`` is box-feasible, equality-preserving and stationary."""
     a_in, b_in = ineq
+    x, x0 = iterate
     if float(np.max(a_in @ x - b_in)) > 1e-9 * max(scale, _mag(b_in, a_in @ x)):
         raise ZvcfSolverConvergenceError("Active-set result violates the box")
     if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > 1e-9 * _mag(
@@ -260,6 +260,25 @@ def _check_kkt(
     stationarity = float(np.max(np.abs(q @ x + g + a_c.T @ lam), initial=0.0))
     if stationarity > 1e-8 * _mag(g, q @ x, a_c.T @ lam):
         raise ZvcfSolverConvergenceError(f"KKT stationarity residual {stationarity}")
+
+
+def _pinned_coords(
+    basis: ZvcfNullspaceBasis, a_zvcf: np.ndarray, tp: np.ndarray, pin: np.ndarray
+) -> np.ndarray | None:
+    """Project the single torque of a fully pinned box onto the null space.
+
+    Feasibility is a projection, not an iterative search, so the outcome does
+    not depend on the null basis LAPACK returned. Returns ``None`` when the
+    projection misses the pin; raises if the pin violates the ZVCF equality.
+    """
+    recon = basis.a_op @ pin
+    if float(np.max(np.abs(recon - a_zvcf))) > 1e-10 * _mag(recon, a_zvcf):
+        raise ZvcfInfeasibleBoundsError("Pinned torque violates the ZVCF equality")
+    n = basis.null_basis
+    z = n.T @ (pin - tp)
+    if float(np.max(np.abs(tp + n @ z - pin))) <= 1e-11 * _mag(pin, tp):
+        return z
+    return None
 
 
 def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
@@ -296,32 +315,21 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
         utol = 1e-12 * _mag(tu, tmin, tmax)
         if np.all(tu >= tmin - utol) and np.all(tu <= tmax + utol):
             z_opt, active = z_u, False
-        elif np.array_equal(tmin, tmax):
-            # A fully pinned box admits exactly one candidate torque, so
-            # feasibility is a projection, not an iterative search: its
-            # outcome must not depend on the null basis LAPACK returned.
-            recon_c = basis.a_op @ tmin
-            if float(np.max(np.abs(recon_c - a_zvcf))) > 1e-10 * _mag(recon_c, a_zvcf):
-                raise ZvcfInfeasibleBoundsError(
-                    "Pinned torque violates the ZVCF equality"
-                )
-            z_c = n.T @ (tmin - tp)
-            if float(np.max(np.abs(tp + n @ z_c - tmin))) <= 1e-11 * _mag(tmin, tp):
-                z_opt, active = z_c, True
+        else:
+            z_pin = (
+                _pinned_coords(basis, a_zvcf, tp, tmin)
+                if np.array_equal(tmin, tmax)
+                else None
+            )
+            if z_pin is not None:
+                z_opt, active = z_pin, True
             else:
                 lb, ub = tmin - tp, tmax - tp
                 z0 = _find_z(n, lb, ub, z_u)
                 z_opt, a_ops = _box_qp(
-                    qz, gz, np.zeros((0, k)), n, lb, ub, z0, scale=_mag(z_u)
+                    qz, gz, np.zeros((0, k)), n, (lb, ub), z0, scale=_mag(z_u)
                 )
                 ops, active = ops + a_ops, True
-        else:
-            lb, ub = tmin - tp, tmax - tp
-            z0 = _find_z(n, lb, ub, z_u)
-            z_opt, a_ops = _box_qp(
-                qz, gz, np.zeros((0, k)), n, lb, ub, z0, scale=_mag(z_u)
-            )
-            ops, active = ops + a_ops, True
         tau_opt = np.array(tp + n @ z_opt, copy=True)
     df = tau_opt - tpr
     obj = float(0.5 * (df @ w @ df))
@@ -359,7 +367,7 @@ def benchmark_nullspace_vs_full_solver(
         a_eq = np.diag(sv[:r]) @ vt[:r] if r > 0 else np.zeros((0, nu))
         t1 = time.perf_counter()
         x0 = _cold_start(problem, basis, tmin, tmax)
-        tau_f, f_ops = _box_qp(w, -w @ tpr, a_eq, np.eye(nu), tmin, tmax, x0)
+        tau_f, f_ops = _box_qp(w, -w @ tpr, a_eq, np.eye(nu), (tmin, tmax), x0)
         ft.append(time.perf_counter() - t1)
     obj = lambda t: float(0.5 * ((t - tpr) @ w @ (t - tpr)))  # noqa: E731
     obj_f = obj(tau_f)

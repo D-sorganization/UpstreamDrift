@@ -143,7 +143,7 @@ def test_t7_benchmark_reference_is_cold_started_and_catches_a_noop(
 
     def noop_full_solve(*args: np.ndarray, **kw: object) -> tuple[np.ndarray, int]:
         if args[2].shape[0] > 0:  # the full-nu solve carries the ZVCF equality rows
-            return np.array(args[6], copy=True), 0
+            return np.array(args[5], copy=True), 0
         return real_box_qp(*args, **kw)  # type: ignore[arg-type]
 
     monkeypatch.setattr(zno, "_box_qp", noop_full_solve)
@@ -158,8 +158,8 @@ def test_t8_active_set_budget_exhaustion_fails_closed() -> None:
     z0 = zno._find_z(n, lb, ub, np.zeros(3))
     q, g = n.T @ n, n.T @ _TP
     with pytest.raises(ZvcfSolverConvergenceError):
-        zno._box_qp(q, g, np.zeros((0, 3)), n, lb, ub, z0, max_iter=1)
-    z_opt, _ = zno._box_qp(q, g, np.zeros((0, 3)), n, lb, ub, z0)
+        zno._box_qp(q, g, np.zeros((0, 3)), n, (lb, ub), z0, max_iter=1)
+    z_opt, _ = zno._box_qp(q, g, np.zeros((0, 3)), n, (lb, ub), z0)
     assert np.all(n @ z_opt >= lb - 1e-9) and np.all(n @ z_opt <= ub + 1e-9)
 
 
@@ -206,8 +206,7 @@ def test_t11_box_qp_fails_closed_on_rank_deficient_kkt_system() -> None:
             np.zeros(2),
             a_eq,
             np.zeros((0, 2)),
-            np.full(2, -5.0),
-            np.full(2, 5.0),
+            (np.full(2, -5.0), np.full(2, 5.0)),
             _a([3.0, 0.0]),
         )
 
