@@ -230,7 +230,7 @@ class MeshRungReceipt:
         st = self.solver_status
         _req(isinstance(st, str) and bool(st.strip()), "bad solver_status")
         it = _int(self.iterations, "iterations")
-        _req(0 <= it <= MAX_ITERATIONS, "iterations 0..3000")
+        _req(0 <= it <= MAX_ITERATIONS, f"iterations 0..{MAX_ITERATIONS}")
         _set(self, "iterations", it)
         _f64_rng(self, "scaled_constraint_violation", 0.0, inc=True)
         _f64_rng(self, "residual_peak_force_n", 0.0, inc=True)
@@ -345,7 +345,7 @@ class Stage2HandoffBundle:
         bar = _f64_arr(self.barbell_pos_z_up_m, "barbell_pos_z_up_m", shape=(n + 1, 3))
         _set(self, "barbell_pos_z_up_m", bar)
         it = _int(self.cumulative_iterations, "cumulative_iterations")
-        _req(0 <= it <= MAX_ITERATIONS, "cumulative_iterations 0..3000")
+        _req(0 <= it <= MAX_ITERATIONS, f"cumulative_iterations 0..{MAX_ITERATIONS}")
         _set(self, "cumulative_iterations", it)
         _f64_rng(self, "cumulative_wall_clock_s", 0.0, inc=True)
         meta = (self.frame_id, self.units, self.manuscript_label)

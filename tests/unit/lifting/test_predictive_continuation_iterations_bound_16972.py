@@ -92,7 +92,8 @@ def test_receipt_iterations_out_of_contract_rejected_typed(bad: Any) -> None:
 )
 def test_cumulative_iterations_over_bound_rejected_typed(bad: Any) -> None:
     bundle = _bundle()
-    with pytest.raises(ContinuationContractError):
+    # Match the field name: a bare class check would also pass on "seal mismatch".
+    with pytest.raises(ContinuationContractError, match="cumulative_iterations"):
         replace(bundle, cumulative_iterations=cast(Any, bad))
 
 
@@ -124,7 +125,8 @@ def test_forged_rung_recomputed_at_ledger_gate(forged_iterations: Any) -> None:
         residual_peak_moment_nm=1.0,
         wall_clock_s=1.0,
     )
-    with pytest.raises(ContinuationContractError):
+    # Match the field bound: the cumulative-budget gate raises a subclass too.
+    with pytest.raises(ContinuationContractError, match=r"iterations (0\.\.3000|bool)"):
         validate_continuation_ledger((forged,), policy=_policy())
 
 
