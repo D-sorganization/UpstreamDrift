@@ -161,25 +161,18 @@ class CapturePanel(QGroupBox):
         self.dry_run_check = QCheckBox("dry run (write the bundle, record nothing)")
         self.pending_import: list[tuple[str, Path]] = []
         form = QFormLayout(self)
-        form.addRow("Plan file", self._with_browse(self.plan_edit, self._pick_plan))
         form.addRow(
-            "Session folder", self._with_browse(self.session_edit, self._pick_session)
+            "Plan file",
+            advanced_labels.browse_row(self.plan_edit, self._pick_plan, "plan file"),
+        )
+        form.addRow(
+            "Session folder",
+            advanced_labels.browse_row(
+                self.session_edit, self._pick_session, "session folder"
+            ),
         )
         advanced_labels.add_capture_rows(form, self)
         form.addRow(self.dry_run_check)
-
-    def _with_browse(self, edit: QLineEdit, on_click: Callable[[], None]) -> QWidget:
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(LayoutMetrics.SPACING_SM)
-        button = QPushButton("…")
-        button.setFixedWidth(LayoutMetrics.ICON_BUTTON_WIDTH)
-        button.clicked.connect(on_click)
-        button.setToolTip("Browse for it")
-        layout.addWidget(edit)
-        layout.addWidget(button)
-        return row
 
     def _pick_plan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Rig plan", "", "Plan (*.json)")
