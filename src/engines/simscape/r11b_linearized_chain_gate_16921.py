@@ -381,9 +381,9 @@ def verify_r11b_chain_receipt(
     if simscape_chain is None:
         if receipt.status is not R11bGateStatus.SKIPPED_HOST_UNAVAILABLE:
             raise R11bContractError("no export supplied but receipt is not SKIPPED")
-        margins = (receipt.tip_deflection_err_m, receipt.freq_rel_err_max)
-        margins += (receipt.param_abs_err,)
-        if margins != (None, None, None) or receipt.violations:
+        skipped = (receipt.tip_deflection_err_m, receipt.freq_rel_err_max)
+        skipped_all = skipped + (receipt.param_abs_err,)
+        if skipped_all != (None, None, None) or receipt.violations:
             raise R11bContractError("SKIPPED margins disagree with the recompute")
         return
     violations, tip, freq, param = _parity_violations(simscape_chain, mujoco_ref, tol)
