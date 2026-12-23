@@ -18,6 +18,8 @@ from src.shared.python.impact_optimization.warm_start_telemetry_gate import (
     verify_telemetry_receipt_sha256,
 )
 
+pytestmark = pytest.mark.unit
+
 J = ("lead_wrist", "lumbar_rot")
 QMIN, QMAX = np.array([-1.0, -0.8]), np.array([1.0, 0.8])
 TMIN, TMAX = np.array([-40.0, -120.0]), np.array([40.0, 120.0])

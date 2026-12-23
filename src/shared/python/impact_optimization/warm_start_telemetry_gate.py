@@ -274,6 +274,7 @@ class GateTolerances:
 def build_speed_schedule_mps(
     speeds_mph: Sequence[float] = (100.0, 105.0, 110.0, 115.0, 120.0, 125.0),
 ) -> tuple[float, ...]:
+    """Convert a strictly increasing 100-125 mph speed schedule to m/s."""
     if isinstance(speeds_mph, (str, bytes)) or speeds_mph is None:
         raise WarmStartScheduleError(
             "speed schedule must be a numeric sequence", speeds_mph
@@ -305,6 +306,7 @@ def interpolate_warm_start_guess(
     theta_prev2_nm: np.ndarray | None = None,
     v_prev2_mps: float | None = None,
 ) -> np.ndarray:
+    """Extrapolate a warm-start guess inside the torque box and trust region."""
     radius = _scalar("trust_radius_nm", trust_radius_nm)
     if radius <= 0.0:
         _fail("trust_radius_nm must be > 0", radius)
@@ -382,6 +384,7 @@ def evaluate_binding_joint_margins(
     tau_max_nm: np.ndarray,
     binding_tol: float = 1e-4,
 ) -> BindingMarginAudit:
+    """Audit ROM and torque clearances for binding and violated joints."""
     tol = _scalar("binding_tol", binding_tol)
     if tol < 0.0:
         _fail("binding_tol must be >= 0", tol)
@@ -453,6 +456,7 @@ def _payload(r: StepScheduleTelemetryReport) -> dict[str, object]:
 
 
 def verify_telemetry_receipt_sha256(report: StepScheduleTelemetryReport) -> bool:
+    """Return True when the report's receipt matches its recomputed SHA-256."""
     if not isinstance(report, StepScheduleTelemetryReport):
         raise TypeError("report must be a StepScheduleTelemetryReport")
     receipt = report.receipt_sha256
@@ -524,6 +528,7 @@ def build_step_schedule_telemetry_report(
     units: str = "SI",
     tolerances: GateTolerances | None = None,
 ) -> StepScheduleTelemetryReport:
+    """Gate speed steps in order and seal a report up to the first breach."""
     if (
         not isinstance(run_id, str)
         or not run_id
