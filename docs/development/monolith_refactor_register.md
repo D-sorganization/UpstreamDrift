@@ -122,6 +122,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1011 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
 | 1009 | `src/shared/python/config/model_pack_manifest.py` |
 | 1007 | `src/shared/python/grip_contact/simscape_grip_contact.py` |
+| 1003 | `src/shared/python/motion_matching/provenance_retention_record.py` |
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
@@ -252,7 +253,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 822 | `src/tools/capture_rig/layout_editor.py` |
 | 820 | `src/shared/python/sidekick/process_calculators/syngas_water_calculator.py` |
 | 819 | `src/shared/python/model_generation/converters/simscape/simscape_converter.py` |
-| 816 | `src/shared/python/motion_matching/provenance_retention_record.py` |
 | 815 | `src/engines/physics_engines/mujoco/python/native_full_body_replay.py` |
 | 813 | `src/engines/physics_engines/drake/python/src/drake_golf_model.py` |
 | 813 | `src/tools/model_explorer/urdf_code_editor.py` |

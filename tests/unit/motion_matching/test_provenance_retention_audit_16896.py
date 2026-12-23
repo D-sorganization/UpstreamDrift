@@ -140,6 +140,11 @@ def test_p1_1_outcome_and_permit_dtos_fail_closed_in_post_init(bad_num: object) 
             reproduction_status="reproduced",
             recoverability="recoverable",
             owner_refit_decision="not_required",
+            commit_sha="ceffab6c07",
+            artifact_relpath="provenance/2026-10-11/canonical_driver.json",
+            provenance_sha256=_sha("canonical"),
+            claimed_status="reproduced",
+            gap_reason=None,
         )
     with pytest.raises((ProvenanceRetentionError, ValueError)):
         DeletionPermitV1(
@@ -237,6 +242,11 @@ def test_relative_si_parity_scales_with_delta_magnitude() -> None:
         reproduction_status="not_reproduced",
         recoverability="unrecoverable",
         owner_refit_decision="pending_owner_ruling",
+        commit_sha="ceffab6c07",
+        artifact_relpath="provenance/2026-10-11/canonical_driver.json",
+        provenance_sha256=_sha("canonical"),
+        claimed_status="not_reproduced",
+        gap_reason="gap",
     )
     assert outcome.abs_fd_delta_m == 0.0864 + 5e-15
 

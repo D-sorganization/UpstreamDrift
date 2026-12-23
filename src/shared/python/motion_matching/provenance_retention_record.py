@@ -23,7 +23,11 @@ from typing import Final, Literal
 
 import numpy as np
 
-from scripts.check_swing_provenance import assess_provenance
+from scripts.check_swing_provenance import (
+    ProvenanceAssessment,
+    RegenerationStatus,
+    assess_provenance,
+)
 from src.shared.python.contracts import ContractViolationError
 
 MM_TO_M: Final[float] = 1.0e-3
@@ -57,6 +61,9 @@ _FUTURE_SKEW: Final[timedelta] = timedelta(days=1)
 _BASELINE_REL_TOL: Final[float] = 1e-11
 _SI_REL_TOL: Final[float] = 1e-12
 _DELTA_REL_TOL: Final[float] = 1e-12
+# Representation allowance shared with classify_regeneration: a true 0.1 mm
+# difference stored in binary float (e.g. 86.3 vs 86.4) is 0.10000000000000853.
+_REPRO_EPS_MM: Final[float] = 1e-9
 
 
 class _SealAuthority:
@@ -112,8 +119,12 @@ def _baseline_ok(recorded_mm: float, base_mm: float) -> bool:
 
 
 def _reproduced(brick_inputs_present: bool, d_mm: float | None, tol_mm: float) -> bool:
-    """The reproduction rule, shared by evaluation and digest verification."""
-    return brick_inputs_present and d_mm is not None and d_mm <= tol_mm
+    """The reproduction rule, shared by evaluation and digest verification.
+
+    Mirrors ``classify_regeneration``'s limit ``tol + 1e-9`` so the recorded
+    86.3 vs 86.4 mm pair counts as reproduced without widening 0.1 mm.
+    """
+    return brick_inputs_present and d_mm is not None and d_mm <= tol_mm + _REPRO_EPS_MM
 
 
 def _finite(
@@ -383,6 +394,9 @@ class SwingCohortOutcomeV1:
     ``brick_inputs_present`` is the third operand of the reproduction rule, so
     the sealed status stays re-derivable from the sealed payload: a re-sealed
     status flip that keeps the numbers cannot pass :func:`verify_ledger_digest`.
+    The receipt provenance (commit, artifact path/digest, claimed status and
+    gap reason) is sealed per outcome so two cohorts differing only in their
+    artifacts cannot produce the same ledger digest.
     """
 
     swing_id: str
@@ -394,6 +408,11 @@ class SwingCohortOutcomeV1:
     reproduction_status: Literal["reproduced", "not_reproduced"]
     recoverability: Literal["recoverable", "unrecoverable"]
     owner_refit_decision: Literal["not_required", "pending_owner_ruling"]
+    commit_sha: str
+    artifact_relpath: str
+    provenance_sha256: str
+    claimed_status: Literal["reproduced", "not_reproduced"]
+    gap_reason: str | None
 
     def __post_init__(self) -> None:
         s = object.__setattr__
@@ -431,6 +450,18 @@ class SwingCohortOutcomeV1:
             self.owner_refit_decision in ("not_required", "pending_owner_ruling"),
             "owner_refit_decision",
         )
+        s(self, "commit_sha", _txt(self.commit_sha, "commit_sha"))
+        s(self, "artifact_relpath", _txt(self.artifact_relpath, "relpath", rel=True))
+        s(self, "provenance_sha256", _sha(self.provenance_sha256, "sha256"))
+        _req(
+            self.claimed_status in ("reproduced", "not_reproduced"),
+            "claimed_status",
+        )
+        s(
+            self,
+            "gap_reason",
+            None if self.gap_reason is None else _txt(self.gap_reason, "gap"),
+        )
         if d_mm is not None and d_m is not None:
             expected_m = d_mm * MM_TO_M
             _req(
@@ -452,7 +483,7 @@ class CohortRetentionLedgerV1:
     re-derivation in :func:`verify_ledger_digest` is what refuses that.
     """
 
-    schema_version: Literal["swing-provenance-retention-ledger/2"]
+    schema_version: Literal["swing-provenance-retention-ledger/3"]
     commit_sha: str
     repro_tol_mm: float
     repro_tol_m: float
@@ -479,17 +510,38 @@ def _ledger_payload(ledger: CohortRetentionLedgerV1) -> dict[str, object]:
     return payload
 
 
-def default_script_provenance_validator(
+@dataclass(frozen=True, slots=True)
+class ProvenanceReceiptAssessmentV1:
+    """Bound receipt content: identity, commit, status and FD metrics (mm)."""
+
+    swing_id: str
+    commit: str | None
+    status: str
+    missing: tuple[str, ...]
+    recorded_fd_mm: float | None
+    regenerated_fd_mm: float | None
+
+
+def _fd_metric(record: Mapping[str, object], slot: str) -> float | None:
+    check = record.get("regeneration_check")
+    if not isinstance(check, Mapping):
+        return None
+    metrics = check.get(slot)
+    if not isinstance(metrics, Mapping):
+        return None
+    try:
+        return _pos(metrics.get("fd"), "fd")
+    except ProvenanceRetentionError:
+        return None
+
+
+def _load_receipt(
     relpath: str,
     expected_sha256: str,
     *,
     repo_root: Path | str | None = None,
-) -> bool:
-    """1-hop DRY adapter delegating to :mod:`scripts.check_swing_provenance`.
-
-    ``repo_root`` anchors resolution (defaults to the process working tree
-    for backwards compatibility); the resolved path must stay inside it.
-    """
+) -> tuple[Mapping[str, object], ProvenanceAssessment, bool]:
+    """Load and assess one receipt; returns (record, assessment, digest_ok)."""
     rel = _txt(relpath, "relpath", ProvenanceDelegationError, rel=True)
     _sha(expected_sha256, "expected_sha256", ProvenanceDelegationError)
     root = Path.cwd().resolve() if repo_root is None else Path(repo_root).resolve()
@@ -507,15 +559,15 @@ def default_script_provenance_validator(
             "record exceeds size cap",
             ProvenanceDelegationError,
         )
-        res = assess_provenance(
-            json.loads(
-                raw.decode("utf-8"),
-                parse_constant=_reject_json_constant,
-                parse_float=_strict_json_float,
-            )
+        record = json.loads(
+            raw.decode("utf-8"),
+            parse_constant=_reject_json_constant,
+            parse_float=_strict_json_float,
         )
+        res = assess_provenance(record)
     except (
         OSError,
+        OverflowError,
         RuntimeError,
         UnicodeDecodeError,
         ValueError,
@@ -524,7 +576,55 @@ def default_script_provenance_validator(
     ) as err:
         raise ProvenanceDelegationError(f"delegated check failed: {err}") from err
     digest_ok = hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256)
-    return digest_ok and not res.missing
+    return record, res, digest_ok
+
+
+def assess_default_provenance_receipt(
+    relpath: str,
+    expected_sha256: str,
+    *,
+    repo_root: Path | str | None = None,
+) -> ProvenanceReceiptAssessmentV1:
+    """Assess a receipt via the delegated checker, bound to its digest.
+
+    Raises :class:`ProvenanceDelegationError` on unreadable/malformed records
+    or a digest mismatch; otherwise returns the receipt's own swing id,
+    commit, regeneration status and FD metrics.
+    """
+    record, res, digest_ok = _load_receipt(
+        relpath, expected_sha256, repo_root=repo_root
+    )
+    _req(digest_ok, "receipt sha256 mismatch", ProvenanceDelegationError)
+    commit = record.get("commit")
+    return ProvenanceReceiptAssessmentV1(
+        swing_id=str(res.swing_id),
+        commit=commit if isinstance(commit, str) else None,
+        status=str(res.status.value),
+        missing=tuple(res.missing),
+        recorded_fd_mm=_fd_metric(record, "recorded_metrics_mm"),
+        regenerated_fd_mm=_fd_metric(record, "regenerated_metrics_mm"),
+    )
+
+
+def default_script_provenance_validator(
+    relpath: str,
+    expected_sha256: str,
+    *,
+    repo_root: Path | str | None = None,
+) -> bool:
+    """1-hop DRY adapter delegating to :mod:`scripts.check_swing_provenance`.
+
+    ``repo_root`` anchors resolution (defaults to the process working tree
+    for backwards compatibility); the resolved path must stay inside it.
+    ``True`` only for a digest-matching, complete, ``REPRODUCED`` receipt:
+    a not-reproduced or inputs-lost receipt never validates here.
+    """
+    _record, res, digest_ok = _load_receipt(
+        relpath, expected_sha256, repo_root=repo_root
+    )
+    return bool(
+        digest_ok and not res.missing and res.status is RegenerationStatus.REPRODUCED
+    )
 
 
 def _blk(cond: bool, msg: str) -> None:
@@ -554,25 +654,68 @@ def authorize_run_input_deletion(
     _blk(request.provenance_complete_verified is True, "provenance_verified")
     _sha(request.datastore_record_sha256, "ds_sha", DeletionBlockedError)
     rcpt = _sha(request.provenance_receipt_sha256, "rcpt_sha", DeletionBlockedError)
-    try:
-        verdict = provenance_validator(rel, rcpt)
-    except Exception as err:
-        raise DeletionBlockedError(f"validator raised: {err}") from err
-    _blk(verdict is True, "delegated validator did not return True")
+    if provenance_validator is default_script_provenance_validator:
+        # Bind the permit to the receipt's own swing and reproduced status:
+        # a complete-but-not-reproduced, inputs-lost or unrelated receipt
+        # must never authorise deletion for this swing.
+        try:
+            receipt = assess_default_provenance_receipt(rel, rcpt)
+        except Exception as err:
+            raise DeletionBlockedError(f"validator raised: {err}") from err
+        _blk(not receipt.missing, "receipt incomplete")
+        _blk(receipt.status == "reproduced", "receipt not reproduced")
+        _blk(receipt.swing_id == sid, "receipt swing_id mismatch")
+    else:
+        try:
+            verdict = provenance_validator(rel, rcpt)
+        except Exception as err:
+            raise DeletionBlockedError(f"validator raised: {err}") from err
+        _blk(verdict is True, "delegated validator did not return True")
     return DeletionPermitV1(sid, True, _canon_sha(request.to_dict()))
 
 
 def _eval_entry(
     e: SwingRegenerationEntryV1, tol_mm: float, validator: ProvenanceValidatorFn
 ) -> SwingCohortOutcomeV1:
-    try:
-        verdict = validator(e.artifact_relpath, e.provenance_sha256)
-    except ProvenanceDelegationError:
-        raise
-    except Exception as err:
-        raise ProvenanceDelegationError(f"validator raised: {err}") from err
-    _req(verdict is True, f"validator failed: {e.swing_id}", ProvenanceDelegationError)
-    reg = e.regenerated_fd_mm
+    receipt_status: str | None = None
+    if validator is default_script_provenance_validator:
+        receipt = assess_default_provenance_receipt(
+            e.artifact_relpath, e.provenance_sha256
+        )
+        _req(
+            not receipt.missing,
+            f"receipt incomplete: {e.swing_id}",
+            ProvenanceDelegationError,
+        )
+        _req(receipt.swing_id == e.swing_id, f"receipt swing_id mismatch: {e.swing_id}")
+        _req(receipt.commit == e.commit_sha, f"receipt commit mismatch: {e.swing_id}")
+        _req(
+            receipt.recorded_fd_mm is not None
+            and _rel_close(
+                receipt.recorded_fd_mm,
+                e.recorded_fd_mm,
+                _BASELINE_REL_TOL,
+                max(abs(receipt.recorded_fd_mm), abs(e.recorded_fd_mm)),
+            ),
+            f"receipt recorded_fd_mm mismatch: {e.swing_id}",
+        )
+        # The artifact's regenerated value is authoritative over the
+        # caller's restatement.
+        reg = receipt.regenerated_fd_mm
+        receipt_status = receipt.status
+    else:
+        try:
+            verdict = validator(e.artifact_relpath, e.provenance_sha256)
+        except ProvenanceDelegationError:
+            raise
+        except Exception as err:
+            raise ProvenanceDelegationError(f"validator raised: {err}") from err
+        _req(
+            verdict is True,
+            f"validator failed: {e.swing_id}",
+            ProvenanceDelegationError,
+        )
+        reg = e.regenerated_fd_mm
     base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
     d_mm = None if reg is None else _nz(abs(reg - base_mm))
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
@@ -586,8 +729,22 @@ def _eval_entry(
         e.brick_inputs_present or reg is None,
         f"regenerated without brick inputs: {e.swing_id}",
     )
+    if receipt_status is not None:
+        expected_status = (
+            "reproduced"
+            if repro
+            else "not_reproduced"
+            if reg is not None
+            else "inputs_lost"
+        )
+        _req(
+            receipt_status == expected_status,
+            f"receipt status mismatch: {e.swing_id}",
+        )
     derived = "recoverable" if repro else "unrecoverable"
     _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
+    _req(repro or bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
+    _req(e.gap_reason is None or not repro, f"gap_reason on reproduced: {e.swing_id}")
     if not repro:
         _req(bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
         return SwingCohortOutcomeV1(
@@ -600,6 +757,11 @@ def _eval_entry(
             "not_reproduced",
             "unrecoverable",
             "pending_owner_ruling",
+            e.commit_sha,
+            e.artifact_relpath,
+            e.provenance_sha256,
+            e.claimed_status,
+            e.gap_reason,
         )
     if d_mm is None or d_m is None:
         raise ProvenanceRetentionError("missing delta")
@@ -613,6 +775,11 @@ def _eval_entry(
         "reproduced",
         "recoverable",
         "not_required",
+        e.commit_sha,
+        e.artifact_relpath,
+        e.provenance_sha256,
+        e.claimed_status,
+        None,
     )
 
 
@@ -644,7 +811,7 @@ def evaluate_2026_10_11_cohort_record(
     repro_n = sum(1 for o in outcomes if o.reproduction_status == "reproduced")
     unrec_n = sum(1 for o in outcomes if o.recoverability == "unrecoverable")
     ledger = CohortRetentionLedgerV1(
-        "swing-provenance-retention-ledger/2",
+        "swing-provenance-retention-ledger/3",
         CANONICAL_COMMIT_SHA,
         tol_mm,
         tol_m,
@@ -711,6 +878,26 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
         operand_scale = max(abs(base_mm), abs(regenerated), abs(d_mm))
         if not _rel_close(d_mm, recomputed_mm, _DELTA_REL_TOL, operand_scale):
             return False
+    if getattr(outcome, "commit_sha", None) != CANONICAL_COMMIT_SHA:
+        return False
+    try:
+        _sha(outcome.provenance_sha256, "sha256")
+        _txt(outcome.artifact_relpath, "relpath", rel=True)
+    except ProvenanceRetentionError:
+        return False
+    if not outcome.artifact_relpath.endswith(f"/{outcome.swing_id}.json"):
+        return False
+    if outcome.claimed_status not in ("reproduced", "not_reproduced"):
+        return False
+    if (outcome.claimed_status == "reproduced") != (
+        outcome.reproduction_status == "reproduced"
+    ):
+        return False
+    if outcome.reproduction_status == "reproduced":
+        if outcome.gap_reason is not None:
+            return False
+    elif not (isinstance(outcome.gap_reason, str) and outcome.gap_reason.strip()):
+        return False
     if not isinstance(outcome.brick_inputs_present, bool):
         return False
     if not outcome.brick_inputs_present and (
@@ -726,7 +913,7 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
             outcome.recoverability == "recoverable"
             and outcome.owner_refit_decision == "not_required"
             and d_mm is not None
-            and d_mm <= tol_mm
+            and d_mm <= tol_mm + _REPRO_EPS_MM
         )
     if outcome.reproduction_status == "not_reproduced":
         return (
@@ -737,7 +924,7 @@ def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
 
 
 def _ledger_semantics_ok(ledger: CohortRetentionLedgerV1) -> bool:
-    if ledger.schema_version != "swing-provenance-retention-ledger/2":
+    if ledger.schema_version != "swing-provenance-retention-ledger/3":
         return False
     if ledger.commit_sha != CANONICAL_COMMIT_SHA:
         return False

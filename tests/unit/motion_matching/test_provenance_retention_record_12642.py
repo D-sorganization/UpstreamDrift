@@ -332,6 +332,10 @@ _COMPLETE_RECORD: dict[str, object] = {
     "command": "python3 -m motion_matching.fit canonical_driver",
     "inputs_sha256": hashlib.sha256(b"inputs").hexdigest(),
     "artifacts": [{"sha256": hashlib.sha256(b"artifact").hexdigest()}],
+    "regeneration_check": {
+        "recorded_metrics_mm": {"fd": 82.0},
+        "regenerated_metrics_mm": {"fd": 82.0},
+    },
 }
 
 
@@ -662,7 +666,7 @@ def test_tv35_hand_built_self_consistent_ledger_cannot_be_sealed() -> None:
         invented if x.swing_id == drake.swing_id else x for x in legit.outcomes
     )
     payload: dict[str, object] = {
-        "schema_version": "swing-provenance-retention-ledger/2",
+        "schema_version": "swing-provenance-retention-ledger/3",
         "commit_sha": "ceffab6c07",
         "repro_tol_mm": 0.1,
         "repro_tol_m": 1.0e-4,
@@ -681,7 +685,7 @@ def test_tv35_hand_built_self_consistent_ledger_cannot_be_sealed() -> None:
         ProvenanceRetentionError, match="evaluate_2026_10_11_cohort_record"
     ):
         CohortRetentionLedgerV1(
-            "swing-provenance-retention-ledger/2",
+            "swing-provenance-retention-ledger/3",
             "ceffab6c07",
             0.1,
             1.0e-4,
@@ -872,3 +876,241 @@ def test_tv40_resealed_single_invariant_forgery_is_refused(case: str) -> None:
 
     forged = _reseal(_SINGLE_INVARIANT_FORGERIES[case](legit))
     assert verify_ledger_digest(forged) is False
+
+
+def _published_cohort() -> tuple[SwingRegenerationEntryV1, ...]:
+    """The #12642 re-fit table: 82.0 / 82.8 / 86.3 reproduced, hip 62.9 not."""
+    g = "brick_run_inputs_deleted_prior_to_datastore_ingest"
+    return (
+        _e(
+            "mujoco_hip_zero_twist_driver",
+            73.6,
+            62.9,
+            True,
+            "not_reproduced",
+            "unrecoverable",
+            g,
+        ),
+        _e("canonical_driver", 82.0, 82.0),
+        _e("hip_zero_twist_7iron", 82.8, 82.8),
+        _e("drake_own_fit_driver", 86.4, 86.3),
+    )
+
+
+def test_tv41_published_cohort_seals_3_reproduced_1_unrecoverable() -> None:
+    """86.3 vs 86.4 is 0.10000000000000853 in binary float but within 0.1 mm.
+
+    The delegated ``classify_regeneration`` allows 1e-9 for exactly this
+    representation artefact; the retention rule must share that one rule
+    without widening the 0.1 mm criterion.
+    """
+    ledger = _eval(_published_cohort())
+    assert ledger.reproduced_count == 3 and ledger.unrecoverable_count == 1
+    assert verify_ledger_digest(ledger) is True
+
+
+def test_tv42_missing_gap_reason_on_unrecoverable_is_refused() -> None:
+    hip, *rest = _cohort()
+    with pytest.raises(ProvenanceRetentionError, match="gap_reason"):
+        _eval((replace(hip, gap_reason=None), *rest))
+
+
+def test_tv43_four_swing_roster_guard_is_load_bearing() -> None:
+    entries = _cohort()
+    with pytest.raises(ProvenanceRetentionError, match="bad IDs"):
+        _eval(())
+
+
+def test_tv44_commit_and_baseline_guards_are_load_bearing() -> None:
+    entries = _cohort()
+    with pytest.raises(ProvenanceRetentionError, match="commit_sha"):
+        _eval((replace(entries[1], commit_sha="deadbeef00"), *entries[2:], entries[0]))
+    with pytest.raises(ProvenanceRetentionError, match="baseline"):
+        _eval((entries[0], replace(entries[1], recorded_fd_mm=1.0), *entries[2:]))
+
+
+def test_tv45_verify_refuses_tampered_digest() -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, ledger_sha256=_sha("tampered"))
+    assert verify_ledger_digest(tampered) is False
+
+
+def _receipt_record(
+    swing_id: str = "canonical_driver",
+    *,
+    commit: str = "ceffab6c07",
+    recorded_fd: float = 82.0,
+    regenerated_fd: float | None = 82.0,
+) -> dict[str, object]:
+    regen: dict[str, object] = {"recorded_metrics_mm": {"fd": recorded_fd}}
+    if regenerated_fd is not None:
+        regen["regenerated_metrics_mm"] = {"fd": regenerated_fd}
+    return {
+        "swing_id": swing_id,
+        "commit": commit,
+        "command": "python3 -m motion_matching.fit x",
+        "inputs_sha256": _sha("inputs"),
+        "artifacts": [{"sha256": _sha("artifact")}],
+        "regeneration_check": regen,
+    }
+
+
+def _write_receipt(
+    root: Path, swing_id: str, record: dict[str, object]
+) -> tuple[str, str]:
+    rel = f"provenance/2026-10-11/{swing_id}.json"
+    raw = json.dumps(record).encode("utf-8")
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(raw)
+    return rel, hashlib.sha256(raw).hexdigest()
+
+
+def _delete_request(
+    swing_id: str, rel: str, rcpt: str
+) -> DeletionAuthorizationRequestV1:
+    return DeletionAuthorizationRequestV1(
+        swing_id,
+        rel,
+        True,
+        True,
+        _sha("ds"),
+        rcpt,
+        "2026-12-17T05:00:00Z",
+    )
+
+
+@pytest.mark.parametrize(
+    "swing_id,record",
+    [
+        (
+            "mujoco_hip_zero_twist_driver",
+            _receipt_record(
+                "mujoco_hip_zero_twist_driver", recorded_fd=73.6, regenerated_fd=62.9
+            ),
+        ),
+        (
+            "canonical_driver",
+            _receipt_record("canonical_driver", regenerated_fd=None),
+        ),
+        ("canonical_driver", _receipt_record("hip_zero_twist_7iron", recorded_fd=82.8)),
+        ("no_such_swing", _receipt_record("hip_zero_twist_7iron", recorded_fd=82.8)),
+    ],
+    ids=["not_reproduced", "inputs_lost", "unrelated_swing", "unknown_swing"],
+)
+def test_tv46_default_validator_deletion_gate_refuses_unfit_receipts(
+    swing_id: str,
+    record: dict[str, object],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default validator must not grant deletion on a lost/unrelated receipt."""
+    monkeypatch.chdir(tmp_path)
+    rel, digest = _write_receipt(tmp_path, "canonical_driver", record)
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(_delete_request(swing_id, rel, digest))
+
+
+def test_tv46b_default_validator_deletion_gate_permits_reproduced_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rel, digest = _write_receipt(tmp_path, "canonical_driver", _receipt_record())
+    permit = authorize_run_input_deletion(
+        _delete_request("canonical_driver", rel, digest)
+    )
+    assert permit.deletion_permitted is True
+
+
+def test_tv47_default_validator_binds_evaluator_to_receipt_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wrong-swing, wrong-commit, and restated-regenerated receipts are refused."""
+    monkeypatch.chdir(tmp_path)
+    hip_rel, hip_digest = _write_receipt(
+        tmp_path,
+        "mujoco_hip_zero_twist_driver",
+        _receipt_record(
+            "mujoco_hip_zero_twist_driver", recorded_fd=73.6, regenerated_fd=62.9
+        ),
+    )
+    assert hip_rel.endswith("mujoco_hip_zero_twist_driver.json")
+    entries: dict[str, SwingRegenerationEntryV1] = {
+        e.swing_id: e for e in _published_cohort()
+    }
+    # All four entries cite the hip driver's NOT_REPRODUCED receipt.
+    spoofed = tuple(
+        replace(e, artifact_relpath=hip_rel, provenance_sha256=hip_digest)
+        for e in entries.values()
+    )
+    with pytest.raises(ProvenanceRetentionError):
+        evaluate_2026_10_11_cohort_record(
+            spoofed, evaluated_at_utc="2026-12-17T05:00:00Z"
+        )
+
+    # Regenerated value restated by the caller (82.0) vs artifact (999.0).
+    bad_rel, bad_digest = _write_receipt(
+        tmp_path,
+        "canonical_driver",
+        _receipt_record("canonical_driver", regenerated_fd=999.0),
+    )
+    restated = replace(
+        entries["canonical_driver"],
+        artifact_relpath=bad_rel,
+        provenance_sha256=bad_digest,
+    )
+    bound: list[SwingRegenerationEntryV1] = []
+    for sid, entry in entries.items():
+        if sid == "canonical_driver":
+            bound.append(restated)
+            continue
+        rel_s, digest_s = _write_receipt(
+            tmp_path,
+            sid,
+            _receipt_record(
+                sid,
+                recorded_fd=entry.recorded_fd_mm,
+                regenerated_fd=entry.regenerated_fd_mm,
+            ),
+        )
+        bound.append(replace(entry, artifact_relpath=rel_s, provenance_sha256=digest_s))
+    with pytest.raises(ProvenanceRetentionError):
+        evaluate_2026_10_11_cohort_record(
+            tuple(bound), evaluated_at_utc="2026-12-17T05:00:00Z"
+        )
+
+
+def test_tv48_outcome_seals_receipt_provenance_and_gap_reason() -> None:
+    """Different artifacts/gap reasons must produce different sealed ledgers."""
+    base = _eval(_cohort())
+    hip = base.outcomes[0]
+    assert hip.artifact_relpath.endswith("mujoco_hip_zero_twist_driver.json")
+    assert hip.commit_sha == "ceffab6c07"
+    assert hip.gap_reason is not None and "deleted" in hip.gap_reason
+    assert hip.claimed_status == "not_reproduced"
+    alt_entries = tuple(
+        replace(
+            e,
+            artifact_relpath="provenance/alt/mujoco_hip_zero_twist_driver.json",
+            provenance_sha256=_sha("alt-hip"),
+            gap_reason="alt_gap_reason",
+        )
+        if e.swing_id == "mujoco_hip_zero_twist_driver"
+        else e
+        for e in _cohort()
+    )
+    # The alt artifact path must still name the swing file; resealing the
+    # alt cohort above keeps that suffix, so digests differ by content.
+    alt = _eval(alt_entries)
+    assert alt.ledger_sha256 != base.ledger_sha256
+    assert verify_ledger_digest(alt) is True
+
+    stripped = _reseal(
+        replace(
+            base,
+            outcomes=tuple(
+                replace(o, gap_reason=None) if o.swing_id == hip.swing_id else o
+                for o in base.outcomes
+            ),
+        )
+    )
+    assert verify_ledger_digest(stripped) is False
