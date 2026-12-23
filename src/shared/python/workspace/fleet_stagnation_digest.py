@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -134,14 +135,33 @@ def _finite_hours(value: Any) -> float | None:
     return number if math.isfinite(number) and number > 0.0 else None
 
 
+@dataclass(frozen=True)
+class _Timing:
+    """Age evidence behind a row; all ``None`` when a row has no age."""
+
+    last_progress_at: str | None = None
+    age_hours: float | None = None
+    threshold_hours: float | None = None
+
+
+@dataclass(frozen=True)
+class _ElapsedSpec:
+    """Per-signal configuration of the shared elapsed-time pipeline."""
+
+    signal: str
+    name: str
+    id_field: str
+    time_field: str
+    threshold_for: Callable[[dict], tuple | None]
+    fallback_basis: str
+
+
 def _row(
     signal: str,
     subject_id: str,
     state: str,
     *,
-    last_progress_at: str | None = None,
-    age_hours: float | None = None,
-    threshold_hours: float | None = None,
+    timing: _Timing = _Timing(),
     threshold_basis: str,
     substate: str | None = None,
     metrics: dict | None = None,
@@ -150,9 +170,9 @@ def _row(
         "signal": signal,
         "subject_id": subject_id,
         "state": state,
-        "last_progress_at": last_progress_at,
-        "age_hours": age_hours,
-        "threshold_hours": threshold_hours,
+        "last_progress_at": timing.last_progress_at,
+        "age_hours": timing.age_hours,
+        "threshold_hours": timing.threshold_hours,
         "threshold_basis": threshold_basis,
         "substate": substate,
         "metrics": dict(metrics or {}),
@@ -239,19 +259,16 @@ def _record_stamp(record: dict, time_field: str) -> tuple:
 
 
 def _elapsed_rows(
-    signal: str,
-    name: str,
+    spec: _ElapsedSpec,
     records: list | None,
-    id_field: str,
-    time_field: str,
     clock: datetime | None,
     errors: list,
-    threshold_for: Callable[[dict], tuple | None],
-    fallback_basis: str,
 ) -> list:
     """Shared S1/S2/S5 pipeline: one age computation, never duplicated."""
     if records is None:
         return []
+    signal, name, id_field = spec.signal, spec.name, spec.id_field
+    fallback_basis = spec.fallback_basis
     clean, unknown_subjects = _validated_records(records, name, id_field, errors)
     unique, duplicates = _dedupe_ids(clean, id_field, name, errors)
     rows = [
@@ -260,14 +277,14 @@ def _elapsed_rows(
     ]
     for record in unique:
         subject = record[id_field]
-        threshold = threshold_for(record)
+        threshold = spec.threshold_for(record)
         if threshold is None:
             rows.append(
                 _row(signal, subject, STATE_UNKNOWN, threshold_basis=fallback_basis)
             )
             continue
         threshold_hours, threshold_basis = threshold
-        stamp, reason = _record_stamp(record, time_field)
+        stamp, reason = _record_stamp(record, spec.time_field)
         if stamp is None:
             if clock is not None:
                 _error(errors, name, "RecordValidationError", f"{subject}: {reason}")
@@ -276,7 +293,7 @@ def _elapsed_rows(
                     signal,
                     subject,
                     STATE_UNKNOWN,
-                    threshold_hours=threshold_hours,
+                    timing=_Timing(threshold_hours=threshold_hours),
                     threshold_basis=threshold_basis,
                 )
             )
@@ -295,9 +312,7 @@ def _elapsed_rows(
                 signal,
                 subject,
                 state,
-                last_progress_at=_canonical(stamp),
-                age_hours=age,
-                threshold_hours=threshold_hours,
+                timing=_Timing(_canonical(stamp), age, threshold_hours),
                 threshold_basis=threshold_basis,
             )
         )
@@ -305,17 +320,16 @@ def _elapsed_rows(
 
 
 def _s1_rows(snapshot: dict, clock: datetime | None, errors: list) -> list:
-    return _elapsed_rows(
+    spec = _ElapsedSpec(
         "S1",
         "claims",
-        _records(snapshot.get("claims"), "claims", errors),
         "subject_id",
         "last_progress_at",
-        clock,
-        errors,
         lambda _record: (S1_THRESHOLD_HOURS, S1_THRESHOLD_BASIS),
         S1_THRESHOLD_BASIS,
     )
+    records = _records(snapshot.get("claims"), "claims", errors)
+    return _elapsed_rows(spec, records, clock, errors)
 
 
 def _s2_rows(snapshot: dict, clock: datetime | None, errors: list) -> list:
@@ -329,17 +343,15 @@ def _s2_rows(snapshot: dict, clock: datetime | None, errors: list) -> list:
         )
         return []
     records = _records(snapshot.get("leases"), "leases", errors)
-    return _elapsed_rows(
+    spec = _ElapsedSpec(
         "S2",
         "leases",
-        records,
         "lease_id",
         "heartbeat_at",
-        clock,
-        errors,
         lambda record: _s2_threshold(record, errors),
         S2_THRESHOLD_BASIS,
     )
+    return _elapsed_rows(spec, records, clock, errors)
 
 
 def _s2_threshold(record: dict, errors: list) -> tuple | None:
@@ -465,17 +477,15 @@ def _s5_rows(snapshot: dict, clock: datetime | None, errors: list) -> list:
     records = _records(snapshot.get("prs"), "prs", errors)
     if records is None:
         return []
-    return _elapsed_rows(
+    spec = _ElapsedSpec(
         "S5",
         "prs",
-        records,
         "subject_id",
         "last_activity_at",
-        clock,
-        errors,
         lambda _record: (S5_THRESHOLD_HOURS, S5_THRESHOLD_BASIS),
         S5_THRESHOLD_BASIS,
     )
+    return _elapsed_rows(spec, records, clock, errors)
 
 
 def generate_digest(snapshot: Any) -> dict:
