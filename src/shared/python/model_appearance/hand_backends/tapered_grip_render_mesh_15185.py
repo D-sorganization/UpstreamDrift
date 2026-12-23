@@ -209,6 +209,8 @@ def verify_mesh_sdf_parity(
     ``ValueError`` names the gate that caught the mesh.
     """
     verts = mesh.vertices_m
+    if not np.isfinite(verts).all():
+        raise ValueError("the mesh has a non-finite vertex")
     ring = np.hypot(verts[:, 0], verts[:, 1]) > 0.0
     if not ring.any() or int(np.count_nonzero(~ring)) != 2:
         raise ValueError("the mesh needs surface vertices and two closures")

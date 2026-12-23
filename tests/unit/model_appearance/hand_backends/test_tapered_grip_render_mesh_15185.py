@@ -193,6 +193,8 @@ def test_a_constant_profile_still_draws_todays_uniform_tube() -> None:
         ("tight", r"of 1\.000e-20 m allowed"),
         ("crown", r"closure 3\.000e-03 m off station"),
         ("duplicate", r"Euler characteristic 1218"),
+        ("nan", r"non-finite vertex"),
+        ("inf", r"non-finite vertex"),
     ],
 )
 def test_the_gate_refuses_a_mesh_that_is_not_the_grip(cut: str, expect: str) -> None:
@@ -209,6 +211,12 @@ def test_the_gate_refuses_a_mesh_that_is_not_the_grip(cut: str, expect: str) -> 
         vertices = mesh.vertices_m.copy()
         closures = np.flatnonzero(_rho(mesh) == 0.0)
         vertices[closures[np.argmin(vertices[closures, 2])], 2] -= 0.003
+        broken = dataclasses.replace(mesh, vertices_m=vertices)
+    elif cut in ("nan", "inf"):
+        vertices = mesh.vertices_m.copy()
+        vertices[np.flatnonzero(_rho(mesh) == 0.0)[0], 2] = (
+            np.nan if cut == "nan" else np.inf
+        )
         broken = dataclasses.replace(mesh, vertices_m=vertices)
     elif cut == "duplicate":
         broken = dataclasses.replace(mesh, triangle_indices=np.tile(faces, (2, 1)))
