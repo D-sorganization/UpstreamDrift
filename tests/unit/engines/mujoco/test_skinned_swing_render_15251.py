@@ -20,6 +20,9 @@ import pytest
 
 pytest.importorskip("mujoco")
 
+from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (
+    refit_arms_to_club,
+)
 from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (
     CLUB_CARRY_TOL_M,
     WRIST_ANCHOR_TOL_M,
@@ -135,9 +138,28 @@ def test_the_trail_elbow_does_not_jump_in_the_follow_through(
     assert swing.worst_anchor_error_m <= WRIST_ANCHOR_TOL_M
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(300)
+def test_the_lead_elbow_stays_straight_through_impact(
+    script: ModuleType, golfer: dict[str, Any], report: dict[str, Any]
+) -> None:
+    """The trail elbow's bent start must not flip the straight lead elbow."""
+    impact = report["events"]["impact"]["frame"]
+    spec, frames = script.load_swing()
+    swing = refit_arms_over_swing(spec, golfer, frames[[1320, impact, 1330]])
+    flexion = [frame.elbow_flexion_deg["lead"] for frame in swing.frames]
+    assert np.abs(np.diff(flexion)).max() <= MAX_ELBOW_STEP_DEG, flexion
+
+
 def test_the_largest_refit_step_is_not_in_the_follow_through(
     report: dict[str, Any],
 ) -> None:
     """The arms move fastest into impact; a later maximum is a solver jump."""
     impact = report["events"]["impact"]["frame"]
     assert report["largest_step_refit"]["from_frame"] <= impact
+
+
+@pytest.mark.parametrize("bend", [0.0, -10.0, float("nan"), float("inf")])
+def test_a_bent_trail_elbow_start_must_be_a_positive_angle(bend: float) -> None:
+    with pytest.raises(ValueError, match="bent_trail_elbow_start_deg"):
+        refit_arms_to_club({}, {}, np.zeros(1), bent_trail_elbow_start_deg=bend)
