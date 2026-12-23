@@ -139,19 +139,11 @@ def test_ownership_negative_control_review_date_expires(
 
 @pytest.mark.parametrize("as_of", _BOUNDARY)
 def test_evidence_waivers_pass_across_boundary(as_of: date) -> None:
+    # PR B (this slice): the two driver-g1 receipts no longer carry
+    # host-absolute provenance, so no waiver is needed and the scan
+    # passes on both sides of the 2026/2027 boundary.
     report = validate_committed_evidence(_REPO_ROOT, today=as_of)
-    if as_of == _DEC31:
-        assert not report.failed, [f"{i.rule} {i.path}" for i in report.issues][:10]
-    else:
-        # PR A renews only the two scoped waivers. The driver-g1
-        # host-absolute waivers expire 2026-12-31 and are PR B scope
-        # (blocked-owner: ledger pins receipt SHA-256 digests), so the
-        # only active issues allowed here are those host-path rows.
-        assert {i.rule for i in report.issues} == {"host_absolute_provenance"}
-        assert {i.path for i in report.issues} == {
-            "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json",
-            "evidence/matched/driver_g1_crocoddyl_rk45_b100/receipt.json",
-        }
+    assert not report.failed, [f"{i.rule} {i.path}" for i in report.issues][:10]
 
 
 def test_evidence_waivers_scoped_to_enumerated_legacy_paths() -> None:
@@ -167,8 +159,64 @@ def test_evidence_waivers_scoped_to_enumerated_legacy_paths() -> None:
     assert receipt_w["expires"] == "2027-02-26"
     assert len(ledger_w["paths"]) == 37
     assert len(receipt_w["paths"]) == 12
-    # Driver-g1 host-path waivers stay path-scoped to their single receipts.
-    assert by_id["receipt-driver-g1-crocoddyl-rk45-warm-start"]["path"]
+    # PR B retired the driver-g1 host-path waivers with the receipts
+    # themselves rewritten to repo-relative provenance.
+    assert "receipt-driver-g1-crocoddyl-rk45-warm-start" not in by_id
+    assert "receipt-driver-g1-crocoddyl-rk45-b100-paths" not in by_id
+
+
+def test_forged_driver_receipt_recomputed_hash_and_host_path_fail() -> None:
+    """A forged copy of a fixed receipt must not validate against the ledger.
+
+    Recompute the SHA-256 the ledger pins for each driver-g1 receipt:
+    the committed bytes must match, a copy with a reintroduced
+    host-absolute path must (a) be flagged by the path validator and
+    (b) hash differently from the pinned digest. The forgery mutates
+    the committed bytes in place, so the digest change comes solely from
+    the rewritten ``warm_start_source`` and not from re-serialisation.
+    The repo-relative provenance must also resolve to committed files.
+    """
+    import hashlib
+
+    from src.shared.python.motion_matching.evidence_validator import (
+        validate_receipt_paths,
+    )
+
+    ledger = json.loads(
+        (_REPO_ROOT / "reports" / "matched_swing_ledger.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    pinned = {
+        row["receipt_path"]: row["sha256"]
+        for row in ledger["rows"]
+        if row.get("receipt_path")
+        in {
+            "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json",
+            "evidence/matched/driver_g1_crocoddyl_rk45_b100/receipt.json",
+        }
+    }
+    assert len(pinned) == 2
+    for rel, digest in pinned.items():
+        raw = (_REPO_ROOT / rel).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == digest, rel
+        data = json.loads(raw)
+        # Repo-relative provenance must point at committed files.
+        attachments = data["attachments_source"]
+        warm_start = data["warm_start_source"].removeprefix("candidate:")
+        for source in (attachments, warm_start):
+            assert not source.startswith("/"), (rel, source)
+            assert (_REPO_ROOT / source).is_file(), (rel, source)
+        # Forge by mutating the committed bytes directly.
+        original = json.dumps(data["warm_start_source"]).encode("utf-8")
+        assert raw.count(original) == 1, rel
+        forged_value = "candidate:/home/owner/fits/forged.npz"
+        forged_bytes = raw.replace(original, json.dumps(forged_value).encode("utf-8"))
+        forged = json.loads(forged_bytes)
+        assert forged["warm_start_source"] == forged_value, rel
+        issues = validate_receipt_paths(rel, forged)
+        assert any(i.rule == "host_absolute_provenance" for i in issues), rel
+        assert hashlib.sha256(forged_bytes).hexdigest() != digest, rel
 
 
 def test_new_defective_receipt_still_fails_despite_renewed_waivers(

@@ -35,7 +35,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from pydrake.geometry import SceneGraph
@@ -43,6 +43,7 @@ from pydrake.multibody.plant import MultibodyPlant
 from pydrake.multibody.tree import BodyIndex, RevoluteJoint
 from pydrake.systems.framework import Context
 
+from src.shared.python.biomechanics.foot_membership import foot_of_body
 from src.shared.python.biomechanics.ground_reaction_wrenches import (
     ground_reaction_overlay,
 )
@@ -65,6 +66,68 @@ logger = get_logger(__name__)
 __all__ = ["DrakeForceTorqueSource"]
 
 _BAD_LABEL_CHARS = re.compile(r"[^A-Za-z0-9_.:-]")
+
+
+# Dimensionless limits on surface tilt and relative height spread.
+_PLANE_RTOL = 1e-9
+
+
+class _ContactSide(NamedTuple):
+    """Force on body at point, with a separate plane on its partner if level."""
+
+    body: BodyIndex
+    point: np.ndarray
+    force: np.ndarray
+    torque: np.ndarray | None
+    partner: BodyIndex
+    support_z: float | None
+
+
+def _vertical_sign(normal: np.ndarray) -> int:
+    """Return +1 or -1 for a vertical normal and 0 for an unusable plane."""
+    if (
+        normal.shape != (3,)
+        or normal.dtype.kind not in "fiu"
+        or not np.isfinite(normal).all()
+    ):
+        return 0
+    if not np.isclose(np.linalg.norm(normal), 1.0, rtol=_PLANE_RTOL, atol=0):
+        return 0
+    z = float(normal[2])
+    if not z or np.linalg.norm(normal[:2]) > _PLANE_RTOL * abs(z):
+        return 0
+    return 1 if z > 0 else -1
+
+
+def _patch_sign(surface: Any, centroid: np.ndarray) -> int:
+    """Check every face, including disconnected patches at different levels."""
+    if not surface.num_faces():
+        return 0
+    sign = _vertical_sign(surface.face_normal(0))
+    if not sign or any(
+        _vertical_sign(surface.face_normal(i)) != sign
+        for i in range(1, surface.num_faces())
+    ):
+        return 0
+    mesh = surface.tri_mesh_W() if surface.is_triangle() else surface.poly_mesh_W()
+    offsets = np.array(
+        [mesh.vertex(i) - centroid for i in range(surface.num_vertices())]
+    )
+    if not offsets.size or not np.isfinite(offsets).all():
+        return 0
+    radius = np.linalg.norm(offsets, axis=1).max()
+    return sign if np.abs(offsets[:, 2]).max() <= _PLANE_RTOL * radius else 0
+
+
+def _common_height(entries: list[_ContactSide], com: np.ndarray) -> float | None:
+    """Scale coplanarity by the contact lever arm, independent of world origin."""
+    heights = [e.support_z for e in entries if e.support_z is not None]
+    if not heights or len(heights) != len(entries) or not np.isfinite(heights).all():
+        return None
+    scale = max(float(np.linalg.norm(e.point - com)) for e in entries)
+    if not np.isfinite(scale) or max(heights) - min(heights) > _PLANE_RTOL * scale:
+        return None
+    return heights[0]
 
 
 def _vec(v: Any) -> tuple[float, float, float]:
@@ -215,14 +278,14 @@ class DrakeForceTorqueSource:
         """Evaluate the contact-results port (may raise ``RuntimeError``)."""
         return self._plant.get_contact_results_output_port().Eval(ctx)
 
-    def _contact_entries(self, ctx: Context) -> list[tuple[Any, Any, Any, Any, Any]]:
-        """``(body, point, force, torque, partner)`` per contact side, or ``[]``.
+    def _contact_entries(self, ctx: Context) -> list[_ContactSide]:
+        """One world-frame wrench per contact side, or an empty list.
 
         ``partner`` is the other body of the pair.  An unreadable contact port
         is reported in ``unavailable_labels``.
         """
         plant = self._plant
-        entries: list[tuple[Any, Any, Any, Any, Any]] = []
+        entries: list[_ContactSide] = []
         try:
             results = self._read_contact_results(ctx)
             for i in range(results.num_point_pair_contacts()):
@@ -230,8 +293,14 @@ class DrakeForceTorqueSource:
                 force = np.asarray(info.contact_force())
                 point = info.contact_point()
                 a, b = info.bodyA_index(), info.bodyB_index()
-                entries.append((b, point, force, None, a))
-                entries.append((a, point, -force, None, b))
+                # Force acts at C. The support plane passes through the
+                # anchored witness rather than the penetration midpoint.
+                pair = info.point_pair()
+                sign = _vertical_sign(pair.nhat_BA_W)
+                za = float(pair.p_WCa[2]) if sign < 0 else None
+                zb = float(pair.p_WCb[2]) if sign > 0 else None
+                entries.append(_ContactSide(b, point, force, None, a, za))
+                entries.append(_ContactSide(a, point, -force, None, b, zb))
             n_hydro = results.num_hydroelastic_contacts()
             inspector = (
                 self._scene_graph.model_inspector() if self._scene_graph else None
@@ -252,8 +321,17 @@ class DrakeForceTorqueSource:
                     f, t = np.asarray(sf.translational()), np.asarray(sf.rotational())
                     centroid = surface.centroid()
                     a, b = body_a.index(), body_b.index()
-                    entries.append((a, centroid, f, t, b))
-                    entries.append((b, centroid, -f, -t, a))
+                    # Drake orients the surface normal out of N into M.
+                    sign = 0
+                    if any(foot_of_body(self._body_name(idx)) for idx in (a, b)):
+                        sign = _patch_sign(surface, centroid)
+                    z = float(centroid[2])
+                    entries.append(
+                        _ContactSide(a, centroid, f, t, b, z if sign > 0 else None)
+                    )
+                    entries.append(
+                        _ContactSide(b, centroid, -f, -t, a, z if sign < 0 else None)
+                    )
         except RuntimeError:
             logger.warning(
                 "Drake contact results unavailable (SceneGraph query port not "
@@ -264,13 +342,14 @@ class DrakeForceTorqueSource:
         return entries
 
     def _contact_wrenches(
-        self, ctx: Context, entries: list[tuple[Any, Any, Any, Any, Any]] | None = None
+        self, ctx: Context, entries: list[_ContactSide] | None = None
     ) -> list[OverlayWrench]:
         world = self._plant.world_body().index()
         if entries is None:
             entries = self._contact_entries(ctx)
         out: list[OverlayWrench] = []
-        for body, point, force, torque, _partner in entries:
+        for entry in entries:
+            body = entry.body
             if body == world:
                 continue
             out.append(
@@ -278,16 +357,16 @@ class DrakeForceTorqueSource:
                     kind=WrenchKind.CONTACT,
                     label=f"contact:{self._body_name(body)}:{len(out)}",
                     body=self._body_name(body),
-                    point_m=_vec(point),
-                    force_n=_vec(force),
-                    torque_nm=None if torque is None else _vec(torque),
+                    point_m=_vec(entry.point),
+                    force_n=_vec(entry.force),
+                    torque_nm=None if entry.torque is None else _vec(entry.torque),
                     source="drake:contact_results_port",
                 )
             )
         return out
 
     def _ground_reaction_wrenches(
-        self, ctx: Context, entries: list[tuple[Any, Any, Any, Any, Any]]
+        self, ctx: Context, entries: list[_ContactSide]
     ) -> list[OverlayWrench]:
         """Per-foot and net GRF breakdown of contacts against anchored bodies (GCV-2).
 
@@ -296,12 +375,43 @@ class DrakeForceTorqueSource:
         """
         plant = self._plant
         anchored = {b.index() for b in plant.GetBodiesWeldedTo(plant.world_body())}
-        ground = [e for e in entries if e[4] in anchored and e[0] not in anchored]
-        wrenches = self._contact_wrenches(ctx, ground)
+        feet: dict[str, list[_ContactSide]] = {}
+        for entry in entries:
+            if entry.partner not in anchored or entry.body in anchored:
+                continue
+            side = foot_of_body(self._body_name(entry.body))
+            if side and np.any(entry.force):
+                feet.setdefault(side, []).append(entry)
+        if not feet:
+            return []
         com = plant.CalcCenterOfMassPositionInWorld(ctx)
-        return list(
-            ground_reaction_overlay(wrenches, com, source="drake:contact_results_port")
-        )
+
+        def _overlay(group: list[_ContactSide], height: float) -> list[OverlayWrench]:
+            return list(
+                ground_reaction_overlay(
+                    self._contact_wrenches(ctx, group),
+                    com,
+                    source="drake:contact_results_port",
+                    ground_height_m=height,
+                )
+            )
+
+        ground = [entry for group in feet.values() for entry in group]
+        height = _common_height(ground, com)
+        if height is not None:
+            return _overlay(ground, height)
+
+        # No common plane. Retain raw contacts and each independently
+        # supported foot, without publishing a one-foot result as the net.
+        self._unavailable += ("contact:support_plane",)
+        out: list[OverlayWrench] = []
+        for group in feet.values():
+            height = _common_height(group, com)
+            if height is not None:
+                out.extend(
+                    w for w in _overlay(group, height) if not w.label.endswith("_net")
+                )
+        return out
 
     def _gravity_wrenches(self, ctx: Context) -> list[OverlayWrench]:
         plant = self._plant

@@ -165,6 +165,24 @@ def test_results_pane_shows_movies_and_metrics(
             "inside_support_polygon_fraction": 0.92,
             "backswing_to_1s": {"root_error_max_m": 0.005},
         },
+        # An accepted receipt carries the acceptance engine's own verdict (UD-H-02);
+        # the constrained-IK flags alone are not a pass.
+        "acceptance": {
+            "horizon": "G3",
+            "is_physically_accepted": True,
+            "status": "PASSED",
+            "gates": [
+                {
+                    "name": "ik_marker_rms",
+                    "status": "passed",
+                    "threshold": 0.03,
+                    "measured": 0.022,
+                    "unit": "m",
+                    "reason": "",
+                }
+            ],
+            "qualification_note": "",
+        },
     }
     (tmp_path / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
     (tmp_path / "ik_playback.gif").write_bytes(b"GIF89a")
@@ -189,7 +207,8 @@ def test_results_pane_shows_movies_and_metrics(
     assert metrics["inside_support_polygon_fraction"] == 0.92
 
     # Check acceptance badge
-    assert widget.acceptance_badge.text() in ("PASSED", "QUALIFIED")
+    assert widget.acceptance_badge.text() == "PASSED"
+    assert "Acceptance: PASSED" in widget.results.text()
 
     # Check QMovie playback loaded
     assert widget.ik_movie is not None
@@ -214,6 +233,45 @@ def test_results_pane_shows_movies_and_metrics(
     widget.cleanup()
     assert widget.ik_movie is None
     assert widget.tracking_movie is None
+
+
+def test_results_pane_never_badges_a_receipt_without_an_acceptance_block(
+    widget: MotionMatchingWidget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UD-H-02: constrained-IK flags alone are not a pass, so the badge says so."""
+    receipt = {
+        "capture": "driver",
+        "club": {"name": "driver"},
+        "backend": "mujoco",
+        "address": {
+            "calibrated": {
+                "marker_rms_m": 0.008,
+                "centre_of_mass": {"inside_support_polygon": True},
+            }
+        },
+        "ik": {
+            "marker_rms_m": 0.022,
+            "constrained_ik": {"is_qualified": True, "all_frames_converged": True},
+        },
+        "dynamics": {
+            "root_tracking_rms_m": 0.028,
+            "inside_support_polygon_fraction": 0.92,
+            "backswing_to_1s": {"root_error_max_m": 0.005},
+        },
+    }
+    (tmp_path / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+    monkeypatch.setattr(
+        pipeline.MatchRequest, "output_dir", property(lambda self: tmp_path)
+    )
+    widget._request = pipeline.MatchRequest(capture="driver", club="driver")
+
+    widget.tabs.setCurrentIndex(0)
+    widget._on_finished(0)
+
+    assert widget.acceptance_badge.text() == "UNCLASSIFIED"
+    assert "Acceptance: UNCLASSIFIED" in widget.results.text()
+    assert "Receipt acceptance: not recorded" in widget.results.text()
+    widget.cleanup()
 
 
 def test_step_failure_updates_ui(widget: MotionMatchingWidget) -> None:

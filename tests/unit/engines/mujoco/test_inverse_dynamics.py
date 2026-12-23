@@ -6,6 +6,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 import pytest
+from engine_core.mujoco_compat import full_mass_matrix
 from mujoco_humanoid_golf.inverse_dynamics import (
     ForceDecomposition,
     InverseDynamicsAnalyzer,
@@ -134,6 +135,113 @@ class TestInverseDynamicsSolver:
 
         assert result.joint_torques.shape == (model.nv,)
         assert np.all(np.isfinite(result.joint_torques))
+
+    def _bias_reference(
+        self,
+        model: mujoco.MjModel,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``(M(q), qfrc_bias)`` at ``(qpos, qvel)`` on a scratch MjData."""
+        scratch = mujoco.MjData(model)
+        scratch.qpos[:] = qpos
+        scratch.qvel[:] = qvel
+        mujoco.mj_forward(model, scratch)
+        return full_mass_matrix(mujoco, model, scratch), scratch.qfrc_bias.copy()
+
+    @pytest.mark.unit
+    def test_required_torques_match_mass_times_acc_plus_bias(
+        self, model_and_data
+    ) -> None:
+        """Required torque equals ``M(q) qacc + C(q, qvel) qvel + g(q)``."""
+        model, data = model_and_data
+        solver = InverseDynamicsSolver(model, data)
+
+        qpos = np.array([0.4, -0.7])[: model.nq]
+        qvel = np.array([1.5, -2.0])[: model.nv]
+        qacc = np.array([3.0, -4.0])[: model.nv]
+
+        mass, bias = self._bias_reference(model, qpos, qvel)
+        expected = mass @ qacc + bias
+
+        result = solver.compute_required_torques(qpos, qvel, qacc)
+
+        np.testing.assert_allclose(result.joint_torques, expected, atol=1e-9)
+
+    @pytest.mark.unit
+    def test_required_torques_depend_on_qacc(self, model_and_data) -> None:
+        """Changing ``qacc`` changes the torque by ``M(q) * delta(qacc)``."""
+        model, data = model_and_data
+        solver = InverseDynamicsSolver(model, data)
+
+        qpos = np.array([0.4, -0.7])[: model.nq]
+        qvel = np.array([1.5, -2.0])[: model.nv]
+        qacc_a = np.zeros(model.nv)
+        qacc_b = np.array([3.0, -4.0])[: model.nv]
+
+        mass, _ = self._bias_reference(model, qpos, qvel)
+        delta = (
+            solver.compute_required_torques(qpos, qvel, qacc_b).joint_torques
+            - solver.compute_required_torques(qpos, qvel, qacc_a).joint_torques
+        )
+
+        np.testing.assert_allclose(delta, mass @ (qacc_b - qacc_a), atol=1e-9)
+        assert not np.allclose(delta, 0.0)
+
+    @pytest.mark.unit
+    def test_forward_inverse_round_trip(self, model_and_data) -> None:
+        """Forward dynamics followed by inverse dynamics recovers ``qfrc_actuator``."""
+        model, data = model_and_data
+        assert model.nu == model.nv, "round trip needs one actuator per DoF"
+        solver = InverseDynamicsSolver(model, data)
+
+        qpos = np.array([0.4, -0.7])[: model.nq]
+        qvel = np.array([1.5, -2.0])[: model.nv]
+        data.qpos[:] = qpos
+        data.qvel[:] = qvel
+        data.ctrl[:] = np.array([2.5, -1.25])[: model.nu]
+        mujoco.mj_forward(model, data)
+        qacc = data.qacc.copy()
+
+        result = solver.compute_required_torques(qpos, qvel, qacc)
+
+        np.testing.assert_allclose(result.joint_torques, data.qfrc_actuator, atol=1e-9)
+
+    @pytest.mark.unit
+    def test_external_forces_shift_torque(self, model_and_data) -> None:
+        """A generalized external force ``f`` reduces the torque by ``f``."""
+        model, data = model_and_data
+        solver = InverseDynamicsSolver(model, data)
+
+        qpos = np.array([0.4, -0.7])[: model.nq]
+        qvel = np.array([1.5, -2.0])[: model.nv]
+        qacc = np.array([3.0, -4.0])[: model.nv]
+        external = np.array([5.0, -7.0])[: model.nv]
+
+        base = solver.compute_required_torques(qpos, qvel, qacc).joint_torques
+        shifted = solver.compute_required_torques(
+            qpos, qvel, qacc, external_forces=external
+        ).joint_torques
+
+        np.testing.assert_allclose(shifted, base - external, atol=1e-9)
+        # The applied force must not leak into the scratch state of later calls.
+        np.testing.assert_allclose(
+            solver.compute_required_torques(qpos, qvel, qacc).joint_torques,
+            base,
+            atol=1e-12,
+        )
+
+    @pytest.mark.unit
+    def test_required_torques_rejects_wrong_length(self, model_and_data) -> None:
+        """A wrong-length ``qacc`` is rejected instead of silently broadcast."""
+        model, data = model_and_data
+        solver = InverseDynamicsSolver(model, data)
+
+        qpos = data.qpos.copy()
+        qvel = data.qvel.copy()
+
+        with pytest.raises(ValueError, match="qacc"):
+            solver.compute_required_torques(qpos, qvel, np.zeros(model.nv + 1))
 
     def test_solve_inverse_dynamics_trajectory(self, model_and_data) -> None:
         """Test solving inverse dynamics for trajectory."""

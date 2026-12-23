@@ -1,0 +1,38 @@
+"""Numpy port of rust_core/upstream-pinocchio-id/src/finite_diff.rs (lines 97-127 and 151-175)
+== Python reference motion_pipeline/matching/inverse_dyn_pinocchio.py:141-160. Accuracy on non-uniform grids."""
+import numpy as np
+def qdot_repo(q, t):
+    v = np.zeros_like(q)
+    for i in range(1, len(t)-1):
+        dt = t[i+1]-t[i-1]
+        if dt > 0: v[i] = (q[i+1]-q[i-1])/dt
+    v[0] = (q[1]-q[0])/max(t[1]-t[0], 1e-9); v[-1] = (q[-1]-q[-2])/max(t[-1]-t[-2], 1e-9)
+    return v
+def qdot_nonuniform(q, t):   # 2nd-order 3-point formula (Fornberg weights), consistent with the repo's qddot stencil
+    v = qdot_repo(q, t)
+    for i in range(1, len(t)-1):
+        b = t[i]-t[i-1]; f = t[i+1]-t[i]
+        v[i] = -f/(b*(b+f))*q[i-1] + (f-b)/(b*f)*q[i] + b/(f*(b+f))*q[i+1]
+    return v
+def qddot_repo(q, t):
+    a = np.zeros_like(q)
+    for i in range(1, len(t)-1):
+        b = t[i]-t[i-1]; f = t[i+1]-t[i]
+        if b > 0 and f > 0: a[i] = 2*(q[i+1]*b - q[i]*(b+f) + q[i-1]*f)/(b*f*(b+f))
+    a[0] = a[1]; a[-1] = a[-2]
+    return a
+w = 2*np.pi*2.0   # 2 Hz joint motion, amplitude 1 rad
+for label, jitter in (("uniform 100 Hz", 0.0), ("100 Hz with +-30% timestamp jitter", 0.3), ("alternating 5 ms / 15 ms (dropped/merged frames)", None)):
+    rng = np.random.default_rng(0)
+    if jitter is None:
+        dts = np.tile([0.005, 0.015], 50)
+    else:
+        dts = 0.01*(1 + jitter*rng.uniform(-1, 1, 100))
+    t = np.concatenate([[0], np.cumsum(dts)]); q = np.sin(w*t); vt = w*np.cos(w*t); at = -w*w*np.sin(w*t)
+    s = slice(1, -1)
+    print(f"{label}: max|qdot err| repo={np.abs(qdot_repo(q,t)-vt)[s].max():.4f} rad/s ({100*np.abs(qdot_repo(q,t)-vt)[s].max()/w:.2f}% of peak)"
+          f"  3-pt nonuniform={np.abs(qdot_nonuniform(q,t)-vt)[s].max():.4f};  qddot repo interior err={np.abs(qddot_repo(q,t)-at)[s].max():.3f} rad/s^2 ({100*np.abs(qddot_repo(q,t)-at)[s].max()/w**2:.2f}% of peak)")
+    print(f"     endpoints: qdot err first/last = {abs(qdot_repo(q,t)[0]-vt[0]):.4f}/{abs(qdot_repo(q,t)[-1]-vt[-1]):.4f} rad/s; qddot err first/last = {abs(qddot_repo(q,t)[0]-at[0]):.3f}/{abs(qddot_repo(q,t)[-1]-at[-1]):.3f} rad/s^2")
+# duplicated timestamp -> silently zero row
+t = np.array([0, .01, .02, .02, .03, .04]); q = np.sin(w*t)
+print("duplicate timestamp t[2]==t[3]: qddot rows 2,3 =", qddot_repo(q, t)[2:4], " (true ~", (-w*w*np.sin(w*t))[2:4], ")")

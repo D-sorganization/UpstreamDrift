@@ -98,7 +98,7 @@ class SpineStudyReceipt:
     Preconditions: ``status`` is one of :data:`STATUSES`; ``request_sha256`` is
     64 hex characters; ``torso_alignment`` is the ``{"matrix", "provenance"}``
     record of the drive alignment and ``pass`` requires a ``calibrated:``
-    provenance.  ``asset`` is the :class:`SpineAssetReceipt` dictionary
+    provenance and a request without ``allow_implausible``.  ``asset`` is the :class:`SpineAssetReceipt` dictionary
     or ``None`` when the study names no licensed asset.  ``variant`` is the
     movement-variant provenance (SPN-13d) or ``None``; it is omitted from the
     serialised receipt when ``None`` so variant-free receipts are unchanged.
@@ -146,6 +146,10 @@ class SpineStudyReceipt:
             "qualified"
         ):
             raise ValueError("a receipt with a non-qualified asset cannot pass")
+        if self.status == "pass" and self.request.get("allow_implausible", False):
+            raise ValueError(
+                "a receipt with allow_implausible input is exploratory and cannot pass"
+            )
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-compatible form (no paths, no timestamps)."""

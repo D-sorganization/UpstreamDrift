@@ -58,6 +58,7 @@ from src.shared.python.model_appearance.hand_backends.skinned_pair import (
     _LeadObstacle,
     build_grip_hands,
 )
+from tests.unit.model_appearance.hand_backends._run_shared import run_shared
 
 pytestmark = pytest.mark.unit
 
@@ -924,7 +925,10 @@ def test_fast_posing_kinematics_match_the_reference_skinning() -> None:
 def _pair(roll_deg: float = 0.0):
     key = ("pair", roll_deg)
     if key not in _CACHE:
-        _CACHE[key] = build_grip_hands(_spec(roll_deg), grip_radius_m=_RADIUS)
+        _CACHE[key] = run_shared(
+            f"skinned_human_pair_{roll_deg:g}",
+            lambda: build_grip_hands(_spec(roll_deg), grip_radius_m=_RADIUS),
+        )
     return _CACHE[key]
 
 
@@ -1105,7 +1109,7 @@ def test_two_hands_share_the_club_without_passing_through_each_other() -> None:
         )
         assert defects["flipped"] == 0 and defects["degenerate"] == 0, defects
     # On their own the two hands overlap: the pair solve is doing real work.
-    alone = build_hand_visual(_spec(), "trail", grip_radius_m=_RADIUS)
+    alone = _hand("trail")
     shifted = dataclasses.replace(
         alone,
         mesh=type(alone.mesh)(

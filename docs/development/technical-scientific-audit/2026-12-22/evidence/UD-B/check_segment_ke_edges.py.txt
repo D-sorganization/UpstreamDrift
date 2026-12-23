@@ -1,0 +1,34 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import json, numpy as np
+from pathlib import Path
+from src.shared.python.segment_kinetic_energy import reference_swing_limits as rsl
+from src.shared.python.grip_contact.swing_input import load_coordinate_swing
+root = Path("<checkouts>/UpstreamDrift")
+spec_path = root / rsl.FULL_BODY_SPEC
+names = json.loads(spec_path.read_text())["coordinate_order"]
+swing = load_coordinate_swing(root / rsl.SWING_Q_DRIVER_FIXTURE, root / rsl.ADDRESS_POSES_FIXTURE, rsl.SWING_CLUB, names)
+q = np.asarray(swing.q, float); t = np.asarray(swing.time_s, float); dt = float(t[1]-t[0])
+prov = rsl._mujoco_engine_provider(spec_path.read_bytes())
+print("record: %d frames, t=[%.3f, %.3f] s; impact frame %d" % (len(t), t[0], t[-1], rsl._impact_frame_index(t, root)))
+# raw (unfiltered) joint-speed norm near the end of the record
+raw_v = np.gradient(q, dt, axis=0, edge_order=2)
+print("raw |qdot|_inf, last 12 frames:", np.round(np.abs(raw_v[-12:]).max(axis=1), 1))
+print("raw |qdot|_inf, frames -60..-50   :", np.round(np.abs(raw_v[-60:-50]).max(axis=1), 1))
+j = np.abs(raw_v[-1]).argmax(); print("coordinate with largest end-of-record raw speed:", names[j], " last 8 raw q values:", np.round(q[-8:, j], 4))
+def peak_with_trim(trim):
+    rsl._EDGE_TRIM_FRAMES = trim
+    segs = rsl._impact_gated_segments(q, t, dt=dt, repo_root=root)
+    out = []
+    for seg in segs:
+        qv = np.gradient(seg.q, dt, axis=0, edge_order=2)
+        pk = 0.0; tpk = None; sysmax = 0.0
+        for i in range(seg.q.shape[0]):
+            fr = prov.frame_at(seg.q[i], qv[i], time_s=float(seg.time_s[i]))
+            sysmax = max(sysmax, fr.system_kinetic_j)
+            m = max(s.total_j for s in fr.segments)
+            if m > pk: pk, tpk = m, fr.time_s
+        out.append((round(seg.time_s[0], 3), round(seg.time_s[-1], 3), round(pk, 1), round(tpk, 3), round(sysmax, 1)))
+    return out
+for trim in (10, 20, 30, 50):
+    print("edge trim %2d frames -> per segment (t0, t1, peak segment KE J, t_peak, max whole-body KE J):" % trim, peak_with_trim(trim))

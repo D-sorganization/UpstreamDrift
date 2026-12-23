@@ -1,0 +1,16 @@
+"""target_content_hash: does it change when the target content changes?"""
+import dataclasses
+import numpy as np
+from src.shared.python.motion_matching.club_only.observation import (
+    build_calibrated_observation_fixture, EXPECTED_SAMPLE_COUNTS)
+from src.shared.python.motion_matching.club_only.fast_matching import target_content_hash
+from src.shared.python.motion_matching.club_only.observation import EXPECTED_EVENT_SAMPLES
+trial = "TW_wiffle"
+a = build_calibrated_observation_fixture(trial)
+shifted = np.array(a.face_xyz, dtype=float) + np.array([0.25, -0.10, 0.05])  # move the whole clubface path
+b = dataclasses.replace(a, face_xyz=shifted)
+print("trial", trial)
+print("max |face_xyz_b - face_xyz_a| =", float(np.abs(np.asarray(b.face_xyz) - np.asarray(a.face_xyz)).max()), "m")
+print("hash a", target_content_hash(a))
+print("hash b", target_content_hash(b))
+print("identical:", target_content_hash(a) == target_content_hash(b))

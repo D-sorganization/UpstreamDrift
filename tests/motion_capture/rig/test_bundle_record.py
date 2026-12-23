@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -329,6 +330,50 @@ def test_record_all_starts_the_clock_once_every_recorder_streams(
     assert slept == [0.25, 0.25, 10.0]
 
 
+def test_run_clock_honours_a_stop_requested_before_the_clock_starts(
+    tmp_path: Path,
+) -> None:
+    from src.motion_capture.rig.recorder import _run_clock
+
+    stop = tmp_path / ".stop"
+    stop.write_text("stop", encoding="utf-8")
+    slept: list[float] = []
+
+    _run_clock(10.0, stop, slept.append)
+
+    assert slept == []  # requested during start-up: the clock must not run
+    assert not stop.exists()  # consumed, so the next take is not stopped at once
+
+
+def test_record_all_keeps_a_stop_requested_during_warm_up(tmp_path: Path) -> None:
+    from src.motion_capture.rig.recorder import LiveOptions, NullRecorder, record_all
+
+    stop = tmp_path / ".stop"
+    slept: list[float] = []
+    requested = False
+
+    def sleep(seconds: float) -> None:
+        nonlocal requested
+        slept.append(seconds)
+        if not requested and sum(slept) >= 0.5:
+            requested = True  # the operator pressed Stop while REC was starting
+            stop.write_text("stop", encoding="utf-8")
+
+    record_all(
+        _plan(),
+        {"face_on": "r1", "down_line": "r2"},
+        600.0,
+        tmp_path,
+        NullRecorder,
+        warmup_s=2.0,
+        sleep=sleep,
+        live=LiveOptions(stop_file=stop),
+    )
+
+    assert sum(slept) < 3.0  # the warm-up only; the 600 s take never ran
+    assert not stop.exists()
+
+
 def test_failed_recorder_keeps_ffmpeg_last_words_as_the_reason(tmp_path: Path) -> None:
     plan = _plan()
     results = _results(
@@ -369,3 +414,68 @@ def test_zero_decoded_frames_is_no_stream_not_degraded(tmp_path: Path) -> None:
         tmp_path, plan, index, started_utc="2026-09-06T20:00:00+00:00"
     )
     assert manifest.outcome is CaptureOutcome.BLOCKED
+
+
+@pytest.mark.parametrize(
+    ("stream_after_s", "announced"), [(0.0, True), (5.0, True), (None, False)]
+)
+def test_record_all_announces_streaming_only_once_every_camera_delivers(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    stream_after_s: float | None,
+    announced: bool,
+) -> None:
+    """A warm-up timeout is not an acknowledgement; a late camera still is."""
+    from src.motion_capture.rig.recorder import LiveOptions, NullRecorder, record_all
+
+    slept: list[float] = []
+
+    class LateRecorder(NullRecorder):
+        def bytes_written(self) -> int:
+            late = stream_after_s is None or sum(slept) < stream_after_s
+            return 0 if late else 10**9
+
+    with caplog.at_level("INFO"):
+        record_all(
+            _plan(),
+            {"face_on": "r1", "down_line": "r2"},
+            10.0,
+            tmp_path,
+            LateRecorder,
+            warmup_s=2.0,
+            sleep=slept.append,
+            live=LiveOptions(stop_file=tmp_path / ".stop"),
+        )
+
+    lines = [m for m in caplog.messages if "recorders streaming after" in m]
+    assert len(lines) == int(announced)
+
+
+@pytest.mark.parametrize(("flags", "kept"), [([], False), (["--keep-stop-file"], True)])
+def test_cli_record_clears_a_stale_stop_file_unless_the_caller_already_did(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    kept: bool,
+) -> None:
+    stop = tmp_path / ".stop"
+    stop.write_text("stop", encoding="utf-8")
+    seen: list[bool] = []
+    real_record_all = cli.record_all
+
+    def spy(*args: Any, **kwargs: Any) -> list[RecordingResult]:
+        seen.append(stop.exists())
+        return real_record_all(*args, sleep=lambda _s: None, **kwargs)
+
+    monkeypatch.setattr(cli, "record_all", spy)
+    plan_path = tmp_path / "plan.json"
+    _plan().save(plan_path)
+
+    cli.main(
+        ["record", "--plan", str(plan_path), "--out", str(tmp_path / "take")]
+        + ["--duration", "1", "--warmup", "0", "--dry-run"]
+        + ["--stop-file", str(stop)]
+        + flags
+    )
+
+    assert seen == [kept]

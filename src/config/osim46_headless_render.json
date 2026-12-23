@@ -1,0 +1,13 @@
+{
+  "schema_version": "osim46-headless-render/1",
+  "issue_ref": "#16346",
+  "bounds_status": "provisional",
+  "bounds_basis": "No cited source. launcher_flag_env/value are the marker the native-viewer xvfb launcher sets for its worker (NV-5, #11678). real_display_numbers lists the X displays a desktop session owns; any host-qualified DISPLAY is refused as well because it reaches an X server over the network. The frame bounds are engineering placeholders: the minimum frame is far below the xvfb screen the launcher requests, a background tolerance of a few 8-bit levels absorbs compression and dithering noise, and the foreground fraction only has to separate a drawn model from a window left at its clear colour.",
+  "launcher_flag_env": "NATIVE_VIEWER_XVFB",
+  "launcher_flag_value": "1",
+  "real_display_numbers": [0],
+  "min_frame_width_px": 64,
+  "min_frame_height_px": 64,
+  "background_tolerance_levels": 8,
+  "min_foreground_fraction": 0.001
+}

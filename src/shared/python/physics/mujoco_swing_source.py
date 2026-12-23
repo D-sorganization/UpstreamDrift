@@ -234,7 +234,9 @@ def run_reference_swing(
     Peak clubhead speed grows monotonically with torque scale over the
     supported range, so a bisection over ``torque_scale`` converges on the
     requested speed.  The achieved speed and residual are reported honestly
-    in the metadata — never fabricated to match the request.
+    in the metadata — never fabricated to match the request.  Targets beyond
+    what the model's torque limits can produce are not an error: the closest
+    swing is returned with ``target_reached`` False.
 
     Args:
         target_speed_ms: Desired clubhead speed at impact [m/s], > 0.
@@ -275,6 +277,8 @@ def run_reference_swing(
         "target_speed_ms": target_speed_ms,
         "achieved_speed_ms": best.speed,
         "speed_residual_rel": (best.speed - target_speed_ms) / target_speed_ms,
+        "target_reached": abs(best.speed - target_speed_ms)
+        <= _CALIBRATION_RTOL * target_speed_ms,
         "peak_time_s": best.sim_time,
     }
     return best, metadata

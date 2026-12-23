@@ -21,6 +21,9 @@ from src.shared.python.model_appearance.hand_backends.correctives import (
     PressSettings,
 )
 from src.shared.python.model_appearance.hand_backends.golf_grip import load_golf_grip
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+)
 from src.shared.python.model_appearance.hand_backends.knuckle_sideways import (
     ABDUCTED_FINGERS,
 )
@@ -61,6 +64,7 @@ class SkinnedHumanSettings:
     palm_contact_azimuth_offset_deg: float
     palm_centre_wrap_deg: tuple[tuple[str, float], ...]
     grip_taper: float
+    grip_profile: TaperedGripProfile | None
     index_station_at_spec_zero: float
     seat_max_tilt_deg: float
     seat_max_travel_m: float
@@ -490,11 +494,25 @@ def _pair_fields(pair: Mapping[str, Any]) -> dict[str, Any]:
 GRIP_SHAPES = ("tapered", "cylinder")
 
 
-def _grip_taper(shape: Any) -> float:
-    """Radius change per metre of the grip the hands hold (``grip.shape``)."""
+def _grip_fields(grip: Mapping) -> tuple[float, TaperedGripProfile | None]:
+    """Radius change per metre of the grip (``grip.shape``) and its profile.
+
+    The profile is the shared tapered grip with butt cap (#15185), returned
+    only when ``grip.butt_cap`` is on; ``None`` keeps the plain taper.
+    """
+    shape = grip["shape"]
     if shape not in GRIP_SHAPES:
         raise ValueError(f"grip.shape must be one of {GRIP_SHAPES}")
-    return load_golf_grip().taper if shape == "tapered" else 0.0
+    butt_cap = grip["butt_cap"]
+    if not isinstance(butt_cap, bool):
+        raise ValueError("grip.butt_cap must be true or false")
+    if butt_cap and shape != "tapered":
+        raise ValueError("grip.butt_cap needs grip.shape 'tapered'")
+    drawn = load_golf_grip()
+    return (
+        drawn.taper if shape == "tapered" else 0.0,
+        drawn.to_tapered_profile() if butt_cap else None,
+    )
 
 
 def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
@@ -585,6 +603,7 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         if finger not in curl["arch_gain"] or finger not in curl["arch_limit_deg"]:
             raise ValueError(f"arch settings missing finger {finger!r}")
     _check_limit_keys(curl["limits_deg"])
+    grip_taper, grip_profile = _grip_fields(raw["grip"])
     return SkinnedHumanSettings(
         skin_rgb=(rgb[0], rgb[1], rgb[2]),
         breadth_band_m=float(anthro["breadth_band_m"]),
@@ -596,7 +615,8 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         ),
         scale_limits=_pair(anthro["scale_limits"], "scale_limits"),
         palm_contact_azimuth_offset_deg=float(place["palm_contact_azimuth_offset_deg"]),
-        grip_taper=_grip_taper(raw["grip"]["shape"]),
+        grip_taper=grip_taper,
+        grip_profile=grip_profile,
         palm_centre_wrap_deg=tuple(
             (side, _finite(place["palm_centre_wrap_deg"][side], side))
             for side in ("lead", "trail")

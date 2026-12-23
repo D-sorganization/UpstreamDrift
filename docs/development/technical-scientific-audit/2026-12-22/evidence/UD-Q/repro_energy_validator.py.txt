@@ -1,0 +1,20 @@
+"""UD-Q repro: PhysicsValidator.verify_energy_conservation normalises the one-step energy-balance
+error by |E_t| (datum dependent), so it PASSES when the applied torque never reaches the dynamics."""
+import mujoco, numpy as np
+from src.shared.python.physics.physics_validation import PhysicsValidator
+from src.engines.physics_engines.mujoco.pendulum_models_xml import TRIPLE_PENDULUM_XML
+
+model = mujoco.MjModel.from_xml_string(TRIPLE_PENDULUM_XML)
+data = mujoco.MjData(model)
+q = np.array([-1.5, 0.5, 0.2]); v = np.array([2.0, -1.0, 0.5]); tau = np.array([20.0, 10.0, 5.0])
+print("nu =", model.nu, "| claimed input power tau.v =", float(tau @ v), "W")
+
+ok = PhysicsValidator(model, data).verify_energy_conservation(q, v, tau, dt=1e-3)
+print("correct physics :", ok.passes, f"rel_err={ok.relative_error:.2e}")
+
+class TorqueDropped(PhysicsValidator):          # 'physics removed': torque never applied
+    def step_forward(self, qpos, qvel, torques, dt):
+        return super().step_forward(qpos, qvel, np.zeros_like(torques), dt)
+
+bad = TorqueDropped(model, data).verify_energy_conservation(q, v, tau, dt=1e-3)
+print("torque dropped  :", bad.passes, f"rel_err={bad.relative_error:.2e}", "|", bad.message)

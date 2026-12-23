@@ -414,6 +414,11 @@
       "id": "UP-CAP-interface-capability-ellipsoids",
       "owner": "UpstreamDrift issue #14052, epic #14038",
       "resolution": "Inventory the operational-space capability ellipsoids at the hand-club interfaces (src/shared/python/spatial_algebra/operational_space.py, capability sources in MuJoCo, Drake, Pinocchio, and display builders in force_overlay) with provisional chapter 69-interface-capability-ellipsoids.qmd. The capability framework defines operational-space mobility (W = J\u00b7A\u00b7J\u1d40), effective mass (W\u207b\u00b9), acceleration capacity (J\u00b7A\u00b7S\u00b7T\u00b2\u00b7S\u1d40\u00b7A\u1d40\u00b7J\u1d40 with drift offset c_a = J\u00b7A\u00b7(\u2212h) + J\u0307q\u0307), and force capacity ((J\u00b7S\u00b7T\u207b\u00b2\u00b7S\u1d40\u00b7J\u1d40)\u207b\u00b9). Torque-limit provider protocols and cross-engine qualification parity tests verify grip coordinates, mobility eigenvalues, and capacity semi-axes within 1% and 2 degrees across MuJoCo, Drake, and Pinocchio. OpenSim integration remains held under HX6 #13763. Keep calculations empty and publication blocked until full UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-GEO-trunk-girdle-volume",
+      "owner": "UpstreamDrift issue #15279",
+      "resolution": "Inventory src/shared/python/motion_matching/trunk_volume_audit.py with provisional chapter 70-trunk-girdle-volume.qmd: analytic ellipsoid and capsule volumes, zero-pose frame composition, and midpoint-grid pairwise overlap and union volumes of the declared trunk and clavicle primitives. The primitives are stature-scaled drawing conventions, not a fitted body surface; no mass is derived from volume and only the zero pose is covered. Keep calculations empty and publication blocked until UP-D1 inventory and review."
     }
   ],
   "calculations": [
