@@ -73,10 +73,12 @@ def normalise_native_body_name(name: str) -> str:
 
     The GS3DX export, the MuJoCo loader (``endswith("Rigid Shaft")``) and the
     URDF exchange all accept decorated spellings of the same body, so the
-    reconciliation gate must match the normalised form: separators, casing
-    and a trailing numeric suffix (``Rigid Shaft_1``) carry no meaning.
+    reconciliation gate must match the normalised form: the block path
+    (``Model/Club/Rigid Shaft``), separators, casing and a trailing numeric
+    suffix (``Rigid Shaft_1``) carry no meaning.
     """
-    tokens = [tok for tok in re.split(r"[^0-9a-z]+", name.casefold()) if tok]
+    leaf = name.rstrip("/ ").rsplit("/", 1)[-1]
+    tokens = [tok for tok in re.split(r"[^0-9a-z]+", leaf.casefold()) if tok]
     if len(tokens) > 1 and tokens[-1].isdigit():
         tokens.pop()
     return re.sub(r"\d+$", "", "".join(tokens))

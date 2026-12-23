@@ -164,6 +164,10 @@ def test_tv10_resealed_rewritten_receipt_rejected_against_the_chains() -> None:
         "Rigid Shaft_1",
         "RigidShaft1",
         "RigidShaft12",
+        "GolfSwing3D_Kinetic/Club/Rigid Shaft",
+        "GolfSwing3D_Kinetic/Club/Rigid Shaft/Rigid Shaft",
+        "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector/Rigid Shaft",
+        "GolfSwing3D_Kinetic/Club/Rigid Shaft/",
     ],
 )
 def test_tv11_every_rigid_shaft_name_variant_fails_closed(native_name: str) -> None:
