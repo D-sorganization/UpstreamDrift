@@ -97,6 +97,22 @@ class MTUJointActuator:
         )
         return float(max(0.0, f_t * pa.F_max))
 
+    def rigid_fiber_length(self, agonist: bool, q: float) -> float:
+        """Fibre length behind an inextensible tendon at its slack length.
+
+        ``l_M = (l_MT - l_slack) / cos(pennation)``.
+
+        Preconditions: ``l_MT`` exceeds ``l_slack`` (no positive fibre length
+        exists otherwise). Postcondition: a positive, finite length [m].
+        """
+        muscle = self.agonist if agonist else self.antagonist
+        pa = muscle.params
+        l_mt = self.geometry.l_mt(agonist, q)
+        require(l_mt > pa.l_slack, "l_MT must exceed tendon slack length", l_mt)
+        l_m = (l_mt - pa.l_slack) / float(np.cos(pa.pennation_angle))
+        ensure(bool(np.isfinite(l_m)) and l_m > 0.0, "rigid fibre length", l_m)
+        return l_m
+
     def _muscle_torque(
         self, agonist: bool, q: float, qdot: float, a: float, l_m: float
     ) -> float:

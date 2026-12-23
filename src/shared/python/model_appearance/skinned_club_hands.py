@@ -201,6 +201,22 @@ def _ball(rim: Array, along: Array, wide: Array, ball: WristBall) -> Mesh:
 
 
 @dataclass(frozen=True)
+class PalmClosing:
+    """How far the palm skin closes: ``correctives.palm_pad`` reach and largest
+    shift, and ``pair.palm_fold.offset_m``, of the hand settings, metres."""
+
+    pad_reach_m: float
+    pad_max_shift_m: float
+    fold_offset_m: float
+
+    def __post_init__(self) -> None:
+        """Require positive, finite lengths."""
+        lengths = (self.pad_reach_m, self.pad_max_shift_m, self.fold_offset_m)
+        if not all(math.isfinite(v) and v > 0.0 for v in lengths):
+            raise ValueError("palm closing lengths must be positive and finite")
+
+
+@dataclass(frozen=True)
 class TrailSeat:
     """A named seat of the trail hand on the grip (#15150): how far off square
     the club lies across the hand, the bend of its drawn wrist and how far the
@@ -208,7 +224,8 @@ class TrailSeat:
     and the set arch of its metacarpals (#15329), per ray its flexion and its
     lean toward the little finger, as ``metacarpal_arch`` of the hand settings;
     and the knuckles it abducts toward the little finger and holds in their
-    sideways range, as ``side_close.knuckle_abduction_deg`` of the same."""
+    sideways range, as ``side_close.knuckle_abduction_deg`` of the same; and
+    how far the palms of the pair close, when not as the hand settings have it."""
 
     name: str
     club_cross_angle_deg: float
@@ -217,6 +234,7 @@ class TrailSeat:
     palm_centre_wrap_deg: float
     metacarpal_arch: tuple[tuple[str, tuple[float, float]], ...] = ()
     knuckle_abduction_deg: tuple[tuple[str, float], ...] = ()
+    palm_closing: PalmClosing | None = None
 
     def __post_init__(self) -> None:
         """Require finite seat angles and a cross angle under 90 degrees."""
@@ -257,6 +275,7 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     arch = seat.get("metacarpal_arch", hand["metacarpal_arch"]["trail"])
     usual_swings = hand["side_close"]["knuckle_abduction_deg"]["trail"]
     swings = seat.get("knuckle_abduction_deg", usual_swings)
+    closing = seat.get("palm_closing")
     return TrailSeat(
         name=name,
         club_cross_angle_deg=float(cross),
@@ -272,7 +291,16 @@ def trail_seat(name: str | None = None) -> TrailSeat:
             for ray, a in arch.items()
         ),
         knuckle_abduction_deg=tuple((str(f), float(d)) for f, d in swings.items()),
+        palm_closing=None if closing is None else PalmClosing(**closing),
     )
+
+
+def _close_palms(raw: dict[str, Any], closing: PalmClosing) -> None:
+    """Set ``closing`` in a fresh hand-settings mapping."""
+    pad = raw["correctives"]["palm_pad"]
+    pad["reach_m"] = closing.pad_reach_m
+    pad["max_shift_m"] = closing.pad_max_shift_m
+    raw["pair"]["palm_fold"]["offset_m"] = closing.fold_offset_m
 
 
 def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
@@ -281,8 +309,9 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     Precondition: ``seat`` is a :class:`TrailSeat` whose arch the hand
     settings accept (``ValueError`` otherwise). Postcondition: the default
     settings themselves when the seat has what they have; else a copy that
-    differs in the trail wrist's bend, the trail palm's roll and the trail
-    hand's set metacarpal arch and abducted knuckles alone.
+    differs in the trail wrist's bend, the trail palm's roll, the trail
+    hand's set metacarpal arch and abducted knuckles, and the seat's palm
+    closing alone.
     """
     if not isinstance(seat, TrailSeat):
         raise TypeError("seat_settings needs a TrailSeat")
@@ -292,9 +321,12 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     same_arch = dict(usual.metacarpal_arch.hands)["trail"] == seat.metacarpal_arch
     swings = dict(usual.side_close_knuckle_abduction_deg)["trail"]
     same_arch = same_arch and swings == seat.knuckle_abduction_deg
+    same_arch = same_arch and seat.palm_closing is None
     if dict(usual.wrist_deg)["trail"] == bend and same_wrap and same_arch:
         return usual
     raw = load_settings_mapping()
+    if seat.palm_closing is not None:
+        _close_palms(raw, seat.palm_closing)
     raw["side_close"]["knuckle_abduction_deg"]["trail"] = dict(
         seat.knuckle_abduction_deg
     )

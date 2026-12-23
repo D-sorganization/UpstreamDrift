@@ -135,7 +135,7 @@ class GenericPhysicsRecorder(
             and self.data["zvcf_accel"] is None
             and self.zvcf_refusal is None
         ):
-            self.data["zvcf_accel"] = np.zeros((self.max_samples, nv))
+            self.data["zvcf_accel"] = self._unrecorded_zvcf(nv)
             logger.debug("Allocated ZVCF buffer dynamically.")
 
         # Allocate Drift if missing
@@ -231,7 +231,7 @@ class GenericPhysicsRecorder(
         if self.analysis_config["ztcf"]:
             self.data["ztcf_accel"] = np.zeros((self.max_samples, nv))
         if self.analysis_config["zvcf"]:
-            self.data["zvcf_accel"] = np.zeros((self.max_samples, nv))
+            self.data["zvcf_accel"] = self._unrecorded_zvcf(nv)
         if self.analysis_config["track_drift"]:
             self.data["drift_accel"] = np.zeros((self.max_samples, nv))
         if self.analysis_config["track_total_control"]:

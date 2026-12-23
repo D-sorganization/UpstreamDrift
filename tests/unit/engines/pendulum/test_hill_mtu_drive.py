@@ -86,8 +86,10 @@ def test_hill_stm_matches_fd() -> None:
         return sens.step_hill_mtu_rk4(hill, x18, ctrl, step_dt)
 
     x0 = sens._initial_hill_state(hill, nom)
+    # The rigid fibre starts at l_opt, where passive force has a kink: the step
+    # must be as small as the analytic Jacobian's, or it straddles the kink.
     _, tr_fd = sens.propagate_state_transition_matrix(
-        _step, x0, list(range(len(nom.times) - 1)), nom.times[:-1], dt, fd_step=1e-5
+        _step, x0, list(range(len(nom.times) - 1)), nom.times[:-1], dt, fd_step=1e-7
     )
     rel_full = float(np.linalg.norm(phi_full - tr_fd[-1]) / np.linalg.norm(tr_fd[-1]))
     assert rel_full < 1e-4
@@ -179,3 +181,35 @@ def test_receipt_has_four_modes() -> None:
         M.JOINT_IMPEDANCE, nom, imp, window_s=0.15
     )
     assert rec.validation_status == "UNVALIDATED"
+
+
+def test_rigid_mode_fiber_length_follows_slack_tendon() -> None:
+    """A rigid tendon stays at slack length; the fibre takes the rest (#17112)."""
+    from src.shared.python.pendulum_simulator.hill_mtu_drive import _equilibrium_state
+
+    rigid = default_triple_mtu_actuators(TendonMode.RIGID)[0]
+    compliant = default_triple_mtu_actuators(TendonMode.COMPLIANT)[0]
+    q = -1.4
+    state = _equilibrium_state(rigid, q, 0.5, 0.5)
+    for agonist, muscle, l_m in (
+        (True, rigid.agonist, state.l_m_agonist),
+        (False, rigid.antagonist, state.l_m_antagonist),
+    ):
+        pa = muscle.params
+        expected = (rigid.geometry.l_mt(agonist, q) - pa.l_slack) / math.cos(
+            pa.pennation_angle
+        )
+        assert l_m == pytest.approx(expected, rel=1e-12)
+    elastic = _equilibrium_state(compliant, q, 0.5, 0.5)
+    assert abs(elastic.l_m_agonist - state.l_m_agonist) > 1e-4
+
+
+def test_receipt_modes_differ_at_half_cocontraction() -> None:
+    doc = json.loads(RECEIPT_PATH.read_text(encoding="utf-8"))
+    rows = {
+        r["tendon_mode"]: r
+        for r in doc["hill_cocontraction_sweep"]
+        if r["cocontraction"] == 0.5
+    }
+    sigma = {m: rows[m]["sigma_max_window"] for m in ("rigid", "compliant")}
+    assert abs(sigma["rigid"] - sigma["compliant"]) > 1e-4, sigma

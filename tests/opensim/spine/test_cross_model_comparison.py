@@ -183,3 +183,30 @@ def test_arm_and_request_preconditions(tmp_path: Path) -> None:
         build_cross_model_comparison([arm, arm])
     with pytest.raises(ValueError, match="at least two"):
         build_cross_model_comparison([arm])
+
+
+def _stamp_own_coupler_law(arm: ComparisonArm) -> None:
+    """Write the law and source strings the drive produces for model couplers."""
+    path = arm.receipt_path
+    assert path is not None
+    receipt = load_receipt(path)
+    (model,) = [r for r in receipt.inputs if r.role == "segmental_model"]
+    law = f"model-a:model_couplers@sha256:{model.sha256[:12]}"
+    write_receipt(
+        replace(receipt, law=law, distribution_source=f"coupling:{law}"), path
+    )
+
+
+def test_own_couplers_of_a_passive_variant_are_the_same_distribution(
+    tmp_path: Path,
+) -> None:
+    """The model hash in the law version is not a distribution change (#17112)."""
+    arms = [
+        _arm(tmp_path, "a", own_couplers=True),
+        _arm(tmp_path, "b", passive=False, own_couplers=True),
+    ]
+    for arm in arms:
+        _stamp_own_coupler_law(arm)
+    (pair,) = build_cross_model_comparison(arms).pairs
+    assert pair.differing_factors == ("passive_stiffness",)
+    assert pair.attribution == "passive_stiffness"

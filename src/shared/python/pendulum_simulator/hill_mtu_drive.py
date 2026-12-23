@@ -18,6 +18,7 @@ from src.shared.python.biomechanics.mtu_joint_actuator import (
     TendonMode,
 )
 from src.shared.python.biomechanics.muscle_equilibrium import EquilibriumSolver
+from src.shared.python.core.contracts import PreconditionError
 from src.shared.python.loop_nullspace.muscle_stiffness import StiffnessNotQualified
 
 MTU_STATE_DIM = 12
@@ -127,7 +128,7 @@ def invert_excitation(
 
 
 class EquilibriumNotConverged(RuntimeError):
-    """MTU fiber-length equilibrium did not converge at the sampled pose."""
+    """No MTU fiber length exists or converged at the sampled pose."""
 
 
 def _equilibrium_state(
@@ -136,16 +137,18 @@ def _equilibrium_state(
     floor = actuator._activation.min_activation
     a_ag = float(np.clip(a_ag, floor, 1.0))
     a_ant = float(np.clip(a_ant, floor, 1.0))
-    sag, sant = (
-        EquilibriumSolver(actuator.agonist),
-        EquilibriumSolver(actuator.antagonist),
-    )
-    l_ag = actuator.geometry.l_mt(True, q)
-    l_ant = actuator.geometry.l_mt(False, q)
     try:
-        l_m_ag = sag.solve_fiber_length(l_ag, a_ag)
-        l_m_ant = sant.solve_fiber_length(l_ant, a_ant)
-    except RuntimeError as exc:
+        if actuator.tendon_mode is TendonMode.RIGID:
+            l_m_ag = actuator.rigid_fiber_length(True, q)
+            l_m_ant = actuator.rigid_fiber_length(False, q)
+        else:
+            l_m_ag = EquilibriumSolver(actuator.agonist).solve_fiber_length(
+                actuator.geometry.l_mt(True, q), a_ag
+            )
+            l_m_ant = EquilibriumSolver(actuator.antagonist).solve_fiber_length(
+                actuator.geometry.l_mt(False, q), a_ant
+            )
+    except (RuntimeError, PreconditionError) as exc:
         raise EquilibriumNotConverged(str(exc)) from exc
     return MTUJointState(a_ag, a_ant, l_m_ag, l_m_ant)
 

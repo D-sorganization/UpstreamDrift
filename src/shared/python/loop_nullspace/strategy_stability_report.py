@@ -17,6 +17,7 @@ advice until externally validated.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from src.shared.python.loop_nullspace.report_serialization import json_float
@@ -177,6 +178,43 @@ def _assumptions(reports: Mapping[str, ComparisonReport]) -> list[str]:
     return list(seen)
 
 
+def _against_served(ranking: PriorRanking, check: HeldOutCheck) -> dict[str, Any]:
+    """The hold-out body, limited to what ``check`` says about the served ranking.
+
+    A pair counts only if some served prior ranks ``better`` above ``worse``.
+    Served arms covered by no such pair join ``unchecked``.  A gap or a foreign
+    pair can lower ``stable`` to ``incomplete``, never raise a verdict.
+    """
+    ranks = [
+        {r.arm.label: r.rank for r in rep.ranked if r.rank is not None}
+        for rep in ranking.reports.values()
+    ]
+    served = dict.fromkeys(label for by_label in ranks for label in by_label)
+    foreign = [
+        f"{p.better} over {p.worse}"
+        for p in check.pairs
+        if not any(
+            p.better in r and p.worse in r and r[p.better] < r[p.worse] for r in ranks
+        )
+    ]
+    covered = {
+        label
+        for p in check.pairs
+        if f"{p.better} over {p.worse}" not in foreign
+        for label in (p.better, p.worse)
+    }
+    missed = tuple(
+        label for label in served if label not in covered | set(check.unchecked)
+    )
+    body = _holdout_dict(replace(check, unchecked=(*check.unchecked, *missed)))
+    if foreign:
+        note = f"pairs not in the served ranking: {', '.join(foreign)}"
+        body["reason"] = "; ".join(r for r in (body["reason"], note) if r)
+        if body["status"] == "stable":
+            body["status"] = "incomplete"
+    return body
+
+
 def ranking_stability_dict(
     ranking: PriorRanking, holdout: HeldOutCheck | None
 ) -> dict[str, Any]:
@@ -192,7 +230,8 @@ def ranking_stability_dict(
     ``reversals`` lists every flip of :attr:`PriorRanking.reversals` and
     ``membership_changes`` every arm ranked under some priors only.  The hold-out
     ``status`` is ``incomplete`` when a ranked arm was not checked or no pair was,
-    unless a checked pair already makes it ``unstable``.
+    unless a checked pair already makes it ``unstable``.  A pair the served
+    ranking does not hold is named in ``reason`` and never yields ``stable``.
     """
     if not isinstance(ranking, PriorRanking):
         raise TypeError(f"ranking must be a PriorRanking, got {type(ranking)!r}")
@@ -206,7 +245,11 @@ def ranking_stability_dict(
         "reversals": [_reversal_dict(r) for r in ranking.reversals],
         "membership_changes": [_membership_dict(c) for c in ranking.membership_changes],
         "stable_under_priors": bool(ranking.stable),
-        "holdout": _holdout_dict(holdout),
+        "holdout": (
+            _holdout_dict(None)
+            if holdout is None
+            else _against_served(ranking, holdout)
+        ),
         "catalogue": _catalogue_rows(reports),
         "failure_rate_by_prior": {
             prior: json_float(rep.failure_rate) for prior, rep in reports.items()

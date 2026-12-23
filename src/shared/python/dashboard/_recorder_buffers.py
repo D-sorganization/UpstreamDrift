@@ -96,6 +96,13 @@ class _BuffersMixin:
 
             self.current_capacity = new_capacity
 
+    def _unrecorded_zvcf(self, nv: int) -> np.ndarray:
+        """A ``zvcf/2`` buffer of NaN: a frame never computed has no value.
+
+        ADR-0062 D5 forbids reading it as zero.
+        """
+        return np.full((self.max_samples, nv), np.nan)
+
     def _ensure_buffers_allocated(self) -> None:
         if self.data["joint_velocities"] is None:
             return
@@ -107,7 +114,7 @@ class _BuffersMixin:
             logger.debug("Allocated ZTCF buffer dynamically.")
 
         if self.analysis_config["zvcf"] and self.data["zvcf_accel"] is None:
-            self.data["zvcf_accel"] = np.zeros((self.max_samples, nv))
+            self.data["zvcf_accel"] = self._unrecorded_zvcf(nv)
             logger.debug("Allocated ZVCF buffer dynamically.")
 
         if self.analysis_config["track_drift"] and self.data["drift_accel"] is None:
@@ -150,7 +157,7 @@ class _BuffersMixin:
         if self.analysis_config["ztcf"]:
             self.data["ztcf_accel"] = np.zeros((self.max_samples, nv))
         if self.analysis_config["zvcf"]:
-            self.data["zvcf_accel"] = np.zeros((self.max_samples, nv))
+            self.data["zvcf_accel"] = self._unrecorded_zvcf(nv)
         if self.analysis_config["track_drift"]:
             self.data["drift_accel"] = np.zeros((self.max_samples, nv))
         if self.analysis_config["track_total_control"]:

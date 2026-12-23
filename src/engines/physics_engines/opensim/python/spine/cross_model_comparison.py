@@ -180,9 +180,24 @@ def _check_pair(left: _Run, right: _Run) -> None:
         )
 
 
+def _distribution_identity(run: _Run) -> tuple[str, str]:
+    """Law and source of a run, without its own model's hash.
+
+    Couplers read from the model are versioned ``sha256:<model hash>`` by the
+    drive, so a passive-stiffness variant of one model would otherwise never
+    share its law.  Any other version is kept.
+    """
+    receipt = run.receipt
+    law, source = receipt.law or "", receipt.distribution_source or ""
+    if receipt.request.get("coupling_law_id") is None:
+        stamp = f"@sha256:{_model_sha(run)[:12]}"
+        law, source = law.removesuffix(stamp), source.removesuffix(stamp)
+    return law, source
+
+
 def _same_distribution(left: _Run, right: _Run) -> bool:
-    a, b = left.receipt, right.receipt
-    if (a.law, a.distribution_source) != (b.law, b.distribution_source):
+    a = left.receipt
+    if _distribution_identity(left) != _distribution_identity(right):
         return False
     # Couplers extracted from two different models are never one common law.
     return (

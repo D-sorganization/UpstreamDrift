@@ -142,3 +142,21 @@ def test_reconfiguring_or_resetting_never_republishes_zeros() -> None:
     assert recorder.get_time_series("zvcf_accel")[1].size == 0
     recorder.reset()
     assert recorder.zvcf_refusal is None
+
+
+@pytest.mark.parametrize("key", ["zvcf"])
+def test_frames_recorded_before_zvcf_was_enabled_have_no_value(key: str) -> None:
+    """A frame with no computed ``zvcf/2`` reads as NaN, never as 0.0 (#17112)."""
+    engine = PendulumPhysicsEngine()
+    recorder = GenericPhysicsRecorder(engine)
+    recorder.start()
+    for frame in range(FRAMES):
+        if frame == 2:
+            recorder.set_analysis_config({key: True})
+        engine.set_control(TAU.copy())
+        engine.step(0.001)
+        recorder.record_step(TAU.copy())
+    recorder.stop()
+    _, series = recorder.get_time_series("zvcf_accel")
+    assert np.isnan(series[:2]).all()
+    assert np.isfinite(series[2:]).all()

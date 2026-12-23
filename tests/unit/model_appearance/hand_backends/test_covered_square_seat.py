@@ -79,6 +79,17 @@ def test_the_covered_seat_sets_the_trail_knuckles_and_nothing_else() -> None:
     assert sch.seat_settings(sch.trail_seat()) is usual
 
 
+def test_the_covered_seat_keeps_the_palm_closing_it_was_measured_with() -> None:
+    """#17112: #17053 closed the default palm further, which opened this seat's
+    thumb gap to 6.4 mm. The seat keeps its own palm closing; the fast lane
+    checks it, since the gap itself is measured in the slow lane."""
+    seat = sch.trail_seat(_SEAT)
+    assert seat.palm_closing == sch.PalmClosing(0.013, 0.008, 0.008)
+    settings = sch.seat_settings(seat)
+    assert settings != default_settings()
+    assert sch.trail_seat().palm_closing is None
+
+
 # Building this seat's pair holds the knuckles in range over several wraps and
 # takes over a minute, past the default lane's per-test limit, so every test
 # that needs the built pair runs in the slow lane.

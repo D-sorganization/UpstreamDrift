@@ -112,3 +112,30 @@ def test_preconditions(ranking) -> None:
         ranking_stability_dict(object(), None)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="HeldOutCheck"):
         ranking_stability_dict(ranking, object())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("better", "worse"),
+    [("S1", "ghost"), ("ghost", "S1"), ("S1", "S4")],
+)
+def test_holdout_pair_outside_the_served_ranking_is_never_stable(
+    ranking, better: str, worse: str
+) -> None:
+    """A hold-out pair of another campaign says nothing about this ranking."""
+    pair = PairCheck(better, worse, -0.2, -0.1, True, StabilityStatus.CONFIRMED)
+    foreign = HeldOutCheck(outcome="y", pairs=(pair,), failure_rates={}, flags=())
+    hold = ranking_stability_dict(ranking, foreign)["holdout"]
+    assert hold["status"] == "incomplete"
+    assert f"not in the served ranking: {better} over {worse}" in hold["reason"]
+    assert "S2 soft" in hold["unchecked"]
+
+
+def test_served_arm_the_holdout_never_saw_is_not_stable(ranking) -> None:
+    """A ranked arm in neither ``pairs`` nor ``unchecked`` keeps it incomplete."""
+    partial = HeldOutCheck(
+        outcome="y", pairs=(), failure_rates={}, flags=(), unchecked=("S1",)
+    )
+    hold = ranking_stability_dict(ranking, partial)["holdout"]
+    assert hold["status"] == "incomplete"
+    assert "S2 soft" in hold["reason"]
+    assert hold["unchecked"] == ["S1", "S2 soft"]

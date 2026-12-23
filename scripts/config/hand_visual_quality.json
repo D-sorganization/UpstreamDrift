@@ -59,6 +59,12 @@
       "knuckle_abduction_deg": {
         "middle": 15.0,
         "ring": 0.0
+      },
+      "_palm_closing": "#17112: this seat was fitted with the palm closing below. The further closing of the default seat (#17053) opened its lead thumb crown gap to 6.4 mm, over max_thumb_channel_gap_m.",
+      "palm_closing": {
+        "pad_reach_m": 0.013,
+        "pad_max_shift_m": 0.008,
+        "fold_offset_m": 0.008
       }
     }
   },
