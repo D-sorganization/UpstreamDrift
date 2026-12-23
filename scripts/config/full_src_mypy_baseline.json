@@ -43,14 +43,6 @@
       "code": "arg-type"
     },
     {
-      "path": "src/api/services/recording_service.py",
-      "line": 173,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 2 to \"savez_compressed\" has incompatible type \"**dict[str, ndarray[Any, Any]]\"; expected \"bool\"",
-      "code": "arg-type"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_session_mixin.py",
       "line": 186,
       "column": null,
@@ -2576,14 +2568,6 @@
       "column": null,
       "severity": "error",
       "message": "\"_RenderMixin\" has no attribute \"ax\"",
-      "code": "attr-defined"
-    },
-    {
-      "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py",
-      "line": 912,
-      "column": null,
-      "severity": "error",
-      "message": "\"MuJoCoSimWidget\" has no attribute \"open_meshcat_browser\"",
       "code": "attr-defined"
     },
     {

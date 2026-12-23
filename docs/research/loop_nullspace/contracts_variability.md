@@ -322,6 +322,17 @@ Declared choices (ambiguities resolved conservatively).
   prior and the other way in another. Hold-out status is `CONFIRMED` only when the
   hold-out SD difference reproduces the order with an interval excluding zero,
   `REVERSED` when it contradicts it the same way, else `INCONCLUSIVE`.
+- Stability fails closed on coverage. An arm ranked under some priors only is
+  listed in `membership_changes`, and a prior set is `stable` only when every
+  prior ranks the same two or more arms without a reversal; a ranking that
+  carries no prior at all is not `stable` either, because "every prior" over
+  nothing is vacuous. A ranked arm with no
+  Monte Carlo strategy is listed in `unchecked`; the served hold-out status is
+  then `incomplete` (or `unstable` when a checked pair is not confirmed), never
+  `stable`. The same holds when no pair was checked.
+  The served section also checks the hold-out against the ranking it is served
+  with: a pair no prior ranks in that order, a ranked pair left out, or a ranked
+  arm the check never mentions is named in `reason` and is never `stable`.
 
 Fixtures used in the tests (invented demonstrations, none a golfer measurement):
 the NSX-92 pendulum for S1/S5/S8, the NSX-93 double integrator for S2/S3/S7 and

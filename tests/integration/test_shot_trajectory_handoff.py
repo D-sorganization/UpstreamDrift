@@ -143,7 +143,7 @@ def test_authored_replay_extraction_reaches_impact_and_trajectory_viewers(
         (0, -1, 0),
         (0, 0, 1),
         0.2,
-        0.005,
+        0.00045,
         "Synthetic head point and face; authored effective mass and inertia",
     )
     selection = owner.ReplayImpactSelection(

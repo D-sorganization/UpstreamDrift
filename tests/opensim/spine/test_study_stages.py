@@ -10,14 +10,23 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from src.engines.physics_engines.opensim.python.spine import study_stages as ss
 from src.engines.physics_engines.opensim.python.spine.study_receipt import (
     StageRecord,
 )
+from src.shared.python.spine.levels import SpinalLevel
+from src.shared.python.spine.loads import (
+    REQUIRED_PROVENANCE_KEYS,
+    LoadObservable,
+    SpinalLoadSeries,
+)
 
 pytestmark = pytest.mark.unit
+
+_REAL_JOINT_REACTIONS = ss._joint_reactions
 
 
 def _ok(name: str):
@@ -110,3 +119,38 @@ def test_fullbody_stage_failure_is_attributed(stubbed, monkeypatch) -> None:
     assert out.failed is True
     assert out.stages[-1].stage == "fullbody"
     assert out.stages[-1].status == "failed"
+
+
+def test_joint_reactions_record_event_compression_in_body_weights(
+    stubbed, monkeypatch
+) -> None:
+    """The receipt carries per-level compression [BW] at named events (#13427)."""
+    levels = (SpinalLevel.L5_S1, SpinalLevel.L4_L5)
+    force = np.zeros((3, 2, 3))
+    force[:, :, 1] = [[1400.0, 700.0], [9000.0, 9000.0], [2100.0, -350.0]]
+    series = SpinalLoadSeries(
+        time_s=np.array([0.0, 0.1, 0.2]),
+        levels=levels,
+        observable=LoadObservable.JOINT_REACTION,
+        force_n=force,
+        moment_nm=np.zeros_like(force),
+        provenance=dict.fromkeys(REQUIRED_PROVENANCE_KEYS, "invented"),
+    )
+    so = SimpleNamespace(frame_labels=("address", "stride", "impact"))
+    budget = SimpleNamespace(body_weight_n=700.0)
+    monkeypatch.setattr(ss, "_inverse_dynamics", lambda *a: (None, None, budget))
+    monkeypatch.setattr(ss, "_static_optimization", lambda *a: so)
+    monkeypatch.setattr(ss, "_joint_reactions", _REAL_JOINT_REACTIONS)
+    monkeypatch.setattr(ss, "compute_joint_reactions", lambda *a, **k: series)
+    stubbed.pelvis = "fixture"
+    stubbed.filter_hz = None
+    stubbed.muscle_model_policy = "native"
+    stubbed.model_id = "fixture"
+    stubbed.events = (("address", 0.0), ("impact", 0.2))
+    out = ss.run_stages(stubbed, Path("m.osim"), str)
+    assert out.failed is False, out.stages[-1].error
+    # Stride frames share one label, so only the named events are reported.
+    assert out.stages[-1].metrics.get("compression_bw_by_event") == {
+        "address": {"L5_S1": pytest.approx(2.0), "L4_L5": pytest.approx(1.0)},
+        "impact": {"L5_S1": pytest.approx(3.0), "L4_L5": pytest.approx(-0.5)},
+    }

@@ -1,0 +1,14 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np
+from src.shared.python.physics.ball_enhanced_simulator import EnhancedBallFlightSimulator
+from src.shared.python.physics.ball_launch_conditions import LaunchConditions
+from src.shared.python.physics.aerodynamics import RandomizationConfig, WindConfig, AerodynamicsConfig, is_rust_available
+print("rust available:", is_rust_available())
+launch = LaunchConditions.from_user_units(70.0, 12.0, 0.0, 2700.0)
+# (1) Monte Carlo with density + wind randomisation, steady wind (no gusts/turbulence)
+rc = RandomizationConfig(enabled=True, air_density_variance=0.10, wind_variance=0.5, wind_direction_variance=0.5, temperature_variance=10.0)
+sim = EnhancedBallFlightSimulator(randomization_config=rc, wind_config=WindConfig(base_velocity=np.array([-5.0,0.0,0.0])), seed=42)
+res = sim.monte_carlo_simulation(launch, n_samples=8, max_time=10.0)
+c = np.array([r["carry_distance"] for r in res])
+print("MC carries:", np.round(c,6))
+print("MC carry std:", c.std(), " unique:", len(set(np.round(c,9))))

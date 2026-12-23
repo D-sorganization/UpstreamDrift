@@ -1,0 +1,24 @@
+"""UD-I: production Python Kalman path vs the repository's Rust kalman_1d (output of rs_probe2)."""
+import sys
+import numpy as np
+import importlib
+F = importlib.import_module("src.shared.python.motion_pipeline.preprocessing.filter")
+
+fs, n = 100.0, 200
+t = np.arange(n) / fs
+x = np.sin(2 * np.pi * 2.0 * t)
+rust = np.array([float(v) for v in open(sys.argv[1]).read().strip().split(",")])
+print("Rust wheel importable in this env:", F._RUST_AVAILABLE)
+py = F._kalman_filter_python(x.reshape(n, 1, 1), 1e-3, 1e-2)[:, 0, 0]
+
+def lag_ms(y):
+    # phase of the 2 Hz component relative to the input, converted to time
+    ref = np.exp(-2j * np.pi * 2.0 * t[50:150])
+    ph = np.angle(np.sum(y[50:150] * ref)) - np.angle(np.sum(x[50:150] * ref))
+    return -ph / (2 * np.pi * 2.0) * 1e3
+def amp(y):
+    return 2 * abs(np.mean(y[50:150] * np.exp(-2j * np.pi * 2.0 * t[50:150])))
+print(f"input 2 Hz sine @100 Hz, Q=1e-3, R=1e-2")
+print(f"  Python production path (_kalman_filter_python): gain={amp(py):.3f} lag={lag_ms(py):+.1f} ms")
+print(f"  Rust kalman_1d (what apply_filter dispatches to with the wheel): gain={amp(rust):.3f} lag={lag_ms(rust):+.1f} ms")
+print(f"  max |Rust - Python| = {np.abs(rust - py).max():.3f} (signal amplitude 1.0); RMSE = {np.sqrt(np.mean((rust-py)**2)):.3f}")

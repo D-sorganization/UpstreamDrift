@@ -136,11 +136,12 @@ TWO_LINK_INCLINED_PLANE_UNIVERSAL_XML = rf"""
   </sensor>
 
   <actuator>
-    <motor name="shoulder_motor" joint="shoulder" gear="50"
+    <!-- gear=1: ctrl is joint torque, ctrlrange the limit in N.m -->
+    <motor name="shoulder_motor" joint="shoulder" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="wrist_u1_motor" joint="wrist_universal_1" gear="20"
+    <motor name="wrist_u1_motor" joint="wrist_universal_1" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
-    <motor name="wrist_u2_motor" joint="wrist_universal_2" gear="20"
+    <motor name="wrist_u2_motor" joint="wrist_universal_2" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
   </actuator>
 </mujoco>

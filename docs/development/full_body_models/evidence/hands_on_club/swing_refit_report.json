@@ -1,0 +1,106 @@
+{
+  "issue": 15251,
+  "evidence": "kinematic only; forward dynamics and marker residuals not assessed",
+  "bundle_sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
+  "sampled_frames": {
+    "first": 0,
+    "last": 1650,
+    "stride": 10,
+    "count": 166
+  },
+  "worst_club_carry_m": 3.513470363667373e-08,
+  "worst_anchor_error_m": 1.0002854516661407e-07,
+  "least_anchor_error_before_m": 0.04765041736147307,
+  "largest_step_source": {
+    "coordinate": "RWInputY",
+    "from_frame": 1320,
+    "step_deg": 16.0
+  },
+  "largest_step_refit": {
+    "coordinate": "LFInput",
+    "from_frame": 1280,
+    "step_deg": 24.5
+  },
+  "events": {
+    "address": {
+      "frame": 0,
+      "elbow_flexion_deg": {
+        "lead": 31.29,
+        "trail": 55.11
+      },
+      "joint_limit_margin_deg": {
+        "LEInput": 36.29,
+        "LWInputX": 24.58,
+        "LWInputY": 0.0,
+        "REInput": 60.11,
+        "RWInputX": 12.05,
+        "RWInputY": 34.42
+      },
+      "forearm_to_cuff_deg": {
+        "lead": 20.68,
+        "trail": 17.12
+      }
+    },
+    "top": {
+      "frame": 1103,
+      "elbow_flexion_deg": {
+        "lead": 62.9,
+        "trail": 113.89
+      },
+      "joint_limit_margin_deg": {
+        "LEInput": 67.9,
+        "LWInputX": 30.38,
+        "LWInputY": 65.12,
+        "REInput": 36.11,
+        "RWInputX": 26.26,
+        "RWInputY": 42.8
+      },
+      "forearm_to_cuff_deg": {
+        "lead": 71.58,
+        "trail": 72.31
+      }
+    },
+    "impact": {
+      "frame": 1325,
+      "elbow_flexion_deg": {
+        "lead": -5.0,
+        "trail": 60.84
+      },
+      "joint_limit_margin_deg": {
+        "LEInput": 0.0,
+        "LWInputX": 2.71,
+        "LWInputY": 15.38,
+        "REInput": 65.84,
+        "RWInputX": 0.0,
+        "RWInputY": 61.77
+      },
+      "forearm_to_cuff_deg": {
+        "lead": 11.8,
+        "trail": 41.84
+      }
+    },
+    "finish": {
+      "frame": 1650,
+      "elbow_flexion_deg": {
+        "lead": 86.03,
+        "trail": 49.58
+      },
+      "joint_limit_margin_deg": {
+        "LEInput": 63.97,
+        "LWInputX": 4.08,
+        "LWInputY": 52.33,
+        "REInput": 54.58,
+        "RWInputX": 17.79,
+        "RWInputY": 35.08
+      },
+      "forearm_to_cuff_deg": {
+        "lead": 99.79,
+        "trail": 81.85
+      }
+    }
+  },
+  "images_sha256": {
+    "swing_refit.png": "11dc25b595742cda1ad79dba3973c107c0a8b9eff87cb8f58d9864b5d0d0b039",
+    "swing_refit.gif": "17fcbebf29ce28f49499169626a23188e68fad7ba31d105cdf78fb88e65ccbff"
+  }
+}

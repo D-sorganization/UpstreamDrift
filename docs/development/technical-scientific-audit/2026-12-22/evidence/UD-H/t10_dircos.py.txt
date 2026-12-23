@@ -1,0 +1,32 @@
+"""One (N,9) direction-cosine row [Xx Xy Xz Yx Yy Yz Zx Zy Zz] through the three readers and the matcher's writer."""
+import numpy as np, pandas as pd
+from scipy.spatial.transform import Rotation as Rsp
+from src.shared.python.motion_matching.loaders.matlab_dataset import _reshape_dircos
+from src.shared.python.motion_matching.loaders.excel import _frame_to_quat
+from src.shared.python.motion_matching.loaders._quaternion import rotmat_to_quat
+from src.engines.physics_engines.pinocchio.python.motion_matching.club_target_adapter import _dircos_to_rotmat
+from src.shared.python.motion_matching.club_target import ClubTarget, SourceProvenance
+from src.tools.starting_pose_matcher.core import _clubtarget_to_dataframe
+
+R_true = Rsp.from_euler("zyx", [40.0, 25.0, -60.0], degrees=True).as_matrix()   # world <- club
+X, Y, Z = R_true[:, 0], R_true[:, 1], R_true[:, 2]                               # club axes expressed in world
+row9 = np.r_[X, Y, Z][None, :]                                                   # the sheet / .mat layout
+names = [f"club_{a}{c}" for a in "XYZ" for c in "xyz"]
+
+R_mat = _reshape_dircos(row9, "dircos")[0]
+R_xls = _frame_to_quat(pd.Series(dict(zip(names, row9[0]))))
+R_pin = np.asarray(_dircos_to_rotmat(row9))[0]
+ang = lambda A, B: float(np.degrees(np.arccos(np.clip((np.trace(A.T @ B) - 1) / 2, -1, 1))))
+print("angle to truth [deg]: excel loader %.3f | pinocchio adapter %.3f | .mat loader %.3f" % (ang(R_xls, R_true), ang(R_pin, R_true), ang(R_mat, R_true)))
+print(".mat loader == transpose of truth:", np.allclose(R_mat, R_true.T))
+
+# round trip: sheet -> excel loader quaternion -> ClubTarget -> Starting Pose Matcher DataFrame columns
+q = rotmat_to_quat(R_xls[None])
+n = 4
+ct = ClubTarget(time=np.arange(n) * 1e-3, butt=np.zeros((n, 3)), clubhead=np.tile([0, 0, -1.0], (n, 1)),
+                club_quat=np.tile(q, (n, 1)), impact_idx=1, source=SourceProvenance("x.xlsx", "excel", "TW", "TW_wiffle", "0" * 64))
+df = _clubtarget_to_dataframe(ct)
+out = df.loc[0, names].to_numpy(dtype=float)
+print("sheet   Xx Xy Xz | Zx Zy Zz:", np.round(row9[0, :3], 4), "|", np.round(row9[0, 6:], 4))
+print("matcher Xx Xy Xz | Zx Zy Zz:", np.round(out[:3], 4), "|", np.round(out[6:], 4))
+print("matcher columns equal sheet columns:", np.allclose(out, row9[0]), "| equal the transposed layout:", np.allclose(out.reshape(3, 3), R_true))

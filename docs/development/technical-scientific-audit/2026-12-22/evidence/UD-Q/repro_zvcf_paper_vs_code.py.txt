@@ -1,0 +1,35 @@
+"""UD-Q repro: the publication chapter defines ZVCF = M^-1(-g(q)) and cites
+simulation_backends/ztcf_zvcf.py as evaluating it; the code's zvcf_acceleration is M^-1 tau."""
+import warnings
+import numpy as np
+from src.shared.python.simulation_backends.ztcf_zvcf import (
+    zvcf_acceleration, ztcf_acceleration, zero_velocity_zero_torque_acceleration)
+
+class Pendulum2:                       # planar double pendulum, point masses, unit links
+    m1 = m2 = 1.0; l1 = l2 = 1.0; g = 9.80665
+    def mass_matrix(self, q):
+        c2 = np.cos(q[1])
+        return np.array([[(self.m1 + self.m2) * self.l1**2 + self.m2 * self.l2**2 + 2 * self.m2 * self.l1 * self.l2 * c2,
+                          self.m2 * self.l2**2 + self.m2 * self.l1 * self.l2 * c2],
+                         [self.m2 * self.l2**2 + self.m2 * self.l1 * self.l2 * c2, self.m2 * self.l2**2]])
+    def bias_forces(self, q, v):
+        s2 = np.sin(q[1])
+        cor = np.array([-self.m2 * self.l1 * self.l2 * s2 * (2 * v[0] * v[1] + v[1]**2),
+                        self.m2 * self.l1 * self.l2 * s2 * v[0]**2])
+        grav = np.array([(self.m1 + self.m2) * self.g * self.l1 * np.sin(q[0]) + self.m2 * self.g * self.l2 * np.sin(q[0] + q[1]),
+                         self.m2 * self.g * self.l2 * np.sin(q[0] + q[1])])
+        return cor + grav
+
+p = Pendulum2(); q = np.array([0.6, -0.3]); v = np.array([2.0, -1.0]); tau = np.array([5.0, 1.5])
+M = p.mass_matrix(q)
+paper_eq_zvcf = np.linalg.solve(M, -p.bias_forces(q, np.zeros(2)))     # _ch04 eq-zvcf: M^-1(-g(q))
+code_zvcf = zvcf_acceleration(p, q, tau)                               # what the cited evaluator stores
+print("paper  eq-zvcf  M^-1(-g(q))        :", paper_eq_zvcf)
+print("code   zvcf_acceleration(q, tau)   :", code_zvcf)
+print("       M^-1 tau                    :", np.linalg.solve(M, tau))
+print("code   zero_velocity_zero_torque   :", zero_velocity_zero_torque_acceleration(p, q))
+with warnings.catch_warnings(record=True) as w:
+    warnings.simplefilter("always")
+    legacy = zvcf_acceleration(p, q)
+    print("code   zvcf_acceleration(q) [dep.] :", legacy, "| warning:", w[0].category.__name__ if w else None)
+print("ztcf + zvcf == full accel          :", np.allclose(ztcf_acceleration(p, q, v) + code_zvcf, np.linalg.solve(M, tau - p.bias_forces(q, v))))

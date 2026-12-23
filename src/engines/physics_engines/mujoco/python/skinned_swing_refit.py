@@ -10,7 +10,10 @@ address pipeline runs on its seed), then re-solves the arms so the moved model
 carries the club where that pose had it and the anchor closes. Warm-start
 chaining was measured on the committed driver swing and rejected: the previous
 frame's solution drags later frames into bound-stuck minima the cold per-frame
-solve avoids.
+solve avoids. A frame whose trail elbow is nearly straight is also solved from
+a bent one, and the lower-cost solution is kept: from the straight start a single
+follow-through frame flipped to overextended. The lead elbow is left alone; bent
+starts made it flip at impact, where the lead arm is straight.
 
 The report is per frame -- club carried, anchor closed, each tracked
 elbow/wrist coordinate's room to its declared limit, the elbow flexions -- plus
@@ -48,6 +51,8 @@ _TRACKED_ARM_KEYS = ("EInput", "WInput")
 #: The closing pass per #15255: the club is let go, the arms bring hand and
 #: club together on the capture's own model.
 _CLOSE_OPTIONS = RefitOptions(alignment_weight=0.0, hold_club=False)
+#: The solve onto the moved wrists, also started from a trail elbow bent this far.
+_SWING_OPTIONS = RefitOptions(bent_trail_elbow_start_deg=40.0)
 
 
 def joint_limit_margin_deg(
@@ -107,6 +112,33 @@ def _checked_frames(frames: Sequence[Sequence[float]], n: int) -> Array:
 
 
 @dataclass(frozen=True)
+class CoordinateStep:
+    """A coordinate's change (deg) from sample ``index`` to the next one."""
+
+    coordinate: str
+    index: int
+    step_deg: float
+
+
+def largest_coordinate_step(order: Sequence[str], q: Array) -> CoordinateStep:
+    """The largest change of any angle between neighbouring samples of ``q``.
+
+    Frames are solved one by one, so nothing in the solve keeps a swing smooth;
+    this reading shows where it jumps. Precondition: ``q`` holds at least two
+    finite samples (rows, radians) with one angle per name in ``order``
+    (``ValueError`` otherwise). Postcondition: ``step_deg >= 0``.
+    """
+    samples = np.asarray(q, dtype=np.float64)
+    if samples.ndim != 2 or len(samples) < 2 or samples.shape[1] != len(order):
+        raise ValueError(f"need two or more samples of {len(order)} angles each")
+    if not np.isfinite(samples).all():
+        raise ValueError("every swing coordinate must be finite")
+    steps = np.degrees(np.abs(np.diff(samples, axis=0)))
+    row, column = (int(i) for i in np.unravel_index(int(np.argmax(steps)), steps.shape))
+    return CoordinateStep(order[column], row, float(steps[row, column]))
+
+
+@dataclass(frozen=True)
 class SwingFrame:
     """One refitted swing frame: the pose's :class:`ArmRefit` plus the
     flexions and limit margins (deg) taken on the refitted coordinates."""
@@ -136,9 +168,10 @@ def refit_arms_over_swing(
 
     ``frames`` are poses on ``spec_from`` in ``coordinate_order`` (radians).
     Each is closed on ``spec_from`` and solved onto ``spec_to`` with
-    :func:`refit_arms_to_club`; ``options`` tunes that second solve. The club
-    target of a frame is its closed pose, the convention #15255 set for the
-    address.
+    :func:`refit_arms_to_club`; ``options`` tunes that second solve and by
+    default also starts it from a bent trail elbow
+    (``bent_trail_elbow_start_deg``). The club target of a frame is its closed
+    pose, the convention #15255 set for the address.
 
     Preconditions: ``spec_to`` declares ``coordinate_order``; ``frames`` is
     non-empty with one finite value per coordinate per row (``ValueError``
@@ -147,6 +180,7 @@ def refit_arms_over_swing(
     each frame's coordinates differ from its closed pose only where the
     single-pose refit may move them; the worsts are the per-frame maxima.
     """
+    tuning = options if options is not None else _SWING_OPTIONS
     order = list(spec_to["coordinate_order"])
     poses = _checked_frames(frames, len(order))
     handedness = subject_handedness(spec_to)
@@ -154,7 +188,7 @@ def refit_arms_over_swing(
     solved: list[SwingFrame] = []
     for row in poses:
         closed = refit_arms_to_club(spec_from, spec_from, row, options=_CLOSE_OPTIONS)
-        refit = refit_arms_to_club(spec_from, spec_to, closed.q, options=options)
+        refit = refit_arms_to_club(spec_from, spec_to, closed.q, options=tuning)
         solved.append(
             SwingFrame(
                 refit=refit,

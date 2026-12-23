@@ -1,0 +1,57 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np, math
+from src.shared.python.physics.impact_model.types import PreImpactState, ImpactParameters, ImpactModelType, RigidGearHead, ClubheadProperties
+from src.shared.python.physics.impact_model.models import RigidBodyImpactModel, SpringDamperImpactModel
+from src.shared.python.physics.impact_model.solver import ImpactSolverAPI
+from src.shared.python.physics.impact_model.contact_kinematics import impact_offset_vector_3d
+from src.shared.python.physics.impact_model.rigid_gear import rigid_gear_spin, face_frame
+from src.shared.python.physics.impact_model.utils import compute_gear_effect_spin, validate_energy_balance
+from src.shared.python.physics.rigid_contact import RigidContactInput, solve_rigid_contact
+MB=0.04593; R=0.04267/2; IB=0.4*MB*R*R
+def pre(loft_deg=10.5, v=50.0, off=None, wclub=(0,0,0), moi=4.5e-4, m=0.2):
+    l=math.radians(loft_deg)
+    return PreImpactState(clubhead_velocity=np.array([v,0,0.]), clubhead_angular_velocity=np.array(wclub,float),
+        clubhead_orientation=np.array([math.cos(l),0,math.sin(l)]), ball_position=np.zeros(3), ball_velocity=np.zeros(3),
+        ball_angular_velocity=np.zeros(3), clubhead_mass=m, clubhead_moi=moi, impact_offset=None if off is None else np.array(off,float))
+P=ImpactParameters()
+print("=== A. centred driver strike: speed / spin sanity")
+post=RigidBodyImpactModel().solve(pre(),P)
+print(" ball speed %.3f m/s, smash %.4f, spin %.0f rpm (axis %s)"%(np.linalg.norm(post.ball_velocity), np.linalg.norm(post.ball_velocity)/50, np.linalg.norm(post.ball_angular_velocity)*60/2/math.pi, np.round(post.ball_angular_velocity/np.linalg.norm(post.ball_angular_velocity),3)))
+print("=== B. lever-arm sign for a TOE-positive offset, square face n=+X (frame: +X target, +Y left, +Z up; RH golfer => heel at +Y, toe at -Y)")
+ps=pre(loft_deg=0.0, off=(0.02,0.0))
+print(" contact_kinematics.impact_offset_vector_3d(toe=+20mm) =", impact_offset_vector_3d(ps))
+n,heel,up=face_frame(ps.clubhead_orientation); print(" rigid_gear lever for same offset (-toe*heel + high*up)   =", -0.02*heel+0*up, " (heel axis =",heel,")")
+post=RigidBodyImpactModel().solve(ps,P)
+print(" legacy model post clubhead angular velocity =", np.round(post.clubhead_angular_velocity,3), "rad/s")
+head=RigidGearHead((3.0e-4,2.5e-4,4.5e-4),0.035)
+frame=np.column_stack((n,heel,up)); I=frame@np.diag(head.inertia_diagonal_kg_m2)@frame.T
+res=solve_rigid_contact(RigidContactInput(ps.clubhead_velocity,np.zeros(3),np.zeros(3),np.zeros(3),n,0.035*n-0.02*heel,I,0.2,0.83,0.4))
+print(" coupled rigid_contact post clubhead angular velocity =", np.round(res.club_angular_velocity_rad_s,3), "rad/s ; ball spin =", np.round(res.ball_angular_velocity_rad_s,2))
+print(" legacy gear heuristic spin (toe +20 mm) =", np.round(compute_gear_effect_spin(np.array([0.02,0.0]),ps.clubhead_velocity,ps.clubhead_orientation),2))
+print("=== C. closing clubhead (omega_z=+35 rad/s, RH closing: toe moving toward target), toe vs heel strike 20 mm")
+for off in ((0.02,0),(-0.02,0)):
+    p=pre(loft_deg=0.0,off=off,wclub=(0,0,35.0)); po=RigidBodyImpactModel().solve(p,P)
+    print("  offset toe=%+.0f mm -> ball speed %.3f m/s"%(off[0]*1e3,np.linalg.norm(po.ball_velocity)))
+print("=== D. validate_cor_behavior on exact-COR rigid model, various lofts")
+for loft in (0,10.5,34,46,56):
+    api=ImpactSolverAPI(ImpactModelType.RIGID_BODY, ImpactParameters())
+    l=math.radians(loft); api.solve_impact(0.0,np.array([40.,0,0]),np.array([math.cos(l),0,math.sin(l)]))
+    r=api.validate_cor_behavior()
+    ev=api.recorder.events[0]; nn=np.array([math.cos(l),0,math.sin(l)])
+    true_e=-( (ev.post_state.clubhead_velocity-ev.post_state.ball_velocity-np.cross(ev.post_state.ball_angular_velocity,-R*nn))@nn)/((ev.pre_state.clubhead_velocity-ev.pre_state.ball_velocity)@nn)
+    print("  loft %5.1f: 'measured_cor_mean' %.4f valid=%s   (true normal COR at contact = %.4f, configured 0.83)"%(loft,r['measured_cor_mean'],r['valid'],true_e))
+print("=== E. energy / momentum audit of legacy RigidBodyImpactModel over random off-centre oblique strikes")
+rng=np.random.default_rng(0); worst=0; gain=0; N=4000; lmax=0; cor_dev=0
+for _ in range(N):
+    loft=rng.uniform(0,60); l=math.radians(loft); nn=np.array([math.cos(l),0,math.sin(l)])
+    p=PreImpactState(np.array([rng.uniform(20,55),rng.uniform(-5,5),rng.uniform(-8,3)]), rng.uniform(-40,40,3), nn, np.zeros(3), np.zeros(3), np.zeros(3), clubhead_mass=rng.uniform(0.19,0.3), clubhead_moi=rng.uniform(2e-4,5e-4), impact_offset=rng.uniform(-0.03,0.03,2))
+    try: po=RigidBodyImpactModel().solve(p,P)
+    except Exception: continue
+    eb=validate_energy_balance(p,po,P)
+    if eb['energy_lost']<-1e-9: gain+=1; worst=min(worst,eb['energy_lost'])
+    # realised normal restitution at the contact point
+    rc=impact_offset_vector_3d(p); rb=-R*nn
+    u0=(p.clubhead_velocity+np.cross(p.clubhead_angular_velocity,rc))-0
+    u1=(po.clubhead_velocity+np.cross(po.clubhead_angular_velocity,rc))-(po.ball_velocity+np.cross(po.ball_angular_velocity,rb))
+    cor_dev=max(cor_dev,abs(-(u1@nn)/(u0@nn)-0.83))
+print("  cases with kinetic-energy GAIN: %d / %d ; worst gain %.3f J ; max |realised normal COR - 0.83| = %.3f"%(gain,N,-worst,cor_dev))

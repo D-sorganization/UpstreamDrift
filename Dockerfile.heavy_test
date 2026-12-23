@@ -100,8 +100,10 @@ WORKDIR /app
 COPY . /app/
 
 # ── Install project in editable mode ─────────────────────────────────────────
+# "dev" is the declared extra carrying the test stack (pytest, pytest-cov,
+# pytest-xdist, defusedxml); pyproject.toml declares no "test" extra (#17010).
 RUN if [ -f "pyproject.toml" ]; then \
-      pip install -e ".[dev,test]"; \
+      pip install -e ".[dev]"; \
     elif [ -f "requirements.txt" ]; then \
       pip install -r requirements.txt; \
     fi

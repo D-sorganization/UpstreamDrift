@@ -142,8 +142,10 @@ Targets of a hand live in `skinned_targets.py`.
   (`owner_lead_below_cap_edge_m`) so the butt stands 5 mm proud of the heel;
   the heel pad's nearest skin is 6.3 mm off the grip (ratchet 7 mm).
   `correctives.palm_pad.reach_m` stops at 13 mm: 14 mm fails the palm-cup
-  test and 14.5 mm exceeds the 8 mm corrective shift limit. The evidence
-  has a fifth view, `golfer` (`evidence_settings.json`).
+  test and 14.5 mm exceeds the 8 mm corrective shift limit. Since 2026-12-21
+  (#15278) it is 18 mm with `max_shift_m` 6 mm and `pair.palm_fold.offset_m`
+  2 mm, which keeps both limits: trail open space median 8.73 to 8.06 mm. The
+  evidence has a fifth view, `golfer` (`evidence_settings.json`).
 - A tighter grip with the fingertips under the lead thumb's pad is open.
   `squeeze.finger_depth_m` is not the lever: 3 mm moves the ring fingertip
   away, 3.3 mm puts skin 4 mm inside the grip, 4 mm puts finger bone inside
@@ -163,6 +165,37 @@ Targets of a hand live in `skinned_targets.py`.
   failure tied to #15181.
 - Do not wait on a background test run with `pgrep -f` of a pattern that is
   also in the waiting command: it matches itself and never returns.
+
+## Trail Hand Before and After Stills (#15278)
+
+`evidence/trail_hand/render_trail_hand_stills.py` draws the owner's pair before
+#15278 (left) and as shipped (right), face-on, down-the-line and top-down, and
+writes the measures of both to `evidence/trail_hand/trail_hand_stills.json`.
+Settings: `scripts/config/trail_hand_stills.json`. "Before" is today's code
+with the settings #15278 changed put back, not a checkout of the old code.
+
+- Thumb angle: `qa.thumb_azimuth_deg`, read from the posed thumb pad.
+- Open space: `qa.open_space_gaps_m`, as in `hand_visual_quality.json`.
+- Limitations: appearance only, and the shaft lie in the views is a drawing
+  choice. `test_trail_hand_stills_15278.py` fails when the shipped hand
+  drifts from the recorded one; draw the stills again then.
+
+| Measure | Before | Shipped |
+| --- | --- | --- |
+| Trail thumb to the target side | 19.6 degrees | 37.4 degrees |
+| Open space, median | 7.57 mm | 8.06 mm |
+| Open space, share over 5 mm | 0.624 | 0.631 |
+| Hand inside hand | 0.00 mm | 0.00 mm |
+
+**The open space is not better than before #15278.** The 8.73 to 8.06 mm gain
+above is measured with the trigger forefinger already on. That finger
+(owner's choice) stands off the grip: with it closed the shipped hand
+measures 7.64 mm. Tried 2026-12-23, one at a time on the shipped hand, none
+of which recovers it: trigger spread 15 or 22 degrees (8.04), `palm_fold`
+`blend_m` 8 mm (8.06), `press_m` 1 mm (8.04) and `below_thumb_m` 9 mm (8.12),
+`palm_pad.reach_m` 22 mm (8.03, but lead skin travel 8.06 mm is over the 8 mm
+limit), `squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm
+(8.40).
 
 ## Knuckle Sideways Range (#15278)
 
@@ -226,3 +259,39 @@ Run `python -m pytest tests/unit/model_appearance/hand_backends/test_wrist_ramp.
 to verify the CC0 mesh at 25, 30 and 35 degrees. The authored weights failed
 the ramp check at 25 degrees. Weight continuity alone cannot establish
 surface dihedral, stretch, grip contact or swing joint margins.
+
+### Cuff Measured on the Hand Mesh (#15329)
+
+`hand_backends/cuff_sections.py` cuts paired sections from the real rest skin
+between 25 mm above and 5 mm below the wrist joint (`cuff_sections_15329` in
+`hand_visual_quality.json`) and gives `wrist_blend_gate` its measures. With the
+wrist alone extended, the worst edge stretch (allowed 0.82 to 1.22) is what
+decides; the radial and dihedral steps stay inside the gate in every row here.
+
+| Weights | 20 deg | 25 deg | 30 deg | 35 deg |
+| --- | --- | --- | --- | --- |
+| Authored (default) | 0.93–1.28 | 0.91–1.35 | 0.89–1.41 | 0.86–1.48 |
+| Blend 0.020 | 0.85–1.31 | 0.81–1.38 | 0.77–1.45 | 0.72–1.52 |
+| Blend 0.040 | 0.91–1.17 | 0.89–1.20 | 0.86–1.23 | 0.83–1.27 |
+| Blend 0.050 | 0.92–1.14 | 0.90–1.17 | 0.88–1.19 | 0.85–1.22 |
+
+So 0.020 fails at every bend and 0.050 passes the whole sweep. At 30 degrees
+0.050 moves the palm skin more than 20 mm past the wrist by up to 2.5 mm
+(authored weights 4.0 mm, 0.020 none).
+
+This does not qualify the drawn hand. On a built trail hand with blend 0.050
+the skin at the wrist joint is already stretched to 1.30 with no wrist bend,
+from the way the hand is posed on the grip, and reaches 1.51 at 30 degrees of
+extension (1.54 with 10 degrees of ulnar deviation). No blend width is
+set by default.
+
+### Trigger, Thumb V and Wrist Blend per Seat (#15329)
+
+An entry of `owner_trail_seats` (`hand_visual_quality.json`) may set
+`trigger_spread_deg` (zero closes the forefinger), `thumb_target` (`azimuth`,
+`knuckle` or `fingertip`; `knuckle` closes the V) and
+`wrist_blend_half_width_m` for the trail hand alone. A key left out keeps the
+value in `skinned_human_hand.json`; an unknown key is refused. No shipped seat
+sets them, so every seat is drawn as before. A seat that sets them still has to
+pass the pair penetration, cuff and swing margin bounds: on `square_on_thumb`
+the `knuckle` target put the palm pad 4.4 mm into the lead hand.

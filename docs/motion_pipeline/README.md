@@ -47,6 +47,16 @@ playback-only recording; add `?run_pipeline=true` (optionally with
 parsed trajectory to the pipeline and receive the tracked-motion result in
 the response's `pipeline` field alongside the recording.
 
+### Solving a Keypoint IK Seed
+
+`POST /api/v1/tools/motion-capture/keypoint-ik` turns body-plus-club keypoints
+into a WP-2 coaching IK seed (issue #16390). Send z-up 3-D metres, or 2-D
+pixels with `camera_intrinsics_px` and world-to-camera `camera_extrinsics`;
+use `null` for an unobserved coordinate. A request holds at most 120 frames and
+never carries video. The result is badged `model_scenario` and is not
+authoritative (ADR 0041). A contract violation, including a fit that does not
+converge, returns 422 with the typed error name in `detail.code`.
+
 ---
 
 ## When to Choose Each Engine

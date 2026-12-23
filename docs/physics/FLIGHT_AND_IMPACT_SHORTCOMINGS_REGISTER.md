@@ -87,10 +87,17 @@ Sizes quoted from tests are the band a test asserts, not a published value.
 
 ### Shaft Bend in the Delivery
 
-- **Missing:** shaft lead, droop and toe-down reaching the face.
-- **Instead:** the matched bundle fits a rigid club; the impact solve sees one
-  head velocity and face normal. The flexible chain shaft state is read back for
-  reports only (`src/shared/python/impact_parameters/shaft_state.py`).
+- **Missing:** shaft lead, droop and toe-down reaching the face in a bundle
+  fitted with a rigid club, and a measured size of the effect on a matched swing.
+- **Instead:** the impact solve sees one head velocity and face normal. The
+  flexible chain shaft state is read back for reports only
+  (`src/shared/python/impact_parameters/shaft_state.py`).
+- **How to measure it:** `shaft_delivery_effect` in
+  `src/shared/python/impact_parameters/shaft_delivery_effect.py` reads one
+  chain-shaft rollout with its bend and with the shaft straightened, and gives
+  the difference in speed, attack, path, face, loft, spin loft and flight. It
+  is kinematic: the grip motion is not re-solved, impact is not re-timed and
+  both strikes are centred.
 - **Effect:** in one capture the rigid fit lost about 2.6 degrees of spin loft
   (epic #15443 delivery audit); a single capture, not a population figure.
 - **Tracking:** #15443 (F8, F9, child 8); #15150 Track C.
@@ -175,6 +182,18 @@ Sizes quoted from tests are the band a test asserts, not a published value.
 - **Effect:** unknown for carry. A test asserts humid air is 1 to 2 % less dense
   than dry air at 30 C (`test_humid_air_is_less_dense_than_dry_air`).
 - **Tracking:** none.
+
+### Flight Time Limit
+
+- **Missing:** a landing when the ball is still in the air at the integration
+  time limit (`max_flight_time`, 10 s by default in `SwingBallFlightPipeline`).
+- **Instead:** the trajectory stops in the air. `assess_trajectory_validity` in
+  `src/shared/python/physics/ball_flight_validity.py` marks it invalid, so the
+  flight report shows no carry. `PipelineResult.carry_m` still holds the
+  distance to the last point, so a caller must check `flight_valid`. The
+  shot-model landing simulator and the swing optimizer do not check it yet.
+- **Effect:** none on a flight that lands within the limit.
+- **Tracking:** #15443.
 
 ### Drag Law Range
 

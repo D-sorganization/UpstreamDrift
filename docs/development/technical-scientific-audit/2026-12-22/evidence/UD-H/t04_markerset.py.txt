@@ -1,0 +1,11 @@
+import logging; logging.disable(logging.CRITICAL)
+from pathlib import Path
+from src.shared.python.motion_matching.club_target import AlignOptions
+from src.shared.python.motion_matching.load_body_target import load_body_target
+from src.tools.starting_pose_matcher.session_schema import DEFAULT_BODY_MARKER_SETS
+for ms in DEFAULT_BODY_MARKER_SETS:
+    try:
+        bt = load_body_target(Path("data/C3D_TA_Driver.c3d"), opts=AlignOptions(), impact_source=None, marker_set=ms)
+        print(repr(ms), "-> OK", len(bt.marker_names), "markers")
+    except Exception as e:
+        print(repr(ms), "->", type(e).__name__, str(e)[:160])

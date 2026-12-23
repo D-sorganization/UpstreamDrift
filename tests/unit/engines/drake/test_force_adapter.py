@@ -34,6 +34,7 @@ from src.shared.python.motion_matching.multi_engine_torque_allocator import (
     create_engine_force_adapter,
 )
 from src.shared.python.motion_matching.polynomial_actuation import ROOT_COORDINATES
+from tests.unit.engines.real_engine import import_real_engine
 
 pytestmark = [pytest.mark.unit, pytest.mark.requires_drake]
 
@@ -48,7 +49,7 @@ ATOL = 1e-9
 
 @pytest.fixture(scope="module")
 def adapter():
-    pytest.importorskip("pydrake")
+    import_real_engine("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )
@@ -251,7 +252,7 @@ def test_state_shape_is_validated(adapter, state) -> None:
 
 
 def test_factory_returns_native_adapter_and_no_drake_quarantine() -> None:
-    pytest.importorskip("pydrake")
+    import_real_engine("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )
@@ -267,7 +268,6 @@ def test_missing_pydrake_fails_closed_without_polluting_sys_modules() -> None:
     """A mock in ``sys.modules`` is refused (patch.dict cleans up afterwards)."""
     from unittest.mock import MagicMock, patch
 
-    pytest.importorskip("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )

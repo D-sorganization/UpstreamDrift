@@ -9,13 +9,25 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.shared.python.biomechanics.mtu_joint_actuator import TendonMode
+from src.shared.python.biomechanics.hill_muscle import (
+    HillMuscleModel,
+    MuscleParameters,
+)
+from src.shared.python.biomechanics.mtu_joint_actuator import (
+    MTUJointActuator,
+    MTUJointGeometry,
+    TendonMode,
+)
+from src.shared.python.biomechanics.muscle_equilibrium import EquilibriumSolver
 from src.shared.python.loop_nullspace import impedance_spec as isp
 from src.shared.python.pendulum_simulator import sensitivity as sens
 from src.shared.python.pendulum_simulator.drive_modes import DriveMode
 from src.shared.python.pendulum_simulator.hill_mtu_drive import (
+    CANONICAL_JOINT_Q_REF,
     RESIDUAL_TORQUE_RMS_LIMIT_NM,
     SMOKE_COCONTRACTION_LEVELS,
+    EquilibriumNotConverged,
+    _equilibrium_state,
     build_matched_excitation,
     default_triple_mtu_actuators,
 )
@@ -49,11 +61,40 @@ def test_hill_mode_reproduces_nominal(c: float) -> None:
     assert np.all(np.isfinite(sim))
 
 
+@pytest.mark.parametrize("tendon", list(TendonMode))
+def test_hill_full_swing_tracks_nominal(tendon: TendonMode) -> None:
+    """The full 0.2 s swing qualifies and the replay stays on the nominal."""
+    nom = _smoke_nominal(t_end=0.2, dt=0.01)
+    hill = _hill(0.2, nom, tendon)
+    assert hill.qualified, f"residual_rms={hill.residual_torque_rms_nm:.3e} N·m"
+    assert hill.residual_torque_rms_nm < RESIDUAL_TORQUE_RMS_LIMIT_NM
+    q_err = np.abs(sens.rollout_hill_mtu(hill, nom)[:, :3] - nom.q)
+    assert float(q_err.max()) < 1e-6
+
+
+def test_receipt_qualifies_full_swing_in_both_tendon_modes() -> None:
+    doc = json.loads(RECEIPT_PATH.read_text(encoding="utf-8"))
+    sweep = doc["hill_cocontraction_sweep"]
+    qualified = [r for r in sweep if r["validation_status"] != "NOT_QUALIFIED"]
+    assert {r["tendon_mode"] for r in qualified} == {"rigid", "compliant"}
+    for row in qualified:
+        assert row["residual_torque_rms_nm"] < RESIDUAL_TORQUE_RMS_LIMIT_NM
+        assert row["max_tracking_error_rad"] < 1e-6
+    for row in sweep:
+        if row["validation_status"] == "NOT_QUALIFIED":
+            assert row["not_qualified_reason"]
+
+
 def test_hill_stm_matches_fd() -> None:
     """Full-matrix STM vs FD; short horizon keeps default CI timeout feasible."""
     dt, t_end, window = 0.004, 0.008, 0.008
     nom = sens.rollout_nominal_trajectory(t_end=t_end, dt=dt)
-    hill = _hill(0.2, nom)
+    # At q_ref a rigid-tendon fiber sits at l_opt, where passive force has a slope
+    # jump and no STM exists to compare; move the reference pose off that point.
+    q_ref = [q + 0.01 for q in CANONICAL_JOINT_Q_REF]
+    acts = default_triple_mtu_actuators(TendonMode.RIGID, q_ref)
+    hill = build_matched_excitation(nom, 0.2, acts, tendon_mode=TendonMode.RIGID)
+    assert hill.qualified
     _, phi_full, phi_joint, _ = sens.integrate_drive_mode_stm(
         M.HILL_MTU, nom, window_s=window, hill=hill
     )
@@ -155,3 +196,63 @@ def test_receipt_has_four_modes() -> None:
         M.JOINT_IMPEDANCE, nom, imp, window_s=0.15
     )
     assert rec.validation_status == "UNVALIDATED"
+
+
+def _pennated_actuator(tendon: TendonMode) -> MTUJointActuator:
+    muscle = MuscleParameters(
+        F_max=1000.0, l_opt=0.10, l_slack=0.25, v_max=12.0, pennation_angle=0.3
+    )
+    geometry = MTUJointGeometry(0.045, -0.040, 0.36, 0.34)
+    return MTUJointActuator(
+        HillMuscleModel(muscle),
+        HillMuscleModel(muscle),
+        geometry,
+        tendon_mode=tendon,
+    )
+
+
+def test_rigid_fiber_length_follows_slack_tendon_with_pennation() -> None:
+    act = _pennated_actuator(TendonMode.RIGID)
+    q = 0.1
+    state = _equilibrium_state(act, q, 0.5, 0.2)
+    cos_alpha = math.cos(0.3)
+    l_ag, l_ant = act.geometry.l_mt(True, q), act.geometry.l_mt(False, q)
+    assert state.l_m_agonist == pytest.approx((l_ag - 0.25) / cos_alpha, abs=1e-12)
+    assert state.l_m_antagonist == pytest.approx((l_ant - 0.25) / cos_alpha, abs=1e-12)
+
+
+def test_compliant_fiber_length_keeps_equilibrium_solver() -> None:
+    act = _pennated_actuator(TendonMode.COMPLIANT)
+    q = 0.1
+    state = _equilibrium_state(act, q, 0.5, 0.2)
+    expected = EquilibriumSolver(act.agonist).solve_fiber_length(
+        act.geometry.l_mt(True, q), 0.5
+    )
+    assert state.l_m_agonist == pytest.approx(expected, abs=1e-12)
+
+
+def test_rigid_fiber_length_fails_closed_when_tendon_would_be_slack() -> None:
+    act = _pennated_actuator(TendonMode.RIGID)
+    q = 3.0  # agonist l_MT = 0.225 m, shorter than the 0.25 m tendon
+    with pytest.raises(EquilibriumNotConverged):
+        _equilibrium_state(act, q, 0.5, 0.2)
+
+
+def test_tendon_modes_differ_at_half_cocontraction() -> None:
+    nom = _smoke_nominal()
+    rigid = _hill(0.5, nom, TendonMode.RIGID)
+    compliant = _hill(0.5, nom, TendonMode.COMPLIANT)
+    assert not np.allclose(rigid.excitation, compliant.excitation, rtol=1e-6)
+
+
+def test_receipt_tendon_modes_differ_at_half_cocontraction() -> None:
+    doc = json.loads(RECEIPT_PATH.read_text(encoding="utf-8"))
+    rows = {
+        r["tendon_mode"]: r
+        for r in doc["hill_cocontraction_sweep"]
+        if r["cocontraction"] == 0.5
+    }
+    rigid, compliant = rows["rigid"], rows["compliant"]
+    assert rigid["sigma_max_window"] != pytest.approx(
+        compliant["sigma_max_window"], rel=1e-4
+    )

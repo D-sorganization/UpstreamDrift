@@ -242,6 +242,7 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `ClubheadSeries` and `adapters/` — clubhead pose and twist series from MuJoCo, MyoSuite, Drake, Pinocchio, OpenSim and Simscape; `select_impact_index` picks the impact sample. Simscape has no clubhead orientation, so face quantities are unavailable.
 - `extract_impact_parameters` returns `ImpactParameters` at the last pre-contact state (speed, attack angle, path, face, face-to-path, dynamic and spin loft, swing direction and plane, low point, toe/high, smash factor). The optional `BallObservation` carries the impact-model ball contact point, speed and calibration status that the smash factor needs. An unavailable quantity is `None` with its reason in `unavailable`, never zero.
 - `tools_gateway` maps the result onto the Tools D-plane (`load_tools_delivery_gateway`); keep the Tools runtime behind this gateway.
+- `shaft_delivery_effect` compares one chain-shaft MuJoCo rollout with its shaft straightened at the same instant: speed, face, loft and flight deltas (#15443).
 - `panel_model.build_impact_card` feeds the impact card in the PyQt and web panels.
 
 ### Video Timing
@@ -438,6 +439,12 @@ forward-dynamics matching. Design reference:
   optional hair or cap), `build_head_parts`, `resolve_head_anchor` (the spec
   `Head` body on the neck at the cervicale; head length from de Leva), and
   `head_override_rotation`. Licence: procedural geometry, CC0-1.0, no third-party mesh.
+- `face_basis_transfer` (#16719) — `bind_to_surface` (closest surface point as
+  barycentric weights) and `transfer_face_basis` (aligned source shape targets
+  to a masked `face_fit.FaceBasis` on the canonical head landmarks).
+- `face_embedding` (#16719) — `open_sface_embedder` (hash-pinned OpenCV Zoo SFace
+  on the CPU); its `embed` feeds `face_qc.score_likeness` and its `pin` feeds
+  `face_determinism`.
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,

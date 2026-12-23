@@ -17,6 +17,7 @@ advice until externally validated.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from src.shared.python.loop_nullspace.report_serialization import json_float
@@ -33,6 +34,7 @@ from src.shared.python.loop_nullspace.strategy_spec import (
 )
 from src.shared.python.loop_nullspace.strategy_stability import (
     HeldOutCheck,
+    MembershipChange,
     PairCheck,
     PriorRanking,
     Reversal,
@@ -42,6 +44,7 @@ __all__ = ["ranking_stability_dict"]
 
 _NO_ARM = "no arm for this strategy in the campaign"
 _NO_HOLDOUT = "no Monte Carlo hold-out check was supplied for this campaign"
+_NO_PAIR = "no pair of differently ranked arms was checked on the hold-out seeds"
 
 
 def _num(value: float | None) -> float | None:
@@ -109,6 +112,14 @@ def _reversal_dict(rev: Reversal) -> dict[str, str]:
     }
 
 
+def _membership_dict(change: MembershipChange) -> dict[str, Any]:
+    return {
+        "label": change.label,
+        "ranked_in": list(change.ranked_in),
+        "not_ranked_in": list(change.not_ranked_in),
+    }
+
+
 def _pair_dict(pair: PairCheck) -> dict[str, Any]:
     return {
         "better": pair.better,
@@ -120,6 +131,86 @@ def _pair_dict(pair: PairCheck) -> dict[str, Any]:
     }
 
 
+def _holdout_status(check: HeldOutCheck) -> str:
+    """``unstable`` outranks ``incomplete``: a contradicted pair is a finding."""
+    if not check.confirmed:
+        return "unstable"
+    return "stable" if check.complete else "incomplete"
+
+
+def _coverage_reason(check: HeldOutCheck) -> str:
+    """Why the hold-out does not cover the whole ranking (empty when it does)."""
+    reasons = [] if check.pairs else [_NO_PAIR]
+    if check.unchecked:
+        arms = ", ".join(check.unchecked)
+        reasons.append(f"ranked arms without a Monte Carlo strategy: {arms}")
+    return "; ".join(reasons)
+
+
+def _ranked_pairs(report: ComparisonReport) -> list[tuple[str, str]]:
+    """Every ``(better, worse)`` pair of differently ranked arms in ``report``."""
+    ranks = {r.arm.label: r.rank for r in report.ranked if r.rank is not None}
+    return [(a, b) for a in ranks for b in ranks if ranks[a] < ranks[b]]
+
+
+def _with_unseen_arms(ranking: PriorRanking, check: HeldOutCheck) -> HeldOutCheck:
+    """``check`` with every served arm it never mentions added to ``unchecked``."""
+    seen = {label for p in check.pairs for label in (p.better, p.worse)}
+    seen.update(check.failure_rates, check.unchecked)
+    served = dict.fromkeys(
+        row.arm.label for rep in ranking.reports.values() for row in rep.ranked
+    )
+    unseen = tuple(label for label in served if label not in seen)
+    return replace(check, unchecked=(*check.unchecked, *unseen))
+
+
+def _pair_gaps(ranking: PriorRanking, check: HeldOutCheck) -> list[str]:
+    """Where the checked pairs and the served ranking disagree (empty if nowhere).
+
+    A pair no prior ranks in that order belongs to another ranking.  A hold-out
+    speaks for one prior's order, so skipped pairs are those of the prior it
+    covers best; pairs of ``unchecked`` arms are already accounted for there.
+    """
+    checked = {(p.better, p.worse): None for p in check.pairs}
+    by_prior = [_ranked_pairs(rep) for rep in ranking.reports.values()]
+    foreign = [p for p in checked if not any(p in pairs for pairs in by_prior)]
+    skipped = min(
+        (
+            [p for p in pairs if p not in checked and not {*p} & {*check.unchecked}]
+            for pairs in by_prior
+        ),
+        key=len,
+        default=[],
+    )
+    return [
+        f"{label}: {', '.join(f'{a} over {b}' for a, b in pairs)}"
+        for label, pairs in (
+            ("pairs not in the served ranking", foreign),
+            ("ranked pairs not checked", skipped),
+        )
+        if pairs
+    ]
+
+
+def _served_holdout_dict(
+    ranking: PriorRanking, holdout: HeldOutCheck | None
+) -> dict[str, Any]:
+    """The hold-out body, checked against the ranking it is served with.
+
+    A gap lowers ``stable`` to ``incomplete``; it never raises a verdict.
+    """
+    if holdout is None:
+        return _holdout_dict(None)
+    check = _with_unseen_arms(ranking, holdout)
+    body = _holdout_dict(check)
+    gaps = _pair_gaps(ranking, check)
+    if gaps:
+        body["reason"] = "; ".join(filter(None, (body["reason"], *gaps)))
+        if body["status"] == "stable":
+            body["status"] = "incomplete"
+    return body
+
+
 def _holdout_dict(check: HeldOutCheck | None) -> dict[str, Any]:
     if check is None:
         return {
@@ -128,15 +219,17 @@ def _holdout_dict(check: HeldOutCheck | None) -> dict[str, Any]:
             "outcome": None,
             "pairs": [],
             "reversed_pairs": [],
+            "unchecked": [],
             "failure_rates": {},
             "flags": [],
         }
     return {
-        "status": "stable" if check.stable else "unstable",
-        "reason": "",
+        "status": _holdout_status(check),
+        "reason": _coverage_reason(check),
         "outcome": check.outcome,
         "pairs": [_pair_dict(p) for p in check.pairs],
         "reversed_pairs": [[p.better, p.worse] for p in check.reversals],
+        "unchecked": list(check.unchecked),
         "failure_rates": {k: json_float(v) for k, v in check.failure_rates.items()},
         "flags": list(check.flags),
     }
@@ -161,7 +254,11 @@ def ranking_stability_dict(
     Postconditions: ``catalogue`` lists every :data:`CATALOGUE` strategy in
     catalogue order with one cell per prior, each ``ranked``, ``excluded`` or
     ``not_evaluated``, and every non-ranked cell has a non-empty reason;
-    ``reversals`` lists every flip of :attr:`PriorRanking.reversals`.
+    ``reversals`` lists every flip of :attr:`PriorRanking.reversals` and
+    ``membership_changes`` every arm ranked under some priors only.  The hold-out
+    ``status`` is ``incomplete`` when a ranked arm was not checked or no pair was,
+    unless a checked pair already makes it ``unstable``.  The same holds when the
+    checked pairs are not those of the served ranking; ``reason`` names them.
     """
     if not isinstance(ranking, PriorRanking):
         raise TypeError(f"ranking must be a PriorRanking, got {type(ranking)!r}")
@@ -173,8 +270,9 @@ def ranking_stability_dict(
     return {
         "priors": {prior: comparison_dict(rep) for prior, rep in reports.items()},
         "reversals": [_reversal_dict(r) for r in ranking.reversals],
+        "membership_changes": [_membership_dict(c) for c in ranking.membership_changes],
         "stable_under_priors": bool(ranking.stable),
-        "holdout": _holdout_dict(holdout),
+        "holdout": _served_holdout_dict(ranking, holdout),
         "catalogue": _catalogue_rows(reports),
         "failure_rate_by_prior": {
             prior: json_float(rep.failure_rate) for prior, rep in reports.items()

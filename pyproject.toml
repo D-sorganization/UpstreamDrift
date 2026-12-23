@@ -645,43 +645,23 @@ exclude = [
     "src/shared/python/sidekick/",
     "src/engines/Simscape_Multibody_Models/2D_Golf_Model",
     "src/engines/Simscape_Multibody_Models/3D_Golf_Model",
-    "vendor/",
-    "src/shared/models/",
     # Pending type annotation cleanup (consolidated PR 2026-01-31)
     "src/shared/python/plotting/",
     "src/shared/python/ui/qt/widgets/",
     "src/launchers/",
     # Additional directories with complex typing issues (pre-existing)
-    "src/shared/python/pose_editor/",
-    "src/shared/python/ai/gui/",
     "src/engines/physics_engines/pinocchio/python/pinocchio_golf/pose_editor_tab.py",
-    "src/engines/physics_engines/drake/python/src/pose_editor_tab.py",
     "src/shared/python/pose_estimation/",
-    "src/shared/python/ui/adapters/",
     "src/shared/python/ui/",
     # Mixin-based decomposition files (attr-defined false positives)
     "src/engines/physics_engines/drake/python/src/",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_analysis.py",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_sim.py",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_ui.py",
-    # Test stubs with pre-existing issues
-    "src/engines/physics_engines/drake/python/tests/",
-    # Root/example scripts use runtime src. prefixed imports
-    "installer/",
     # numpy-stubs version divergence on self-hosted vs GitHub-hosted runners
     # These files have pre-existing type issues exposed by numpy>=2.0 stubs
-
-    "src/shared/python/perturbation/statistics.py",
-    "src/shared/python/model_generation/core/physics_validation.py",
-    "src/shared/python/model_generation/core/constants.py",
-    "src/learning/imitation/dataset.py",
-    "src/engines/physics_engines/mujoco/docker/",
-    "src/deployment/realtime/controller.py",
     "src/shared/python/pendulum_simulator/simulation.py",
     "src/shared/python/signal_toolkit/",
-    "src/api/routes/putting_green.py",
-    "src/api/routes/physics.py",
-    "src/api/routes/analysis_tools.py",
     # numpy-stubs floating/signedinteger type-narrowing divergence (mypy 1.20.1 + numpy 2.2.x)
     # These files surface new type errors on runners with numpy 2.2.x stubs but pass
     # on runners with numpy 2.3.x stubs. Excluded until numpy stubs stabilise across runners.

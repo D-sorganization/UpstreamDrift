@@ -76,6 +76,15 @@ DISCLOSURES: dict[str, str] = {
         "shaft markers (C9)."
     ),
 }
+_EI_DISCLOSURE = (
+    "EI profile provenance is '{provenance}': the chain stiffness is calibrated "
+    "from the flex frequency rating, not measured on a bend bench."
+)
+
+
+def ei_disclosure(provenance: str) -> str:
+    """The EI-profile limit stated beside a result with ``provenance``."""
+    return _EI_DISCLOSURE.format(provenance=provenance)
 
 
 @dataclass(frozen=True)
@@ -88,7 +97,8 @@ class FlexRow:
     window after it is not physical. ``bend`` is the lead and droop up to
     impact (for the shaft report), ``flight`` the ball flight and ``shape``
     the shaft centreline at impact (both for the flex comparison); none is
-    part of :meth:`record`.
+    part of :meth:`record`. ``max_grip_deviation_m`` is the run's (see
+    :class:`ShaftRun`), the evidence the disclosure gate checks.
     """
 
     flex: str
@@ -106,6 +116,7 @@ class FlexRow:
     shape: ShaftShape | None = field(default=None, compare=False, repr=False)
     ei_profile_provenance: str = EI_PROVENANCE_DEFAULT
     stiffness_scale: float = 1.0
+    max_grip_deviation_m: float | None = None
 
     @property
     def label(self) -> str:
@@ -152,6 +163,7 @@ def _row(
         None if head is None else shaft_shape_from_run(run, head, impact_s),
         ei_profile_provenance,
         stiffness_scale,
+        run.max_grip_deviation_m,
     )
 
 

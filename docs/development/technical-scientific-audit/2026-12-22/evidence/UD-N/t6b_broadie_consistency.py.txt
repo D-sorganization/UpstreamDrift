@@ -1,0 +1,40 @@
+"""UD-N: internal consistency of the two 'Broadie 2014 Table A.5' tables + tour preset residual literals."""
+import json, pathlib
+import numpy as np
+from src.shared.python.putting_analytics import calibration as cal
+from src.shared.python.putting_analytics.make_rate_reference import reference_table
+
+p = cal.CALIBRATED_PRESETS["tour"]
+c = cal.compare_seeded(p.profile, reference_table(p.source_id, p.target_group), cal.FitSettings(n=1000, seed=0))
+print("tour recorded residuals :", p.residuals_pct)
+print("tour recomputed (n=1000, seed=0):", tuple(round(r, 2) for r in c.residuals_pct))
+print("tour recorded rms", p.rms_error_pct, "recomputed rms", round(c.rms_error_pct, 2))
+
+raw = json.loads(pathlib.Path("src/shared/python/putting_analytics/data/make_rates.json").read_text())
+text = json.dumps(raw)
+def walk(o):
+    if isinstance(o, dict):
+        if o.get("source_id") == "broadie_2014" or o.get("id") == "broadie_2014":
+            yield o
+        for k, v in o.items():
+            if k == "broadie_2014" and isinstance(v, dict):
+                yield v
+            yield from walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from walk(v)
+def rows_of(o):
+    if isinstance(o, dict):
+        if isinstance(o.get("pga_tour"), list):
+            return o["pga_tour"]
+        for v in o.values():
+            r = rows_of(v)
+            if r: return r
+    return None
+src = next(walk(raw))
+rows = {float(d): float(pct) for d, pct in rows_of(src)}
+E = cal.BROADIE_2014_TOUR_EXPECTED_PUTTS
+print("distance_ft | E[putts] expected_putts.py | one-putt % make_rates.json | 2 - p | implied P(3+ putt) = E - (2 - p)")
+for d, e in zip(E.distances_ft, E.values):
+    pct = rows[float(d)]
+    print(f"{d:5.0f}       | {e:.2f}                      | {pct:5.1f}                     | {2-pct/100:.2f}  | {e-(2-pct/100):+.3f}")

@@ -1,0 +1,31 @@
+"""UD-I: motion_pipeline.scaling.anthropometric behaviour."""
+import logging, inspect
+from src.shared.python.motion_pipeline.contracts import JointDef, Marker, MarkerFrame, SkeletonRig
+from src.shared.python.motion_pipeline.scaling.anthropometric import estimate_subject_height, scale_skeleton
+import src.shared.python.motion_pipeline.contracts as C
+
+logging.disable(logging.CRITICAL)
+print("Marker fields:", [f for f in getattr(C.Marker, "model_fields", {})] or inspect.signature(C.Marker))
+
+def frame(H):
+    # Standing subject of stature H (z up, metres): standard landmark heights as fractions of H.
+    pts = {"RHEE": (0, -0.1, 0.03), "LHEE": (0, 0.1, 0.03), "C7": (-0.05, 0, 0.82 * H), "FHD": (0.08, 0, 0.955 * H),
+           "RASI": (0.1, -0.12, 0.53 * H), "LASI": (0.1, 0.12, 0.53 * H),
+           "RKNE": (0.02, -0.12, 0.285 * H), "RANK": (0, -0.12, 0.039 * H),
+           "RSHO": (0, -0.129 * H, 0.818 * H), "RELB": (0, -0.129 * H, 0.818 * H - 0.186 * H)}
+    return MarkerFrame(timestamp=0.0, markers={k: Marker(name=k, x=x, y=y, z=z) for k, (x, y, z) in pts.items()})
+
+rig = SkeletonRig(id="g", root_joint="pelvis", joints={
+    "pelvis": JointDef(name="pelvis", parent=None, children=["hip"], tpose_offset=[0, 0, 0.93], axes=["X"]),
+    "hip": JointDef(name="hip", parent="pelvis", children=[], tpose_offset=[0, -0.1, -0.43], axes=["X"])})
+
+for H in (1.55, 1.75, 2.00):
+    f = frame(H)
+    s_default = scale_skeleton(rig, f)  # what the orchestrator runs when config.scaling == {}
+    s_shank = scale_skeleton(rig, f, segment_pairs=[("RKNE", "RANK")])
+    s_uarm = scale_skeleton(rig, f, segment_pairs=[("RSHO", "RELB")])
+    s_mix = scale_skeleton(rig, f, segment_pairs=[("RKNE", "RANK"), ("RKNE", "MISSING")])
+    only_c7 = MarkerFrame(timestamp=0.0, markers={k: v for k, v in f.markers.items() if k != "FHD"})
+    print(f"stature {H:.2f} m (expected scale {H/1.75:.3f}): default-args scale={s_default.scale:.3f}; shank pair={s_shank.scale:.3f}; "
+          f"upper-arm pair={s_uarm.scale:.3f}; shank + one missing pair={s_mix.scale:.3f}; "
+          f"estimate_subject_height: with FHD={estimate_subject_height(f):.2f} m, C7 only={estimate_subject_height(only_c7):.2f} m")

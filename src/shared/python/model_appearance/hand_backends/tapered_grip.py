@@ -88,12 +88,42 @@ def tapered_grip_radius(z: float | Array, profile: TaperedGripProfile) -> Array:
     return radius
 
 
-def tapered_grip_distance(points: Array, profile: TaperedGripProfile) -> Array:
-    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface."""
+def hand_frame_anchor(
+    profile: TaperedGripProfile, radius_m: float, below_butt_m: float
+) -> tuple[float, float]:
+    """``(cap_edge_m, radius_offset_m)`` placing the profile in a hand's frame.
+
+    The hand's origin sits ``below_butt_m`` below the butt and ``+z`` runs
+    toward the club head, so a profile height is ``-z - cap_edge_m``;
+    ``radius_offset_m`` makes the grip ``radius_m`` wide at that origin. The
+    solver's obstacle and the drawn mesh both use this. Preconditions:
+    ``radius_m`` positive and finite; ``below_butt_m`` in
+    ``[0, profile.length_m]`` (``ValueError`` otherwise).
+    """
+    _require_positive_finite(radius_m, "grip radius")
+    if not 0.0 <= below_butt_m <= profile.length_m:
+        raise ValueError("below_butt_m must lie on the grip")
+    cap_edge_m = float(below_butt_m) - profile.butt_cap_height_m
+    return cap_edge_m, radius_m - float(tapered_grip_radius(-cap_edge_m, profile))
+
+
+def tapered_grip_distance(
+    points: Array, profile: TaperedGripProfile, radius_offset_m: float = 0.0
+) -> Array:
+    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface.
+
+    ``radius_offset_m`` grows (positive) or shrinks (negative) the profile's
+    radius everywhere, keeping its shape; a solver anchors an arbitrary grip
+    radius to the profile with it. Preconditions: ``points`` an ``(N, 3)``
+    array; ``radius_offset_m`` finite.
+    """
+    offset = float(radius_offset_m)
+    if not math.isfinite(offset):
+        raise ValueError("radius_offset_m must be finite")
     pts = _validate_points(points)
     radius, slope = _radius_and_slope(pts[:, 2], profile)
     slant = np.hypot(1.0, slope)
-    return (np.hypot(pts[:, 0], pts[:, 1]) - radius) / slant
+    return (np.hypot(pts[:, 0], pts[:, 1]) - (radius + offset)) / slant
 
 
 def tapered_grip_gradient(points: Array, profile: TaperedGripProfile) -> Array:
@@ -113,8 +143,13 @@ def build_tapered_grip_mesh(
     *,
     radial_segments: int = 24,
     axial_segments: int = 12,
+    radius_offset_m: float = 0.0,
 ) -> tuple[Array, IntArray]:
-    """Build a pure-NumPy watertight triangle mesh ``(vertices, faces)`` for the grip."""
+    """Build a pure-NumPy watertight triangle mesh ``(vertices, faces)`` for the grip.
+
+    ``radius_offset_m`` is :func:`tapered_grip_distance`'s; it must leave every
+    ring a positive radius (``ValueError`` otherwise).
+    """
     if radial_segments < 3:
         raise ValueError("radial_segments must be at least 3")
     if axial_segments < 2:
@@ -124,7 +159,9 @@ def build_tapered_grip_mesh(
     z_shaft = np.linspace(-profile.length_m, 0.0, axial_segments + 1)
     z_cap = np.linspace(0.0, profile.butt_cap_height_m, cap_segments + 1)[1:]
     z_levels = np.concatenate([z_shaft, z_cap])
-    radii = tapered_grip_radius(z_levels, profile)
+    radii = tapered_grip_radius(z_levels, profile) + radius_offset_m
+    if not (np.isfinite(radii).all() and (radii > 0.0).all()):
+        raise ValueError("radius_offset_m must leave the grip a positive radius")
 
     angles = np.linspace(0.0, 2.0 * math.pi, radial_segments, endpoint=False)
     cos_a = np.cos(angles)

@@ -12,7 +12,7 @@ from .counterfactual_run import execute_golden_ztcf
 from .golf_simulator_run import execute_golden_golf_shot
 from .kinetic_match_capability import run_kinetic_match_capability
 from .native_export_jobs import export_status, submit_export
-from .payload_bounds import bound_payload, canonical_json
+from .payload_bounds import bound_payload, canonical_json, finite_json
 from .store import SimulationRunStore
 from .worker import get_repo_sha
 
@@ -68,6 +68,19 @@ def input_sha256(capability_id: str, request: dict[str, Any] | None) -> str:
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def _error_body(exc: Exception) -> dict[str, Any]:
+    """Failed-envelope ``error``: the message, plus the receipt when one is carried.
+
+    Refusals such as ``AllocationFailedError`` hold a ``receipt`` dict naming
+    what failed (``failed_frames``, reasons); callers need it to act (#17121).
+    """
+    error: dict[str, Any] = {"message": str(exc)}
+    receipt = getattr(exc, "receipt", None)
+    if isinstance(receipt, dict):
+        error["receipt"] = finite_json(receipt)
+    return error
+
+
 def run_agent_capability(
     capability_id: CapabilityId,
     request: dict[str, Any] | None,
@@ -96,7 +109,7 @@ def run_agent_capability(
             "created_at": created,
             "completed_at": _iso_now(),
             "provenance": {"repo_sha": get_repo_sha()},
-            "error": {"message": str(exc)},
+            "error": _error_body(exc),
         }
 
     delivery = bound_payload(

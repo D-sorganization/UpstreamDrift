@@ -112,3 +112,51 @@ def test_preconditions(ranking) -> None:
         ranking_stability_dict(object(), None)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="HeldOutCheck"):
         ranking_stability_dict(ranking, object())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("better", "worse"),
+    [("S1", "ghost"), ("ghost", "S1"), ("S1", "S4")],
+)
+def test_a_holdout_pair_outside_the_served_ranking_is_never_stable(
+    ranking, better: str, worse: str
+) -> None:
+    """A hold-out pair of another campaign says nothing about this ranking (#17112)."""
+    pair = PairCheck(better, worse, -0.2, -0.1, True, StabilityStatus.CONFIRMED)
+    foreign = HeldOutCheck(outcome="y", pairs=(pair,), failure_rates={}, flags=())
+    hold = ranking_stability_dict(ranking, foreign)["holdout"]
+    assert hold["status"] == "incomplete"
+    assert f"not in the served ranking: {better} over {worse}" in hold["reason"]
+    assert "S2 soft" in hold["unchecked"]
+
+
+def test_a_served_arm_the_holdout_never_saw_is_named(ranking) -> None:
+    """A ranked arm in no pair, tally or ``unchecked`` list keeps it incomplete."""
+    partial = HeldOutCheck("y", (), {}, (), unchecked=("S1",))
+    hold = ranking_stability_dict(ranking, partial)["holdout"]
+    assert hold["status"] == "incomplete"
+    assert hold["unchecked"] == ["S1", "S2 soft"] and "S2 soft" in hold["reason"]
+
+
+def test_a_served_pair_the_holdout_skipped_is_not_stable() -> None:
+    """Every arm was run, but the check left one ranked pair out."""
+    specs = tuple(
+        ArmSpec(StrategyId.S2, f"k{k:g}", impedance=sf.impedance(k=k, d=0.5))
+        for k in (1.0, 2.0, 4.0)
+    )
+    priors = {"a": sf.comparison(), "b": sf.comparison()}
+    served = rank_under_priors(specs, priors, ComparisonMode.MATCHED_CHS)
+    first, second, third = [r.arm.label for r in served.reports["a"].ranked]
+
+    def section(*orders: tuple[str, str]) -> dict:
+        ok = StabilityStatus.CONFIRMED
+        pairs = tuple(PairCheck(b, w, -0.2, -0.1, True, ok) for b, w in orders)
+        return ranking_stability_dict(served, HeldOutCheck("y", pairs, {}, ()))[
+            "holdout"
+        ]
+
+    hold = section((first, second), (second, third))
+    assert hold["status"] == "incomplete"
+    assert f"not checked: {first} over {third}" in hold["reason"]
+    full = section((first, second), (second, third), (first, third))
+    assert full["status"] == "stable" and full["reason"] == ""

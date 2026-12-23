@@ -50,6 +50,13 @@ from ._base import SegmentRatios
 
 COARSE_TABLE_KIND = "coarse_eight_class"
 
+#: Coarse tables borrow interior trunk-part inertia; the key names the source.
+TRUNK_PART_INERTIA_SOURCE_KEY = "trunk_part_inertia_source"
+
+#: A row's declared published length restates the length its fractions belong
+#: to; a mismatch means fractions from one row were pasted onto another's length.
+_PUBLISHED_LENGTH_TOL = 1.0e-3
+
 
 @dataclass(frozen=True)
 class LoadedRatioTable:
@@ -95,6 +102,47 @@ def _segment_raw(
     merged = dict(trunk_raw)
     merged.update(raw)
     return merged
+
+
+def _validate_coarse_row(class_id: str, raw: dict[str, Any]) -> None:
+    """Enforce the sourced bounds and declared published length of one row.
+
+    A row that carries ``gyration_radii`` states, in ``endpoints``, which
+    landmark pair its fractions were published against and, in
+    ``published_length_ratio``, that pair's length. Every quantity is a
+    fraction of a segment length, so each lies in ``(0, 1]``. A row whose
+    declared published length disagrees with the length it is applied to has
+    had one paper's fractions pasted onto another paper's length (#17074).
+    """
+    if "gyration_radii" not in raw:
+        return
+    context = f"segment {class_id!r}"
+    _require_keys(raw, ("endpoints", "published_length_ratio"), context)
+    endpoints = raw["endpoints"]
+    if not isinstance(endpoints, str) or not endpoints.strip():
+        raise ValueError(f"{context} endpoints must name a landmark pair")
+    published = raw["published_length_ratio"]
+    if not isinstance(published, (int, float)) or not 0 < float(published) <= 1:
+        raise ValueError(f"{context} published_length_ratio must be in (0, 1]")
+    if abs(float(published) - float(raw["length_ratio"])) > _PUBLISHED_LENGTH_TOL:
+        raise ValueError(
+            f"{context} declares published length {published!r} for "
+            f"{endpoints!r} but applies its fractions to "
+            f"{raw['length_ratio']!r}; fractions belong to the length they "
+            "were published with"
+        )
+    for key in ("mass_ratio", "length_ratio"):
+        value = raw[key]
+        if not isinstance(value, (int, float)) or not 0 < float(value) <= 1:
+            raise ValueError(f"{context} {key} must be in (0, 1], got {value!r}")
+    com = raw["com_proximal_ratio"]
+    if not isinstance(com, (int, float)) or not 0 < float(com) < 1:
+        raise ValueError(f"{context} com_proximal_ratio must be in (0, 1), got {com!r}")
+    for axis, value in raw["gyration_radii"].items():
+        if not isinstance(value, (int, float)) or not 0 < float(value) <= 1:
+            raise ValueError(
+                f"{context} {axis} gyration fraction must be in (0, 1], got {value!r}"
+            )
 
 
 def _parse_segment_ratios(class_id: str, raw: dict[str, Any]) -> SegmentRatios:
@@ -171,6 +219,17 @@ def load_ratio_table(path: Path) -> LoadedRatioTable:
     trunk_raw = raw_segments.get("trunk")
     if not isinstance(trunk_raw, dict):
         trunk_raw = None
+    if coarse_table:
+        source = data.get(TRUNK_PART_INERTIA_SOURCE_KEY)
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(
+                f"ratio table {path!s} sets table_kind={COARSE_TABLE_KIND!r}; "
+                f"declare {TRUNK_PART_INERTIA_SOURCE_KEY!r} because the "
+                "interior trunk-part inertia is borrowed, not published"
+            )
+        for class_id, raw in raw_segments.items():
+            if isinstance(raw, dict):
+                _validate_coarse_row(class_id, raw)
     classes = {
         class_id: _parse_segment_ratios(
             class_id,

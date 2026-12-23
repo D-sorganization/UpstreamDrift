@@ -1,0 +1,59 @@
+"""UD-D check: drift/ID/ZTCF semantics for a damped double pendulum, Pinocchio vs Drake adapters."""
+import warnings, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+import pinocchio as pin
+from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import PinocchioPhysicsEngine
+from src.engines.physics_engines.drake.python.drake_physics_engine import DrakePhysicsEngine
+
+urdf = Path(__file__).with_name("dp_damped.urdf").read_text()
+q = np.array([0.7, -0.4]); v = np.array([2.0, -3.0]); tau = np.array([1.5, -0.7])
+np.set_printoptions(precision=6, suppress=True)
+
+pe = PinocchioPhysicsEngine(); pe.load_from_string(urdf, "urdf"); pe.set_state(q, v)
+print("pin model.damping", pe.model.damping)
+a_drift_p = pe.compute_drift_acceleration()
+a_ctrl_p = pe.compute_control_acceleration(tau)
+a_ztcf_p = pe.compute_ztcf(q, v)
+# plant truth with viscous damping:  M a + h = tau - D v
+M = pin.crba(pe.model, pe.model.createData(), q); M = np.triu(M) + np.triu(M, 1).T
+h = pin.rnea(pe.model, pe.model.createData(), q, v, np.zeros(2))
+D = np.asarray(pe.model.damping)
+a_full_damped = np.linalg.solve(M, tau - D * v - h)
+a_full_undamped = np.linalg.solve(M, tau - h)
+print("PIN drift          ", a_drift_p)
+print("PIN ztcf           ", a_ztcf_p)
+print("PIN drift+control  ", a_drift_p + a_ctrl_p)
+print("truth (damped)     ", a_full_damped)
+print("truth (undamped)   ", a_full_undamped)
+tau_id = pe.compute_inverse_dynamics(a_full_damped)
+print("PIN ID(a_full_damped) ", tau_id, " applied tau was", tau, " diff", tau_id - tau, " (= -D v =", -D * v, ")")
+# round trip through step semantics: apply tau_id for desired accel a_des, engine accelerates at?
+a_des = np.array([1.0, 2.0])
+tau_cmd = pe.compute_inverse_dynamics(a_des)
+a_real = pin.aba(pe.model, pe.model.createData(), q, v, tau_cmd + pe._joint_damping_torque(v))
+print("PIN: ID(a_des) fed to the step dynamics gives a =", a_real, "wanted", a_des)
+
+# ---- Drake (continuous plant so that the ADR-0062 operator is certifiable) ----
+for ts in (0.0,):
+    de = DrakePhysicsEngine(time_step=ts); de.load_from_string(urdf, "urdf"); de.set_state(q, v)
+    p = de.plant
+    print("drake nq nv nu", p.num_positions(), p.num_velocities(), p.num_actuators())
+    a_drift_d = de.compute_drift_acceleration()
+    a_ztcf_d = de.compute_ztcf(q, v)
+    a_ctrl_d = de.compute_control_acceleration(tau)
+    # plant truth: continuous time derivative with actuation = tau
+    p.get_actuation_input_port().FixValue(de.plant_context, tau)
+    xdot = p.EvalTimeDerivatives(de.plant_context).CopyToVector()
+    a_plant = xdot[p.num_positions():]
+    p.get_actuation_input_port().FixValue(de.plant_context, np.zeros(2))
+    a_plant_u0 = p.EvalTimeDerivatives(de.plant_context).CopyToVector()[p.num_positions():]
+    print("DRAKE drift           ", a_drift_d)
+    print("DRAKE ztcf            ", a_ztcf_d)
+    print("DRAKE plant vdot(u=0) ", a_plant_u0, "   <-- what the plant actually does with zero actuation")
+    print("DRAKE drift+control   ", a_drift_d + a_ctrl_d)
+    print("DRAKE plant vdot(u=tau)", a_plant)
+    print("DRAKE zvcf_v2         ", de.compute_zvcf_v2(q, v, tau), "capability", de.counterfactual_capability())
+    print("PIN - DRAKE drift     ", a_drift_p - a_drift_d)
+de2 = DrakePhysicsEngine(); de2.load_from_string(urdf, "urdf")
+print("default DrakePhysicsEngine time_step", de2.plant.time_step(), "capability", de2.counterfactual_capability())

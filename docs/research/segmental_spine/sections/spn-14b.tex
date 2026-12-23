@@ -1,0 +1,49 @@
+\subsection{Cross-Model Comparison}
+\label{sec:spn-14b}
+
+\texttt{spine/cross\_model\_comparison.py} (issue \#12770) compares lumbar loads
+of Bruno 2015 and the Senteler 2016 3-DOF and 30-DOF models on one swing.
+\textbf{No licensed cross-model result exists yet.} The two Senteler models are
+not pinned (\#12755) and no Bruno run has a \texttt{pass} receipt (\#12769,
+\#13427). The rules are tested on invented receipts only.
+
+\paragraph{Design.}
+An arm is one SPN-13a receipt (Section~\ref{sec:spn-13a}) with a declared base
+model and a declared passive-stiffness state (present or removed). For arms
+$a,b$ the reported quantity is $\Delta q = p_b(q)-p_a(q)$, with $p$ the signed
+SPN-13c peak per observable, level and component (N, N$\cdot$m; ADR-0055
+frames, Section~\ref{sec:spn-13c}), for the levels L1--L2 to L5--S1. Levels that
+one model lacks are listed as unmatched. The planned arms run each model with
+its own couplers, under a common law on the shared levels, and with passive
+stiffness removed.
+
+\paragraph{Attribution.}
+Let $F(a,b)$ be the set of factors that differ, from distribution, geometry,
+muscles and passive stiffness. The pair is attributed to $f$ only if
+$F(a,b)=\{f\}$; otherwise it is \emph{confounded}. Two base models always differ
+in both geometry and muscles, so every cross-model pair is confounded, even
+under a common law. Couplers extracted from two models never count as one law.
+A model's own couplers are versioned by the model-file hash; that stamp is ignored
+when two arms of one base model are compared, so a passive variant keeps its
+distribution. That its couplers are unchanged is declared, not proven.
+Only within-model pairs can isolate distribution or passive stiffness.
+
+\paragraph{Fail-Closed Rules.}
+Compared arms must agree on all input hashes, on the versions and on every
+request field not bound to the model. Within one base model the model-bound
+fields must agree too, and model hashes are equal exactly when the passive state
+is. Otherwise the comparison is refused. Missing models (\texttt{unavailable})
+and receipts that are not \texttt{pass} are listed and never compared.
+
+\paragraph{Limitations.}
+The operator declares the base model and passive state: hashes show that a
+passive variant is a different file, not that only passive elements changed. A distribution label includes any difference in realised trunk motion
+when a law cannot reproduce the target (Section~\ref{sec:spn-14a}). Senteler's
+published accuracy degrades in extension and under heavy loads; where the swing
+enters those regimes is not reported yet, because the validity limits have not
+been extracted from the paper with page citations.
+
+\paragraph{Reproduction.}
+\begin{verbatim}
+python3 -m pytest tests/opensim/spine/test_cross_model_comparison.py -q -n 0
+\end{verbatim}

@@ -66,6 +66,7 @@ def _frame_count(path: Path) -> int:
         capture.release()
 
 
+@pytest.mark.requires_gl
 def test_recorded_swing_exports_a_decodable_mp4(
     scene: tuple[mujoco.MjModel, mujoco.MjData, SwingRecorder], tmp_path: Path
 ) -> None:
@@ -131,6 +132,7 @@ def host(
     return _Host(sim)
 
 
+@pytest.mark.requires_gl
 def test_export_video_action_writes_the_chosen_file(
     host: _Host, tmp_path: Path
 ) -> None:
@@ -189,6 +191,7 @@ def _camera(azimuth: float, elevation: float) -> mujoco.MjvCamera:
 
 
 @pytest.mark.unit
+@pytest.mark.requires_gl
 def test_export_renders_from_the_given_camera(
     scene: tuple[mujoco.MjModel, mujoco.MjData, SwingRecorder], tmp_path: Path
 ) -> None:
@@ -214,6 +217,7 @@ def test_export_renders_from_the_given_camera(
 
 
 @pytest.mark.unit
+@pytest.mark.requires_gl
 def test_export_without_a_camera_keeps_the_default_view(
     scene: tuple[mujoco.MjModel, mujoco.MjData, SwingRecorder], tmp_path: Path
 ) -> None:
@@ -263,6 +267,7 @@ def test_export_video_action_passes_the_viewport_camera(
 
 
 @pytest.mark.unit
+@pytest.mark.requires_gl
 def test_export_is_h264_when_ffmpeg_is_available(
     scene: tuple[mujoco.MjModel, mujoco.MjData, SwingRecorder], tmp_path: Path
 ) -> None:
