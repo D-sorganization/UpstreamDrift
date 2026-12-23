@@ -178,31 +178,34 @@ class SwingFlightWidget(QWidget):
         """Swing-parameter spin boxes (speed, loft, clubhead mass)."""
         swing_group = QGroupBox("Swing Parameters")
         swing_form = QFormLayout(swing_group)
+        defaults = SwingStateConfig()
 
         self._speed_spin = QDoubleSpinBox()
         if self._unit_system == UnitSystem.METRIC:
             self._speed_spin.setRange(20.0, 60.0)
-            self._speed_spin.setValue(45.0)
         else:
             self._speed_spin.setRange(45.0, 140.0)
-            self._speed_spin.setValue(to_display_speed(45.0, self._unit_system))
+        self._speed_spin.setValue(
+            to_display_speed(defaults.clubhead_speed_ms, self._unit_system)
+        )
         self._speed_spin.setSuffix(speed_suffix(self._unit_system))
         swing_form.addRow("Clubhead Speed:", self._speed_spin)
 
         self._loft_spin = QDoubleSpinBox()
         self._loft_spin.setRange(5.0, 60.0)
-        self._loft_spin.setValue(10.5)
+        self._loft_spin.setValue(defaults.loft_deg)
         self._loft_spin.setSuffix("°")
         swing_form.addRow("Loft Angle:", self._loft_spin)
 
         self._mass_spin = QDoubleSpinBox()
+        self._mass_spin.setDecimals(3)  # before setValue, which rounds to it
         if self._unit_system == UnitSystem.METRIC:
             self._mass_spin.setRange(0.100, 0.400)
-            self._mass_spin.setValue(0.200)
         else:
             self._mass_spin.setRange(0.220, 0.880)
-            self._mass_spin.setValue(to_display_mass(0.200, self._unit_system))
-        self._mass_spin.setDecimals(3)
+        self._mass_spin.setValue(
+            to_display_mass(defaults.clubhead_mass_kg, self._unit_system)
+        )
         self._mass_spin.setSuffix(mass_suffix(self._unit_system))
         swing_form.addRow("Clubhead Mass:", self._mass_spin)
 

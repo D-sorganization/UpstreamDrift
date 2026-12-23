@@ -66,6 +66,16 @@ _MUJOCO_MODEL_ASSET_MODULE = (
 )
 
 
+#: Default clubhead speed at impact [m/s]: the group mean measured for skilled
+#: male golfers hitting a driver, 45 +- 3.2 m/s (Sweeney et al. 2012).  It is a
+#: typical delivery, not the peak of the scripted MuJoCo reference swing, whose
+#: joint torque limits cap it below 30 m/s (issue #17119).
+DEFAULT_CLUBHEAD_SPEED_MS = 45.0
+
+#: Citation id of the default speed in ``src/config/impact_envelope_limits.yaml``.
+DEFAULT_CLUBHEAD_SPEED_SOURCE_ID = "ISBS-2012-sweeney-wrist-kinematics-golf-drive"
+
+
 @dataclass(frozen=True)
 class SwingStateConfig:
     """User-facing swing parameters a provider turns into a ``SwingState``.
@@ -76,7 +86,7 @@ class SwingStateConfig:
         clubhead_mass_kg:  Effective clubhead mass [kg]. Must be > 0.
     """
 
-    clubhead_speed_ms: float = 45.0
+    clubhead_speed_ms: float = DEFAULT_CLUBHEAD_SPEED_MS
     loft_deg: float = 10.5
     clubhead_mass_kg: float = 0.200
 
