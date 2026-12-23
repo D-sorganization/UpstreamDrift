@@ -133,18 +133,25 @@ def analytical_grip_sdf(
     return tapered_grip_obstacle(profile, cfg.grip_radius_m, cfg.below_butt_m)
 
 
-def _outward_vertex_normals(verts: Array, profile: TaperedGripProfile) -> Array:
+def _outward_vertex_normals(
+    verts: Array, profile: TaperedGripProfile, cap_edge_m: float
+) -> Array:
     """Unit normals of the shared surface, axial on the two closure discs.
 
     :func:`tapered_grip_gradient` is the gradient of the obstacle's own surface, so
-    the renderer shades the grip the skin was pressed against; it points nowhere on
-    the two axis vertices, which close the mouth and crown flat.
+    the renderer shades the grip the skin was pressed against. It is defined in the
+    profile frame, so ``verts`` (hand frame) are mirrored into it and the normal's
+    axial component mirrored back. It points nowhere on the two axis vertices,
+    which close the mouth and crown flat.
     """
     ring = np.hypot(verts[:, 0], verts[:, 1]) > 0.0
     if int(np.count_nonzero(~ring)) != 2:
         raise ValueError("the grip mesh must close at both ends of the axis")
     normals = np.zeros_like(verts)
-    normals[ring] = tapered_grip_gradient(verts[ring], profile)
+    station = verts[ring].copy()
+    station[:, 2] = -station[:, 2] - cap_edge_m
+    normals[ring] = tapered_grip_gradient(station, profile)
+    normals[ring, 2] *= -1.0
     centre_m = float(verts[:, 2].mean())
     for row in np.flatnonzero(~ring):
         normals[row] = (0.0, 0.0, math.copysign(1.0, verts[row, 2] - centre_m))
@@ -178,7 +185,7 @@ def build_tapered_grip_render_mesh(
     mouth_m = float(tapered_grip_radius(-profile.length_m, profile)) + offset_m
     return GripRenderMesh(
         vertices_m=handed,
-        vertex_normals=_outward_vertex_normals(handed, profile),
+        vertex_normals=_outward_vertex_normals(handed, profile, cap_edge_m),
         triangle_indices=np.ascontiguousarray(faces[:, ::-1], dtype=np.int32),
         radius_offset_m=float(offset_m),
         cap_edge_m=float(cap_edge_m),
@@ -203,7 +210,7 @@ def verify_mesh_sdf_parity(
     """
     verts = mesh.vertices_m
     ring = np.hypot(verts[:, 0], verts[:, 1]) > 0.0
-    if not ring.any() or ring.all():
+    if not ring.any() or int(np.count_nonzero(~ring)) != 2:
         raise ValueError("the mesh needs surface vertices and two closures")
     phi = np.asarray(analytical_grip_sdf(profile, cfg)(verts), dtype=np.float64)
     limit_m = _PARITY_SLACK * float(verts[:, 2].max() - verts[:, 2].min())
@@ -223,12 +230,16 @@ def verify_mesh_sdf_parity(
     side = np.cross(tri[:, 1], tri[:, 2])
     volume = float(np.einsum("ij,ij->i", tri[:, 0], side).sum() / 6.0)
     worst_m = float(np.abs(phi[ring]).max())
-    closure_m = float(phi[~ring].max())
+    # The obstacle distance is radial only, so it reads any on-axis point as
+    # inside; the closures are bounded by their stations along the axis instead.
+    cap_edge_m, _ = hand_frame_anchor(profile, cfg.grip_radius_m, cfg.below_butt_m)
+    stations_m = np.array([-cfg.below_butt_m, profile.length_m - cap_edge_m])
+    closure_m = float(np.abs(np.sort(verts[~ring, 2]) - stations_m).max())
     off_shape = worst_m > limit_m or closure_m > limit_m or untwinned or chi != 2
     if off_shape or volume <= 0.0:
         raise ValueError(
             f"the drawn grip is not the grip the solver closes on: worst surface "
-            f"{worst_m:.3e} m of {limit_m:.3e} m allowed, closure {closure_m:.3e} m, "
+            f"{worst_m:.3e} m of {limit_m:.3e} m allowed, closure {closure_m:.3e} m off station, "
             f"{untwinned} untwinned half-edges, Euler characteristic {chi}, "
             f"volume {volume:.3e} m3"
         )

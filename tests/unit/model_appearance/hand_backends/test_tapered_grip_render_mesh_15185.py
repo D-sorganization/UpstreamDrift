@@ -21,7 +21,6 @@ from src.shared.python.model_appearance.hand_backends.golf_grip import load_golf
 from src.shared.python.model_appearance.hand_backends.posing import cylinder_distance
 from src.shared.python.model_appearance.hand_backends.tapered_grip import (
     TaperedGripProfile,
-    tapered_grip_gradient,
 )
 from src.shared.python.model_appearance.hand_backends.tapered_grip_render_mesh_15185 import (
     CONFIG_DIR,
@@ -132,16 +131,26 @@ def test_the_mesh_is_one_watertight_shell_on_the_solver_obstacle() -> None:
     phi = analytical_grip_sdf(_PROFILE, cfg)(mesh.vertices_m)
     ring = _rho(mesh) > 0.0
     np.testing.assert_allclose(phi[ring], 0.0, atol=1e-9 * _SPAN_M)
-    assert float(phi[~ring].max()) <= 0.0  # closures stay inside the obstacle
+    np.testing.assert_allclose(
+        np.sort(mesh.vertices_m[~ring, 2]),
+        [-cfg.below_butt_m, _PROFILE.length_m - mesh.cap_edge_m],
+        atol=1e-12,
+    )
     assert verify_mesh_sdf_parity(mesh, _PROFILE, cfg) <= 1e-11 * _SPAN_M
     assert float(_rho(mesh).max()) == pytest.approx(
         _PROFILE.butt_radius_m + _PROFILE.butt_cap_flare_m + mesh.radius_offset_m,
         abs=1e-12,
     )
 
-    analytic = tapered_grip_gradient(mesh.vertices_m[ring], _PROFILE)
-    cos = np.einsum("ij,ij->i", mesh.vertex_normals[ring], analytic)
-    assert float(cos.min()) > 1.0 - 1e-9
+    # Independent oracle: central difference of the obstacle the hand is solved on.
+    sdf = analytical_grip_sdf(_PROFILE, cfg)
+    points = mesh.vertices_m[ring]
+    grad = np.stack(
+        [(sdf(points + d) - sdf(points - d)) / 2e-7 for d in 1e-7 * np.eye(3)], axis=1
+    )
+    grad /= np.linalg.norm(grad, axis=1, keepdims=True)
+    cos = np.einsum("ij,ij->i", mesh.vertex_normals[ring], grad)
+    assert float(cos.min()) > 1.0 - 1e-4  # slack for the shaft/flare kink
     centre_m = float(mesh.vertices_m[:, 2].mean())
     for row, normal in zip(
         mesh.vertices_m[~ring], mesh.vertex_normals[~ring], strict=True
@@ -182,6 +191,8 @@ def test_a_constant_profile_still_draws_todays_uniform_tube() -> None:
         ("hole", r"3 untwinned"),
         ("inverted", r"volume -\d\.\d{3}e"),
         ("tight", r"of 1\.000e-20 m allowed"),
+        ("crown", r"closure 3\.000e-03 m off station"),
+        ("duplicate", r"Euler characteristic 1218"),
     ],
 )
 def test_the_gate_refuses_a_mesh_that_is_not_the_grip(cut: str, expect: str) -> None:
@@ -194,6 +205,13 @@ def test_the_gate_refuses_a_mesh_that_is_not_the_grip(cut: str, expect: str) -> 
         vertices = mesh.vertices_m.copy()
         vertices[np.flatnonzero(_rho(mesh) > 0.0)[0], 0] += 0.004
         broken = dataclasses.replace(mesh, vertices_m=vertices)
+    elif cut == "crown":
+        vertices = mesh.vertices_m.copy()
+        closures = np.flatnonzero(_rho(mesh) == 0.0)
+        vertices[closures[np.argmin(vertices[closures, 2])], 2] -= 0.003
+        broken = dataclasses.replace(mesh, vertices_m=vertices)
+    elif cut == "duplicate":
+        broken = dataclasses.replace(mesh, triangle_indices=np.tile(faces, (2, 1)))
     elif cut == "hole":
         broken = dataclasses.replace(mesh, triangle_indices=faces[:-1])
     elif cut == "inverted":
