@@ -17,6 +17,7 @@ advice until externally validated.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from src.shared.python.loop_nullspace.report_serialization import json_float
@@ -146,6 +147,70 @@ def _coverage_reason(check: HeldOutCheck) -> str:
     return "; ".join(reasons)
 
 
+def _ranked_pairs(report: ComparisonReport) -> list[tuple[str, str]]:
+    """Every ``(better, worse)`` pair of differently ranked arms in ``report``."""
+    ranks = {r.arm.label: r.rank for r in report.ranked if r.rank is not None}
+    return [(a, b) for a in ranks for b in ranks if ranks[a] < ranks[b]]
+
+
+def _with_unseen_arms(ranking: PriorRanking, check: HeldOutCheck) -> HeldOutCheck:
+    """``check`` with every served arm it never mentions added to ``unchecked``."""
+    seen = {label for p in check.pairs for label in (p.better, p.worse)}
+    seen.update(check.failure_rates, check.unchecked)
+    served = dict.fromkeys(
+        row.arm.label for rep in ranking.reports.values() for row in rep.ranked
+    )
+    unseen = tuple(label for label in served if label not in seen)
+    return replace(check, unchecked=(*check.unchecked, *unseen))
+
+
+def _pair_gaps(ranking: PriorRanking, check: HeldOutCheck) -> list[str]:
+    """Where the checked pairs and the served ranking disagree (empty if nowhere).
+
+    A pair no prior ranks in that order belongs to another ranking.  A hold-out
+    speaks for one prior's order, so skipped pairs are those of the prior it
+    covers best; pairs of ``unchecked`` arms are already accounted for there.
+    """
+    checked = {(p.better, p.worse): None for p in check.pairs}
+    by_prior = [_ranked_pairs(rep) for rep in ranking.reports.values()]
+    foreign = [p for p in checked if not any(p in pairs for pairs in by_prior)]
+    skipped = min(
+        (
+            [p for p in pairs if p not in checked and not {*p} & {*check.unchecked}]
+            for pairs in by_prior
+        ),
+        key=len,
+        default=[],
+    )
+    return [
+        f"{label}: {', '.join(f'{a} over {b}' for a, b in pairs)}"
+        for label, pairs in (
+            ("pairs not in the served ranking", foreign),
+            ("ranked pairs not checked", skipped),
+        )
+        if pairs
+    ]
+
+
+def _served_holdout_dict(
+    ranking: PriorRanking, holdout: HeldOutCheck | None
+) -> dict[str, Any]:
+    """The hold-out body, checked against the ranking it is served with.
+
+    A gap lowers ``stable`` to ``incomplete``; it never raises a verdict.
+    """
+    if holdout is None:
+        return _holdout_dict(None)
+    check = _with_unseen_arms(ranking, holdout)
+    body = _holdout_dict(check)
+    gaps = _pair_gaps(ranking, check)
+    if gaps:
+        body["reason"] = "; ".join(filter(None, (body["reason"], *gaps)))
+        if body["status"] == "stable":
+            body["status"] = "incomplete"
+    return body
+
+
 def _holdout_dict(check: HeldOutCheck | None) -> dict[str, Any]:
     if check is None:
         return {
@@ -192,7 +257,8 @@ def ranking_stability_dict(
     ``reversals`` lists every flip of :attr:`PriorRanking.reversals` and
     ``membership_changes`` every arm ranked under some priors only.  The hold-out
     ``status`` is ``incomplete`` when a ranked arm was not checked or no pair was,
-    unless a checked pair already makes it ``unstable``.
+    unless a checked pair already makes it ``unstable``.  The same holds when the
+    checked pairs are not those of the served ranking; ``reason`` names them.
     """
     if not isinstance(ranking, PriorRanking):
         raise TypeError(f"ranking must be a PriorRanking, got {type(ranking)!r}")
@@ -206,7 +272,7 @@ def ranking_stability_dict(
         "reversals": [_reversal_dict(r) for r in ranking.reversals],
         "membership_changes": [_membership_dict(c) for c in ranking.membership_changes],
         "stable_under_priors": bool(ranking.stable),
-        "holdout": _holdout_dict(holdout),
+        "holdout": _served_holdout_dict(ranking, holdout),
         "catalogue": _catalogue_rows(reports),
         "failure_rate_by_prior": {
             prior: json_float(rep.failure_rate) for prior, rep in reports.items()
