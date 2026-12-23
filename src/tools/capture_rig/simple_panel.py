@@ -312,7 +312,7 @@ class AssignStep(QWidget):
             cell = QWidget()
             row = QHBoxLayout(cell)
             combo = QComboBox()
-            combo.addItem(self._settings.unavailable_text, "")
+            combo.addItem(self._settings.choose_angle_text, "")
             for role_key, label in self._settings.role_items():
                 combo.addItem(label, role_key)
             combo.currentIndexChanged.connect(lambda _i: self._refresh_warning())
@@ -434,7 +434,7 @@ class CalibrateStep(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.continue_button = QPushButton(settings.continue_for_preview_label)
+        self.continue_button = QPushButton()
         control_tips.apply_tips(self, control_tips.CALIBRATE_TIPS)
         self.continue_button.clicked.connect(
             lambda: self.continue_requested.emit(self._verdict)
@@ -450,6 +450,12 @@ class CalibrateStep(QWidget):
         self._verdict = resolve_calibration_verdict(evidence)
         self.status.setText(verdict_label(self._verdict, self._settings))
         self.status.setStyleSheet(styling.chip_style(_VERDICT_CHIP[self._verdict]))
+        preview = self._verdict is CalibrationVerdict.PREVIEW_ONLY
+        self.continue_button.setText(
+            self._settings.continue_for_preview_label
+            if preview
+            else self._settings.continue_label
+        )
         self.continue_button.setEnabled(self._verdict is not CalibrationVerdict.FAIL)
 
     def verdict(self) -> CalibrationVerdict:
