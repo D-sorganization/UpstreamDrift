@@ -16,6 +16,8 @@ from swing_retention.sealed_cohort import (
     verify_seal,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def make(tmp_path, cohort="cohort_a", outcome="out_1", value=42):
     art = tmp_path / f"{outcome}.bin"
