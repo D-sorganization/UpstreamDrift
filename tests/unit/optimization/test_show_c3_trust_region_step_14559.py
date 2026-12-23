@@ -22,6 +22,8 @@ from src.optimization.show_c3_trust_region_step import (
     run_reduced_model_determinism_gate,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _check(cond: bool, msg: str) -> None:
     if not cond:

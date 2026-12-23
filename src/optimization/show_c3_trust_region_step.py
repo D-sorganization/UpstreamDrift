@@ -300,6 +300,7 @@ def apply_spline_torque_perturbation(
     trust_radius_nm: object,
     binding_tol_nm: object = 1.0e-6,
 ) -> tuple[np.ndarray, float, tuple[BindingConstraint, ...]]:
+    """Project a spline-torque step into the trust radius and torque box."""
     curr = _array(theta_curr_nm, "theta_curr_nm")
     delta = _array(delta_theta_nm, "delta_theta_nm")
     lo = _array(tau_min_nm, "tau_min_nm")
@@ -331,6 +332,7 @@ def evaluate_trust_region_step(
     trust_radius_nm: object,
     config: object = None,
 ) -> StepAcceptanceResult:
+    """Accept, keep or reject a step from the actual-to-predicted ratio rho."""
     cfg = _config_values(config)
     curr = _array(theta_curr_nm, "theta_curr_nm")
     lo = _array(tau_min_nm, "tau_min_nm")
@@ -374,6 +376,7 @@ def evaluate_trust_region_step(
 
 
 def check_impact_tolerances(measured: object, target: object) -> bool:
+    """Return whether measured impact metrics sit within the target tolerances."""
     if not isinstance(measured, ImpactMetrics):
         _fail(f"measured must be ImpactMetrics, got {type(measured).__name__}")
     names = ("face_deg", "path_deg", "aoa_deg", "club_speed_mps")
@@ -415,6 +418,7 @@ def run_reduced_model_determinism_gate(
     config: object = None,
     max_iterations: object = 50,
 ) -> ReducedModelRegressionResult:
+    """Run the seeded reduced-model regression with ZTCF drift and ZVCF control."""
     seed_val = _int(seed, "seed", 0)
     max_iter = _int(max_iterations, "max_iterations", 1)
     cfg = _config_values(config)
