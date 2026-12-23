@@ -136,6 +136,7 @@ class R11bChainSpecV1:
 
     @staticmethod
     def validate_matrix(matrix: Any, *, field: str) -> np.ndarray:
+        """Return a read-only finite 2-D ``<f8`` copy; raise on bad input."""
         _walk_container_safe(matrix, set(), 0, field)
         arr = np.asarray(matrix)
         if arr.dtype == object or arr.dtype == np.bool_ or np.iscomplexobj(arr):
@@ -153,6 +154,7 @@ class R11bChainSpecV1:
 
     @staticmethod
     def validate_metadata(metadata: Any) -> None:
+        """Raise on cyclic, over-deep or numerically unsafe metadata."""
         _walk_container_safe(metadata, set(), 0, "")
 
     def __post_init__(self) -> None:
@@ -265,6 +267,7 @@ class R11bChainGateReceiptV1:
     receipt_sha256: str
 
     def to_canonical_json(self) -> str:
+        """Return sorted-key JSON of the receipt with the seal field blanked."""
         body = asdict(replace(self, receipt_sha256=""))
         return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
