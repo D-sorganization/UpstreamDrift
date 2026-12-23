@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -448,3 +449,33 @@ def test_record_all_announces_streaming_only_once_every_camera_delivers(
 
     lines = [m for m in caplog.messages if "recorders streaming after" in m]
     assert len(lines) == int(announced)
+
+
+@pytest.mark.parametrize(("flags", "kept"), [([], False), (["--keep-stop-file"], True)])
+def test_cli_record_clears_a_stale_stop_file_unless_the_caller_already_did(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    kept: bool,
+) -> None:
+    stop = tmp_path / ".stop"
+    stop.write_text("stop", encoding="utf-8")
+    seen: list[bool] = []
+    real_record_all = cli.record_all
+
+    def spy(*args: Any, **kwargs: Any) -> list[RecordingResult]:
+        seen.append(stop.exists())
+        return real_record_all(*args, sleep=lambda _s: None, **kwargs)
+
+    monkeypatch.setattr(cli, "record_all", spy)
+    plan_path = tmp_path / "plan.json"
+    _plan().save(plan_path)
+
+    cli.main(
+        ["record", "--plan", str(plan_path), "--out", str(tmp_path / "take")]
+        + ["--duration", "1", "--warmup", "0", "--dry-run"]
+        + ["--stop-file", str(stop)]
+        + flags
+    )
+
+    assert seen == [kept]

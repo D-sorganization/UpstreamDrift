@@ -18,6 +18,7 @@ pytest.importorskip("cv2")
 from PyQt6.QtCore import QSettings  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
+from src.motion_capture.rig import __main__ as rig_cli  # noqa: E402
 from src.motion_capture.rig.bundle import build_index, write_bundle  # noqa: E402
 from src.motion_capture.rig.plan import (  # noqa: E402
     CameraBinding,
@@ -1122,3 +1123,33 @@ def test_an_unknown_angle_role_blocks_record(
     assert not simple.record_step.record_button.isEnabled()
     assert simple.record_step.resolution is not None
     assert "SIDE" in simple.record_step.resolution.reason
+
+
+def test_stop_pressed_before_the_recorder_process_is_up_still_ends_the_take(
+    rig: CaptureRigWidget, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The recorder CLI must not delete a Stop written while it was loading.
+
+    Stop is offered as soon as the process is spawned, so the request can land
+    before ``cmd_record`` runs at all.
+    """
+    simple = rig.mode_shell.simple
+    root, argvs = _captured_take(rig, monkeypatch, tmp_path, cam_a="FO", cam_b="DTL")
+    simple.record_step.record_button.click()
+    simple.record_step.stop_button.click()
+    assert (root / ".stop").exists()
+
+    slept: list[float] = []
+    real_record_all = rig_cli.record_all
+    monkeypatch.setattr(
+        rig_cli,
+        "record_all",
+        lambda *args, **kwargs: real_record_all(*args, sleep=slept.append, **kwargs),
+    )
+    argv = argvs[-1]
+    argv = [*argv[argv.index("record") :], "--dry-run", "--warmup", "0"]
+
+    rig_cli.main(argv)
+
+    assert slept == [], "the requested Stop was discarded and the take ran"
+    assert not (root / ".stop").exists(), "consumed, so the next take runs"

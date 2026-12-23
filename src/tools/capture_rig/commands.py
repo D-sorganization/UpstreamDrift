@@ -100,6 +100,10 @@ def record_command(
 ) -> list[str]:
     """Precondition: a positive duration. ``live_preview``/``stop_file`` pass
     the recorder's live snapshot directory and early-stop file through.
+
+    With ``stop_file`` the caller must remove any stale file before launching:
+    the recorder is told to keep one it finds, so that a Stop requested while
+    it is still loading is not lost.
     """
     require(duration_s > 0, "duration must be positive", duration_s)
     args = ["record", *selection.args(), "--duration", f"{duration_s:g}", "--out"]
@@ -107,7 +111,7 @@ def record_command(
     if live_preview is not None:
         args += ["--live-preview", str(live_preview)]
     if stop_file is not None:
-        args += ["--stop-file", str(stop_file)]
+        args += ["--stop-file", str(stop_file), "--keep-stop-file"]
     for view, instance in (cameras or {}).items():
         args += ["--camera", f"{view}={instance}"]
     if warmup_s is not None:

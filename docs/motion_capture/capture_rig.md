@@ -314,7 +314,10 @@ view alive: with `--live-preview DIR` each ffmpeg process also decodes its strea
 resolution and rewrites `DIR/<view>.jpg` eight times a second (atomically), and the
 tile shows those snapshots until the take is written, then returns to the
 direct preview. **Stop** ends a take early through `--stop-file PATH`: the
-recorder polls for the file, stops every camera together and removes it.
+recorder polls for the file, stops every camera together and removes it. On
+startup the CLI deletes a stale stop file; the GUI deletes it itself before
+launching and passes `--keep-stop-file`, so a Stop pressed while the recorder
+is still loading is honoured.
 
 ### Hover Help
 

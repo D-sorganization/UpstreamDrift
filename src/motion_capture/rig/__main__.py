@@ -306,6 +306,12 @@ def _parser() -> argparse.ArgumentParser:
         help="end the take early as soon as this file exists (it is removed)",
     )
     rec.add_argument(
+        "--keep-stop-file",
+        action="store_true",
+        help="honour a stop file already present at startup: the caller cleared "
+        "stale ones before launching (a GUI offers Stop while this process loads)",
+    )
+    rec.add_argument(
         "--dry-run",
         action="store_true",
         help="record nothing; write the bundle with NullRecorder results",
@@ -512,11 +518,13 @@ def cmd_record(
         raise SystemExit(f"--repeat must be >= 1, got {args.repeat}")
     if args.pause < 0:
         raise SystemExit(f"--pause must be >= 0, got {args.pause}")
-    if args.stop_file is not None:
+    if args.stop_file is not None and not args.keep_stop_file:
         # A stop left by an interrupted take must not end this one at its
         # first poll. Clear it before anything can start, never after: the
         # clock honours any stop file it finds, so a request written from
-        # here on (during warm-up) is a live one.
+        # here on (during warm-up) is a live one. A launcher that offers Stop
+        # as soon as it spawns this process clears the file itself first and
+        # passes --keep-stop-file, or this unlink would eat that request.
         args.stop_file.unlink(missing_ok=True)
 
     plan = _load_plan(args)
