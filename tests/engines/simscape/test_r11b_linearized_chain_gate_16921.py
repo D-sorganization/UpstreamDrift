@@ -1,0 +1,123 @@
+"""Failing-first contract tests for the R11b gate (#16921).
+
+Deterministic, offline (--disable-socket), zero-mock, ``python -O`` safe.
+"""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import inspect
+import math
+
+import numpy as np
+import pytest
+
+from src.engines.simscape import r11b_linearized_chain_gate_16921 as gate
+
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+ev = gate.evaluate_r11b_simscape_chain_gate
+_BAD: list[object] = [True, np.bool_(False), math.nan, math.inf, -math.inf, 1e200]
+_BAD += [2**53 + 1, np.int64(2**53 + 3)]
+
+
+def _chain(engine: str, **kw: object) -> gate.R11bChainSpecV1:
+    rel = "R2025b" if engine == "simscape" else None
+    i3 = ((1e-4, 0.0, 0.0), (0.0, 5e-4, 0.0), (0.0, 0.0, 5e-4))
+    v = (engine, "z_up_rh", "SI", rel, "r6_flex_seg", True, (0.5, 0.5), (0.032, 0.032))
+    v += ((i3, i3), ((0.0, 1.0, 0.0),) * 2, np.diag([0.04, 0.01]), np.diag([0.16, 0.1]))
+    v += (np.diag([100.0, 100.0]), 0.042)
+    return dataclasses.replace(gate.R11bChainSpecV1(*v), **kw)
+
+
+def test_tv01_verified_modal_and_spectral_parity() -> None:
+    mj = _chain("mujoco")
+    sim = _chain("simscape", tip_deflection_m=0.0432)
+    rec = ev(sim, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.VERIFIED
+    assert rec.passed is True
+    assert rec.max_real_eig <= -2.0 + 1e-12
+    f0 = (50.0 / (2 * math.pi), 100.0 / (2 * math.pi))
+    fd = (math.sqrt(2496.0) / (2 * math.pi), math.sqrt(9975.0) / (2 * math.pi))
+    assert rec.undamped_f_hz == pytest.approx(f0)
+    assert rec.damped_f_hz == pytest.approx(fd)
+    assert len(rec.receipt_sha256) == 64 and "-0.0" not in rec.to_canonical_json()
+
+
+def test_tv02_skipped_host_vs_missing_payload_fail_closed() -> None:
+    mj = _chain("mujoco")
+    skip = ev(None, mj, host_r2025b_available=False)
+    assert skip.status is gate.R11bGateStatus.SKIPPED_HOST_UNAVAILABLE
+    assert skip.passed is False
+    with pytest.raises(gate.R11bContractError):
+        ev(None, mj, host_r2025b_available=True)
+
+
+def test_tv03_rigid_shaft_and_wrong_release_fail_closed() -> None:
+    over = {"native_body_name": "Rigid Shaft", "reconciled_r6_revolute_chain": False}
+    with pytest.raises(gate.R11bTopologyConflictError):
+        _chain("simscape", **over)
+    with pytest.raises(gate.R11bContractError, match="R2025b"):
+        bad_rel = _chain("simscape", matlab_release="R2026a")
+        ev(bad_rel, _chain("mujoco"), host_r2025b_available=True)
+
+
+def test_tv04_failed_parity_and_anti_loosening_lock() -> None:
+    mj = _chain("mujoco")
+    bad_k = _chain("simscape", stiffness_matrix=np.diag([104.0, 100.0]))
+    bad = dataclasses.replace(bad_k, tip_deflection_m=0.045)
+    rec = ev(bad, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    gate.verify_r11b_chain_receipt(rec)
+    with pytest.raises(gate.R11bContractError):
+        ev(bad, mj, host_r2025b_available=True, strict=True)
+    with pytest.raises(gate.R11bToleranceLooseningError):
+        gate.R11bParityTolerancesV1(max_tip_deflection_err_m=2.5e-3)
+
+
+def test_tv05_negative_damping_or_non_spd_mass_triggers_spectral_error() -> None:
+    with pytest.raises(gate.R11bSpectralInstabilityError):
+        _chain("simscape", damping_matrix=np.diag([-0.05, 0.1]))
+    with pytest.raises(gate.R11bSpectralInstabilityError):
+        _chain("simscape", mass_matrix=np.diag([0.04, -0.01]))
+
+
+@pytest.mark.parametrize("bad_scalar", _BAD)
+def test_tv06_bool_nan_inf_int53_overflow_rejected(bad_scalar: object) -> None:
+    with pytest.raises(gate.R11bNumericHygieneError):
+        _chain("simscape", tip_deflection_m=bad_scalar)  # type: ignore[arg-type]
+
+
+def test_tv07_ragged_object_and_cyclic_deep_inputs_rejected() -> None:
+    with pytest.raises(gate.R11bNumericHygieneError):
+        gate.R11bChainSpecV1.validate_matrix([[1.0, 0.0], [1.0]], field="mass_matrix")
+    with pytest.raises(gate.R11bNumericHygieneError):
+        gate.R11bChainSpecV1.validate_matrix(np.eye(2, dtype=object), field="M")
+    cyc: list[object] = []
+    cyc.append(cyc)
+    with pytest.raises(gate.R11bNestingDepthError):
+        gate.R11bChainSpecV1.validate_metadata({"cycle": cyc})
+    deep: object = 1.0
+    for _ in range(18):
+        deep = [deep]
+    with pytest.raises(gate.R11bNestingDepthError):
+        gate.R11bChainSpecV1.validate_metadata(deep)
+
+
+def test_tv08_python_o_ast_no_bare_assert_or_print() -> None:
+    tree = ast.parse(inspect.getsource(gate))
+    asserts = [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
+    fns = {getattr(n.func, "id", "") for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    assert not asserts and "print" not in fns
+
+
+def test_tv09_verifier_recomputes_verdict_and_rejects_forged_receipt() -> None:
+    sim = _chain("simscape", tip_deflection_m=0.0432)
+    rec = ev(sim, _chain("mujoco"), host_r2025b_available=True)
+    tampered = dataclasses.replace(rec, receipt_sha256="0" * 64)
+    with pytest.raises(gate.R11bContractError):
+        gate.verify_r11b_chain_receipt(tampered)
+    forged = dataclasses.replace(rec, status=gate.R11bGateStatus.FAILED_PARITY)
+    object.__setattr__(forged, "receipt_sha256", gate.seal_r11b_receipt_sha256(forged))
+    with pytest.raises(gate.R11bContractError):
+        gate.verify_r11b_chain_receipt(forged)
