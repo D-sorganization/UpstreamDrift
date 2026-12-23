@@ -298,7 +298,11 @@ def _prior_ids(priors: Any) -> list[Any]:
 def seal_cohort(
     a: Any, b: Any, recompute: Any = None, *, prior_seals: Any = ()
 ) -> SealedRecord:
-    """Verify then seal. Canonical order: (root, record, recompute)."""
+    """Verify then seal. Canonical order: (root, record, recompute).
+
+    No seal history is stored here: duplicates are refused only against the
+    ``prior_seals`` the caller passes in.
+    """
     rec, root = (
         (a, b)
         if isinstance(a, (Mapping, SealedRecord)) and isinstance(b, (str, Path))

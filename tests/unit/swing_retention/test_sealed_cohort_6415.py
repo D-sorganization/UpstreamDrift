@@ -144,3 +144,25 @@ def test_digest_mismatch_typed_and_tuple_recompute(tmp_path):
 def test_invalid_records_rejected(tmp_path, patch):
     with pytest.raises(InvalidRecordError):
         seal_cohort(tmp_path, {**make(tmp_path), **patch}, recompute)
+
+
+@pytest.mark.parametrize("claimed", [42, 42.0])
+def test_value_disagreeing_with_recompute_is_rejected(tmp_path, claimed):
+    # Digest matches the artifact, so only the value guard can reject it.
+    rec = {**make(tmp_path, value=999), "outcome_value": claimed}
+    with pytest.raises(CrossBindingError):
+        seal_cohort(tmp_path, rec, recompute)
+
+
+def test_symlink_escaping_root_is_rejected(tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    rec = make(outside)
+    try:
+        (root / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    rec["artifact_relpath"] = "link/out_1.bin"
+    with pytest.raises(SealedCohortError, match="escapes root"):
+        verify_seal(rec, root, recompute)

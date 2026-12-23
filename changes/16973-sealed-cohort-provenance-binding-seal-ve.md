@@ -1,4 +1,4 @@
 ---
 issue: 16973
-summary: "Sealed cohort provenance binding: seal/verify recomputes artifact digest and outcome value so fabricated measurements fail"
+summary: "Preparatory sealed-cohort binding primitive (not yet wired into the retention ledger): checks artifact digest and recomputed outcome value; unkeyed seal"
 ---
