@@ -2472,6 +2472,54 @@ export interface JointInfoResponse {
 }
 
 /**
+ * One rigid parent-to-child segment of the golfer or club.
+ */
+export interface KeypointIkBone {
+  parent_joint: string;
+  child_joint: string;
+  length_m: number;
+}
+
+/**
+ * Permissive body-plus-club keypoints for the WP-2 IK seed (#16390). Carries detector keypoints only; raw video is never accepted here.
+ */
+export interface KeypointIkRequest {
+  /** (frames, joints, 3) z-up metres or (frames, joints, 2) pixels; null marks an unobserved coordinate */
+  keypoints: (((number | null)[])[])[];
+  /** (frames, joints) in [0, 1] */
+  confidence: number[][];
+  joint_names: string[];
+  bones: KeypointIkBone[];
+  /** Detector identity, provenance-screened */
+  source_model_id: string;
+  /** (3, 3); required for 2-D input */
+  camera_intrinsics_px?: number[][] | null;
+  /** (3, 4) world-to-camera [R|t]; required for 2-D input */
+  camera_extrinsics?: number[][] | null;
+  min_confidence: number;
+}
+
+/**
+ * A WP-2 IK seed pose: ``model_scenario``, never a measurement (ADR 0041).
+ */
+export interface KeypointIkResponse {
+  pipeline: string;
+  scope: string;
+  provenance_tag: string;
+  authoritative: boolean;
+  /** Joint order of the response arrays */
+  joint_names: string[];
+  qpos: number[][];
+  fk_positions_m: number[][][];
+  active_mask: boolean[][];
+  max_bone_drift_m: number;
+  weighted_rms_residual: number;
+  /** m for 3-D input, px for 2-D input */
+  residual_units: string;
+  receipt_sha256: string;
+}
+
+/**
  * Complete OpenAPI-compatible v2 result envelope.
  */
 export interface LaunchMonitorAnalysisResultV2 {
