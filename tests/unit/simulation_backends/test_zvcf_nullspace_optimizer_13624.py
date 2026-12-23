@@ -246,3 +246,100 @@ def test_t15_rcond_rejects_out_of_range_relative_cutoffs() -> None:
     for bad in (0.0, -1e-11, 1.0, 2.0):
         with pytest.raises(ZvcfNullspaceContractError):
             compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J, rcond=bad)
+
+
+@pytest.mark.parametrize(
+    "bad", [True, False, 0, -1, 1.0, 2.5, "3", None, float("nan"), float("inf")]
+)
+def test_t16_benchmark_rejects_invalid_n_repeats(bad: object) -> None:
+    with pytest.raises(ZvcfNullspaceContractError):
+        benchmark_nullspace_vs_full_solver(_prob(), n_repeats=bad)  # type: ignore[arg-type]
+
+
+def test_t17_benchmark_accepts_n_repeats_one() -> None:
+    report = benchmark_nullspace_vs_full_solver(_prob(), n_repeats=1)
+    assert report.median_nullspace_time_s >= 0.0
+
+
+def test_t18_optimize_rejects_tau_min_greater_than_tau_max_elementwise() -> None:
+    with pytest.raises(ZvcfNullspaceContractError, match="tau_min must be <= tau_max"):
+        optimize_zvcf_nullspace(
+            _prob(tau_min=np.full(4, 5.0), tau_max=np.full(4, -5.0))
+        )
+    with pytest.raises(ZvcfNullspaceContractError, match="tau_min must be <= tau_max"):
+        optimize_zvcf_nullspace(
+            _prob(tau_min=np.zeros(4), tau_max=_a([1.0, -1.0, 1.0, 1.0]))
+        )
+
+
+def test_t19_equal_tau_bounds_pin_tau_or_typed_infeasible() -> None:
+    # Observed at the fix base: equal bounds at tau_particular are feasible
+    # and pin tau_opt to it; equal bounds at zero admit no ZVCF-consistent
+    # torque and raise the typed infeasible error (never a bare ValueError).
+    res = optimize_zvcf_nullspace(_prob(tau_min=_TP.copy(), tau_max=_TP.copy()))
+    assert np.max(np.abs(res.tau_opt - _TP)) <= 1e-12
+    with pytest.raises(ZvcfInfeasibleBoundsError):
+        optimize_zvcf_nullspace(_prob(tau_min=np.zeros(4), tau_max=np.zeros(4)))
+
+
+def _scaled_prob(scale: float) -> ZvcfNullspaceProblem:
+    return _prob(
+        a_zvcf=_AZ * scale,
+        tau_particular=_TP * scale,
+        tau_prior=np.zeros(4),
+        tau_min=np.full(4, -5.0) * scale,
+        tau_max=_a([1.0, 5.0, 1.0, 5.0]) * scale,
+    )
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
+def test_t20_residual_postcondition_is_scale_relative(scale: float) -> None:
+    # Red at pinned head c70c150e for scale=1e6 (spurious infeasible from
+    # the absolute 1e-10 feasibility tolerance); green after the relative
+    # forms landed on the #16882 branch. Residual is recomputed from
+    # tau_opt here, not trusted from the result record.
+    prob = _scaled_prob(scale)
+    res = optimize_zvcf_nullspace(prob)
+    expected = _a([1.0, 2.0, 1.0, 2.0]) * scale
+    assert np.max(np.abs(res.tau_opt - expected)) <= 1e-6 * scale
+    a_op = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J).a_op
+    recomputed = float(np.max(np.abs(a_op @ res.tau_opt - prob.a_zvcf)))
+    assert recomputed <= 1e-11 * max(1.0, float(np.max(np.abs(prob.a_zvcf))))
+    width = np.asarray(prob.tau_max) - np.asarray(prob.tau_min)
+    assert np.all(np.asarray(res.tau_opt) >= np.asarray(prob.tau_min) - 1e-9 * width)
+    assert np.all(np.asarray(res.tau_opt) <= np.asarray(prob.tau_max) + 1e-9 * width)
+
+
+def test_t21_large_scale_benchmark_and_tiny_box_infeasibility() -> None:
+    # P2: no convergence/feasibility rejection at scale 1e6 (red at c70).
+    report = benchmark_nullspace_vs_full_solver(_scaled_prob(1e6), n_repeats=1)
+    assert report.median_nullspace_time_s >= 0.0
+    # P3: a box far smaller than the feasible set at scale 1e-6 is refused
+    # with the typed error, not silently accepted. Green at c70 as well;
+    # this pins the behaviour rather than claiming red evidence.
+    with pytest.raises(ZvcfInfeasibleBoundsError):
+        optimize_zvcf_nullspace(
+            _prob(
+                a_zvcf=_AZ * 1e-6,
+                tau_particular=_TP * 1e-6,
+                tau_min=np.full(4, -0.5e-6),
+                tau_max=np.full(4, 0.5e-6),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"tau_min": np.zeros(0)},
+        {"tau_max": np.zeros(3)},
+        {"tau_min": np.array([True, True, True, True])},
+        {"tau_min": np.full(4, np.nan)},
+        {"tau_max": np.full(4, np.inf)},
+    ],
+)
+def test_t22_tau_bound_shape_bool_and_nonfinite_rejected(
+    override: dict[str, object],
+) -> None:
+    with pytest.raises(ZvcfNullspaceContractError):
+        optimize_zvcf_nullspace(_prob(**override))
