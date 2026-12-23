@@ -26,10 +26,16 @@ from mujoco_humanoid_golf.models import (  # noqa: E402
 from mujoco_humanoid_golf.models_advanced import (  # noqa: E402
     ADVANCED_BIOMECHANICAL_GOLF_SWING_XML as HUMANOID_ADVANCED_XML,
 )
+from mujoco_humanoid_golf.models_pendulum import (  # noqa: E402
+    TWO_LINK_INCLINED_PLANE_UNIVERSAL_XML as HUMANOID_TWO_LINK_XML,
+)
 from src.engines.physics_engines.mujoco.golf_swing_models_xml import (  # noqa: E402
     ADVANCED_BIOMECHANICAL_GOLF_SWING_XML,
     FULL_BODY_GOLF_SWING_XML,
     UPPER_BODY_GOLF_SWING_XML,
+)
+from src.engines.physics_engines.mujoco.head_models import (  # noqa: E402
+    TWO_LINK_INCLINED_PLANE_UNIVERSAL_XML,
 )
 
 pytestmark = [pytest.mark.unit]
@@ -45,6 +51,8 @@ MODEL_SOURCES = {
     "humanoid-upper-body": HUMANOID_UPPER_BODY_XML,
     "humanoid-full-body": HUMANOID_FULL_BODY_XML,
     "humanoid-advanced": HUMANOID_ADVANCED_XML,
+    "package-two-link": TWO_LINK_INCLINED_PLANE_UNIVERSAL_XML,
+    "humanoid-two-link": HUMANOID_TWO_LINK_XML,
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -138,3 +146,26 @@ def test_documented_limits_match_the_compiled_models(model_name: str, xml: str) 
         assert _limit_n_m(model, i) == pytest.approx(expected, abs=1e-9), (
             f"{name}: compiled {_limit_n_m(model, i):g} N.m != documented {expected:g} N.m"
         )
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [TWO_LINK_INCLINED_PLANE_UNIVERSAL_XML, HUMANOID_TWO_LINK_XML],
+    ids=["package", "humanoid"],
+)
+def test_two_link_pendulum_effective_maximum_torque(xml: str) -> None:
+    """#17120: saturated controls deliver the ctrlrange torque, not gear times it."""
+    model = _compile(xml)
+    data = mujoco.MjData(model)
+    data.ctrl[:] = 1e6  # MuJoCo clamps to ctrlrange before applying the gear.
+    mujoco.mj_forward(model, data)
+
+    delivered = {
+        _actuator_name(model, i): float(
+            data.qfrc_actuator[model.jnt_dofadr[model.actuator_trnid[i, 0]]]
+        )
+        for i in range(model.nu)
+    }
+    assert delivered == pytest.approx(
+        {"shoulder": 80.0, "wrist_u1": 30.0, "wrist_u2": 30.0}
+    )
