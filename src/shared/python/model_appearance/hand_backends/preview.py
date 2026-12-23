@@ -15,9 +15,10 @@ from src.shared.python.model_appearance.geometry import (
 )
 from src.shared.python.model_appearance.hand_backends.tapered_grip import (
     TaperedGripProfile,
-    build_tapered_grip_mesh,
-    hand_frame_anchor,
-    tapered_grip_radius,
+)
+from src.shared.python.model_appearance.hand_backends.tapered_grip_render_mesh_15185 import (
+    build_tapered_grip_render_mesh,
+    load_grip_render_mesh_config,
 )
 from src.shared.python.model_appearance.library import MATERIALS
 
@@ -340,20 +341,15 @@ def tapered_club_drawables(
 
     The grip is the zero set of ``posing.tapered_grip_obstacle`` for the same
     arguments, so the picture shows what the solver closed the hand on
-    (#15185). Preconditions as :func:`hand_frame_anchor`.
+    (#15185). Preconditions as ``posing.tapered_grip_obstacle``.
     """
-    cap_edge_m, offset_m = hand_frame_anchor(profile, grip_radius_m, below_butt_m)
-    vertices, faces = build_tapered_grip_mesh(
-        profile, radial_segments=32, radius_offset_m=offset_m
-    )
-    # The profile runs toward the head in -z and the hand frame in +z; the
-    # mirror turns the winding, so the faces are reversed to stay outward.
-    vertices[:, 2] = -vertices[:, 2] - cap_edge_m
-    mouth_radius_m = float(tapered_grip_radius(-profile.length_m, profile)) + offset_m
+    cfg = load_grip_render_mesh_config(below_butt_m, grip_radius_m)
+    drawn = build_tapered_grip_render_mesh(profile, cfg)
     collar, steel = _collar_and_shaft(
-        profile.length_m - cap_edge_m, mouth_radius_m, z_max
+        profile.length_m - drawn.cap_edge_m, drawn.mouth_radius_m, z_max
     )
-    grip_mesh = concat_meshes(Mesh(vertices, faces[:, ::-1].copy()), collar)
+    faces = drawn.triangle_indices.astype(np.int64)
+    grip_mesh = concat_meshes(Mesh(drawn.vertices_m, faces), collar)
     return [(grip_mesh, grip_rgb, 0.06), (steel, shaft_rgb, 0.26)]
 
 
