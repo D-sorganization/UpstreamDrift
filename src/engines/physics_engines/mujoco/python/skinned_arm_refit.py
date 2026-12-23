@@ -24,7 +24,7 @@ from typing import Any
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import least_squares
+from scipy.optimize import OptimizeResult, least_squares
 from scipy.spatial.transform import Rotation
 
 from src.engines.physics_engines.mujoco.python.address_posture_settings import (
@@ -49,6 +49,7 @@ Array = NDArray[np.float64]
 #: A coordinate is an arm coordinate when it starts with ``L`` or ``R`` and
 #: carries one of these: elbow, forearm, scapula, shoulder, wrist.
 ARM_COORDINATE_KEYS = ("EInput", "FInput", "ScapInput", "SInput", "WInput")
+_ELBOW_KEY = "EInput"
 _SITE_ON_HAND, _SITE_ON_CLUB = "native_closure_a", "native_closure_b"
 #: Residual scales: a millimetre of position counts like 5 mrad of turn.
 _POSITION_SCALE_M, _TURN_SCALE_RAD = 1e-3, 5e-3
@@ -130,6 +131,7 @@ class RefitOptions:
     posture: Mapping[str, float] | None = None
     posture_weight: float = POSTURE_WEIGHT
     twist_weight: float = HUMERAL_TWIST_WEIGHT
+    bent_trail_elbow_start_deg: float | None = None
 
 
 def _resolve_options(
@@ -143,6 +145,7 @@ def _resolve_options(
         "posture",
         "posture_weight",
         "twist_weight",
+        "bent_trail_elbow_start_deg",
     }
     unknown = sorted(set(legacy) - fields)
     if unknown:
@@ -378,12 +381,18 @@ def refit_arms_to_club(
     (#15297), so the forearm pull cannot twist an upper arm away from the
     fit; ``0.05`` gives the earlier, nearly free twist.
 
+    ``bent_trail_elbow_start_deg`` solves a second time with the trail elbow
+    started at least that far bent and keeps the solution with the lower cost (#15251):
+    from a nearly straight one it can settle in a worse, overextended solution.
+    The lead elbow keeps its start, because a lead arm is straight at impact.
+
     Preconditions: both specs share ``coordinate_order`` and handedness, hold a
     club, and match the mirrored left-handed structure when left-handed; ``q``
     has one finite value per coordinate; ``alignment_weight >= 0``; every
     ``also_free`` and ``posture`` name is a coordinate, posture targets are
-    finite, ``posture_weight >= 0`` and ``twist_weight >= 0`` (``ValueError``
-    otherwise).
+    finite, ``posture_weight >= 0`` and ``twist_weight >= 0``;
+    ``bent_trail_elbow_start_deg`` is ``None`` or finite and positive
+    (``ValueError`` otherwise).
     Postconditions: only arm, ``also_free`` and ``posture`` coordinates differ
     from ``q``; each lies inside its ``coordinate_ranges_deg`` or, without
     one, its ``soft_limits_deg``.
@@ -391,6 +400,9 @@ def refit_arms_to_club(
     opts = _resolve_options(options, legacy)
     if not opts.twist_weight >= 0.0:
         raise ValueError("twist_weight must be non-negative")
+    bend = opts.bent_trail_elbow_start_deg
+    if bend is not None and not (np.isfinite(bend) and bend > 0.0):
+        raise ValueError("bent_trail_elbow_start_deg must be finite and positive")
     posture = dict(opts.posture or {})
     start, club = _checked(
         spec_from,
@@ -434,6 +446,9 @@ def refit_arms_to_club(
         problem,
         alignment_weight=opts.alignment_weight,
         hold_club=opts.hold_club,
+        bent_start_deg={}
+        if bend is None
+        else {f"{trail_side(club.handedness)}{_ELBOW_KEY}": bend},
     )
 
 
@@ -452,12 +467,31 @@ class _RefitProblem:
     stay: Array
 
 
+def _solver_starts(
+    order: Sequence[str], problem: _RefitProblem, bent_start_deg: Mapping[str, float]
+) -> list[Array]:
+    """Start points inside the bounds: the pose itself, then one with elbows bent.
+
+    ``bent_start_deg`` gives the least flexion of named elbow coordinates in the
+    second start, which is left out when it would repeat the first.
+    """
+    low, high = problem.low + 1e-9, problem.high - 1e-9
+    own = np.clip(problem.start[problem.arms], low, high)
+    bent = own.copy()
+    for name, flexion in bent_start_deg.items():
+        at = problem.arms.index(order.index(name))
+        bent[at] = min(own[at], -np.radians(flexion))  # flexion is negative
+    bent = np.clip(bent, low, high)
+    return [own] if np.array_equal(bent, own) else [own, bent]
+
+
 def _solve_refit(
     target: _Model,
     problem: _RefitProblem,
     *,
     alignment_weight: float,
     hold_club: bool,
+    bent_start_deg: Mapping[str, float],
 ) -> ArmRefit:
     """Solve the two-pass bounded least-squares arm refit and build the report."""
     start = problem.start
@@ -497,20 +531,24 @@ def _solve_refit(
             ]
         )
 
-    first = np.clip(start[arms], low + 1e-9, high - 1e-9)
     offset_before, _, gap_before, _ = errors(start[arms])
-    # Two passes: the first balances closing against the forearm pull, the
-    # second holds that balance and closes the club and the weld tightly.
-    solved = least_squares(
-        residuals, first, bounds=(low, high), max_nfev=_MAX_EVALUATIONS, args=(1.0,)
-    )
-    solved = least_squares(
-        residuals,
-        np.clip(solved.x, low + 1e-9, high - 1e-9),
-        bounds=(low, high),
-        max_nfev=_MAX_EVALUATIONS,
-        args=(_CLOSING_STIFFNESS,),
-    )
+
+    def solve(first: Array) -> OptimizeResult:
+        """Two passes: the first balances closing against the forearm pull, the
+        second holds that balance and closes the club and the weld tightly."""
+        balanced = least_squares(
+            residuals, first, bounds=(low, high), max_nfev=_MAX_EVALUATIONS, args=(1.0,)
+        )
+        return least_squares(
+            residuals,
+            np.clip(balanced.x, low + 1e-9, high - 1e-9),
+            bounds=(low, high),
+            max_nfev=_MAX_EVALUATIONS,
+            args=(_CLOSING_STIFFNESS,),
+        )
+
+    starts = _solver_starts(target.order, problem, bent_start_deg)
+    solved = min((solve(first) for first in starts), key=lambda result: result.cost)
     refitted = start.copy()
     refitted[arms] = solved.x
     after = errors(solved.x)
