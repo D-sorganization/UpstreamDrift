@@ -474,6 +474,41 @@ def test_rejected_status_without_a_flag_is_not_accepted(tmp_path: Path) -> None:
     assert session.is_accepted is False
 
 
+@pytest.mark.parametrize(
+    "status_value",
+    [
+        "failed",
+        "Failed",
+        "ERROR",
+        "error",
+        "BLOCKED",
+        "blocked",
+        " REJECTED ",
+        "\tRejected\n",
+    ],
+)
+def test_rejecting_status_veto_ignores_case_and_padding(status_value: str) -> None:
+    """A failure status vetoes a True flag whatever its case or padding (#17116)."""
+    is_accepted, _status, reason, _block, source = _parse_acceptance(
+        {"acceptance": {"is_physically_accepted": True, "status": status_value}}
+    )
+
+    assert is_accepted is False
+    assert source == "is_physically_accepted"
+    assert "contradicts" in reason
+
+
+@pytest.mark.parametrize("status_value", [ACCEPTED_STATUS, " passed ", "verified"])
+def test_non_rejecting_status_does_not_veto_a_true_flag(status_value: str) -> None:
+    """Normalisation must not turn an accepting status into a veto (#17116)."""
+    is_accepted, _status, _reason, _block, source = _parse_acceptance(
+        {"acceptance": {"is_physically_accepted": True, "status": status_value}}
+    )
+
+    assert is_accepted is True
+    assert source == "is_physically_accepted"
+
+
 def test_non_boolean_acceptance_flag_is_not_accepted(tmp_path: Path) -> None:
     spec_path, spec_sha256, _ = _create_synthetic_model_spec(tmp_path)
     cand_path, cand_sha256 = _create_synthetic_candidate_npz(tmp_path, spec_sha256)
