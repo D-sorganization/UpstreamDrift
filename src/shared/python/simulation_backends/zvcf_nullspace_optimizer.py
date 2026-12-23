@@ -203,18 +203,22 @@ def _lp_feasible(
     """Phase-1 LP feasibility point for ``lb <= n z <= ub`` (HiGHS).
 
     Cyclic projections converge only linearly and stall on narrow boxes,
-    falsely reporting infeasibility. The LP decides feasibility exactly
-    (in scaled variables, so extreme torque scales stay well conditioned);
-    its point is then polished by the cyclic sweeps. Returns ``None``
-    only when the LP proves the box empty.
+    falsely reporting infeasibility. The LP decides feasibility in
+    variables centred on the projected box midpoint and scaled by the
+    remaining box distance, so narrow boxes stay well conditioned; its point
+    is then polished by the cyclic sweeps. Returns ``None`` only when the LP
+    reports the box empty.
     """
     from scipy.optimize import linprog
 
-    s = scale if scale > 0.0 else 1.0
+    centre = n.T @ (0.5 * (lb + ub))
+    mid = n @ centre
+    # The floor keeps roundoff from being magnified when the box has no width.
+    s = max(_mag(lb - mid, ub - mid), 1e-9 * scale) or 1.0
     res = linprog(
         np.zeros(n.shape[1]),
         A_ub=np.vstack([n, -n]),
-        b_ub=np.concatenate([ub, -lb]) / s,
+        b_ub=np.concatenate([ub - mid, mid - lb]) / s,
         bounds=(None, None),
         method="highs",
         options={
@@ -226,7 +230,7 @@ def _lp_feasible(
         return None
     if res.status != 0 or res.x is None:
         raise ZvcfSolverConvergenceError(f"Feasibility LP failed: {res.message}")
-    return s * np.asarray(res.x, dtype=np.float64)
+    return centre + s * np.asarray(res.x, dtype=np.float64)
 
 
 def _find_z(

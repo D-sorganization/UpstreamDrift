@@ -590,3 +590,35 @@ def test_t32_randomized_feasible_by_construction_problems_all_solve() -> None:
         assert np.all(res.tau_opt <= tmax + 1e-9 * scale_t)
         assert float(np.max(np.abs(basis.a_op @ res.tau_opt))) <= 1e-9 * scale_t
     assert solved >= 100
+
+
+def test_t33_narrow_feasible_boxes_are_not_reported_infeasible() -> None:
+    # Half-widths near 1e-9 sat at the feasibility LP's solver tolerance, so
+    # some boxes holding a known witness were reported empty.
+    rng = np.random.default_rng(1)
+    for _ in range(3000):
+        nv = int(rng.integers(1, 6))
+        nu = int(rng.integers(nv + 1, 10))
+        nc = int(rng.integers(0, nv + 1))
+        b_mat, j_c = rng.normal(size=(nv, nu)), rng.normal(size=(nc, nv))
+        tau_p = rng.normal(size=nu)
+        basis = zno.compute_zvcf_nullspace_basis(m_mat=np.eye(nv), b_mat=b_mat, j_c=j_c)
+        witness = tau_p + basis.null_basis @ rng.normal(size=basis.nullity)
+        half = rng.choice([0, 1e-9, 1e-3, 0.3, 2.0]) * rng.uniform(size=nu)
+        centre = witness + rng.uniform(-1, 1, nu) * half
+        prior = rng.normal(size=nu)
+        if not 0.0 < half.max() < 1e-8:
+            continue
+        zno.optimize_zvcf_nullspace(
+            ZvcfNullspaceProblem(
+                m_mat=np.eye(nv),
+                b_mat=b_mat,
+                j_c=j_c,
+                a_zvcf=basis.a_op @ tau_p,
+                tau_particular=tau_p,
+                weight_mat=np.eye(nu),
+                tau_prior=prior,
+                tau_min=centre - half,
+                tau_max=centre + half,
+            )
+        )
