@@ -21,6 +21,7 @@ from src.shared.python.model_appearance.hand_backends.posing import (
 )
 from src.shared.python.model_appearance.hand_backends.preview import (
     club_context_drawables,
+    tapered_club_drawables,
 )
 from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
 
@@ -128,3 +129,23 @@ def test_a_hand_solved_on_a_cylinder_keeps_todays_club(
         np.testing.assert_array_equal(scene[-2][0].vertices, today.vertices)
         np.testing.assert_array_equal(scene[-1][0].vertices, steel.vertices)
     assert {radius for _, radius in harness.radii} == {_RADIUS_M}
+
+
+def test_the_drawn_tapered_grip_is_wound_outward() -> None:
+    """Turning the profile into the hand frame keeps the normals outward."""
+    grip = load_golf_grip()
+    (mesh, *_), _ = tapered_club_drawables(grip.to_tapered_profile(), _RADIUS_M, 0.06)
+    tri = mesh.vertices[mesh.faces]
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    side = np.hypot(tri[..., 0], tri[..., 1]).min(axis=1) > 1e-9
+    centre = tri.mean(axis=1)
+    assert (np.einsum("ij,ij->i", normal[side, :2], centre[side, :2]) > 0.0).all()
+
+
+def test_a_hand_on_another_taper_is_refused() -> None:
+    """Fail closed rather than draw a grip the hand was not solved on."""
+    harness = _Harness(2.0 * load_golf_grip().taper)
+    spec = GripSpec.legacy()
+    hand = harness.build(spec, "lead", grip_radius_m=_RADIUS_M, backend="stub")
+    with pytest.raises(ValueError, match="taper"):
+        comparison.club_under_hand(hand, spec)
