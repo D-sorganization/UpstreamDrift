@@ -70,10 +70,12 @@ class ArmStatus(str, Enum):
 
     @property
     def evaluated(self) -> bool:
+        """The arm produced a variance (with or without a declared mechanism)."""
         return self in (ArmStatus.OK, ArmStatus.NO_MECHANISM)
 
     @property
     def failed(self) -> bool:
+        """The arm was run and did not produce a usable result."""
         return self in (
             ArmStatus.INFEASIBLE,
             ArmStatus.NOT_CONVERGED,
@@ -82,6 +84,7 @@ class ArmStatus(str, Enum):
 
     @property
     def attempted(self) -> bool:
+        """The arm was run at all: evaluated or failed."""
         return self.evaluated or self.failed
 
 

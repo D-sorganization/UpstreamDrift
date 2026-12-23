@@ -92,6 +92,7 @@ class Availability(str, Enum):
 
     @property
     def implemented(self) -> bool:
+        """An evaluator exists for this representation."""
         return self is Availability.IMPLEMENTED
 
 
