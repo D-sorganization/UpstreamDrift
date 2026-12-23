@@ -357,7 +357,9 @@ without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
 which audits the whole window. That audit sees the window before a session is
 loaded, so the checkboxes a session creates (one per camera angle, one per
 match) are covered by `test_control_tips_loaded_16848.py` instead, and Simple
-mode's rows for each camera by `test_simple_tips_16848.py`. A control
+mode's rows for each camera by `test_simple_tips_16848.py`, which also requires
+a screen-reader description on every Simple mode control and a name on every
+input. A control
 given its text through that module also carries it as its accessible
 description, for screen readers.
 

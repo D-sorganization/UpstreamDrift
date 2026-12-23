@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtWidgets import (  # noqa: E402
+    QAbstractButton,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -29,7 +30,10 @@ from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.simple_steps import (  # noqa: E402
     load_simple_steps_settings,
 )
+from src.tools.capture_rig.plan_resolver import PlanResolution  # noqa: E402
+from src.tools.capture_rig.simple_steps import RecordStep  # noqa: E402
 from tests.tools.capture_rig.test_control_tips_16848 import (  # noqa: E402
+    _INTERACTIVE,
     _is_qt_internal,
 )
 
@@ -100,3 +104,57 @@ def test_an_unnamed_table_corner_button_is_not_audited() -> None:
     )
     corner.setObjectName("")
     assert _is_qt_internal(corner)
+
+
+def test_every_simple_control_tells_a_screen_reader_what_it_shows_on_hover() -> None:
+    """A tooltip alone is not enough, and an input also needs a name."""
+    window = CaptureRigWidget()
+    shell = window.findChild(ModeShell)
+    assert shell is not None
+    controls = [
+        child
+        for child in (shell.toggle, *shell.simple.findChildren(QWidget))
+        if isinstance(child, _INTERACTIVE) and not _is_qt_internal(child)
+    ]
+    assert len(controls) > 20  # Record, Review and the playback row are included
+    silent = [
+        f"{type(c.parentWidget()).__name__}: {type(c).__name__} {c.toolTip()!r}"
+        for c in controls
+        if not c.toolTip() or c.accessibleDescription() != c.toolTip()
+    ]
+    assert silent == []
+    unnamed = [
+        f"{type(c.parentWidget()).__name__}: {type(c).__name__} {c.toolTip()!r}"
+        for c in controls
+        if not isinstance(c, QAbstractButton) and not c.accessibleName()
+    ]
+    assert unnamed == []
+    symbols = [
+        c.text()
+        for c in controls
+        if isinstance(c, QAbstractButton)
+        and not any(ch.isalpha() for ch in c.text())
+        and not c.accessibleName()
+    ]
+    assert symbols == []
+    verdict = shell.simple.chips.hud.verdict
+    assert verdict.toolTip() and verdict.accessibleDescription() == verdict.toolTip()
+    detail = shell.simple.banner.detail_view
+    assert detail.accessibleName() and detail.accessibleDescription()
+
+
+def test_the_record_step_description_follows_its_changing_tooltip() -> None:
+    step = RecordStep()
+    for reason in ("Pick an angle for cam_a first.", "Another reason."):
+        step.set_resolution(PlanResolution.blocked(reason))
+        _assert_explains(step.record_button, reason)
+
+
+def test_describe_replaces_the_text_and_refuses_a_blank_one() -> None:
+    label = QWidget()
+    control_tips.describe(label, "First.", name="Speed")
+    control_tips.describe(label, "Second.")
+    _assert_explains(label, "Second.")
+    assert label.accessibleName() == "Speed"
+    with pytest.raises(ValueError, match="empty tooltip"):
+        control_tips.describe(label, "  ")

@@ -143,6 +143,9 @@ class ErrorBanner(QFrame):
         control_tips.apply_tips(self, control_tips.BANNER_TIPS)
         self.detail_view = QPlainTextEdit()
         self.detail_view.setReadOnly(True)
+        control_tips.describe(
+            self.detail_view, control_tips.DETAILS_TIP, name="Error details"
+        )
         self.detail_view.hide()
         self.details_button.toggled.connect(self.detail_view.setVisible)
         row = QHBoxLayout()

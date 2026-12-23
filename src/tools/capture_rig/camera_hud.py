@@ -26,6 +26,7 @@ from .camera_health import (
     Verdict,
     format_fps,
 )
+from .control_tips import describe
 from .flow_layout import FlowLayout
 
 __all__ = ["NO_FRAMES", "CameraHud", "HealthProvider", "camera_text"]
@@ -88,16 +89,16 @@ class CameraHud(QWidget):
         self._cameras: dict[str, QLabel] = {}
         self._flow = FlowLayout(self, spacing=LayoutMetrics.SPACING_SM)
         self._flow.setContentsMargins(0, 0, 0, 0)
-        self.verdict = self._chip(_VERDICT_TIP)
+        self.verdict = self._chip()
+        describe(self.verdict, _VERDICT_TIP)
         self._timer = QTimer(self)
         self._timer.setInterval(round(MS_PER_S / settings.hud_repaint_hz))
         self._timer.timeout.connect(self._tick)
         self.hide()
 
-    def _chip(self, tooltip: str) -> QLabel:
+    def _chip(self) -> QLabel:
         chip = QLabel()
         chip.setTextFormat(Qt.TextFormat.PlainText)
-        chip.setToolTip(tooltip)
         self._flow.addWidget(chip)
         return chip
 
@@ -159,12 +160,13 @@ class CameraHud(QWidget):
             self._set(
                 self._camera_chip(view), camera_text(view, camera), camera.verdict
             )
-            self._cameras[view].setToolTip(
+            describe(
+                self._cameras[view],
                 _CAMERA_TIP.format(
                     view=view,
                     target=format_fps(camera.target_fps).lower(),
                     window=self._settings.fps_window_s,
-                )
+                ),
             )
         for view, chip in self._cameras.items():
             chip.setVisible(view in reading.cameras)
@@ -172,7 +174,7 @@ class CameraHud(QWidget):
 
     def _camera_chip(self, view: str) -> QLabel:
         if view not in self._cameras:
-            self._cameras[view] = self._chip("")
+            self._cameras[view] = self._chip()
         return self._cameras[view]
 
     @staticmethod

@@ -21,6 +21,7 @@ __all__ = [
     "CAPTURE_TIPS",
     "CHIP_TIPS",
     "CONNECT_TIP",
+    "DETAILS_TIP",
     "JOURNEY_TIPS",
     "MATCH_TIPS",
     "OVERLAY_TIPS",
@@ -32,6 +33,7 @@ __all__ = [
     "VARIANT_TIP",
     "VIEW_TIP",
     "apply_tips",
+    "describe",
     "explain",
     "tip_panels",
 ]
@@ -205,6 +207,7 @@ CALIBRATE_TIPS: Mapping[str, str] = {
     ),
 }
 
+DETAILS_TIP = "The recent command output behind each message shown above."
 BANNER_TIPS: Mapping[str, str] = {
     "details_button": "Show the recent command output behind this message.",
     "dismiss_button": (
@@ -229,6 +232,23 @@ def _form_label(widget: QWidget) -> QWidget | None:
             return None
         field, holder = holder, holder.parentWidget()
     return None
+
+
+def describe(widget: QWidget, text: str, *, name: str = "") -> None:
+    """Set ``widget``'s tooltip and screen-reader description to ``text``.
+
+    Replaces what was there, so a control whose explanation changes stays in
+    step in both places. ``name`` is what a screen reader calls a control that
+    shows no caption of its own. Raises ``ValueError`` when ``text`` is blank.
+    """
+    if not text.strip():
+        raise ValueError("empty tooltip")
+    if widget.toolTip() != text:  # some callers repaint several times a second
+        widget.setToolTip(text)
+    if widget.accessibleDescription() != text:
+        widget.setAccessibleDescription(text)
+    if name:
+        widget.setAccessibleName(name)
 
 
 def explain(widget: QWidget, text: str) -> None:
