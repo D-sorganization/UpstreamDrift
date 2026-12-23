@@ -216,6 +216,17 @@ def test_each_gate_rejects_a_breach_of_the_chain_tolerance(
         evaluate_five_engine_parity(ref, traces, _valid_config(kappa_eq))
 
 
+@pytest.mark.parametrize("substitute", ["opensim", "mujoco"])
+def test_rejects_trace_whose_engine_does_not_match_its_roster_key(
+    substitute: str,
+) -> None:
+    ref = _ref_trace()
+    traces = _traces(ref)
+    traces["drake"] = ref if substitute == "mujoco" else traces[substitute]
+    with pytest.raises(ValueError, match=rf"drake.*{substitute}"):
+        evaluate_five_engine_parity(ref, traces, _valid_config())
+
+
 def test_report_rejects_duck_typed_metrics() -> None:
     ref = _ref_trace()
     report = evaluate_five_engine_parity(ref, _traces(ref), _valid_config())

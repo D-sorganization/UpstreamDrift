@@ -219,7 +219,8 @@ def evaluate_five_engine_parity(
     """Score the five R11 engines against the canonical MuJoCo chain trace.
 
     Pre: reference is the mujoco chain trace, engines carries exactly the
-    five-engine roster (simscape captured with R2025b), config passes
+    five-engine roster, each trace's ``engine`` equal to its key (simscape
+    captured with R2025b), config passes
     :func:`validate_shaft_config_mapping`, every engine shares the reference
     grid.  Post: immutable all-pass report, gates are relative norms at
     CHAIN_RTOL (grip: min(16*eps_mach*kappa, CHAIN_RTOL)); the grip norm is
@@ -250,6 +251,8 @@ def evaluate_five_engine_parity(
         trace = engines[eng]
         if not isinstance(trace, EngineShaftTrace):
             raise TypeError(f"{eng} trace must be an EngineShaftTrace")
+        if trace.engine != eng:
+            raise ValueError(f"{eng}: trace engine must match, got {trace.engine!r}")
         rel = trace.matlab_release
         if eng == "simscape" and rel != SIMSCAPE_RELEASE:
             raise ValueError(
