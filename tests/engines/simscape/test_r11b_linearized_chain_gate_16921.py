@@ -121,3 +121,90 @@ def test_tv09_verifier_recomputes_verdict_and_rejects_forged_receipt() -> None:
     object.__setattr__(forged, "receipt_sha256", gate.seal_r11b_receipt_sha256(forged))
     with pytest.raises(gate.R11bContractError):
         gate.verify_r11b_chain_receipt(forged)
+
+
+def test_tv10_resealed_rewritten_receipt_rejected_against_the_chains() -> None:
+    mj = _chain("mujoco")
+    bad = dataclasses.replace(
+        _chain("simscape", stiffness_matrix=np.diag([104.0, 100.0])),
+        tip_deflection_m=0.045,
+    )
+    rec = ev(bad, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY
+    assert len(rec.violations) == 4 and rec.passed is False
+    forged = dataclasses.replace(
+        rec,
+        status=gate.R11bGateStatus.VERIFIED,
+        passed=True,
+        tip_deflection_err_m=0.0,
+        freq_rel_err_max=0.0,
+        param_abs_err=0.0,
+        violations=(),
+    )
+    forged = dataclasses.replace(
+        forged, receipt_sha256=gate.seal_r11b_receipt_sha256(forged)
+    )
+    with pytest.raises(gate.R11bContractError, match="recompute"):
+        gate.verify_r11b_chain_receipt(forged, simscape_chain=bad, mujoco_ref=mj)
+    other = _chain("simscape", tip_deflection_m=0.0432)
+    with pytest.raises(gate.R11bContractError, match="evidence digest"):
+        gate.verify_r11b_chain_receipt(rec, simscape_chain=other, mujoco_ref=mj)
+
+
+@pytest.mark.parametrize(
+    "native_name",
+    [
+        "Rigid Shaft",
+        "Rigid Shaft ",
+        " Rigid Shaft",
+        "rigid shaft",
+        "RIGID SHAFT",
+        "Rigid  Shaft",
+        "RigidShaft",
+        "Rigid Shaft_1",
+    ],
+)
+def test_tv11_every_rigid_shaft_name_variant_fails_closed(native_name: str) -> None:
+    over = {"native_body_name": native_name, "reconciled_r6_revolute_chain": False}
+    with pytest.raises(gate.R11bTopologyConflictError):
+        _chain("simscape", **over)
+    assert _chain("simscape", **dict(over, reconciled_r6_revolute_chain=True))
+
+
+def test_tv12_topology_refusal_is_scoped_to_the_simscape_export() -> None:
+    mj = _chain(
+        "mujoco", native_body_name="Rigid Shaft", reconciled_r6_revolute_chain=False
+    )
+    assert ev(None, mj, host_r2025b_available=False).status is (
+        gate.R11bGateStatus.SKIPPED_HOST_UNAVAILABLE
+    )
+
+
+def test_tv13_tip_floor_alone_breaches_parity() -> None:
+    rec = ev(
+        _chain("simscape", tip_deflection_m=0.0445),
+        _chain("mujoco"),
+        host_r2025b_available=True,
+    )
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["tip_deflection_err"]
+
+
+def test_tv14_parameter_identity_floor_alone_breaches_parity() -> None:
+    sim = _chain("simscape", mass_matrix=np.diag([0.04 + 1e-9, 0.01]))
+    rec = ev(sim, _chain("mujoco"), host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["param_identity_err"]
+
+
+def test_tv15_frequency_floor_breaches_parity_at_4_percent_stiffness() -> None:
+    sim = _chain("simscape", stiffness_matrix=np.diag([104.0, 104.0]))
+    rec = ev(sim, _chain("mujoco"), host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == [
+        "undamped_mode_1_rel_err",
+        "undamped_mode_2_rel_err",
+        "damped_mode_1_rel_err",
+        "damped_mode_2_rel_err",
+        "param_identity_err",
+    ]

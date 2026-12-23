@@ -13,6 +13,7 @@ import enum
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Any, cast
@@ -61,6 +62,23 @@ class R11bGateStatus(str, enum.Enum):
     SKIPPED_HOST_UNAVAILABLE = "skipped_host_unavailable"
     VERIFIED = "verified"
     FAILED_PARITY = "failed_parity"
+
+
+_RIGID_SHAFT_KEY = "rigidshaft"
+
+
+def normalise_native_body_name(name: str) -> str:
+    """Return the casefolded, decoration-free form of a native body name.
+
+    The GS3DX export, the MuJoCo loader (``endswith("Rigid Shaft")``) and the
+    URDF exchange all accept decorated spellings of the same body, so the
+    reconciliation gate must match the normalised form: separators, casing
+    and a trailing numeric suffix (``Rigid Shaft_1``) carry no meaning.
+    """
+    tokens = [tok for tok in re.split(r"[^0-9a-z]+", name.casefold()) if tok]
+    if len(tokens) > 1 and tokens[-1].isdigit():
+        tokens.pop()
+    return "".join(tokens)
 
 
 def _hygiene_float(value: Any, field: str, bounds: tuple | None = None) -> float:
@@ -177,8 +195,14 @@ class R11bChainSpecV1:
         if not 2 <= n <= 32 or (len(masses), len(axes), len(inertias)) != (n, n, n):
             raise R11bContractError(f"DOF/segment counts invalid at n={n}", n)
         _hygiene_float(sum(lengths), "shaft_length_m", (0.50, 1.35))
-        if body == "Rigid Shaft" and not self.reconciled_r6_revolute_chain:
-            raise R11bTopologyConflictError("Rigid Shaft unreconciled to R6 chain")
+        if (
+            self.engine_id == "simscape"
+            and not self.reconciled_r6_revolute_chain
+            and normalise_native_body_name(body) == _RIGID_SHAFT_KEY
+        ):
+            raise R11bTopologyConflictError(
+                "Rigid Shaft unreconciled to R6 chain", body
+            )
         for axis in axes:
             vec = tuple(_hygiene_float(v, "joint_axis") for v in axis)
             if len(vec) != 3 or abs(math.hypot(*vec) - 1.0) > SYMMETRY_ATOL:
@@ -264,6 +288,7 @@ class R11bChainGateReceiptV1:
     param_abs_err: float | None
     tolerances: R11bParityTolerancesV1
     violations: tuple[str, ...]
+    evidence_sha256: str
     receipt_sha256: str
 
     def to_canonical_json(self) -> str:
@@ -277,8 +302,49 @@ def seal_r11b_receipt_sha256(receipt: R11bChainGateReceiptV1) -> str:
     return hashlib.sha256(receipt.to_canonical_json().encode("utf-8")).hexdigest()
 
 
-def verify_r11b_chain_receipt(receipt: R11bChainGateReceiptV1) -> None:
-    """Recompute the verdict from the numeric evidence, not the stored label."""
+def _chain_evidence(chain: R11bChainSpecV1) -> dict[str, Any]:
+    """Return the chain fields one parity comparison actually consumes."""
+    return {
+        "engine_id": chain.engine_id,
+        "native_body_name": chain.native_body_name,
+        "reconciled_r6_revolute_chain": chain.reconciled_r6_revolute_chain,
+        "segment_lengths_m": list(chain.segment_lengths_m),
+        "segment_masses_kg": list(chain.segment_masses_kg),
+        "mass_matrix": chain.mass_matrix.tolist(),
+        "damping_matrix": chain.damping_matrix.tolist(),
+        "stiffness_matrix": chain.stiffness_matrix.tolist(),
+        "tip_deflection_m": chain.tip_deflection_m,
+    }
+
+
+def evidence_r11b_chain_sha256(
+    simscape_chain: R11bChainSpecV1 | None, mujoco_ref: R11bChainSpecV1
+) -> str:
+    """RFC-8259 SHA-256 over both chains' compared evidence (an absent export is marked)."""
+    payload = {
+        "simscape": None if simscape_chain is None else _chain_evidence(simscape_chain),
+        "mujoco": _chain_evidence(mujoco_ref),
+    }
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def verify_r11b_chain_receipt(
+    receipt: R11bChainGateReceiptV1,
+    *,
+    simscape_chain: R11bChainSpecV1 | None = None,
+    mujoco_ref: R11bChainSpecV1 | None = None,
+) -> None:
+    """Verify the seal, and recompute the verdict against the chains when given.
+
+    Seal-only call: the receipt must be unsealed from its own canonical JSON
+    and internally consistent (``passed``/``status``/margins/``violations``),
+    which is all an unkeyed digest can enforce on its own. Supplying
+    ``mujoco_ref`` (with ``simscape_chain=None`` meaning "no export", i.e. a
+    SKIPPED receipt) additionally recomputes the evidence digest and every
+    margin, violation label and mode from the chains themselves, so a
+    rewritten-and-re-sealed receipt raises ``R11bContractError``.
+    """
     if type(receipt) is not R11bChainGateReceiptV1:
         raise R11bContractError("receipt needs the sealed receipt type")
     if receipt.receipt_sha256 != seal_r11b_receipt_sha256(receipt):
@@ -302,6 +368,28 @@ def verify_r11b_chain_receipt(receipt: R11bChainGateReceiptV1) -> None:
         raise R11bContractError("status/passed disagree", receipt.status)
     if tip is None and receipt.status is not R11bGateStatus.SKIPPED_HOST_UNAVAILABLE:
         raise R11bContractError("a parity-less receipt must be SKIPPED", receipt.status)
+    if mujoco_ref is None:
+        return
+    digest = evidence_r11b_chain_sha256(simscape_chain, mujoco_ref)
+    if receipt.evidence_sha256 != digest:
+        raise R11bContractError("evidence digest does not cover these chains", digest)
+    if simscape_chain is None:
+        if receipt.status is not R11bGateStatus.SKIPPED_HOST_UNAVAILABLE:
+            raise R11bContractError("no export supplied but receipt is not SKIPPED")
+        return
+    violations, tip, freq, param = _parity_violations(simscape_chain, mujoco_ref, tol)
+    status = R11bGateStatus.FAILED_PARITY if violations else R11bGateStatus.VERIFIED
+    _, undamped, damped = _metrics_of(simscape_chain)
+    if (receipt.tip_deflection_err_m, receipt.freq_rel_err_max) != (tip, freq):
+        raise R11bContractError("margins disagree with the recompute", (tip, freq))
+    if (receipt.param_abs_err, receipt.status) != (param, status):
+        raise R11bContractError("param/status disagree with the recompute", param)
+    if (receipt.violations, receipt.undamped_f_hz) != (violations, undamped):
+        raise R11bContractError(
+            "violations/modes disagree with the recompute", violations
+        )
+    if receipt.damped_f_hz != damped:
+        raise R11bContractError("damped modes disagree with the recompute", damped)
 
 
 def _parity_violations(
@@ -343,8 +431,9 @@ def evaluate_r11b_simscape_chain_gate(
 ) -> R11bChainGateReceiptV1:
     """Gate one exported Simscape chain against the MuJoCo R6 reference.
 
-    Post: an immutable sealed receipt; ``verify_r11b_chain_receipt``
-    recomputes the verdict independently from the numeric evidence.
+    Post: an immutable receipt sealing both the margins and the digest of the
+    compared chain evidence; ``verify_r11b_chain_receipt`` recomputes the
+    verdict from those chains, so a rewritten margin is detected.
     """
     if type(host_r2025b_available) is not bool or type(strict) is not bool:
         raise R11bContractError("host/strict flags need plain bools", None)
@@ -370,6 +459,11 @@ def evaluate_r11b_simscape_chain_gate(
     ok = par is not None and not par[0]
     e0 = (par[1], par[2], par[3]) if par else (None, None, None)
     vals: tuple[Any, ...] = (status, ok, max_real, undamped, damped) + e0
-    vals += (R11bParityTolerancesV1(), par[0] if par else (), "")
+    vals += (
+        R11bParityTolerancesV1(),
+        par[0] if par else (),
+        evidence_r11b_chain_sha256(simscape_chain, mujoco_ref),
+        "",
+    )
     receipt = R11bChainGateReceiptV1(*vals)
     return replace(receipt, receipt_sha256=seal_r11b_receipt_sha256(receipt))
