@@ -166,7 +166,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 939 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py` |
 | 938 | `src/robotics/control/whole_body/wbc_controller.py` |
 | 936 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
-| 934 | `src/shared/python/motion_matching/club_shaft_chain.py` |
+| 935 | `src/shared/python/motion_matching/club_shaft_chain.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
 | 928 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
@@ -220,6 +220,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 853 | `src/shared/python/ai/gui/assistant_panel.py` |
 | 853 | `src/shared/python/chat/_chat_dock_widget_qt.py` |
 | 852 | `src/engines/physics_engines/opensim/python/tour_matching/native_muscle_effort_adapter.py` |
+| 850 | `src/api/routes/motion_capture.py` |
 | 848 | `src/shared/python/motion_matching/club_only/reproduction.py` |
 | 846 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_render.m` |
 | 845 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |

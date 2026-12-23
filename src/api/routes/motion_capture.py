@@ -17,7 +17,7 @@ import logging
 import math
 import tempfile
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, overload
 
 import numpy as np
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
@@ -669,6 +669,10 @@ def solve_keypoint_ik_seed(request: KeypointIkRequest) -> KeypointIkResponse:
 # ── Helpers ──
 
 
+@overload
+def _rectangular(rows: list[Any], name: str) -> np.ndarray: ...
+@overload
+def _rectangular(rows: list[Any] | None, name: str) -> np.ndarray | None: ...
 def _rectangular(rows: list[Any] | None, name: str) -> np.ndarray | None:
     """Float array of nested ``rows`` (``None`` leaves become NaN)."""
     if rows is None:
