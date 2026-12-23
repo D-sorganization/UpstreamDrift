@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 TARGETS = [
     "tests/unit/motion_matching/test_lineage_parity_admission_audit_16886.py",
     "tests/unit/motion_matching/test_lineage_parity_admission_gate_14756.py",
