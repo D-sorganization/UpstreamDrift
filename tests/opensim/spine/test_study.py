@@ -470,6 +470,15 @@ def test_end_to_end_receipt_has_all_hashes(inputs, tmp_path) -> None:
     assert str(tmp_path) not in json.dumps(receipt.as_dict())
     with np.load(out / "unit_study_loads.npz") as loads:
         assert {"time_s", "joint_reaction_force_n"} <= set(loads.files)
+        levels = loads["levels"].tolist()
+        compression_n = loads["joint_reaction_force_n"][:, :, 1]
+    # Same frames, one positive scale (body weight) between export and receipt.
+    by_event = receipt.stages[-1].metrics["compression_bw_by_event"]
+    assert list(by_event) == ["late", "mid"]
+    bw = np.array([[by_event[e][lv] for lv in levels] for e in ("mid", "late")])
+    weight_n = compression_n / bw
+    assert np.all(weight_n > 0.0)
+    np.testing.assert_allclose(weight_n, weight_n[0, 0], rtol=1e-8)
 
 
 @pytest.mark.requires_opensim

@@ -361,12 +361,31 @@ def _static_optimization(
     return so
 
 
+def _event_compression_bw(
+    series: Any, labels: tuple[str, ...], events: Any, body_weight_n: float
+) -> dict[str, dict[str, float]]:
+    """Signed compression [BW] per named event and level (positive = compression).
+
+    Preconditions: one label per ``series`` frame; ``body_weight_n`` positive.
+    Stride frames share one label, so only names in ``events`` are reported.
+    """
+    named = dict(events)
+    normalised = series.in_body_weights(body_weight_n / GRAVITY_FLOAT)
+    names = [level.name for level in normalised.levels]
+    return {
+        label: dict(zip(names, row, strict=True))
+        for label, row in zip(labels, normalised.compression_n(), strict=True)
+        if label in named
+    }
+
+
 def _joint_reactions(
     request: Any,
     model: Path,
     drive: DriveResult,
     so: Any,
     loads: Path | None,
+    body_weight_n: float,
     scrub: Any,
     out: StageOutcome,
 ) -> Any:
@@ -384,7 +403,13 @@ def _joint_reactions(
         _record(
             "joint_reactions",
             series.provenance,
-            {"n_frames": series.time_s.size, "n_levels": len(series.levels)},
+            {
+                "n_frames": series.time_s.size,
+                "n_levels": len(series.levels),
+                "compression_bw_by_event": _event_compression_bw(
+                    series, so.frame_labels, request.events, body_weight_n
+                ),
+            },
             scrub,
         )
     )
@@ -445,7 +470,9 @@ def _run_chain(
     out.active = "static_optimization"
     so = _static_optimization(request, model, efforts, scrub, out)
     out.active = "joint_reactions"
-    jr = _joint_reactions(request, model, drive, so, loads, scrub, out)
+    jr = _joint_reactions(
+        request, model, drive, so, loads, budget.body_weight_n, scrub, out
+    )
     out.active = "loads_export"
     _write_loads(request, id_series, so, jr, out)
     out.active = "context_bands"
