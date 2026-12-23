@@ -191,6 +191,34 @@ def test_bad_verdict_value_rejected(field: str, bad: object, match: str) -> None
 
 
 @pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("compatible", 1),
+        ("max_grip_error_m", "0.0"),
+        ("golfer_slug", 7),
+    ],
+)
+def test_non_typed_verdict_field_rejected(field: str, bad: object) -> None:
+    """A resealed verdict field of the wrong type is a typed error, not a crash."""
+    first, second = _verdicts()
+    forged = dataclasses.replace(first, **{field: bad})  # type: ignore[arg-type]
+    rejects(reseal(verdicts=(forged, second)), "verdicts")
+
+
+def test_non_str_roster_slug_rejected() -> None:
+    """A resealed roster whose slug is not str is a typed error, not a digest."""
+    forged = ((7, "wave_a"), ("bob", "wave_b"))
+    rejects(reseal(roster=forged), "slug and wave must be str")
+
+
+def test_non_receipt_rejected_by_name() -> None:
+    """The receipt type is checked before its arguments are validated."""
+    rejects({"ready": True}, "receipt")
+    with pytest.raises(ReceiptVerificationError, match="receipt"):
+        verify_readiness_receipt("not-a-receipt", now=NOW, max_age_s=-1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
     "bad_max_age", [float("nan"), float("inf"), True, 0, -1, "3600"]
 )
 def test_bad_max_age_rejected(bad_max_age: object) -> None:
