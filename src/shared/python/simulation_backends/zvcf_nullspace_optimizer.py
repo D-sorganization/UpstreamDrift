@@ -134,13 +134,13 @@ def compute_zvcf_nullspace_basis(
 ) -> ZvcfNullspaceBasis:
     """Compute ``A = H B`` via KKT projector and its orthonormal SVD null basis."""
     if isinstance(rcond, (bool, np.bool_, str, bytes, np.ndarray)):
-        raise _Err("rcond must be a positive finite float")
+        raise _Err("rcond must be a finite float in (0, 1)")
     try:
         rcond_f = float(rcond)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise _Err("rcond must be a positive finite float") from exc
-    if not np.isfinite(rcond_f) or rcond_f <= 0.0:
-        raise _Err("rcond must be a positive finite float")
+        raise _Err("rcond must be a finite float in (0, 1)") from exc
+    if not np.isfinite(rcond_f) or not 0.0 < rcond_f < 1.0:
+        raise _Err("rcond must be a finite float in (0, 1)")
     m = _f64(m_mat, "m_mat")
     _spd(m, "m_mat")
     nv = m.shape[0]
@@ -152,7 +152,9 @@ def compute_zvcf_nullspace_basis(
         raise _Err(f"j_c must have shape (m<={nv}, {nv})")
     a_op = constraint_operators(m, j)[0] @ b
     _, s, vt = np.linalg.svd(a_op, full_matrices=True)
-    rank = int(np.sum(s > rcond_f * max(1.0, float(s[0]) if s.size else 0.0)))
+    # Relative to s_max alone: a bare floor (e.g. max(1.0, s_max)) mis-ranks
+    # operators whose singular values are all far below 1.
+    rank = int(np.sum(s > rcond_f * float(s[0]))) if s.size else 0
     n_mat = vt[rank:].T.copy() if rank < nu else np.zeros((nu, 0))
     for arr in (a_op, n_mat, s):
         arr.flags.writeable = False

@@ -231,3 +231,18 @@ def test_t12_rcond_rejects_wrong_types_bool_nan_and_inf() -> None:
     for bad in (True, np.bool_(True), float("nan"), float("inf"), "1e-11", None):
         with pytest.raises(ZvcfNullspaceContractError):
             compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J, rcond=bad)  # type: ignore[arg-type]
+
+
+def test_t14_rank_threshold_is_relative_at_tiny_singular_value_scales() -> None:
+    # The rank cutoff must scale with the largest singular value alone:
+    # a bare ``max(1.0, s_max)`` floor mis-ranks ``A`` scaled to 1e-12.
+    for scale in (1e-12, 1e-18):
+        basis = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B * scale, j_c=_J)
+        assert basis.rank == 1 and basis.nullity == 3
+        assert np.max(np.abs(basis.a_op @ basis.null_basis)) <= 1e-12 * scale
+
+
+def test_t15_rcond_rejects_out_of_range_relative_cutoffs() -> None:
+    for bad in (0.0, -1e-11, 1.0, 2.0):
+        with pytest.raises(ZvcfNullspaceContractError):
+            compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J, rcond=bad)
