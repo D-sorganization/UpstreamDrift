@@ -243,3 +243,61 @@ def test_tv17_frequency_floor_alone_breaches_parity() -> None:
     rec = ev(sim, mj, host_r2025b_available=True)
     assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
     assert [v.split("=")[0] for v in rec.violations] == ["damped_mode_1_rel_err"]
+
+
+_HEAVY_I3 = ((0.9, 0.0, 0.0), (0.0, 0.9, 0.0), (0.0, 0.0, 0.9))
+
+
+def test_tv18_segment_inertia_mismatch_breaches_parity_and_is_digest_bound() -> None:
+    mj = _chain("mujoco")
+    sim = _chain("simscape", segment_inertias_kgm2=(_HEAVY_I3, _HEAVY_I3))
+    rec = ev(sim, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["param_identity_err"]
+    assert rec.param_abs_err == pytest.approx(0.9 - 1e-4)
+    assert gate.evidence_r11b_chain_sha256(sim, mj) != gate.evidence_r11b_chain_sha256(
+        _chain("simscape"), mj
+    )
+    gate.verify_r11b_chain_receipt(rec, simscape_chain=sim, mujoco_ref=mj)
+
+
+def test_tv19_joint_axis_mismatch_breaches_parity_at_the_1e_9_floor() -> None:
+    mj = _chain("mujoco")
+    jittered = _chain("simscape", joint_axes=((0.0, 1.0, 1e-10), (0.0, 1.0, 0.0)))
+    assert ev(jittered, mj, host_r2025b_available=True).status is (
+        gate.R11bGateStatus.VERIFIED
+    )
+    nudged = _chain("simscape", joint_axes=((0.0, 1.0, 1e-8), (0.0, 1.0, 0.0)))
+    nudge = ev(nudged, mj, host_r2025b_available=True)
+    assert nudge.status is gate.R11bGateStatus.FAILED_PARITY and not nudge.passed
+    assert [v.split("=")[0] for v in nudge.violations] == ["joint_axis_err"]
+    rotated = _chain("simscape", joint_axes=((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+    rec = ev(rotated, mj, host_r2025b_available=True)
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["joint_axis_err"]
+    assert gate.evidence_r11b_chain_sha256(rotated, mj) != (
+        gate.evidence_r11b_chain_sha256(_chain("simscape"), mj)
+    )
+    gate.verify_r11b_chain_receipt(rec, simscape_chain=rotated, mujoco_ref=mj)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [["0.04", "0"], ["0", "0.01"]],
+        [["x", 0.0], [0.0, 1.0]],
+        [[1.0, False], [False, True]],
+        [[1.0, 0.0], [0.0, True]],
+        [[1.0, 0.0], [0.0, np.bool_(True)]],
+    ],
+)
+def test_tv20_matrix_hygiene_rejects_string_and_bool_leaves(
+    payload: object,
+) -> None:
+    with pytest.raises(gate.R11bNumericHygieneError):
+        gate.R11bChainSpecV1.validate_matrix(payload, field="mass_matrix")
+    with pytest.raises(gate.R11bNumericHygieneError):
+        _chain("simscape", stiffness_matrix=payload)  # type: ignore[arg-type]
+    assert gate.R11bChainSpecV1.validate_matrix(
+        [[0.04, 0.0], [0.0, 0.01]], field="mass_matrix"
+    )[0, 0] == pytest.approx(0.04)

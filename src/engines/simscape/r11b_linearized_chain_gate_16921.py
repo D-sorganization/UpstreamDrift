@@ -4,7 +4,8 @@ Pure-Python GS3DX / R6 revolute spring-damper shaft-chain gate vs the
 MuJoCo R6 reference under ``M q̈ + C q̇ + K q = 0``; no matlab.engine,
 mujoco, club_chain_meshes or PyQt6 imports (#12690 host-gating). A missing
 export on an available host fails closed; the R6 floors (2 mm tip, 1 %
-frequency, 1e-12 identity) never widen. Refs #12691; #16921 stays open.
+frequency, 1e-12 matrix/length/mass/inertia identity, 1e-9 joint-axis
+identity) never widen. Refs #12691; #16921 stays open.
 """
 
 from __future__ import annotations
@@ -122,6 +123,7 @@ class R11bParityTolerancesV1:
     max_tip_deflection_err_m: float = 2.0e-3
     max_freq_rel_err: float = 1.0e-2
     max_param_ident_abs: float = 1.0e-12
+    max_joint_axis_abs: float = 1.0e-9
 
     def __post_init__(self) -> None:
         flds = self.__dataclass_fields__
@@ -153,15 +155,46 @@ class R11bChainSpecV1:
     tip_deflection_m: float
 
     @staticmethod
+    def _check_real_leaves(probe: np.ndarray, field: str) -> None:
+        """Reject bool, string and object leaves before the numeric cast."""
+        for leaf in probe.ravel().tolist():
+            if isinstance(leaf, (bool, np.bool_)) or not isinstance(
+                leaf, (int, float, np.integer, np.floating)
+            ):
+                raise R11bNumericHygieneError(
+                    f"{field} leaf {type(leaf).__name__} is not a plain real", leaf
+                )
+
+    @staticmethod
     def validate_matrix(matrix: Any, *, field: str) -> np.ndarray:
-        """Return a read-only finite 2-D ``<f8`` copy; raise on bad input."""
+        """Return a read-only finite 2-D ``<f8`` copy; raise on bad input.
+
+        An ``ndarray`` must already carry a real numeric dtype; any other
+        payload is probed as ``object`` first so string and bool leaves raise
+        ``R11bNumericHygieneError`` instead of a bare ``ValueError`` from the
+        cast.
+        """
         _walk_container_safe(matrix, set(), 0, field)
-        arr = np.asarray(matrix)
-        if arr.dtype == object or arr.dtype == np.bool_ or np.iscomplexobj(arr):
-            raise R11bNumericHygieneError(f"{field} dtype {arr.dtype} not numeric")
-        arr = np.ascontiguousarray(arr, dtype="<f8")
-        if arr.ndim != 2:
-            raise R11bNumericHygieneError(f"{field} must be 2-D", arr.ndim)
+        probe: np.ndarray
+        if isinstance(matrix, np.ndarray):
+            if (
+                matrix.dtype == object
+                or matrix.dtype == np.bool_
+                or np.iscomplexobj(matrix)
+            ):
+                raise R11bNumericHygieneError(
+                    f"{field} dtype {matrix.dtype} not numeric"
+                )
+            probe = matrix
+        else:
+            probe = np.asarray(matrix, dtype=object)
+        if probe.ndim != 2:
+            raise R11bNumericHygieneError(f"{field} must be 2-D", probe.ndim)
+        R11bChainSpecV1._check_real_leaves(probe, field)
+        try:
+            arr = np.ascontiguousarray(probe, dtype="<f8")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise R11bNumericHygieneError(f"{field} not convertible to <f8") from exc
         if arr.size == 0 or not bool(np.isfinite(arr).all()):
             raise R11bNumericHygieneError(f"{field} empty or holding NaN/±Inf")
         if float(np.max(np.abs(arr))) > 1.0e150:
@@ -203,12 +236,16 @@ class R11bChainSpecV1:
             raise R11bTopologyConflictError(
                 "Rigid Shaft unreconciled to R6 chain", body
             )
+        unit_axes: list[tuple[float, ...]] = []
         for axis in axes:
             vec = tuple(_hygiene_float(v, "joint_axis") for v in axis)
             if len(vec) != 3 or abs(math.hypot(*vec) - 1.0) > SYMMETRY_ATOL:
                 raise R11bContractError("joint axes must be unit 3-vectors", vec)
-        for i, inertia in enumerate(inertias):
-            self._validate_inertia(inertia, i)
+            unit_axes.append(vec)
+        tensors = tuple(
+            tuple(tuple(row) for row in self._validate_inertia(t, i).tolist())
+            for i, t in enumerate(inertias)
+        )
         mass = self.validate_matrix(self.mass_matrix, field="mass_matrix")
         damp = self.validate_matrix(self.damping_matrix, field="damping_matrix")
         stiff = self.validate_matrix(self.stiffness_matrix, field="stiffness_matrix")
@@ -226,18 +263,21 @@ class R11bChainSpecV1:
         tip = _hygiene_float(self.tip_deflection_m, "tip_deflection_m", (0.0, 0.5))
         object.__setattr__(self, "segment_lengths_m", lengths)
         object.__setattr__(self, "segment_masses_kg", masses)
+        object.__setattr__(self, "segment_inertias_kgm2", tensors)
+        object.__setattr__(self, "joint_axes", tuple(unit_axes))
         object.__setattr__(self, "tip_deflection_m", tip)
         object.__setattr__(self, "mass_matrix", mass)
         object.__setattr__(self, "damping_matrix", damp)
         object.__setattr__(self, "stiffness_matrix", stiff)
 
     @staticmethod
-    def _validate_inertia(inertia: Any, index: int) -> None:
+    def _validate_inertia(inertia: Any, index: int) -> np.ndarray:
         mat = R11bChainSpecV1.validate_matrix(inertia, field=f"inertia[{index}]")
         if mat.shape != (3, 3) or float(np.max(np.abs(mat - mat.T))) > SYMMETRY_ATOL:
             raise R11bContractError(f"inertia {index} needs a symmetric 3x3", mat.shape)
         for v in np.linalg.eigvalsh(mat):
             _hygiene_float(float(v), f"seg_{index}_principal_inertia", (1.0e-8, 1.0))
+        return mat
 
 
 def _spectral_metrics(
@@ -303,13 +343,23 @@ def seal_r11b_receipt_sha256(receipt: R11bChainGateReceiptV1) -> str:
 
 
 def _chain_evidence(chain: R11bChainSpecV1) -> dict[str, Any]:
-    """Return the chain fields one parity comparison actually consumes."""
+    """Return the chain fields one parity comparison actually consumes.
+
+    Every field read by ``_parity_violations`` — the three system matrices, the
+    segment lengths, masses and inertia tensors, the joint axes and the tip
+    deflection — is included, so rewriting any compared quantity changes the
+    digest.
+    """
     return {
         "engine_id": chain.engine_id,
         "native_body_name": chain.native_body_name,
         "reconciled_r6_revolute_chain": chain.reconciled_r6_revolute_chain,
         "segment_lengths_m": list(chain.segment_lengths_m),
         "segment_masses_kg": list(chain.segment_masses_kg),
+        "segment_inertias_kgm2": [
+            [list(row) for row in tensor] for tensor in chain.segment_inertias_kgm2
+        ],
+        "joint_axes": [list(axis) for axis in chain.joint_axes],
         "mass_matrix": chain.mass_matrix.tolist(),
         "damping_matrix": chain.damping_matrix.tolist(),
         "stiffness_matrix": chain.stiffness_matrix.tolist(),
@@ -386,7 +436,9 @@ def verify_r11b_chain_receipt(
         if skipped_all != (None, None, None) or receipt.violations:
             raise R11bContractError("SKIPPED margins disagree with the recompute")
         return
-    violations, tip, freq, param = _parity_violations(simscape_chain, mujoco_ref, tol)
+    violations, tip, freq, param, _axis = _parity_violations(
+        simscape_chain, mujoco_ref, tol
+    )
     status = R11bGateStatus.FAILED_PARITY if violations else R11bGateStatus.VERIFIED
     if (receipt.tip_deflection_err_m, receipt.freq_rel_err_max) != (tip, freq):
         raise R11bContractError("margins disagree with the recompute", (tip, freq))
@@ -398,17 +450,28 @@ def verify_r11b_chain_receipt(
 
 def _parity_violations(
     sim: R11bChainSpecV1, ref: R11bChainSpecV1, tol: R11bParityTolerancesV1
-) -> tuple[tuple[str, ...], float, float, float]:
+) -> tuple[tuple[str, ...], float, float, float, float]:
     def delta(a: Any, b: Any) -> float:
         d = np.abs(np.asarray(a, "<f8") - np.asarray(b, "<f8"))
         return float(np.max(d)) + 0.0
 
     violations: list[str] = []
-    sa = (sim.mass_matrix, sim.damping_matrix, sim.stiffness_matrix)
+    sa = (
+        sim.mass_matrix,
+        sim.damping_matrix,
+        sim.stiffness_matrix,
+        np.asarray(sim.segment_inertias_kgm2, "<f8"),
+    )
     sb = (sim.segment_lengths_m, sim.segment_masses_kg)
-    ra = (ref.mass_matrix, ref.damping_matrix, ref.stiffness_matrix)
+    ra = (
+        ref.mass_matrix,
+        ref.damping_matrix,
+        ref.stiffness_matrix,
+        np.asarray(ref.segment_inertias_kgm2, "<f8"),
+    )
     rb = (ref.segment_lengths_m, ref.segment_masses_kg)
     param = max(delta(x, y) for x, y in zip(sa + sb, ra + rb, strict=True))
+    axis = delta(sim.joint_axes, ref.joint_axes)
     tip = abs(sim.tip_deflection_m - ref.tip_deflection_m) + 0.0
     _, s_f0, s_fd = _metrics_of(sim)
     _, r_f0, r_fd = _metrics_of(ref)
@@ -421,9 +484,11 @@ def _parity_violations(
                 violations.append(f"{lab}_mode_{mode + 1}_rel_err={rel:.3e}")
     if param > tol.max_param_ident_abs:
         violations.append(f"param_identity_err={param:.3e}")
+    if axis > tol.max_joint_axis_abs:
+        violations.append(f"joint_axis_err={axis:.3e}")
     if tip > tol.max_tip_deflection_err_m:
         violations.append(f"tip_deflection_err={tip:.3e}")
-    return tuple(violations), tip, freq_err, param
+    return tuple(violations), tip, freq_err, param, axis
 
 
 def evaluate_r11b_simscape_chain_gate(
@@ -445,7 +510,7 @@ def evaluate_r11b_simscape_chain_gate(
         raise R11bContractError("mujoco_ref needs engine_id 'mujoco'", None)
     chain: R11bChainSpecV1 = mujoco_ref
     status = R11bGateStatus.SKIPPED_HOST_UNAVAILABLE
-    par: tuple[tuple[str, ...], float, float, float] | None = None
+    par: tuple[tuple[str, ...], float, float, float, float] | None = None
     if simscape_chain is None:
         if host_r2025b_available:
             raise R11bContractError("R2025b host but no chain export")
