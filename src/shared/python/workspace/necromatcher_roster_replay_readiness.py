@@ -91,12 +91,7 @@ class RosterReplayReadinessReceiptV1:
 
     def __post_init__(self) -> None:
         """Freeze ``wave_counts``, then reject anything not issued by mint."""
-        try:
-            counts = dict(self.wave_counts)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ReceiptVerificationError(
-                "wave_counts must be a mapping of wave id to count"
-            ) from exc
+        counts = _coerce_wave_counts(self.wave_counts)
         object.__setattr__(self, "wave_counts", MappingProxyType(counts))
         roster, verdicts, _ = _check_integrity(self)
         object.__setattr__(self, "roster", roster)
@@ -129,6 +124,20 @@ def _fail(field_name: str, detail: str) -> ReceiptVerificationError:
 
 def _is_sha(value: object) -> bool:
     return isinstance(value, str) and _SHA_RE.match(value) is not None
+
+
+def _coerce_wave_counts(wave_counts: object) -> dict[str, int]:
+    """Copy the census into a dict; typed error unless it maps to int counts.
+
+    Pairs that ``dict`` would accept are rejected too: hashing the receipt
+    needs a real mapping.
+    """
+    if not isinstance(wave_counts, Mapping):
+        raise _fail("wave_counts", "must be a mapping of wave id to count")
+    counts = dict(wave_counts)
+    if any(type(count) is not int for count in counts.values()):
+        raise _fail("wave_counts", "counts must be int (bool rejected)")
+    return counts
 
 
 def _coerce_roster(roster: object) -> tuple[tuple[str, str], ...]:
@@ -347,10 +356,7 @@ def _check_integrity(
     verdicts = _coerce_verdicts(receipt.verdicts)
     if receipt.golfer_count != len(roster):
         raise _fail("golfer_count", "does not match roster length")
-    census = _wave_census(roster)
-    if dict(receipt.wave_counts) != census or any(
-        type(count) is not int for count in receipt.wave_counts.values()
-    ):
+    if _coerce_wave_counts(receipt.wave_counts) != _wave_census(roster):
         raise _fail("wave_counts", "does not match the roster census")
     generated = _require_str_instant(receipt.generated_at)
     if not _is_sha(receipt.roster_digest):
