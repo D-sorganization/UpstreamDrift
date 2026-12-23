@@ -375,7 +375,12 @@ def test_tv15_spoofed_policy_cannot_widen_the_budget_or_convergence_gates() -> N
         stage1_max_residual_force_n=1e9,
         stage1_max_residual_moment_nm=1e9,
     )
-    absurd = (MeshRungReceipt(51, True, "Optimal", 10**6, 0.9, 5000.0, 900.0, 1e6),)
+    # Each rung is within the #16972 construction bound (<=3000 iterations);
+    # their sum (3001) still busts the honest policy budget (2500).
+    absurd = (
+        MeshRungReceipt(31, True, "Optimal", 1500, 0.9, 5000.0, 900.0, 10.0),
+        MeshRungReceipt(51, True, "Optimal", 1501, 0.9, 5000.0, 900.0, 10.0),
+    )
     with pytest.raises(ContinuationContractError, match="policy"):
         validate_continuation_ledger(absurd, policy=cast(Any, spoof))
     # The guard is a type gate, not a blanket rejection: the real policy still
@@ -391,7 +396,10 @@ def test_tv16_subclass_that_skips_post_init_cannot_widen_the_gates() -> None:
         def __post_init__(self) -> None:
             """Skip the inherited bound establishment on purpose."""
 
-    absurd = (MeshRungReceipt(51, True, "Optimal", 10**6, 0.9, 5000.0, 900.0, 1e6),)
+    absurd = (
+        MeshRungReceipt(31, True, "Optimal", 1500, 0.9, 5000.0, 900.0, 10.0),
+        MeshRungReceipt(51, True, "Optimal", 1501, 0.9, 5000.0, 900.0, 10.0),
+    )
     spoof = UnvalidatedPolicy(
         mesh_intervals=(15, 51),
         max_total_iterations=10**9,

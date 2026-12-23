@@ -33,6 +33,7 @@ from .opensim_full_body_lifts import (
 
 from .predictive_continuation_contract import (
     ISB_Y_UP_TO_Z_UP_SO3,
+    MAX_ITERATIONS,
     ContinuationBudgetExceededError,
     ContinuationContractError,
     MeshContinuationPolicy,
@@ -55,6 +56,7 @@ __all__ = [
     "ContinuationContractError",
     "LiftGrip",
     "LiftPhase",
+    "MAX_ITERATIONS",
     "MeshContinuationPolicy",
     "MeshRungReceipt",
     "OpenSimFullBodyLiftSpec",

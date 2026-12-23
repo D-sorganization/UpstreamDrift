@@ -26,6 +26,10 @@ MAX_MOMENT_ARM_ABS_M: Final[float] = 1.0
 MAX_KINEMATIC_COORD_ABS: Final[float] = 1.0e150
 # Upper bound on any single mesh rung; floors (15/51) are policy-specific.
 MAX_MESH_INTERVALS: Final[int] = 10_000
+# Policy-scale cap on any single rung's iterations and on the cumulative
+# iteration count carried by a handoff bundle (#16972); the cumulative
+# budget gate (policy.max_total_iterations) is stricter still.
+MAX_ITERATIONS: Final[int] = 3000
 _MAX_CONTAINER_DEPTH: Final[int] = 8
 
 
@@ -173,7 +177,7 @@ class MeshContinuationPolicy:
         _req(all(s[k] < s[k + 1] for k in range(len(s) - 1)), "non-inc")
         _set(self, "mesh_intervals", s)
         n_it = _int(self.max_total_iterations, "max_total_iterations")
-        _req(0 < n_it <= 3000, "max_total_iterations")
+        _req(0 < n_it <= MAX_ITERATIONS, "max_total_iterations")
         _set(self, "max_total_iterations", n_it)
         _f64_rng(self, "max_total_wall_clock_s", 0.0, 3600.0)
         _f64_rng(self, "max_constraint_violation", 0.0, 1e-4)
@@ -226,7 +230,7 @@ class MeshRungReceipt:
         st = self.solver_status
         _req(isinstance(st, str) and bool(st.strip()), "bad solver_status")
         it = _int(self.iterations, "iterations")
-        _req(it >= 0, "iterations >= 0")
+        _req(0 <= it <= MAX_ITERATIONS, "iterations 0..3000")
         _set(self, "iterations", it)
         _f64_rng(self, "scaled_constraint_violation", 0.0, inc=True)
         _f64_rng(self, "residual_peak_force_n", 0.0, inc=True)
@@ -341,7 +345,7 @@ class Stage2HandoffBundle:
         bar = _f64_arr(self.barbell_pos_z_up_m, "barbell_pos_z_up_m", shape=(n + 1, 3))
         _set(self, "barbell_pos_z_up_m", bar)
         it = _int(self.cumulative_iterations, "cumulative_iterations")
-        _req(it >= 0, "cumulative_iterations >= 0")
+        _req(0 <= it <= MAX_ITERATIONS, "cumulative_iterations 0..3000")
         _set(self, "cumulative_iterations", it)
         _f64_rng(self, "cumulative_wall_clock_s", 0.0, inc=True)
         meta = (self.frame_id, self.units, self.manuscript_label)
