@@ -252,3 +252,31 @@ def test_ac06_ast_purity_no_assert_no_print() -> None:
         and n.func.id == "print"
     ]
     assert not asserts and not prints, f"asserts={len(asserts)}, prints={len(prints)}"
+
+
+def test_ac01_current_knots_outside_envelope_fail_closed() -> None:
+    curr = np.array([10.0, 10.0])
+    env = _bounds(np.full(2, -3.0), np.full(2, 3.0), 1.0)
+    with pytest.raises(ShowC3TrustRegionError, match="inside the envelope"):
+        evaluate_trust_region_step(
+            curr, 10.0, 5.0, 5.0, np.zeros(2), env, TrustRegionConfig()
+        )
+    tgt = ImpactTargetSpec(0.9, -0.9, 0.8, 47.5)
+    env4 = _bounds(np.full(4, -3.0), np.full(4, 3.0), 1.0)
+    with pytest.raises(ShowC3TrustRegionError, match="inside the envelope"):
+        run_reduced_model_determinism_gate(np.full(4, 10.0), env4, tgt, seed=0)
+
+
+@pytest.mark.parametrize("magnitude", [1.0e200, 1.0e308])
+def test_ac01_huge_finite_delta_projects_onto_the_ball(magnitude: float) -> None:
+    env = _bounds(np.full(4, -3.0), np.full(4, 3.0), 1.0)
+    cand, step_norm, _ = apply_spline_torque_perturbation(
+        np.zeros(4), np.full(4, magnitude), env
+    )
+    assert np.allclose(cand, 0.5, atol=1e-12) and step_norm == pytest.approx(1.0)
+
+
+def test_ac05_gate_rejects_non_bounds_object() -> None:
+    tgt = ImpactTargetSpec(0.0, 0.0, 0.0, 46.5)
+    with pytest.raises(ShowC3TrustRegionError, match="bounds"):
+        run_reduced_model_determinism_gate(np.zeros(4), None, tgt, 0)  # type: ignore[arg-type]

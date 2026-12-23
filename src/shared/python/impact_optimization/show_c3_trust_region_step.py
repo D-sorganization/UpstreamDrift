@@ -19,11 +19,17 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, require
+from src.shared.python.impact_optimization.trajectory_optimiser import ImpactTolerance
+from src.shared.python.impact_optimization.trust_region_acceptance import (
+    box_bound_bindings,
+    trust_region_binding,
+)
 
 DECOMPOSITION_CONTRACT_14497 = "ztcf_drift_zvcf_control_14497"
-FACE_ATOL_CEILING_DEG = 0.5
-PATH_ATOL_CEILING_DEG = 1.5
-AOA_ATOL_CEILING_DEG = 1.0
+_CANONICAL = ImpactTolerance()
+FACE_ATOL_CEILING_DEG = _CANONICAL.face_deg
+PATH_ATOL_CEILING_DEG = _CANONICAL.path_deg
+AOA_ATOL_CEILING_DEG = _CANONICAL.aoa_deg
 SPEED_ATOL_CEILING_MPS = 0.5
 _N_DIM = 4
 #: Fixed stop threshold, five orders of magnitude inside the face ceiling; it
@@ -252,19 +258,34 @@ def _collect_binding_constraints(
     theta_nm: np.ndarray, step_norm_nm: float, bounds: SplineTorqueBounds, tol_nm: float
 ) -> tuple[BindingConstraint, ...]:
     """Deterministically sorted constraints the candidate sits within tol of."""
+    lo, hi = bounds.tau_min_nm, bounds.tau_max_nm
     hits: list[BindingConstraint] = []
-    for i in range(theta_nm.size):
-        lower_clear = float(theta_nm[i] - bounds.tau_min_nm[i])
-        upper_clear = float(bounds.tau_max_nm[i] - theta_nm[i])
-        if abs(lower_clear) <= tol_nm:
-            hits.append(BindingConstraint(i, "lower", max(0.0, lower_clear)))
-        if abs(upper_clear) <= tol_nm:
-            hits.append(BindingConstraint(i, "upper", max(0.0, upper_clear)))
-    if step_norm_nm >= bounds.trust_radius_nm - tol_nm:
+    for side, i in box_bound_bindings(theta_nm, lo, hi, tol_nm):
+        edge = lo[i] if side == "lower" else hi[i]
+        hits.append(BindingConstraint(i, side, float(abs(theta_nm[i] - edge))))
+    if trust_region_binding(step_norm_nm, bounds.trust_radius_nm, tol_nm):
         slack = max(0.0, bounds.trust_radius_nm - step_norm_nm)
         hits.append(BindingConstraint(-1, "trust_radius", slack))
     hits.sort(key=lambda b: (b.index, b.side))
     return tuple(hits)
+
+
+def _require_inside_envelope(theta_nm: np.ndarray, bounds: SplineTorqueBounds) -> None:
+    """Clipping an outside start would move farther than the trust radius."""
+    inside = (theta_nm >= bounds.tau_min_nm) & (theta_nm <= bounds.tau_max_nm)
+    _guard(bool(np.all(inside)), "current knots must lie inside the envelope")
+
+
+def _ball_project(delta_nm: np.ndarray, radius_nm: float) -> np.ndarray:
+    """Project onto the l2 ball, scaling by the peak so huge deltas cannot overflow."""
+    peak = float(np.max(np.abs(delta_nm)))
+    if peak == 0.0:
+        return delta_nm
+    unit = delta_nm / peak
+    unit_norm = float(np.linalg.norm(unit))
+    if peak * unit_norm <= radius_nm:
+        return delta_nm
+    return unit * (radius_nm / unit_norm)
 
 
 def _project_and_clip(
@@ -277,9 +298,8 @@ def _project_and_clip(
     _require_type("bounds", bounds, SplineTorqueBounds)
     curr = _f64_1d("theta_curr_nm", theta_nm)
     delta = _f64_1d("delta_theta_nm", delta_nm, size=curr.size)
-    radius = bounds.trust_radius_nm
-    norm = float(np.linalg.norm(delta))
-    scaled: np.ndarray = delta * (radius / norm) if norm > radius else delta
+    _require_inside_envelope(curr, bounds)
+    scaled = _ball_project(delta, bounds.trust_radius_nm)
     cand = np.clip(curr + scaled, bounds.tau_min_nm, bounds.tau_max_nm)
     cand.setflags(write=False)
     step_norm = float(np.linalg.norm(cand - curr))
@@ -433,7 +453,9 @@ def run_reduced_model_determinism_gate(
     sd = _strict_int("seed", seed, minimum=0)
     it_max = _strict_int("max_iterations", max_iterations, minimum=1)
     _require_type("target", target, ImpactTargetSpec)
+    _require_type("bounds", bounds, SplineTorqueBounds)
     _guard(bounds.tau_min_nm.size == _N_DIM, "reduced model needs 4-D bounds")
+    _require_inside_envelope(theta, bounds)
     rng = np.random.Generator(np.random.PCG64(sd))
     config = TrustRegionConfig()
     vals = (target.face_deg, target.path_deg, target.aoa_deg, target.matched_speed_mps)
