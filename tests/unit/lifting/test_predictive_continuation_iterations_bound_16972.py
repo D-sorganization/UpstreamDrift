@@ -80,6 +80,9 @@ def test_receipt_iterations_at_bound_pass(good: Any) -> None:
         object(),
         [10],
         {"iterations": 10},
+        np.timedelta64(5),
+        np.timedelta64(5, "ns"),
+        np.timedelta64(5, "h"),
     ],
 )
 def test_receipt_iterations_out_of_contract_rejected_typed(bad: Any) -> None:
@@ -88,7 +91,19 @@ def test_receipt_iterations_out_of_contract_rejected_typed(bad: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", [3001, 10**400, -1, True, np.bool_(True), 1.5, "10", None]
+    "bad",
+    [
+        3001,
+        10**400,
+        -1,
+        True,
+        np.bool_(True),
+        1.5,
+        "10",
+        None,
+        np.timedelta64(5, "ns"),
+        np.timedelta64(5, "h"),
+    ],
 )
 def test_cumulative_iterations_over_bound_rejected_typed(bad: Any) -> None:
     bundle = _bundle()

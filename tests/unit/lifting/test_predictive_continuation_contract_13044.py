@@ -7,7 +7,7 @@ import json
 import types
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast, overload
+from typing import Any, Literal, cast, overload
 
 import numpy as np
 import pytest
@@ -662,5 +662,101 @@ def test_tv22_property_forged_bundle_never_raises_in_verify() -> None:
     for name in cast(Any, Stage2HandoffBundle).__dataclass_fields__:
         if name != "activation_seed":
             object.__setattr__(forged, name, getattr(honest, name))
+    assert verify_handoff_seal(forged) is False
+    assert verify_handoff_seal(honest) is True
+
+
+def test_tv23_flipping_property_records_cannot_change_ledger_verdict() -> None:
+    """A getter that flips after validation cannot widen the budget or forge Optimal."""
+
+    class FlipPolicy(MeshContinuationPolicy):
+        _reads: int
+
+        def __init__(self) -> None:
+            object.__setattr__(self, "_reads", 0)
+
+        @property
+        def max_total_iterations(self) -> int:
+            object.__setattr__(self, "_reads", int(cast(Any, self._reads)) + 1)
+            return 2500 if int(cast(Any, self._reads)) == 1 else 10**9
+
+        @max_total_iterations.setter
+        def max_total_iterations(self, value: int) -> None:
+            object.__setattr__(self, "_stored_iterations", value)
+
+    policy = cast(MeshContinuationPolicy, object.__new__(FlipPolicy))
+    object.__setattr__(policy, "_reads", 0)
+    for name in cast(Any, MeshContinuationPolicy).__dataclass_fields__:
+        if name != "max_total_iterations":
+            object.__setattr__(policy, name, getattr(_valid_policy(), name))
+    object.__setattr__(policy, "max_total_iterations", 2500)
+    over_budget = MeshRungReceipt(51, True, "Optimal", 3000, 0.0, 0.0, 0.0, 1.0)
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger((over_budget,), policy=policy)
+
+    class FlipRung(MeshRungReceipt):
+        _reads: int
+
+        def __init__(self) -> None:
+            object.__setattr__(self, "_reads", 0)
+
+        @property
+        def solver_status(self) -> str:
+            object.__setattr__(self, "_reads", int(cast(Any, self._reads)) + 1)
+            return "Failed" if int(cast(Any, self._reads)) == 1 else "Optimal"
+
+        @solver_status.setter
+        def solver_status(self, value: str) -> None:
+            object.__setattr__(self, "_stored_status", value)
+
+    rung = cast(MeshRungReceipt, object.__new__(FlipRung))
+    object.__setattr__(rung, "_reads", 0)
+    good = MeshRungReceipt(51, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0)
+    for name in cast(Any, MeshRungReceipt).__dataclass_fields__:
+        if name != "solver_status":
+            object.__setattr__(rung, name, getattr(good, name))
+    object.__setattr__(rung, "solver_status", "Failed")
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger((rung,), policy=_valid_policy())
+
+
+def test_tv24_flipping_property_bundle_cannot_forge_seal_verification() -> None:
+    """verify_handoff_seal judges one snapshot, not a sequence of flipped reads."""
+    honest = _single_joint_bundle(0.5)
+
+    class FlipBundle(Stage2HandoffBundle):
+        _reads: int
+
+        def __init__(self) -> None:
+            object.__setattr__(self, "_reads", 0)
+
+        @property
+        def frame_id(self) -> Literal["z_up_rh"]:
+            object.__setattr__(self, "_reads", int(cast(Any, self._reads)) + 1)
+            flipped = "z_up_rh" if int(cast(Any, self._reads)) == 1 else "y_up_rh"
+            return cast(Literal["z_up_rh"], flipped)
+
+        @frame_id.setter
+        def frame_id(self, value: str) -> None:
+            object.__setattr__(self, "_stored_frame", value)
+
+    from src.shared.python.lifting.predictive_continuation_contract import (
+        _seal_payload,
+        _seal_sha256,
+    )
+
+    forged = cast(Stage2HandoffBundle, object.__new__(FlipBundle))
+    object.__setattr__(forged, "_reads", 0)
+    for name in cast(Any, Stage2HandoffBundle).__dataclass_fields__:
+        if name != "frame_id":
+            object.__setattr__(forged, name, getattr(honest, name))
+    object.__setattr__(forged, "frame_id", "z_up_rh")
+    forged_kw = {
+        name: getattr(honest, name)
+        for name in cast(Any, Stage2HandoffBundle).__dataclass_fields__
+        if name != "frame_id"
+    }
+    forged_kw["frame_id"] = "y_up_rh"
+    object.__setattr__(forged, "handoff_sha256", _seal_sha256(_seal_payload(forged_kw)))
     assert verify_handoff_seal(forged) is False
     assert verify_handoff_seal(honest) is True
