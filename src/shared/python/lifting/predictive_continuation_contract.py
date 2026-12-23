@@ -224,6 +224,12 @@ class MeshRungReceipt:
         _f64_rng(self, "wall_clock_s", 0.0, inc=True)
 
 
+def _require_valid_rung(rung: object) -> None:
+    """Admit only a rung whose bounds were established by ``__post_init__``."""
+    _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
+    MeshRungReceipt.__post_init__(cast(MeshRungReceipt, rung))
+
+
 @dataclass(frozen=True, slots=True)
 class Stage1ConvergedTrajectory:
     """Validated Stage-1 torque-driven trajectory ready for Stage-2 seeding."""
@@ -242,7 +248,8 @@ class Stage1ConvergedTrajectory:
     def __post_init__(self) -> None:
         _req(isinstance(self.rungs, Sequence) and len(self.rungs) >= 1, "rungs")
         rt = tuple(self.rungs)
-        _req(all(isinstance(r, MeshRungReceipt) for r in rt), "bad rung")
+        for r in rt:
+            _require_valid_rung(r)
         _set(self, "rungs", rt)
         _req(self.source_frame in ("y_up_rh", "z_up_rh"), "bad source_frame")
         t = _f64_arr(self.time_s, "time_s", ndim=1)
@@ -433,7 +440,7 @@ def validate_continuation_ledger(
     _require_valid_policy(policy)
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
     for idx, rung in enumerate(rungs):
-        _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
+        _require_valid_rung(rung)
         _req(rung.mesh_intervals in policy.mesh_intervals, "rung not in pol")
         if idx > 0:
             _req(rungs[idx - 1].mesh_intervals < rung.mesh_intervals, "non-inc")

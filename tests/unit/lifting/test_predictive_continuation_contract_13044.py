@@ -410,3 +410,52 @@ def test_tv16_subclass_that_skips_post_init_cannot_widen_the_gates() -> None:
         MeshRungReceipt(51, True, "Optimal", 50, 1e-6, 1.0, 1.0, 1.0),
     )
     assert validate_continuation_ledger(rungs, policy=honest) == (90, 2.0)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"iterations": -1000},
+        {"iterations": True},
+        {"residual_peak_force_n": -999.0},
+        {"residual_peak_moment_nm": float("inf")},
+        {"wall_clock_s": float("nan")},
+        {"scaled_constraint_violation": "0.0"},
+    ],
+)
+def test_tv17_forged_rung_subclass_cannot_pass_the_ledger_gate(
+    overrides: dict[str, Any],
+) -> None:
+    """Gate verifiers recompute verdicts: rung bounds are re-established at the gate."""
+
+    class UnvalidatedRung(MeshRungReceipt):
+        def __post_init__(self) -> None:
+            """Skip the inherited bound establishment on purpose."""
+
+    fields: dict[str, Any] = {
+        "mesh_intervals": 51,
+        "converged": True,
+        "solver_status": "Optimal",
+        "iterations": 10,
+        "scaled_constraint_violation": 0.0,
+        "residual_peak_force_n": 1.0,
+        "residual_peak_moment_nm": 1.0,
+        "wall_clock_s": 1.0,
+    }
+    fields.update(overrides)
+    forged = UnvalidatedRung(**fields)
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger((forged,), policy=_valid_policy())
+
+    # Control: a subclass carrying honestly-valid values stays usable.
+    honest = UnvalidatedRung(
+        mesh_intervals=51,
+        converged=True,
+        solver_status="Optimal",
+        iterations=10,
+        scaled_constraint_violation=0.0,
+        residual_peak_force_n=1.0,
+        residual_peak_moment_nm=1.0,
+        wall_clock_s=1.0,
+    )
+    assert validate_continuation_ledger((honest,), policy=_valid_policy()) == (10, 1.0)
