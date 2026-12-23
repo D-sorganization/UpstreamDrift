@@ -360,6 +360,25 @@ def test_registry_refuses_duplicate_rigs_and_unknown_rigs() -> None:
         _registry().for_rig("rig-elsewhere")
 
 
+@pytest.mark.parametrize("field", ("rig_id", "session_id"))
+@pytest.mark.parametrize(
+    "value", ("h36m-rig-session", "H36M_session", "human3.6m-session")
+)
+def test_receipt_rig_and_session_ids_naming_a_benchmark_are_refused(
+    field: str, value: str
+) -> None:
+    """rig_id and session_id are screened, not only checked non-empty (#17122)."""
+    receipt = dataclasses.replace(_receipt(), **{field: value})
+    with pytest.raises(PublicationContractError, match="restricted"):
+        _publish(_joints(), receipt, _registry())
+
+
+def test_registered_rig_id_naming_a_benchmark_is_refused() -> None:
+    """A rig whose own id names a restricted source cannot be declared (#17122)."""
+    with pytest.raises(RestrictedCaptureIdentifierError, match="restricted"):
+        RigRegistration("amass-rig", CAM_IDS)
+
+
 def test_restricted_identifier_screening_normalises_case_and_punctuation() -> None:
     """Every spelling of a restricted dataset is refused, clean ids pass."""
     from src.motion_capture.reconstruct.acquisition_receipt import (
