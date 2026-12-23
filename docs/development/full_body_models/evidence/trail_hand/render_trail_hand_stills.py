@@ -43,6 +43,7 @@ def _posed(case: str) -> tuple[list, dict[str, float]]:
 
 
 def main() -> int:
+    """Draw each view's before and after stills and record their measures."""
     cfg = stills.load_stills_settings()
     out = ROOT / cfg["output_dir"]
     with ProcessPoolExecutor(max_workers=len(stills.CASES)) as pool:
