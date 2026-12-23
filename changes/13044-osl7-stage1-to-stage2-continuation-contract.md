@@ -1,9 +1,6 @@
 ---
 issue: 13044
 summary: "OSL-7 Stage-1 to Stage-2 continuation contract: coarse-to-fine mesh schedule, fail-closed run budget and Stage-1 convergence gate, proper SO(3) y-up to z-up conversion, deterministic torque-to-muscle seed transfer, and an exploratory-locked RFC-8259 handoff seal"
-dl_state: "in_review"
-next_step: "Review and merge; the Stage-2 solve remains a separate PR."
-branch: "gemini/predictive-continuation-contract-13044"
 ---
 
 Lane note: the fragment keeps the SPEC.md change log out of the merge path
