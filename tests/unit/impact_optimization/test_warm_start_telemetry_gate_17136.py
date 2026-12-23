@@ -171,6 +171,40 @@ def test_d2_a_resealed_binding_margin_must_be_binding() -> None:
     assert verify_telemetry_receipt_sha256(forged) is False
 
 
+def test_d2_a_resealed_exhausted_stop_needs_in_tolerance_clearances() -> None:
+    report = _report(*_ladder(100.0))
+    assert report.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+    violated = BindingJointMargin(
+        constraint_kind="joint_rom",
+        joint_name="lumbar_rot",
+        bound_side="upper",
+        min_clearance=-0.5,
+        is_binding=True,
+    )
+    forged = _resealed(report, stopping_binding_joints=(violated,))
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
+def test_d2_a_resealed_exhausted_stop_without_steps_names_no_joints() -> None:
+    report = _report(*_ladder(100.0))
+    assert report.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+    in_tolerance = BindingJointMargin(
+        constraint_kind="actuator_torque",
+        joint_name="lead_wrist",
+        bound_side="upper",
+        min_clearance=5e-5,
+        is_binding=True,
+    )
+    forged = _resealed(
+        report,
+        accepted_steps=(),
+        max_feasible_speed_mps=None,
+        max_feasible_speed_mph=None,
+        stopping_binding_joints=(in_tolerance,),
+    )
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
 def test_d2_a_resealed_reached_report_may_not_name_stopping_joints() -> None:
     report = _report(*_ladder(100.0, 125.0))
     stray = BindingJointMargin(

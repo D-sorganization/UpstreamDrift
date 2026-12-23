@@ -548,9 +548,9 @@ def _verdict_fault(r: StepScheduleTelemetryReport) -> str | None:
     """Return the first gate verdict the stored telemetry contradicts.
 
     Verification recomputes every verdict the gate stamped from the criteria
-    the receipt also seals, so a report cannot pass merely by resealing. The
-    impact errors, clearances and deviation norms stay attested: the receipt
-    carries the verdict, not the candidate kinematics behind it.
+    the receipt also seals, so a report cannot pass merely by resealing its
+    verdict fields. The sealed criteria and attested columns stay
+    attacker-controlled; only their internal consistency is checked.
     """
     tols, steps = r.tolerances, r.accepted_steps
     for s in steps:
@@ -593,8 +593,13 @@ def _verdict_fault(r: StepScheduleTelemetryReport) -> str | None:
     elif r.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET":
         if steps and not steps[-1].target_speed_mps < _MAX_MPS - 1e-9:
             return "exhausted schedule still holds a 125 mph rung"
+        if any(
+            m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
+            for m in r.stopping_binding_joints
+        ) or (not steps and r.stopping_binding_joints):
+            return "exhausted stop names a violated or distant joint"
     elif any(
-        not 0.0 <= m.min_clearance <= tols.binding_tol
+        m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
         for m in r.stopping_binding_joints
     ):
         return "impact/speed stop names a violated or distant joint"
