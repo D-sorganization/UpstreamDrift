@@ -162,6 +162,8 @@ def test_tv10_resealed_rewritten_receipt_rejected_against_the_chains() -> None:
         "Rigid  Shaft",
         "RigidShaft",
         "Rigid Shaft_1",
+        "RigidShaft1",
+        "RigidShaft12",
     ],
 )
 def test_tv11_every_rigid_shaft_name_variant_fails_closed(native_name: str) -> None:

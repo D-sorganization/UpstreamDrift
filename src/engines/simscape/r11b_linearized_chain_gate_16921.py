@@ -78,7 +78,7 @@ def normalise_native_body_name(name: str) -> str:
     tokens = [tok for tok in re.split(r"[^0-9a-z]+", name.casefold()) if tok]
     if len(tokens) > 1 and tokens[-1].isdigit():
         tokens.pop()
-    return "".join(tokens)
+    return re.sub(r"\d+$", "", "".join(tokens))
 
 
 def _hygiene_float(value: Any, field: str, bounds: tuple | None = None) -> float:
