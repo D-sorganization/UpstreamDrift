@@ -36,10 +36,17 @@ linearly interpolated at the union of their sample times and impact.
 Between knots the joint and translation errors are linear, so their norms
 reach a maximum at an endpoint; the pelvis rotation error is sampled at the
 knots. The configured bands are 0.20 rad for the largest absolute joint
-error after the six root coordinates, 0.10 m for the Euclidean pelvis
+error over the actuated joints, 0.10 m for the Euclidean pelvis
 translation error and 0.20 rad for the pelvis rotation error, the geodesic
 angle between the two pelvis orientations. Missing impact yields a null window. An impact
 outside either trajectory is invalid.
+
+Passive coordinates (a flexible shaft, listed in `shaft_coordinates`) have no
+actuator, so the controller cannot track them and their bend is a result of
+the run. They are left out of the joint band. `passive_max_abs_rad` reports
+their largest departure from the target beside each joint error, and is null
+for a rigid model. It has no limit and does not affect the verdict: check it
+before using the shaft deflection.
 
 `closure_residual_m` is the largest hand-on-club pose drift that one step
 left before the integrator projected it away; it is not the gap in the shown
