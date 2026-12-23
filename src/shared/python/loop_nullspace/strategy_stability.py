@@ -122,13 +122,13 @@ class PriorRanking:
     @property
     def prior_independent(self) -> tuple[ArmResult, ...]:
         """Attempted arms that never saw the priors, one per label."""
-        arms = {
-            row.arm.label: row.arm
-            for rep in self.reports.values()
-            for row in rep.rows
-            if row.arm.prior_independent and row.arm.status.attempted
+        rows = (row for rep in self.reports.values() for row in rep.rows)
+        fixed = {
+            arm.label: arm
+            for arm in (row.arm for row in rows)
+            if arm.prior_independent and arm.status.attempted
         }
-        return tuple(arms.values())
+        return tuple(fixed.values())
 
     @property
     def membership_changes(self) -> tuple[MembershipChange, ...]:
