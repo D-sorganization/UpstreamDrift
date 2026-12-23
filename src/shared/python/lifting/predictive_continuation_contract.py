@@ -73,6 +73,13 @@ def _req_not_duration(val: Any, name: str) -> None:
     _req(not isinstance(val, np.timedelta64), f"{name}: timedelta64 rejected")
 
 
+def _req_str_in(val: Any, allowed: tuple[str, ...], name: str) -> str:
+    # ``isinstance`` first: membership on an ndarray raises raw ``ValueError``
+    # (ambiguous truth value) instead of the typed contract error.
+    _req(isinstance(val, str) and val in allowed, name)
+    return cast(str, val)
+
+
 def _int(val: Any, name: str) -> int:
     _req_not_duration(val, name)
     _req(not isinstance(val, (bool, np.bool_)), f"{name} bool")
@@ -116,6 +123,10 @@ def _check_container(val: Any, name: str) -> None:
             nxt = active | {id(node)}
             stack.extend((item, depth + 1, nxt) for item in node)
         elif isinstance(node, np.ndarray):
+            _req(
+                not isinstance(node, np.ma.MaskedArray),
+                f"{name}: masked array rejected",
+            )
             _req(node.dtype != np.bool_, f"{name}: bool dtype")
             _req(node.dtype.kind != "m", f"{name}: timedelta64 dtype rejected")
             if node.dtype == object:
@@ -286,16 +297,19 @@ class Stage1ConvergedTrajectory:
         _req(isinstance(self.rungs, Sequence) and len(self.rungs) >= 1, "rungs")
         rt = tuple(_require_valid_rung(r) for r in tuple(self.rungs))
         _set(self, "rungs", rt)
-        _req(self.source_frame in ("y_up_rh", "z_up_rh"), "bad source_frame")
+        _req_str_in(self.source_frame, ("y_up_rh", "z_up_rh"), "bad source_frame")
         t = _f64_arr(self.time_s, "time_s", ndim=1)
         _req(t.shape[0] >= 2 and bool(np.all(np.diff(t) > 0.0)), "bad time_s")
         _req(t.shape[0] == rt[-1].mesh_intervals + 1, "time_s != N1+1")
         q = _f64_arr(self.q_rad, "q_rad", ndim=2)
         _req(q.shape[0] == t.shape[0] and q.shape[1] >= 1, "bad q_rad")
+        _req_str_in(
+            self.coordinate_semantics,
+            ("z_up_native", "intrinsic_joints_only", "spatial_root_6dof_prefix"),
+            "bad coordinate_semantics",
+        )
         _req(
-            self.coordinate_semantics
-            in ("z_up_native", "intrinsic_joints_only", "spatial_root_6dof_prefix")
-            and not (
+            not (
                 self.source_frame == "y_up_rh"
                 and self.coordinate_semantics == "z_up_native"
             ),
@@ -369,8 +383,15 @@ class Stage2HandoffBundle:
         _req(it >= 0, "cumulative_iterations >= 0")
         _set(self, "cumulative_iterations", it)
         _f64_rng(self, "cumulative_wall_clock_s", 0.0, inc=True)
-        meta = (self.frame_id, self.units, self.manuscript_label)
-        _req(meta == ("z_up_rh", "SI", "exploratory"), "exploratory lock")
+        _req(
+            isinstance(self.frame_id, str)
+            and self.frame_id == "z_up_rh"
+            and isinstance(self.units, str)
+            and self.units == "SI"
+            and isinstance(self.manuscript_label, str)
+            and self.manuscript_label == "exploratory",
+            "exploratory lock",
+        )
         cmp_unset = self.stage2_objective is None
         _req(cmp_unset and self.tracked_comparison_rmse_rad is None, "exploratory lock")
         _req(isinstance(self.handoff_sha256, str), "handoff_sha256 not str")
@@ -450,7 +471,7 @@ def convert_kinematics_y_up_to_z_up(
     vectors: np.ndarray, *, source_frame: Literal["y_up_rh", "z_up_rh"] = "y_up_rh"
 ) -> np.ndarray:
     """Convert spatial 3-vectors from ISB ``y_up_rh`` to canonical ``z_up_rh``."""
-    _req(source_frame in ("y_up_rh", "z_up_rh"), "bad source_frame")
+    _req_str_in(source_frame, ("y_up_rh", "z_up_rh"), "bad source_frame")
     arr = _f64_arr(vectors, "vectors")
     _req(arr.ndim in (1, 2) and arr.shape[-1] == 3 and arr.size > 0, "shape")
     _req(
@@ -698,8 +719,15 @@ def build_stage2_initial_guess(
         actuated_rows=inp.actuated_rows,
         policy=inp.policy,
     )
+    _muscle_torque = act @ gain.T
+    _closure_scale = (
+        float(max(np.max(np.abs(seed.tau_nm)), np.max(np.abs(_muscle_torque))))
+        if seed.tau_nm.size
+        else 0.0
+    )
+    _closure_err = float(np.max(np.abs(_muscle_torque + res - seed.tau_nm)))
     _ens(
-        bool(np.allclose(act @ gain.T + res, seed.tau_nm, rtol=1e-11, atol=1e-9)),
+        _closure_err <= 1e-11 * _closure_scale,
         "Stage-2 torque decomposition closure failed",
     )
     for arr in (act, exc, res):

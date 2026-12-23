@@ -384,3 +384,51 @@ def test_timedelta64_policy_scalar_is_refused_typed(field: str) -> None:
 def test_timedelta64_array_input_is_refused_typed(vectors: object) -> None:
     with pytest.raises(ContinuationContractError, match="timedelta64"):
         convert_kinematics_y_up_to_z_up(cast(Any, vectors))
+
+
+# Wrong-typed string fields must fail closed typed, never raise raw
+# ``ValueError`` from an ndarray truth-value or accept a non-str.
+_BAD_STRINGS: list[Any] = [
+    np.array(["y_up_rh", "z_up_rh"]),
+    np.array("y_up_rh"),
+    True,
+    1,
+    1.5,
+    b"y_up_rh",
+    ["y_up_rh"],
+]
+
+
+@pytest.mark.parametrize("bad", _BAD_STRINGS)
+def test_wrong_typed_source_frame_is_refused_typed(bad: Any) -> None:
+    with pytest.raises(ContinuationContractError, match="bad source_frame"):
+        _valid_stage1(source_frame=bad)
+    with pytest.raises(ContinuationContractError, match="bad source_frame"):
+        convert_kinematics_y_up_to_z_up(np.zeros((1, 3)), source_frame=bad)
+
+
+@pytest.mark.parametrize("bad", _BAD_STRINGS)
+def test_wrong_typed_coordinate_semantics_is_refused_typed(bad: Any) -> None:
+    with pytest.raises(ContinuationContractError):
+        _valid_stage1(coordinate_semantics=bad)
+
+
+@pytest.mark.parametrize("field", ["frame_id", "units", "manuscript_label"])
+def test_wrong_typed_bundle_meta_is_refused_typed(field: str) -> None:
+    bundle = _build(
+        _valid_stage1(tau_scale=5.0),
+        np.array([[0.05, -0.05], [0.04, 0.06]]),
+        np.array([1000.0, 1000.0]),
+    )
+    with pytest.raises(ContinuationContractError):
+        replace(bundle, **{field: np.array(["z_up_rh", "SI"])})
+
+
+def test_masked_array_input_is_refused_typed_not_silently_unmasked() -> None:
+    masked = np.ma.array([[1.0, 2.0, 3.0]], mask=[[True, False, False]])
+    with pytest.raises(ContinuationContractError, match="masked"):
+        convert_kinematics_y_up_to_z_up(cast(Any, masked))
+    with pytest.raises(ContinuationContractError, match="masked"):
+        _valid_stage1(q_rad=np.ma.array(np.zeros((32, 2)), mask=False))
+    with pytest.raises(ContinuationContractError, match="masked"):
+        _valid_stage1(tau_nm=np.ma.masked_array(np.zeros((32, 2)), mask=False))
