@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any, overload
 
 import numpy as np
+import numpy.typing as npt
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,6 +49,7 @@ from src.shared.python.pose_estimation.registry import (
 )
 
 logger = logging.getLogger(__name__)
+FloatArray = npt.NDArray[np.float64]
 
 router = APIRouter(prefix="/tools/motion-capture", tags=["motion-capture"])
 
@@ -670,10 +672,10 @@ def solve_keypoint_ik_seed(request: KeypointIkRequest) -> KeypointIkResponse:
 
 
 @overload
-def _rectangular(rows: list[Any], name: str) -> np.ndarray: ...
+def _rectangular(rows: list[Any], name: str) -> FloatArray: ...
 @overload
-def _rectangular(rows: list[Any] | None, name: str) -> np.ndarray | None: ...
-def _rectangular(rows: list[Any] | None, name: str) -> np.ndarray | None:
+def _rectangular(rows: list[Any] | None, name: str) -> FloatArray | None: ...
+def _rectangular(rows: list[Any] | None, name: str) -> FloatArray | None:
     """Float array of nested ``rows`` (``None`` leaves become NaN)."""
     if rows is None:
         return None
