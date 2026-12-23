@@ -203,9 +203,10 @@ def _same_distribution(left: _Run, right: _Run) -> bool:
     if _distribution_identity(left) != _distribution_identity(right):
         return False
     # Couplers extracted from two different models are never one common law.
+    receipt = left.receipt
     return (
         left.arm.base_model == right.arm.base_model
-        or left.receipt.request.get("coupling_law_id") is not None
+        or receipt.request.get("coupling_law_id") is not None
     )
 
 
