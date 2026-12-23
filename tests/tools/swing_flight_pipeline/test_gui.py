@@ -11,7 +11,7 @@ import math
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -152,6 +152,26 @@ def test_widget_constructs_with_defaults(widget):
     assert widget._mass_spin.value() == pytest.approx(0.200)
     assert widget._engine_combo.currentText() == "manual"
     assert widget._result is None
+
+
+@pytest.mark.parametrize("system", [UnitSystem.METRIC, UnitSystem.IMPERIAL])
+def test_default_inputs_come_from_swing_state_config(system, monkeypatch):
+    """The GUI must not keep its own copy of the defaults (#17119)."""
+    from src.tools.swing_flight_pipeline import gui
+
+    defaults = gui.SwingStateConfig(
+        clubhead_speed_ms=41.0, loft_deg=12.0, clubhead_mass_kg=0.210
+    )
+    monkeypatch.setattr(gui, "SwingStateConfig", lambda **kw: replace(defaults, **kw))
+    w = SwingFlightWidget(unit_system=system)
+    try:
+        _, config = w._read_provider_and_config()
+        assert config.clubhead_speed_ms == pytest.approx(41.0, abs=0.01)
+        assert w._loft_spin.value() == pytest.approx(12.0)
+        assert config.clubhead_mass_kg == pytest.approx(0.210, abs=0.001)
+    finally:
+        w.cleanup()
+        w.deleteLater()
 
 
 def test_widget_spin_ranges(widget):
