@@ -442,6 +442,9 @@ forward-dynamics matching. Design reference:
 - `face_basis_transfer` (#16719) — `bind_to_surface` (closest surface point as
   barycentric weights) and `transfer_face_basis` (aligned source shape targets
   to a masked `face_fit.FaceBasis` on the canonical head landmarks).
+- `face_embedding` (#16719) — `open_sface_embedder` (hash-pinned OpenCV Zoo SFace
+  on the CPU); its `embed` feeds `face_qc.score_likeness` and its `pin` feeds
+  `face_determinism`.
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,
