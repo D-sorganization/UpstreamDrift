@@ -127,6 +127,27 @@ def test_resealed_bad_field_rejected(field: str, bad: object, match: str) -> Non
     rejects(reseal(**{field: bad}), match)
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [["wave_a", 1], ["wave_b", 1]],
+        "x",
+        None,
+        7,
+    ],
+)
+def test_tampered_non_mapping_wave_counts_is_typed_error(bad: object) -> None:
+    """A post-construction non-mapping census never escapes as a builtin error."""
+    rejects(tamper(honest_receipt(), wave_counts=bad), "wave_counts")
+
+
+def test_non_mapping_wave_counts_rejected_at_construction() -> None:
+    """Construction rejects a rebuilt sequence before it can reach ``.items()``."""
+    census_pairs = [["wave_a", 1], ["wave_b", 1]]
+    with pytest.raises(ReceiptVerificationError, match="wave_counts"):
+        dataclasses.replace(honest_receipt(), wave_counts=census_pairs)  # type: ignore[arg-type]
+
+
 def test_datetime_generated_at_is_typed_error_not_json_crash() -> None:
     instant = datetime(2026, 12, 21, 2, 0, tzinfo=timezone.utc)
     r = tamper(honest_receipt(), generated_at=instant)
