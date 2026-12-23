@@ -8,7 +8,7 @@ import json
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, TypeVar, cast
 
 import numpy as np
 
@@ -185,22 +185,39 @@ class MeshContinuationPolicy:
         _req(f2 <= f1 and m2 <= m1, "residual caps")
 
 
-def _reestablish_bounds(
-    validate: Callable[[Any], None], record: Any, name: str
-) -> None:
-    """Re-run ``validate``; a property-shadowed slot field fails closed, typed."""
-    try:
-        validate(record)
-    except AttributeError:
-        _req(False, f"{name}: field shadowed by a subclass property")
+_T = TypeVar("_T")
 
 
-def _require_valid_policy(policy: object) -> None:
+def _plain_copy(record: Any, cls: type[_T]) -> _T:
+    """Rebuild ``record`` as a plain ``cls`` from its raw slot storage.
+
+    Reads go through the base-class slot descriptors, never attribute access,
+    so a subclass property cannot intercept, flip, or shadow a field between
+    validation and use; construction re-establishes every bound on the copy.
+    A slot that was never populated fails closed with the typed contract error.
+    """
+    values: dict[str, Any] = {}
+    for f in fields(cast(Any, cls)):
+        desc = cls.__dict__.get(f.name)
+        if desc is None or not hasattr(desc, "__get__"):
+            _req(False, f"{cls.__name__}: not a slots field {f.name}")
+            raise ContinuationContractError(
+                "continuation-contract", f"{cls.__name__}: not a slots field {f.name}"
+            )
+        try:
+            values[f.name] = desc.__get__(record, cls)
+        except AttributeError:
+            _req(False, f"{cls.__name__}: missing slot field {f.name}")
+            raise
+    return cls(**values)
+
+
+def _require_valid_policy(policy: object) -> MeshContinuationPolicy:
     """Admit only a policy whose bounds were established by ``__post_init__``."""
     _req(isinstance(policy, MeshContinuationPolicy), "invalid policy")
     # ``isinstance`` proves nothing about the bounds: a subclass may override
-    # ``__post_init__`` and skip them, so the invariants are re-established here.
-    _reestablish_bounds(MeshContinuationPolicy.__post_init__, policy, "policy")
+    # ``__post_init__`` and skip them, so a plain copy is rebuilt and judged.
+    return _plain_copy(policy, MeshContinuationPolicy)
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,10 +251,10 @@ class MeshRungReceipt:
         _f64_rng(self, "wall_clock_s", 0.0, inc=True)
 
 
-def _require_valid_rung(rung: object) -> None:
+def _require_valid_rung(rung: object) -> MeshRungReceipt:
     """Admit only a rung whose bounds were established by ``__post_init__``."""
     _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
-    _reestablish_bounds(MeshRungReceipt.__post_init__, rung, "rung")
+    return _plain_copy(rung, MeshRungReceipt)
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,9 +274,7 @@ class Stage1ConvergedTrajectory:
 
     def __post_init__(self) -> None:
         _req(isinstance(self.rungs, Sequence) and len(self.rungs) >= 1, "rungs")
-        rt = tuple(self.rungs)
-        for r in rt:
-            _require_valid_rung(r)
+        rt = tuple(_require_valid_rung(r) for r in tuple(self.rungs))
         _set(self, "rungs", rt)
         _req(self.source_frame in ("y_up_rh", "z_up_rh"), "bad source_frame")
         t = _f64_arr(self.time_s, "time_s", ndim=1)
@@ -287,10 +302,10 @@ class Stage1ConvergedTrajectory:
             _set(self, attr, _f64_arr(getattr(self, attr), attr, shape=(n_n, cols)))
 
 
-def _require_valid_stage1(stage1: object) -> None:
+def _require_valid_stage1(stage1: object) -> Stage1ConvergedTrajectory:
     """Admit only a Stage-1 trajectory whose bounds were established."""
     _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
-    _reestablish_bounds(Stage1ConvergedTrajectory.__post_init__, stage1, "stage1")
+    return _plain_copy(stage1, Stage1ConvergedTrajectory)
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,10 +416,11 @@ def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
     """Recompute the bundle digest; ``False`` (never raises) when it no longer matches."""
     _req(isinstance(bundle, Stage2HandoffBundle), "not a Stage2HandoffBundle")
     try:
-        # A subclass may skip __post_init__ and carry a recomputed seal over
-        # out-of-bound fields; re-establish the bounds before trusting it.
-        _reestablish_bounds(Stage2HandoffBundle.__post_init__, bundle, "bundle")
-        digest = _seal_sha256(_seal_payload(bundle))
+        # A subclass may skip __post_init__, shadow a field with a flipping
+        # property, or carry a recomputed seal over out-of-bound fields; judge
+        # one plain snapshot rebuilt from raw slot storage, never live reads.
+        snapshot = _plain_copy(bundle, Stage2HandoffBundle)
+        digest = _seal_sha256(_seal_payload(snapshot))
     except (
         ContinuationContractError,
         TypeError,
@@ -415,8 +431,8 @@ def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
         # A tampered field that is non-finite or not JSON-serialisable cannot
         # match the seal written at construction: report a mismatch.
         return False
-    return isinstance(bundle.handoff_sha256, str) and hmac.compare_digest(
-        bundle.handoff_sha256, digest
+    return isinstance(snapshot.handoff_sha256, str) and hmac.compare_digest(
+        snapshot.handoff_sha256, digest
     )
 
 
@@ -456,13 +472,13 @@ def validate_continuation_ledger(
     """Validate continuation rung receipts against budget and convergence gates."""
     _bgt, _cvg = ContinuationBudgetExceededError, StageHandoffConvergenceError
     # Every bound below is read off ``policy``; only a validated policy is admitted.
-    _require_valid_policy(policy)
+    policy = _require_valid_policy(policy)
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
-    # Snapshot once: every read below (validation, sums, final gate) sees the
-    # same rung objects, so a flipping sequence cannot change the verdict.
-    seq = tuple(rungs)
+    # Snapshot once, as plain copies: every read below (schedule, sums, final
+    # gate) sees the same validated values, so a flipping sequence or a
+    # flipping property cannot change the verdict between validation and use.
+    seq = tuple(_require_valid_rung(r) for r in tuple(rungs))
     for idx, rung in enumerate(seq):
-        _require_valid_rung(rung)
         _req(rung.mesh_intervals in policy.mesh_intervals, "rung not in pol")
         if idx > 0:
             _req(seq[idx - 1].mesh_intervals < rung.mesh_intervals, "non-inc")
@@ -516,6 +532,8 @@ class _Stage2Inputs:
     moment_arm_gain_n: np.ndarray
     actuated_rows: slice
     spatial_root: bool
+    stage1: Stage1ConvergedTrajectory
+    policy: MeshContinuationPolicy
 
 
 def _resolve_stage2_inputs(
@@ -527,8 +545,8 @@ def _resolve_stage2_inputs(
     max_isometric_force_n: np.ndarray,
 ) -> _Stage2Inputs:
     """Validate the handoff inputs and derive the actuation gain matrix."""
-    _require_valid_stage1(stage1)
-    _require_valid_policy(policy)
+    stage1 = _require_valid_stage1(stage1)
+    policy = _require_valid_policy(policy)
     tn = _int(target_mesh_intervals, "target_mesh_intervals")
     _req(tn in policy.mesh_intervals and tn >= stage1.rungs[-1].mesh_intervals, "tn")
     it, wl = validate_continuation_ledger(stage1.rungs, policy=policy)
@@ -567,6 +585,8 @@ def _resolve_stage2_inputs(
         moment_arm_gain_n=gain,
         actuated_rows=act_slice,
         spatial_root=spatial,
+        stage1=stage1,
+        policy=policy,
     )
 
 
@@ -652,13 +672,13 @@ def build_stage2_initial_guess(
         max_isometric_force_n=max_isometric_force_n,
     )
     seed = _resample_stage2_seed(
-        stage1,
+        inp.stage1,
         spatial_root=inp.spatial_root,
         mesh_intervals=inp.mesh_intervals,
     )
     gain = inp.moment_arm_gain_n
     a_raw = seed.tau_nm @ np.linalg.pinv(gain).T
-    act = np.clip(a_raw, policy.min_activation, 1.0).astype(np.float64)
+    act = np.clip(a_raw, inp.policy.min_activation, 1.0).astype(np.float64)
     exc = np.array(act, dtype=np.float64, copy=True)
     # Torque the clipped muscles cannot produce is carried by the reserve, never dropped.
     res = np.asarray(seed.tau_nm - act @ gain.T, dtype=np.float64)
@@ -666,7 +686,7 @@ def build_stage2_initial_guess(
         res,
         spatial_root=inp.spatial_root,
         actuated_rows=inp.actuated_rows,
-        policy=policy,
+        policy=inp.policy,
     )
     _ens(
         bool(np.allclose(act @ gain.T + res, seed.tau_nm, rtol=1e-11, atol=1e-9)),
@@ -693,7 +713,7 @@ def build_stage2_initial_guess(
     _ens(b.frame_id == "z_up_rh" and b.units == "SI", "meta")
     _ens(b.manuscript_label == "exploratory", "label")
     _ens(b.stage2_objective is None and b.tracked_comparison_rmse_rad is None, "None")
-    lo = policy.min_activation
+    lo = inp.policy.min_activation
     ok_a = bool(np.all((act >= lo) & (act <= 1.0)))
     ok_e = bool(np.all((exc >= lo) & (exc <= 1.0)))
     _ens(ok_a and ok_e, "bounds")
