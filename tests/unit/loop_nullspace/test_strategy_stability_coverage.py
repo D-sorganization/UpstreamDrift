@@ -147,7 +147,8 @@ def test_a_ranking_with_no_prior_at_all_is_not_stable() -> None:
 
 
 def _section(status: StabilityStatus, unchecked: tuple[str, ...]) -> dict:
-    pair = PairCheck("S1", "S2", -0.2, -0.1, True, status)
+    # the order the served ranking has, else the pair is another ranking's (#17112)
+    pair = PairCheck("S2", "S1", -0.2, -0.1, True, status)
     check = HeldOutCheck("y", (pair,), {"S1": 0.0}, (), unchecked=unchecked)
     return ranking_stability_dict(_prior_ranking(), check)["holdout"]
 
