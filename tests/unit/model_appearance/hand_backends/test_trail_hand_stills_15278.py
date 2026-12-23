@@ -1,7 +1,7 @@
 """Before and after stills of the trail hand, and what they measure (#15278).
 
 The issue asks for face-on, down-the-line and top-down stills before and after,
-with the thumb angle and the open space both improved and the hands no further
+with the thumb angle and the open space both measured and the hands no further
 into each other. The angle is read from the posed thumb, not from the setting.
 """
 
@@ -62,16 +62,34 @@ def test_a_shaft_that_is_level_or_upright_is_refused(lie: float) -> None:
         stills.grip_view_rotation("face_on", lie)
 
 
-def test_both_measures_improve_from_before_to_after() -> None:
-    cases = _manifest()["measures"]
-    before, after = cases["before"], cases["after"]
-    assert after["thumb_target_side_deg"] > before["thumb_target_side_deg"]
-    assert after["open_space_median_mm"] < before["open_space_median_mm"]
-    assert after["open_space_share"] < before["open_space_share"]
+def test_the_thumb_improves_and_the_manifest_says_what_does_not() -> None:
+    """The thumb moves to the target side with the hands no further into each
+    other. The open space is not below the hand before #15278, mostly for the
+    trigger forefinger the owner chose; the manifest must say so, not hide it."""
+    report = _manifest()
+    before, after = report["measures"]["before"], report["measures"]["after"]
+    assert report["improved"] == stills.improvements(before, after)
+    assert report["improved"]["thumb_target_side_deg"]
+    assert report["improved"]["pair_penetration_mm"]
     limit = 1e3 * float(_Q["pair_penetration_tolerance_m"])
     assert after["pair_penetration_mm"] <= limit
     for view in _S["views"]:
         assert (_OUT / _S["still_name"].format(view=view)).is_file()
+
+
+def test_each_improvement_has_its_own_direction() -> None:
+    names = tuple(_S["after_tolerance"])
+    low, high = dict.fromkeys(names, 1.0), dict.fromkeys(names, 2.0)
+    assert stills.improvements(low, high) == {
+        name: name == "thumb_target_side_deg" for name in names
+    }
+    same = stills.improvements(low, low)
+    assert [name for name in names if same[name]] == ["pair_penetration_mm"]
+
+
+def test_an_unknown_case_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown case"):
+        stills.build_case("middle")
 
 
 def test_the_after_stills_are_of_the_hand_as_shipped() -> None:

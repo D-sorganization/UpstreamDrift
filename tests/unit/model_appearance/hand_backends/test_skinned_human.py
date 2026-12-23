@@ -42,6 +42,7 @@ from src.shared.python.model_appearance.hand_backends.qa import (
     pinched_edge_count,
     skinning_defects,
     skinning_residual_m,
+    thumb_azimuth_deg,
     thumb_gaps_m,
     thumb_pinch_m,
 )
@@ -228,7 +229,7 @@ def test_the_skin_is_subdivided_and_the_setting_switches_it_off(side: str) -> No
     # still put the thumb on the line.
     want = _owner_thumb_deg(side) * (1.0 if side == "lead" else -1.0)
     for result in (fine, coarse):
-        miss = abs(_thumb_azimuth_deg(result) - want)
+        miss = abs(thumb_azimuth_deg(result) - want)
         assert miss <= float(_Q["max_thumb_azimuth_error_deg"])
     tolerance = float(_Q["contact_tolerance_m"])
     for result in (fine, coarse):
@@ -716,17 +717,6 @@ def test_fingers_wrap_and_the_palm_cups(side: str) -> None:
     assert angles.flexion_deg("meta_little") > angles.flexion_deg("meta_ring") > 0.0
 
 
-def _thumb_azimuth_deg(result) -> float:
-    """Where the thumb's pad lies about the shaft, from the top of the grip,
-    positive away from the target (the club frame of a right-handed golfer)."""
-    asset, transforms = result.rest_asset, result.bone_transforms
-    i = asset.bone_index("thumb_dist")
-    pad = 0.5 * (asset.bone_heads[i] + asset.bone_tails[i])
-    pad = transforms[i][:3, :3] @ pad + transforms[i][:3, 3]
-    pad = result.frame_from_rest[:3, :3] @ pad + result.frame_from_rest[:3, 3]
-    return math.degrees(math.atan2(pad[1], pad[0]))
-
-
 @pytest.mark.parametrize("side", _SIDES)
 def test_the_thumbs_lie_on_their_own_sides_of_the_shaft(side: str) -> None:
     """Owner's grip: the lead thumb about 45 degrees to the away-from-target
@@ -735,7 +725,7 @@ def test_the_thumbs_lie_on_their_own_sides_of_the_shaft(side: str) -> None:
     want = _owner_thumb_deg(side) * (1.0 if side == "lead" else -1.0)
     slack = float(_Q["max_thumb_azimuth_error_deg"])
     for hand in (_hand(side), _pair()[side]):
-        assert abs(_thumb_azimuth_deg(hand) - want) <= slack
+        assert abs(thumb_azimuth_deg(hand) - want) <= slack
         assert thumb_gaps_m(hand)["hand"] <= float(_Q["max_thumb_hand_gap_m"])
     # Single hands only: in the pair the trail palm lies on the lead thumb and
     # cups less, and its thumb's first segment is still 5.5 mm off (#15181).
@@ -753,7 +743,7 @@ def test_the_thumb_follows_the_spec_azimuth() -> None:
     slack = float(_Q["max_thumb_azimuth_error_deg"])
     for side, sign in (("lead", 1.0), ("trail", -1.0)):
         hand = build_hand_visual(spec, side, grip_radius_m=_RADIUS)
-        assert abs(_thumb_azimuth_deg(hand) - sign * 20.0) <= slack, side
+        assert abs(thumb_azimuth_deg(hand) - sign * 20.0) <= slack, side
 
 
 def test_a_joint_limit_can_be_set_for_one_finger() -> None:
