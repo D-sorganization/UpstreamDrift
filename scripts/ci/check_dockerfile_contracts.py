@@ -17,14 +17,15 @@ PIP_PIN_RE = re.compile(r"\bpip==([0-9][0-9.]+)")
 
 # Hard-required engines that Dockerfile.heavy_test must never install masked.
 OPTIONAL_ENGINE_PACKAGES = ("PyQt6", "drake", "opensim", "myosuite")
-# Dispositions after ``||`` that still fail the layer (mirror of the accepted
-# maturin ``|| exit 1`` shape in dockerfile_maturin_loop_failures).
-FAIL_CLOSED_DISPOSITIONS = frozenset({"exit", "false", "return"})
 _PIP_INSTALL_RE = re.compile(r"\bpip3?\s+install\b")
 _LINE_CONTINUATION_RE = re.compile(r"\\\r?\n[ \t]*")
 # A pip target rooted at this checkout, with or without extras: ``.``, ``./``,
 # ``.[dev]``, ``./[dev,test]``.
 _PROJECT_TARGET_RE = re.compile(r"^\./?(\[[^\]]+\])?$")
+# The attached spellings of pip's editable flag: ``--editable=.`` and ``-e.``.
+_ATTACHED_EDITABLE_RE = re.compile(r"^(?:--editable=|-e(?=\.))")
+# The extras bracket of a checkout target, inside which pip allows spaces.
+_EXTRAS_BRACKET_RE = re.compile(r"(?<=[./])\[[^\]]*\]")
 
 
 def _read(path: Path) -> str:
@@ -350,12 +351,33 @@ def _run_bodies(dockerfile: str) -> list[str]:
     return [m.group(1) for m in re.finditer(r"(?im)^\s*RUN\s+(.*)$", joined)]
 
 
+def _is_fail_closed(disposition: str) -> bool:
+    """True when the command right of ``||`` is certain to exit non-zero.
+
+    Pre: disposition is unquoted shell text. ``false`` always fails; ``exit`` and
+    ``return`` fail when bare or ``$?`` (they keep the failed command's status)
+    or given a status that is non-zero modulo 256. Anything else, including a
+    ``!`` inversion, is not proven to fail.
+    """
+    words = [word.rstrip(")}&") for word in disposition.split()[:2]]
+    if not words:
+        return False
+    if words[0] == "false":
+        return True
+    if words[0] not in ("exit", "return"):
+        return False
+    status = words[1] if len(words) > 1 else ""
+    if status in ("", "$?"):
+        return True
+    return status.isdecimal() and int(status) % 256 != 0
+
+
 def _masked_or_lists(body: str) -> list[tuple[str, str]]:
     """(left side, disposition) pairs whose ``||`` can swallow a failure.
 
     A ``;``-delimited chunk ``a || b`` exits 0 whenever b does, so a failed
     install on the left of ``||`` is masked unless b always fails
-    (``exit``/``false``/``return``). Pre: body is one RUN instruction shell.
+    (see ``_is_fail_closed``). Pre: body is one RUN instruction shell.
     """
     pairs: list[tuple[str, str]] = []
     for chunk in re.split(r"[;\n]", body):
@@ -364,8 +386,7 @@ def _masked_or_lists(body: str) -> list[tuple[str, str]]:
             continue
         for index in range(1, len(segments)):
             disposition = _unquote(segments[index]).strip()
-            first_word = disposition.lstrip("! ").split()[:1]
-            if first_word and first_word[0] in FAIL_CLOSED_DISPOSITIONS:
+            if _is_fail_closed(disposition):
                 continue
             pairs.append(("||".join(segments[:index]), disposition))
     return pairs
@@ -374,23 +395,17 @@ def _masked_or_lists(body: str) -> list[tuple[str, str]]:
 def _project_targets(command: str) -> list[str]:
     """Pip install targets in one simple command that resolve to this checkout.
 
-    Post: ``-e``/``--editable`` flag order and extra brackets are accepted in any
-    arrangement; only ``.``/``./`` roots are returned, so ``/wheels/*.whl`` and
-    ``./vendor/...`` targets are not project installs.
+    Post: never raises; ``-e``/``--editable`` (separate or attached) and spaced
+    extra brackets are accepted; only ``.``/``./`` roots are returned, so
+    ``/wheels/*.whl`` and ``./vendor/...`` targets are not project installs.
     """
     if not _PIP_INSTALL_RE.search(command):
         return []
-    tokens = _unquote(command).split()
-    targets: list[str] = []
-    for index, token in enumerate(tokens):
-        value = tokens[index + 1] if token in ("-e", "--editable") else token
-        if token in ("-e", "--editable") and (
-            index + 1 >= len(tokens) or value.startswith("-")
-        ):
-            continue
-        if _PROJECT_TARGET_RE.match(value):
-            targets.append(value)
-    return sorted(set(targets))
+    compact = _EXTRAS_BRACKET_RE.sub(
+        lambda match: "".join(match.group(0).split()), _unquote(command)
+    )
+    values = (_ATTACHED_EDITABLE_RE.sub("", token) for token in compact.split())
+    return sorted({value for value in values if _PROJECT_TARGET_RE.match(value)})
 
 
 def install_masking_failures(name: str, dockerfile: str) -> list[str]:

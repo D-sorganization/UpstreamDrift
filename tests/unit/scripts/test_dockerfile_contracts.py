@@ -764,3 +764,46 @@ def test_docker_contracts_report_extras_when_pyproject_unreadable(
 def test_repository_dockerfiles_satisfy_contracts() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     assert guard.docker_contract_failures(repo_root) == []
+
+
+@pytest.mark.parametrize("flag", ["-e", "--editable"])
+def test_trailing_editable_flag_does_not_crash(flag: str) -> None:
+    """#17114: a malformed RUN line is analysed, never an IndexError."""
+    assert guard.install_masking_failures("D", f"RUN pip install {flag}\n") == []
+
+
+@pytest.mark.parametrize("disposition", ["exit 0", "return 0", "! false", "exit 256"])
+def test_zero_status_disposition_is_masking(disposition: str) -> None:
+    """#17114: a disposition that exits 0 swallows the install failure."""
+    dockerfile = f"RUN pip install -e . || {disposition}\n"
+
+    assert guard.install_masking_failures("D", dockerfile) == [
+        "D must not mask project install failure"
+    ]
+
+
+@pytest.mark.parametrize(
+    "disposition", ["exit", "exit $?", "exit 2", "return 1", "false"]
+)
+def test_nonzero_status_disposition_is_fail_closed(disposition: str) -> None:
+    """#17114: bare ``exit`` propagates the failed command's own status."""
+    dockerfile = f"RUN pip install -e . || {disposition}\n"
+
+    assert guard.install_masking_failures("D", dockerfile) == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["--editable=.[x]", '--editable=".[x]"', "-e.[x]", '-e ".[x, y]"'],
+)
+def test_attached_and_spaced_extras_are_seen(target: str) -> None:
+    """#17114: both checks see attached ``=`` forms and spaces inside extras."""
+    dockerfile = f"RUN pip install {target} || true\n"
+
+    assert guard.install_masking_failures("D", dockerfile) == [
+        "D must not mask project install failure"
+    ]
+    assert any(
+        "undeclared extra 'x'" in failure
+        for failure in guard.undeclared_extra_failures("D", dockerfile, {"y"})
+    )
