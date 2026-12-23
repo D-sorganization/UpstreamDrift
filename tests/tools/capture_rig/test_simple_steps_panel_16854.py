@@ -19,7 +19,7 @@ pytest.importorskip("PyQt6.QtWidgets")
 pytest.importorskip("cv2")
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QSettings  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QComboBox, QLabel  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.tools.capture_rig import simple_panel  # noqa: E402
@@ -66,6 +66,18 @@ def test_step2_assigns_angle_and_auto_exposure_per_camera(
     assert rows["cam_a"].exposure_text == "Auto (may blur fast motion)"
 
 
+def test_step2_asks_for_an_angle_instead_of_calling_it_unavailable(
+    rig: CaptureRigWidget,
+) -> None:
+    step2 = rig.mode_shell.simple.assign_step
+    step2.set_cameras(["cam_a"])
+    combo = step2.findChild(QComboBox)
+    assert combo is not None
+    assert combo.currentText() == "Choose an angle"
+    assert combo.findText("Unavailable") == -1
+    assert step2.assignments()[0].role is None
+
+
 def test_step2_warns_on_duplicate_role(rig: CaptureRigWidget) -> None:
     step2 = rig.mode_shell.simple.assign_step
     step2.set_cameras(["cam_a", "cam_b"])
@@ -97,6 +109,9 @@ def test_step3_failed_calibration_blocks_continue(rig: CaptureRigWidget) -> None
     step3.set_evidence(CalibrationEvidence(is_preview=False, passed=False))
     assert step3.verdict() is CalibrationVerdict.FAIL
     assert not step3.continue_button.isEnabled()
+    assert step3.continue_button.text() == "Continue to Record"
+    step3.set_evidence(None)  # recalibrating again restores the preview wording
+    assert step3.continue_button.text() == "Continue for preview"
 
 
 def test_step3_unknown_pass_state_is_never_a_pass(rig: CaptureRigWidget) -> None:
@@ -114,6 +129,7 @@ def test_step3_pass_continues_without_preview_only(rig: CaptureRigWidget) -> Non
     )
     assert simple.calibrate_step.verdict() is CalibrationVerdict.PASS
     assert "Calibrated" in simple.calibrate_step.status_text()
+    assert simple.calibrate_step.continue_button.text() == "Continue to Record"
     simple.calibrate_step.continue_button.click()
     assert simple.current_step() is Step.RECORD
     assert simple.preview_only is False

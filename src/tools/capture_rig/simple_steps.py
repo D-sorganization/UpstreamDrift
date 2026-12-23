@@ -126,11 +126,13 @@ class SimpleStepsSettings:
     """Validated labels and role names from the settings file."""
 
     unavailable_text: str
+    choose_angle_text: str
     auto_exposure_label: str
     exposure_unit_label: str
     roles: Mapping[str, str]
     verdict_labels: Mapping[str, str]
     continue_for_preview_label: str
+    continue_label: str
 
     def role_items(self) -> tuple[tuple[str, str], ...]:
         """Configured ``(role key, label)`` pairs in settings-file order.
@@ -305,11 +307,13 @@ def load_simple_steps_settings(path: Path = SETTINGS_PATH) -> SimpleStepsSetting
         raise SimpleStepsError(f"{where}: verdict_labels must be distinct")
     return SimpleStepsSettings(
         unavailable_text=_text(raw, "unavailable_text", where),
+        choose_angle_text=_text(raw, "choose_angle_text", where),
         auto_exposure_label=_text(raw, "auto_exposure_label", where),
         exposure_unit_label=_text(raw, "exposure_unit_label", where),
         roles=MappingProxyType(roles),
         verdict_labels=MappingProxyType(verdicts),
         continue_for_preview_label=_text(raw, "continue_for_preview_label", where),
+        continue_label=_text(raw, "continue_label", where),
     )
 
 
