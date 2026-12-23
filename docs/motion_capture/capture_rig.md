@@ -59,7 +59,7 @@ code: resolution, frame rate, exposure and gain are per camera, and the plan
 travels with the session it produced. `RigPlan.load` rejects other schema
 versions rather than guessing.
 
-## Plan Check
+## Check Camera Assignments
 
 ```bash
 python3 -m motion_capture.rig plan-check --plan plans/three-view-driver.json
@@ -349,14 +349,15 @@ is still loading is honoured.
 
 ### Hover Help
 
-Every control in Advanced mode explains itself on hover (#16848): what it
+Every control in both modes explains itself on hover (#16848): what it
 does and, where it matters, what leaving it empty means. A form's row label
 carries the same text as its field. The wording is data in
 `src/tools/capture_rig/control_tips.py`, one map per panel; a control added
 without an entry fails `tests/tools/capture_rig/test_control_tips_16848.py`,
 which audits the whole window. That audit sees the window before a session is
 loaded, so the checkboxes a session creates (one per camera angle, one per
-match) are covered by `test_control_tips_loaded_16848.py` instead. A control
+match) are covered by `test_control_tips_loaded_16848.py` instead, and Simple
+mode's rows for each camera by `test_simple_tips_16848.py`. A control
 given its text through that module also carries it as its accessible
 description, for screen readers.
 

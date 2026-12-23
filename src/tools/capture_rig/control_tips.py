@@ -1,4 +1,4 @@
-"""Hover explanations for Advanced-mode controls that had none (#16848, P2).
+"""Hover explanations for capture rig controls that had none (#16848, P2).
 
 A control's placeholder text disappears once something is typed, and a bare
 spin box says nothing about what it feeds. Each entry here states what the
@@ -14,13 +14,21 @@ from collections.abc import Mapping
 from PyQt6.QtWidgets import QFormLayout, QWidget
 
 __all__ = [
+    "ANGLE_TIP",
+    "AUTO_EXPOSURE_TIP",
+    "BANNER_TIPS",
+    "CALIBRATE_TIPS",
     "CAPTURE_TIPS",
+    "CHIP_TIPS",
+    "CONNECT_TIP",
     "JOURNEY_TIPS",
     "MATCH_TIPS",
     "OVERLAY_TIPS",
     "PLAYBACK_TIPS",
     "PROCESS_TIPS",
+    "SHELL_TIPS",
     "SOURCE_TIP",
+    "STEP_TIPS",
     "VARIANT_TIP",
     "VIEW_TIP",
     "apply_tips",
@@ -154,6 +162,54 @@ OVERLAY_TIPS: Mapping[str, str] = {
 
 PLAYBACK_TIPS: Mapping[str, str] = {
     "slider": "Drag to move through the recording; each step is one frame.",
+}
+
+# -- Simple mode ------------------------------------------------------------------
+SHELL_TIPS: Mapping[str, str] = {
+    "toggle": (
+        "Switch between the guided five-step Simple mode and the full Advanced "
+        "window. The cameras keep running."
+    ),
+}
+
+#: One per Simple step, in step order.
+STEP_TIPS: tuple[str, ...] = (
+    "Step 1: start the cameras and check that each one shows a live picture.",
+    "Step 2: say which angle each camera films, so the right plan is chosen.",
+    "Step 3: see whether this camera setup is calibrated for 3-D measurement.",
+    "Step 4: record a swing. Closed while the calibration is failing.",
+    "Step 5: replay the swing just recorded. Opens once a take has finished.",
+)
+
+CONNECT_TIP = "Start the live picture from every camera in the rig plan."
+ANGLE_TIP = (
+    "Where this camera stands. The set of angles you choose decides which "
+    "capture plan records the swing."
+)
+AUTO_EXPOSURE_TIP = (
+    "A note of your preference, not used when recording: takes use the exposure "
+    "set in the camera plan or in Advanced mode."
+)
+
+CHIP_TIPS: Mapping[str, str] = {
+    "rescan": (
+        "Look for the cameras again. Check first that they are plugged in and "
+        "not open in another program."
+    ),
+}
+
+CALIBRATE_TIPS: Mapping[str, str] = {
+    "continue_button": (
+        "Go on to Record. Until this setup has a passing calibration, takes are "
+        "marked preview only. Unavailable while the calibration is failing."
+    ),
+}
+
+BANNER_TIPS: Mapping[str, str] = {
+    "details_button": "Show the recent command output behind this message.",
+    "dismiss_button": (
+        "Hide this message and clear its details. It stays until you do."
+    ),
 }
 
 

@@ -34,11 +34,10 @@ _MAPS = (
     control_tips.JOURNEY_TIPS,
     control_tips.OVERLAY_TIPS,
     control_tips.PLAYBACK_TIPS,
-)
-# Simple mode's controls are being rewritten by the open Record/Review slice
-# (#16850); they get their tooltips with it, not here.
-_PENDING_OWNERS = frozenset(
-    {"SimplePanel", "ErrorBanner", "ModeShell", "CalibrateStep", "CameraChips"}
+    control_tips.BANNER_TIPS,
+    control_tips.CHIP_TIPS,
+    control_tips.CALIBRATE_TIPS,
+    control_tips.SHELL_TIPS,
 )
 
 
@@ -61,6 +60,10 @@ def _owner(widget: QWidget) -> QWidget | None:
 
 
 def _is_qt_internal(widget: QWidget) -> bool:
+    # The blank button in a table's corner has no object name before PyQt6 6.12.
+    meta = widget.metaObject()
+    if meta is not None and meta.className() == "QTableCornerButton":
+        return True
     name = widget.objectName()
     if name.startswith("qt_") or name in ("ScrollLeftButton", "ScrollRightButton"):
         return True
@@ -76,13 +79,11 @@ def _unexplained(window: QWidget) -> list[str]:
             continue
         owner = _owner(widget)
         owner_name = type(owner).__name__ if owner is not None else "?"
-        if owner_name in _PENDING_OWNERS:
-            continue
         missing.append(f"{owner_name}: {type(widget).__name__} {widget.objectName()}")
     return missing
 
 
-def test_every_advanced_control_has_a_tooltip() -> None:
+def test_every_control_in_both_modes_has_a_tooltip() -> None:
     """The audit that found the gaps, kept as the guard against new ones."""
     _app()
     assert _unexplained(CaptureRigWidget()) == []
