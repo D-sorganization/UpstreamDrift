@@ -599,3 +599,13 @@ def forearm_spread_deg(first: HandVisualResult, second: HandVisualResult) -> flo
 
     cosine = float(np.clip(proximal(first) @ proximal(second), -1.0, 1.0))
     return float(np.degrees(np.arccos(cosine)))
+
+
+def thumb_azimuth_deg(result: HandVisualResult) -> float:
+    """Where the posed thumb's pad lies round the shaft (#15278): degrees from
+    the top of the grip, positive away from a right-handed golfer's target."""
+    asset, transforms, frame = _audit_parts(result)
+    i = asset.bone_index("thumb_dist")
+    middle = 0.5 * (asset.bone_heads[i] + asset.bone_tails[i])
+    pad = frame @ transforms[i] @ np.append(middle, 1.0)
+    return float(np.degrees(np.arctan2(pad[1], pad[0])))
