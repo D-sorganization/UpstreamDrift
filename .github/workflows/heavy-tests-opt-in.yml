@@ -643,8 +643,9 @@ jobs:
           # Required by canonical JUnit identity (`classname::name`) backed by a
           # passing case row, never by a name pattern: a pattern also matches anything
           # sharing the prefix, and a row that ran and lost proves nothing about the
-          # renderer. All nine identities are the complete `requires_gl` set over the
-          # four shard paths, and run 50777975578's coverage_junit_glrender.xml records
+          # renderer. The identities are the `requires_gl` set over the four shard
+          # paths, less the H.264 export test, which skips without ffmpeg. The first
+          # nine were measured: run 50777975578's coverage_junit_glrender.xml records
           # every one of them as a passing row (28 rows: 9 passed, 19 optional-engine
           # modules skipped). tests/unit/ci/test_heavy_shard_outcome_guard.py binds
           # each identity to a real requires_gl node in this tree.
@@ -662,7 +663,12 @@ jobs:
             --require-node tests.unit.engines.mujoco.test_footage_composite::test_distortion_policy_mesh_and_arrows_agree \
             --require-node tests.unit.engines.mujoco.test_footage_composite::test_composite_with_registration_loads_and_glyphs \
             --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_released_renderer_does_not_blank_the_live_one \
-            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_sim_widget_viewport_survives_a_second_model_load
+            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_sim_widget_viewport_survives_a_second_model_load \
+            --require-node tests.unit.engines.mujoco.test_ke_globe_overlay::test_ke_globe_overlay_renders_on_synthetic_swing \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_recorded_swing_exports_a_decodable_mp4 \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_video_action_writes_the_chosen_file \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_renders_from_the_given_camera \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_without_a_camera_keeps_the_default_view
       - name: Upload GL renderer coverage shard
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

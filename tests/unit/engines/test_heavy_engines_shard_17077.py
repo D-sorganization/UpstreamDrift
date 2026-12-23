@@ -89,14 +89,15 @@ def test_urdf_export_keeps_the_joint_between_world_and_root(tmp_path: Path) -> N
     assert [link.get("name") for link in root.findall("link")][0] == "world"
     joints = {
         joint.get("name"): (
+            joint.get("type"),
             joint.find("parent").get("link"),
             joint.find("child").get("link"),
         )
         for joint in root.findall("joint")
     }
     assert joints == {
-        "shoulder": ("world", "shoulder_body"),
-        "wrist": ("shoulder_body", "club_body"),
+        "shoulder": ("continuous", "world", "shoulder_body"),
+        "wrist": ("continuous", "shoulder_body", "club_body"),
     }
 
 
