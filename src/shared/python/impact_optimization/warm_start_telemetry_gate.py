@@ -591,13 +591,11 @@ def _verdict_fault(r: StepScheduleTelemetryReport) -> str | None:
         ):
             return "torque/ROM stop without a violated clearance"
     elif r.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET":
-        if steps and not steps[-1].target_speed_mps < _MAX_MPS - 1e-9:
-            return "exhausted schedule still holds a 125 mph rung"
-        if any(
-            m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
-            for m in r.stopping_binding_joints
-        ) or (not steps and r.stopping_binding_joints):
-            return "exhausted stop names a violated or distant joint"
+        # The builder exhausts a schedule only after accepting every candidate.
+        if not steps or not steps[-1].target_speed_mps < _MAX_MPS - 1e-9:
+            return "exhausted schedule without a last accepted rung below 125 mph"
+        if r.stopping_binding_joints != steps[-1].binding_joints:
+            return "exhausted stop joints differ from the last accepted rung's"
     elif any(
         m.is_binding is not True or not 0.0 <= m.min_clearance <= tols.binding_tol
         for m in r.stopping_binding_joints

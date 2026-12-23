@@ -364,3 +364,43 @@ def test_d2_recompute_leaves_the_receipt_contract_untouched() -> None:
         verify_telemetry_receipt_sha256(replace(report, receipt_sha256="0" * 64))
         is False
     )
+
+
+_OVER_TORQUE = np.array([[42.5, 110.0]])
+_EXHAUSTED = "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+
+
+def test_d2_a_torque_stop_relabelled_exhausted_with_laundered_joints_fails() -> None:
+    report = _report(_cand(0, 100.0), _cand(1, 125.0, tau=_OVER_TORQUE))
+    assert report.stopping_reason == "TORQUE_OR_ROM_VIOLATION"
+    laundered = tuple(
+        replace(m, min_clearance=5e-5) for m in report.stopping_binding_joints
+    )
+    forged = _resealed(
+        report, stopping_reason=_EXHAUSTED, stopping_binding_joints=laundered
+    )
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
+def test_d2_a_first_rung_torque_stop_relabelled_exhausted_never_verifies() -> None:
+    report = _report(_cand(0, 100.0, tau=_OVER_TORQUE))
+    assert report.stopping_reason == "TORQUE_OR_ROM_VIOLATION"
+    assert report.accepted_steps == ()
+    forged = _resealed(report, stopping_reason=_EXHAUSTED, stopping_binding_joints=())
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
+def test_d2_an_exhausted_stop_repeats_the_last_rung_binding_joints() -> None:
+    report = _report(_cand(0, 100.0, tau=np.array([[40.0, 60.0]])))
+    assert report.stopping_reason == _EXHAUSTED
+    assert report.stopping_binding_joints == report.accepted_steps[-1].binding_joints
+    assert report.stopping_binding_joints
+    assert verify_telemetry_receipt_sha256(report) is True
+    forged = _resealed(report, stopping_binding_joints=())
+    assert verify_telemetry_receipt_sha256(forged) is False
+
+
+def test_d2_a_reached_ladder_relabelled_exhausted_never_verifies() -> None:
+    report = _report(*_ladder(100.0, 125.0))
+    forged = _resealed(report, reached_target_125_mph=False, stopping_reason=_EXHAUSTED)
+    assert verify_telemetry_receipt_sha256(forged) is False
