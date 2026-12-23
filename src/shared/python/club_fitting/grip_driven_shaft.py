@@ -31,12 +31,13 @@ from src.shared.python.club_fitting.grip_motion import (
     load_settings,
     unit_vector,
 )
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.motion_matching import club_models as cm
 from src.shared.python.motion_matching import club_shaft_chain as cs
 
 logger = logging.getLogger(__name__)
 
-GRAVITY_M_S2 = (0.0, 0.0, -9.80665)
+_GRAVITY_VECTOR_M_S2 = (0.0, 0.0, -float(GRAVITY_M_S2))
 _UP = np.array([0.0, 0.0, 1.0])
 _QUASI_STATIC_ITERATIONS = 200
 _QUASI_STATIC_TOL = 1e-12  # rad, fixed-point convergence of the initial bend
@@ -68,7 +69,7 @@ def chain_model(chain: cs.ShaftChain, dt_s: float) -> Any:
         export_clamped_shaft_mjcf,
     )
 
-    doc = cs.clamped_shaft_document(chain, gravity=GRAVITY_M_S2)
+    doc = cs.clamped_shaft_document(chain, gravity=_GRAVITY_VECTOR_M_S2)
     xml = export_clamped_shaft_mjcf(doc)
     tag = f'<body name="{doc["bodies"][1]["name"]}" pos="0 0 0" quat="1 0 0 0">'
     if tag not in xml or "<option gravity" not in xml:
@@ -91,6 +92,9 @@ class ShaftRun:
     ``impact_chain_club_m`` holds the chain joint centres then the tip site
     at impact, ``(n_links + 1, 3)`` in the rigid club-body frame (``None``
     when not recorded; see :mod:`shaft_shape`).
+    ``max_grip_deviation_m`` is the largest distance between the simulated
+    club-body origin and its prescribed position over the run (``None`` when
+    not recorded). The hands are prescribed, so anything but 0.0 is a defect.
     """
 
     times_s: np.ndarray
@@ -107,17 +111,21 @@ class ShaftRun:
     lie_delta_deg: np.ndarray
     repaired_times_s: np.ndarray
     impact_chain_club_m: np.ndarray | None = None
+    max_grip_deviation_m: float | None = None
 
     @property
     def head_speed_mps(self) -> np.ndarray:
+        """Bent-shaft face-centre speed per record."""
         return np.linalg.norm(self.head_velocity_mps, axis=1)
 
     @property
     def rigid_head_speed_mps(self) -> np.ndarray:
+        """Rigid-club face-centre speed per record."""
         return np.linalg.norm(self.rigid_velocity_mps, axis=1)
 
     @property
     def peak_tip_deflection_m(self) -> float:
+        """Largest tip deflection over the whole run."""
         return float(np.max(np.linalg.norm(self.tip_deflection_m, axis=1)))
 
     def peak_tip_deflection_until_m(self, t_end_s: float) -> float:
@@ -173,6 +181,7 @@ class _ChainSim:
         self.stiff = np.asarray(model.jnt_stiffness)[1:].copy()
 
     def set_state(self, t: float, qc: np.ndarray, vc: np.ndarray) -> np.ndarray:
+        """Load pose and chain state at ``t``; return the root acceleration."""
         R, po, vo, w, ao, al = self.motion.state(t)
         x, y, z, wq = Rotation.from_matrix(R).as_quat()
         self.d.qpos[:7], self.d.qpos[7:] = np.concatenate([po, [wq, x, y, z]]), qc
@@ -180,6 +189,7 @@ class _ChainSim:
         return np.concatenate([ao, R.T @ al])
 
     def accel(self, t: float, qc: np.ndarray, vc: np.ndarray) -> np.ndarray:
+        """Chain coordinate acceleration at ``t``."""
         a_root = self.set_state(t, qc, vc)
         self.mujoco.mj_forward(self.m, self.d)
         self.mujoco.mj_fullM(self.m, self.M, self.d.qM)
@@ -232,7 +242,8 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv")
     }
     out |= {k: np.zeros((n, 3, 3)) for k in ("R_tip", "R_rigid")}
-    out |= {k: np.zeros(n) for k in ("face", "loft", "lie")}
+    out |= {k: np.zeros(n) for k in ("face", "loft", "lie", "grip_dev")}
+    club = int(m.jnt_bodyid[0])
     for i, t in enumerate(times):
         sim.set_state(t, qcs[i], vcs[i])
         mj.mj_kinematics(m, d)
@@ -243,7 +254,8 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         d.qpos[7:] = 0.0  # straight chain: the rigid club in the same motion
         mj.mj_kinematics(m, d)
         Rs = d.site_xmat[site].reshape(3, 3).copy()
-        Rm, _, vo, w, _, _ = sim.motion.state(t)
+        Rm, po, vo, w, _, _ = sim.motion.state(t)
+        out["grip_dev"][i] = np.linalg.norm(d.xpos[club] - po)
         out["defl"][i], out["R_tip"][i], out["R_rigid"][i] = (
             p - d.site_xpos[site],
             R,
@@ -348,4 +360,5 @@ def simulate_grip_driven_shaft(
         o["lie"],
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
+        float(np.max(o["grip_dev"])),
     )
