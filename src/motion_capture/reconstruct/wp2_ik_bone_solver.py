@@ -374,7 +374,7 @@ def solve_keypoint_ik(
         return np.nan_to_num(r).ravel()
 
     def solve_frame(obs: Array, sw: Array) -> Array:
-        x = np.zeros(NVARS)
+        x: Array = np.zeros(NVARS)
         pel = obs[0]
         if d == 2:
             xy = (pel[:2] - kmat[:2, 2]) * depth0 / np.diag(kmat)[:2]
