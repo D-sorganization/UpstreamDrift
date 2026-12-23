@@ -459,3 +459,93 @@ def test_tv17_forged_rung_subclass_cannot_pass_the_ledger_gate(
         wall_clock_s=1.0,
     )
     assert validate_continuation_ledger((honest,), policy=_valid_policy()) == (10, 1.0)
+
+
+def _stage1_kwargs() -> dict[str, Any]:
+    rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
+    zeros: np.ndarray = np.zeros((16, 1), dtype=np.float64)
+    return {
+        "time_s": np.linspace(0.0, 1.0, 16, dtype=np.float64),
+        "q_rad": zeros,
+        "u_rad_s": zeros,
+        "tau_nm": zeros,
+        "barbell_pos_m": np.zeros((16, 3), dtype=np.float64),
+        "source_frame": "y_up_rh",
+        "coordinate_semantics": "intrinsic_joints_only",
+        "rungs": rungs,
+    }
+
+
+def test_tv18_forged_stage1_subclass_cannot_pass_the_handoff_gate() -> None:
+    """Stage-1 bounds are re-established at the build gate, not trusted from isinstance."""
+
+    class UnvalidatedStage1(Stage1ConvergedTrajectory):
+        def __post_init__(self) -> None:
+            """Skip the inherited bound establishment on purpose."""
+
+    forged_kwargs = _stage1_kwargs()
+    # Honest construction fails closed: a y_up_rh source may not claim z_up_native.
+    with pytest.raises(ContinuationContractError):
+        Stage1ConvergedTrajectory(
+            **{**forged_kwargs, "coordinate_semantics": "z_up_native"}
+        )
+    forged = UnvalidatedStage1(
+        **{**forged_kwargs, "coordinate_semantics": "z_up_native"}
+    )
+    with pytest.raises(ContinuationContractError):
+        build_stage2_initial_guess(
+            stage1=forged,
+            policy=_valid_policy(),
+            target_mesh_intervals=15,
+            moment_arm_matrix_m=np.array([[0.05]], dtype=np.float64),
+            max_isometric_force_n=np.array([1000.0], dtype=np.float64),
+        )
+
+    # Control: a subclass carrying honestly-valid values stays usable.
+    honest = UnvalidatedStage1(**_stage1_kwargs())
+    bundle = build_stage2_initial_guess(
+        stage1=honest,
+        policy=_valid_policy(),
+        target_mesh_intervals=15,
+        moment_arm_matrix_m=np.array([[0.05]], dtype=np.float64),
+        max_isometric_force_n=np.array([1000.0], dtype=np.float64),
+    )
+    assert verify_handoff_seal(bundle)
+
+
+def test_tv19_forged_bundle_subclass_with_recomputed_seal_fails_verification() -> None:
+    """verify_handoff_seal recomputes field bounds, not only the digest."""
+    from src.shared.python.lifting.predictive_continuation_contract import (
+        _seal_payload,
+        _seal_sha256,
+    )
+
+    class UnvalidatedBundle(Stage2HandoffBundle):
+        def __post_init__(self) -> None:
+            """Skip the inherited bound establishment on purpose."""
+
+    honest = _single_joint_bundle(0.5)
+    kw: dict[str, Any] = {
+        "mesh_intervals": honest.mesh_intervals,
+        "time_s": honest.time_s,
+        "q_seed_rad": honest.q_seed_rad,
+        "u_seed_rad_s": honest.u_seed_rad_s,
+        "excitation_seed": honest.excitation_seed,
+        "activation_seed": np.full_like(honest.activation_seed, 999.0),
+        "reserve_torque_seed_nm": honest.reserve_torque_seed_nm,
+        "barbell_pos_z_up_m": honest.barbell_pos_z_up_m,
+        "cumulative_iterations": honest.cumulative_iterations,
+        "cumulative_wall_clock_s": honest.cumulative_wall_clock_s,
+        "frame_id": "z_up_rh",
+        "units": "SI",
+        "manuscript_label": "exploratory",
+    }
+    forged = UnvalidatedBundle(**kw, handoff_sha256=_seal_sha256(_seal_payload(kw)))
+    assert verify_handoff_seal(forged) is False
+
+    # Control: the honest bundle from the same fields still verifies.
+    kw["activation_seed"] = honest.activation_seed
+    honest_forged_class = UnvalidatedBundle(
+        **kw, handoff_sha256=_seal_sha256(_seal_payload(kw))
+    )
+    assert verify_handoff_seal(honest_forged_class) is True

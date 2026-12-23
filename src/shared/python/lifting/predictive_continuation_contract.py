@@ -277,6 +277,12 @@ class Stage1ConvergedTrajectory:
             _set(self, attr, _f64_arr(getattr(self, attr), attr, shape=(n_n, cols)))
 
 
+def _require_valid_stage1(stage1: object) -> None:
+    """Admit only a Stage-1 trajectory whose bounds were established."""
+    _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
+    Stage1ConvergedTrajectory.__post_init__(cast(Stage1ConvergedTrajectory, stage1))
+
+
 @dataclass(frozen=True, slots=True)
 class Stage2HandoffBundle:
     """Canonical z_up_rh exploratory Stage-2 initial-guess handoff bundle."""
@@ -385,6 +391,9 @@ def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
     """Recompute the bundle digest; ``False`` (never raises) when it no longer matches."""
     _req(isinstance(bundle, Stage2HandoffBundle), "not a Stage2HandoffBundle")
     try:
+        # A subclass may skip __post_init__ and carry a recomputed seal over
+        # out-of-bound fields; re-establish the bounds before trusting it.
+        Stage2HandoffBundle.__post_init__(cast(Stage2HandoffBundle, bundle))
         digest = _seal_sha256(_seal_payload(bundle))
     except (
         ContinuationContractError,
@@ -505,7 +514,7 @@ def _resolve_stage2_inputs(
     max_isometric_force_n: np.ndarray,
 ) -> _Stage2Inputs:
     """Validate the handoff inputs and derive the actuation gain matrix."""
-    _req(isinstance(stage1, Stage1ConvergedTrajectory), "invalid stage1")
+    _require_valid_stage1(stage1)
     _require_valid_policy(policy)
     tn = _int(target_mesh_intervals, "target_mesh_intervals")
     _req(tn in policy.mesh_intervals and tn >= stage1.rungs[-1].mesh_intervals, "tn")
