@@ -1,4 +1,10 @@
-"""R10 staging-only datastore ingest manifest & realism__ parity gate (#12692)."""
+"""R10 staging-only datastore ingest manifest & realism__ declared-receipt parity gate (#12692).
+
+This gate validates caller-declared receipts (digests, sizes, tile statistics,
+and pose spreads) for staged artifacts; it does not open PNG/NPZ artifacts or
+recompute pixels or poses. Producers upstream must compute the declared
+numbers from the real artifacts.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
@@ -218,6 +225,7 @@ def _default_provenance_validator(payload: Mapping[str, object]) -> None:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load {script}")
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     res = mod.assess_provenance(payload)
     if res.missing or res.unrecoverable:
@@ -278,6 +286,9 @@ def _validate_panels(
     panels: tuple[ContactSheetPanelSpecV1, ...],
 ) -> tuple[float, list[dict[str, object]]]:
     seen, max_spread, out = [], 0.0, []
+    seen_sheets: list[str] = []
+    seen_sheet_shas: list[str] = []
+    shared_ix: tuple[int, ...] | None = None
     if not isinstance(panels, tuple):
         raise R10ContactSheetParityError("contact_sheet_panels must be a tuple")
     for p in panels:
@@ -291,6 +302,13 @@ def _validate_panels(
             p.cross_engine_pose_spread_rad,
         )
         seen.append(engine_id)
+        if p.contact_sheet_relpath in seen_sheets:
+            raise R10ContactSheetParityError("duplicate contact sheet relpath")
+        seen_sheets.append(p.contact_sheet_relpath)
+        sheet_sha = _hex64(p.sheet_sha256, "sheet_sha256")
+        if sheet_sha in seen_sheet_shas:
+            raise R10ContactSheetParityError("duplicate contact sheet sha256")
+        seen_sheet_shas.append(sheet_sha)
         if p.keyframe_labels != CANONICAL_KEYFRAMES:
             raise R10ContactSheetParityError("keyframe_labels mismatch")
         ix = p.keyframe_indices
@@ -299,6 +317,10 @@ def _validate_panels(
         bad_ix = any(isinstance(i, bool) or not isinstance(i, int) for i in ix)
         if len(ix) != 5 or bad_ix or ix[0] < 0 or list(ix) != sorted(set(ix)):
             raise R10ContactSheetParityError("keyframe_indices invalid")
+        if shared_ix is None:
+            shared_ix = ix
+        elif ix != shared_ix:
+            raise R10ContactSheetParityError("keyframe_indices differ across engines")
         stds = _f64_vec(p.tile_pixel_stds, "tile_pixel_stds", 5)
         deltas = _f64_vec(p.adjacent_tile_l1_deltas, "adjacent_tile_l1_deltas", 4)
         if float(np.min(stds)) < 1.0 or float(np.min(deltas)) < 1.0:
@@ -354,6 +376,15 @@ def _validate_bundle(
 ) -> dict[str, object]:
     rec = asdict(b)
     _check_club_common(b.club_id, rec, pinned_sha)
+    if (
+        isinstance(b.provenance_payload, Mapping)
+        and "club_id" in b.provenance_payload
+        and b.provenance_payload["club_id"] != b.club_id
+    ):
+        raise R10ProvenanceDelegationError(
+            "provenance payload club_id does not match bundle club_id",
+            b.provenance_payload.get("club_id"),
+        )
     try:
         verdict = val(b.provenance_payload)
     except Exception as exc:
@@ -388,6 +419,8 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
     if not isinstance(panels, (list, tuple)):
         raise R10ContactSheetParityError("contact_sheet_panels must be a sequence")
     seen: list[str] = []
+    seen_sheets: list[str] = []
+    seen_sheet_shas: list[str] = []
     panel_max_spread = 0.0
     for p in panels:
         if not isinstance(p, Mapping) or set(p.keys()) != _PANEL_RECORD_KEYS:
@@ -400,6 +433,13 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
             p["cross_engine_pose_spread_rad"],
         )
         seen.append(engine_id)
+        if p["contact_sheet_relpath"] in seen_sheets:
+            raise R10ContactSheetParityError("duplicate contact sheet relpath")
+        seen_sheets.append(str(p["contact_sheet_relpath"]))
+        sheet_sha = _hex64(p["sheet_sha256"], "sheet_sha256")
+        if sheet_sha in seen_sheet_shas:
+            raise R10ContactSheetParityError("duplicate contact sheet sha256")
+        seen_sheet_shas.append(sheet_sha)
         panel_max_spread = max(panel_max_spread, sp)
     if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
         raise R10ContactSheetParityError(
@@ -564,8 +604,10 @@ def write_r10_staging_manifest(
 ) -> Path:
     """Atomically write a verified R10 staging manifest under ``staging_root``.
 
-    ``output_path`` must resolve inside ``staging_root``; a destination outside
-    it raises ``R10StagingPathError`` before any directory is created.
+    ``output_path`` must resolve inside ``staging_root`` and inside the
+    ``staging/r10`` namespace (either the root itself ends ``staging/r10`` or
+    the path relative to the root starts with ``r10``); any other destination
+    raises ``R10StagingPathError`` before any directory is created.
     ``expected_driver_head_sha256`` is forwarded to the verifier.
     """
     if not verify_r10_staging_manifest_digest(
@@ -589,11 +631,24 @@ def write_r10_staging_manifest(
         ) from exc
     if root == Path(root.anchor) or dest == root or root not in dest.parents:
         raise R10StagingPathError("output_path outside staging_root", output_path)
+    rel_parts = dest.relative_to(root).parts
+    root_is_r10 = len(root.parts) >= 2 and root.parts[-2:] == ("staging", "r10")
+    if not root_is_r10 and not (rel_parts and rel_parts[0] == "r10"):
+        raise R10StagingPathError(
+            "output_path outside staging/r10 namespace", output_path
+        )
+    if dest.is_dir():
+        raise R10StagingPathError("output_path is a directory", output_path)
     payload = (
         json.dumps(asdict(manifest), indent=2, sort_keys=True, allow_nan=False) + "\n"
     ).encode("utf-8")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, suffix=".tmp")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=dest.parent, suffix=".tmp")
+    except OSError as exc:
+        raise R10StagingPathError(
+            "unwritable staging destination", output_path
+        ) from exc
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as h:
@@ -601,10 +656,21 @@ def write_r10_staging_manifest(
             h.flush()
             os.fsync(h.fileno())
         os.replace(tmp, dest)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        raise R10StagingPathError(
+            "unwritable staging destination", output_path
+        ) from exc
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
-    if dest.read_bytes() != payload:
+    try:
+        written_bytes = dest.read_bytes()
+    except OSError as exc:
+        raise R10StagingContractError(
+            "written manifest could not be read back"
+        ) from exc
+    if written_bytes != payload:
         raise R10StagingContractError(
             "written manifest does not match serialized bytes"
         )

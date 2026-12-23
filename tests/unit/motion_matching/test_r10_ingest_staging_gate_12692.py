@@ -86,8 +86,8 @@ def test_ac01_ac02_ac06_valid_staging_manifest_seals_atomically(tmp_path: Path) 
     assert m.clubs["canonical_driver"]["max_pose_spread_rad"] == pytest.approx(
         1.2e-4, abs=1e-12
     )
-    out = tmp_path / "staging" / "r10_staging_manifest.json"
-    g.write_r10_staging_manifest(m, out, staging_root=tmp_path / "staging")
+    out = tmp_path / "staging" / "r10" / "r10_staging_manifest.json"
+    g.write_r10_staging_manifest(m, out, staging_root=tmp_path / "staging" / "r10")
     assert out.is_file() and list(out.parent.glob("*.tmp")) == []
 
 
@@ -670,7 +670,7 @@ def test_verify_expected_driver_head_rejects_resealed_pinned_swap(
         )
     written = g.write_r10_staging_manifest(
         forged,
-        tmp_path / "staging" / "MANIFEST.json",
+        tmp_path / "staging" / "r10" / "MANIFEST.json",
         staging_root=tmp_path / "staging",
         expected_driver_head_sha256="f" * 64,
     )
@@ -718,3 +718,202 @@ def test_verify_expected_driver_head_accepts_matching_pin() -> None:
         )
         is False
     )
+
+
+def _provenance_payload(club_id: str, *, complete: bool = True) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "club_id": club_id,
+        "swing_id": f"swing-{club_id}",
+        "commit": "0" * 40,
+        "command": "python -m unittest",
+        "inputs_sha256": "e" * 64,
+        "artifacts": [{"sha256": "f" * 64}],
+        "regeneration_check": {
+            "recorded_metrics_mm": {"marker_rms_mm": 1.0},
+            "regenerated_metrics_mm": {"marker_rms_mm": 1.0},
+        },
+    }
+    if not complete:
+        payload["artifacts"] = []
+    return payload
+
+
+def test_default_provenance_validator_accepts_and_rejects_without_injection() -> None:
+    drv = replace(
+        _bundle("canonical_driver"),
+        provenance_payload=_provenance_payload("canonical_driver"),
+    )
+    iron = replace(
+        _bundle("canonical_7iron"),
+        provenance_payload=_provenance_payload("canonical_7iron"),
+    )
+    m = g.build_r10_staging_manifest(
+        (drv, iron),
+        pinned_driver_head_sha256=PINNED_SHA,
+        generated_at_utc="2026-12-17T12:00:00Z",
+    )
+    assert g.verify_r10_staging_manifest_digest(m) is True
+    bad = replace(
+        drv, provenance_payload=_provenance_payload("canonical_driver", complete=False)
+    )
+    with pytest.raises(g.R10ProvenanceDelegationError):
+        g.build_r10_staging_manifest(
+            (bad, iron),
+            pinned_driver_head_sha256=PINNED_SHA,
+            generated_at_utc="2026-12-17T12:00:00Z",
+        )
+
+
+def test_provenance_payload_club_mismatch_is_rejected() -> None:
+    drv = replace(
+        _bundle("canonical_driver"),
+        provenance_payload={"club_id": "canonical_7iron", "lineage_ok": True},
+    )
+    with pytest.raises(g.R10ProvenanceDelegationError):
+        _build(drv, _bundle("canonical_7iron"))
+
+
+def test_writer_requires_staging_r10_namespace_and_preserves_live_file(
+    tmp_path: Path,
+) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    ds = tmp_path / "swing-datastore"
+    ds.mkdir()
+    live_file = ds / "index.json"
+    live_file.write_text("live-content", encoding="utf-8")
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(m, live_file, staging_root=ds)
+    assert live_file.read_text(encoding="utf-8") == "live-content"
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(
+            m, ds / "live" / "index.json", staging_root=ds / "live"
+        )
+    assert live_file.read_text(encoding="utf-8") == "live-content"
+    root = tmp_path / "staging"
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(m, root / "MANIFEST.json", staging_root=root)
+
+
+def test_writer_io_failures_raise_contract_errors_not_builtins(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    root = tmp_path / "staging" / "r10"
+    root.mkdir(parents=True)
+    blocker = root / "blocker.json"
+    blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(g.R10StagingContractError):
+        g.write_r10_staging_manifest(m, blocker / "MANIFEST.json", staging_root=root)
+    dest_dir = root / "MANIFEST.json"
+    dest_dir.mkdir()
+    with pytest.raises(g.R10StagingContractError):
+        g.write_r10_staging_manifest(m, dest_dir, staging_root=root)
+
+
+def test_writer_rejects_filesystem_root_staging_root(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(
+            m, tmp_path / "MANIFEST.json", staging_root=Path(tmp_path.anchor)
+        )
+
+
+def test_build_rejects_live_write_mode_and_flag() -> None:
+    bundles = (_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    with pytest.raises(g.R10StagingPathError):
+        g.build_r10_staging_manifest(
+            bundles,
+            pinned_driver_head_sha256=PINNED_SHA,
+            generated_at_utc="2026-12-17T12:00:00Z",
+            write_mode="live",
+            provenance_validator=_prov_ok,
+        )
+    with pytest.raises(g.R10StagingPathError):
+        g.build_r10_staging_manifest(
+            bundles,
+            pinned_driver_head_sha256=PINNED_SHA,
+            generated_at_utc="2026-12-17T12:00:00Z",
+            live_datastore_write_permitted=True,
+            provenance_validator=_prov_ok,
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_pin", [True, 5, "z" * 64, g.EMPTY_SHA256, "short", 1.5, float("nan")]
+)
+def test_build_rejects_bad_pinned_sha(bad_pin: object) -> None:
+    with pytest.raises(g.R10StagingContractError):
+        g.build_r10_staging_manifest(
+            (_bundle("canonical_driver"), _bundle("canonical_7iron")),
+            pinned_driver_head_sha256=cast(Any, bad_pin),
+            generated_at_utc="2026-12-17T12:00:00Z",
+            provenance_validator=_prov_ok,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_path"),
+    [
+        ("npz_relpath", "staging/r10/bundles/canonical_driver.json"),
+        ("provenance_relpath", "staging/r10/bundles/canonical_driver.json"),
+        (
+            "provenance_relpath",
+            "/Users/dev/staging/r10/canonical_driver.provenance.json",
+        ),
+    ],
+)
+def test_build_rejects_bad_bundle_extensions_and_private_prefix(
+    field: str, bad_path: str
+) -> None:
+    drv = replace(_bundle("canonical_driver"), **cast(Any, {field: bad_path}))
+    with pytest.raises(g.R10StagingContractError):
+        _build(drv, _bundle("canonical_7iron"))
+
+
+def test_ac03_rejects_bad_labels_indices_tiles_and_duplicate_sheet() -> None:
+    drv, iron = _bundle("canonical_driver"), _bundle("canonical_7iron")
+    p0 = drv.contact_sheet_panels[0]
+    variants = (
+        replace(p0, keyframe_labels=("address", "top")),
+        replace(p0, keyframe_indices=(1000, 1012, 1024, 1034, 1048)),
+        replace(p0, keyframe_indices=(0, 12, 12, 34, 48)),
+        replace(p0, tile_pixel_stds=np.array([0.5, 2.0, 2.0, 2.0, 2.0])),
+        replace(p0, adjacent_tile_l1_deltas=np.array([0.5, 2.0, 2.0, 2.0])),
+        replace(
+            p0,
+            contact_sheet_relpath=drv.contact_sheet_panels[1].contact_sheet_relpath,
+            sheet_sha256=drv.contact_sheet_panels[1].sheet_sha256,
+        ),
+        replace(p0, sheet_sha256=drv.contact_sheet_panels[1].sheet_sha256),
+    )
+    for bad_panel in variants:
+        panels = (bad_panel, *drv.contact_sheet_panels[1:])
+        with pytest.raises(g.R10ContactSheetParityError):
+            _build(
+                replace(drv, contact_sheet_panels=panels),
+                iron,
+            )
+
+
+def test_plain_tamper_without_reseal_fails_verify() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    tampered_stamp = replace(m, generated_at_utc="2026-12-18T12:00:00Z")
+    assert g.verify_r10_staging_manifest_digest(tampered_stamp) is False
+    tampered_clubs = replace(
+        m,
+        clubs={
+            **m.clubs,
+            "canonical_driver": {
+                **m.clubs["canonical_driver"],
+                "max_pose_spread_rad": 0.0,
+            },
+        },
+    )
+    assert g.verify_r10_staging_manifest_digest(tampered_clubs) is False
+
+
+def test_resealed_max_spread_mismatch_fails_verify() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    forged = _reseal(
+        m,
+        **_club_edit("canonical_driver", max_pose_spread_rad=0.0)(m),
+    )
+    assert g.verify_r10_staging_manifest_digest(forged) is False
