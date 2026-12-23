@@ -5,6 +5,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from src.shared.python.impact_optimization import pareto_rollback_closure
+from src.shared.python.impact_optimization import (
+    warm_start_telemetry_gate as telemetry_gate,
+)
 from src.shared.python.impact_optimization.warm_start_telemetry_gate import (
     MPH_TO_MPS,
     ContinuationStepCandidate,
@@ -215,6 +219,98 @@ def test_ac06_pre_coercion_rejects_bool_nan_inf_out_of_range_and_wrong_type(
             tau_max_nm=np.array([40.0, 40.0]),
             trust_radius_nm=bad_val,
         )  # type: ignore[arg-type]
+
+
+def _clean_cand(
+    i: int, target_mph: float, achieved_mph: float | None = None
+) -> ContinuationStepCandidate:
+    """A candidate whose clearances and impact errors are all inside tolerance."""
+    return _cand(
+        i,
+        target_mph,
+        target_mph if achieved_mph is None else achieved_mph,
+        np.array([[0.1, 0.2]]),
+        np.array([[15.0, 60.0]]),
+        np.array([13.0, 54.0]),
+    )
+
+
+def _ladder(*targets_mph: float) -> tuple[ContinuationStepCandidate, ...]:
+    """An all-clean speed ladder at the given strictly increasing mph targets."""
+    return tuple(_clean_cand(i, t) for i, t in enumerate(targets_mph))
+
+
+def test_blocker1_speed_tolerance_rejects_undershooting_rung() -> None:
+    report = _report((_clean_cand(0, 100.0), _clean_cand(1, 125.0, 104.0)))
+    assert len(report.accepted_steps) == 1
+    assert report.accepted_steps[0].achieved_speed_mph == pytest.approx(100.0)
+    assert report.stopping_reason == "SPEED_TARGET_MISS"
+    assert report.reached_target_125_mph is False
+    assert report.max_feasible_speed_mph == pytest.approx(100.0)
+    assert verify_telemetry_receipt_sha256(report) is True
+
+
+def test_blocker1_speed_tolerance_rejects_overshooting_rung() -> None:
+    report = _report((_clean_cand(0, 100.0, 130.0),))
+    assert report.accepted_steps == ()
+    assert report.stopping_reason == "SPEED_TARGET_MISS"
+    assert report.reached_target_125_mph is False
+    assert report.max_feasible_speed_mps is None
+    assert report.max_feasible_speed_mph is None
+    assert verify_telemetry_receipt_sha256(report) is True
+
+
+def test_blocker1_within_speed_tolerance_is_accepted() -> None:
+    report = _report((_clean_cand(0, 100.0, 100.671),))
+    assert len(report.accepted_steps) == 1
+    assert report.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+    assert report.reached_target_125_mph is False
+
+
+def test_blocker2_empty_candidate_sequence_fails_closed() -> None:
+    with pytest.raises(WarmStartTelemetryContractError):
+        _report(())
+
+
+def test_blocker2_accept_all_ladder_reaches_target() -> None:
+    report = _report(_ladder(100.0, 105.0, 110.0, 115.0, 120.0, 125.0))
+    assert len(report.accepted_steps) == 6
+    assert report.reached_target_125_mph is True
+    assert report.stopping_reason is None
+    assert report.max_feasible_speed_mph == pytest.approx(125.0, abs=1e-9)
+    assert verify_telemetry_receipt_sha256(report) is True
+
+
+def test_blocker2_truncated_ladder_records_explicit_stop() -> None:
+    report = _report(_ladder(100.0, 105.0, 110.0, 115.0, 120.0))
+    assert len(report.accepted_steps) == 5
+    assert report.reached_target_125_mph is False
+    assert report.stopping_reason == "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+    assert verify_telemetry_receipt_sha256(report) is True
+
+
+def test_blocker3_nan_report_cannot_be_constructed_and_never_verifies() -> None:
+    report = _report(_ladder(100.0, 125.0))
+    assert verify_telemetry_receipt_sha256(report) is True
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(report, max_feasible_speed_mph=float("nan"))
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(report, max_feasible_speed_mps=float("inf"))
+    nan_report = replace(report)
+    object.__setattr__(nan_report, "max_feasible_speed_mph", float("nan"))
+    assert verify_telemetry_receipt_sha256(nan_report) is False
+
+
+def test_blocker3_nan_step_telemetry_cannot_be_constructed() -> None:
+    step = _report(_ladder(125.0)).accepted_steps[0]
+    with pytest.raises(WarmStartTelemetryContractError):
+        replace(step, deviation_norm_nm=float("nan"))
+
+
+def test_blocker3_receipt_canonicalizer_reuses_package_primitive() -> None:
+    assert telemetry_gate._canon is pareto_rollback_closure._canonical_sha256
+    with pytest.raises(ValueError):
+        telemetry_gate._canon({"value": float("nan")})
 
 
 def test_ac06_rejects_ztcf_zvcf_closure_breach_and_wrong_frame() -> None:

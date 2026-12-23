@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 from collections.abc import Sequence
@@ -12,6 +11,9 @@ from typing import Literal
 import numpy as np
 
 from src.shared.python.contracts import ContractViolationError
+from src.shared.python.impact_optimization.pareto_rollback_closure import (
+    _canonical_sha256 as _canon,
+)
 
 MPH_TO_MPS: float = 0.44704
 EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -212,7 +214,30 @@ class ContinuationStepTelemetry:
     decomposition_contract: tuple[str, str] = _DECOMP
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "binding_joints", tuple(self.binding_joints))
+        if isinstance(self.step_index, (bool, np.bool_)) or not isinstance(
+            self.step_index, (int, np.integer)
+        ):
+            raise TypeError("step_index must be an integer")
+        if int(self.step_index) < 0:
+            _fail("step_index must be >= 0", self.step_index)
+        object.__setattr__(self, "step_index", int(self.step_index))
+        for name in (
+            "target_speed_mps",
+            "achieved_speed_mps",
+            "achieved_speed_mph",
+            "face_err_deg",
+            "path_err_deg",
+            "aoa_err_deg",
+            "deviation_norm_nm",
+        ):
+            value = _scalar(name, getattr(self, name))
+            if value < 0.0:
+                _fail(f"{name} must be >= 0", value)
+            object.__setattr__(self, name, value)
+        bindings = tuple(self.binding_joints)
+        if any(not isinstance(m, BindingJointMargin) for m in bindings):
+            raise TypeError("binding_joints must be BindingJointMargin items")
+        object.__setattr__(self, "binding_joints", bindings)
         if tuple(self.decomposition_contract) != _DECOMP:
             _fail(
                 "decomposition_contract must be ztcf/1 + zvcf/2",
@@ -235,10 +260,37 @@ class StepScheduleTelemetryReport:
     receipt_sha256: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "accepted_steps", tuple(self.accepted_steps))
+        for name in ("run_id", "frame_id", "units"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                _fail(f"{name} must be a non-empty string", value)
+        if not isinstance(self.reached_target_125_mph, (bool, np.bool_)):
+            raise TypeError("reached_target_125_mph must be bool")
         object.__setattr__(
-            self, "stopping_binding_joints", tuple(self.stopping_binding_joints)
+            self, "reached_target_125_mph", bool(self.reached_target_125_mph)
         )
+        for name in ("max_feasible_speed_mps", "max_feasible_speed_mph"):
+            value = getattr(self, name)
+            if value is not None:
+                out = _scalar(name, value)
+                if out < 0.0:
+                    _fail(f"{name} must be >= 0", out)
+                object.__setattr__(self, name, out)
+        steps = tuple(self.accepted_steps)
+        if any(not isinstance(s, ContinuationStepTelemetry) for s in steps):
+            raise TypeError("accepted_steps must be ContinuationStepTelemetry items")
+        object.__setattr__(self, "accepted_steps", steps)
+        if self.stopping_reason is not None and (
+            not isinstance(self.stopping_reason, str) or not self.stopping_reason
+        ):
+            _fail(
+                "stopping_reason must be None or a non-empty string",
+                self.stopping_reason,
+            )
+        stopping = tuple(self.stopping_binding_joints)
+        if any(not isinstance(m, BindingJointMargin) for m in stopping):
+            raise TypeError("stopping_binding_joints must be BindingJointMargin items")
+        object.__setattr__(self, "stopping_binding_joints", stopping)
         if not isinstance(self.receipt_sha256, str):
             raise TypeError("receipt_sha256 must be str")
 
@@ -430,13 +482,6 @@ def _sdict(s: ContinuationStepTelemetry) -> dict[str, object]:
     return d
 
 
-def _canon(payload: dict[str, object]) -> str:
-    text = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 def _opt(x: float | None) -> float | None:
     return None if x is None else _n0(float(x))
 
@@ -478,6 +523,8 @@ def _candidates(candidates: object, dim: int) -> tuple[ContinuationStepCandidate
     if isinstance(candidates, (str, bytes)) or not isinstance(candidates, Sequence):
         raise TypeError("candidates must be a sequence of ContinuationStepCandidate")
     cands = tuple(candidates)
+    if not cands:
+        _fail("candidates must be a non-empty sequence", cands)
     for c in cands:
         if not isinstance(c, ContinuationStepCandidate):
             raise TypeError("candidates must be ContinuationStepCandidate items")
@@ -528,7 +575,14 @@ def build_step_schedule_telemetry_report(
     units: str = "SI",
     tolerances: GateTolerances | None = None,
 ) -> StepScheduleTelemetryReport:
-    """Gate speed steps in order and seal a report up to the first breach."""
+    """Gate speed steps in order and seal a report up to the first breach.
+
+    A step is accepted only when its ROM/torque clearances, its impact errors
+    and its ``abs(achieved - target)`` speed residual are all within tolerance.
+    An empty candidate sequence is refused, and a schedule that ends below the
+    125 mph band records ``SCHEDULE_EXHAUSTED_BELOW_TARGET`` rather than sealing
+    an all-clear report.
+    """
     if (
         not isinstance(run_id, str)
         or not run_id
@@ -563,20 +617,24 @@ def build_step_schedule_telemetry_report(
             or c.path_err_deg > tols.path_tol_deg
             or c.aoa_err_deg > tols.aoa_tol_deg
         )
-        if not audit.is_feasible or breach:
+        speed_miss = abs(c.achieved_speed_mps - c.target_speed_mps) > tols.speed_tol_mps
+        if not audit.is_feasible or breach or speed_miss:
             stopping_reason = (
                 "TORQUE_OR_ROM_VIOLATION"
                 if not audit.is_feasible
                 else "IMPACT_TOLERANCE_BREACH"
+                if breach
+                else "SPEED_TARGET_MISS"
             )
             stopping = audit.violated_joints or audit.binding_joints
             break
         accepted.append(_accept(c, theta_fit, audit.binding_joints))
-    reached = bool(
-        stopping_reason is None
-        and accepted
-        and accepted[-1].achieved_speed_mps >= _MAX_MPS - tols.speed_tol_mps
-    )
+    if stopping_reason is None and (
+        not accepted or accepted[-1].target_speed_mps < _MAX_MPS - tols.speed_tol_mps
+    ):
+        stopping_reason = "SCHEDULE_EXHAUSTED_BELOW_TARGET"
+        stopping = accepted[-1].binding_joints if accepted else ()
+    reached = stopping_reason is None
     draft = StepScheduleTelemetryReport(
         run_id=run_id,
         frame_id=frame_id,
