@@ -170,6 +170,9 @@ def _find_z(
     if np.any((nsq <= 1e-24) & ((lb > bound_tol) | (ub < -bound_tol))):
         raise ZvcfInfeasibleBoundsError("Fixed actuator row violates bounds")
     z, incs = z0.copy(), np.zeros((nu, k))
+    # A zero-width box at the particular torque has lb = ub = 0, so the start
+    # point must anchor the scale or roundoff in ``nz`` is never acceptable.
+    scale = _mag(lb, ub, z0)
     for _ in range(800):
         for i in range(nu):
             if nsq[i] > 1e-24:
@@ -178,7 +181,7 @@ def _find_z(
                 z = prev + ((float(np.clip(val, lb[i], ub[i])) - val) / nsq[i]) * n[i]
                 incs[i] = prev - z
         nz = n @ z
-        if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-11 * _mag(lb, ub, nz):
+        if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-11 * max(scale, _mag(nz)):
             return z
     raise ZvcfInfeasibleBoundsError("No ZVCF-consistent torque satisfies bounds")
 
@@ -193,6 +196,7 @@ def _box_qp(
     x0: np.ndarray,
     *,
     max_iter: int | None = None,
+    scale: float = 0.0,
 ) -> tuple[np.ndarray, int]:
     a_in, b_in = np.vstack([-c, c]), np.concatenate([-lb, ub])
     nd, neq, m = q.shape[0], a_eq.shape[0], a_in.shape[0]
@@ -212,9 +216,9 @@ def _box_qp(
             raise ZvcfSolverConvergenceError("KKT system is singular") from exc
         ops += int((nd + nc) ** 3)
         d, mu = sol[:nd], sol[nd + neq :]
-        if float(np.max(np.abs(d))) <= 1e-12 * _mag(x, x0, lb, ub):
+        if float(np.max(np.abs(d))) <= 1e-12 * max(scale, _mag(x, x0, lb, ub)):
             if not w or float(np.min(mu)) >= -1e-10 * _mag(g, q @ x):
-                _check_kkt(q, g, a_eq, a_c, (a_in, b_in), x, x0, sol[nd:])
+                _check_kkt(q, g, a_eq, a_c, (a_in, b_in), x, x0, sol[nd:], scale)
                 return x, ops
             w.pop(int(np.argmin(mu)))
             continue
@@ -243,10 +247,11 @@ def _check_kkt(
     x: np.ndarray,
     x0: np.ndarray,
     lam: np.ndarray,
+    scale: float = 0.0,
 ) -> None:
     """Fail closed unless ``x`` is box-feasible, equality-preserving and stationary."""
     a_in, b_in = ineq
-    if float(np.max(a_in @ x - b_in)) > 1e-9 * _mag(b_in, a_in @ x):
+    if float(np.max(a_in @ x - b_in)) > 1e-9 * max(scale, _mag(b_in, a_in @ x)):
         raise ZvcfSolverConvergenceError("Active-set result violates the box")
     if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > 1e-9 * _mag(
         a_eq @ x, a_eq @ x0
@@ -294,7 +299,9 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
         else:
             lb, ub = tmin - tp, tmax - tp
             z0 = _find_z(n, lb, ub, z_u)
-            z_opt, a_ops = _box_qp(qz, gz, np.zeros((0, k)), n, lb, ub, z0)
+            z_opt, a_ops = _box_qp(
+                qz, gz, np.zeros((0, k)), n, lb, ub, z0, scale=_mag(z_u)
+            )
             ops, active = ops + a_ops, True
         tau_opt = np.array(tp + n @ z_opt, copy=True)
     df = tau_opt - tpr

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -343,3 +345,28 @@ def test_t22_tau_bound_shape_bool_and_nonfinite_rejected(
 ) -> None:
     with pytest.raises(ZvcfNullspaceContractError):
         optimize_zvcf_nullspace(_prob(**override))
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
+def test_t23_zero_width_box_is_independent_of_nullspace_basis_rotation(
+    scale: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # LAPACK builds return different (equally valid) null bases. With
+    # lb = ub = 0 a purely relative tolerance made feasibility depend on that
+    # choice: t19 failed on the CI runner while passing elsewhere.
+    original = zno.compute_zvcf_nullspace_basis
+    rng = np.random.default_rng(17110)
+
+    def _rotated(**kw: object) -> zno.ZvcfNullspaceBasis:
+        basis = original(**kw)  # type: ignore[arg-type]
+        rot = np.linalg.qr(rng.standard_normal((basis.nullity, basis.nullity)))[0]
+        return replace(basis, null_basis=basis.null_basis @ rot)
+
+    monkeypatch.setattr(zno, "compute_zvcf_nullspace_basis", _rotated)
+    tp = _TP * scale
+    prob = _prob(
+        a_zvcf=_AZ * scale, tau_particular=tp, tau_min=tp.copy(), tau_max=tp.copy()
+    )
+    for _ in range(25):
+        res = optimize_zvcf_nullspace(prob)
+        assert np.max(np.abs(res.tau_opt - tp)) <= 1e-11 * scale
