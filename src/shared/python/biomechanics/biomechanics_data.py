@@ -42,7 +42,7 @@ class BiomechanicalData:
     club_head_position: np.ndarray | None = None
     club_head_velocity: np.ndarray | None = None
     club_head_acceleration: np.ndarray | None = None
-    club_head_speed: float = 0.0
+    club_head_speed: float | None = 0.0  # None: the model has no club head
 
     # Ground reaction forces (if legs present)
     left_foot_force: np.ndarray | None = None
