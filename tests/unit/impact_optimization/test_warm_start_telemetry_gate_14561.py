@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from scripts.ci import check_dry_duplication_gate as dry_gate
 from src.shared.python.impact_optimization import pareto_rollback_closure
 from src.shared.python.impact_optimization import (
     warm_start_telemetry_gate as telemetry_gate,
@@ -311,6 +314,25 @@ def test_blocker3_receipt_canonicalizer_reuses_package_primitive() -> None:
     assert telemetry_gate._canon is pareto_rollback_closure._canonical_sha256
     with pytest.raises(ValueError):
         telemetry_gate._canon({"value": float("nan")})
+
+
+def test_module_shares_one_step_index_validation_and_passes_dry_gate() -> None:
+    """The step-index guard is defined once, so the DRY gate sees no duplicate."""
+    repo_root = Path(__file__).resolve().parents[3]
+    config = json.loads(
+        (repo_root / dry_gate.DEFAULT_CONFIG_PATH).read_text(encoding="utf-8")
+    )
+    module = Path(telemetry_gate.__file__).resolve()
+
+    findings = dry_gate.collect_findings(
+        repo_root=repo_root,
+        paths=[module],
+        config=config,
+        baseline={"entries": {}},
+        quarantine={},
+    )
+
+    assert findings == []
 
 
 def test_ac06_rejects_ztcf_zvcf_closure_breach_and_wrong_frame() -> None:

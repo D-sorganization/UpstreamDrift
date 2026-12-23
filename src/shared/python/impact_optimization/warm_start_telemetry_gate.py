@@ -105,6 +105,16 @@ def _n0(x: float) -> float:
     return float(x) + 0.0
 
 
+def _step_index(value: object) -> int:
+    """Return a validated non-negative step index, rejecting bool subclasses."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise TypeError("step_index must be an integer")
+    index = int(value)
+    if index < 0:
+        _fail("step_index must be >= 0", value)
+    return index
+
+
 @dataclass(frozen=True, slots=True)
 class BindingJointMargin:
     constraint_kind: Literal["joint_rom", "actuator_torque"]
@@ -159,13 +169,7 @@ class ContinuationStepCandidate:
     a_full_rad_s2: np.ndarray
 
     def __post_init__(self) -> None:
-        if isinstance(self.step_index, (bool, np.bool_)) or not isinstance(
-            self.step_index, (int, np.integer)
-        ):
-            raise TypeError("step_index must be an integer")
-        if int(self.step_index) < 0:
-            _fail("step_index must be >= 0", self.step_index)
-        object.__setattr__(self, "step_index", int(self.step_index))
+        object.__setattr__(self, "step_index", _step_index(self.step_index))
         target = _scalar("target_speed_mps", self.target_speed_mps)
         if not _MIN_MPS - 1e-9 <= target <= _MAX_MPS + 1e-9:
             _fail("target_speed_mps outside [100, 125] mph band", target)
@@ -214,13 +218,7 @@ class ContinuationStepTelemetry:
     decomposition_contract: tuple[str, str] = _DECOMP
 
     def __post_init__(self) -> None:
-        if isinstance(self.step_index, (bool, np.bool_)) or not isinstance(
-            self.step_index, (int, np.integer)
-        ):
-            raise TypeError("step_index must be an integer")
-        if int(self.step_index) < 0:
-            _fail("step_index must be >= 0", self.step_index)
-        object.__setattr__(self, "step_index", int(self.step_index))
+        object.__setattr__(self, "step_index", _step_index(self.step_index))
         for name in (
             "target_speed_mps",
             "achieved_speed_mps",
