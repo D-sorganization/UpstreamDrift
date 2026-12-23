@@ -1,0 +1,158 @@
+"""Offline, mock-free tests for the WP-2 keypoint-to-IK bone solver (#16390)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+# fmt: off
+from src.motion_capture.reconstruct.wp2_ik_bone_solver import (
+    ADR0059_TRUNK_COUPLING, BoneSegmentConstraint, ConfidenceDomainContractError,
+    DegenerateBoneContractError, KeypointIkSolverInput, NumericHygieneContractError,
+    RestrictedProvenanceError, TopologyShapeContractError, solve_keypoint_ik,
+)
+# fmt: on
+
+pytestmark = pytest.mark.unit
+
+_JOINT_STR = (
+    "pelvis left_hip right_hip spine thorax left_shoulder right_shoulder "
+    "left_elbow left_wrist right_elbow right_wrist club_shaft club_hosel"
+)
+JOINTS = _JOINT_STR.split()
+SRC = "rtmpose_coco_wholebody_apache2"
+_BASE_STR = (
+    "0 0 .95 0 .1 .95 0 -.1 .95 0 0 1.17 0 0 1.4 0 .18 1.4 0 -.18 1.4 "
+    ".18 .18 1.16 .34 .08 .98 .18 -.18 1.16 .34 -.08 .98 .61 .08 .62 "
+    ".91 .08 .22"
+)
+BASE = np.array(_BASE_STR.split(), dtype=np.float64).reshape(13, 3)
+# fmt: off
+BONES = (BoneSegmentConstraint("pelvis_l", "pelvis", "left_hip", 0.10),
+         BoneSegmentConstraint("pelvis_r", "pelvis", "right_hip", 0.10),
+         BoneSegmentConstraint("lower_spine", "pelvis", "spine", 0.22),
+         BoneSegmentConstraint("upper_spine", "spine", "thorax", 0.23),
+         BoneSegmentConstraint("clavicle_l", "thorax", "left_shoulder", 0.18),
+         BoneSegmentConstraint("clavicle_r", "thorax", "right_shoulder", 0.18),
+         BoneSegmentConstraint("upper_arm_l", "left_shoulder", "left_elbow", 0.30),
+         BoneSegmentConstraint("forearm_l", "left_elbow", "left_wrist", 0.26),
+         BoneSegmentConstraint("upper_arm_r", "right_shoulder", "right_elbow", 0.30),
+         BoneSegmentConstraint("forearm_r", "right_elbow", "right_wrist", 0.26),
+         BoneSegmentConstraint("grip_to_shaft", "left_wrist", "club_shaft", 0.45),
+         BoneSegmentConstraint("shaft_to_hosel", "club_shaft", "club_hosel", 0.50))
+# fmt: on
+
+
+def _synthetic_3d_fixture(frames: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    pts = np.repeat(BASE[None, :, :], frames, axis=0)
+    conf = np.full((frames, len(JOINTS)), 0.92, dtype=np.float64)
+    return pts, conf
+
+
+def test_rigid_bone_length_invariance_3d_and_2d_coupled_trunk() -> None:
+    pts, conf = _synthetic_3d_fixture(frames=4)
+    pts[1, JOINTS.index("left_wrist"), 0] += 0.09  # +15% detector depth stretch
+    pts[2, JOINTS.index("club_hosel"), 2] -= 0.11  # club foreshortening jitter
+    # fmt: off
+    sol3d = solve_keypoint_ik(KeypointIkSolverInput(pts, conf, JOINTS, BONES, None, SRC))
+    # fmt: on
+    idx = {name: i for i, name in enumerate(JOINTS)}
+    fk = sol3d.fk_positions_m
+    for bone in BONES:
+        # fmt: off
+        seg = fk[:, idx[bone.child_joint]] - fk[:, idx[bone.parent_joint]]
+        np.testing.assert_allclose(np.linalg.norm(seg, axis=-1), bone.length_m, atol=1e-9)
+        # fmt: on
+    assert sol3d.max_bone_drift_m <= 1e-9
+    assert sol3d.provenance_badge == "model_scenario"
+    quats = np.linalg.norm(sol3d.qpos[:, 3:7], axis=-1)
+    np.testing.assert_allclose(quats, 1.0, atol=1e-12)
+    # fmt: off
+    trunk_q, theta_q = sol3d.qpos[:, 7:13], sol3d.qpos[:, 13:16]
+    np.testing.assert_allclose(trunk_q, theta_q @ ADR0059_TRUNK_COUPLING.T, atol=1e-12)
+    # fmt: on
+
+    k_mat = np.array([[900.0, 0.0, 640.0], [0.0, 900.0, 360.0], [0.0, 0.0, 1.0]])
+    cam = np.stack([pts[..., 1], -pts[..., 2] + 1.2, pts[..., 0] + 3.0], axis=-1)
+    uv = (cam @ k_mat.T)[..., :2] / cam[..., 2:3]
+    # fmt: off
+    sol2d = solve_keypoint_ik(KeypointIkSolverInput(uv, conf, JOINTS, BONES, k_mat, SRC))
+    # fmt: on
+    assert sol2d.max_bone_drift_m <= 1e-9
+
+
+def test_low_confidence_masking_quarantines_distal_without_origin_pull() -> None:
+    pts, conf = _synthetic_3d_fixture(frames=2)
+    hosel_i = JOINTS.index("club_hosel")
+    pts[1, hosel_i] = np.nan
+    conf[1, hosel_i] = 0.10
+    payload = KeypointIkSolverInput(pts, conf, JOINTS, BONES, None, SRC)
+    sol = solve_keypoint_ik(payload, min_conf=0.25)
+    assert bool(sol.active_mask[1, hosel_i]) is False
+    assert np.all(np.isfinite(sol.qpos))
+    np.testing.assert_allclose(sol.qpos[1, :7], sol.qpos[0, :7], atol=1e-6)
+
+
+def _mutate(name: str) -> KeypointIkSolverInput:
+    pts, conf = _synthetic_3d_fixture(frames=2)
+    joints, bones, src = list(JOINTS), list(BONES), "rtmpose_apache2"
+    if name == "bool_keypoints":
+        pts = np.ones_like(pts, dtype=bool)
+    elif name == "np_bool_conf":
+        conf = np.ones_like(conf, dtype=np.bool_)
+    elif name == "nan_active_coord":
+        pts[0, 0, 1] = np.nan
+    elif name == "inf_coord":
+        pts[0, 3, 2] = np.inf
+    elif name == "neg_confidence":
+        conf[0, 5] = -0.01
+    elif name == "missing_joint":
+        joints, pts, conf = joints[:-1], pts[:, :-1, :], conf[:, :-1]
+    elif name == "wrong_shape":
+        pts = np.zeros((2, len(JOINTS), 4), dtype=np.float64)
+    elif name == "zero_bone_len":
+        bones = [
+            *bones[:-1],
+            BoneSegmentConstraint("bad", "club_shaft", "club_hosel", 0.0),
+        ]
+    elif name == "collapsed_bone_obs":
+        pts[0, joints.index("spine")] = pts[0, joints.index("pelvis")]
+    else:
+        src = "wham_smplx_backbone"
+    return KeypointIkSolverInput(pts, conf, joints, bones, None, src)
+
+
+# fmt: off
+@pytest.mark.parametrize("name,expected_exc", [
+    ("bool_keypoints", NumericHygieneContractError),
+    ("np_bool_conf", NumericHygieneContractError),
+    ("nan_active_coord", NumericHygieneContractError),
+    ("inf_coord", NumericHygieneContractError),
+    ("neg_confidence", ConfidenceDomainContractError),
+    ("missing_joint", TopologyShapeContractError),
+    ("wrong_shape", TopologyShapeContractError),
+    ("zero_bone_len", DegenerateBoneContractError),
+    ("collapsed_bone_obs", DegenerateBoneContractError),
+    ("banned_smplx", RestrictedProvenanceError),
+])
+# fmt: on
+def test_invalid_inputs_rejected_and_python_optimize_safe(
+    name: str, expected_exc: type[Exception]
+) -> None:
+    with pytest.raises(expected_exc):
+        solve_keypoint_ik(_mutate(name))
+
+
+def test_module_ast_contains_zero_assert_or_print() -> None:
+    # tests/conftest.py chdirs every test to tmp_path; resolve from __file__.
+    repo_root = Path(__file__).resolve().parents[4]
+    mod_path = repo_root / "src/motion_capture/reconstruct/wp2_ik_bone_solver.py"
+    tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
+    # fmt: off
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name) and n.func.id == "print"]
+    # fmt: on
