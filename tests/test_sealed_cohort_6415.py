@@ -1,0 +1,144 @@
+"""Failing-first tests for sealed cohort provenance binding (band2 6415)."""
+
+import hashlib
+
+import pytest
+
+from swing_retention.sealed_cohort import (
+    CrossBindingError,
+    DigestMismatchError,
+    DuplicateSealError,
+    InvalidRecordError,
+    MissingArtifactError,
+    SealedCohortError,
+    TruncatedArtifactError,
+    seal_cohort,
+    verify_seal,
+)
+
+
+def make(tmp_path, cohort="cohort_a", outcome="out_1", value=42):
+    art = tmp_path / f"{outcome}.bin"
+    art.write_bytes(f"{cohort}|{outcome}|{value}".encode())
+    digest = hashlib.sha256(art.read_bytes()).hexdigest()
+    return {
+        "cohort_id": cohort,
+        "outcome_id": outcome,
+        "artifact_relpath": f"{outcome}.bin",
+        "provenance_sha256": digest,
+        "outcome_value": value,
+        "sealed": True,
+    }
+
+
+def recompute(path):
+    return int(path.read_text().split("|")[2])
+
+
+def test_valid_seal_verifies(tmp_path):
+    rec = seal_cohort(tmp_path, make(tmp_path), recompute)
+    assert verify_seal(rec, tmp_path, recompute) is True
+    assert rec["cohort_id"] == "cohort_a" and dict(rec)["outcome_value"] == 42
+    with pytest.raises((AttributeError, TypeError)):
+        rec.cohort_id = "other"  # type: ignore[misc]
+
+
+def test_forged_value_with_unrelated_valid_digest(tmp_path):
+    (tmp_path / "out_1.bin").write_bytes(b"cohort_a|out_1|999")
+    rec = {
+        "cohort_id": "cohort_a",
+        "outcome_id": "out_1",
+        "artifact_relpath": "out_1.bin",
+        "provenance_sha256": hashlib.sha256(b"unrelated").hexdigest(),
+        "outcome_value": 42,
+        "sealed": True,
+    }
+    with pytest.raises(SealedCohortError):
+        verify_seal(rec, tmp_path, recompute)
+
+
+def test_swapped_cohort_and_mutated_after_seal(tmp_path):
+    rec = seal_cohort(tmp_path, make(tmp_path), recompute)
+    (tmp_path / "out_1.bin").write_bytes(b"cohort_b|out_1|42")
+    with pytest.raises(SealedCohortError):
+        verify_seal(rec, tmp_path, recompute)
+    with pytest.raises(CrossBindingError):
+        seal_cohort(tmp_path, {**make(tmp_path), "cohort_id": "cohort_b"}, recompute)
+
+
+def test_duplicate_seal_and_typed_inputs(tmp_path):
+    rec = seal_cohort(tmp_path, make(tmp_path), recompute)
+    with pytest.raises(DuplicateSealError):
+        seal_cohort(tmp_path, make(tmp_path), recompute, prior_seals=[rec])
+    with pytest.raises(InvalidRecordError):
+        seal_cohort(
+            tmp_path, {**make(tmp_path), "outcome_value": float("nan")}, recompute
+        )
+    cyclic: dict = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(InvalidRecordError):
+        seal_cohort(tmp_path, cyclic, recompute)
+    with pytest.raises(InvalidRecordError):
+        seal_cohort(tmp_path, {**make(tmp_path), "outcome_value": True}, recompute)
+
+
+def test_missing_empty_escape_and_truncated(tmp_path):
+    rec = make(tmp_path)
+    (tmp_path / "out_1.bin").unlink()
+    with pytest.raises(MissingArtifactError):
+        verify_seal(rec, tmp_path, recompute)
+    (tmp_path / "out_1.bin").write_bytes(b"")
+    with pytest.raises(MissingArtifactError):
+        verify_seal(rec, tmp_path, recompute)
+    with pytest.raises(SealedCohortError):
+        seal_cohort(
+            tmp_path, {**make(tmp_path), "artifact_relpath": "../x.bin"}, recompute
+        )
+    (tmp_path / "out_1.bin").write_bytes(b"cohort_a|out_1")
+    trunc = {**rec, "provenance_sha256": hashlib.sha256(b"cohort_a|out_1").hexdigest()}
+    with pytest.raises(TruncatedArtifactError):
+        seal_cohort(tmp_path, trunc, recompute)
+
+
+def test_digest_mismatch_typed_and_tuple_recompute(tmp_path):
+    rec = seal_cohort(tmp_path, make(tmp_path), recompute)
+    (tmp_path / "out_1.bin").write_bytes(b"cohort_a|out_1|999")
+    with pytest.raises(DigestMismatchError):
+        verify_seal(rec, tmp_path, recompute)
+
+    def recompute_tuple(path):
+        c, o, v = path.read_text().split("|")
+        return c, o, int(v)
+
+    rec2 = seal_cohort(tmp_path, make(tmp_path), recompute_tuple)
+    assert verify_seal(rec2, tmp_path, recompute_tuple) is True
+    with pytest.raises(CrossBindingError):
+        seal_cohort(
+            tmp_path, {**make(tmp_path), "outcome_id": "out_2"}, recompute_tuple
+        )
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"outcome_value": float("inf")},
+        {"outcome_value": float("-inf")},
+        {"outcome_value": 10**400},
+        {"outcome_value": "42"},
+        {"outcome_value": None},
+        {"cohort_id": ""},
+        {"cohort_id": 123},
+        {"outcome_id": "  "},
+        {"provenance_sha256": "XYZ"},
+        {"provenance_sha256": "A" * 64},
+        {"provenance_sha256": 42},
+        {"artifact_relpath": ""},
+        {"artifact_relpath": "/abs.bin"},
+        {"artifact_relpath": "C:/abs.bin"},
+        {"sealed": False},
+        {"sealed": 1},
+    ],
+)
+def test_invalid_records_rejected(tmp_path, patch):
+    with pytest.raises(InvalidRecordError):
+        seal_cohort(tmp_path, {**make(tmp_path), **patch}, recompute)
