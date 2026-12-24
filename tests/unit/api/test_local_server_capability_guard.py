@@ -1,13 +1,14 @@
 """The local desktop API only serves callers that hold the launcher capability.
 
 The launcher UI reads the capability from ``GET /api/launcher/manifest`` and
-sends it back in the ``X-Launcher-CSRF-Token`` header. Health probes, tile
-logos and the API docs pages stay readable without it.
+sends it back in the ``X-Launcher-CSRF-Token`` header. Without an agent token
+configured, health probes, tile logos, the manifest and the API docs pages stay
+readable without the capability.
 
 Configuring the agent token (``UPSTREAMDRIFT_AGENT_API_TOKEN``) additionally
 requires every ``/api/`` caller except the health probes to present it as a
 bearer token, so the capability cannot be collected anonymously from the
-manifest route.
+manifest route; tile logos and API docs then require the bearer token too.
 """
 
 from __future__ import annotations
@@ -230,7 +231,6 @@ class TestAgentToken:
             "Bearer",
             "Bearer  ",
             f"Bearer {FAKE_AGENT_TOKEN}suffix",
-            "Bearer",
             "Basic wrong",
             "Bearer not-the-token",
         ],
@@ -409,3 +409,99 @@ class TestBindPolicy:
                 opt_in=True,
                 token_configured=True,  # type: ignore[arg-type]
             )
+
+
+def _drive_main(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    api_host: str | None = None,
+    opt_in: str | None = None,
+    agent_token: str | None = None,
+) -> dict[str, list]:
+    """Run-proof ``local_server.main()``'s bind wiring with the side effects stubbed."""
+    for name in (
+        "GOLF_API_HOST",
+        "GOLF_PORT",
+        REMOTE_BIND_ENV,
+        AGENT_TOKEN_ENV,
+        LEGACY_AGENT_TOKEN_ENV,
+    ):
+        monkeypatch.delenv(name, raising=False)
+    if api_host is not None:
+        monkeypatch.setenv("GOLF_API_HOST", api_host)
+    if opt_in is not None:
+        monkeypatch.setenv(REMOTE_BIND_ENV, opt_in)
+    if agent_token is not None:
+        monkeypatch.setenv(AGENT_TOKEN_ENV, agent_token)
+
+    calls: dict[str, list] = {"built": [], "uvicorn": [], "info": []}
+
+    def fake_create_app() -> object:
+        calls["built"].append(True)
+        return object()
+
+    def fake_run(app: object, *, host: str, port: int, log_level: str) -> None:
+        calls["uvicorn"].append((app, host, port, log_level))
+
+    def fake_info(host: str, port: int, **kwargs: object) -> None:
+        calls["info"].append((host, port, kwargs))
+
+    import uvicorn
+
+    monkeypatch.setattr(local_server, "create_local_app", fake_create_app)
+    monkeypatch.setattr(local_server, "_schedule_browser_open", lambda *a, **k: None)
+    monkeypatch.setattr(local_server, "print_matrix_status", lambda *a, **k: None)
+    monkeypatch.setattr(local_server, "print_server_info", fake_info)
+    monkeypatch.setattr(local_server, "print_logo_animated", lambda *a, **k: None)
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    return calls
+
+
+class TestMainBindWiring:
+    """``main()`` must actually consult the bind policy, not hardcode loopback."""
+
+    def test_unapproved_remote_bind_raises_before_the_app_is_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _drive_main(monkeypatch, api_host="0.0.0.0")
+        with pytest.raises(RuntimeError, match=REMOTE_BIND_ENV):
+            local_server.main()
+        assert calls["built"] == []
+        assert calls["uvicorn"] == []
+
+    def test_default_start_binds_loopback_without_requiring_a_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _drive_main(monkeypatch)
+        local_server.main()
+        assert calls["uvicorn"][0][1] == "127.0.0.1"
+        assert calls["info"][0] == (
+            "127.0.0.1",
+            8000,
+            {"agent_token_required": False},
+        )
+
+    def test_remote_bind_with_opt_in_and_token_is_served(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _drive_main(
+            monkeypatch,
+            api_host="0.0.0.0",
+            opt_in="1",
+            agent_token=FAKE_AGENT_TOKEN,
+        )
+        local_server.main()
+        assert calls["uvicorn"][0][1] == "0.0.0.0"
+        assert calls["info"][0] == (
+            "0.0.0.0",
+            8000,
+            {"agent_token_required": True},
+        )
+
+    def test_remote_bind_without_token_raises_before_the_app_is_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _drive_main(monkeypatch, api_host="0.0.0.0", opt_in="1")
+        with pytest.raises(RuntimeError):
+            local_server.main()
+        assert calls["built"] == []
