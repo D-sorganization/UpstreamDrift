@@ -14,7 +14,6 @@ import { OrbitControls, Grid, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 type OrbitControlsImpl = React.ComponentRef<typeof OrbitControls>;
 import type { SimulationFrame } from '@/api/client';
-import { Surface } from '@/avatar/Surface';
 import { URDFViewer } from './URDFViewer';
 import type { URDFModel } from './URDFViewer';
 import { GolferModel, ClubTrajectory } from './GolferModel';
@@ -230,11 +229,6 @@ export function Scene3D({
           sectionColor="#506945"
           fadeDistance={6}
         />
-
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position-y={-0.002} receiveShadow>
-          <planeGeometry args={[80, 80]} />
-          <Surface kind="turf" />
-        </mesh>
 
         {/* Selected Link Gizmo Controls */}
         {selectedObject && (

@@ -292,7 +292,10 @@ describe('Scene3D', () => {
   describe('scene elements', () => {
     it('shades the ground plane as turf', () => {
       const { container } = render(<Scene3D engine="mujoco" frame={null} />);
-      expect(container.querySelector('planegeometry[args="80,80"] + [data-kind="turf"]')).not.toBeNull();
+      // One ground only: a second coplanar mesh z-fights with the Lighting disc.
+      expect(container.querySelectorAll('[data-kind="turf"]')).toHaveLength(1);
+      expect(container.querySelector('circlegeometry + [data-kind="turf"]')).not.toBeNull();
+      expect(container.querySelector('planegeometry[args="80,80"]')).toBeNull();
     });
 
     it('renders OrbitControls for camera interaction', () => {
