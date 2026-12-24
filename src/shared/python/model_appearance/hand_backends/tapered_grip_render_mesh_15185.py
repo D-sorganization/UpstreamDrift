@@ -97,9 +97,10 @@ def _grip_tessellation(document: Mapping[str, Any]) -> tuple[int, int]:
 class GripRenderMeshConfig:
     """How finely to draw the grip, and where the hand holds it.
 
-    Both segment counts are required, so the only place they can come from is
-    ``scripts/config/hand_visual_quality.json`` (#15185): a default here would
-    be a second drawn definition that the settings could not switch.
+    Neither count carries a default: :func:`load_grip_render_mesh_config` takes
+    both from ``hand_visual_quality.json`` (#15185) and a caller that builds one
+    by hand has to say what it drew. A default here would be a second grip
+    definition the settings could not switch.
     """
 
     grip_radius_m: float
