@@ -617,14 +617,30 @@ class PreRegistration(SignedRecord):
         return problem
 
     def ceiling_problem(self) -> str | None:
-        """Return which noise ceilings are missing before signing, or ``None``."""
-        if not self.open_noise_ceilings:
-            return None
-        return (
-            "paired_study.max_noise_sd is null for "
-            f"{', '.join(self.open_noise_ceilings)}; decide every noise ceiling "
-            "before signing (step 3 of the paired study runbook)"
-        )
+        """Return which noise ceilings are missing or useless before signing.
+
+        A ceiling at or above the width of its plausible range can never
+        block a quantity, because no null change of values inside the range
+        has a standard deviation that large.
+        """
+        if self.open_noise_ceilings:
+            return (
+                "paired_study.max_noise_sd is null for "
+                f"{', '.join(self.open_noise_ceilings)}; decide every noise ceiling "
+                "before signing (step 3 of the paired study runbook)"
+            )
+        for name, ceiling in self.paired_study.max_noise_sd.items():
+            if ceiling is None:
+                continue
+            allowed = self.plausible_ranges[name]
+            width = allowed.highest - allowed.lowest
+            if ceiling >= width:
+                return (
+                    f"paired_study.max_noise_sd[{name!r}] {ceiling:g} is at or "
+                    f"above the width {width:g} of its plausible range, so it "
+                    "can never block a quantity"
+                )
+        return None
 
     def resolve(
         self,

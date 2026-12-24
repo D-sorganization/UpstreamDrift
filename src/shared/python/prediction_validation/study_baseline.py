@@ -202,8 +202,11 @@ def feature_spreads(
     is the plain standard deviation, but no single shot can widen it by much. The median
     absolute deviation itself is not used as the spread, because it varies more from
     study to study, and because over all shafts at once it would ignore how far the
-    golfer's swing follows the shaft. A feature that has one value in more than half of
-    the shots keeps no spread, and then any other value is far.
+    golfer's swing follows the shaft. A feature recorded coarsely, with one value in
+    more than half of the shots, has a median absolute deviation of zero, so no wild
+    limit can be set from it: every shot counts, and the recorded bins keep their
+    spread. Only a feature constant within every shaft keeps no spread, and then
+    any other value is far.
 
     Args:
         calibration: Valid calibration records of all golfers.
@@ -222,7 +225,12 @@ def feature_spreads(
             chosen = shafts == shaft
             centres[chosen] = np.median(values[chosen], axis=0)
         distance = np.abs(values - centres)
-        limit = _WILD * _MAD_TO_SD * np.median(distance, axis=0)
+        median_distance = np.median(distance, axis=0)
+        limit = np.where(
+            median_distance > 0.0,
+            _WILD * _MAD_TO_SD * median_distance,
+            np.where(distance.max(axis=0) > 0.0, np.inf, 0.0),
+        )
         kept = distance <= limit
         spreads[golfer] = (
             values.mean(axis=0, where=kept),
