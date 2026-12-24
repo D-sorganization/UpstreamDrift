@@ -62,12 +62,15 @@ def camera_text(view: str, reading: CameraReading) -> str:
 
     A camera with no counters at all (released or never opened) says
     :data:`NO_FRAMES`; one still waiting for its first frames says
-    ``Unavailable``, never a zero.
+    ``Unavailable``, never a zero. A camera that is not ready also says the rate
+    it should reach, so its colour explains itself.
     """
     if reading.fps is None:
         state = NO_FRAMES if reading.verdict is Verdict.NOT_READY else UNAVAILABLE
         return f"{view}{SEPARATOR}{state}"
-    return f"{view}{SEPARATOR}{format_fps(reading.fps)}"
+    if reading.verdict is Verdict.READY or reading.target_fps is None:
+        return f"{view}{SEPARATOR}{format_fps(reading.fps)}"
+    return f"{view}{SEPARATOR}{reading.fps:.1f} of {reading.target_fps:g} fps"
 
 
 class CameraHud(QWidget):

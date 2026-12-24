@@ -93,6 +93,9 @@ def series(bundle_path: Path, engine: str, out: Path) -> None:
     np.savez_compressed(
         out,
         engine=engine,
+        bundle_sha256=hashlib.sha256(bundle_path.read_bytes()).hexdigest(),
+        first_index=first,
+        q=q,
         time_s=(first + np.arange(q.shape[0])) * dt - impact_s,
         deflection_m=deflection_series(plant, q, shaft, placement),
         shaft_q=q[:, shaft],

@@ -91,7 +91,7 @@ from .panes import LOG_KEY, TileParts, build_host
 from .responsive import LayoutMode, apply_responsive_mode, resolve_layout_mode
 from .match_panel import MatchPanel, fit_model_args, reconstruct_args
 from .playback import PlaybackPanel as PlaybackPanel  # re-export (moved, #9816)
-from .preview import PreviewPanel
+from .preview import CameraState, PreviewPanel
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
@@ -494,6 +494,7 @@ class CaptureRigWidget(QWidget):
         self.match = MatchPanel()
         self.preview = PreviewPanel()
         self.preview.state_changed.connect(self._on_preview_state)
+        self.preview.cameras_changed.connect(self._show_live_cameras)
         self._resume_preview = False
         self.record_bar = RecordBar()
         self.record_bar.start_requested.connect(self.start_take)
@@ -639,6 +640,7 @@ class CaptureRigWidget(QWidget):
         layout.addWidget(self.header)
         self.mode_shell = ModeShell(self, advanced=(self.journey, self.panes))
         self.simple.connect_take(self.simple_take.start, self.stop_take)
+        self.mode_shell.show_in_advanced(self.layout_bar)
         layout.addWidget(self.mode_shell, 1)
 
     @property
@@ -999,8 +1001,12 @@ class CaptureRigWidget(QWidget):
 
     def _on_preview_state(self, active: bool) -> None:
         self.buttons["preview"].setText("Stop preview" if active else "Preview cameras")
-        bound = len(self.preview.camera_ids()) if active else 0
-        self.status_strip.set_cameras(bound)
+        self._show_live_cameras()
+
+    def _show_live_cameras(self) -> None:
+        """Header count and status line, from what the cameras are doing now."""
+        states = self.preview.camera_states().values() if self.preview.active else ()
+        self.status_strip.set_cameras(sum(s is CameraState.LIVE for s in states))
         if self.journey_actions.active_action is None:
             self.journey.notice(self.preview.status_text())
 

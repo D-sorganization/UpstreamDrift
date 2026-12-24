@@ -46,6 +46,7 @@ _SPAN_M = _PROFILE.length_m + _PROFILE.butt_cap_height_m
 _TYPES: tuple[Any, ...] = (True, np.bool_(False), None, "0.011")
 _RANGES_M: tuple[Any, ...] = (float("nan"), float("inf"), -0.001)
 _FIELDS = ("grip_radius_m", "below_butt_m", "radial_segments", "axial_segments")
+_TESSELLATION_KEYS = ("grip_radial_segments", "grip_axial_segments")
 _REJECTIONS: list[tuple[str, Any, type[Exception]]] = (
     [(f, v, TypeError) for f in _FIELDS for v in _TYPES]
     + [(f, v, TypeError) for f in _FIELDS[2:] for v in (32.5, [32])]
@@ -101,6 +102,11 @@ def _quality() -> dict[str, Any]:
     return json.loads((CONFIG_DIR / "hand_visual_quality.json").read_text("utf-8"))
 
 
+def _quality_with(**overrides: Any) -> dict[str, Any]:
+    """The shipped quality settings with these tessellation keys replaced."""
+    return {**_quality(), **overrides}
+
+
 def test_a_missing_radius_setting_is_refused_by_name() -> None:
     slimmed = {k: v for k, v in _quality().items() if k != "grip_radius_m"}
     with pytest.raises(ValueError, match="grip_radius_m"):
@@ -108,11 +114,93 @@ def test_a_missing_radius_setting_is_refused_by_name() -> None:
 
 
 def test_the_shipped_settings_drive_the_mesh_without_a_source_literal() -> None:
-    cfg = load_grip_render_mesh_config(_STATION_M, quality=_quality())
+    shipped = _quality()
+    cfg = load_grip_render_mesh_config(_STATION_M, quality=shipped)
     assert cfg == load_grip_render_mesh_config(_STATION_M) == _settings()
-    assert cfg.grip_radius_m == _quality()["grip_radius_m"] == _RADIUS_M
+    assert cfg.grip_radius_m == shipped["grip_radius_m"] == _RADIUS_M
     assert load_grip_render_mesh_config(_STATION_M, 0.013).grip_radius_m == 0.013
-    assert (cfg.radial_segments, cfg.axial_segments) == (32, 12)
+    assert (cfg.radial_segments, cfg.axial_segments) == (
+        shipped["grip_radial_segments"],
+        shipped["grip_axial_segments"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("grip_radial_segments", 20), ("grip_axial_segments", 6)]
+)
+def test_the_settings_choose_how_finely_the_grip_is_drawn(key: str, value: int) -> None:
+    """Each tessellation key moves its own field; the other one stays shipped."""
+    cfg = load_grip_render_mesh_config(
+        _STATION_M, quality=_quality_with(**{key: value})
+    )
+    field = key.removeprefix("grip_")
+    other = "axial_segments" if field == "radial_segments" else "radial_segments"
+    assert getattr(cfg, field) == value
+    assert getattr(cfg, other) == _quality()[f"grip_{other}"]
+
+
+@pytest.mark.parametrize("key", _TESSELLATION_KEYS)
+def test_a_missing_tessellation_setting_is_refused_by_name(key: str) -> None:
+    slimmed = {k: v for k, v in _quality().items() if k != key}
+    with pytest.raises(ValueError, match=key):
+        load_grip_render_mesh_config(_STATION_M, quality=slimmed)
+
+
+_NON_WHOLE_TESSELLATION = _TYPES + (32.5, [32], float("nan"), float("inf"))
+_SETTING_REJECTIONS: list[tuple[str, Any, type[Exception]]] = [
+    (key, bad, TypeError)
+    for key in _TESSELLATION_KEYS
+    for bad in _NON_WHOLE_TESSELLATION
+] + [
+    ("grip_radial_segments", 7, ValueError),
+    ("grip_axial_segments", 1, ValueError),
+]
+
+
+@pytest.mark.parametrize(("key", "bad", "guard"), _SETTING_REJECTIONS)
+def test_an_unusable_tessellation_setting_is_refused_before_the_mesh(
+    key: str, bad: object, guard: type[Exception]
+) -> None:
+    with pytest.raises(guard, match=key):
+        load_grip_render_mesh_config(_STATION_M, quality=_quality_with(**{key: bad}))
+
+
+@pytest.mark.parametrize(("radial", "axial"), [(8, 2), (64, 24)])
+def test_the_setting_reaches_the_drawn_surface_and_the_gate_holds_there(
+    radial: int, axial: int
+) -> None:
+    """Not an unwired seam: the counts change the geometry the gate measures."""
+    cfg = load_grip_render_mesh_config(
+        _STATION_M,
+        quality=_quality_with(grip_radial_segments=radial, grip_axial_segments=axial),
+    )
+    mesh = build_tapered_grip_render_mesh(_PROFILE, cfg)
+    rings = axial + 1 + max(4, axial // 2)
+    assert mesh.vertices_m.shape == (rings * radial + 2, 3)
+    assert mesh.triangle_indices.shape == (2 * rings * radial, 3)
+    assert verify_mesh_sdf_parity(mesh, _PROFILE, cfg) <= 1e-11 * _SPAN_M
+
+
+def test_the_config_has_no_default_tessellation_to_drift_from_the_settings() -> None:
+    """The counts arrive from the settings or nowhere, so nothing can drift (#15185)."""
+    defaulted = [
+        field.name
+        for field in dataclasses.fields(GripRenderMeshConfig)
+        if field.default is not dataclasses.MISSING
+        or field.default_factory is not dataclasses.MISSING
+    ]
+    assert not defaulted
+    tree = ast.parse(MODULE_PATH.read_text("utf-8"))
+    config = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef) and node.name == "GripRenderMeshConfig"
+    )
+    assert not [
+        node.target.id
+        for node in config.body
+        if isinstance(node, ast.AnnAssign) and node.value is not None
+    ]
 
 
 def test_the_mesh_is_one_watertight_shell_on_the_solver_obstacle() -> None:
