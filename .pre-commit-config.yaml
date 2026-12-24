@@ -120,6 +120,14 @@ repos:
         pass_filenames: true
 
       # WP-3 asset governance (#15829): ui/assets files stay under 512 KB.
+      - id: ui-asset-manifest
+        name: "Verify UI asset licenses, paths and SHA-256 pins"
+        entry: python tools/assets/fetch.py verify --manifest ui/assets/manifest.json
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: ui-asset-size-guard
         name: "ui/assets 512 KB guard"
         entry: python tools/assets/fetch.py check-size --root ui/assets

@@ -20,7 +20,7 @@ import re
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,14 @@ def _validate_entry(entry: AssetEntry) -> None:
     if entry.size_bytes <= 0:
         raise ValueError(f"asset {label}: size_bytes must be positive")
     path = Path(entry.path)
+    if (
+        not path.parts
+        or PurePosixPath(entry.path).as_posix() != entry.path
+        or "\\" in entry.path
+        or PureWindowsPath(entry.path).drive
+        or ":" in entry.path
+    ):
+        raise ValueError(f"asset {label}: path must be canonical and relative")
     rooted = entry.path[:1] in {"/", "\\"}
     if rooted or path.is_absolute() or ".." in path.parts or path.drive:
         raise ValueError(f"asset {label}: path must stay inside ui/assets")
@@ -125,7 +133,8 @@ def _validate_entry(entry: AssetEntry) -> None:
 
 def load_manifest(path: Path) -> list[AssetEntry]:
     """Load and validate a manifest; any bad row fails the whole load."""
-    assert path.is_file(), f"load_manifest needs a file, got {path}"
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f"missing or symlinked manifest: {path}")
     data: object = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("asset manifest: top level must be an object")
@@ -139,10 +148,14 @@ def load_manifest(path: Path) -> list[AssetEntry]:
         raise ValueError("asset manifest: assets must be a list")
     entries = [_parse_entry(raw, i) for i, raw in enumerate(raw_assets)]
     seen: set[str] = set()
+    paths = {"readme.md", "manifest.json"}
     for entry in entries:
         if entry.id in seen:
             raise ValueError(f"asset manifest: duplicate id {entry.id!r}")
         seen.add(entry.id)
+        if entry.path.casefold() in paths:
+            raise ValueError(f"duplicate or reserved asset path: {entry.path}")
+        paths.add(entry.path.casefold())
     return entries
 
 
@@ -202,13 +215,35 @@ def fetch_entry(
     return target
 
 
+def verify_tree(manifest: Path) -> int:
+    """Check both directions so deletions and undeclared additions fail."""
+    root = manifest.parent
+    entries = load_manifest(manifest)
+    expected = {e.path: e for e in entries if e.storage == "git"}
+    if root.is_symlink():
+        raise ValueError(f"symlinked asset directory: {root}")
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"symlinked asset: {path}")
+        if path.is_dir() or path in (manifest, root / "README.md"):
+            continue
+        entry = expected.pop(path.relative_to(root).as_posix(), None)
+        if entry is None:
+            raise ValueError(f"unlisted or external asset: {path}")
+        if not verify_file(path, entry):
+            raise ValueError(f"asset {entry.id}: size or sha256 mismatch")
+    if expected:
+        raise ValueError(f"missing assets: {sorted(expected)}")
+    return len(entries)
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     try:
-        entries = load_manifest(Path(args.manifest))
+        count = verify_tree(Path(args.manifest))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         logger.error("manifest invalid: %s", exc)
         return 1
-    logger.info("manifest ok: %d asset(s)", len(entries))
+    logger.info("manifest ok: %d asset(s)", count)
     return 0
 
 

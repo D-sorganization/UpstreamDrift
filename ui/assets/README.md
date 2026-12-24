@@ -44,3 +44,9 @@ exits non-zero when any file under `ui/assets/` exceeds 512 KB.
 
 Blender (`bpy`) is never imported by this tool or the UI. The optional 4K
 cinematic export path (WP-11) keeps `bpy` imports isolated under `tools/blender/`.
+
+The pre-commit manifest check also runs on deletions. Every file except
+`manifest.json` and this top-level `README.md` must match exactly one
+`git` entry by relative POSIX path, size and digest. Symlinks, case collisions
+and local copies of external assets fail verification. An empty list is
+valid while all lighting and surface data are generated at runtime.

@@ -156,3 +156,44 @@ def test_precommit_enforces_size_guard(tmp_path: Path) -> None:
     assert run() == 0
     (assets / "big.bin").write_bytes(b"x" * (512 * 1024 + 1))
     assert run() == 1
+
+
+def test_verify_checks_actual_tree_and_hash(tmp_path: Path) -> None:
+    fetch = _load()
+    manifest = _write_manifest(tmp_path, [_entry(path="test.bin", storage="git")])
+    cmd = ["verify", "--manifest", str(manifest)]
+    assert fetch.main(cmd) == 1
+    path = tmp_path / "test.bin"
+    path.write_bytes(PAYLOAD)
+    assert fetch.main(cmd) == 0
+    path.write_bytes(PAYLOAD[::-1])
+    assert fetch.main(cmd) == 1
+    path.write_bytes(PAYLOAD)
+    (tmp_path / "unlisted.hdr").write_bytes(b"tiny")
+    assert fetch.main(cmd) == 1
+
+
+@pytest.mark.parametrize("path", [r"..\evil.bin", "C:/evil.bin", ".", "a//b", "a/./b"])
+def test_portable_paths(tmp_path: Path, path: str) -> None:
+    with pytest.raises(ValueError, match="path"):
+        _load_one(tmp_path, path=path)
+
+
+def test_path_collision(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="path"):
+        _load().load_manifest(
+            _write_manifest(
+                tmp_path, [_entry(), _entry(id="alias", path="GOLFER-GLOVE.glb")]
+            )
+        )
+
+
+def test_manifest_checked_on_every_asset_commit() -> None:
+    config = yaml.safe_load(PRECOMMIT.read_text(encoding="utf-8"))
+    assert any(
+        "fetch.py verify" in hook.get("entry", "")
+        and hook.get("always_run")
+        and not hook.get("pass_filenames", True)
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+    )
