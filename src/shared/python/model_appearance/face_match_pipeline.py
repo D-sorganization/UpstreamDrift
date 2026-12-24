@@ -14,6 +14,7 @@ read or imported. The albedo bake runs out of process elsewhere.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +35,7 @@ from src.shared.python.model_appearance.face_observation import (
     align_face_photos,
 )
 from src.shared.python.model_appearance.face_qc import (
+    LikenessScore,
     LikenessThresholds,
     score_likeness,
 )
@@ -142,6 +144,25 @@ class FaceMatchEvidence:
 
 
 @dataclass(frozen=True)
+class FaceMatchBounds:
+    """The pass bounds of one match.
+
+    Preconditions: ``max_held_out_yaw_gap_deg`` finite and non-negative.
+    """
+
+    max_held_out_yaw_gap_deg: float = DEFAULT_MAX_HELD_OUT_YAW_GAP_DEG
+    likeness: LikenessThresholds = LikenessThresholds()
+    rig: RigQcThresholds = RigQcThresholds()
+
+    def __post_init__(self) -> None:
+        gap = self.max_held_out_yaw_gap_deg
+        if not math.isfinite(gap) or gap < 0.0:
+            raise ValueError(
+                "the held-out yaw gap bound must be finite and non-negative"
+            )
+
+
+@dataclass(frozen=True)
 class FaceMatchReceipt:
     """One gated match: the fitted face, its mesh, the rig probe, every verdict.
 
@@ -243,29 +264,69 @@ def _refuse_fitted_held_out(fitted: tuple, held: tuple) -> None:
             )
 
 
-def match_face_photos(
-    mesh: Mesh,
-    basis: FaceBasis,
-    correspondence: LandmarkCorrespondence,
-    fit_photos: object,
-    held_photos: object,
-    evidence: FaceMatchEvidence,
-    *,
-    max_held_out_yaw_gap_deg: float = DEFAULT_MAX_HELD_OUT_YAW_GAP_DEG,
-    thresholds: LikenessThresholds = LikenessThresholds(),
-    rig_thresholds: RigQcThresholds = RigQcThresholds(),
-) -> FaceMatchReceipt:
-    """Fit one face from photos and gate it on unseen, pose-matched views.
+def _determinism_gate(
+    host_run: HostRun, peer_runs: tuple[HostRun, ...]
+) -> FaceMatchGate:
+    """Cross-host agreement, ``not_measured`` when no peer has run."""
+    if not peer_runs:
+        return FaceMatchGate(
+            "determinism",
+            NOT_MEASURED,
+            "one host cannot show cross-host agreement; a peer HostRun for the "
+            "same photos is required",
+        )
+    report = compare_host_runs((host_run, *peer_runs))
+    return _gate(
+        "determinism",
+        report.passed,
+        f"{len(peer_runs) + 1} hosts, pin mismatches "
+        f"{list(report.pin_mismatches)}, verdicts agree {report.verdicts_agree}, "
+        f"cosine spread {report.cosine_spread:.3e}, residual spread "
+        f"{report.landmark_rms_spread:.3e}",
+    )
 
-    Preconditions: ``mesh`` is the canonical mesh ``basis.bind`` describes and
-    ``basis`` carries a dense identity basis; ``correspondence`` maps the basis
-    rows to the detector; at least one fitted and one held-out photo, none held
-    out that is also fitted, every held-out yaw within the stated gap; finite
-    non-negative ``max_held_out_yaw_gap_deg``. Postconditions: a receipt whose
-    mesh keeps vertex order and face indices, whose identity leaves every sealed
-    vertex on its bind position, whose gates are every name in
-    :data:`GATE_NAMES`, and which is bitwise repeatable for fixed inputs.
-    """
+
+def _measured_gates(
+    fit: FaceFit,
+    authority: np.ndarray,
+    score: LikenessScore,
+    rig: RigQcReport,
+    bounds: FaceMatchBounds,
+) -> tuple[FaceMatchGate, ...]:
+    """The four single-host verdicts, in :data:`GATE_NAMES` order."""
+    sealed = authority == 0.0
+    moved = int(np.count_nonzero(np.any(fit.identity.deltas[sealed] != 0.0, axis=1)))
+    likeness = bounds.likeness
+    return (
+        _gate(
+            "boundary_zeroing",
+            moved == 0,
+            f"{moved} of {int(sealed.sum())} sealed vertices moved off bind",
+        ),
+        _gate(
+            "held_out_landmark_rms",
+            score.worst_landmark_rms <= likeness.max_landmark_rms,
+            f"worst normalised held-out residual {score.worst_landmark_rms:.6f}, "
+            f"bound {likeness.max_landmark_rms}",
+        ),
+        _gate(
+            "rig_qc",
+            rig.passed,
+            f"jaw stretch {rig.jaw_edge_stretch:.4f}, neck stretch "
+            f"{rig.neck_edge_stretch:.4f}, bound {bounds.rig.max_edge_stretch}, "
+            f"{rig.sealed_vertices_moved} sealed vertices moved",
+        ),
+        _gate(
+            "sface_cosine",
+            score.sface_cosine >= likeness.min_sface_cosine,
+            f"probe/reference cosine {score.sface_cosine:.6f}, "
+            f"bound {likeness.min_sface_cosine}",
+        ),
+    )
+
+
+def _require_match_inputs(mesh: Mesh, basis: object, evidence: object) -> None:
+    """The type, dense-basis and bind-mesh preconditions of a match."""
     if not isinstance(basis, FaceBasis):
         raise TypeError("basis must be a FaceBasis")
     if basis.dense_identity is None:
@@ -276,17 +337,38 @@ def match_face_photos(
         )
     if not isinstance(evidence, FaceMatchEvidence):
         raise TypeError("evidence must be a FaceMatchEvidence")
-    if not math.isfinite(max_held_out_yaw_gap_deg) or max_held_out_yaw_gap_deg < 0.0:
-        raise ValueError("the held-out yaw gap bound must be finite and non-negative")
     if not np.array_equal(np.asarray(mesh.vertices, dtype=float), basis.bind):
         raise ValueError(
             "the matched mesh must be the basis's bind mesh: vertex order and "
             "positions are what the returned topology promises to preserve"
         )
+
+
+def match_face_photos(
+    mesh: Mesh,
+    basis: FaceBasis,
+    correspondence: LandmarkCorrespondence,
+    fit_photos: Sequence[object],
+    held_photos: Sequence[object],
+    evidence: FaceMatchEvidence,
+    bounds: FaceMatchBounds = FaceMatchBounds(),
+) -> FaceMatchReceipt:
+    """Fit one face from photos and gate it on unseen, pose-matched views.
+
+    Preconditions: ``mesh`` is the canonical mesh ``basis.bind`` describes and
+    ``basis`` carries a dense identity basis; ``correspondence`` maps the basis
+    rows to the detector; at least one fitted and one held-out photo, none held
+    out that is also fitted, every held-out yaw within ``bounds``' stated gap.
+    Postconditions: a receipt whose
+    mesh keeps vertex order and face indices, whose identity leaves every sealed
+    vertex on its bind position, whose gates are every name in
+    :data:`GATE_NAMES`, and which is bitwise repeatable for fixed inputs.
+    """
+    _require_match_inputs(mesh, basis, evidence)
     fitted = align_face_photos(basis, correspondence, fit_photos)
     held = align_face_photos(basis, correspondence, held_photos)
     _refuse_fitted_held_out(fitted, held)
-    gaps = _bind_pose_gaps(fitted, held, max_held_out_yaw_gap_deg)
+    gaps = _bind_pose_gaps(fitted, held, bounds.max_held_out_yaw_gap_deg)
     fit = fit_face_identity(basis, [view.points for view in fitted])
     predicted = [predict_view(fit, basis, view.points) for view in held]
     authority = face_weights(basis.bind, basis.boundary)
@@ -299,7 +381,7 @@ def match_face_photos(
         predicted,
         [view.points for view in held],
         face_box_lengths=[face_box_length(view.points[face_rows]) for view in held],
-        thresholds=thresholds,
+        thresholds=bounds.likeness,
     )
     host_run = HostRun(evidence.host, evidence.pin, score)
     rig = evaluate_rig_qc(
@@ -307,53 +389,11 @@ def match_face_photos(
         evidence.jaw_weights,
         evidence.neck_weights,
         faces=mesh.faces,
-        thresholds=rig_thresholds,
+        thresholds=bounds.rig,
     )
-    sealed = authority == 0.0
-    moved = int(np.count_nonzero(np.any(fit.identity.deltas[sealed] != 0.0, axis=1)))
-    if evidence.peer_runs:
-        report = compare_host_runs((host_run, *evidence.peer_runs))
-        determinism = _gate(
-            "determinism",
-            report.passed,
-            f"{len(evidence.peer_runs) + 1} hosts, pin mismatches "
-            f"{list(report.pin_mismatches)}, verdicts agree {report.verdicts_agree}, "
-            f"cosine spread {report.cosine_spread:.3e}, residual spread "
-            f"{report.landmark_rms_spread:.3e}",
-        )
-    else:
-        determinism = FaceMatchGate(
-            "determinism",
-            NOT_MEASURED,
-            "one host cannot show cross-host agreement; a peer HostRun for the "
-            "same photos is required",
-        )
     gates = (
-        _gate(
-            "boundary_zeroing",
-            moved == 0,
-            f"{moved} of {int(sealed.sum())} sealed vertices moved off bind",
-        ),
-        _gate(
-            "held_out_landmark_rms",
-            score.worst_landmark_rms <= thresholds.max_landmark_rms,
-            f"worst normalised held-out residual {score.worst_landmark_rms:.6f}, "
-            f"bound {thresholds.max_landmark_rms}",
-        ),
-        _gate(
-            "rig_qc",
-            rig.passed,
-            f"jaw stretch {rig.jaw_edge_stretch:.4f}, neck stretch "
-            f"{rig.neck_edge_stretch:.4f}, bound {rig_thresholds.max_edge_stretch}, "
-            f"{rig.sealed_vertices_moved} sealed vertices moved",
-        ),
-        _gate(
-            "sface_cosine",
-            score.sface_cosine >= thresholds.min_sface_cosine,
-            f"probe/reference cosine {score.sface_cosine:.6f}, "
-            f"bound {thresholds.min_sface_cosine}",
-        ),
-        determinism,
+        *_measured_gates(fit, authority, score, rig, bounds),
+        _determinism_gate(host_run, evidence.peer_runs),
     )
     return FaceMatchReceipt(
         fit=fit,

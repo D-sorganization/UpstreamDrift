@@ -387,7 +387,7 @@ def _same_dense(left: object, right: object) -> bool:
     """Whether two optional dense bases hold the same columns (absent == absent)."""
     if left is None or right is None:
         return left is None and right is None
-    return bool(np.array_equal(left, right))
+    return bool(np.array_equal(np.asarray(left), np.asarray(right)))
 
 
 def _require_fitted(fit: FaceFit, basis: FaceBasis) -> NDArray[np.int64]:
