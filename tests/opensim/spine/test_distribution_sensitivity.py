@@ -282,6 +282,165 @@ def test_report_model_path_resolves_the_asset_environment(tmp_path) -> None:
     assert ds._report_model_path(base, env) == tmp_path / "m.osim"
 
 
+def _load_os9_extrema_targets() -> tuple[np.ndarray, np.ndarray]:
+    """Load the 6 deterministic extrema frames from the tracked OS-9 IK file."""
+    from src.engines.physics_engines.opensim.python.spine.golf_input import (
+        back_joint_rotation,
+    )
+
+    sto = (
+        Path(__file__).resolve().parents[3]
+        / "docs/development/opensim_tour_matching/evidence"
+        / "os9_address_registration/ik_states_continuous.sto"
+    )
+    lines = sto.read_text(encoding="utf-8").splitlines()
+    end_idx = next(i for i, line in enumerate(lines) if line.strip() == "endheader")
+    cols = lines[end_idx + 1].split("\t")
+    data = np.loadtxt(lines[end_idx + 2 :], delimiter="\t")
+    time_s = data[:, cols.index("time")]
+    ext = data[:, cols.index("/jointset/back/lumbar_extension/value")]
+    bend = data[:, cols.index("/jointset/back/lumbar_bending/value")]
+    rot = data[:, cols.index("/jointset/back/lumbar_rotation/value")]
+    idx = sorted(
+        {
+            0,
+            int(np.argmin(ext)),
+            int(np.argmax(ext)),
+            int(np.argmin(bend)),
+            int(np.argmax(bend)),
+            int(np.argmin(rot)),
+            int(np.argmax(rot)),
+            len(time_s) - 1,
+        }
+    )
+    targets = np.array([back_joint_rotation(ext[i], bend[i], rot[i]) for i in idx])
+    return time_s[idx], targets
+
+
+def _perturbed_bruno_law(delta_pp: float):
+    """Shift bruno2015_regional lumbar share by delta_pp on all three axes."""
+    from src.shared.python.spine.coupling import LinearCouplingLaw
+    from src.shared.python.spine.coupling_data import load_coupling_laws
+    from src.shared.python.spine.levels import SpinalRegion
+
+    entry = load_coupling_laws()["bruno2015_regional"]
+    splits = entry["distribution"]["regional_percent"]
+    axes = ("flexion_extension", "lateral_bending", "axial_rotation")
+    n_lum = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.LUMBAR)
+    n_tho = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.THORACIC)
+    mats = {}
+    for lv in SpinalLevel:
+        is_lum = lv.region is SpinalRegion.LUMBAR
+        denom = n_lum if is_lum else n_tho
+        gains = [
+            (
+                (splits[ax]["lumbar"] + delta_pp)
+                if is_lum
+                else (100.0 - splits[ax]["lumbar"] - delta_pp)
+            )
+            / 100.0
+            / denom
+            for ax in axes
+        ]
+        mats[lv] = np.diag(gains)
+    return LinearCouplingLaw(
+        law_id=f"bruno_delta_{delta_pp:+.0f}pp",
+        version="1",
+        matrices=mats,
+        independent=axes,
+        citation="Perturbation around bruno2015_regional for SPN-14a regression test",
+    )
+
+
+def _series_angles(series) -> np.ndarray:
+    return np.asarray(
+        [[item.isb_angles() for item in pose.transforms] for pose in series.poses],
+        dtype=float,
+    )
+
+
+@pytest.mark.unit
+def test_os9_thoracolumbar_kinematic_sensitivity_and_thresholds() -> None:
+    """Lock 17-level OS-9 kinematic spreads, SO(3) shift and Fujii residual."""
+    from src.engines.physics_engines.opensim.python.spine.distribution_sensitivity import (
+        DEFAULT_ROBUST_THRESHOLD,
+    )
+    from src.shared.python.spine.coupling import restrict_to_levels
+    from src.shared.python.spine.coupling_data import coupling_law
+    from src.shared.python.spine.distribution import distribute_series_detailed
+
+    time_s, targets = _load_os9_extrema_targets()
+    assert len(time_s) == 6
+
+    res_bruno = distribute_series_detailed(
+        targets, time_s, coupling_law("bruno2015_regional")
+    )
+    res_unif = distribute_series_detailed(
+        targets, time_s, coupling_law("uniform_reference")
+    )
+    assert float(res_bruno.residual_rad.max()) < 1e-11
+    assert float(res_unif.residual_rad.max()) < 1e-11
+
+    levels_17 = res_bruno.series.poses[0].levels
+    bruno_ang = _series_angles(res_bruno.series)
+    unif_ang = _series_angles(res_unif.series)
+    shipped = kinematic_spreads(
+        levels_17,
+        {"bruno2015_regional": bruno_ang, "uniform_reference": unif_ang},
+        DEFAULT_ROBUST_THRESHOLD,
+    )
+    robust_shipped = [s for s in shipped if s.classification == "robust"]
+    sensitive_shipped = [s for s in shipped if s.classification == "sensitive"]
+    assert len(robust_shipped) == 17
+    assert len(sensitive_shipped) == 34
+    assert {s.quantity for s in robust_shipped} == {"lateral_bending"}
+    assert {s.quantity for s in sensitive_shipped} == {
+        "flexion_extension",
+        "axial_rotation",
+    }
+    by_key = {(s.level, s.quantity): s for s in shipped}
+    assert by_key[("L5_S1", "flexion_extension")].relative_spread > 0.40
+    assert by_key[("L5_S1", "axial_rotation")].relative_spread > 0.40
+    assert by_key[("L5_S1", "lateral_bending")].relative_spread < 0.10
+    assert by_key[("T12_L1", "lateral_bending")].relative_spread < 0.10
+
+    phi_bruno = np.array([r.phi for r in res_bruno.results])
+    phi_unif = np.array([r.phi for r in res_unif.results])
+    assert float(np.max(np.abs(phi_bruno - phi_unif)[:, 1])) > 0.09
+
+    expected_robust = {-1.0: 51, -2.0: 46, -3.0: 41, 2.0: 46, 5.0: 29, 10.0: 0}
+    for delta_pp, n_expected in expected_robust.items():
+        res_pert = distribute_series_detailed(
+            targets, time_s, _perturbed_bruno_law(delta_pp)
+        )
+        assert float(res_pert.residual_rad.max()) < 1e-11
+        spreads = kinematic_spreads(
+            levels_17,
+            {"base": bruno_ang, "pert": _series_angles(res_pert.series)},
+            DEFAULT_ROBUST_THRESHOLD,
+        )
+        n_robust = sum(1 for s in spreads if s.classification == "robust")
+        assert n_robust == n_expected, (
+            f"delta_pp={delta_pp}: {n_robust} != {n_expected}"
+        )
+        p_key = {(s.level, s.quantity): s for s in spreads}
+        if delta_pp == 2.0:
+            assert p_key[("L5_S1", "axial_rotation")].classification == "sensitive"
+            assert p_key[("L5_S1", "lateral_bending")].classification == "robust"
+        elif delta_pp == -3.0:
+            assert p_key[("L5_S1", "lateral_bending")].classification == "sensitive"
+        elif delta_pp == 5.0:
+            assert p_key[("T12_L1", "flexion_extension")].classification == "sensitive"
+            assert p_key[("L5_S1", "flexion_extension")].classification == "robust"
+
+    levels_6 = tuple(
+        lv for lv in SpinalLevel if lv.ordinal <= SpinalLevel.T12_L1.ordinal
+    )
+    fujii_6 = restrict_to_levels(coupling_law("fujii2007_lumbar"), levels_6)
+    res_fujii = distribute_series_detailed(targets, time_s, fujii_6)
+    assert float(res_fujii.residual_rad.max()) > 0.7
+
+
 # ------------------------------------------------------------ native pipeline
 
 

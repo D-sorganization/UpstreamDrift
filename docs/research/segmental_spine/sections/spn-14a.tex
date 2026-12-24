@@ -149,17 +149,124 @@ Lim 2012 L4/L5 compression ratio & 1.41 & 1.20 \\
 \end{tabular}
 \end{center}
 
+\paragraph{Thoracolumbar Kinematic Sensitivity on OS-9 (Pure Python, Unqualified).}
+\emph{Question:} Holding the registered 530-frame OS-9 continuous golf swing
+(\texttt{ik\_states\_continuous.sto}, SHA-256 \texttt{f489d41b\dots},
+1.469\,s, 360\,Hz; \texttt{pelvis\_offset} and \texttt{torso\_offset} carry
+zero orientation in
+\texttt{golf\_humanoid\_scaled\_tour\_markers\_address\_registered.osim}, SHA-256
+\texttt{56c6c6f0\dots}, so \texttt{back\_joint\_rotation} is exact) fixed on a
+17-level thoracolumbar chain (L5--S1 to T1--T2), how much coupling-law
+variation---across shipped laws and under lumbar-share shifts $\Delta\alpha_L$
+around \texttt{bruno2015\_regional}---pushes per-level ISB peak angles past
+$\tau=0.10$ without unrealized-trunk-motion confounding?
+
+Fifteen deterministic runs (zero RNG; \texttt{distribute\_series\_detailed},
+trust-region reflective solver with analytic Jacobian; 65.17\,s across 4 CPUs;
+7{,}950 solves) were executed without OpenSim:
+\begin{itemize}
+  \item \textbf{Shipped 17-level comparison}
+        (\texttt{bruno2015\_regional} vs \texttt{uniform\_reference},
+        max residual $1.38\times 10^{-13}$ / $1.66\times 10^{-13}$\,rad,
+        RMS $2.35\times 10^{-14}$ / $3.41\times 10^{-14}$\,rad):
+        17/51 quantities are robust (all 17 lateral bending: lumbar
+        $r=0.0793$, peaks $+0.04096$ vs $+0.04449$\,rad, RMS $0.00277$\,rad;
+        thoracic $r=0.0358$, peaks $+0.04614$ vs $+0.04449$\,rad, RMS
+        $0.00220$\,rad) and 34/51 are sensitive (lumbar FE $r=0.4224$, peaks
+        $-0.06469$ vs $-0.03737$\,rad, RMS $0.01886$\,rad; thoracic FE
+        $r=0.3069$, peaks $-0.02590$ vs $-0.03737$\,rad, RMS $0.00761$\,rad;
+        lumbar AR $r=0.4182$, peaks $-0.03665$ vs $-0.06299$\,rad, RMS
+        $0.01478$\,rad; thoracic AR $r=0.1551$, peaks $-0.07455$ vs
+        $-0.06299$\,rad, RMS $0.00631$\,rad).
+  \item \textbf{Shipped 6-level check} (L5--S1 to T12--L1):
+        \texttt{bruno2015\_regional} vs \texttt{uniform\_reference} reproduces
+        targets (max residual $5.14\times 10^{-13}$ / $3.55\times 10^{-13}$\,rad)
+        with 11/18 robust (lumbar FE $0.0785$, lumbar LB $0.0220$, T12--L1 LB
+        $0.0923$; sensitive: lumbar AR $0.1425$, T12--L1 FE $0.5656$, T12--L1
+        AR $0.4267$). Adding 1-DOF \texttt{fujii2007\_lumbar} introduces max
+        residual $0.8863$\,rad ($50.78^\circ$, RMS $0.5074$\,rad) and drives
+        0/18 robust (T12--L1 FE $r=1.0673$), confirming confounding by
+        unrealized three-axis trunk motion.
+  \item \textbf{10-point regional-split sweep around
+        \texttt{bruno2015\_regional}} (17 levels, $\Delta\alpha_L$ applied to
+        lumbar share on all three axes with $\alpha_T=100\%-\alpha_L$,
+        within-region uniform; all runs converge with max residual
+        $\le 1.47\times 10^{-13}$\,rad):
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{lrrrrrrrrr}
+\hline
+Perturbation & Max Res [rad] & Robust/51 & $r_{L,\mathrm{FE}}$ & $r_{T,\mathrm{FE}}$ & $r_{L,\mathrm{LB}}$ & $r_{T,\mathrm{LB}}$ & $r_{L,\mathrm{AR}}$ & $r_{T,\mathrm{AR}}$ & Max RMS [rad] \\
+\hline
+Uniform vs Bruno & $1.66\times 10^{-13}$ & 17/51 & 0.4224 & 0.3069 & 0.0793 & 0.0358 & 0.4182 & 0.1551 & 0.01886 \\
+$-10$\,pp & $1.32\times 10^{-13}$ & 0/51 & 0.1942 & 0.1715 & 0.3703 & 0.1206 & 0.5886 & 0.1068 & 0.01197 \\
+$-5$\,pp & $1.35\times 10^{-13}$ & 41/51 & 0.0969 & 0.0937 & 0.1851 & 0.0641 & 0.2944 & 0.0564 & 0.00599 \\
+$-3$\,pp & $1.36\times 10^{-13}$ & 41/51 & 0.0581 & 0.0584 & 0.1111 & 0.0395 & 0.1767 & 0.0346 & 0.00359 \\
+$-2$\,pp & $1.37\times 10^{-13}$ & 46/51 & 0.0387 & 0.0397 & 0.0741 & 0.0267 & 0.1178 & 0.0234 & 0.00240 \\
+$-1$\,pp & $1.37\times 10^{-13}$ & 51/51 & 0.0194 & 0.0202 & 0.0370 & 0.0135 & 0.0589 & 0.0118 & 0.00120 \\
+$+1$\,pp & $1.39\times 10^{-13}$ & 51/51 & 0.0190 & 0.0207 & 0.0357 & 0.0137 & 0.0556 & 0.0120 & 0.00120 \\
+$+2$\,pp & $1.40\times 10^{-13}$ & 46/51 & 0.0372 & 0.0413 & 0.0690 & 0.0274 & 0.1054 & 0.0239 & 0.00240 \\
+$+3$\,pp & $1.40\times 10^{-13}$ & 46/51 & 0.0548 & 0.0620 & 0.1000 & 0.0411 & 0.1502 & 0.0359 & 0.00360 \\
+$+5$\,pp & $1.42\times 10^{-13}$ & 29/51 & 0.0881 & 0.1032 & 0.1562 & 0.0685 & 0.2276 & 0.0598 & 0.00599 \\
+$+10$\,pp & $1.47\times 10^{-13}$ & 0/51 & 0.1616 & 0.2063 & 0.2703 & 0.1370 & 0.3709 & 0.1197 & 0.01199 \\
+\hline
+\end{tabular}
+\end{center}
+
+Two verified mechanisms explain the observed spreads:
+\begin{enumerate}
+  \item \textbf{Regional-share leverage}
+        (\texttt{src/shared/python/spine/coupling\_data.py},
+        \texttt{\_regional\_matrices};
+        \texttt{distribution\_sensitivity.py}, \texttt{classify\_spread}):
+        each level carries gain $g_{R,a}=\alpha_{R,a}/N_R$, giving first-order
+        relative spread
+        $r_{R,a}\approx |\Delta\alpha|/\max(\alpha_{R,a},\alpha_{R,a}+\Delta\alpha)$.
+        The smallest regional shares therefore cross $\tau=0.10$ first: lumbar
+        AR ($\alpha_L=17\%$) between $\pm 1$ and $\pm 2$\,pp (analytic
+        $-1.70/+1.89$\,pp), lumbar LB ($27\%$) at $-3$\,pp
+        ($-2.70/+3.00$\,pp), thoracic FE ($49\%$) at $+5$\,pp
+        ($+4.90/-5.44$\,pp) ahead of lumbar FE ($51\%$), and thoracic LB/AR
+        ($73\%/83\%$) between $\pm 5$ and $\pm 10$\,pp. Between
+        \texttt{bruno2015\_regional} and \texttt{uniform\_reference} (lumbar
+        share $5/17\approx 29.41\%$), only LB stays robust because its lumbar
+        difference ($-2.41$\,pp) sits below the $2.70$--$3.00$\,pp threshold.
+  \item \textbf{Finite-rotation $\mathrm{SO}(3)$ non-commutativity}
+        (\texttt{src/shared/python/spine/distribution.py}, \texttt{distribute};
+        \texttt{segmental.py}, \texttt{SegmentalPose.compose}):
+        composing 17 finite ZXY rotations over large simultaneous OS-9 peaks
+        (FE $-30.86^\circ$ to $-3.35^\circ$, LB $-13.49^\circ$ to
+        $+42.41^\circ$, AR $-62.16^\circ$ to $+35.53^\circ$) shifts the solved
+        independent coordinates $\phi^\ast(t)$ between exact-reproducing laws
+        by up to $0.09853$\,rad ($5.65^\circ$) on LB (RMS $0.03719$\,rad),
+        $0.03209$\,rad ($1.84^\circ$) on AR (RMS $0.01151$\,rad), and
+        $0.01898$\,rad ($1.09^\circ$) on FE (RMS $0.01060$\,rad). This moves
+        observed relative spreads away from the small-angle ratio by up to
+        $0.56$\,pp (thoracic AR: $0.1551$ vs $0.1495$; lumbar AR: $0.4182$ vs
+        $0.4220$; lumbar LB: $0.0793$ vs $0.0820$), while keeping $+3$\,pp
+        lumbar LB at $r=0.1000\le\tau$.
+\end{enumerate}
+
+This analysis covers per-level kinematics only (\texttt{scientific\_status}
+\emph{unqualified}, not acceptance). OpenSim 4.6 and the licensed Bruno 2015
+\texttt{.osim} asset (\#12749) are unavailable in this container, so qualified
+dynamic load spreads remain an owner-workstation run.
+
 \paragraph{Conclusion and Limitations.}
 On the invented lumbar fixture no shipped pair of laws that reproduces the
 input distributes it differently, so the fixture cannot yet show which
 per-level quantities are robust to the assumption; the per-level ratio laws
 that would discriminate (\texttt{bruno2015\_per\_level},
-\texttt{pearcy1984\_lumbar}) are pending (\#12743). Axial rotation was the only
-angle that stayed within $\tau$ even under the non-reproducing Fujii law.
-Thoracic-versus-lumbar sensitivity requires a model with thoracic levels; the
-capture-A run exists but yields no qualified table until \#13427 and the pelvis
-residual are resolved. Spreads are descriptive, from five synthetic samples and
-invented inertia and muscles; they are not physiological and not acceptance.
+\texttt{pearcy1984\_lumbar}) are pending (\#12743, awaiting primary PDFs in
+\#12737). Axial rotation stayed within $\tau$ on the lumbar fixture even under
+the non-reproducing Fujii law, but did not on the 6-level OS-9 kinematic check
+(0/18 robust with Fujii). Thoracic-versus-lumbar sensitivity is now quantified
+kinematically on the 17-level OS-9 swing (17/51 robust across shipped laws;
+crossing $\tau=0.10$ between $1$ and $2$\,pp on lumbar AR), whereas qualified
+dynamic load spreads on Bruno remain blocked on the licensed model (\#12749),
+the pelvis residual and \#13427, and within-region per-level laws (\#12737).
+Spreads are descriptive and never acceptance evidence.
 
 \paragraph{Failed Attempts.}
 Running the shipped laws unchanged on the fixture fails in the drive stage:
