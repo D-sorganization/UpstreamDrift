@@ -1,6 +1,6 @@
 /** R3F putting scene backed exclusively by the canonical Python trajectory. */
 import { Surface } from "@/avatar/Surface";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Line, OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 
@@ -153,6 +153,8 @@ export function PuttingScene3D({
   view = "orbit",
 }: Props) {
   const [blade, setBlade] = useState(false);
+  const [bladeFailed, setBladeFailed] = useState(false);
+  const markBladeFailed = useCallback(() => setBladeFailed(true), []);
   const sample = sampleAtPlaybackTime(result.samples, playbackTimeS);
   const physicsTimeS = Math.max(0, playbackTimeS - IMPACT_LEAD_IN_S);
   const rotation = ballRotationRad(sample, physicsTimeS);
@@ -308,16 +310,22 @@ export function PuttingScene3D({
           <group position={[putterX, 0, 0]}>
             {blade ? (
               <Suspense fallback={proxy}>
-                <BladePutter>{proxy}</BladePutter>
+                <BladePutter onError={markBladeFailed}>{proxy}</BladePutter>
               </Suspense>
             ) : proxy}
           </group>
         )}
       </Canvas>
-      <button type="button" aria-pressed={blade} onClick={() => setBlade(!blade)}
+      <button type="button" aria-pressed={blade} onClick={() => { setBladeFailed(false); setBlade(!blade); }}
         className="absolute right-3 top-3 rounded-lg bg-gray-900/90 px-3 py-2 text-xs text-white">
         Blade preview
       </button>
+      {bladeFailed && (
+        <p role="status" className="absolute right-3 top-14 rounded-lg px-3 py-2 text-xs"
+          style={{ backgroundColor: "var(--sidekick-color-canvas)", color: "var(--sidekick-color-text)" }}>
+          Blade preview unavailable, showing proxy
+        </p>
+      )}
     </div>
   );
 }

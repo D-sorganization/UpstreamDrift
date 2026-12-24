@@ -1,8 +1,31 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import * as THREE from "three";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Putt3DSimulationResponse } from "@/api/generated/types";
 import { scenePose } from "@/utils/cameraPresets";
+
+const loader = vi.hoisted(() => ({ failing: "" }));
+vi.mock("three/examples/jsm/loaders/STLLoader.js", () => ({
+  STLLoader: class {
+    async loadAsync(url: string) {
+      if (loader.failing && url.includes(loader.failing)) {
+        throw new Error("truncated STL");
+      }
+      return new THREE.BufferGeometry().setAttribute(
+        "position",
+        new THREE.BufferAttribute(new Float32Array(9), 3),
+      );
+    }
+  },
+}));
+vi.mock("@/avatar/Surface", () => ({
+  Surface: ({ kind }: { kind: string }) => (
+    <span data-testid="surface" data-kind={kind} />
+  ),
+}));
+const kinds = () =>
+  screen.queryAllByTestId("surface").map((node) => node.dataset.kind);
 
 const camera = { position: { set: vi.fn() } };
 const controls = { target: { set: vi.fn() }, update: vi.fn() };
@@ -102,5 +125,54 @@ describe("PuttingScene3D", () => {
     expect(z).toBeCloseTo(9.42 * Math.sin((89 * Math.PI) / 180), 9);
     expect(controls.target.set).toHaveBeenLastCalledWith(tx, tz, ty);
     expect(controls.update).toHaveBeenCalled();
+  });
+
+  describe("shading and blade preview (#15829)", () => {
+    beforeEach(() => {
+      loader.failing = "";
+    });
+
+    async function openPreview() {
+      const { PuttingScene3D } = await import("./PuttingScene3D");
+      const view = render(
+        <PuttingScene3D
+          result={result}
+          playbackTimeS={0}
+          hoselToeM={0}
+          hoselForwardM={0}
+        />,
+      );
+      expect(kinds()).toEqual(["green"]);
+      fireEvent.click(screen.getByRole("button", { name: "Blade preview" }));
+      return view;
+    }
+
+    it("swaps the proxy for all seven shaded blade parts", async () => {
+      const { container } = await openPreview();
+      await vi.waitFor(() => expect(kinds()).toHaveLength(8));
+      expect(kinds().sort()).toEqual(
+        ["brushed", "chrome", "enamel", "green", "milled", "polymer", "polymer", "tungsten"],
+      );
+      expect(container.querySelector("boxgeometry[args='0.08,0.065,0.22']")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("keeps the proxy and says so when one part fails", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      loader.failing = "cnc_milled_putter_face";
+      const { container } = await openPreview();
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Blade preview unavailable, showing proxy",
+      );
+      expect(kinds()).toEqual(["green"]);
+      expect(container.querySelector("boxgeometry[args='0.08,0.065,0.22']")).not.toBeNull();
+      expect(warn).toHaveBeenCalledWith(
+        "Blade preview unavailable; failed parts:",
+        [expect.objectContaining({ part: "cnc_milled_putter_face" })],
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Blade preview" }));
+      expect(screen.queryByRole("status")).toBeNull();
+      warn.mockRestore();
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { logger } from '@/utils/logger';
 import { bladeFinishes } from './materials';
 import { Surface } from './Surface';
 
@@ -26,7 +27,11 @@ async function loadPart(name: Part) {
 }
 
 /** Opt-in staged assembly. Keep the existing proxy until every part is available. */
-export function BladePutter({ children }: { children?: ReactNode }) {
+export function BladePutter({ children, onError }: {
+  children?: ReactNode;
+  /** Called when any part fails, so the host can say the proxy is still shown. */
+  onError?: () => void;
+}) {
   const [parts, setParts] = useState<Awaited<ReturnType<typeof loadPart>>[]>([]);
   useEffect(() => {
     let live = true;
@@ -34,7 +39,13 @@ export function BladePutter({ children }: { children?: ReactNode }) {
     const names = Object.keys(bladeFinishes) as Part[];
     void Promise.allSettled(names.map(loadPart)).then(results => {
       const ready = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
-      if (!live || ready.length !== names.length) {
+      const failed = results.flatMap((result, i) =>
+        result.status === 'rejected' ? [{ part: names[i], reason: result.reason }] : []);
+      if (live && failed.length) {
+        logger.warn('Blade preview unavailable; failed parts:', failed);
+        onError?.();
+      }
+      if (!live || failed.length) {
         ready.forEach(part => part.geometry.dispose());
         return;
       }
@@ -42,7 +53,7 @@ export function BladePutter({ children }: { children?: ReactNode }) {
       setParts(ready);
     });
     return () => { live = false; loaded.forEach(geometry => geometry.dispose()); };
-  }, []);
+  }, [onError]);
   if (!parts.length) return children;
   return (
     <group name="blade_putter">

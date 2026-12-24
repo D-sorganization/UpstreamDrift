@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { screen, waitFor } from '@testing-library/dom';
 
-vi.mock('@/avatar/Surface', () => ({ Surface: () => <meshStandardMaterial /> }));
+vi.mock('@/avatar/Surface', () => ({
+  Surface: ({ kind }: { kind: string }) => <span data-testid="surface" data-kind={kind} />,
+}));
 
 // Mock react-three/fiber before importing Scene3D
 vi.mock('@react-three/fiber', () => ({
@@ -304,6 +306,11 @@ describe('Scene3D', () => {
   });
 
   describe('scene elements', () => {
+    it('shades the ground plane as turf', () => {
+      const { container } = render(<Scene3D engine="mujoco" frame={null} />);
+      expect(container.querySelector('planegeometry[args="80,80"] + [data-kind="turf"]')).not.toBeNull();
+    });
+
     it('renders OrbitControls for camera interaction', () => {
       render(<Scene3D engine="mujoco" frame={null} />);
       expect(screen.getByTestId('orbit-controls-mock')).toBeInTheDocument();
