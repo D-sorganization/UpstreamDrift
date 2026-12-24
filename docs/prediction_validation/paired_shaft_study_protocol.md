@@ -51,7 +51,14 @@ The commands that check, sign, seal and score are in the
 - **The noise ceiling of every quantity**, computed by the software from pilot repeat
   blocks (recommended), or entered by hand from the instrument's stated repeatability
   together with the golfer's own spread; see the
-  [runbook](paired_study_runbook.md#noise-ceilings). Pilot blocks are not reused.
+  [runbook](paired_study_runbook.md#noise-ceilings). Pilot blocks are not reused. The
+  ceilings are decided before anyone looks at the noise of the study's own calibration
+  data. A ceiling that is raised after a seal has shown that noise bounds nothing, and
+  the report says that it was raised.
+- **The number of pilot repeat blocks.** Plan 24 rather than 12 in the pilot and in the
+  study if the sessions allow it. With 12 only a factor of about 2.5 spares honest
+  studies, and such a ceiling stops gross errors only
+  ([costs](noise_ceiling_costs.md#what-a-pilot-factor-costs)).
 - **The plausible ranges**: wide enough for everything this golfer can do. The draft is
   meant for an adult golfer with a driver or an iron, not for a long-drive competitor
   or a high-spin wedge shot. A true held-out value outside its range ends the study as
@@ -274,8 +281,10 @@ their shaft, so that one wild calibration value cannot widen the limit
 (`test_noise_ceiling.py::test_one_wild_calibration_shot_does_not_widen_the_spread`).
 If more than half of the shots equal the median, because the feature is recorded in
 coarse steps, the 90 % quantile of the distances over 1.645 replaces that estimate. A
-quantity is also blocked if a registered feature has the same mean in both visits of
-every scored pair of a golfer.
+quantity is also blocked if a registered feature has one single value over both visits
+of each scored pair of a golfer. Record features finely: coarse steps can block an
+honest quantity at the seal
+([rates](noise_ceiling_costs.md#how-often-coarse-steps-block-an-honest-study)).
 
 The software refuses a held-out record in calibration. It cannot detect a shot that
 was relabelled before loading, values given to the wrong shot, visit, shaft or block,

@@ -230,13 +230,13 @@ A model must beat two baselines and one comparison derived from its own predicti
   fitted on calibration rows only. Features are standardised with the calibration
   mean and population standard deviation, $z = (x - \bar x)/s_x$; a feature with no
   spread is dropped. On the paired-study rung a registered feature blocks the quantity
-  instead, by name, if it has no usable spread in a golfer's calibration shots, or the
-  same mean in both visits of every scored pair of a golfer
+  instead, by name, if it has no usable spread in a golfer's calibration shots, or one
+  single value over both visits of each scored pair of a golfer
   (`test_noise_ceiling.py::test_a_constant_calibration_column_leaves_no_baseline`,
   `test_kinematic_columns.py::test_a_copied_held_out_column_blocks_every_quantity`).
-  The first is found before the seal. A mean copied per shaft, or a copy that spares one
-  pair, is not found. The intercept is $\bar y$
-  and is not penalised:
+  The first is found before the seal. A mean copied per shaft, a copy that spares one
+  pair, or a visit pasted into the other visit of its block is not found. The intercept
+  is $\bar y$ and is not penalised:
 
 $$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
 + \lambda \lVert b \rVert^2,
@@ -289,13 +289,21 @@ shaft, so that one wild calibration value cannot widen the limit
 If more than half of the shots equal the median, the median absolute deviation is zero
 although the feature varies: it was recorded in steps of more than about one standard
 deviation. The robust standard deviation is then the 90 % quantile of the distances
-over 1.645, and wild shots cannot widen it while they are fewer than one in ten. If
-that quantile is zero, or more than 1.5 times the smallest distances (their 10 %
-quantile), no recording step explains the repeated value, and the quantity is blocked
-before the seal. Downswing times with 5 to 10 ms standard deviation were simulated in
-steps of 10 and 16.7 ms, with the mean on and off a step, and once without steps: 0 of
-140 honest studies were blocked
-(`test_kinematic_columns.py::test_no_honest_study_of_the_grid_is_blocked`).
+over 1.645, and wild shots cannot widen it while they are fewer than one in ten. If it
+is more than 1.5 times the smallest distances (their 10 % quantile), no recording step
+explains the repeated value, and the quantity is blocked before the seal. If it is zero,
+fewer than about one shot in ten differs from the median of its shaft; the spread is then
+that of the shots on the median, which is the difference between the shafts, and the
+quantity is blocked if there is none. With one golfer, downswing times with 5 to 10 ms
+standard deviation were simulated in steps of 10 and 16.7 ms, with the mean on and off a
+step, and once without steps: 0 of 140 honest studies were blocked
+(`test_kinematic_columns.py::test_no_honest_study_of_the_grid_is_blocked`). If several
+golfers share the calibration shots, chance blocks more: in steps of 10 ms, with 5 to
+8 ms standard deviation and 12,
+6, 4 and 1 golfers, at most 12.0, 5.8, 1.8 and 0.0 % of 400 honest studies, all before
+the seal (`test_coarse_feature_rates.py::test_the_documented_rates_of_honest_studies`). A
+standard deviation of a third of the step blocks 3.5 % of studies with one golfer, and a
+quarter all of them, if no shaft moves the feature.
 Beyond that limit the regression was not fitted for such a swing, so the quantity is
 blocked, and the block, shaft and feature are named. Simulated studies with a feature
 that varies by about 1 % from shot to shot gave these results
@@ -581,8 +589,9 @@ What the gates do not catch:
   The comparisons with the baselines and the doubled prediction do not use this
   noise.
 
-**What the noise ceiling costs and leaves.** The ceiling is given as a multiple of the
-true noise. All entries are percent of simulated studies, "any of seven" assumes
+**What the noise ceiling costs and leaves.** In this table the ceiling is a known
+multiple of the *true* noise; for a factor on the noise of a pilot see the table after
+it. All entries are percent of simulated studies, "any of seven" assumes
 independent quantities, and a wrong model is off by 1.5 or 2 standard deviations of a
 measured change on both shafts and is judged by the accuracy and coverage gates.
 
@@ -608,7 +617,39 @@ with 12 repeat blocks and in 32.2 and 4.1 % with 24
 **Where a ceiling comes from.** `paired_study.noise_ceiling_basis` records either a
 factor $f$ with $1 \le f \le 3$, the pilot noise $s_q^{\text{pilot}}$ and the digest of
 the pilot records, in which case every ceiling must equal $f\,s_q^{\text{pilot}}$, or
-that the ceilings were entered by hand. The pilot route removes slips of unit. A ceiling
+that the ceilings were entered by hand. The pilot must have the reference shaft and bench
+record, golfers, instruments and shot count of the study, and at least the registered
+minimum and share of usable repeat blocks.
+
+**What a factor on a pilot costs.** The pilot's noise is an estimate too. With $R_p$ and
+$R_s$ repeat blocks in pilot and study, an honest quantity with normal shots is blocked
+with probability
+
+$$P\left(s_q^2 > f^2 \left(s_q^{\text{pilot}}\right)^2\right)
+= P\left(F_{R_s, R_p} > f^2\right),$$
+
+and the ceiling over the true noise is $f\sqrt{\chi^2_{R_p}/R_p}$, so "at most" in the table
+above becomes a range. Percent of honest studies:
+
+| Factor $f$ | 12 and 12, One | 12 and 12, Any of Seven | 24 and 24, One | 24 and 24, Any of Seven |
+| --- | --- | --- | --- | --- |
+| 1.25 | 22.5 | 83.3 | 14.1 | 65.4 |
+| 1.5 | 8.7 | 47.2 | 2.6 | 17.0 |
+| 1.75 | 3.2 | 20.3 | 0.4 | 2.8 |
+| 2 | 1.2 | 7.9 | 0.1 | 0.4 |
+| 2.5 | 0.2 | 1.2 | 0.0 | 0.0 |
+| 3 | 0.0 | 0.2 | 0.0 | 0.0 |
+
+: What a Factor on the Noise of a Pilot Costs {#tbl-prediction-pilot-factor}
+
+The noise of 95 % of pilots lies between 0.61 and 1.39 times the true noise with 12 repeat
+blocks and between 0.72 and 1.28 with 24. So 2.5 with 12 repeat blocks and 1.75 with 24
+spare most honest studies, and the ceiling is then 1.5 to 3.5 and 1.3 to 2.2 times the
+true noise. The first stops gross errors only
+(`test_pilot_ceiling_costs.py::test_the_documented_costs_of_a_pilot_factor_are_exact`,
+`::test_the_software_blocks_honest_studies_that_often`).
+
+The pilot route removes slips of unit. A ceiling
 typed in `pin-split` carries its unit, the registered or the familiar one, and is
 converted to the registered one; a bare number is refused. A ceiling that is a few times
 too large is not refused, only shown with its unit and its share of $W_q$, and beside

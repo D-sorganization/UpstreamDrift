@@ -70,6 +70,10 @@ from src.shared.python.prediction_validation.scoring import (
     ScoredUnit,
     compute_metrics,
 )
+from src.shared.python.prediction_validation.sealed_rules import RuleChange
+from src.shared.python.prediction_validation.study_evidence import (
+    logged_rule_changes,
+)
 from src.shared.python.prediction_validation.vocabulary import (
     PROMOTING_RUNGS,
     SCORED_QUANTITIES,
@@ -243,6 +247,9 @@ class Scorecard(ContractRecord):
         plant_rules_digest: Digest of what the readiness ledger said about the plant
             and the findings on its path, status and evidence included; ``None`` on
             the synthetic rung, which does not ask it.
+        rule_changes: What differs between the rules of this seal and those of earlier
+            seals of the study, all after its calibration noise had been reported.
+            They stop no claim; a reader has to judge them.
         quantities: One result per scored quantity; empty when blocked.
         verdict: Overall verdict.
         tier_decision: Tier the evidence supports.
@@ -274,6 +281,7 @@ class Scorecard(ContractRecord):
     quantity_limits: Mapping[str, str] = field(hash=False)
     quantity_blockers: Mapping[str, str] = field(hash=False)
     plant_rules_digest: str | None
+    rule_changes: tuple[RuleChange, ...]
     quantities: tuple[QuantityResult, ...]
     verdict: ScorecardVerdict
     tier_decision: TierDecision
@@ -307,6 +315,7 @@ class Scorecard(ContractRecord):
             intervention_digests=require_text_tuple(
                 self.intervention_digests, "intervention_digests"
             ),
+            rule_changes=require_records(self.rule_changes, RuleChange, "rule_changes"),
             quantities=require_records(self.quantities, QuantityResult, "quantities"),
             verdict=require_enum(ScorecardVerdict, self.verdict, "verdict"),
             supported_claims=require_records(
@@ -328,6 +337,8 @@ class Scorecard(ContractRecord):
         blocked = self.quantity_blockers
         if blocked and self.evidence_rung is not EvidenceRung.PAIRED_STUDY:
             raise ContractError("only a paired study blocks single quantities")
+        if self.rule_changes and self.evidence_rung is not EvidenceRung.PAIRED_STUDY:
+            raise ContractError("only a paired study is sealed under changed rules")
         if blocked and self.verdict is ScorecardVerdict.BLOCKED:
             raise ContractError("a blocked scorecard states its reasons as blockers")
         if any(result.quantity in blocked for result in self.quantities):
@@ -358,6 +369,9 @@ class Scorecard(ContractRecord):
     def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:
         return {
             **values,
+            "rule_changes": RuleChange._decode_many(
+                values["rule_changes"], "rule_changes"
+            ),
             "quantities": QuantityResult._decode_many(
                 values["quantities"], "quantities"
             ),
@@ -656,6 +670,7 @@ def _build(inputs: ScorecardInputs) -> Scorecard:
         quantity_limits=single,
         quantity_blockers=unscored,
         plant_rules_digest=judged_by(inputs),
+        rule_changes=logged_rule_changes(inputs.evidence),
         quantities=results,
         verdict=verdict,
         tier_decision=decision,

@@ -31,6 +31,8 @@ Further modules of the paired study:
 - `log_lock.py`: lets one process at a time change a log of held-out readings.
 - `noise_ceilings.py`: where the registered noise ceilings come from (pilot or by hand),
   which of them can never bind, and how they are shown.
+- `sealed_rules.py`: which ceilings and features each seal of a study used, and what was
+  changed between two seals.
 - `noise_basis.py`: what the noise of a paired study is made of, and when it is above
   the registered ceiling.
 - `plausible_values.py`: registered bounds of what a study file may hold and how noisy

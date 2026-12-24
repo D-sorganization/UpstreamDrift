@@ -30,7 +30,7 @@ from src.shared.python.prediction_validation.sealing import (
     read_unblinding_log,
     record_unblinding,
 )
-from tests.unit.prediction_validation.test_sealing import A, B, C, seal
+from tests.unit.prediction_validation.test_sealing import A, B, C, logged, seal
 
 pytestmark = pytest.mark.unit
 
@@ -93,6 +93,8 @@ def write_in_step(directory: str, name: str, barrier: Any, events: Any) -> None:
 def test_two_processes_at_once_both_stay_in_the_log(tmp_path: Path) -> None:
     for place in range(len(LEADERS)):
         (tmp_path / str(place)).mkdir()
+        for name in LEADERS:
+            logged(tmp_path / str(place), seal(settings_digest=name))
     # Spawned, as on Windows: nothing is shared but the directory.
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2)
@@ -143,6 +145,9 @@ def test_a_writer_that_lost_its_lock_does_not_replace_the_log(
     unblinding = log_name == UNBLINDING_LOG_NAME
     module = sealing if unblinding else reading_log
     dumps, interrupted = json.dumps, []
+    if unblinding:
+        for name in (A, B):
+            logged(tmp_path, seal(settings_digest=name))
 
     def write(name: str) -> None:
         if unblinding:
@@ -164,7 +169,7 @@ def test_a_writer_that_lost_its_lock_does_not_replace_the_log(
     with pytest.raises(ScoringRefusedError, match="removed or replaced"):
         write(A)
     log = json.loads((tmp_path / log_name).read_text("utf-8"))
-    text = dumps(log)
+    text = dumps(log["openings"] if unblinding else log)
     other = seal(settings_digest=B).manifest_digest if unblinding else B
     assert other in text
     mine = seal(settings_digest=A).manifest_digest

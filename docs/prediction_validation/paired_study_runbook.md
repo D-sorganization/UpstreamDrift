@@ -58,8 +58,12 @@ of that instrument.
   Refused are a comma, a space, `1_000`, `nan`, `inf`, hexadecimal numbers and digits
   that are not the ASCII digits 0 to 9. The same holds for numbers given as options.
 - A spreadsheet writes a CSV with the digits it shows. Show enough of them. A feature
-  in coarse steps, such as a downswing time with two decimals, blocks nothing as long
-  as at least one calibration shot in ten differs from the most frequent value.
+  in coarse steps can be blocked at the seal although it is honest. A downswing time in
+  steps of 10 ms with a shot-to-shot standard deviation of 5 to 8 ms was blocked in no
+  simulated study with 432 calibration shots per golfer, but in up to 12 % with 36; in
+  steps of 1 ms in none. A standard deviation of a quarter of the step is blocked every
+  time, unless a shaft moves the feature
+  ([rates](noise_ceiling_costs.md#how-often-coarse-steps-block-an-honest-study)).
 - Any refusal names the file, the row and the column. Nothing is guessed.
 
 ## Sequence
@@ -144,7 +148,8 @@ ud-sim predict study pin-split --plan first-draft.json \
   --max-noise-sd back_spin=SDrpm --out prereg.json
 ```
 
-[Noise Ceilings](#noise-ceilings) says how to choose the factor or each `SD`. A typed
+[Noise Ceilings](#noise-ceilings) says how to choose the factor or each `SD`. **Look at
+the noise of the study's own calibration data only after signing.** A typed
 ceiling carries its unit without a space, for example `back_spin=143rpm` or
 `back_spin=15rad/s`. Accepted are m/s and mph for speeds, rad and deg for angles, rad/s
 and rpm for spins, m and yd for distances. The command converts the number to the
@@ -336,6 +341,10 @@ format, before any value in it is used. It writes into `--out`:
 | `study-plant.json`         | Plant, club and flight model, which `score` reads |
 | `study-setup.json`         | Conditions, fit settings and samples, for `score` |
 
+It also adds an entry to `prediction-unblinding-log.json` there, with the ceilings and
+features it used. It does so when the quantities are blocked too, because it has then
+shown the noise. `score` needs that entry.
+
 The manifest also holds the fitted kinematic regression of every quantity and the
 versions of Python, NumPy and SciPy. The regression baseline of each scored unit is
 computed from that regression; nobody can state it.
@@ -349,17 +358,26 @@ Beside each ceiling it prints the noise of this study's repeat blocks, for examp
 `CHECK THIS CEILING` marks one of more than 3 times the noise. This is a warning and
 stops nothing. If the ceiling is a mistake, do not read any held-out value: repeat steps
 3 to 5 with the right ceiling, write the data manifest again (step 9) and seal again
-with `--force`.
+with `--force`, into the same directory. The study stays confirmatory, because no
+held-out value was read. The scorecard and the report then say what was changed after
+the noise had been seen. **If a ceiling was raised, take it that it bounded nothing**:
+whoever raised it knew the noise that it had to admit
+(`test_sealed_rules.py::test_a_ceiling_raised_after_a_seal_is_said`).
 
 A quantity is blocked here, by name, if a registered feature does not vary in the
 calibration data, or has no usable spread for one golfer because one value fills most
 of the golfer's calibration shots. Look for a copied cell, or for an export with too
-few digits.
+few digits. Such a report has cost nothing, because no held-out value has been read.
+Correct the file and seal again. If the feature is honest but coarse, record it more
+finely, or remove it from `kinematic_regression` of the pre-registration (its name, unit
+and range), then repeat steps 4, 5 and 9 and seal again with `--force`. The report names
+the feature that was removed.
 
 Send `manifest_digest` to someone else before any held-out value is read. The
 seal proves an order only to someone who had the digest beforehand.
 
-If the command reports `blocked`, nothing was written and no number exists.
+If the command reports `blocked`, no seal was written and no prediction exists. At most
+the log entry was added.
 **Today every plant is blocked.** The `grip_driven_shaft` plant is blocked while audit
 finding `UD-L-19` is open, and with the Rust flight model also by `UD-A-10`. The
 `manufactured` plant is test equipment and says nothing about a golfer, so the
@@ -416,11 +434,13 @@ The report judges the regression in words, by a fixed rule. One minus its square
 error over that of no change, on the scored pairs, is the share it explains. Below 10 %
 it counts as nothing, and beating it means no more than beating no change. This is
 information and not a gate. It can be true of the golfer, or show misplaced rows. A
-registered feature that has the same mean in both visits of every scored pair of a
+registered feature that has one single value over both visits of each scored pair of a
 golfer blocks the quantity instead, by name. That finds one value copied down the
 column, also if a shot that is not scored differs, and a block mean copied into every
-row of its block. It does not find a mean copied per shaft, or a copy that spares one
-pair.
+row of its block. It does not find a mean copied per shaft, a copy that spares one
+pair, or a visit pasted into the other visit of its block. Equal means of shots that
+vary are no sign of a copy: in coarse steps they happen by chance
+(`test_coarse_feature_rates.py`).
 
 ### 12. Verify a Scorecard
 
@@ -461,10 +481,12 @@ Decide before signing, from data that are not part of the study:
   a data manifest and a calibration file like a study; drafts suffice. `pin-split` with
   the four pilot options (step 3) computes the noise of every quantity, multiplies it by
   your factor and writes the ceilings, so that nobody types a number or converts a unit.
-  The factor must lie between 1 and 3; the table below shows what it costs. The document
-  records the factor, the noise and the digest of the pilot records, and it is refused
-  if a ceiling is not their product. A pilot that has the study id of the study, or
-  other golfers, instruments or shot counts, is refused. `seal` refuses the pilot
+  The factor must lie between 1 and 3; [Choosing the Factor](#choosing-the-factor) says
+  what it costs. The document records the factor, the noise and the digest of the pilot
+  records, and it is refused if a ceiling is not their product. A pilot that has the study id of the study, or
+  another reference shaft or bench record of it, or other golfers, instruments or shot
+  counts, is refused. So is one that lost so many repeat blocks that fewer than the
+  registered minimum or share of them gave a null change. `seal` refuses the pilot
   records as calibration data; it knows them only if they are unchanged.
 
   This prints the noise with the table of null changes and the same digest, and writes
@@ -485,30 +507,39 @@ Decide before signing, from data that are not part of the study:
   holds the golfer's own spread too, which is often the larger part. A ceiling from the
   instrument alone is too low and blocks an honest study.
 
-Multiply the noise by a margin. Pilot data know the noise only roughly: with 12
-repeat blocks to about one fifth. Do not reuse pilot blocks in the study. The document
-says which ceilings were entered by hand. Entering one by hand after a pilot turns all
-of them into ceilings entered by hand.
+Multiply the noise by a margin, as below. Do not reuse pilot blocks in the study. The
+document says which ceilings were entered by hand. Entering one by hand after a pilot
+turns all of them into ceilings entered by hand.
 
-### What the Choice Costs
+### Choosing the Factor
 
-By the ceiling as a multiple of the true noise, in percent of simulated studies with
-seven registered quantities. A "wrong model" is off by 1.5 or 2 standard deviations of
-a measured change on both shafts, and passes the accuracy and coverage gates:
+A pilot knows the noise only roughly: with 12 repeat blocks its estimate lies between
+0.61 and 1.39 times the true noise in 95 % of pilots, with 24 between 0.72 and 1.28. The
+study's own estimate scatters in the same way. So a small factor blocks honest studies.
+Share of honest studies in which at least one of seven quantities is blocked:
 
-| Repeat Blocks and Ceiling | One Honest Quantity Blocked | Any of Seven Blocked | Wrong by 1.5 Passes at Most | Wrong by 2 Passes at Most |
-| ------------------------- | --------------------------- | -------------------- | --------------------------- | ------------------------- |
-| 12, honest noise          |                             |                      | 38.8                        | 9.3                       |
-| 12, 1.25 times            | 9.5                         | 50.2                 | 88.5                        | 32.2                      |
-| 12, 1.5 times             | 0.8                         | 5.3                  | 99.6                        | 84.7                      |
-| 12, 2 times               | 0.0                         | 0.0                  | 100.0                       | 100.0                     |
-| 24, honest noise          |                             |                      | 32.2                        | 4.1                       |
-| 24, 1.25 times            | 3.9                         | 24.3                 | 81.7                        | 22.2                      |
-| 24, 1.5 times             | 0.0                         | 0.3                  | 98.9                        | 74.9                      |
-| 24, 2 times               | 0.0                         | 0.0                  | 100.0                       | 100.0                     |
+| Repeat Blocks in Pilot and Study | Factor 1.5 | Factor That Blocks Few | Ceiling over the True Noise Then | What It Stops                        |
+| -------------------------------- | ---------- | ---------------------- | -------------------------------- | ------------------------------------ |
+| 12 and 12                        | 47.2 %     | 2.5: 1.2 %             | 1.5 to 3.5                       | Gross errors only                    |
+| 24 and 24                        | 17.0 %     | 1.75: 2.8 %            | 1.3 to 2.2                       | Gross errors, and some smaller slips |
 
-"At most" is the case in which something inflates the noise right up to the ceiling.
-More repeat blocks allow a lower ceiling. A ceiling far above the true noise is none.
+With 12 repeat blocks no factor both admits honest studies and stops a noise that is
+twice too large. **More repeat blocks in the pilot and the study help; a smaller factor
+does not.**
+
+[What noise ceilings and the feature check cost](noise_ceiling_costs.md) has the full
+tables. Use the right one:
+
+- **A factor on a pilot, or a number typed from the noise of a pilot**: the table
+  [What a Pilot Factor Costs](noise_ceiling_costs.md#what-a-pilot-factor-costs).
+- **A ceiling that is a known multiple of the true noise**, such as one from many
+  earlier shots: the table
+  [What a Known Multiple Costs](noise_ceiling_costs.md#what-a-known-multiple-costs). There
+  1.5 times blocks one of seven in 5.3 % of studies with 12 repeat blocks. That number
+  does not hold for a factor on a pilot.
+
+The numbers are from `test_pilot_ceiling_costs.py` and
+`test_documented_noise_ceiling_evidence.py`.
 
 ### What the Checks of a Ceiling Find
 
@@ -545,8 +576,14 @@ times blocks 57.0 % with 12 repeat blocks and 62.2 % with 24.
 - One wrong kinematic value inside its range in the calibration file. It can flatten the
   regression, which is then easier to beat. The sentence on the regression in the report
   is the only sign.
-- A held-out feature mean copied per shaft, or block means copied into the calibration
-  file.
+- A held-out feature mean copied per shaft, a copy that spares one scored pair, or one
+  visit pasted into the other visit of its block.
+- In the calibration file: block means copied into the rows; and one cell copied within
+  each shaft, a different one per shaft, into more than nine of ten rows. The last looks
+  like an honest feature that follows the shaft and hardly varies from shot to shot.
+- That someone looked at the noise of the calibration data before the first seal and
+  then chose the ceiling. `noise-floor` writes nothing, and the software cannot know.
+  The same holds for a first attempt that was sealed in another directory.
 - A zero for a launch angle, face angle or launch direction, because zero is a real
   angle. An angle in degrees near zero is not found either.
 - Yards entered as metres. Miles per hour entered as metres per second below about
@@ -600,6 +637,7 @@ the plan has one head. Any other parameter is refused.
 | Same seal and same held-out data                    | The first log entry and the same result |
 | Changed held-out data                               | `exploratory`, cannot promote           |
 | New seal (`seal --force`) after a reading           | `exploratory`, cannot promote           |
+| New seal with other rules before any reading        | Confirmatory; the report names them     |
 | Planned values missing, then a completed set scored | `exploratory`, cannot promote           |
 | Unreadable held-out file, then a new seal           | `exploratory`, cannot promote           |
 | Unreadable held-out file, repaired, same seal       | Scored; the report counts the failure   |
@@ -623,6 +661,7 @@ cannot be parsed counts as opened.
 | `decide every noise ceiling before signing`    | A ceiling is `null`. Do step 3.                                     |
 | `can never be exceeded`                        | A ceiling as wide as the plausible range. Check its unit.           |
 | `not part of the study`                        | The pilot has the study id of the study. Use its own.               |
+| `too few repeat blocks for a noise ceiling`    | The pilot lost repeat blocks. Collect more of them.                 |
 | `a study needs data of its own`                | The pilot records were given as the study's calibration data.       |
 | `is not QUANTITY=NUMBER with a unit`           | A typed ceiling needs its number and unit, such as `143rpm`.        |
 | `not a mixture`                                | Give the four pilot options, or `--max-noise-sd`.                   |
@@ -630,7 +669,7 @@ cannot be parsed counts as opened.
 | `is above the registered ceiling`              | The noise is too large; look for a slip in the table `seal` prints. |
 | `does not vary from shot to shot`              | A calibration column holds one value. Check the export.             |
 | `has one value in most calibration shots`      | A copied cell, or a column with too few digits.                     |
-| `the same mean in both visits`                 | A copied value or block mean in the held-out file.                  |
+| `one single value over both visits`            | A copied value or block mean in the held-out file.                  |
 | `which no golf shaft does`                     | A bench value in another unit. Convert it.                          |
 | `unknown column`                               | A renamed column, or another file. The name is not repeated.        |
 | `was removed or replaced`                      | Someone deleted the lock of a running command; see below.           |
@@ -650,7 +689,7 @@ cannot be parsed counts as opened.
 | `the data manifest does not say so`            | A cell is `excluded` but the collection log did not exclude it.     |
 | `is a held_out shot in a file read as`         | A held-out file was given as calibration data. Nothing was read.    |
 | `is read as calibration data and holds shots`  | The same for a JSON document. No value was used.                    |
-| `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                     |
+| `blocked: the calibration failed`              | No golfer could be fitted. Only the log entry was written.          |
 | `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it.   |
 | `not what the plant predicts`                  | Receipts edited and sealed again, or software that disagrees.       |
 | `not what the calibration data give`           | The regression in the seal was edited and sealed again.             |
@@ -659,7 +698,10 @@ cannot be parsed counts as opened.
 | `does not name as ambiguous`                   | Two records of one shot, not stated in the data manifest.           |
 | `open data is not evidence`                    | An open data set contains no equipment change.                      |
 | `the receipts are not exactly the sealed ones` | The receipts file was changed.                                      |
-| `names an earlier unblinding`                  | The log was removed or replaced.                                    |
+| `not contain the entries that the manifest`    | The log was removed or replaced.                                    |
+| `has no entry of this seal`                    | The same, or the seal lies in another directory than its log.       |
+| `there is no prediction-unblinding-log.json`   | The same.                                                           |
+| `other rules for this seal`, `other changes`   | The log was edited.                                                 |
 | `kinematic features in another unit`           | The feature's unit is not the registered one. Convert the values.   |
 | `standard deviations from the golfer's`        | A held-out visit lies outside the calibrated swings; see step 11.   |
 | `share 0.8 of the planned repeat blocks`       | Too many repeat blocks gave no null change for this quantity.       |
@@ -679,6 +721,8 @@ cannot be parsed counts as opened.
   second directory. The log is per directory, so a new directory hides the
   earlier reading from the software.
 - Do not change bounds, conditions or the plant and seal again after a reading.
+- Do not raise a ceiling because the noise turned out to be above it. Find the slip, or
+  report the quantity as blocked.
 - Do not sign a plan or a pre-registration after seeing held-out data.
 - Do not enter outcomes or kinematics that were not measured. Records that were
   invented consistently, with their exports, look like measured ones to the software.

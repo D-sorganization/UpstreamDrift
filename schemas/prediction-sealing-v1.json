@@ -259,14 +259,21 @@
     "unblindingLog": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "openings", "records"],
+      "required": ["schema", "seals", "openings", "records"],
       "properties": {
         "schema": {
           "const": "ud-unblinding-log/v1"
         },
-        "openings": {
+        "seals": {
           "type": "array",
           "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/sealEntry"
+          }
+        },
+        "openings": {
+          "type": "array",
+          "minItems": 0,
           "items": {
             "$ref": "#/$defs/unblindingOpening"
           }
@@ -276,6 +283,117 @@
           "minItems": 0,
           "items": {
             "$ref": "#/$defs/unblindingRecord"
+          }
+        }
+      }
+    },
+    "ruleChange": {
+      "type": "object",
+      "description": "One difference between the rules of an earlier seal of a study and those of this one.",
+      "additionalProperties": false,
+      "required": ["kind", "name", "before", "after"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "document_changed",
+            "ceiling_raised",
+            "ceiling_lowered",
+            "quantity_removed",
+            "quantity_added",
+            "feature_removed",
+            "feature_added"
+          ]
+        },
+        "name": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "sealEntry": {
+      "type": "object",
+      "description": "Rules that one run of the sealing used. The manifest digest is null if the noise or the fits stopped it.",
+      "additionalProperties": false,
+      "required": [
+        "study_id",
+        "manifest_digest",
+        "preregistration_digest",
+        "export_digests",
+        "max_noise_sd",
+        "noise_ceiling_basis",
+        "kinematic_features",
+        "rule_changes"
+      ],
+      "properties": {
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "export_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "max_noise_sd": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "noise_ceiling_basis": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-preregistration-v1.json#/properties/paired_study/properties/noise_ceiling_basis"
+        },
+        "kinematic_features": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "rule_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ruleChange"
           }
         }
       }

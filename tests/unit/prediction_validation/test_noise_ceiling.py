@@ -6,6 +6,7 @@ Every study here is generated and carries a FORGED measured provenance, see
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -130,7 +131,12 @@ def test_noise_above_every_ceiling_stops_the_sealing(tmp_path: Path) -> None:
     study = _study(tmp_path, _signed(_ceilings(0.3)))
     sealed = study.seal()
     assert sealed.manifest is None and len(sealed.blockers) == len(QUANTITIES)
-    assert not any(tmp_path.glob("prediction-*")) and study.loads == 0
+    assert study.loads == 0
+    # The noise was reported, so the rules it was reported under are written down.
+    (written,) = tmp_path.glob("prediction-*")
+    log = json.loads(written.read_text(encoding="utf-8"))
+    assert [seal["manifest_digest"] for seal in log["seals"]] == [None]
+    assert log["openings"] == log["records"] == []
     # What the noise is made of is calibration data, and a person has to look at it.
     blocks = len(study.inputs.plan.repeat_blocks)
     assert len(sealed.repeat_blocks) == blocks * len(QUANTITIES)
@@ -334,7 +340,7 @@ def test_a_constant_held_out_column_leaves_no_baseline(tmp_path: Path) -> None:
     sealed = study.seal()
     result = study.score(sealed)
     assert result.scorecard.verdict is ScorecardVerdict.BLOCKED
-    assert "the same mean in both visits of every scored pair" in result.report
+    assert "one single value over both visits of each scored pair" in result.report
     assert f"{OTHER} of golfer G1" in result.report
     assert f"{FEATURE} of golfer G1" not in result.report
     varying = _study(tmp_path / "varying", _two_features())

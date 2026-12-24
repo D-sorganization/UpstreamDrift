@@ -40,6 +40,7 @@ from src.shared.python.prediction_validation.sealing import (
     SealedPredictions,
     open_unblinding,
     read_unblinding_log,
+    record_seal,
     record_unblinding,
 )
 from src.shared.python.prediction_validation.study_evidence import StudyEvidence
@@ -116,7 +117,7 @@ def test_a_confirmatory_record_that_is_not_in_the_log_is_refused(
 
 def test_a_directory_without_the_log_is_refused(tmp_path: Path) -> None:
     inputs = paired_inputs(evidence=evidence(directory=tmp_path))
-    assert_blocked(inputs, "is not in")
+    assert_blocked(inputs, "there is no prediction-unblinding-log.json")
 
 
 def edited(receipt: PredictionReceipt, step: float) -> PredictionReceipt:
@@ -140,6 +141,7 @@ def test_a_seal_made_for_rewritten_receipts_is_refused(tmp_path: Path) -> None:
     receipts = tuple(edited(item, 0.01) for item in given.receipts)
     manifest = reseal(receipt_digests=tuple(item.digest() for item in receipts))
     exports = given.study.data_manifest.export_digests
+    record_seal(tmp_path, given.study.seal_entry(manifest.manifest_digest))
     open_unblinding(tmp_path, manifest, exports)
     held_out = given.held_out
     record = record_unblinding(tmp_path, manifest, held_out.digest(), held_out.sources)

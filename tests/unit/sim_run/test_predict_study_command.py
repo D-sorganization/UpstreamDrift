@@ -432,8 +432,10 @@ def test_seal_writes_the_manifest_and_receipts_without_held_out_data(
     assert str(files.calibration.resolve()) in opened  # the watch works
     assert str(files.held_out.resolve()) not in opened
     assert sorted(p.name for p in files.seal.iterdir()) == sorted(
-        [SEAL_FILE, RECEIPTS_FILE, PLANT_FILE, SETUP_FILE]
+        [SEAL_FILE, RECEIPTS_FILE, PLANT_FILE, SETUP_FILE, UNBLINDING_LOG_NAME]
     )
+    log = _load(files.seal / UNBLINDING_LOG_NAME)
+    assert len(log["seals"]) == 1 and log["openings"] == log["records"] == []
     receipts = _load(files.seal / RECEIPTS_FILE)
     assert [r["status"] for r in receipts] == ["predicted", "predicted"]
     manifest = _load(files.seal / SEAL_FILE)
@@ -502,7 +504,7 @@ def test_an_open_audit_finding_blocks_with_no_numbers(
     assert not files.seal.exists()
 
 
-def test_nothing_is_written_when_no_golfer_can_be_fitted(
+def test_only_the_log_is_written_when_no_golfer_can_be_fitted(
     files: Files, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fit = _load(files.fit)
@@ -510,7 +512,9 @@ def test_nothing_is_written_when_no_golfer_can_be_fitted(
     _write(files.fit, fit)
     assert main(files.seal_args()) == 1
     assert "blocked" in capsys.readouterr().err
-    assert not files.seal.exists()
+    assert [path.name for path in files.seal.iterdir()] == [UNBLINDING_LOG_NAME]
+    (entry,) = _load(files.seal / UNBLINDING_LOG_NAME)["seals"]
+    assert entry["manifest_digest"] is None
 
 
 def test_seal_keeps_an_existing_seal_without_force(
@@ -646,7 +650,7 @@ def test_held_out_data_stays_unread_until_the_seal_verifies(
     assert main(sealed.score_args(f"--exports={sealed.exports}")) == 2
     _one_line(capsys)
     assert str(sealed.held_out.resolve()) not in opened
-    assert not (sealed.seal / UNBLINDING_LOG_NAME).exists()
+    assert _load(sealed.seal / UNBLINDING_LOG_NAME)["openings"] == []
     assert not sealed.out.exists()
 
 
@@ -741,8 +745,13 @@ def test_verify_is_never_a_first_reading(
     capsys.readouterr()
     opened.clear()
     assert main(_verify_args(sealed)) == 2
-    assert "no completed reading" in _one_line(capsys)
+    assert f"there is no {UNBLINDING_LOG_NAME}" in _one_line(capsys)
     assert str(sealed.held_out.resolve()) not in opened and not log.exists()
+    unread = json.loads(kept) | {"openings": [], "records": []}
+    log.write_text(json.dumps(unread), encoding="utf-8")
+    assert main(_verify_args(sealed)) == 2
+    assert "no completed reading" in _one_line(capsys)
+    assert str(sealed.held_out.resolve()) not in opened
     log.write_bytes(kept)
     document = _load(sealed.held_out)
     document["measurements"][0]["value"] *= 1.001
@@ -873,9 +882,11 @@ def test_a_held_out_file_that_cannot_be_parsed_is_logged_as_opened(
 
 def test_scoring_after_a_new_seal_is_exploratory(sealed: Files) -> None:
     assert main(sealed.score_args()) == 0
-    log = (sealed.seal / UNBLINDING_LOG_NAME).read_bytes()
+    log = _load(sealed.seal / UNBLINDING_LOG_NAME)
     assert main(sealed.seal_args("--force")) == 0
-    assert (sealed.seal / UNBLINDING_LOG_NAME).read_bytes() == log
+    after = _load(sealed.seal / UNBLINDING_LOG_NAME)
+    assert len(after["seals"]) == 2 and after["seals"][:1] == log["seals"]
+    assert after | {"seals": log["seals"]} == log
     assert main(sealed.score_args("--force")) == 1
     assert "**exploratory**" in (sealed.out / REPORT_FILE).read_text("utf-8")
 

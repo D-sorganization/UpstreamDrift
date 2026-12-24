@@ -533,7 +533,9 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
             ),
             _optional(
                 "--ceiling-factor",
-                "every ceiling is this times the noise of the pilot, from 1 to 3",
+                "every ceiling is this times the noise of the pilot, from 1 to 3; with 12 "
+                "repeat blocks in pilot and study, 1.5 blocks an honest quantity of seven "
+                "in 47 %% of studies and 2.5 in 1 %%",
                 type=typed_number,
             ),
             _OUT,

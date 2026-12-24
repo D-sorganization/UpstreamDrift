@@ -67,6 +67,7 @@ from src.shared.python.prediction_validation.scorecard import (
 from src.shared.python.prediction_validation.scorecard_inputs import (
     physical_blockers,
 )
+from src.shared.python.prediction_validation.sealed_rules import RuleChange
 from src.shared.python.prediction_validation.sealing import (
     SealedPredictions,
     UnblindingRecord,
@@ -74,8 +75,9 @@ from src.shared.python.prediction_validation.sealing import (
     current_log_digest,
     open_unblinding,
     read_unblinding_log,
+    record_seal,
     record_unblinding,
-    require_consistent_log,
+    require_sealed_rules,
     software_versions,
 )
 from src.shared.python.prediction_validation.study_evidence import (
@@ -148,12 +150,15 @@ class SealingResult:
             The held-out data is then still unread.
         repeat_blocks: Null change and excluded shots of every repeat block, from
             calibration data alone. Empty if open findings stopped the sealing.
+        rule_changes: What was changed in the rules since earlier seals of the study in
+            the same directory, all of which had reported the calibration noise.
     """
 
     manifest: SealedPredictions | None
     receipts: tuple[PredictionReceipt, ...]
     blockers: tuple[str, ...]
     repeat_blocks: tuple[RepeatBlockBasis, ...] = ()
+    rule_changes: tuple[RuleChange, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -188,9 +193,12 @@ def seal_predictions(
         study: Plan, rules, plant, calibration data, conditions and fit settings.
         bench_records: Measured bench record of every shaft of the plan.
         directory: Where the manifest and the unblinding log are kept. An
-            existing log is named in the seal; nothing is written.
+            existing log is named in the seal. As soon as the calibration noise is
+            known, sealed or blocked, the rules that were used are added to the log,
+            with what changed in them since earlier seals. Nothing else is written.
 
     Raises:
+        OSError: If the log cannot be written.
         PredictionValidationError: If a document is not signed, a digest does not
             match, a bench record is not measured evidence or not the shaft that the
             conditions describe, a record is held out,
@@ -209,6 +217,7 @@ def seal_predictions(
     )
     _check_outcomes(study)
     check_data_manifest(plan, study.preregistration, study.data_manifest)
+    prior = current_log_digest(directory)
     basis = _repeat_block_basis(study)
     regressions = fitted_baselines(study)
     unscored = joined_reasons(
@@ -221,16 +230,19 @@ def seal_predictions(
         unusable_features(regressions, calibration_spreads(study)),
     )
     if set(unscored) == set(study.preregistration.scored_quantities):
-        return SealingResult(None, (), tuple(unscored.values()), basis)
+        entry = record_seal(directory, study.seal_entry(None))
+        blockers = tuple(unscored.values())
+        return SealingResult(None, (), blockers, basis, entry.rule_changes)
     for reason in unscored.values():
         logger.warning("will not be scored: %s", reason)
-    prior = current_log_digest(directory)
     software = software_rung_digest(study.preregistration)
     receipts = predict_targets(study)
     if all(receipt.status is PredictionStatus.BLOCKED for receipt in receipts):
         # Reading the held-out data now would spend it without testing anything.
         reasons = dict.fromkeys(b for receipt in receipts for b in receipt.blockers)
-        return SealingResult(None, receipts, tuple(reasons), basis)
+        entry = record_seal(directory, study.seal_entry(None))
+        changes = entry.rule_changes
+        return SealingResult(None, receipts, tuple(reasons), basis, changes)
     manifest = SealedPredictions.seal(
         **study.sealed_digests(),
         software_rung_digest=software,
@@ -239,8 +251,9 @@ def seal_predictions(
         receipt_digests=tuple(receipt.digest() for receipt in receipts),
         prior_unblinding_digest=prior,
     )
+    entry = record_seal(directory, study.seal_entry(manifest.manifest_digest))
     logger.info("sealed %d predictions of study %s", len(receipts), plan.study_id)
-    return SealingResult(manifest, receipts, (), basis)
+    return SealingResult(manifest, receipts, (), basis, entry.rule_changes)
 
 
 def score_study(
@@ -282,7 +295,8 @@ def score_study(
     if blockers:
         raise ScoringRefusedError(f"open prerequisites: {'; '.join(blockers)}")
     check_seal(study, manifest, receipts)
-    require_consistent_log(directory, manifest)
+    own_rules = study.seal_entry(manifest.manifest_digest)
+    require_sealed_rules(directory, manifest, own_rules)
     if export_directory is not None:
         verify_raw_exports(study.data_manifest, export_directory)
 

@@ -9,7 +9,8 @@ commands are in the runbook (see References).
    plant, or when every quantity is blocked by the yield of its repeat blocks, by its
    noise ceiling or by a feature without a usable spread. It checks the condition of every
    shaft against its bench record, calibrates each golfer from the calibration shots
-   and predicts every planned held-out target before any held-out value is read.
+   and predicts every planned held-out target before any held-out value is read. It
+   adds an entry to the unblinding log, also when the quantities are blocked.
 2. `score_study` checks the seal and the unblinding log, writes an opening to the
    log, and only then calls the loader of the held-out data. It logs the reading and
    builds the scorecard.
@@ -22,9 +23,7 @@ commands are in the runbook (see References).
 software-rung self-check, the data manifest, the calibration shots, the conditions,
 the settings and every receipt, the plant identity, the ledger's plant rules, the
 software versions, the regression baselines and the unblinding log as it stood at
-sealing, if there was one.
-The data manifest lists
-the digests of the raw exports, because the study plan is signed before any shot is
+sealing, if there was one. The data manifest lists the digests of the raw exports, because the study plan is signed before any shot is
 taken. When the seal is checked, the predictions are computed again: computed numbers
 must agree within $10^{-4}$ of the width of the sealed predictive interval, and
 everything else exactly. The scored numbers are the sealed ones.
@@ -35,7 +34,7 @@ tolerance squared. For a plant without a catalogue club only the stiffness ratio
 the reference shaft is checked. Head mass and loft are not checked, and a condition
 parameter without a rule stops the seal.
 
-**Unblinding log.** The log holds openings and readings. A retry after a failed load,
+**Unblinding log.** The log holds seals, openings and readings. A retry after a failed load,
 under the same seal, stays confirmatory, and the report counts the loads that failed.
 A reading is exploratory, and cannot promote, if it shares the study identifier, the
 data manifest or a raw export with an earlier opening under another seal, or if the
@@ -49,6 +48,18 @@ otherwise leaves the log unchanged; a moment between check and replacement remai
 (`test_log_lock.py::test_a_writer_that_lost_its_lock_does_not_replace_the_log`). A
 lock left by a stopped command is not taken over: the error names the file, and a
 person deletes it.
+
+**Rules changed after a seal.** Sealing shows the noise of the calibration data, so
+whoever seals again could choose a ceiling to fit it. The log entry of a seal states the
+ceilings, their basis and the features it used (`sealed_rules.py`). A later seal of the
+same study, or of one that shares a raw export, records every difference from all
+earlier entries: a ceiling raised or lowered, a quantity or feature added or removed.
+Scoring computes the differences again and refuses a log that states others or has no
+entry of the seal. The scorecard holds them as `rule_changes`, and the report says them
+in sentences. They stop no claim and the study stays confirmatory, because no held-out
+value was read, but a ceiling that was raised must be taken to have bounded nothing
+(`test_sealed_rules.py`). An attempt in another directory, or a look at the noise with
+`noise-floor` before the first seal, leaves no trace.
 
 **Units and exclusions.** A scored unit is, for one golfer, held-out shaft and block,
 the mean on the held-out shaft minus the mean on the reference shaft, each over the
@@ -204,8 +215,12 @@ Software verification only, in `tests/unit/prediction_validation/`:
   kinematic columns, and the ranges on the open-data rung.
 - Marked slow, `test_documented_noise_ceiling_evidence.py` (cost and effect of the
   ceiling) and `test_misplaced_kinematics.py` (kinematics rows in the wrong place).
-- `tests/unit/sim_run/test_predict_study_noise.py` and `test_predict_study_ceilings.py`:
-  the ranges and ceilings through the study commands.
+- `test_sealed_rules.py`: ceilings and features changed after a seal.
+- Partly slow, `test_pilot_ceiling_costs.py` (cost of a factor on a pilot) and
+  `test_coarse_feature_rates.py` (honest features in coarse steps).
+- `tests/unit/sim_run/test_predict_study_noise.py`, `test_predict_study_ceilings.py` and
+  `test_predict_study_rule_changes.py`: the ranges, ceilings and changed rules through
+  the study commands.
 - `test_sign_off.py` and `test_signer_names.py`: the signer check.
 - `tests/unit/sim_run/test_predict_study_authoring.py` and
   `test_predict_study_command.py`: the study commands, `verify` included.
@@ -263,7 +278,11 @@ has been scored.
   - a wrong value inside its plausible range that leaves the noise below the ceiling;
   - a noise ceiling that is a few times too large, such as an mph number registered as
     m/s;
-  - kinematics copied per shaft, or block means copied into the calibration file;
+  - kinematics copied per shaft, one visit pasted into the other visit of its block, or
+    block means copied into the calibration file;
+  - a cell copied within each shaft of the calibration file into more than nine of ten
+    rows, a different one per shaft;
+  - a look at the noise of the calibration data before the first seal;
   - one wrong kinematic value inside its range in the calibration file, which can
     flatten the regression baseline;
   - kinematics or outcomes given to the wrong shot, visit, shaft or block;
@@ -316,10 +335,12 @@ python3 -m pytest \
   -m slow -q
 # Recompute the range limit of the kinematic features, also for coarse features.
 python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py \
-  tests/unit/prediction_validation/test_kinematic_columns.py -m slow -q
+  tests/unit/prediction_validation/test_kinematic_columns.py \
+  tests/unit/prediction_validation/test_coarse_feature_rates.py -m slow -q
 # Recompute the cost and effect of the noise ceiling and the misplaced kinematics.
 python3 -m pytest \
   tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py \
+  tests/unit/prediction_validation/test_pilot_ceiling_costs.py \
   tests/unit/prediction_validation/test_misplaced_kinematics.py -m slow -q
 # Recompute Coverage Evidence for the Calibration Rules.
 python3 -m pytest -m slow -n 4 --no-cov \
@@ -333,3 +354,4 @@ python3 -m pytest -m slow -n 4 --no-cov \
 - `docs/prediction_validation/README.md`, the user guide.
 - `docs/prediction_validation/paired_shaft_study_protocol.md`.
 - `docs/prediction_validation/paired_study_runbook.md`, the operator's commands.
+- `docs/prediction_validation/noise_ceiling_costs.md`, all cost tables of the ceilings.

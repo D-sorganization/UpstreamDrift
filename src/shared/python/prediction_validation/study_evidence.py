@@ -61,10 +61,16 @@ from src.shared.python.prediction_validation.prerequisites import (
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.scoring import ScoredUnit
+from src.shared.python.prediction_validation.sealed_rules import (
+    RuleChange,
+    SealEntry,
+)
 from src.shared.python.prediction_validation.sealing import (
     SealedPredictions,
     UnblindingRecord,
     require_logged,
+    require_sealed_rules,
+    sealed_rule_changes,
 )
 from src.shared.python.prediction_validation.study_baseline import (
     Spread,
@@ -102,6 +108,7 @@ __all__ = [
     "derive_units",
     "evidence_problems",
     "ledger_digest",
+    "logged_rule_changes",
     "rebuilt_evidence",
     "rebuilt_study",
     "stage_models",
@@ -208,6 +215,15 @@ class PairedStudyInputs:
             ),
             "plant_rules_digest": ledger_digest(self.plant),
         }
+
+    def seal_entry(self, manifest_digest: str | None) -> SealEntry:
+        """Return the rules a seal of these inputs logs, not yet compared."""
+        return SealEntry.of(
+            self.plan.study_id,
+            self.preregistration,
+            self.data_manifest.export_digests,
+            manifest_digest,
+        )
 
     def require_signed(self) -> None:
         """Refuse unsigned documents, other rules, a looser fit check and pilot data.
@@ -521,6 +537,8 @@ def evidence_problems(
         study.require_signed()
         check_seal(study, manifest, evidence.receipts)
         require_logged(evidence.directory, manifest, unblinding, exports)
+        rules = study.seal_entry(manifest.manifest_digest)
+        require_sealed_rules(evidence.directory, manifest, rules)
         if evidence.held_out.digest() != unblinding.held_out_digest:
             raise ScoringRefusedError(
                 "the held-out records are not those of the unblinding record"
@@ -539,6 +557,19 @@ def evidence_problems(
             f"give: {listed(names)}"
         )
     return problems
+
+
+def logged_rule_changes(evidence: StudyEvidence | None) -> tuple[RuleChange, ...]:
+    """Return what was changed in the rules since earlier seals of the study.
+
+    Empty without evidence, and with a log that :func:`evidence_problems` refuses.
+    """
+    if evidence is None:
+        return ()
+    try:
+        return sealed_rule_changes(evidence.directory, evidence.manifest)
+    except ScoringRefusedError:
+        return ()
 
 
 def _facts(unit: ScoredUnit) -> tuple[str, str, str, str, str]:

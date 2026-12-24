@@ -38,6 +38,7 @@ from src.shared.python.prediction_validation.scorecard import (
 )
 from src.shared.python.prediction_validation.sealing import (
     open_unblinding,
+    record_seal,
     record_unblinding,
 )
 from src.shared.python.prediction_validation.study_records import StudyRecords
@@ -331,6 +332,7 @@ def test_predictions_are_compared_within_a_negligible_tolerance(
     given = evidence()
     receipts = tuple(moved(item, share) for item in given.receipts)
     manifest = reseal(receipt_digests=tuple(item.digest() for item in receipts))
+    record_seal(tmp_path, given.study.seal_entry(manifest.manifest_digest))
     open_unblinding(tmp_path, manifest, given.study.data_manifest.export_digests)
     held_out = given.held_out
     record = record_unblinding(tmp_path, manifest, held_out.digest(), held_out.sources)

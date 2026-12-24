@@ -14,7 +14,9 @@ from src.shared.python.prediction_validation.errors import (
     ScoringRefusedError,
 )
 from src.shared.python.prediction_validation.baselines import KinematicRegression
+from src.shared.python.prediction_validation.noise_ceilings import NoiseCeilingBasis
 from src.shared.python.prediction_validation.schema_validation import load_schema
+from src.shared.python.prediction_validation.sealed_rules import SealEntry
 from src.shared.python.prediction_validation.sealing import (
     SEALING_SCHEMA_NAME,
     UNBLINDING_LOG_NAME,
@@ -24,6 +26,7 @@ from src.shared.python.prediction_validation.sealing import (
     current_log_digest,
     open_unblinding,
     read_unblinding_log,
+    record_seal,
     record_unblinding,
     require_consistent_log,
     require_logged,
@@ -58,10 +61,31 @@ def seal(**changes: Any) -> SealedPredictions:
     return SealedPredictions.seal(**(fields | changes))
 
 
+def logged(
+    directory: Path, manifest: SealedPredictions, exports: tuple[str, ...] = (C,)
+) -> SealedPredictions:
+    """Write the log entry of a seal once, as sealing does, and return the seal."""
+    log = read_unblinding_log(directory)
+    known = () if log is None else log.seals
+    if all(item.manifest_digest != manifest.manifest_digest for item in known):
+        entry = SealEntry(
+            study_id=manifest.study_id,
+            manifest_digest=manifest.manifest_digest,
+            preregistration_digest=manifest.preregistration_digest,
+            export_digests=exports,
+            max_noise_sd={"club_speed": 0.3},
+            noise_ceiling_basis=NoiseCeilingBasis.without_pilot(decided=True),
+            kinematic_features=("peak_hand_speed_mps",),
+        )
+        record_seal(directory, entry)
+    return manifest
+
+
 def read(
     directory: Path, manifest: SealedPredictions, held_out: str, sources: Any
 ) -> UnblindingRecord:
-    """Open the log and complete the reading, as the driver does."""
+    """Log the seal, open the log and complete the reading, as the driver does."""
+    logged(directory, manifest, sources or (held_out,))
     open_unblinding(directory, manifest, sources or (held_out,))
     return record_unblinding(directory, manifest, held_out, sources)
 
@@ -149,7 +173,9 @@ def test_a_missing_or_shortened_log_is_refused(tmp_path: Path) -> None:
     assert current_log_digest(tmp_path) is None
     read(tmp_path, seal(), B, (C,))
     later = seal(prior_unblinding_digest=current_log_digest(tmp_path))
-    require_consistent_log(tmp_path, later)
+    with pytest.raises(ScoringRefusedError, match="no entry of this seal"):
+        require_consistent_log(tmp_path, later)
+    require_consistent_log(tmp_path, logged(tmp_path, later))
     read(tmp_path, later, A, (A,))
     require_consistent_log(tmp_path, later)
     path = tmp_path / UNBLINDING_LOG_NAME
@@ -157,7 +183,8 @@ def test_a_missing_or_shortened_log_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ScoringRefusedError, match="there is no"):
         require_consistent_log(tmp_path, later)
     with pytest.raises(ScoringRefusedError, match="there is no"):
-        read(tmp_path, later, A, (A,))
+        open_unblinding(tmp_path, later, (A,))
+    assert not path.exists()
     read(tmp_path, seal(study_id="other"), A, (A,))
     with pytest.raises(ScoringRefusedError, match="does not contain"):
         require_consistent_log(tmp_path, later)
@@ -194,7 +221,7 @@ def test_a_damaged_log_is_refused_and_not_a_traceback(
 
 def test_a_load_that_fails_makes_later_seals_exploratory(tmp_path: Path) -> None:
     # Review R3, finding 5: the loader raised, and nothing was on disk.
-    open_unblinding(tmp_path, seal(), (C,))
+    open_unblinding(tmp_path, logged(tmp_path, seal()), (C,))
     log = read_unblinding_log(tmp_path)
     assert log is not None and log.records == ()
     assert log.failed_openings(seal().manifest_digest) == 1
@@ -208,7 +235,7 @@ def test_a_load_that_fails_makes_later_seals_exploratory(tmp_path: Path) -> None
 
 
 def test_a_failed_load_may_be_repeated_under_the_same_seal(tmp_path: Path) -> None:
-    open_unblinding(tmp_path, seal(), (C,))
+    open_unblinding(tmp_path, logged(tmp_path, seal()), (C,))
     assert read(tmp_path, seal(), B, (C,)).evidence_use is EvidenceUse.CONFIRMATORY
     log = read_unblinding_log(tmp_path)
     assert log is not None
@@ -216,15 +243,19 @@ def test_a_failed_load_may_be_repeated_under_the_same_seal(tmp_path: Path) -> No
 
 
 def test_a_reading_without_an_opening_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ScoringRefusedError, match="there is no"):
+        record_unblinding(tmp_path, seal(), B, (C,))
+    logged(tmp_path, seal())
     with pytest.raises(ScoringRefusedError, match="without opening"):
         record_unblinding(tmp_path, seal(), B, (C,))
-    open_unblinding(tmp_path, seal(study_id="other"), (A,))
+    other = seal(study_id="other")
+    open_unblinding(tmp_path, logged(tmp_path, other), (A,))
     with pytest.raises(ContractError, match="never opened"):
         record_unblinding(tmp_path, seal(), B, (C,))
 
 
 def test_a_seal_made_after_an_opening_names_it(tmp_path: Path) -> None:
-    open_unblinding(tmp_path, seal(), (C,))
+    open_unblinding(tmp_path, logged(tmp_path, seal()), (C,))
     later = seal(prior_unblinding_digest=current_log_digest(tmp_path))
     read(tmp_path, later, B, (C,))
     require_consistent_log(tmp_path, later)
@@ -259,5 +290,5 @@ def test_only_a_record_in_the_log_counts(tmp_path: Path) -> None:
     with pytest.raises(ScoringRefusedError, match="raw exports"):
         require_logged(tmp_path, seal(), entry, (A,))
     (tmp_path / UNBLINDING_LOG_NAME).unlink()
-    with pytest.raises(ScoringRefusedError, match="not in"):
+    with pytest.raises(ScoringRefusedError, match="there is no"):
         require_logged(tmp_path, seal(), entry, (C,))

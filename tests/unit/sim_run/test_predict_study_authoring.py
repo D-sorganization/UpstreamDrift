@@ -308,7 +308,7 @@ def test_no_step_before_score_opens_or_parses_the_held_out_file(
     assert str((planned / "exports" / "monitor.csv").resolve()) in opened
     assert str(held.resolve()) not in opened
     assert held.read_bytes() == UNREADABLE
-    assert not (planned / "seal" / UNBLINDING_LOG_NAME).exists()
+    assert _json(planned / "seal" / UNBLINDING_LOG_NAME)["openings"] == []
     capsys.readouterr()
     assert main(planned.score_args()) == 2
     assert "held-out-shots.csv" in capsys.readouterr().err

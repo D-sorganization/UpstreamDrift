@@ -23,9 +23,9 @@ A registered feature that does not vary leaves the regression without it. If tha
 accepted, a constant column would turn the baseline into "no change" and "beat the
 regression" into nothing, so the quantity is blocked (:func:`unusable_features`). The
 same holds if one golfer of several has a constant column. Both are known from
-calibration data alone, so they are reported before the seal. A feature with the same
-mean in both visits of every scored pair has the same effect and is found when the pairs
-are formed (:func:`unchanged_features`).
+calibration data alone, so they are reported before the seal. A feature with one single
+value in both visits of every scored pair has the same effect and is found when the
+pairs are formed (:func:`unchanged_features`).
 """
 
 from __future__ import annotations
@@ -76,12 +76,16 @@ _MAD_TO_SD: Final = 1.482602218505602
 _WILD: Final = 5.0
 #: If most shots lie exactly on the median of their shaft, their median distance is
 #: zero although the feature varies: it was recorded in steps of more than about one
-#: standard deviation. Then this quantile of the distances gives the scale. It is zero
-#: if fewer than one shot in ten lies off the median.
+#: standard deviation. Then this quantile of the distances gives the scale. If it is zero
+#: as well, fewer than one shot in ten lies off its median, and only the difference
+#: between the shafts is left.
 _COARSE_QUANTILE: Final = 0.9
 #: With such steps that quantile is one step. A cell copied into most rows leaves the
 #: others where they were, at any distance, so the quantile is then many times the
-#: smallest distances. Halfway between one step and two, relative to a step.
+#: smallest distances. Halfway between one step and two, relative to a step. With a few
+#: dozen shots of a golfer the quantile reaches two steps by chance now and then, which
+#: blocks an honest study at the seal; a wider limit would miss copied cells. The rates
+#: are in tests/unit/prediction_validation/test_coarse_feature_rates.py.
 _ONE_STEP: Final = 1.5
 #: Distance from the median that a normal value exceeds with one minus that quantile, in
 #: standard deviations.
@@ -203,12 +207,13 @@ def unchanged_features(
     kinematics: Kinematics,
     names: Sequence[str],
 ) -> dict[str, tuple[str, ...]]:
-    """Return, by golfer, the features whose visit means differ in no scored pair.
+    """Return, by golfer, the features with one value in both visits of every pair.
 
-    No golfer repeats a mean exactly in every block; one cell was copied down the
-    column, or one value was entered for the whole of each block. The regression would
-    then predict no change for every pair, and beating it would mean nothing. Only the
-    scored shots count, because no other shot reaches the baseline.
+    One cell was copied down the column, or one value was entered for the whole of each
+    block. The regression would then predict no change for every pair, and beating it
+    would mean nothing. Only the scored shots count, because no other shot reaches the
+    baseline. Equal means of shots that vary are not enough: with few pairs of a golfer
+    and a coarse step they happen by chance.
 
     Args:
         pairs: Scored shots of the reference and of the held-out visit of every pair of
@@ -218,12 +223,8 @@ def unchanged_features(
     """
     still: dict[str, NDArray[np.bool_]] = {}
     for reference, held_out in pairs:
-        before, after = (
-            _rows(visit, kinematics, names).mean(axis=0)
-            for visit in (reference, held_out)
-        )
-        rounding = _CONSTANT * np.maximum(np.abs(before), np.abs(after))
-        same = np.abs(after - before) <= rounding
+        both = _rows((*reference, *held_out), kinematics, names)
+        same = np.ptp(both, axis=0) <= _CONSTANT * np.abs(both).max(axis=0)
         golfer = reference[0].subject_id
         still[golfer] = still.get(golfer, np.ones_like(same)) & same
     return {
@@ -234,12 +235,16 @@ def unchanged_features(
 
 
 def _coarse_scale(distance: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Return the scale of features recorded in coarse steps, or zero."""
+    """Return the scale of features recorded in coarse steps, or zero.
+
+    Not a number if fewer than one shot in ten lies off the median of its shaft.
+    """
     far = np.quantile(distance, _COARSE_QUANTILE, axis=0)
     moved = np.where(distance > 0.0, distance, np.nan)
     moved[:, ~(distance > 0.0).any(axis=0)] = 0.0
     step = np.nanquantile(moved, 1.0 - _COARSE_QUANTILE, axis=0)
-    return np.where(far <= _ONE_STEP * step, far / _COARSE_TO_SD, 0.0)
+    scale = np.where(far <= _ONE_STEP * step, far / _COARSE_TO_SD, 0.0)
+    return np.where(far > 0.0, scale, np.nan)
 
 
 def feature_spreads(
@@ -260,11 +265,14 @@ def feature_spreads(
     A feature recorded in coarse steps can lie on the median in more than half of the
     shots. The median deviation is then zero, and the 90th percentile of the distances
     gives the scale instead. That is less robust: wild shots cannot widen the spread
-    while they are fewer than one in ten, against one in two otherwise. If fewer than
-    one shot in ten lies off the median, nothing tells variation from wild shots. If the
-    others do not lie one step away, no step explains the repeated value, and one cell
-    was probably copied into most rows. In both cases the spread is exactly zero, and
-    :func:`unusable_features` blocks before the seal.
+    while they are fewer than one in ten, against one in two otherwise.
+
+    If fewer than one shot in ten lies off the median of its shaft, nothing tells
+    variation from wild shots. Only the shots on the median count then, so the spread is
+    that between the shafts, and exactly zero if they share one value. It is also
+    exactly zero if more shots lie off the median, but not one step away: no step
+    explains the repeated value then, and one cell was probably copied into most rows.
+    :func:`unusable_features` blocks a spread of zero before the seal.
 
     Args:
         calibration: Valid calibration records of all golfers.
@@ -286,11 +294,13 @@ def feature_spreads(
         distance[distance <= _CONSTANT * np.abs(values).max(axis=0)] = 0.0
         scale = _MAD_TO_SD * np.median(distance, axis=0)
         scale = np.where(scale > 0.0, scale, _coarse_scale(distance))
-        kept = distance <= _WILD * scale
+        between = np.isnan(scale)
+        kept = distance <= _WILD * np.where(between, 0.0, scale)
         deviation = values.std(axis=0, where=kept)
+        varies = deviation > _CONSTANT * np.abs(values).max(axis=0)
         spreads[golfer] = (
             values.mean(axis=0, where=kept),
-            np.where(scale > 0.0, deviation, 0.0),
+            np.where((scale > 0.0) | (between & varies), deviation, 0.0),
         )
     return spreads
 

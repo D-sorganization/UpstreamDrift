@@ -314,7 +314,7 @@ def test_a_copied_held_out_column_blocks_every_quantity(
     assert {reason.split(":")[0] for reason in card.blockers} == set(QUANTITIES)
     for reason in card.blockers:
         assert f"{TIME} of golfer G1" in reason and SPEED not in reason
-        assert "same mean in both visits of every scored pair" in reason
+        assert "one single value over both visits of each scored pair" in reason
 
 
 def test_one_pair_that_differs_is_enough() -> None:

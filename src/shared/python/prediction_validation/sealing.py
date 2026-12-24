@@ -4,11 +4,13 @@ A seal is one digest over the plan, the rules, the calibration data, the raw
 export digests, the plant with its configuration, its conditions and fit settings,
 the fitted regression baselines, the software versions and every receipt. It is
 made before held-out data is read. One log per study
-directory holds two lists, to which this module only adds, one process at a time
-(:mod:`~.log_lock`). The log is a plain file that somebody can edit or delete. An
-opening is written before held-out data is loaded, so a load that fails still leaves
-its trace; a reading is written once the content is known. Data that was opened before under another seal can only be
-scored as exploratory, and the log refuses a stated evidence use that its own
+directory holds three lists, to which this module only adds, one process at a time
+(:mod:`~.log_lock`). The log is a plain file that somebody can edit or delete. Every
+run of the sealing that got to see the calibration noise writes the rules it used
+(:mod:`~.sealed_rules`). An opening is written before held-out data is loaded, so a
+load that fails still leaves its trace; a reading is written once the content is known.
+Data that was opened before under another seal can only be scored as exploratory, and
+the log refuses a stated evidence use or a stated change of the rules that its own
 entries contradict.
 
 What this cannot detect: a deleted log together with a new seal, a second attempt
@@ -45,6 +47,11 @@ from src.shared.python.prediction_validation.log_lock import (
 from src.shared.python.prediction_validation.schema_validation import (
     validate_document,
 )
+from src.shared.python.prediction_validation.sealed_rules import (
+    RuleChange,
+    SealEntry,
+    rule_changes,
+)
 from src.shared.python.prediction_validation.vocabulary import (
     ContractRecord,
     record_digest,
@@ -67,9 +74,12 @@ __all__ = [
     "current_log_digest",
     "open_unblinding",
     "read_unblinding_log",
+    "record_seal",
     "record_unblinding",
     "require_consistent_log",
     "require_logged",
+    "require_sealed_rules",
+    "sealed_rule_changes",
     "software_versions",
 ]
 
@@ -324,29 +334,42 @@ class UnblindingRecord(_SealingRecord):
 
 @dataclass(frozen=True)
 class UnblindingLog(_SealingRecord):
-    """Every opening and reading of held-out data in one directory.
+    """Every seal, opening and reading of held-out data in one directory.
 
     Attributes:
+        seals: Runs of the sealing that reported calibration noise, oldest first.
         openings: Announced loads, oldest first.
         records: Completed readings, oldest first.
 
     Raises:
-        ContractError: If a reading was never opened, or states another evidence
-            use than the entries before it give.
+        ContractError: If an opening was never sealed or a reading never opened, or if
+            an entry states another evidence use or other changes of the rules than
+            the entries before it give.
     """
 
     schema: ClassVar[str] = "ud-unblinding-log/v1"
 
+    seals: tuple[SealEntry, ...]
     openings: tuple[UnblindingOpening, ...]
     records: tuple[UnblindingRecord, ...]
 
     def __post_init__(self) -> None:
-        """Validate the fields and derive every evidence use again."""
+        """Validate the fields and derive every conclusion of the entries again."""
+        seals = require_records(self.seals, SealEntry, "seals")
         openings = require_records(self.openings, UnblindingOpening, "openings")
         records = require_records(self.records, UnblindingRecord, "records")
-        if not openings:
-            raise ContractError("an unblinding log needs at least one opening")
-        self._normalise(openings=openings, records=records)
+        if not seals:
+            raise ContractError("an unblinding log needs at least one seal")
+        self._normalise(seals=seals, openings=openings, records=records)
+        for index, seal in enumerate(seals):
+            if seal.rule_changes != rule_changes(seal, seals[:index]):
+                raise ContractError(
+                    f"seal {index} of the log states other changes of the rules than "
+                    "the entries before it give"
+                )
+        sealed = {seal.manifest_digest for seal in seals}
+        if any(item.manifest_digest not in sealed for item in openings):
+            raise ContractError("an opening of the log has no seal in it")
         for index, record in enumerate(records):
             if record.evidence_use is not self._use_of(record, records[:index]):
                 raise ContractError(
@@ -357,6 +380,7 @@ class UnblindingLog(_SealingRecord):
     @classmethod
     def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:
         return {
+            "seals": SealEntry._decode_many(values["seals"], "seals"),
             "openings": UnblindingOpening._decode_many(values["openings"], "openings"),
             "records": UnblindingRecord._decode_many(values["records"], "records"),
         }
@@ -394,17 +418,22 @@ class UnblindingLog(_SealingRecord):
     def holds(self, digest: str) -> bool:
         """Whether ``digest`` is that of this log now or at an earlier time."""
         return any(
-            UnblindingLog(self.openings[:opened], self.records[:read]).digest()
+            UnblindingLog(
+                self.seals[:sealed], self.openings[:opened], self.records[:read]
+            ).digest()
             == digest
-            for opened in range(1, len(self.openings) + 1)
+            for sealed in range(1, len(self.seals) + 1)
+            for opened in range(len(self.openings) + 1)
             for read in range(len(self.records) + 1)
-            if self._is_state(opened, read)
+            if self._is_state(sealed, opened, read)
         )
 
-    def _is_state(self, opened: int, read: int) -> bool:
-        """Whether the first readings were all opened by the first openings."""
-        seals = {item.manifest_digest for item in self.openings[:opened]}
-        return all(item.manifest_digest in seals for item in self.records[:read])
+    def _is_state(self, sealed: int, opened: int, read: int) -> bool:
+        """Whether the first entries of each list need none of the later ones."""
+        seals = {item.manifest_digest for item in self.seals[:sealed]}
+        opens = {item.manifest_digest for item in self.openings[:opened]}
+        reads = {item.manifest_digest for item in self.records[:read]}
+        return opens <= seals and reads <= opens
 
 
 def _log_document(path: Path) -> Any:
@@ -436,24 +465,90 @@ def current_log_digest(directory: Path) -> str | None:
 
 
 def require_consistent_log(directory: Path, manifest: SealedPredictions) -> None:
-    """Refuse a log that lost the readings the manifest was sealed after.
+    """Refuse a log that lost this seal or an entry it was sealed after.
 
     Raises:
-        ScoringRefusedError: If the manifest names an earlier unblinding and the
-            log is missing or no longer starts with it.
+        ScoringRefusedError: If the log is missing, has no entry of this seal, or no
+            longer starts with the entries that the manifest names.
     """
-    claimed = manifest.prior_unblinding_digest
+    _logged(directory, manifest)
+
+
+def _logged(directory: Path, manifest: SealedPredictions) -> UnblindingLog:
+    """Return the log that the manifest was sealed into, or refuse as above."""
     log = read_unblinding_log(directory)
-    if claimed is None:
-        return
     if log is None:
         raise ScoringRefusedError(
-            "the manifest names an earlier unblinding, but there is no "
-            f"{UNBLINDING_LOG_NAME} beside it"
+            f"there is no {UNBLINDING_LOG_NAME} beside the manifest; sealing writes it"
         )
-    if not log.holds(claimed):
+    claimed = manifest.prior_unblinding_digest
+    if claimed is not None and not log.holds(claimed):
         raise ScoringRefusedError(
-            "the unblinding log does not contain the readings that the manifest names"
+            "the unblinding log does not contain the entries that the manifest names"
+        )
+    if all(item.manifest_digest != manifest.manifest_digest for item in log.seals):
+        raise ScoringRefusedError(
+            f"{UNBLINDING_LOG_NAME} has no entry of this seal, which sealing writes"
+        )
+    return log
+
+
+def record_seal(directory: Path, entry: SealEntry) -> SealEntry:
+    """Log the rules a run of the sealing used, with what changed since earlier ones.
+
+    Args:
+        directory: Directory of the log; it is made if it does not exist.
+        entry: The run, see :meth:`~.sealed_rules.SealEntry.of`.
+
+    Raises:
+        ScoringRefusedError: If the log cannot be read or stays locked.
+        OSError: If the log cannot be written; the old one is then intact.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    with exclusive_log(directory / UNBLINDING_LOG_NAME) as held:
+        log = read_unblinding_log(directory)
+        seals = () if log is None else log.seals
+        openings = () if log is None else log.openings
+        records = () if log is None else log.records
+        entry = replace(entry, rule_changes=rule_changes(entry, seals))
+        _write_log(directory, UnblindingLog((*seals, entry), openings, records), held)
+    return entry
+
+
+def sealed_rule_changes(
+    directory: Path, manifest: SealedPredictions
+) -> tuple[RuleChange, ...]:
+    """Return what the log says was changed in the rules before this seal.
+
+    Raises:
+        ScoringRefusedError: As :func:`require_consistent_log`.
+    """
+    return _own_seal(directory, manifest).rule_changes
+
+
+def _own_seal(directory: Path, manifest: SealedPredictions) -> SealEntry:
+    seals = _logged(directory, manifest).seals
+    return next(s for s in seals if s.manifest_digest == manifest.manifest_digest)
+
+
+def require_sealed_rules(
+    directory: Path, manifest: SealedPredictions, expected: SealEntry
+) -> None:
+    """Refuse a log whose entry of this seal states other rules than the study has.
+
+    Args:
+        directory: Directory of the log.
+        manifest: Seal of the predictions.
+        expected: The entry that the signed documents of the study give.
+
+    Raises:
+        ScoringRefusedError: If they differ, or as :func:`require_consistent_log`.
+    """
+    own = replace(_own_seal(directory, manifest), rule_changes=())
+    if own != expected:
+        raise ScoringRefusedError(
+            f"{UNBLINDING_LOG_NAME} states other rules for this seal than the study "
+            "documents"
         )
 
 
@@ -477,13 +572,11 @@ def open_unblinding(
     """
     opening = _opening(manifest, export_digests)
     with exclusive_log(directory / UNBLINDING_LOG_NAME) as held:
-        require_consistent_log(directory, manifest)
-        log = read_unblinding_log(directory)
-        openings = () if log is None else log.openings
-        records = () if log is None else log.records
+        log = _logged(directory, manifest)
+        records = log.records
         if any(item.manifest_digest == manifest.manifest_digest for item in records):
             return
-        _write_log(directory, UnblindingLog((*openings, opening), records), held)
+        _write_log(directory, replace(log, openings=(*log.openings, opening)), held)
 
 
 def _opening(
@@ -523,16 +616,14 @@ def record_unblinding(
         evidence_use=EvidenceUse.CONFIRMATORY,
     )
     with exclusive_log(directory / UNBLINDING_LOG_NAME) as held:
-        require_consistent_log(directory, manifest)
-        log = read_unblinding_log(directory)
-        if log is None:
+        log = _logged(directory, manifest)
+        if not log.openings:
             raise ScoringRefusedError("held-out data was read without opening the log")
         for record in log.records:
             if record.is_same_reading(reading):
                 return record
         reading = replace(reading, evidence_use=log.evidence_use(reading))
-        complete = UnblindingLog(log.openings, (*log.records, reading))
-        _write_log(directory, complete, held)
+        _write_log(directory, replace(log, records=(*log.records, reading)), held)
     return reading
 
 
@@ -551,9 +642,7 @@ def completed_reading(
             names, or holds no such reading. Computing a result again is then not
             possible, because it would be a new reading.
     """
-    require_consistent_log(directory, manifest)
-    log = read_unblinding_log(directory)
-    for record in () if log is None else log.records:
+    for record in _logged(directory, manifest).records:
         if record.manifest_digest == manifest.manifest_digest and (
             held_out_digest in (None, record.held_out_digest)
         ):
@@ -592,9 +681,8 @@ def require_logged(
     ):
         if getattr(record, name) != getattr(manifest, name):
             raise ScoringRefusedError(f"the unblinding record has another {name}")
-    require_consistent_log(directory, manifest)
-    log = read_unblinding_log(directory)
-    if log is None or record not in log.records:
+    log = _logged(directory, manifest)
+    if record not in log.records:
         raise ScoringRefusedError(
             f"the unblinding record is not in {UNBLINDING_LOG_NAME} of the study"
         )

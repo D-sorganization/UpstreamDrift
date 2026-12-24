@@ -55,9 +55,10 @@ UNDECIDED: Final = "undecided"
 BY_HAND: Final = "entered_by_hand"
 PILOT: Final = "pilot_repeat_blocks"
 
-#: Largest admitted ratio of a ceiling to the noise of the pilot. At twice the true
-#: noise a ceiling stops only gross errors, and a pilot of few repeat blocks can show
-#: a noise that is too low by a third, so nothing honest needs more.
+#: Largest admitted ratio of a ceiling to the noise of the pilot. With 12 repeat blocks
+#: in the pilot and in the study, 3 times the pilot's noise blocks one of seven honest
+#: quantities in 0.2 % of studies (test_pilot_ceiling_costs.py), so nothing honest needs
+#: more. It can be 4 times the true noise and stops gross errors only.
 MAX_CEILING_FACTOR: Final = 3.0
 _FACTOR_ROUNDING: Final = 1e-9
 

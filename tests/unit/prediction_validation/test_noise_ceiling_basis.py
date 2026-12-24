@@ -23,6 +23,7 @@ from src.shared.python.prediction_validation.manufactured_plant import (
 )
 from src.shared.python.prediction_validation.noise_basis import (
     ceiling_comparison,
+    noise_floor_lines,
     pilot_basis,
 )
 from src.shared.python.prediction_validation.noise_ceilings import (
@@ -36,6 +37,8 @@ from src.shared.python.prediction_validation.preregistration import (
     load_preregistration,
     signed_document,
 )
+from src.shared.python.prediction_validation.study_plan import StudyPlan
+from src.shared.python.prediction_validation.study_records import ShotExclusion
 from src.shared.python.prediction_validation.synthetic_validation import (
     restrict_preregistration,
 )
@@ -270,6 +273,69 @@ def test_a_pilot_with_another_number_of_shots_is_refused(tmp_path: Path) -> None
             pilot.plan, rules(), pilot.data_manifest, pilot.calibration,
             study=study, factor=FACTOR,
         )  # fmt: skip
+
+
+def test_a_pilot_with_another_reference_shaft_is_refused(tmp_path: Path) -> None:
+    given = _pilot(tmp_path).inputs
+    draft = given.plan.to_dict()
+    draft["shafts"][0]["bench_record_digest"] = "cd" * 32
+    draft["sign_off"] = dict.fromkeys(draft["sign_off"]) | {"status": "draft"}
+    with pytest.raises(ContractError, match="reference shaft and bench record"):
+        pilot_basis(
+            StudyPlan.from_dict(draft), rules(), given.data_manifest,
+            given.calibration, study=plan_for(rules()), factor=FACTOR,
+        )  # fmt: skip
+
+
+def _without_repeat_blocks(pilot: ForgedStudy, lost: int) -> ForgedStudy:
+    """Exclude every shot of the first visit in this many repeat blocks."""
+    given = pilot.inputs
+    shots = {
+        shot
+        for block in given.plan.repeat_blocks[:lost]
+        for shot in block.shot_ids(given.plan.reference_shaft_id, 0)
+    }
+    exclusions = tuple(
+        ShotExclusion(shot, None, "capture_not_admitted") for shot in sorted(shots)
+    )
+    kept = replace(
+        given.calibration,
+        measurements=tuple(
+            m for m in given.calibration.measurements if m.shot_id not in shots
+        ),
+        kinematics={
+            shot: row
+            for shot, row in given.calibration.kinematics.items()
+            if shot not in shots
+        },
+    )
+    pilot.change(
+        calibration=kept,
+        data_manifest=replace(given.data_manifest, exclusions=exclusions),
+    )
+    return pilot
+
+
+@pytest.mark.parametrize("lost", [1, 10])
+def test_a_pilot_that_lost_repeat_blocks_gives_no_ceiling(
+    tmp_path: Path, lost: int
+) -> None:
+    pilot = _without_repeat_blocks(_pilot(tmp_path), lost)
+    minimum = rules().paired_study.min_null_change_degrees_of_freedom
+    assert minimum == 12
+    with pytest.raises(ContractError, match="too few repeat blocks") as refused:
+        _basis_of(pilot)
+    text = str(refused.value)
+    for name in QUANTITIES:
+        assert f"{name}: {12 - lost} of 12 planned repeat blocks gave" in text
+    assert "registered minimum is 12" in text
+    assert ("less than the registered share" in text) is (lost == 10)
+    # The noise can still be looked at, with the same remark.
+    given = pilot.inputs
+    lines = noise_floor_lines(
+        given.plan, rules(), given.data_manifest, given.calibration
+    )
+    assert "too few repeat blocks for a noise ceiling:" in lines
 
 
 @pytest.mark.parametrize("factor", [0.99, MAX_CEILING_FACTOR + 0.01, 15.0, math.nan])

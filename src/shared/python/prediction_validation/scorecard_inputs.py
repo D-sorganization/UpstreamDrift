@@ -507,9 +507,9 @@ def quantity_blockers(
     }
     unchanged = {
         quantity: (
-            f"{quantity}: a registered kinematic feature has the same mean in both "
-            f"visits of every scored pair, {', '.join(names)}, so the held-out data "
-            "give no regression baseline"
+            f"{quantity}: a registered kinematic feature has one single value over "
+            f"both visits of each scored pair, {', '.join(names)}, so the held-out "
+            "data give no regression baseline"
         )
         for quantity, names in derived.unchanged.items()
     }

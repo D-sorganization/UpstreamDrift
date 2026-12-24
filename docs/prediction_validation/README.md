@@ -256,11 +256,16 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   varies little from shot to shot; zeros and most such values are now refused by the
   plausible range first. A scale error of 5 percent is not found
   (`tests/unit/prediction_validation/test_study_ranges.py`). A feature recorded in
-  coarse steps blocks no honest study
-  (`tests/unit/prediction_validation/test_kinematic_columns.py`).
+  coarse steps can block an honest study at the seal, before any held-out value is read:
+  with steps of 10 ms and a standard deviation of 5 to 8 ms in none of 400 simulated
+  studies of one golfer, and in up to 12 % if twelve golfers share the calibration shots.
+  A feature that varies by a quarter of its step or less is blocked every time, unless a
+  shaft moves it
+  (`tests/unit/prediction_validation/test_coarse_feature_rates.py`,
+  [all rates](noise_ceiling_costs.md#how-often-coarse-steps-block-an-honest-study)).
 - **Copied kinematics.** A quantity is blocked at the seal if a registered feature has
-  no usable spread in a golfer's calibration shots, and at scoring if it has the same
-  mean in both visits of every scored pair of a golfer.
+  no usable spread in a golfer's calibration shots, and at scoring if it has one single
+  value over both visits of each scored pair of a golfer.
 - **Repeat-block yield.** For each quantity at least `min_repeat_block_yield` of the
   planned repeat blocks must give a null change. Below that the quantity is blocked,
   and if that holds for every quantity, `seal` stops. The report lists every lost
@@ -268,8 +273,13 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
 - **Noise ceiling.** The noise of a quantity may not exceed `max_noise_sd`; above it
   the quantity is blocked. `pin-split` computes the ceilings from a pilot and a factor,
   or takes your numbers, and the document records which. A ceiling as wide as the
-  plausible range is refused; one that is a few times too large is only shown. The report shows the null change of every repeat block and
-  the shots each visit lost.
+  plausible range is refused; one that is a few times too large is only shown. The
+  report shows the null change of every repeat block and the shots each visit lost.
+- **Rules changed after a seal.** `seal` shows the noise of the calibration data and
+  records the ceilings and features it used in the unblinding log. If a later seal of the
+  same study in the same directory uses others, the scorecard (`rule_changes`) and the
+  report name each change. The study stays confirmatory, because no held-out value was
+  read. For a raised ceiling take it that the ceiling bounded nothing.
 - **Choice inside the yield.** Keeping only the noisiest 12 of 15 planned repeat
   blocks makes the noise 1.11 times too large, and a model that is off by 1.5
   standard deviations of a measured change then passes the accuracy and coverage
@@ -333,21 +343,21 @@ be signed before you enter them. No agent may sign it.
 Every value below is a proposal in an unsigned draft, except the noise ceilings, which
 have none.
 
-| Decision                             | Draft Value                                             | What to Weigh                                                                                                                                                                                    |
-| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Promotion rule and test family       | `all_quantities` with `bonferroni_across_quantities`    | Three combinations are accepted; see below                                                                                                                                                       |
-| Degrees of freedom of the noise      | At least 12                                             | 24 raises the highest pass rate, and needs twice the repeat blocks                                                                                                                               |
-| Quantities to register               | The seven above                                         | A quantity whose true change is near zero cannot pass                                                                                                                                            |
-| Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one                                                                                                                        |
-| No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                                                                                                                                       |
-| Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                                                                                                                                         |
-| Units of the kinematic features      | m/s, m/s, rad, s (in the order of the features)         | Every study file must be in these units                                                                                                                                                          |
-| Yield of the repeat blocks           | At least 0.8 of those planned                           | With 15 planned, three may be lost; with 24, four                                                                                                                                                |
-| Range limit of the features          | 8 standard deviations of the calibration shots          | Justified on generated data only                                                                                                                                                                 |
-| Probe distance of the design check   | At least 2 standard deviations                          | Looser fit settings are refused                                                                                                                                                                  |
-| Tolerance of the design check        | At most 0.25                                            | Derived on the manufactured plant only                                                                                                                                                           |
-| Noise ceiling per quantity           | None; must be entered                                   | 1.25 times the true noise blocks an honest quantity in 9.5 % of studies with 12 repeat blocks, 1.5 times in 0.8 %; 2 times stops only gross errors (`test_documented_noise_ceiling_evidence.py`) |
-| Plausible ranges                     | See the draft                                           | Too narrow can end a study, because a held-out value cannot be excluded after sealing                                                                                                            |
+| Decision                             | Draft Value                                             | What to Weigh                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Promotion rule and test family       | `all_quantities` with `bonferroni_across_quantities`    | Three combinations are accepted; see below                                                                                                                                                                                                                                                                                                                            |
+| Degrees of freedom of the noise      | At least 12                                             | 24 raises the highest pass rate, and needs twice the repeat blocks                                                                                                                                                                                                                                                                                                    |
+| Quantities to register               | The seven above                                         | A quantity whose true change is near zero cannot pass                                                                                                                                                                                                                                                                                                                 |
+| Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one                                                                                                                                                                                                                                                                                             |
+| No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                                                                                                                                                                                                                                                                                                            |
+| Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                                                                                                                                                                                                                                                                                                              |
+| Units of the kinematic features      | m/s, m/s, rad, s (in the order of the features)         | Every study file must be in these units                                                                                                                                                                                                                                                                                                                               |
+| Yield of the repeat blocks           | At least 0.8 of those planned                           | With 15 planned, three may be lost; with 24, four                                                                                                                                                                                                                                                                                                                     |
+| Range limit of the features          | 8 standard deviations of the calibration shots          | Justified on generated data only                                                                                                                                                                                                                                                                                                                                      |
+| Probe distance of the design check   | At least 2 standard deviations                          | Looser fit settings are refused                                                                                                                                                                                                                                                                                                                                       |
+| Tolerance of the design check        | At most 0.25                                            | Derived on the manufactured plant only                                                                                                                                                                                                                                                                                                                                |
+| Noise ceiling per quantity           | None; must be entered                                   | 1.5 times the noise of a pilot blocks one of seven honest quantities in 47.2 % of studies with 12 repeat blocks in both, 2.5 times in 1.2 % ([costs](noise_ceiling_costs.md#what-a-pilot-factor-costs)). For a ceiling that is a known multiple of the true noise 1.5 times blocks one in 5.3 % ([another table](noise_ceiling_costs.md#what-a-known-multiple-costs)) |
+| Plausible ranges                     | See the draft                                           | Too narrow can end a study, because a held-out value cannot be excluded after sealing                                                                                                                                                                                                                                                                                 |
 
 The features are, in order, `peak_lead_hand_speed`, `lead_hand_speed_at_impact`,
 `peak_pelvis_thorax_separation` and `downswing_duration`. You also decide that a
@@ -494,7 +504,12 @@ The software cannot detect:
 - a small error of scale in the kinematic features, such as 5 percent;
 - a wrong value inside its plausible range that leaves the noise below the ceiling;
 - a noise ceiling that is a few times too large, such as an mph number registered as m/s;
-- kinematics copied per shaft, or block means copied into the calibration file;
+- kinematics copied per shaft, one visit pasted into the other of its block, or block
+  means copied into the calibration file;
+- a cell copied within each shaft of the calibration file into more than nine of ten
+  rows, a different one per shaft;
+- that someone looked at the noise of the calibration data before the first seal and
+  then chose a ceiling;
 - kinematics or outcomes given to the wrong shot, visit, shaft or block;
 - yards entered as metres, or a zero for an angle;
 - the true reason why a shot was excluded;

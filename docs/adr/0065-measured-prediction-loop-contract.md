@@ -116,8 +116,8 @@ entry. The records must state the unit of every feature they carry; records in
 another unit are refused. On the paired-study rung a held-out visit further than the
 registered feature distance from the golfer's calibration mean has no regression
 baseline, and its quantity is blocked; so is a quantity with a registered feature
-that has no usable spread in the calibration data, or the same mean in both visits of
-every scored pair of a golfer.
+that has no usable spread in the calibration data, or one single value over both visits
+of each scored pair of a golfer.
 
 For each quantity the scorecard records these gates: minimum units, minimum
 clusters, minimum yield of the planned targets, accuracy against a pre-registered
@@ -340,6 +340,39 @@ ceiling typed in rpm instead of rad/s passed every check. It led to these change
 - **Open-data rung.** The plausible ranges are applied there too.
 
 A ceiling that is a few times too large is still not found; it is only shown.
+
+A further review on the same day found that the documents gave the cost of a ceiling
+only for a known multiple of the true noise, although the recommended way multiplies the
+noise that a pilot estimates. It also found that equal visit means occur by chance in
+coarse steps. The changes:
+
+- **Cost of a pilot factor.** 1.5 times the noise of a pilot blocks one of seven honest
+  quantities in 47.2 % of studies with 12 repeat blocks in both, and not in 5.3 %, which
+  holds for the true noise. Both tables are in
+  [the page on costs](../prediction_validation/noise_ceiling_costs.md) and are bound to
+  tests. The admitted range of the factor, 1 to 3, stays.
+- **Equal means.** The rule on held-out data asks for one single value over both visits
+  of each scored pair, no longer for equal means. It blocks no simulated honest study.
+  The price is that a visit pasted into the other visit of its block is not found.
+- **Features that follow the shaft.** If fewer than one calibration shot in ten differs
+  from the most frequent value of its shaft, the spread is that between the shafts. The
+  price is that a cell copied within every shaft, a different one each, is not found.
+- **Limit for one step.** The 90 % quantile may be 1.5 times the smallest distances. This
+  blocks some honest studies at the seal if a golfer has few calibration shots. A limit
+  of 2.5 blocked none, but missed many more copied columns. A block at the seal costs no
+  held-out data, so 1.5 was kept and the rates are stated.
+- **Rules changed after a seal.** A seal shows the noise of the calibration data, so
+  whoever seals again can choose a ceiling to fit. `seal` now writes the ceilings and
+  features it used into the log, also when it is blocked. A later seal of the same study
+  in that directory records every difference, and scorecard and report state it. Making
+  such a study exploratory was rejected: no held-out value was read, and a corrected slip
+  would cost the study.
+- **Pilot.** A pilot needs the reference shaft and bench record of the study, and the
+  registered minimum and share of repeat blocks that gave a null change.
+
+Not solved: `noise-floor` writes nothing, so nobody can know from the files whether the
+calibration noise was looked at before the first seal, and a second directory has a log of
+its own.
 
 ## Alternatives Considered
 

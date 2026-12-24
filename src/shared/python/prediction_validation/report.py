@@ -247,6 +247,21 @@ def _decision_section(scorecard: Scorecard) -> list[str]:
     ]
 
 
+def _rule_changes_section(scorecard: Scorecard) -> list[str]:
+    """Say in words what was changed after the calibration noise was known."""
+    if not scorecard.rule_changes:
+        return []
+    return [
+        "## Rules Changed After an Earlier Seal",
+        "",
+        "No held-out value was read for these changes. Software cannot tell a corrected "
+        "mistake from a loosened rule, so the reader has to judge them:",
+        "",
+        *(f"- {_text(change.sentence())}" for change in scorecard.rule_changes),
+        "",
+    ]
+
+
 def render_scorecard_markdown(scorecard: Scorecard) -> str:
     """Return the scorecard as Markdown.
 
@@ -284,5 +299,6 @@ def render_scorecard_markdown(scorecard: Scorecard) -> str:
             "",
         ]
     lines += _decision_section(scorecard)
+    lines += _rule_changes_section(scorecard)
     lines += _identity_section(scorecard)
     return "\n".join(lines).rstrip("\n") + "\n"

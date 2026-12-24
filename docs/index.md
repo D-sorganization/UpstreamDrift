@@ -85,7 +85,7 @@ separated from current guidance.
 - [`motion_capture/`](motion_capture/) - 22 pages
 - [`motion_training/`](motion_training/README.md) - 1 page
 - [`plans/`](plans/README.md) - 80 pages
-- [`prediction_validation/`](prediction_validation/README.md) - 4 pages
+- [`prediction_validation/`](prediction_validation/README.md) - 5 pages
 - [`project/`](project/) - 4 pages
 - [`proposals/`](proposals/) - 2 pages
 - [`research/`](research/) - 280 pages

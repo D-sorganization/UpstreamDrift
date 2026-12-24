@@ -187,6 +187,35 @@ def _pilot_shots(
     return tuple(m for visit in visits.values() for m in visit.values)
 
 
+def _pilot_shortfalls(
+    plan: StudyPlan,
+    preregistration: PreRegistration,
+    manifest: StudyDataManifest,
+    shots: Sequence[OutcomeMeasurement],
+) -> dict[str, str]:
+    """Return which quantities lost too many repeat blocks, with the counts.
+
+    The minimum degrees of freedom and the yield are those that the pre-registration
+    asks of a study.
+    """
+    quantities, rules = preregistration.scored_quantities, preregistration.paired_study
+    minimum = rules.min_null_change_degrees_of_freedom
+    few = {}
+    for quantity in quantities:
+        found = len(null_changes(plan, shots, quantity))
+        if found < minimum:
+            few[quantity] = (
+                f"{quantity}: {found} of {len(plan.repeat_blocks)} planned repeat "
+                f"blocks gave a null change, but the registered minimum is {minimum}"
+            )
+    return joined_reasons(
+        few,
+        repeat_block_shortfalls(
+            plan, shots, manifest, quantities, rules.min_repeat_block_yield
+        ),
+    )
+
+
 def _pilot_noise(
     plan: StudyPlan, shots: Sequence[OutcomeMeasurement], quantities: Sequence[str]
 ) -> dict[str, tuple[float, int]]:
@@ -222,6 +251,9 @@ def noise_floor_lines(
             f"{quantity}: {familiar(noise, unit)}, {freedom} degrees of freedom, "
             "ceiling " + ("not decided" if ceiling is None else familiar(ceiling, unit))
         )
+    short = _pilot_shortfalls(plan, preregistration, manifest, shots)
+    if short:
+        lines += ["too few repeat blocks for a noise ceiling:", *short.values()]
     basis = repeat_block_basis(plan, shots, manifest, quantities)
     return [
         *lines,
@@ -233,7 +265,13 @@ def noise_floor_lines(
 
 def _design(plan: StudyPlan) -> dict[str, object]:
     """Return what of a plan the noise of a measured change depends on."""
+    reference = next(
+        s.bench_record_digest
+        for s in plan.shafts
+        if s.shaft_id == plan.reference_shaft_id
+    )
     return {
+        "reference shaft and bench record": (plan.reference_shaft_id, reference),
         "golfers": tuple(sorted(plan.golfers)),
         "instruments": tuple(sorted(i.instrument_id for i in plan.instruments)),
         "scored shots per visit": plan.scored_shots_per_shaft,
@@ -261,7 +299,9 @@ def pilot_basis(
 
     Raises:
         PredictionValidationError: If the pilot is the study itself, has another
-            golfer, instrument or number of shots, or as :func:`noise_floor_lines`.
+            golfer, instrument, reference shaft or number of shots, lost more repeat
+            blocks than the pre-registration allows a study, or as
+            :func:`noise_floor_lines`.
     """
     factor = require_ceiling_factor(factor)
     if pilot.study_id == study.study_id:
@@ -278,6 +318,12 @@ def pilot_basis(
             "about this study"
         )
     shots = _pilot_shots(pilot, preregistration, manifest, records)
+    short = _pilot_shortfalls(pilot, preregistration, manifest, shots)
+    if short:
+        raise ContractError(
+            f"the pilot has too few repeat blocks for a noise ceiling: "
+            f"{'; '.join(short.values())}"
+        )
     noise = _pilot_noise(pilot, shots, preregistration.scored_quantities)
     return (
         NoiseCeilingBasis.from_pilot(

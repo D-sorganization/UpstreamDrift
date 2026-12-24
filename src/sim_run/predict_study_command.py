@@ -103,10 +103,12 @@ _DETAILS: Final = {
         "Exit codes: 0 written; 2 refused."
     ),
     "seal": (
-        "Takes no held-out data. Writes into --out, or nothing if blocked. Prints the "
+        "Takes no held-out data. Writes into --out. The rules it used go to the "
+        "unblinding log there, also if blocked, and score reports which of them were "
+        "changed since an earlier seal of the study. Prints the "
         "null change of every repeat block and every noise ceiling beside the noise, "
         "from calibration data alone. Exit codes: 0 "
-        "sealed; 1 blocked, nothing written; 2 refused."
+        "sealed; 1 blocked, no seal written; 2 refused."
     ),
     "score": (
         "The unblinding log is kept in the --seal directory and is never "
@@ -377,6 +379,7 @@ def _write_noise_basis(sealed: SealingResult, rules: PreRegistration) -> None:
             "",
             *ceiling_comparison(sealed.repeat_blocks, rules.paired_study.max_noise_sd),
         ]
+        lines += [change.sentence() for change in sealed.rule_changes]
         sys.stdout.write("\n".join(lines) + "\n")
 
 

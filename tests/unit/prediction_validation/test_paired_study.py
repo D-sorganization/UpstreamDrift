@@ -39,6 +39,8 @@ from src.shared.python.prediction_validation.sealing import (
     UNBLINDING_LOG_NAME,
     EvidenceUse,
     SealedPredictions,
+    read_unblinding_log,
+    record_seal,
 )
 from src.shared.python.prediction_validation.study_evidence import (
     calibration_measurements,
@@ -139,7 +141,17 @@ def test_forged_measured_provenance_of_a_correct_plant_passes(tmp_path: Path) ->
 def test_forged_provenance_scores_the_same_twice(tmp_path: Path) -> None:
     study = forged_study(tmp_path)
     sealed = study.seal()
-    assert study.seal() == sealed
+    again = study.seal()
+    assert again.receipts == sealed.receipts
+    assert again.manifest is not None and sealed.manifest is not None
+    assert again.repeat_blocks == sealed.repeat_blocks
+    # The second seal names the log that the first one wrote, and nothing else differs.
+    changed = {
+        name
+        for name, value in again.manifest.to_dict().items()
+        if sealed.manifest.to_dict()[name] != value
+    }
+    assert changed == {"prior_unblinding_digest", "manifest_digest"}
     first = study.score(sealed)
     log = (tmp_path / UNBLINDING_LOG_NAME).read_bytes()
     assert study.score(sealed) == first
@@ -271,7 +283,7 @@ def test_forged_provenance_under_a_second_document_is_exploratory(
 
     third = forged_study(tmp_path, document=other_rules)
     (tmp_path / UNBLINDING_LOG_NAME).unlink()
-    with pytest.raises(ScoringRefusedError, match="earlier unblinding"):
+    with pytest.raises(ScoringRefusedError, match="there is no"):
         third.score(sealed)
     assert third.loads == 0
 
@@ -429,7 +441,18 @@ def _sealed_once(study: ForgedStudy) -> SealingResult:
     """Seal the default study once for the property test."""
     if "default" not in _SEALED:
         _SEALED["default"] = study.seal()
-    return _SEALED["default"]
+    sealed = _SEALED["default"]
+    if read_unblinding_log(study.directory) is None:
+        assert sealed.manifest is not None
+        entry = study.inputs.seal_entry(sealed.manifest.manifest_digest)
+        record_seal(study.directory, entry)
+    return sealed
+
+
+def _openings(directory: Path) -> int:
+    """Return how often held-out data was announced to be loaded."""
+    log = read_unblinding_log(directory)
+    return 0 if log is None else len(log.openings)
 
 
 # --- Refusals before sealing --------------------------------------------------------
@@ -614,7 +637,7 @@ def test_synthetic_data_is_refused_under_correctly_signed_documents(
     mixed.held_out = study.held_out
     with pytest.raises(ScoringRefusedError, match="synthetic data is not evidence"):
         mixed.score(sealed)
-    assert (tmp_path / UNBLINDING_LOG_NAME).exists()
+    assert _openings(tmp_path) == 1
 
 
 def _reseal(manifest: SealedPredictions, **changes: Any) -> SealedPredictions:
@@ -647,7 +670,7 @@ def test_a_seal_of_other_inputs_never_reads_the_data(tmp_path: Path, name: str) 
     with pytest.raises(ScoringRefusedError):
         study.score(sealed, manifest=_reseal(sealed.manifest, **{name: value}))
     assert study.loads == 0
-    assert not (tmp_path / UNBLINDING_LOG_NAME).exists()
+    assert _openings(tmp_path) == 0
 
 
 def test_every_failed_check_keeps_the_data_unread(tmp_path: Path) -> None:
@@ -692,7 +715,7 @@ def test_every_failed_check_keeps_the_data_unread(tmp_path: Path) -> None:
         with pytest.raises(PredictionValidationError):
             study.score(sealed)
     assert study.loads == 0
-    assert not (tmp_path / UNBLINDING_LOG_NAME).exists()
+    assert _openings(tmp_path) == 0
 
 
 def test_raw_exports_are_checked_before_the_data_is_read(tmp_path: Path) -> None:
