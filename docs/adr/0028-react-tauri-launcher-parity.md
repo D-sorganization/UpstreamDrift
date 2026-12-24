@@ -1,6 +1,8 @@
 # ADR-0028: React/Tauri launcher parity model
 
-- Status: Accepted
+- Status: Superseded in part by [ADR-0066](0066-api-first-parity-reference.md)
+  (2026-12-24): the canonical-host clause no longer holds; the multi-window
+  launch path stays in force for `native-window` tiles
 - Date: 2026-06-10
 - Decision Makers: UpstreamDrift maintainers
 - Related Issues/PRs: #7221
