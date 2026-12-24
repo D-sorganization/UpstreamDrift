@@ -13,3 +13,7 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 ## CI Runner Routing Evaluator
 
 `scripts/ci/runner_routing.py` resolves a workflow job's `runs-on` value to the concrete runner label GitHub would pick, for the expression subset the CI routing uses (`!`, `&&`, `||`, `==`, `!=`, string literals, `github.event.repository.private`, `vars.CI_RUNNER_MODE`). Tests assert on the resolved label instead of on the expression text, so a green assertion states which runner a job actually gets; anything outside that subset raises `ExpressionError` rather than passing vacuously. The closed sets of opt-in-hosted, sensitive-local, owner-pinned and vendored jobs are named in `tests/ci/test_fleet_runner_routing_offload.py`. Hosted execution is an explicit `vars.CI_RUNNER_MODE == 'hosted'` opt-in; publication, incident-reporting, credentialed and owner-pinned jobs stay on the local fleet lane.
+
+## Closed-Form Weld Reference
+
+`src/shared/python/simulation_backends/analytic_weld_reference.py` (`TiltedClubOnHub`) is the independently derived Newton-Euler reference for the ZTCF/ZVCF hand-on-club split (#15685). Test-only software reference, not a golfer or club model.

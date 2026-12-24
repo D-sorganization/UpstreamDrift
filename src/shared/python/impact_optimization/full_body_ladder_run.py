@@ -1,15 +1,21 @@
 """Real-run entry point for the full-body speed ladder (SHOW-C3c 3b-2, #14559).
 
-Loads the committed showpiece v2 spec (A2 grip) and the driver_v2 reference
-bundle, builds a search window (projection off, 4 substeps; measured within
-1e-5 of the default policy) and a full-fidelity window (``DEFAULT_POLICY``),
-runs the guarded ladder over a documented joint subset, re-plays every rung at
-full fidelity and writes the verdict.  The ladder is not executed by the tests
-and not by CI: it is held until A6 (#14555) lands (supervisor D24).  Nothing
-here claims 125 mph; an unreached rung is reported as not reached.
+Loads the driver_v2 reference bundle and runs it on the spec the bundle embeds
+(the plant its efforts were recorded on), builds a search window (projection
+off, 4 substeps) and a full-fidelity window (``DEFAULT_POLICY``), runs the
+guarded ladder over a documented joint subset, re-plays every rung at full
+fidelity and writes the verdict.  On the embedded spec the two policies agree
+on the baseline face to 2e-6 deg; on another spec they need not (48.7 mph
+apart on ``SHOWPIECE_V2``, #14559), so ``--spec`` is a diagnostic and the
+receipt states whether it is the bundle's own.  The ladder is not executed by
+the tests and not by CI.  Nothing here claims 125 mph; an unreached rung is
+reported as not reached.
 
-The baseline-physical guard (``require_physical_baseline``) refuses a spec
-whose recorded efforts do not give a physical impact (an unrefit v2 spec).
+Two guards refuse a fit before any search.  ``require_physical_baseline``
+refuses recorded efforts that do not give a physical impact.
+``PhysiologicalEnvelope.require_inside`` refuses recorded efforts that leave the
+torque envelope, naming each joint: the search clips to the envelope, so such a
+fit would be replaced by its clipped copy.
 
 Run ``python -m src.shared.python.impact_optimization.full_body_ladder_run
 --out <dir outside the repo>``.  Add ``--acceptance`` to score SHOW-C3 itself
@@ -49,6 +55,7 @@ __all__ = [
     "ladder_spec",
     "main",
     "require_outside_repo",
+    "run_spec",
     "select_controlled",
 ]
 
@@ -246,6 +253,34 @@ def _scene(
     return model, order, ids, site, fn
 
 
+def run_spec(spec_path: Path | None, bundle: Any) -> tuple[bytes, dict[str, Any]]:
+    """Spec bytes to run ``bundle`` on, and a receipt of whether they are its own.
+
+    Without ``spec_path`` the bundle's embedded spec is used: its efforts were
+    recorded on that plant, and replaying them on another one is a different
+    experiment.  An explicit path is honoured as a diagnostic and never hidden:
+    the receipt records both hashes and ``spec_matches_bundle``.
+    """
+    import hashlib
+
+    own = bytes(bundle.spec_bytes)
+    require(len(own) > 0, "the bundle embeds no spec")
+    chosen = own if spec_path is None else Path(spec_path).read_bytes()
+    run_sha, own_sha = (hashlib.sha256(b).hexdigest() for b in (chosen, own))
+    if run_sha != own_sha:
+        logger.warning(
+            "running the bundle on a spec it was not recorded on: %s vs %s",
+            run_sha[:12],
+            own_sha[:12],
+        )
+    receipt = {
+        "spec_sha256": run_sha,
+        "bundle_spec_sha256": own_sha,
+        "spec_matches_bundle": run_sha == own_sha,
+    }
+    return chosen, receipt
+
+
 class _SceneInputs(NamedTuple):
     """Matched-model scene values shared by the ladder and acceptance runs."""
 
@@ -262,15 +297,15 @@ def _scene_inputs(
     spec_path: Path | None, bundle_path: Path, impact_step: int | None
 ) -> _SceneInputs:
     """Load the spec/bundle and sample the impact steps for both entry points."""
-    from src.shared.python.motion_matching.full_body_v2_showpiece import SHOWPIECE_V2
     from src.shared.python.motion_matching.same_input.bundle import InputBundle
 
-    spec_bytes = (spec_path or SHOWPIECE_V2).read_bytes()
-    spec = json.loads(spec_bytes)
     bundle = InputBundle.load(bundle_path)
+    spec_bytes, spec_receipt = run_spec(spec_path, bundle)
+    spec = json.loads(spec_bytes)
     model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
     event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
     steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
+    sample_receipt.update(spec_receipt)
     return _SceneInputs(
         spec_bytes, spec, bundle, order, impact_fn, steps, sample_receipt
     )
@@ -494,7 +529,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--spec",
         type=Path,
         default=None,
-        help="spec to run on (default: SHOWPIECE_V2); a diagnostic spec, e.g. the capture grip",
+        help="spec to run on (default: the spec the bundle embeds); another one is "
+        "a diagnostic, e.g. the capture grip, and the receipt says so",
     )
     parser.add_argument(
         "--face-free",

@@ -347,6 +347,7 @@ class PreviewPanel(QWidget):
                 store=layout_store,
                 default=DEFAULT_LIVE_LAYOUT,
                 editor_title="Edit live layout",
+                fit=True,
             )
         )
         self.chooser.set_frame_provider(self.frame_for)
@@ -376,6 +377,10 @@ class PreviewPanel(QWidget):
     def layout_name(self) -> str:
         """The chosen layout's name (what the tile persists across restarts)."""
         return self.chooser.layout_name()
+
+    def shown_layout_name(self) -> str:
+        """The layout on screen, which may be one the operator never chose."""
+        return self.chooser.shown_name()
 
     def set_layout_name(self, name: str) -> bool:
         """Choose the layout called ``name``; ``False`` when there is none."""
@@ -668,6 +673,7 @@ class PreviewPanel(QWidget):
         set) stamped on it, and :meth:`canvas_frame` returns those pixels.
         """
         if not self._last:
+            self._canvas = None
             self._show_notes()
             return
         frames = {
@@ -757,11 +763,10 @@ class PreviewPanel(QWidget):
             self._disconnect_worker(worker)
             worker.stop()
             _retire_thread(worker, WORKER_JOIN_MS)
-            self._notes[view] = STALLED_NOTE
+            self._drop_picture(view, STALLED_NOTE)
         if not stalled:
             return
         self.cameras_changed.emit()
-        self._show_notes()
         self.status.setText(
             "stalled, camera released: "
             + ", ".join(stalled)
@@ -771,13 +776,18 @@ class PreviewPanel(QWidget):
             self._stall_timer.stop()
             self.state_changed.emit(False)
 
+    def _drop_picture(self, view: str, note: str) -> None:
+        """Take a released camera's last frame off the screen and keep ``note``."""
+        self._notes[view] = note
+        self._last.pop(view, None)
+        self._draw()
+
     def _on_failed(self, view: str, message: str) -> None:
+        worker = self._workers.pop(view, None)  # before anyone reads the states
         if view in self._views:
-            self._notes[view] = message
-            self._show_notes()
+            self._drop_picture(view, message)
             self.cameras_changed.emit()
         self.status.setText(f"{view} failed: {message}")
-        worker = self._workers.pop(view, None)
         if worker is not None:
             self._disconnect_worker(worker)
             worker.stop()  # a reader still running would never be stopped again

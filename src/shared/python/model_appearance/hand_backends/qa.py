@@ -61,11 +61,36 @@ def _grip_radius_m(
     return np.asarray(result.grip_radius_m + result.grip_taper * z_m, dtype=float)
 
 
+def _grip_gap_m(
+    result: HandVisualResult, points: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Signed distance from ``points`` to the grip the result was solved on.
+
+    With a carried profile this is the solver's own butt-capped obstacle
+    (#15185), so the measures see the same surface the hand was posed
+    against; below the cap edge it agrees with the cylinder there. Without
+    one it is the taper cylinder's radial gap, unchanged.
+    """
+    if result.grip_profile is not None:
+        from src.shared.python.model_appearance.hand_backends.posing import (
+            tapered_grip_obstacle,
+        )
+
+        below_butt_m = result.grip_below_butt_m
+        if below_butt_m is None:  # the type pairs them; fail closed anyway
+            raise ValueError("grip profile without its station")
+        return tapered_grip_obstacle(
+            result.grip_profile, result.grip_radius_m, below_butt_m
+        )(points)
+    return np.hypot(points[:, 0], points[:, 1]) - _grip_radius_m(result, points[:, 2])
+
+
 def grip_contact_area_m2(
     result: HandVisualResult, within_m: float, max_inside_m: float | None = None
 ) -> float:
     """Skin area lying on the grip: triangles with every corner no farther
-    than ``within_m`` from the grip cylinder about ``z``.
+    than ``within_m`` from the grip the result was solved on — the butt-capped
+    profile when it carries one (#15185), else the taper cylinder about ``z``.
 
     With ``max_inside_m`` a corner deeper than that inside the grip does not
     count either, so skin passing into the grip is not taken for contact
@@ -76,7 +101,7 @@ def grip_contact_area_m2(
     if max_inside_m is not None and not max_inside_m >= 0.0:
         raise ValueError(f"max_inside_m must be non-negative, got {max_inside_m}")
     v, f = result.mesh.vertices, result.mesh.faces
-    gap = np.hypot(v[:, 0], v[:, 1]) - _grip_radius_m(result, v[:, 2])
+    gap = _grip_gap_m(result, v)
     on = gap <= within_m
     if max_inside_m is not None:
         on &= gap >= -max_inside_m

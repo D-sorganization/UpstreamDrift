@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 from pathlib import Path
@@ -13,6 +14,11 @@ from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 from src.shared.python.motion_matching import c3d_privacy_metadata_schema as mod
 
 pytestmark = pytest.mark.unit
+
+PRIVACY_TEST_MODULES: tuple[str, ...] = (
+    "test_c3d_privacy_metadata_schema_15786.py",
+    "test_c3d_privacy_hardening_16989.py",
+)
 
 DE_LEVA_ROWS: dict[str, str] = {
     "head": "head_vert_midg",
@@ -153,3 +159,31 @@ def test_export_detects_a_record_tampered_after_sealing() -> None:
     object.__setattr__(record, "height_m", 1.9)
     with pytest.raises(mod.C3DMetadataContractError, match="digest mismatch"):
         record.to_canonical_json()
+
+
+def test_privacy_test_modules_carry_no_bare_asserts() -> None:
+    """#16989 item 9 residual: bare asserts vanish under ``python -O``.
+
+    The schema keeps every source-module guard as an explicit ``if ...: raise``
+    and the module itself is audited by
+    ``test_module_contains_zero_bare_asserts_or_prints``; the same ``-O``
+    invariant must hold for the tests that certify it, otherwise a green
+    optimized run can hide a vacated check. The verdict is recomputed from the
+    AST of both privacy test modules (including this file), so a bare assert
+    reintroduced anywhere in the pair reddens this test at its exact line.
+    """
+    here = Path(__file__).resolve().parent
+    violations: list[str] = []
+    for module_name in PRIVACY_TEST_MODULES:
+        source = (here / module_name).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        violations.extend(
+            f"{module_name}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assert)
+        )
+    if violations:
+        raise AssertionError(
+            "bare asserts prove nothing under python -O; use explicit raises: "
+            + ", ".join(violations)
+        )

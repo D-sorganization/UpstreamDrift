@@ -129,6 +129,7 @@ class NativeMujocoFullBodyModel:
             for name, site in self.metadata["frame_sites"].items()
         }
         self._closure = [self.model.site(f"native_closure_{s}").id for s in ("a", "b")]
+        self._drift_data: Any = None  # scratch MjData of closure_drift_analytic
         self.closing_hand_side: str = closing_side_from_closure(spec["closure"])
         self._spec_for_partition = spec
         self._solid_groups: dict[str, RigidInertia] | None = None
@@ -616,32 +617,40 @@ class NativeMujocoFullBodyModel:
             np.array(self.data.site_xpos[site], dtype=float),
         )
 
-    def closure_drift_central_difference(
-        self, q: np.ndarray, v: np.ndarray, *, step: float = 1e-6
-    ) -> np.ndarray:
-        """Native ``Jdot v`` (6,) as a central difference of the weld Jacobian.
+    def closure_drift_analytic(self, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        """Exact native ``Jdot v`` (6,) of the weld: site accelerations at ``qacc = 0``.
 
-        ``Jdot v = d/dt [J(q + t v)] v`` evaluated as
-        ``(J(q + h v) - J(q - h v)) v / 2h``.  Every coordinate is a scalar
-        slide or hinge, so ``q + h v`` is a valid configuration.  The error is
-        ``O(h^2)`` (about 1e-9 relative at ``h = 1e-6``), against the
-        first-order forward difference inside ``mj_jacDot``.  Same convention
-        as :func:`_evaluate_weld_closure` (WORLD frame, each site's own point).
+        With ``qacc = 0`` the spatial acceleration of each closure site is its
+        ``Jdot v``: ``mj_rnePostConstraint`` propagates it through the tree and
+        ``mj_objectAcceleration`` returns the classical (point) acceleration,
+        centripetal and Coriolis terms included. MuJoCo adds ``-gravity`` to
+        every body, which cancels between the two sites. Same convention as
+        :func:`_evaluate_weld_closure` (WORLD axes, each site's own point,
+        linear then angular rows).
 
-        Preconditions: finite ``q``, ``v`` of length ``nv`` and ``step > 0``
-        (else ``ValueError``).  Postcondition: the state is restored to ``q``.
+        Preconditions: finite ``q``, ``v`` of length ``nv`` (else
+        ``ValueError``). Postcondition: ``self.data`` is untouched; the
+        evaluation runs on its own ``MjData``.
         """
-        if not np.isfinite(step) or step <= 0.0:
-            raise ValueError(f"step must be positive and finite, got {step}")
         q_vec, v_vec = self._finite(q, "q"), self._finite(v, "v")
-        jacobians = []
-        for sign in (1.0, -1.0):
-            self.data.qpos[:] = q_vec + sign * step * v_vec
-            self._mj.mj_fwdPosition(self.model, self.data)
-            jacobians.append(self.evaluate_weld_closure()[0])
-        self.data.qpos[:] = q_vec
-        self._mj.mj_fwdPosition(self.model, self.data)
-        return (jacobians[0] - jacobians[1]) @ v_vec / (2.0 * step)
+        mj, model = self._mj, self.model
+        if self._drift_data is None:
+            self._drift_data = mj.MjData(model)
+        data = self._drift_data
+        data.qpos[:] = q_vec
+        data.qvel[:] = v_vec
+        mj.mj_fwdPosition(model, data)
+        mj.mj_fwdVelocity(model, data)
+        data.qacc[:] = 0.0
+        mj.mj_rnePostConstraint(model, data)
+        rows = []
+        for site in self._closure:
+            spatial = np.zeros(6)  # MuJoCo order: angular, then linear
+            mj.mj_objectAcceleration(
+                model, data, mj.mjtObj.mjOBJ_SITE, site, spatial, 0
+            )
+            rows.append(np.concatenate([spatial[3:], spatial[:3]]))
+        return rows[0] - rows[1]
 
     def _finite(self, values: np.ndarray, name: str) -> np.ndarray:
         vec = np.asarray(values, dtype=np.float64)

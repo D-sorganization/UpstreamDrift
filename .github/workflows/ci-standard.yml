@@ -734,9 +734,13 @@ jobs:
             --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
-      # Code Quality Check (Issue #781 / #15765). The checker status is the
-      # gate. Review events check changed Python files; schedule and manual
-      # runs audit the tree and do not mask a non-zero status.
+      # Code Quality Check (Issue #781 / #15765). Review events check changed
+      # Python files with the checker status as the gate; schedule and manual
+      # runs audit the tree against the checked-in baseline ratchet
+      # (scripts/config/code_quality_baseline.json), which compares instead of
+      # masking: new findings, stale entries, or an unexplained checker status
+      # all stay red, and the audit scope excludes the test corpus and the
+      # byte-locked vendor tree like the runner's own product doctrine (#17077).
       - name: Code Quality Check
         shell: bash
         env:
