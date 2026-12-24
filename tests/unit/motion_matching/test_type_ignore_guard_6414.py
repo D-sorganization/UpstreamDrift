@@ -114,11 +114,14 @@ def _scan_file(path: Path) -> list[_Occurrence]:
     return occurrences
 
 
-def validate_targets(root: Path, entries: list[AllowlistEntry]) -> list[str]:
+def validate_targets(
+    root: Path, entries: list[AllowlistEntry], targets: list[str] | None = None
+) -> list[str]:
     """Return guard problems for ``entries`` under ``root`` ([] == green).
 
     Precondition: entries obey AllowlistEntry DBC. Postcondition: resolution
-    is a bijection between entries and ignores in each entry's file.
+    is a bijection between entries and ignores in each entry's file and in
+    each of ``targets`` (a target with no entries must hold no ignores).
     """
     if isinstance(root, bool) or not isinstance(root, Path):
         raise TypeError(f"root must be Path, got {type(root).__name__}")
@@ -133,9 +136,13 @@ def validate_targets(root: Path, entries: list[AllowlistEntry]) -> list[str]:
             problems.append(f"{entry.file}: duplicate allowlist entry {key}")
         seen.add(key)
         by_file.setdefault(entry.file, []).append(entry)
+    for rel in targets or []:
+        by_file.setdefault(rel, [])
     for rel, file_entries in by_file.items():
         path = root / rel
         if not path.is_file():
+            if not file_entries:
+                problems.append(f"{rel}: missing target file")
             problems.extend(
                 f"{rel}: missing file; entry code={e.code} "
                 f"anchor={e.anchor_text!r} resolves to 0 ignores"
@@ -241,11 +248,18 @@ def _run_mypy(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _require_targets() -> None:
+    """Skip only before #17172 lands; a partial absence is a failure."""
+    missing = [rel for rel in TARGETS if not (REPO_ROOT / rel).is_file()]
+    if len(missing) == len(TARGETS):
+        pytest.skip("lineage modules land with #17172; guard activates there")
+    assert not missing, f"missing guard target(s): {missing}"
+
+
 def test_no_blanket_ignores_remain() -> None:
+    _require_targets()
     for rel in TARGETS:
         path = REPO_ROOT / rel
-        if not path.exists():
-            continue  # predecessor #17172 not yet on this base; see below
         text = path.read_text(encoding="utf-8-sig")
         for lineno, line in enumerate(text.splitlines(), start=1):
             if line.strip().endswith("# type: ignore"):
@@ -253,17 +267,15 @@ def test_no_blanket_ignores_remain() -> None:
 
 
 def test_six_pinned_ignores_resolve_bijectively() -> None:
-    if not all((REPO_ROOT / rel).exists() for rel in TARGETS):
-        pytest.skip("lineage modules land with #17172; guard activates there")
-    problems = validate_targets(REPO_ROOT, list(USED_IGNORES))
+    _require_targets()
+    problems = validate_targets(REPO_ROOT, list(USED_IGNORES), TARGETS)
     assert problems == [], "\n".join(problems)
 
 
 def test_no_unused_ignores_in_lineage_parity_tests() -> None:
     if not _mypy_available():
         pytest.skip("mypy is not installed in this environment")
-    if not all((REPO_ROOT / rel).exists() for rel in TARGETS):
-        pytest.skip("lineage modules land with #17172; guard activates there")
+    _require_targets()
     result = _run_mypy(
         "--warn-unused-ignores", "--follow-imports=skip", "--no-error-summary", *TARGETS
     )
@@ -287,6 +299,55 @@ def test_no_unused_ignores_in_lineage_parity_tests() -> None:
         ):
             unexpected.append(line)
     assert not unexpected, "\n".join(unexpected)
+
+
+def test_mypy_crash_fails_the_unused_ignore_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mypy crash (exit code outside 0/1) must fail the guard, not pass vacuously."""
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_require_targets", lambda: None)
+    monkeypatch.setattr(module, "_mypy_available", lambda: True)
+    monkeypatch.setattr(
+        module,
+        "_run_mypy",
+        lambda *args: subprocess.CompletedProcess(
+            args, 2, stdout="", stderr="mypy: error: invalid config"
+        ),
+    )
+    with pytest.raises(AssertionError, match="exited with code 2"):
+        test_no_unused_ignores_in_lineage_parity_tests()
+
+
+def test_reintroduced_unused_ignore_is_caught(tmp_path: Path) -> None:
+    if not _mypy_available():
+        pytest.skip("mypy is not installed in this environment")
+    probe = tmp_path / "probe_ignore.py"
+    probe.write_text("x: int = 1  # type: ignore[assignment]\n", encoding="utf-8")
+    result = _run_mypy("--warn-unused-ignores", "--no-error-summary", str(probe))
+    assert result.returncode != 0
+    assert "Unused" in result.stdout
+
+
+def test_admission_still_passes_after_ignore_removal() -> None:
+    _require_targets()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            *TARGETS,
+            "-q",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
 
 
 # --- Fixture tests over temp trees (spec section 4/6/8 rows) ----------------
@@ -349,6 +410,31 @@ def test_new_same_code_ignore_reported(tmp_path: Path) -> None:  # T-F6/G4
     problems = validate_targets(tmp_path, list(_ENTRIES))
     assert any("unclaimed" in p and "mod_a.py" in p for p in problems), problems
     assert not any("0 ignores" in p for p in problems), problems
+
+
+def test_target_without_entries_is_scanned(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    (tmp_path / "gate.py").write_text(
+        "x = 1  # type: ignore[arg-type]\n", encoding="utf-8"
+    )
+    targets = ["mod_a.py", "gate.py"]
+    problems = validate_targets(tmp_path, list(_ENTRIES), targets)
+    assert any("unclaimed" in p and "gate.py" in p for p in problems), problems
+    (tmp_path / "gate.py").unlink()
+    problems = validate_targets(tmp_path, list(_ENTRIES), targets)
+    assert problems == ["gate.py: missing target file"]
+
+
+@pytest.mark.parametrize("present", [1, 2])
+def test_partial_target_absence_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: int
+) -> None:
+    for rel in TARGETS[:present]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    with pytest.raises(AssertionError, match="missing guard target"):
+        _require_targets()
 
 
 def test_file_rename_reds_naming_entries(tmp_path: Path) -> None:  # T-F3
