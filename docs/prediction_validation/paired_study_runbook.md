@@ -342,8 +342,10 @@ format, before any value in it is used. It writes into `--out`:
 | `study-setup.json`         | Conditions, fit settings and samples, for `score` |
 
 It also adds an entry to `prediction-unblinding-log.json` there, with the ceilings and
-features it used. It does so when the quantities are blocked too, because it has then
-shown the noise. `score` needs that entry.
+features it used. If a quantity is blocked at the seal, the entry is written before the
+noise is shown, so it stays when the command then stops with an error or is interrupted.
+A completed seal adds an entry of its own, which `score` needs. If the entry cannot be
+written, the command fails and does not show the noise.
 
 The manifest also holds the fitted kinematic regression of every quantity and the
 versions of Python, NumPy and SciPy. The regression baseline of each scored unit is
@@ -363,6 +365,14 @@ held-out value was read. The scorecard and the report then say what was changed 
 the noise had been seen. **If a ceiling was raised, take it that it bounded nothing**:
 whoever raised it knew the noise that it had to admit
 (`test_sealed_rules.py::test_a_ceiling_raised_after_a_seal_is_said`).
+
+Only ceilings, scored quantities and registered features are named one by one. For any
+other changed value, such as a plausible range, a feature range, the basis of the
+ceilings or `max_feature_distance`, the report only says that the pre-registration was
+replaced, and gives the digest of the earlier one. Compare the two documents, which their
+digests identify. The list (`rule_changes`) covers the pre-registration only. Exclusions
+that were added before sealing again are not in it: they are in the data manifest, whose
+digest the seal carries.
 
 A quantity is blocked here, by name, if a registered feature does not vary in the
 calibration data, or has no usable spread for one golfer because one value fills most
@@ -576,8 +586,18 @@ times blocks 57.0 % with 12 repeat blocks and 62.2 % with 24.
 - One wrong kinematic value inside its range in the calibration file. It can flatten the
   regression, which is then easier to beat. The sentence on the regression in the report
   is the only sign.
-- A held-out feature mean copied per shaft, a copy that spares one scored pair, or one
-  visit pasted into the other visit of its block.
+- Held-out kinematics that were copied but do not hold one single value over both visits
+  of each scored pair: a mean copied per shaft; any visit pasted into another, into the
+  other visit of its block or into every visit of the file, also with its rows shifted; a
+  block mean with one differing shot in each block; one value everywhere except in one
+  scored shot. In simulated studies with a pasted visit or a nearly complete copy of a
+  feature that truly followed the club speed, the report said that the regression
+  explains less than 10 % of the club speed changes. That sentence is the sign to look
+  for.
+- Wild feature values in one in ten calibration shots or more. They can widen the range
+  limit of the held-out visits: with 60 of 432 shots wild, the spread of a feature that
+  follows the shaft went from 4.7 ms to 224 ms
+  (`test_coarse_feature_rates.py::test_wild_shots_from_one_in_ten_on_widen_the_spread`).
 - In the calibration file: block means copied into the rows; and one cell copied within
   each shaft, a different one per shaft, into more than nine of ten rows. The last looks
   like an honest feature that follows the shaft and hardly varies from shot to shot.

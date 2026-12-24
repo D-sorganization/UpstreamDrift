@@ -17,6 +17,7 @@ from src.shared.python.prediction_validation.preregistration import (
     PreRegistration,
     signed_document,
 )
+from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
 from src.sim_run.cli import main
 from src.sim_run.predict_study_command import REPORT_FILE, SCORECARD_FILE
 from tests.unit.prediction_validation.paired_study_fixtures import (
@@ -54,6 +55,26 @@ def _verify(files: Files, document: dict[str, Any]) -> int:
     path = files.out / SCORECARD_FILE
     path.write_text(json.dumps(document), encoding="utf-8")
     return main(base._verify_args(files))
+
+
+def test_a_seal_that_shows_the_noise_and_fails_is_remembered(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = _with_ceiling(tmp_path / "first", 0.2)
+    second = replace(_with_ceiling(tmp_path / "second", 1.0), seal=first.seal)
+    conditions = json.loads(first.conditions.read_text("utf-8"))
+    del conditions["long"]["static_loft_rad"]
+    first.conditions.write_text(json.dumps(conditions), encoding="utf-8")
+    assert main(first.seal_args()) == 2
+    assert [path.name for path in first.seal.iterdir()] == [UNBLINDING_LOG_NAME]
+    capsys.readouterr()
+    # Nothing was sealed, so the second seal replaces nothing.
+    assert main(second.seal_args()) == 0
+    assert "of back spin was raised from" in capsys.readouterr().out
+    assert main(second.score_args()) == 0
+    stored = json.loads((second.out / SCORECARD_FILE).read_text("utf-8"))
+    kinds = [change["kind"] for change in stored["rule_changes"]]
+    assert kinds == ["document_changed", "ceiling_raised"]
 
 
 def test_a_ceiling_raised_between_two_seals_reaches_report_and_verify(

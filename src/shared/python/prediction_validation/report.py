@@ -249,6 +249,14 @@ def _decision_section(scorecard: Scorecard) -> list[str]:
 
 def _rule_changes_section(scorecard: Scorecard) -> list[str]:
     """Say in words what was changed after the calibration noise was known."""
+    if scorecard.rule_changes is None:
+        return [
+            "## Rules Changed After an Earlier Seal",
+            "",
+            "The record of rule changes could not be read, so this report cannot say "
+            "whether a rule was changed.",
+            "",
+        ]
     if not scorecard.rule_changes:
         return []
     return [

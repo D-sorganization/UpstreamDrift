@@ -275,11 +275,15 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   or takes your numbers, and the document records which. A ceiling as wide as the
   plausible range is refused; one that is a few times too large is only shown. The
   report shows the null change of every repeat block and the shots each visit lost.
-- **Rules changed after a seal.** `seal` shows the noise of the calibration data and
-  records the ceilings and features it used in the unblinding log. If a later seal of the
+- **Rules changed after a seal.** `seal` shows the noise of the calibration data. Before
+  that it records the ceilings and features it used in the unblinding log, so the entry
+  stays if the command then fails. If a later seal of the
   same study in the same directory uses others, the scorecard (`rule_changes`) and the
   report name each change. The study stays confirmatory, because no held-out value was
-  read. For a raised ceiling take it that the ceiling bounded nothing.
+  read. For a raised ceiling take it that the ceiling bounded nothing. Only ceilings,
+  scored quantities and registered features are named one by one. For any other changed
+  value, such as a plausible range or `max_feature_distance`, the report gives the digest
+  of the earlier pre-registration, and the reader compares the two documents.
 - **Choice inside the yield.** Keeping only the noisiest 12 of 15 planned repeat
   blocks makes the noise 1.11 times too large, and a model that is off by 1.5
   standard deviations of a measured change then passes the accuracy and coverage
@@ -504,8 +508,11 @@ The software cannot detect:
 - a small error of scale in the kinematic features, such as 5 percent;
 - a wrong value inside its plausible range that leaves the noise below the ceiling;
 - a noise ceiling that is a few times too large, such as an mph number registered as m/s;
-- kinematics copied per shaft, one visit pasted into the other of its block, or block
-  means copied into the calibration file;
+- kinematics copied per shaft, any held-out visit pasted into another, a copy with a
+  differing shot, or block means copied into the calibration file; the sign to look for
+  is a report that says the regression explains less than 10 % of the changes;
+- wild feature values in one in ten calibration shots or more, which can widen the range
+  limit;
 - a cell copied within each shaft of the calibration file into more than nine of ten
   rows, a different one per shaft;
 - that someone looked at the noise of the calibration data before the first seal and

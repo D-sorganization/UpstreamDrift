@@ -193,12 +193,14 @@ def seal_predictions(
         study: Plan, rules, plant, calibration data, conditions and fit settings.
         bench_records: Measured bench record of every shaft of the plan.
         directory: Where the manifest and the unblinding log are kept. An
-            existing log is named in the seal. As soon as the calibration noise is
-            known, sealed or blocked, the rules that were used are added to the log,
-            with what changed in them since earlier seals. Nothing else is written.
+            existing log is named in the seal. The rules that were used are added to
+            the log, with what changed in them since earlier seals, before anything
+            of the calibration noise is shown: before the first warning about a
+            quantity that will not be scored, whatever fails after it, and again with
+            the digest of a completed seal. Nothing else is written.
 
     Raises:
-        OSError: If the log cannot be written.
+        OSError: If the log cannot be written. The noise has then not been shown.
         PredictionValidationError: If a document is not signed, a digest does not
             match, a bench record is not measured evidence or not the shaft that the
             conditions describe, a record is held out,
@@ -217,7 +219,7 @@ def seal_predictions(
     )
     _check_outcomes(study)
     check_data_manifest(plan, study.preregistration, study.data_manifest)
-    prior = current_log_digest(directory)
+    current_log_digest(directory)  # An unreadable log is refused before the work.
     basis = _repeat_block_basis(study)
     regressions = fitted_baselines(study)
     unscored = joined_reasons(
@@ -229,10 +231,12 @@ def seal_predictions(
         ),
         unusable_features(regressions, calibration_spreads(study)),
     )
-    if set(unscored) == set(study.preregistration.scored_quantities):
-        entry = record_seal(directory, study.seal_entry(None))
+    # The reasons state the noise, so the entry comes before every use of them.
+    entry = record_seal(directory, study.seal_entry(None)) if unscored else None
+    if entry and set(unscored) == set(study.preregistration.scored_quantities):
         blockers = tuple(unscored.values())
         return SealingResult(None, (), blockers, basis, entry.rule_changes)
+    prior = current_log_digest(directory)
     for reason in unscored.values():
         logger.warning("will not be scored: %s", reason)
     software = software_rung_digest(study.preregistration)
@@ -240,7 +244,7 @@ def seal_predictions(
     if all(receipt.status is PredictionStatus.BLOCKED for receipt in receipts):
         # Reading the held-out data now would spend it without testing anything.
         reasons = dict.fromkeys(b for receipt in receipts for b in receipt.blockers)
-        entry = record_seal(directory, study.seal_entry(None))
+        entry = entry or record_seal(directory, study.seal_entry(None))
         changes = entry.rule_changes
         return SealingResult(None, receipts, tuple(reasons), basis, changes)
     manifest = SealedPredictions.seal(

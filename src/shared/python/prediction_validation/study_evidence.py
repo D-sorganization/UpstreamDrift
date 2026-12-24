@@ -559,17 +559,23 @@ def evidence_problems(
     return problems
 
 
-def logged_rule_changes(evidence: StudyEvidence | None) -> tuple[RuleChange, ...]:
+def logged_rule_changes(
+    evidence: StudyEvidence | None,
+) -> tuple[RuleChange, ...] | None:
     """Return what was changed in the rules since earlier seals of the study.
 
-    Empty without evidence, and with a log that :func:`evidence_problems` refuses.
+    ``None`` if no record of it can be read: without evidence, and with a log that
+    :func:`evidence_problems` refuses. Nothing can be scored then.
     """
     if evidence is None:
-        return ()
+        return None
+    directory, manifest = evidence.directory, evidence.manifest
     try:
-        return sealed_rule_changes(evidence.directory, evidence.manifest)
-    except ScoringRefusedError:
-        return ()
+        rules = evidence.study.seal_entry(manifest.manifest_digest)
+        require_sealed_rules(directory, manifest, rules)
+        return sealed_rule_changes(directory, manifest)
+    except PredictionValidationError:
+        return None
 
 
 def _facts(unit: ScoredUnit) -> tuple[str, str, str, str, str]:

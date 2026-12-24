@@ -151,7 +151,8 @@ class SealEntry(ContractRecord):
 
     Attributes:
         study_id: Study that was sealed.
-        manifest_digest: The seal, or ``None`` if the noise or the fits stopped it.
+        manifest_digest: The seal, or ``None`` for an entry written before the noise
+            was shown, whether that run was then blocked, failed or completed.
         preregistration_digest: Body digest of the signed pre-registration.
         export_digests: Digest of every raw export of the study, sorted.
         max_noise_sd: Noise ceiling of every scored quantity in SI units.

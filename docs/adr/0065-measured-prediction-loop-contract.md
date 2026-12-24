@@ -363,7 +363,7 @@ coarse steps. The changes:
   held-out data, so 1.5 was kept and the rates are stated.
 - **Rules changed after a seal.** A seal shows the noise of the calibration data, so
   whoever seals again can choose a ceiling to fit. `seal` now writes the ceilings and
-  features it used into the log, also when it is blocked. A later seal of the same study
+  features it used into the log, before it shows the noise of a blocked quantity. A later seal of the same study
   in that directory records every difference, and scorecard and report state it. Making
   such a study exploratory was rejected: no held-out value was read, and a corrected slip
   would cost the study.

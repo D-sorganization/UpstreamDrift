@@ -7,6 +7,7 @@ Every study here is generated and carries a FORGED measured provenance, see
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.prediction_validation import paired_study
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
@@ -24,7 +26,11 @@ from src.shared.python.prediction_validation.preregistration import (
     PreRegistration,
     signed_document,
 )
-from src.shared.python.prediction_validation.scorecard import Scorecard
+from src.shared.python.prediction_validation.report import render_scorecard_markdown
+from src.shared.python.prediction_validation.scorecard import (
+    Scorecard,
+    build_scorecard,
+)
 from src.shared.python.prediction_validation.sealed_rules import (
     RuleChange,
     RuleChangeKind,
@@ -35,6 +41,7 @@ from src.shared.python.prediction_validation.sealing import (
     UNBLINDING_LOG_NAME,
     EvidenceUse,
 )
+from src.shared.python.prediction_validation.vocabulary import ScorecardVerdict
 from tests.unit.prediction_validation.paired_study_fixtures import (
     HAND_SPEED_RANGE,
     NULL_CHANGE_SD,
@@ -140,6 +147,65 @@ def test_a_seal_that_the_noise_stopped_counts_as_well(tmp_path: Path) -> None:
     assert study.score(sealed).scorecard.rule_changes == sealed.rule_changes
 
 
+def _wrong_condition(study: ForgedStudy) -> None:
+    conditions = {name: dict(row) for name, row in study.inputs.conditions.items()}
+    del conditions["long"]["static_loft_rad"]
+    study.change(conditions=conditions)
+
+
+def _interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(paired_study, "predict_targets", stop)
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_a_seal_that_fails_after_the_noise_was_shown_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    interrupted: bool,
+) -> None:
+    first = _study(tmp_path, _document(_ceiling(0.3)))
+    with monkeypatch.context() as patch:
+        if interrupted:
+            _interrupt(patch)
+        else:
+            _wrong_condition(first)
+        with pytest.raises(KeyboardInterrupt if interrupted else ContractError):
+            first.seal()
+    assert "is above the registered ceiling" in caplog.text
+    study = _study(tmp_path, _document(_ceiling(1.5)))
+    result = study.score(study.seal())
+    assert [kind for kind, _ in _said(result)] == ["document_changed", "ceiling_raised"]
+    assert result.unblinding.evidence_use is EvidenceUse.CONFIRMATORY
+
+
+def test_the_noise_is_not_shown_if_the_log_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(*_: object) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(paired_study, "record_seal", full)
+    study = _study(tmp_path, _document(_ceiling(0.3)))
+    with pytest.raises(OSError, match="^no space left$"):
+        study.seal()
+    assert "standard deviation" not in caplog.text
+
+
+def test_a_seal_names_the_entry_written_before_the_warning(tmp_path: Path) -> None:
+    study = _study(tmp_path, _document(_ceiling(0.3)))
+    sealed = study.seal()
+    log = json.loads((tmp_path / UNBLINDING_LOG_NAME).read_text("utf-8"))
+    assert sealed.manifest is not None
+    digest = sealed.manifest.manifest_digest
+    assert [entry["manifest_digest"] for entry in log["seals"]] == [None, digest]
+    assert sealed.manifest.prior_unblinding_digest is not None
+    assert study.score(sealed).scorecard.rule_changes == ()
+
+
 def test_a_lowered_ceiling_and_a_removed_feature_are_said(tmp_path: Path) -> None:
     def both(body: dict[str, Any]) -> None:
         _two_features(body)
@@ -163,7 +229,8 @@ def test_unchanged_rules_leave_nothing_to_say(tmp_path: Path) -> None:
 
 
 def test_a_log_with_other_rules_than_the_study_is_refused(tmp_path: Path) -> None:
-    _study(tmp_path, _document(_ceiling(0.3))).seal()
+    # A ceiling above the noise, so that each seal gives one entry.
+    _study(tmp_path, _document(_ceiling(9.5))).seal()
     study = _study(tmp_path, _document())
     sealed = study.seal()
     path = tmp_path / UNBLINDING_LOG_NAME
@@ -185,6 +252,56 @@ def test_a_log_with_other_rules_than_the_study_is_refused(tmp_path: Path) -> Non
     as_before = first | {"manifest_digest": kept["manifest_digest"]}
     assert as_before["max_noise_sd"] != ceilings
     refused([first, as_before], "states other rules for this seal")
+
+
+def _without_own_entry(log: dict[str, Any]) -> None:
+    del log["seals"][-1]
+    log["openings"] = log["records"] = []
+
+
+def _without_changes(log: dict[str, Any]) -> None:
+    log["seals"][-1]["rule_changes"] = []
+
+
+def _with_earlier_rules(log: dict[str, Any]) -> None:
+    """Give the entry of the seal the rules of the first one, so nothing changed."""
+    first, last = log["seals"][0], log["seals"][-1]
+    log["seals"][-1] = first | {"manifest_digest": last["manifest_digest"]}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [None, "truncated", _without_own_entry, _without_changes, _with_earlier_rules],
+)
+def test_a_scorecard_built_on_a_refused_log_is_blocked_and_says_so(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None] | str | None
+) -> None:
+    result = _second_result(tmp_path, _ceiling(9.5), _ceiling(1.5))
+    path = tmp_path / UNBLINDING_LOG_NAME
+    text = path.read_text(encoding="utf-8")
+    if edit is None:
+        path.unlink()
+    elif isinstance(edit, str):
+        path.write_text(text[: len(text) // 2], encoding="utf-8")
+    else:
+        log = json.loads(text)
+        edit(log)
+        path.write_text(json.dumps(log), encoding="utf-8")
+    scorecard = build_scorecard(result.scorecard_inputs)
+    assert scorecard.verdict is ScorecardVerdict.BLOCKED
+    assert scorecard.quantities == () and scorecard.supported_claims == ()
+    assert any(re.search("unblinding.log", reason) for reason in scorecard.blockers)
+    assert scorecard.rule_changes is None
+    assert Scorecard.from_dict(scorecard.to_dict()) == scorecard
+    section = render_scorecard_markdown(scorecard).split(HEADING)[1]
+    assert "The record of rule changes could not be read" in section
+
+
+def test_a_scored_card_cannot_lack_the_record_of_changes(tmp_path: Path) -> None:
+    result = _second_result(tmp_path, _ceiling(1.5), _ceiling(1.5))
+    document = result.scorecard.to_dict() | {"rule_changes": None}
+    with pytest.raises(ContractError, match="nothing is scored"):
+        Scorecard.from_dict(document)
 
 
 # --- The records ---------------------------------------------------------------------

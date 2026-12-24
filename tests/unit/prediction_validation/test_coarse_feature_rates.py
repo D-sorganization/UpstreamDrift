@@ -193,6 +193,17 @@ def test_a_feature_that_only_follows_the_shaft_has_the_spread_of_the_shafts() ->
     assert _spread(wild, shots) == pytest.approx(plain, rel=0.05)
 
 
+def test_wild_shots_from_one_in_ten_on_widen_the_spread() -> None:
+    shots, _ = design(1)
+    values = _following_the_shaft(shots)
+    ids = sorted(values)
+    assert len(ids) == 432
+    chosen = np.random.default_rng(3).choice(ids, 60, replace=False)
+    wild = values | dict.fromkeys(chosen.tolist(), 0.9)
+    assert _spread(values, shots) == pytest.approx(0.0047, abs=0.0001)
+    assert _spread(wild, shots) == pytest.approx(0.224, abs=0.002)
+
+
 def test_one_value_over_all_shafts_has_no_spread() -> None:
     shots, _ = design(1)
     same = dict.fromkeys((shot.shot_id for shot in shots), 0.1 + 0.15)

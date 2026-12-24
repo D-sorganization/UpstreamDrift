@@ -10,7 +10,8 @@ commands are in the runbook (see References).
    noise ceiling or by a feature without a usable spread. It checks the condition of every
    shaft against its bench record, calibrates each golfer from the calibration shots
    and predicts every planned held-out target before any held-out value is read. It
-   adds an entry to the unblinding log, also when the quantities are blocked.
+   adds an entry to the unblinding log, and if a quantity is blocked it does so before
+   it shows the noise.
 2. `score_study` checks the seal and the unblinding log, writes an opening to the
    log, and only then calls the loader of the held-out data. It logs the reading and
    builds the scorecard.
@@ -56,7 +57,8 @@ same study, or of one that shares a raw export, records every difference from al
 earlier entries: a ceiling raised or lowered, a quantity or feature added or removed.
 Scoring computes the differences again and refuses a log that states others or has no
 entry of the seal. The scorecard holds them as `rule_changes`, and the report says them
-in sentences. They stop no claim and the study stays confirmatory, because no held-out
+in sentences. A scorecard built with a refused log is blocked, its `rule_changes` is
+null, and its report says that the record of them could not be read. They stop no claim and the study stays confirmatory, because no held-out
 value was read, but a ceiling that was raised must be taken to have bounded nothing
 (`test_sealed_rules.py`). An attempt in another directory, or a look at the noise with
 `noise-floor` before the first seal, leaves no trace.
@@ -278,8 +280,11 @@ has been scored.
   - a wrong value inside its plausible range that leaves the noise below the ceiling;
   - a noise ceiling that is a few times too large, such as an mph number registered as
     m/s;
-  - kinematics copied per shaft, one visit pasted into the other visit of its block, or
-    block means copied into the calibration file;
+  - kinematics copied per shaft, any held-out visit pasted into another, a copy with a
+    differing shot, or block means copied into the calibration file; the sign to look for
+    is a report that says the regression explains less than 10 % of the changes;
+  - wild feature values in one in ten calibration shots or more, which can widen the
+    range limit;
   - a cell copied within each shaft of the calibration file into more than nine of ten
     rows, a different one per shaft;
   - a look at the noise of the calibration data before the first seal;

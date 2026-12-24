@@ -152,8 +152,8 @@
       ]
     },
     "rule_changes": {
-      "type": "array",
-      "description": "What differs between the rules of this seal and those of earlier seals of the study in the same log, all after its calibration noise had been reported; empty on the other rungs.",
+      "type": ["array", "null"],
+      "description": "What differs between the rules of this seal and those of earlier seals of the study in the same log, all after its calibration noise had been reported; empty on the other rungs. Null if the record of them could not be read, in a blocked paired study only.",
       "items": {
         "$ref": "https://upstreamdrift.dev/schemas/prediction-sealing-v1.json#/$defs/ruleChange"
       }
@@ -375,6 +375,7 @@
             "maxProperties": 0
           },
           "rule_changes": {
+            "type": "array",
             "maxItems": 0
           }
         }
