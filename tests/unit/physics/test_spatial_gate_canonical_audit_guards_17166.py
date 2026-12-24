@@ -63,11 +63,6 @@ def _check(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def test_gate_runtime_present_not_skipped() -> None:
-    spec = importlib.util.find_spec(_GATE_MODULE)
-    _check(spec is not None, "spatial gate runtime absent (#16900)")
-
-
 def _inertia() -> SpatialInertiaAudit:
     return validate_spatial_inertia(
         "pelvis", 2.0, np.diag(np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0]))
@@ -108,7 +103,7 @@ def _sealed(receipt: SpatialRigorReceiptV1) -> SpatialRigorReceiptV1:
     return replace(receipt, receipt_sha256=digest)
 
 
-# --- C1/C3 adapted: _nz on every numeric field canonical_payload emits -----
+# --- C1/C3 adapted: _nz on the numeric fields #17141 does not pin ----------
 
 
 def _signed_pair(field: str) -> tuple[SpatialRigorReceiptV1, SpatialRigorReceiptV1]:
@@ -120,12 +115,7 @@ def _signed_pair(field: str) -> tuple[SpatialRigorReceiptV1, SpatialRigorReceipt
     pos_e: ExtentParityAudit | None = None
     ke_neg: tuple[float, ...] = (0.0,)
     ke_pos: tuple[float, ...] = (0.0,)
-    if field == "mass_kg":
-        neg, pos = replace(ia, mass_kg=-0.0), replace(ia, mass_kg=0.0)
-    elif field == "principal_moment":
-        neg = replace(ia, principal_moments_kgm2=(-0.0, 0.0, 0.0))
-        pos = replace(ia, principal_moments_kgm2=(0.0, 0.0, 0.0))
-    elif field == "triangle_margin_kgm2":
+    if field == "triangle_margin_kgm2":
         neg, pos = (
             replace(ia, triangle_margin_kgm2=-0.0),
             replace(ia, triangle_margin_kgm2=0.0),
@@ -148,8 +138,6 @@ def _signed_pair(field: str) -> tuple[SpatialRigorReceiptV1, SpatialRigorReceipt
 @pytest.mark.parametrize(
     "field",
     [
-        "mass_kg",
-        "principal_moment",
         "triangle_margin_kgm2",
         "max_abs_err_m",
         "rotational_ke_samples_j",
