@@ -549,10 +549,32 @@ def render_digest(digest: dict) -> str:
 
 
 _ELAPSED_SIGNALS = frozenset({"S1", "S2", "S5"})
+_CANONICAL_ELAPSED_THRESHOLDS = {
+    "S1": S1_THRESHOLD_HOURS,
+    "S5": S5_THRESHOLD_HOURS,
+}
+_VERIFY_REL_TOL = 1e-9
 
 
 def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _as_count(value: Any) -> int | None:
+    return value if _is_count(value) else None
+
+
+def _hours_match(claimed: float, recomputed: float) -> bool:
+    """Relative hour comparison scaled by the larger magnitude (never bare abs)."""
+    scale = max(abs(claimed), abs(recomputed), 1.0)
+    return abs(claimed - recomputed) <= _VERIFY_REL_TOL * scale
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> None:
@@ -560,35 +582,108 @@ def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> No
     state = row.get("state")
     age = row.get("age_hours")
     threshold = row.get("threshold_hours")
+    stamp = _parse_instant(row.get("last_progress_at"))
+    recomputed = None if stamp is None or clock is None else _age_hours(clock, stamp)
     if state == STATE_UNKNOWN:
         if age is not None:
             problems.append(f"{label}: unknown row carries fabricated age_hours")
+            return
+        if recomputed is not None and recomputed >= 0.0:
+            problems.append(
+                f"{label}: unknown state does not recompute from timestamps"
+            )
         return
     if state not in (STATE_STAGNANT, STATE_HEALTHY):
         problems.append(f"{label}: state must be stagnant, healthy, or unknown")
         return
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+    threshold_value = _finite_number(threshold)
+    if threshold_value is None:
         problems.append(f"{label}: threshold_hours must be a finite number")
         return
-    if not math.isfinite(float(threshold)) or float(threshold) <= 0.0:
+    if threshold_value <= 0.0:
         problems.append(f"{label}: threshold_hours must be positive and finite")
         return
-    stamp = _parse_instant(row.get("last_progress_at"))
-    if stamp is None or clock is None:
+    signal = row.get("signal")
+    canonical = (
+        _CANONICAL_ELAPSED_THRESHOLDS.get(signal) if isinstance(signal, str) else None
+    )
+    if canonical is not None and not _hours_match(threshold_value, canonical):
+        problems.append(
+            f"{label}: threshold_hours {threshold!r} does not match "
+            f"canonical {canonical!r}"
+        )
+        return
+    if stamp is None or clock is None or recomputed is None:
         problems.append(f"{label}: verdict row lacks a recomputable timestamp")
         return
-    recomputed = _age_hours(clock, stamp)
-    if isinstance(age, bool) or not isinstance(age, (int, float)):
+    if recomputed < 0.0:
+        problems.append(
+            f"{label}: future event must recompute as unknown, not {state!r}"
+        )
+        return
+    age_value = _finite_number(age)
+    if age_value is None:
         problems.append(f"{label}: age_hours must be a finite number")
         return
-    if not math.isfinite(float(age)) or not math.isclose(
-        float(age), recomputed, rel_tol=1e-9, abs_tol=1e-9
-    ):
+    if not _hours_match(age_value, recomputed):
         problems.append(
             f"{label}: age_hours {age!r} does not recompute from timestamps"
         )
         return
-    expected = STATE_STAGNANT if recomputed > float(threshold) else STATE_HEALTHY
+    expected = STATE_STAGNANT if recomputed > threshold_value else STATE_HEALTHY
+    if state != expected:
+        problems.append(
+            f"{label}: state {state!r} does not recompute (expected {expected!r})"
+        )
+
+
+def _verify_s3_row(row: dict, problems: list) -> None:
+    label = f"S3:{row.get('subject_id')}"
+    state = row.get("state")
+    metrics = row.get("metrics")
+    if not isinstance(metrics, dict):
+        problems.append(f"{label}: metrics must be a dict")
+        return
+    idle = _as_count(metrics.get("idle_slots"))
+    eligible = _as_count(metrics.get("eligible_issues"))
+    recomputable = idle is not None and eligible is not None
+    if state == STATE_UNKNOWN:
+        if recomputable:
+            problems.append(f"{label}: unknown state does not recompute from metrics")
+        return
+    if idle is None or eligible is None:
+        problems.append(
+            f"{label}: idle_slots and eligible_issues must be non-negative "
+            "ints (bool rejected)"
+        )
+        return
+    expected = STATE_STAGNANT if idle > 0 and eligible > 0 else STATE_HEALTHY
+    if state != expected:
+        problems.append(
+            f"{label}: state {state!r} does not recompute (expected {expected!r})"
+        )
+
+
+def _verify_s4_row(row: dict, problems: list) -> None:
+    label = f"S4:{row.get('subject_id')}"
+    state = row.get("state")
+    metrics = row.get("metrics")
+    if not isinstance(metrics, dict):
+        problems.append(f"{label}: metrics must be a dict")
+        return
+    inflow = _as_count(metrics.get("inflow"))
+    outflow = _as_count(metrics.get("outflow"))
+    recomputable = inflow is not None and outflow is not None
+    if state == STATE_UNKNOWN:
+        if recomputable:
+            problems.append(f"{label}: unknown state does not recompute from metrics")
+        return
+    if inflow is None or outflow is None:
+        problems.append(
+            f"{label}: inflow and outflow must be non-negative ints (bool rejected)"
+        )
+        return
+    expected = STATE_STAGNANT if inflow == 0 and outflow == 0 else STATE_HEALTHY
     if state != expected:
         problems.append(
             f"{label}: state {state!r} does not recompute (expected {expected!r})"
@@ -601,11 +696,13 @@ def verify_digest(digest: Any) -> list:
     An empty list means the digest is internally consistent: every
     elapsed-signal (S1/S2/S5) verdict recomputes from ``generated_at``,
     ``last_progress_at``, and ``threshold_hours`` (relative tolerance
-    1e-9), unknown rows carry no fabricated age, rows are sorted and
-    unique, and the summary counts re-derive from the rows. A forged
-    record — flipped state, invented age, NaN threshold, inflated
-    summary — yields discrepancy strings naming the subject instead of
-    being trusted. Preconditions: ``digest`` is a dict (else
+    1e-9, scaled by magnitude), S1/S5 thresholds match the canonical
+    constants, future events stay ``unknown``, S3/S4 verdicts recompute
+    from row metrics, unknown rows carry no fabricated age, rows are
+    sorted and unique, and the summary counts re-derive from the rows.
+    A forged record — flipped state, invented age, NaN threshold,
+    inflated summary, hidden stagnation — yields discrepancy strings
+    naming the subject instead of being trusted. Preconditions: ``digest`` is a dict (else
     ``StagnationDigestError``); all other malformed content is reported,
     never raised. The digest is not mutated.
     """
@@ -641,8 +738,13 @@ def verify_digest(digest: Any) -> list:
             counts[row["state"]] += 1
         else:
             problems.append(f"{key[0]}:{key[1]}: unknown state {row.get('state')!r}")
-        if row.get("signal") in _ELAPSED_SIGNALS:
+        signal = row.get("signal")
+        if signal in _ELAPSED_SIGNALS:
             _verify_elapsed_row(row, clock, problems)
+        elif signal == "S3":
+            _verify_s3_row(row, problems)
+        elif signal == "S4":
+            _verify_s4_row(row, problems)
     if keys != sorted(keys, key=lambda item: (str(item[0]), str(item[1]))):
         problems.append("signals are not sorted by (signal, subject_id)")
     summary = digest.get("summary")
