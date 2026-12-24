@@ -129,12 +129,9 @@ def _validated_streaks(streaks: Sequence[FailureStreak]) -> tuple[FailureStreak,
 
 
 _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
-_SCHEDULE_KEY = re.compile(r"^[ \t]*[\"']?schedule[\"']?[ \t]*:(?:[ \t].*)?$")
-_CRON_ENTRY = re.compile(r"^[ \t]*-[ \t]+[\"']?cron[\"']?[ \t]*:")
-_FLOW_SCHEDULE = re.compile(r"[\"']?schedule[\"']?[ \t]*:")
-_FLOW_SCHEDULE_CRON = re.compile(
-    r"[\"']?schedule[\"']?[ \t]*:.*[\"']?cron[\"']?[ \t]*:"
-)
+# A key opens a line or follows a block-item dash / flow-collection punctuation.
+_SCHEDULE_KEY = re.compile(r"(?:^|[{,])[ \t]*[\"']?schedule[\"']?[ \t]*:")
+_CRON_KEY = re.compile(r"(?:^|[-{\[,])[ \t]*[\"']?cron[\"']?[ \t]*:")
 _COMMENT_LINE = re.compile(r"^[ \t]*#")
 _WORKFLOW_SUFFIXES = (".yml", ".yaml")
 _LANE_NAME_FORBIDDEN = frozenset({"/", "\\", " ", "\t"})
@@ -240,13 +237,9 @@ def scheduled_workflow_names(workflows_dir: Path = DEFAULT_WORKFLOWS_DIR) -> lis
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
             if not _COMMENT_LINE.match(line)
         ]
-        has_schedule = any(
-            _SCHEDULE_KEY.match(line) or _FLOW_SCHEDULE.search(line) for line in lines
-        )
-        has_cron = any(_CRON_ENTRY.match(line) for line in lines) or any(
-            _FLOW_SCHEDULE_CRON.search(line) for line in lines
-        )
-        if has_schedule and has_cron:
+        if any(_SCHEDULE_KEY.search(line) for line in lines) and any(
+            _CRON_KEY.search(line) for line in lines
+        ):
             names.append(path.name)
     return names
 

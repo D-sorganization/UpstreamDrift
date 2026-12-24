@@ -780,6 +780,9 @@ def test_forged_sweep_verdict_is_rejected_by_the_status_document() -> None:
         'on:\n  "schedule":\n    - cron: "0 0 * * *"\njobs: {}\n',
         "on:\n  'schedule':\n    - \"cron\": '0 0 * * *'\njobs: {}\n",
         'on:\n  schedule:\n  - cron: "0 0 * * *"\njobs: {}\n',
+        'on:\n  schedule:\n    - {cron: "0 0 * * *"}\njobs: {}\n',
+        'on:\n  schedule: [\n    {cron: "0 0 * * *"}\n  ]\njobs: {}\n',
+        'on:\n  schedule:\n    -\n      cron: "0 0 * * *"\njobs: {}\n',
     ],
 )
 def test_scheduled_workflow_names_detect_valid_yaml_shapes(
@@ -796,6 +799,7 @@ def test_scheduled_workflow_names_detect_valid_yaml_shapes(
         "on:\n  schedule:\njobs: {}\n",
         'on:\n  workflow_dispatch:\n    - cron: "0 0 * * *"\njobs: {}\n',
         '# schedule:\n#   - cron: "0 0 * * *"\non:\n  push:\njobs: {}\n',
+        'on:\n  reschedule:\n    - cron: "0 0 * * *"\njobs: {}\n',
     ],
 )
 def test_scheduled_workflow_names_need_a_real_schedule_and_cron(
