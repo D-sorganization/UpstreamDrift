@@ -51,7 +51,10 @@ def mm():
 
 def test_synthesize_returns_validated_clubtarget(mm) -> None:
     """One real synthesis trip with zero theta produces a valid target."""
-    n_joints = 25  # nominal; harness will resolve from URDF anyway
+    # The URDF's actual nv, not a nominal count: the simulator validates
+    # theta against model.nv, so a hardcoded 25 fails every heavy run
+    # now that the model carries more joints (#16701).
+    n_joints = mm.resolve_n_joints(mm.RecoveryHarnessOptions())
     theta = np.zeros(n_joints * mm.COEFFS_PER_JOINT)
     target = mm.synthesize_target_from_coefficients(theta)
     # ClubTarget construction validates the canonical schema; reaching
@@ -71,7 +74,7 @@ def test_synthesize_returns_validated_clubtarget(mm) -> None:
 
 def test_synthesize_distinct_theta_distinct_sha(mm) -> None:
     """Provenance hash discriminates different theta vectors."""
-    n = 25 * mm.COEFFS_PER_JOINT
+    n = mm.resolve_n_joints(mm.RecoveryHarnessOptions()) * mm.COEFFS_PER_JOINT
     theta_a = np.zeros(n)
     theta_b = np.zeros(n)
     theta_b[0] = 1e-3
@@ -106,7 +109,7 @@ def test_recovery_harness_runs_with_identity_stub(mm) -> None:
     Uses an identity optimiser (perfect recovery) so we exercise every
     branch of the harness without depending on PIN-FIT-DRIVER.
     """
-    n_joints = 25
+    n_joints = mm.resolve_n_joints(mm.RecoveryHarnessOptions())
     rng = np.random.default_rng(0)
 
     truths: list[np.ndarray] = []
