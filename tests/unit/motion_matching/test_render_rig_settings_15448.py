@@ -85,7 +85,13 @@ def test_from_scene_lighting_bridges_existing_settings() -> None:
     assert b.shadow.shadowsize_texels == sl.shadowsize
     assert b.shadow.shadowclip_extents == pytest.approx(sl.shadowclip)
     assert b.shadow.offsamples == sl.offsamples
-    assert b.lighting_ratios.key_to_fill_ratio == pytest.approx(3.0)
+    declared = rig.load_render_rig_settings().lighting_ratios
+    assert b.lighting_ratios.key_to_fill_ratio == pytest.approx(
+        declared.key_to_fill_ratio, abs=5e-4
+    )
+    assert b.lighting_ratios.key_to_rim_ratio == pytest.approx(
+        declared.key_to_rim_ratio, abs=5e-4
+    )
     want_clip = sl.acceptance["max_clipped_share"]
     assert b.reference_calibration.max_clipped_share == pytest.approx(want_clip)
 

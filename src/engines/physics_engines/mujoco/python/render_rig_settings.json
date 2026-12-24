@@ -2,12 +2,12 @@
   "schema_version": "render-rig-v2",
   "provenance": {
     "source": "scene_lighting.json + showpiece_lighting_settings.json",
-    "calibrated_on": "2026-12-11",
+    "calibrated_on": "2026-12-23",
     "reference_fixture_id": "showpiece_v2_studio_impact_still",
     "notes": "Versioned render rig settings and calibrated qualification (#15448; follow-up to #15383 / #15392). Luminance and contrast anchors are measured from the committed EGL render of showpiece_v2_studio_impact_still pinned under reference_fixture_path.",
     "calibration_status": "fixture_derived",
     "reference_fixture_path": "tests/fixtures/render_rig/showpiece_v2_studio_impact_still.png",
-    "reference_fixture_sha256": "b0c21aa03c670d9906e8016dbabbcf14a0f2d00fb5004ef8a0ca5543e36e95d5"
+    "reference_fixture_sha256": "618349b095aeed40a7d32fe2b5c270180c95621fecb85c7c29c93a1761b1349a"
   },
   "units": {
     "length": "m",
@@ -28,8 +28,8 @@
     "default_distance_m": 2.2
   },
   "lighting_ratios": {
-    "key_to_fill_ratio": 3.0,
-    "key_to_rim_ratio": 2.4,
+    "key_to_fill_ratio": 2.162,
+    "key_to_rim_ratio": 2.035,
     "min_key_to_fill_ratio": 1.5,
     "max_key_to_fill_ratio": 6.0,
     "min_key_to_rim_ratio": 1.2,
@@ -42,10 +42,10 @@
     "offsamples": 8
   },
   "reference_calibration": {
-    "reference_white_luma": 207.15,
-    "reference_mid_gray_luma": 50.32,
-    "reference_skin_target_luma": 168.05,
-    "reference_contrast_spread": 153.63,
+    "reference_white_luma": 192.59,
+    "reference_mid_gray_luma": 47.67,
+    "reference_skin_target_luma": 155.1,
+    "reference_contrast_spread": 144.86,
     "min_skin_luma_fraction_of_reference": 0.55,
     "min_contrast_fraction_of_reference": 0.4,
     "max_clipped_share": 0.03,

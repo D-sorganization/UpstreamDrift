@@ -32,6 +32,8 @@ def _spec_bytes() -> bytes:
 class _FakeRenderer:
     """Renderer stub: no offscreen GL needed, records frames drawn."""
 
+    scene = None  # no mjvScene; normal polishing is patched out
+
     def __init__(self, model: Any, height: int, width: int) -> None:
         self.calls = 0
 
@@ -47,7 +49,7 @@ def _patch_playback_rendering(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
     import imageio
     import mujoco
 
-    from src.engines.physics_engines.mujoco.python import full_body_mjcf
+    from src.engines.physics_engines.mujoco.python import full_body_mjcf, visual_layer
 
     captured: dict[str, Any] = {}
     monkeypatch.setattr(
@@ -56,6 +58,8 @@ def _patch_playback_rendering(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
         lambda spec_bytes, visual=False: (_HINGE_XML, {}),
     )
     monkeypatch.setattr(mujoco, "Renderer", _FakeRenderer)
+    # The stub has no mjvScene, so there are no render normals to polish.
+    monkeypatch.setattr(visual_layer, "polish_skin_normals", lambda model, scene: None)
 
     def fake_mimsave(path: Path, frames: list, **kwargs: Any) -> None:
         captured["frames"] = frames
