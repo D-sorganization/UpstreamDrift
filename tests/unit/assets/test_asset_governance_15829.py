@@ -66,6 +66,8 @@ def _load_one(tmp_path: Path, **overrides: object):
 def test_shipped_manifest_is_valid_and_empty() -> None:
     fetch = _load()
     assert fetch.load_manifest(MANIFEST) == []
+    assert fetch.verify_tree(MANIFEST) == 0
+    fetch.verify_public(REPO / "ui" / "public")
     assert fetch.find_size_violations(REPO / "ui" / "assets") == []
 
 
@@ -197,3 +199,23 @@ def test_manifest_checked_on_every_asset_commit() -> None:
         for repo in config["repos"]
         for hook in repo["hooks"]
     )
+
+
+def test_public_tree_pins_legacy_and_rejects_new_heavy_files(tmp_path: Path) -> None:
+    fetch = _load()
+    pins = {"a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())}
+    with pytest.raises(ValueError, match="missing legacy"):
+        fetch.verify_public(tmp_path, pins)
+    legacy = tmp_path / "a.hdr"
+    legacy.write_bytes(PAYLOAD)
+    fetch.verify_public(tmp_path, pins)
+    legacy.write_bytes(PAYLOAD[::-1])
+    with pytest.raises(ValueError, match="mismatch"):
+        fetch.verify_public(tmp_path, pins)
+    legacy.write_bytes(PAYLOAD)
+    for name, payload in (("b.glb", b"x"), ("big.bin", b"x" * (512 * 1024 + 1))):
+        extra = tmp_path / name
+        extra.write_bytes(payload)
+        with pytest.raises(ValueError, match="unregistered"):
+            fetch.verify_public(tmp_path, pins)
+        extra.unlink()

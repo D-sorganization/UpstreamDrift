@@ -33,6 +33,16 @@ HEAVY_SUFFIXES = frozenset({".glb", ".gltf", ".hdr", ".hdri", ".blend", ".ktx2"}
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
+# Served files that predate the manifest, relative to ``ui/public``. This list
+# is closed: new heavy assets must be manifest entries with external storage.
+# Provenance and CC0 receipt: docs/installation/offline-scene-environment.md.
+LEGACY_PUBLIC_ASSETS = {
+    "hdr/studio_small_03_1k.hdr": (
+        1_686_299,
+        "30933d55e45f0795daf49f3cbefbe0e5ebcb821ee04fb0a2818c02ffc3938817",
+    ),
+}
+
 Fetcher = Callable[[str], bytes]
 
 
@@ -237,9 +247,39 @@ def verify_tree(manifest: Path) -> int:
     return len(entries)
 
 
+def verify_public(
+    root: Path,
+    pins: dict[str, tuple[int, str]] = LEGACY_PUBLIC_ASSETS,
+) -> None:
+    """Pin legacy served assets and reject any other heavy or oversize file."""
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError(f"missing or symlinked public directory: {root}")
+    missing = set(pins)
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"symlinked public asset: {path}")
+        if path.is_dir():
+            continue
+        name = path.relative_to(root).as_posix()
+        if name in pins:
+            size, digest = pins[name]
+            if path.stat().st_size != size or sha256_file(path) != digest:
+                raise ValueError(f"legacy asset {name}: size or sha256 mismatch")
+            missing.discard(name)
+        elif (
+            path.suffix.lower() in HEAVY_SUFFIXES
+            or path.stat().st_size > MAX_ASSET_BYTES
+        ):
+            raise ValueError(f"unregistered heavy public asset: {path}")
+    if missing:
+        raise ValueError(f"missing legacy assets: {sorted(missing)}")
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     try:
         count = verify_tree(Path(args.manifest))
+        if args.public_root:
+            verify_public(Path(args.public_root))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         logger.error("manifest invalid: %s", exc)
         return 1
@@ -272,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     verify = sub.add_parser("verify", help="validate a manifest")
     verify.add_argument("--manifest", required=True)
+    verify.add_argument("--public-root", help="also check served public files")
     verify.set_defaults(func=_cmd_verify)
     check = sub.add_parser("check-size", help="enforce the 512 KB guard")
     check.add_argument("--root", required=True)

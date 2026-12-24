@@ -31,7 +31,7 @@ python tools/assets/fetch.py fetch --manifest ui/assets/manifest.json --id <asse
 `check-size` is the pre-commit guard; `verify` validates the manifest:
 
 ```powershell
-python tools/assets/fetch.py verify --manifest ui/assets/manifest.json
+python tools/assets/fetch.py verify --manifest ui/assets/manifest.json --public-root ui/public
 python tools/assets/fetch.py check-size --root ui/assets
 ```
 
@@ -49,4 +49,15 @@ The pre-commit manifest check also runs on deletions. Every file except
 `manifest.json` and this top-level `README.md` must match exactly one
 `git` entry by relative POSIX path, size and digest. Symlinks, case collisions
 and local copies of external assets fail verification. An empty list is
-valid while all lighting and surface data are generated at runtime.
+valid while no manifest-governed assets ship.
+
+## Legacy Served Asset
+
+`ui/public/hdr/studio_small_03_1k.hdr` (CC0, 1.6 MB) predates this manifest and
+is served from Git so lighting works offline. `LEGACY_PUBLIC_ASSETS` in
+`fetch.py` pins its size and SHA-256; its
+[provenance](../../docs/installation/offline-scene-environment.md) records the
+licence. `verify --public-root ui/public` rejects any other heavy-format or
+over-512 KB file under `ui/public/`. Do not add entries to that list. If the HDR
+fails to load, the scene uses fallback lights, logs a warning and sets
+`data-scene-environment="fallback"` on the document element.
