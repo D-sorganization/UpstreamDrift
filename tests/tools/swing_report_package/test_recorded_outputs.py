@@ -69,14 +69,15 @@ def _button_states(window: SwingReportWindow) -> dict[str, bool]:
 
 
 def _choose_recorded_run(window: SwingReportWindow) -> None:
-    """A choice whose command line needs ``--add`` and ``--drop`` flags."""
+    """Tick one item outside the package and untick one in it (add and drop)."""
     window.package.setCurrentText("midhands")
-    first = window.items.item(0)
-    last = window.items.item(window.items.count() - 1)
-    assert first is not None and last is not None
-    for row in (first, last):
-        ticked = row.checkState() == Qt.CheckState.Checked
-        row.setCheckState(Qt.CheckState.Unchecked if ticked else Qt.CheckState.Checked)
+    for name, state in (
+        ("case_ztcf", Qt.CheckState.Checked),
+        ("midhands_phase_sheet", Qt.CheckState.Unchecked),
+    ):
+        (row,) = window.items.findItems(f": {name}]", Qt.MatchFlag.MatchEndsWith)
+        assert row.checkState() != state, f"{name} already is {state}"
+        row.setCheckState(state)
 
 
 def record_window() -> dict[str, Any]:
