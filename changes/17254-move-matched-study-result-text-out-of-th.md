@@ -1,4 +1,4 @@
 ---
 issue: 17254
-summary: "Move the matched-study scoring formatters into headless matched_result_text (the _completed text half follows)"
+summary: "Move matched-study result text out of the PyQt6 window into headless matched_result_text"
 ---
