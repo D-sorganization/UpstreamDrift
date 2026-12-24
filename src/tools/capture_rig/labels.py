@@ -11,7 +11,17 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QSize, Qt
 from PyQt6.QtGui import QFontMetrics, QHelpEvent, QResizeEvent
-from PyQt6.QtWidgets import QLabel, QPushButton, QSizePolicy, QToolTip, QWidget
+from PyQt6.QtWidgets import (
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QToolTip,
+    QWidget,
+)
+
+_WIDE_LABEL_PX = 1000
 
 
 class ElidedLabel(QLabel):
@@ -75,6 +85,8 @@ class ElidedButton(QPushButton):
         super().__init__(text, parent)
         self.full_text = text
         self.setAccessibleName(text)
+        # A push button's own policy makes its preferred width a minimum.
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
     def hover_text(self) -> str:
         """The tooltip, opening with the whole label while it is shortened."""
@@ -91,14 +103,25 @@ class ElidedButton(QPushButton):
         return super().event(e)
 
     def _frame(self) -> int:
-        """Width the style adds around the text."""
-        drawn = self.fontMetrics().horizontalAdvance(self.text())
-        return super().sizeHint().width() - drawn
+        """Width the style adds around the text.
+
+        Asked for a wide label, not the one on show: a style gives a short or
+        empty button a minimum width, which is not frame.
+        """
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        style = self.style()
+        if style is None:
+            return 0
+        probe = QSize(_WIDE_LABEL_PX, self.fontMetrics().height())
+        kind = QStyle.ContentsType.CT_PushButton
+        padded = style.sizeFromContents(kind, option, probe, self)
+        return padded.width() - _WIDE_LABEL_PX
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
         """Room for the whole label, so a shortened button can grow back."""
         whole = self.fontMetrics().horizontalAdvance(self.full_text)
-        return QSize(self._frame() + whole, super().sizeHint().height())
+        return QSize(self._frame() + whole + 1, super().sizeHint().height())  # rounding
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
         """Zero width: the label shortens instead."""

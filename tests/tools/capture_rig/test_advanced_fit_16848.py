@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -12,12 +14,14 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
-from PyQt6.QtCore import QRect, QSettings  # noqa: E402
-from PyQt6.QtGui import QColor, QFont  # noqa: E402
+from PyQt6.QtCore import QEvent, QPoint, QRect, QSettings  # noqa: E402
+from PyQt6.QtGui import QColor, QFont, QHelpEvent  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -32,10 +36,11 @@ from pytestqt.qtbot import QtBot  # noqa: E402
 from src.shared.python.theme.colors import BUILTIN_THEMES  # noqa: E402
 from src.shared.python.theme.typography import Sizes, Weights, get_qfont  # noqa: E402
 from src.shared.python.theme.palette import get_current_colors  # noqa: E402
-from src.tools.capture_rig import simple_panel, step_rail, styling, workflow  # noqa: E402
+from src.tools.capture_rig import labels, simple_panel, step_rail, styling, workflow  # noqa: E402
 from src.tools.capture_rig.flow_layout import FlowLayout  # noqa: E402
 from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.labels import ElidedButton  # noqa: E402
+from src.tools.capture_rig.overlay_box import VariantOverlayBox  # noqa: E402
 from src.tools.capture_rig.simple_panel import Mode  # noqa: E402
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
@@ -45,9 +50,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
 
 
 @pytest.fixture
-def themed(qtbot: QtBot) -> Iterator[QWidget]:
+def themed(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> Iterator[QWidget]:
     """A themed window, putting the operator's theme back afterwards."""
     manager = styling.theme_manager()
+    # Windows of earlier tests are deleted, which the shared manager cannot tell.
+    monkeypatch.setattr(manager, "_registered_windows", [])
     before = manager.get_current_theme_name()
     root = QWidget()
     qtbot.addWidget(root)
@@ -232,3 +239,125 @@ def test_changing_step_leaves_no_old_buttons_behind(
         rig.rail.select_step(step.key)
     qtbot.wait(50)
     assert len(rig.rail.findChildren(QPushButton)) == before
+
+
+# -- review follow-ups -----------------------------------------------------------
+
+
+def test_a_buttons_size_does_not_depend_on_how_short_it_is(qtbot: QtBot) -> None:
+    """Qt gives an empty button a floor, which must not count as its frame."""
+    button = ElidedButton("Check Camera Assignments")
+    qtbot.addWidget(button)
+    button.show()
+    button.resize(600, 30)
+    frame, hint = button._frame(), button.sizeHint()
+    button.resize(0, 30)
+    button.resizeEvent(None)
+    assert button.text() != button.full_text
+    assert button._frame() == frame
+    assert button.sizeHint() == hint
+    button.resize(hint.width(), 30)
+    assert button.text() == button.full_text
+
+
+def test_hovering_a_shortened_button_shows_its_whole_name(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(
+        labels.QToolTip, "showText", lambda _pos, text, _widget: shown.append(text)
+    )
+    button = ElidedButton("Check Camera Assignments")
+    qtbot.addWidget(button)
+    button.setToolTip("Checks the plan.")
+    button.show()
+    button.resize(60, 30)
+    hover = QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), QPoint(5, 5))
+    assert button.event(hover)
+    assert shown == ["Check Camera Assignments\nChecks the plan."]
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+def test_a_decimal_box_shows_its_arrows_too(themed: QWidget, theme: str) -> None:
+    """Playback's speed and confidence are decimal boxes."""
+    styling.theme_manager().change_theme(theme)
+    spin = QDoubleSpinBox(themed)
+    spin.resize(100, 30)
+    themed.show()
+    for control in (
+        QStyle.SubControl.SC_SpinBoxUp,
+        QStyle.SubControl.SC_SpinBoxDown,
+    ):
+        assert 6 <= _ink(spin, _spin_button(spin, control).adjusted(3, 2, -3, -2)) <= 40
+
+
+def test_applying_the_theme_again_adds_nothing(themed: QWidget) -> None:
+    count = len(themed.children())
+    styling.apply_theme(themed)
+    assert len(themed.children()) == count
+    assert themed.styleSheet().count(styling.control_arrows_style()) == 1
+
+
+def test_a_widget_can_be_inserted_at_either_end_but_not_beyond(qtbot: QtBot) -> None:
+    host = QWidget()
+    qtbot.addWidget(host)
+    flow = FlowLayout(host)
+    first, middle, last = QCheckBox("a"), QCheckBox("b"), QCheckBox("c")
+    flow.insert_widget(0, middle)
+    flow.insert_widget(0, first)
+    flow.insert_widget(2, last)
+    items = [flow.itemAt(i) for i in range(flow.count())]
+    assert [i.widget() for i in items if i is not None] == [first, middle, last]
+    for index in (-1, 4):
+        with pytest.raises((ValueError, AssertionError)):
+            flow.insert_widget(index, QCheckBox("x", host))
+    assert flow.count() == 3
+
+
+def test_model_overlay_options_wrap_with_the_variants_first(qtbot: QtBot) -> None:
+    box = VariantOverlayBox()
+    qtbot.addWidget(box)
+    variants = [
+        SimpleNamespace(
+            name=n, label=n.title(), has_reconstruction=True, has_model_fit=False
+        )
+        for n in ("raw", "smoothed")
+    ]
+    box.load(cast(Any, SimpleNamespace(root=Path("s"), variants=variants)))
+    box.resize(1200, 60)
+    box.show()
+    checks = sorted(box.findChildren(QCheckBox), key=lambda c: c.x())
+    assert [c.text() for c in checks[:3]] == ["Raw", "Smoothed", "Joint torques"]
+    assert len({c.y() for c in checks}) == 1
+    box.resize(260, 200)
+    qtbot.wait(20)
+    assert len({c.y() for c in checks}) > 1
+    assert max(c.geometry().right() for c in checks) <= 260
+
+
+def test_playbacks_labels_stay_beside_their_controls_when_narrow(
+    rig: CaptureRigWidget, qtbot: QtBot
+) -> None:
+    panel = rig.playback
+    panel.setParent(None)
+    panel.resize(330, 700)
+    panel.show()
+    qtbot.wait(20)
+    controls = (
+        panel.view_combo,
+        panel.set_combo,
+        panel.confidence_spin,
+        panel.speed_spin,
+    )
+    tops = set()
+    for control in controls:
+        pair = control.parentWidget()
+        assert pair is not None and pair is not panel
+        label = pair.findChild(QLabel)
+        assert label is not None and label.text()
+        assert label.geometry().right() < control.x()
+        assert pair.geometry().right() <= panel.width()
+        tops.add(pair.y())
+    assert len(tops) >= 3
+    panel.close()
+    panel.deleteLater()

@@ -45,8 +45,10 @@ class FlowLayout(QLayout):
         self._next_starts_line = False
 
     def insert_widget(self, index: int, widget: QWidget) -> None:
-        """Place ``widget`` before the item at ``index``, on that item's row.
+        """Place ``widget`` before the item at ``index``.
 
+        It never opens a row itself. Before an item that does, it therefore
+        ends the row above, and that item still opens its own.
         Precondition: ``0 <= index <= count()``.
         """
         require(0 <= index <= self.count(), "index out of range", index)

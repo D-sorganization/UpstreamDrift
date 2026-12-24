@@ -233,7 +233,7 @@ def apply_theme(root: QWidget) -> None:
     """Put the generated stylesheet on ``root`` and keep it updated on theme change."""
     require(root is not None, "root widget is required")
     theme_manager().apply_theme_to_window(root)
-    _ArrowStyler(root).apply()
+    (root.findChild(_ArrowStyler) or _ArrowStyler(root)).apply()
 
 
 class _ArrowStyler(QObject):
