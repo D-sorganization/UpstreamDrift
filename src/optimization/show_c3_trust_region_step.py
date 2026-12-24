@@ -451,6 +451,74 @@ def _metrics(vec: np.ndarray) -> ImpactMetrics:
     return ImpactMetrics(float(vec[0]), float(vec[1]), float(vec[2]), float(vec[3]))
 
 
+@dataclass(frozen=True, slots=True)
+class _ReducedPlant:
+    """Linear reduced plant: delivery = drift (ZTCF) + matrix @ theta (ZVCF)."""
+
+    matrix: np.ndarray
+    drift: np.ndarray
+    target_vec: np.ndarray
+
+    def rollout(self, th: np.ndarray) -> np.ndarray:
+        return self.drift + self.matrix @ th
+
+    def objective(self, th: np.ndarray) -> float:
+        resid = self.rollout(th) - self.target_vec
+        return 0.5 * float(resid @ resid)
+
+
+def _solve_reduced(
+    theta: np.ndarray,
+    lo: np.ndarray,
+    hi: np.ndarray,
+    target: ImpactTargetSpec,
+    cfg: TrustRegionConfig,
+    plant: _ReducedPlant,
+    max_iter: int,
+    radius: float,
+) -> tuple[np.ndarray, list[float], int, float]:
+    """Damped Gauss-Newton trust-region loop; history holds accepted objectives only."""
+    history: list[float] = [plant.objective(theta)]
+    iterations = 0
+    for _ in range(max_iter):
+        if check_impact_tolerances(_metrics(plant.rollout(theta)), target):
+            break
+        try:
+            delta = np.linalg.solve(
+                plant.matrix, -(plant.rollout(theta) - plant.target_vec)
+            )
+        except np.linalg.LinAlgError as exc:
+            raise ShowC3TrustRegionError("reduced plant is singular") from exc
+        preview, _, _ = apply_spline_torque_perturbation(
+            theta,
+            delta,
+            tau_min_nm=lo,
+            tau_max_nm=hi,
+            trust_radius_nm=radius,
+            binding_tol_nm=cfg.binding_tol_nm,
+        )
+        actual_obj = plant.objective(np.array(preview, copy=True))
+        pred_red = max(history[-1] - actual_obj, 1.0e-300)
+        step = evaluate_trust_region_step(
+            theta,
+            history[-1],
+            actual_obj,
+            pred_red,
+            delta,
+            tau_min_nm=lo,
+            tau_max_nm=hi,
+            trust_radius_nm=radius,
+            config=cfg,
+        )
+        iterations += 1
+        radius = step.next_radius_nm
+        if step.accepted:
+            theta = np.array(step.next_theta_nm, copy=True)
+            theta.flags.writeable = True
+            history.append(float(step.next_obj))
+    return theta, history, iterations, radius
+
+
 def run_reduced_model_determinism_gate(
     theta0_nm: object,
     *,
@@ -489,59 +557,19 @@ def run_reduced_model_determinism_gate(
         ],
         dtype=np.float64,
     )
-    plant = plant + 0.01 * rng.standard_normal((4, 4))
+    matrix = plant + 0.01 * rng.standard_normal((4, 4))
     target_vec = np.array(
         [target.face_deg, target.path_deg, target.aoa_deg, target.matched_speed_mps],
         dtype=np.float64,
     )
     drift = target_vec + np.array([2.0, -3.0, 1.5, -2.5], dtype=np.float64)
-
-    def rollout(th: np.ndarray) -> np.ndarray:
-        return drift + plant @ th
-
-    def objective(th: np.ndarray) -> float:
-        resid = rollout(th) - target_vec
-        return 0.5 * float(resid @ resid)
-
-    history: list[float] = [objective(theta)]
-    iterations = 0
-    for _ in range(max_iter):
-        if check_impact_tolerances(_metrics(rollout(theta)), target):
-            break
-        try:
-            delta = np.linalg.solve(plant, -(rollout(theta) - target_vec))
-        except np.linalg.LinAlgError as exc:
-            raise ShowC3TrustRegionError("reduced plant is singular") from exc
-        preview, _, _ = apply_spline_torque_perturbation(
-            theta,
-            delta,
-            tau_min_nm=lo,
-            tau_max_nm=hi,
-            trust_radius_nm=radius,
-            binding_tol_nm=cfg.binding_tol_nm,
-        )
-        actual_obj = objective(np.array(preview, copy=True))
-        pred_red = max(history[-1] - actual_obj, 1.0e-300)
-        step = evaluate_trust_region_step(
-            theta,
-            history[-1],
-            actual_obj,
-            pred_red,
-            delta,
-            tau_min_nm=lo,
-            tau_max_nm=hi,
-            trust_radius_nm=radius,
-            config=cfg,
-        )
-        iterations += 1
-        radius = step.next_radius_nm
-        if step.accepted:
-            theta = np.array(step.next_theta_nm, copy=True)
-            theta.flags.writeable = True
-            history.append(float(step.next_obj))
-    impact = _metrics(rollout(theta))
+    reduced = _ReducedPlant(matrix=matrix, drift=drift, target_vec=target_vec)
+    theta, history, iterations, radius = _solve_reduced(
+        theta, lo, hi, target, cfg, reduced, max_iter, radius
+    )
+    impact = _metrics(reduced.rollout(theta))
     targets_met = check_impact_tolerances(impact, target)
-    closure = float(np.max(np.abs((drift + plant @ theta) - rollout(theta))))
+    closure = float(np.max(np.abs((drift + matrix @ theta) - reduced.rollout(theta))))
     _, _, binding = apply_spline_torque_perturbation(
         theta,
         np.zeros(4, dtype=np.float64),
