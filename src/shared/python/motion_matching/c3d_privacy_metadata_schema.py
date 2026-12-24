@@ -1064,6 +1064,26 @@ def sanitize_and_normalize_c3d_metadata(
     return _sanitize_request(_resolve_request(request, overrides))
 
 
+def _trial_identifier(trial_id: object, trial_tag: object) -> str | None:
+    """Return the trial identifier, preferring ``trial_tag`` over ``trial_id``.
+
+    Raise unless each is a string or ``None`` and, when both are given, they agree.
+    """
+    if trial_id is not None and not isinstance(trial_id, str):
+        raise C3DMetadataTypeError("trial_id must be a string or None", trial_id)
+    if trial_tag is not None and not isinstance(trial_tag, str):
+        raise C3DMetadataTypeError("trial_tag must be a string or None", trial_tag)
+    if (
+        trial_tag is not None
+        and trial_id is not None
+        and trial_tag.strip() != trial_id.strip()
+    ):
+        raise C3DMetadataContractError(
+            "trial_tag and trial_id disagree", (trial_tag, trial_id)
+        )
+    return trial_tag if trial_tag is not None else trial_id
+
+
 def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
     """Validate one resolved request and build the sealed record."""
     raw_subject_token = request.raw_subject_token
@@ -1097,18 +1117,7 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             f"raw_subject_token must be at most {_MAX_SUBJECT_TOKEN_LEN} characters",
             len(raw_subject_token),
         )
-    if trial_id is not None and not isinstance(trial_id, str):
-        raise C3DMetadataTypeError("trial_id must be a string or None", trial_id)
-    if trial_tag is not None and not isinstance(trial_tag, str):
-        raise C3DMetadataTypeError("trial_tag must be a string or None", trial_tag)
-    if (
-        trial_tag is not None
-        and trial_id is not None
-        and trial_tag.strip() != trial_id.strip()
-    ):
-        raise C3DMetadataContractError(
-            "trial_tag and trial_id disagree", (trial_tag, trial_id)
-        )
+    raw_trial = _trial_identifier(trial_id, trial_tag)
     cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
     baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
     _check_cohort_baseline(cohort, baseline_key)
@@ -1132,7 +1141,6 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             hashlib.sha256,
         ).hexdigest()
     )
-    raw_trial = trial_tag if trial_tag is not None else trial_id
     if cohort == "cmu_subject_64":
         if raw_trial not in CMU_SUBJECT_64_TRIAL_IDS:
             raise C3DMetadataContractError(
