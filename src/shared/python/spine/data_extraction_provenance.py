@@ -106,6 +106,17 @@ _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 # ("Table-2", "Table -2", "Table - 2") carry no letter run and stay anchors.
 # The Unicode minus (U+2212) counts as a dash in the spaced forms too
 # ("table \u2212 tennis"); its spaced digit identifiers stay anchors.
+# The same compound reading applies to any spaced separator run - a
+# punctuation/underscore run after whitespace ("table _ tennis",
+# "table . tennis", "table \u2215 tennis") - and to a punctuation run
+# attached to the anchor word but spaced from the following word
+# ("table\u2215 tennis"), except that a following page token stays a
+# separator ("Table, p. 4", "Table, pp. 4-5") and a comma stays the
+# ordinary appositive separator it is in "Main text, model description".
+# A spaced digit run with
+# a letter run attached ("table 2tennis") is likewise a compound, while
+# a digit identifier with at most a single-letter panel suffix
+# ("Table 2", "Table 2a") stays an anchor.
 _COMPOUND_TAIL_RE = (
     r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
     r"|[^\w\s]*[-‐-―\u2212][^\w\s]*\s+"
@@ -114,6 +125,11 @@ _COMPOUND_TAIL_RE = (
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
     r"|\s*[^\w\s]*/[^\w\s]*\s*"
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+    r"|\s+(?:[^\w\s]|_)+\s*"
+    r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+    r"|[^\w\s,]+\s+(?!p{1,2}\.\s*\d|pages?\s+\d)"
+    r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+    r"|\s+\d+[^\W\d_]{2,}"
 )
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|figure|supplemental\s+table|supplement)"
