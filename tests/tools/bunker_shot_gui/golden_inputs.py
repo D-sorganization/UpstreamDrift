@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from src.shared.python.physics.rust_kernel import require_rust_kernel
 from src.tools.bunker_shot_gui.design import (
     SandCondition,
     SolverSetup,
@@ -25,7 +26,13 @@ GOLDEN = Path(__file__).with_name("workbench_display.json")
 
 
 def solve() -> tuple[WorkbenchComparison, DesignEvaluation]:
-    """Compute a real two-design comparison and a refused nominal shot."""
+    """Compute a real two-design comparison and a refused nominal shot.
+
+    Raises:
+        RuntimeError: if the Rust kernel is absent. The workbench would then
+            omit carry and ranking, which must not read as changed output.
+    """
+    require_rust_kernel()
     model = WorkbenchModel(
         SolverSetup(
             n_profile_points=12, n_stations=5, playability_points=2, target_carry_m=12.0
