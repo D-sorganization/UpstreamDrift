@@ -395,7 +395,8 @@ class VisitRecords:
         return tuple(matches[0] for matches in self.shots if matches)
 
 
-VisitKey = tuple[str, str, str]
+#: Block, shaft, visit to it within the block, quantity.
+VisitKey = tuple[str, str, int, str]
 
 
 def check_study_records(
@@ -408,7 +409,7 @@ def check_study_records(
     """Match the records of one role to the planned shots and the manifest.
 
     Returns:
-        Visits by ``(block id, shaft id, quantity)``.
+        Visits by ``(block id, shaft id, visit, quantity)``.
 
     Raises:
         SplitLeakError: If a record has the other role.
@@ -422,14 +423,14 @@ def check_study_records(
     planned = {
         shot: (block, shaft)
         for block in plan.blocks_of(role)
-        for shaft in block.shaft_sequence
-        for shot in block.shot_ids(shaft)
+        for shaft, visit in block.visits
+        for shot in block.shot_ids(shaft, visit)
     }
     warm_up = {
         shot
         for block in plan.blocks_of(role)
-        for shaft in block.shaft_sequence
-        for shot in block.warm_up_ids(shaft)
+        for shaft, visit in block.visits
+        for shot in block.warm_up_ids(shaft, visit)
     }
     quantities = preregistration.scored_quantities
     found: dict[tuple[str, str], list[OutcomeMeasurement]] = defaultdict(list)
@@ -459,16 +460,17 @@ def check_study_records(
         preregistration.kinematic_regression.features,
     )
     return {
-        (block.block_id, shaft, quantity): VisitRecords(
+        (block.block_id, shaft, visit, quantity): VisitRecords(
             block,
             shaft,
             quantity,
             tuple(
-                tuple(found.get((shot, quantity), ())) for shot in block.shot_ids(shaft)
+                tuple(found.get((shot, quantity), ()))
+                for shot in block.shot_ids(shaft, visit)
             ),
         )
         for block in plan.blocks_of(role)
-        for shaft in block.shaft_sequence
+        for shaft, visit in block.visits
         for quantity in quantities
     }
 
@@ -506,8 +508,8 @@ def check_data_manifest(
     shots = {
         shot
         for block in plan.blocks
-        for shaft in block.shaft_sequence
-        for shot in block.shot_ids(shaft)
+        for shaft, visit in block.visits
+        for shot in block.shot_ids(shaft, visit)
     }
     for item in manifest.exclusions:
         if item.rule not in registered:

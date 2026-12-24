@@ -21,6 +21,16 @@ def placeholder_digest(name: str) -> str:
     return hashlib.sha256(name.encode()).hexdigest()
 
 
+def repeat_sequence(fitted: Sequence[str], index: int) -> list[str]:
+    """Return R-R-C, C-R-R or R-C-R in turn, with ``fitted[0]`` as R."""
+    reference, *others = fitted
+    return [
+        [reference, reference, *others],
+        [*others, reference, reference],
+        [reference, *others, reference],
+    ][index % 3]
+
+
 def plan_document(
     preregistration_digest: str,
     quantities: Sequence[str],
@@ -40,7 +50,8 @@ def plan_document(
         quantities: Quantities the one instrument observes directly.
         shafts: Role by shaft id; the reference shaft first.
         scored_blocks: ``(golfer, block id)`` of each block on held-out shafts.
-        calibration_blocks: The same for blocks on every other shaft.
+        calibration_blocks: The same for blocks on every other shaft. Each visits
+            the reference shaft twice, first, last or around the other shafts.
         shots: Scored shots per visit.
         warm_up: Dropped shots per visit.
         protocol_id: Protocol of the cited document.
@@ -56,7 +67,10 @@ def plan_document(
         calibration_shaft=fitted[0],
     )
     sequences = [
-        *((*block, fitted) for block in calibration_blocks),
+        *(
+            (*block, repeat_sequence(fitted, index))
+            for index, block in enumerate(calibration_blocks)
+        ),
         *(
             (*block, list(order))
             for block, order in zip(scored_blocks, block_order(design), strict=True)

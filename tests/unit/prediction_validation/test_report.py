@@ -29,11 +29,13 @@ GATE_NAMES = (
     "Accuracy",
     "Beats No Change",
     "Beats Kinematic Regression",
+    "Beats Doubled Prediction",
     "Interval Coverage",
     "Interval Sharpness",
 )
 
 
+@pytest.mark.usefixtures("forged_plant_ledger")
 def test_passed_report() -> None:
     text = render_scorecard_markdown(card())
     assert "Overall verdict: **passed**." in text

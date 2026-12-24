@@ -195,7 +195,7 @@ def _undescribed(document: dict[str, Any]) -> None:
     [
         (put("preregistration_digest", value="1" * 64), "another pre-registration"),
         (put("protocol_id", value="other"), "another pre-registration"),
-        (_one_repeat_block, "min_repeat_blocks is 2, planned 0"),
+        (_one_repeat_block, "degrees_of_freedom is 2, planned 1"),
         (put("scored_shots_per_shaft", value=9), "min_scored_shots is 10, planned 9"),
         (_undescribed, "does not say how it reports"),
     ],
@@ -231,10 +231,11 @@ def test_the_draft_document_accepts_exactly_its_own_minimums() -> None:
     rung = rules.rungs["paired_study"]
     checks = study_plan(RULES).minimums(rules).checks
     required = {check.name: check.required for check in checks}
+    freedom = "min_null_change_degrees_of_freedom"
     assert required == {
         "min_units": rung.min_units,
         "min_clusters": rung.min_clusters,
-        "min_repeat_blocks": rules.paired_study.min_repeat_blocks,
+        freedom: getattr(rules.paired_study, freedom),
         "min_scored_shots": rules.paired_study.min_scored_shots,
     }
 

@@ -404,6 +404,18 @@
             "type": "number",
             "minimum": 0
           }
+        },
+        "degrees_of_freedom": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Given when repeatability_sd was estimated; it then covers the same quantities.",
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     },

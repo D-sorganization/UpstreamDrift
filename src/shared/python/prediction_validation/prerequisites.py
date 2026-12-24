@@ -3,16 +3,21 @@
 The readiness ledger of epic #17175 carries a ``prerequisites`` block naming the
 2026-12-22 audit findings that lie on the prediction path. A plant whose path
 crosses an unresolved finding must return ``blocked`` with no numbers, and the
-ledger may not read ``ready`` while any of them is open. The ``plant_findings``
-block says which findings lie on the path of each plant id, so that a plant object
-cannot leave one out. Both blocks are read here and nowhere else.
+ledger may not read ``ready`` while any of them is open. Three more blocks keep a
+plant object from leaving a finding out: ``plant_findings`` names the findings on the
+path of each plant id, ``stage_findings`` those of each model that a stage may run,
+whoever assembled the plant, and ``refused_plants`` the ids that can never support a
+physical claim, with the reason. All blocks are read here and nowhere else.
+
+What this cannot find out: a plant that misdeclares its own stages, or runs another
+model than its provenance names. Its receipts then name the wrong model too.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -21,11 +26,13 @@ from src.shared.python.prediction_validation.errors import PrerequisiteError
 __all__ = [
     "DEFAULT_LEDGER_PATH",
     "REQUIRED_FINDINGS",
+    "PlantRules",
     "Prerequisite",
     "blockers_for",
-    "load_plant_findings",
+    "load_plant_rules",
     "load_prerequisites",
     "open_findings",
+    "path_blockers",
     "plant_blockers",
     "validate_release_gate",
 ]
@@ -85,6 +92,28 @@ class Prerequisite:
 _ENTRY_KEYS = frozenset(field.name for field in fields(Prerequisite))
 
 
+@dataclass(frozen=True)
+class PlantRules:
+    """What the ledger says about plants and the models they run.
+
+    Attributes:
+        plant_findings: Audit findings on the path of each plant id, at least one.
+        stage_findings: Audit findings of each model id a stage may run.
+        refused_plants: Why a plant id can never support a physical claim.
+    """
+
+    plant_findings: Mapping[str, tuple[str, ...]]
+    stage_findings: Mapping[str, tuple[str, ...]]
+    refused_plants: Mapping[str, str]
+
+    def findings_of(self, plant_id: str, stage_models: Iterable[str]) -> list[str]:
+        """Return the findings of a plant id and of the models it runs."""
+        known = list(self.plant_findings.get(plant_id, ()))
+        for model in stage_models:
+            known += self.stage_findings.get(model, ())
+        return known
+
+
 def _text(value: object, name: str, context: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise PrerequisiteError(
@@ -142,23 +171,42 @@ def _parse_entry(raw: object) -> Prerequisite:
     return entry
 
 
-def _parse_plant_findings(document: object) -> dict[str, tuple[str, ...]]:
-    block = document.get("plant_findings") if isinstance(document, Mapping) else None
+def _object_block(document: object, name: str) -> Mapping[str, object]:
+    block = document.get(name) if isinstance(document, Mapping) else None
     if not isinstance(block, Mapping) or not block:
-        raise PrerequisiteError("ledger needs a non-empty 'plant_findings' object")
+        raise PrerequisiteError(f"ledger needs a non-empty {name!r} object")
+    for key in block:
+        _text(key, "key", name)
+    return block
+
+
+def _parse_findings(document: object, name: str) -> dict[str, tuple[str, ...]]:
     tracked = {entry.finding for entry in _parse_block(document)}
     parsed = {}
-    for plant_id, findings in block.items():
-        context = f"plant_findings {plant_id!r}"
-        _text(plant_id, "plant id", context)
-        if not isinstance(findings, list):
-            raise PrerequisiteError(f"{context}: needs a list, got {findings!r}")
+    for key, findings in _object_block(document, name).items():
+        context = f"{name} {key!r}"
+        if not isinstance(findings, list) or not findings:
+            raise PrerequisiteError(
+                f"{context}: needs a non-empty list, got {findings!r}"
+            )
         names = tuple(_text(item, "finding", context) for item in findings)
         unknown = sorted(set(names) - tracked)
         if unknown:
             raise PrerequisiteError(f"{context}: {unknown} are not in 'prerequisites'")
-        parsed[plant_id] = names
+        parsed[key] = names
     return parsed
+
+
+def _parse_plant_rules(document: object) -> PlantRules:
+    refused = {
+        plant: _text(reason, "reason", f"refused_plants {plant!r}")
+        for plant, reason in _object_block(document, "refused_plants").items()
+    }
+    plants = _parse_findings(document, "plant_findings")
+    both = sorted(set(plants) & set(refused))
+    if both:
+        raise PrerequisiteError(f"plants are both refused and mapped: {both}")
+    return PlantRules(plants, _parse_findings(document, "stage_findings"), refused)
 
 
 def _parse_block(document: object) -> tuple[Prerequisite, ...]:
@@ -188,17 +236,18 @@ def load_prerequisites(path: Path | None = None) -> tuple[Prerequisite, ...]:
     return _parse_block(_read_ledger(path))
 
 
-def load_plant_findings(path: Path | None = None) -> dict[str, tuple[str, ...]]:
-    """Load the audit findings on the path of each plant id.
+def load_plant_rules(path: Path | None = None) -> PlantRules:
+    """Load what the ledger says about plant ids and stage models.
 
     Args:
         path: Ledger location; defaults to :data:`DEFAULT_LEDGER_PATH`.
 
     Raises:
-        PrerequisiteError: If the file cannot be read, a block is malformed or a
-            plant names a finding the ledger does not track.
+        PrerequisiteError: If the file cannot be read, a block is malformed, a plant
+            has neither a finding nor a reason, or an entry names a finding the
+            ledger does not track.
     """
-    return _parse_plant_findings(_read_ledger(path))
+    return _parse_plant_rules(_read_ledger(path))
 
 
 def _read_ledger(path: Path | None) -> object:
@@ -246,34 +295,60 @@ def blockers_for(
     return tuple(blockers)
 
 
-def plant_blockers(plant_id: str, declared: Sequence[str]) -> tuple[str, ...]:
-    """Explain why a plant may not take part in a paired study.
+def path_blockers(
+    plant_id: str,
+    declared: Sequence[str],
+    stage_models: Iterable[str],
+    prerequisites: Sequence[Prerequisite] | None = None,
+) -> tuple[str, ...]:
+    """Explain which open findings lie on the path of a plant.
 
-    The committed ledger decides. What the plant object declares can add a finding,
-    for example for one configuration, and never removes one.
+    The findings come from the committed ledger, by plant id and by the model of
+    every stage. What the plant declares can add one and never removes one.
 
     Args:
         plant_id: Identifier of the plant.
         declared: The plant's own ``required_prerequisites``.
-
-    Returns:
-        One sentence per open or untracked finding, and one if the ledger does not
-        know the plant id: a renamed plant would otherwise lose its findings.
+        stage_models: ``model_id`` of every stage in the plant's provenance.
+        prerequisites: Findings with their status; ``None`` reads the committed
+            ledger. Which findings lie on the path always comes from the latter.
 
     Raises:
-        PrerequisiteError: If ``declared`` is a bare string, or the committed
-            ledger cannot be loaded.
+        PrerequisiteError: If ``declared`` or ``stage_models`` is a bare string, or
+            the committed ledger cannot be loaded.
     """
-    if isinstance(declared, str):
-        raise PrerequisiteError("declared must be a sequence of finding ids")
-    known = load_plant_findings()
-    unknown = (
-        ()
-        if plant_id in known
-        else (f"plant {plant_id!r} is not in the prerequisite ledger",)
-    )
-    required = dict.fromkeys((*known.get(plant_id, ()), *declared))
-    return (*unknown, *blockers_for(tuple(required)))
+    if isinstance(declared, str) or isinstance(stage_models, str):
+        raise PrerequisiteError("findings and stage models must be sequences of ids")
+    known = load_plant_rules().findings_of(plant_id, stage_models)
+    return blockers_for(tuple(dict.fromkeys((*known, *declared))), prerequisites)
+
+
+def plant_blockers(
+    plant_id: str, declared: Sequence[str], stage_models: Iterable[str] = ()
+) -> tuple[str, ...]:
+    """Explain why a plant may not support a physical claim.
+
+    Args:
+        plant_id: Identifier of the plant.
+        declared: The plant's own ``required_prerequisites``.
+        stage_models: ``model_id`` of every stage in the plant's provenance.
+
+    Returns:
+        As :func:`path_blockers`, after the ledger's reason if it refuses the plant
+        id, or a sentence if it does not know it: a renamed plant would otherwise
+        lose its findings.
+
+    Raises:
+        PrerequisiteError: As for :func:`path_blockers`.
+    """
+    rules = load_plant_rules()
+    first: tuple[str, ...] = ()
+    if plant_id in rules.refused_plants:
+        reason = rules.refused_plants[plant_id]
+        first = (f"plant {plant_id!r} is refused: {reason}",)
+    elif plant_id not in rules.plant_findings:
+        first = (f"plant {plant_id!r} is not in the prerequisite ledger",)
+    return (*first, *path_blockers(plant_id, declared, stage_models))
 
 
 def validate_release_gate(document: Mapping[str, object]) -> None:
@@ -288,7 +363,7 @@ def validate_release_gate(document: Mapping[str, object]) -> None:
             any prerequisite is open.
     """
     entries = _parse_block(document)
-    _parse_plant_findings(document)
+    _parse_plant_rules(document)
     tracked = {entry.finding for entry in entries}
     missing = [finding for finding in REQUIRED_FINDINGS if finding not in tracked]
     if missing:

@@ -62,7 +62,9 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     EXPORT,
     QUANTITIES,
     SETTINGS,
+    SHAFTS,
     ForgedStudy,
+    forged_bench,
     forged_study,
     plan_for,
     rules,
@@ -72,7 +74,7 @@ from tests.unit.prediction_validation.test_bench_record import (
     synthetic as synthetic_bench,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("forged_plant_ledger")]
 
 FOUR = ("G1", "G2", "G3", "G4")
 _SOFTWARE_RUNS: dict[str, Any] = {}
@@ -194,16 +196,20 @@ def test_forged_provenance_of_a_noise_only_study_does_not_promote(
     truth = dict.fromkeys(CONDITIONS, CONDITIONS["ref"]) | {
         "short": CONDITIONS["short"]
     }
-    study = forged_study(tmp_path, true_conditions=truth)
-    if not claims_an_effect:
+    if claims_an_effect:
+        study = forged_study(tmp_path, true_conditions=truth)
+    else:
         length = REFERENCE_CONDITION["club_length_m"]
-        study.change(
-            conditions={
-                **CONDITIONS,
-                "long": {**REFERENCE_CONDITION, "club_length_m": length + 1e-6},
-                "longer": {**REFERENCE_CONDITION, "club_length_m": length + 2e-6},
-            }
-        )
+        same = {
+            **CONDITIONS,
+            "long": {**REFERENCE_CONDITION, "club_length_m": length + 1e-6},
+            "longer": {**REFERENCE_CONDITION, "club_length_m": length + 2e-6},
+        }
+        benched = tuple(forged_bench(shaft, same) for shaft in SHAFTS)
+        plan = plan_for(rules(), benched=benched)
+        study = forged_study(tmp_path, true_conditions=truth, plan=plan)
+        study.bench = benched
+        study.change(conditions=same)
     scorecard = study.score(study.seal()).scorecard
     assert scorecard.verdict is ScorecardVerdict.FAILED
     assert not scorecard.quantities[0].gate("beats_no_change").passed
@@ -238,7 +244,7 @@ def test_forged_provenance_with_four_golfers_clusters_by_golfer(
     assert (gate.measured, gate.passed) == (0.75, False)
     assert result.scorecard.verdict is ScorecardVerdict.INSUFFICIENT_DATA
     assert {p.code for p in result.excluded_pairs} == {ExclusionCode.STATUS_NOT_USABLE}
-    assert any("G2 on long" in r for r in result.scorecard.promotion_limits)
+    assert any("G2 on long" in r for r in result.scorecard.quantity_limits.values())
 
 
 def test_forged_provenance_under_a_second_document_is_exploratory(

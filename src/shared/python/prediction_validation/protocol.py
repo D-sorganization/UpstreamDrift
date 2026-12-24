@@ -13,6 +13,7 @@ import math
 from dataclasses import dataclass
 from typing import Final
 
+from src.shared.python.prediction_validation.baselines import DERIVED_BASELINES
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PreRegistrationError,
@@ -39,14 +40,20 @@ __all__ = [
     "MIN_CLUSTERS_FLOOR",
     "MIN_UNITS_FLOOR",
     "MIN_WIDTH_RATIO",
+    "ALL_QUANTITIES",
+    "EACH_QUANTITY",
+    "NULL_CHANGE_SD",
     "PER_QUANTITY",
     "REPEATABILITY_SOURCES",
     "REPEAT_BLOCK_SD",
+    "STUDENT_T",
     "SYNTHETIC_SD",
     "GateSettings",
     "ResolvedThreshold",
     "ScoringProtocol",
+    "require_coherent_promotion",
     "require_correlation",
+    "require_derived_comparisons",
     "require_resolved_tails",
     "require_test_family",
     "require_width_ratio",
@@ -57,20 +64,33 @@ __all__ = [
 CALIBRATION_SD: Final = "calibration_within_subject_sd"
 #: A value written in the pre-registration.
 DECLARED_SD: Final = "declared"
-#: Spread between calibration blocks on the reference shaft (paired rung only).
+#: Changes between two visits to the reference shaft inside one repeat block. The
+#: only rule of the paired rung, and of no other.
+NULL_CHANGE_SD: Final = "within_block_null_changes"
+#: Retired: spread between calibration blocks on the reference shaft. It counts
+#: offsets between blocks that cancel in a measured change. The paired rung refuses
+#: it; the study report still gives its ratio to the rule in use.
 REPEAT_BLOCK_SD: Final = "same_shaft_repeat_blocks"
 #: The noise a manufactured study was generated with.
 SYNTHETIC_SD: Final = "synthetic_known"
 #: Where a repeatability standard deviation may come from.
 REPEATABILITY_SOURCES: Final[frozenset[str]] = frozenset(
-    {CALIBRATION_SD, DECLARED_SD, REPEAT_BLOCK_SD, SYNTHETIC_SD}
+    {CALIBRATION_SD, DECLARED_SD, NULL_CHANGE_SD, REPEAT_BLOCK_SD, SYNTHETIC_SD}
 )
+#: Noise draws and limits allow for a noise known from few degrees of freedom.
+STUDENT_T: Final = "student_t"
 
 #: Every quantity is tested against a baseline at the registered confidence.
 PER_QUANTITY: Final = "per_quantity"
 #: The registered confidence holds for all scored quantities together.
 BONFERRONI: Final = "bonferroni_across_quantities"
 _TEST_FAMILIES: Final[frozenset[str]] = frozenset({PER_QUANTITY, BONFERRONI})
+
+#: A claim is promoted only if every registered quantity passed.
+ALL_QUANTITIES: Final = "all_quantities"
+#: A quantity that passed is promoted on its own; a failed one stays experimental.
+EACH_QUANTITY: Final = "each_quantity"
+_PROMOTION_RULES: Final[frozenset[str]] = frozenset({ALL_QUANTITIES, EACH_QUANTITY})
 
 # The smallest value of each count. The document, its JSON schema and the
 # resolved protocol use the same ones, so a document that can be signed can also
@@ -111,6 +131,39 @@ def require_test_family(value: object) -> str:
     return value
 
 
+def require_coherent_promotion(promotion_rule: object, test_family: str) -> str:
+    """Return the promotion rule if it goes together with ``test_family``.
+
+    One of several quantities passes by chance more often than one tested alone, so
+    promoting each on its own needs a confidence shared by all of them. A rule that
+    asks for all quantities needs no such division, though it may have one.
+
+    Raises:
+        ContractError: If the rule is unknown, or incoherent with the family.
+    """
+    if not isinstance(promotion_rule, str) or promotion_rule not in _PROMOTION_RULES:
+        raise ContractError(
+            f"promotion_rule must be one of {sorted(_PROMOTION_RULES)}, "
+            f"got {promotion_rule!r}"
+        )
+    if promotion_rule == EACH_QUANTITY and test_family != BONFERRONI:
+        raise ContractError(
+            f"promotion_rule {EACH_QUANTITY!r} is incoherent with baseline_test_family "
+            f"{test_family!r}: with several chances to pass, the confidence must hold "
+            f"for all quantities together, which is {BONFERRONI!r}"
+        )
+    return promotion_rule
+
+
+def require_derived_comparisons(value: object) -> tuple[str, ...]:
+    """Return ``value`` if it names exactly the comparisons that scoring derives."""
+    if not isinstance(value, list | tuple) or tuple(value) != DERIVED_BASELINES:
+        raise ContractError(
+            f"derived_comparisons must be {list(DERIVED_BASELINES)}, got {value!r}"
+        )
+    return DERIVED_BASELINES
+
+
 def require_yield(value: object, name: str) -> float:
     """Return ``value`` as a float in ``(0, 1]``."""
     number = require_finite(value, name)
@@ -143,12 +196,15 @@ class ResolvedThreshold:
         repeatability_source: One of :data:`REPEATABILITY_SOURCES`.
         accuracy_multiplier: The model's root-mean-square error may be at most
             this multiple of the noise floor of the measured changes.
+        degrees_of_freedom: Of the repeatability where it was estimated from null
+            changes; ``None`` where it counts as known.
     """
 
     quantity: str
     repeatability_sd: float
     repeatability_source: str
     accuracy_multiplier: float
+    degrees_of_freedom: int | None = None
 
     def __post_init__(self) -> None:
         """Validate the resolved rule; equal rules get equal digests."""
@@ -159,6 +215,14 @@ class ResolvedThreshold:
             raise ContractError(
                 f"unknown repeatability_source {self.repeatability_source!r}"
             )
+        estimated = self.repeatability_source == NULL_CHANGE_SD
+        if estimated is not (self.degrees_of_freedom is not None):
+            raise ContractError(
+                f"degrees_of_freedom belong to exactly {NULL_CHANGE_SD!r}"
+            )
+        if self.degrees_of_freedom is not None:
+            freedom = require_count(self.degrees_of_freedom, "degrees_of_freedom", 1)
+            object.__setattr__(self, "degrees_of_freedom", freedom)
 
     def change_noise_sd(self, n_baseline: int, n_intervention: int) -> float:
         """Standard error of a measured mean difference under this repeatability.
@@ -198,6 +262,9 @@ class GateSettings:
             quantity or for all scored quantities together.
         min_yield: Smallest share of the planned held-out targets of a quantity
             that must be scored. Applied where a study plan states the targets.
+        promotion_rule: Whether a failed quantity stops the claims of the others.
+        derived_comparisons: Comparisons that scoring computes from the prediction
+            itself; each is a gate beside those against the baselines.
     """
 
     min_units: int
@@ -210,6 +277,8 @@ class GateSettings:
     max_interval_width_ratio: float
     baseline_test_family: str
     min_yield: float
+    promotion_rule: str
+    derived_comparisons: tuple[str, ...]
 
     def __post_init__(self) -> None:
         """Validate and normalise the settings."""
@@ -238,6 +307,12 @@ class GateSettings:
             ),
             "baseline_test_family": require_test_family(self.baseline_test_family),
             "min_yield": require_yield(self.min_yield, "min_yield"),
+            "promotion_rule": require_coherent_promotion(
+                self.promotion_rule, self.baseline_test_family
+            ),
+            "derived_comparisons": require_derived_comparisons(
+                self.derived_comparisons
+            ),
         }
         for name, value in checked.items():
             object.__setattr__(self, name, value)
@@ -315,12 +390,12 @@ class ScoringProtocol:
                 f"not on {rung.value}"
             )
         if any(
-            (item.repeatability_source == REPEAT_BLOCK_SD)
+            (item.repeatability_source == NULL_CHANGE_SD)
             is not (rung is EvidenceRung.PAIRED_STUDY)
             for item in self.thresholds
         ):
             raise ContractError(
-                f"{REPEAT_BLOCK_SD} repeatability belongs to the paired-study rung "
+                f"{NULL_CHANGE_SD} repeatability belongs to the paired-study rung "
                 f"and to no other; the rung is {rung.value}"
             )
         require_resolved_tails(

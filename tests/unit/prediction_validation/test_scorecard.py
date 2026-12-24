@@ -67,7 +67,7 @@ from tests.unit.prediction_validation.study_fixtures import sign_plan
 from tests.unit.prediction_validation.test_intervention import spec
 from tests.unit.prediction_validation.test_receipt import blocked_receipt
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("forged_plant_ledger")]
 
 SCHEMA = "prediction-scorecard-v1"
 
@@ -100,6 +100,7 @@ def test_right_model_passes_every_gate() -> None:
         "accuracy",
         "beats_no_change",
         "beats_kinematic_regression",
+        "beats_doubled_prediction",
         "interval_coverage",
         "interval_sharpness",
     }

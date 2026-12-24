@@ -6,8 +6,8 @@ Its body digest excludes the sign-off block, as in the pre-registration.
 
 A block that contains a held-out shaft is a *scored* block and all its shots are
 held out, the reference shaft's included. Every other block is a *calibration*
-block. The reference shaft in two or more calibration blocks of one golfer and
-epoch gives the repeat blocks that measure the noise.
+block. One with two visits to the reference shaft is a *repeat* block: the change
+between those visits is truly zero, which measures the noise of a scored change.
 
 An epoch is the interval between two events that can move an instrument's zero
 or gain, so its blocks are consecutive in the plan, which lists blocks in the
@@ -71,6 +71,7 @@ from src.shared.python.prediction_validation.vocabulary import (
 
 __all__ = [
     "BLOCK_CLUSTER",
+    "MAX_VISITS",
     "SCORED_UNIT",
     "STUDY_PLAN_SCHEMA_NAME",
     "BlockPlan",
@@ -92,6 +93,8 @@ SCORED_UNIT: Final = "block_by_held_out_shaft"
 #: Registered cluster rule for a study with one golfer.
 BLOCK_CLUSTER: Final = "block"
 _SUBJECT_CLUSTER: Final = "subject"
+#: Visits to one shaft in one block.
+MAX_VISITS: Final = 2
 
 
 class ShaftRole(StrEnum):
@@ -210,7 +213,8 @@ class BlockPlan(ContractRecord):
         block_id: Identifier of the block.
         epoch_id: The one epoch the block lies in.
         golfer_id: Who hits it.
-        shaft_sequence: Shafts in the order they are hit, each once.
+        shaft_sequence: Shafts in the order they are hit. Only the reference shaft
+            may occur twice, and only in a calibration block.
         shots_per_shaft: Shots in one visit to a shaft, warm-up included.
         warm_up_shots: How many of the first shots of a visit are dropped.
     """
@@ -227,8 +231,11 @@ class BlockPlan(ContractRecord):
         for name in ("block_id", "epoch_id", "golfer_id"):
             require_text(getattr(self, name), name)
         shafts = require_text_tuple(self.shaft_sequence, "shaft_sequence")
-        if not shafts or len(set(shafts)) != len(shafts):
-            raise ContractError(f"{self.block_id}: each shaft is hit once per block")
+        if not shafts or max(Counter(shafts).values()) > MAX_VISITS:
+            raise ContractError(
+                f"{self.block_id}: a block needs shafts, each hit at most {MAX_VISITS} "
+                "times"
+            )
         self._normalise(
             shaft_sequence=shafts,
             shots_per_shaft=require_count(self.shots_per_shaft, "shots_per_shaft", 1),
@@ -240,22 +247,31 @@ class BlockPlan(ContractRecord):
         """Shots per visit that are not warm-up."""
         return self.shots_per_shaft - self.warm_up_shots
 
-    def _ids(self, shaft_id: str, indices: Iterable[int]) -> tuple[str, ...]:
-        prefix = "/".join(quote(part, safe="") for part in (self.block_id, shaft_id))
-        return tuple(f"{prefix}/{index:03d}" for index in indices)
+    @property
+    def visits(self) -> tuple[tuple[str, int], ...]:
+        """``(shaft, visit)`` in the order they are hit; the first visit is 0."""
+        order = self.shaft_sequence
+        return tuple((s, order[:i].count(s)) for i, s in enumerate(order))
 
-    def shot_ids(self, shaft_id: str) -> tuple[str, ...]:
+    def _ids(self, shaft_id: str, visit: int, indices: range) -> tuple[str, ...]:
+        prefix = "/".join(quote(part, safe="") for part in (self.block_id, shaft_id))
+        start = visit * self.shots_per_shaft
+        return tuple(f"{prefix}/{start + index:03d}" for index in indices)
+
+    def shot_ids(self, shaft_id: str, visit: int = 0) -> tuple[str, ...]:
         """Return the ids of the kept shots of one visit, in order.
 
-        An id is ``<block>/<shaft>/<index>`` with both names percent-encoded and
-        the index counted from 000 including warm-up. A measurement record of the
-        shot is called ``<shot id>#<quantity>``.
+        An id is ``<block>/<shaft>/<index>`` with both names percent-encoded. The
+        index counts the shots with this shaft in this block from 000, warm-up
+        included, and runs on in a second visit. A measurement record of the shot is
+        called ``<shot id>#<quantity>``.
         """
-        return self._ids(shaft_id, range(self.warm_up_shots, self.shots_per_shaft))
+        kept = range(self.warm_up_shots, self.shots_per_shaft)
+        return self._ids(shaft_id, visit, kept)
 
-    def warm_up_ids(self, shaft_id: str) -> tuple[str, ...]:
+    def warm_up_ids(self, shaft_id: str, visit: int = 0) -> tuple[str, ...]:
         """Return the ids of the dropped shots of one visit."""
-        return self._ids(shaft_id, range(self.warm_up_shots))
+        return self._ids(shaft_id, visit, range(self.warm_up_shots))
 
 
 def paired_split(golfer_ids: Iterable[str], shafts: Sequence[ShaftPlan]) -> SplitPlan:
@@ -415,6 +431,15 @@ class StudyPlan(SignedRecord):
                     f"{block.block_id}: {block.kept_shots} shots after warm-up, "
                     f"fewer than the {self.scored_shots_per_shaft} that are scored"
                 )
+            again = {shaft for shaft, visit in block.visits if visit}
+            if again and (again, self.role_of(block)) != (
+                {self.reference_shaft_id},
+                SplitRole.CALIBRATION,
+            ):
+                raise ContractError(
+                    f"{block.block_id}: only the reference shaft may be hit twice, and "
+                    f"only in a calibration block, got {sorted(again)}"
+                )
         fitted = {s.shaft_id for s in self.shafts if s.role is not ShaftRole.HELD_OUT}
         for golfer in self.golfers:
             own = [b for b in self.calibration_blocks if b.golfer_id == golfer]
@@ -472,17 +497,16 @@ class StudyPlan(SignedRecord):
 
     @property
     def repeat_blocks(self) -> tuple[BlockPlan, ...]:
-        """Calibration blocks on the reference shaft that have a partner.
+        """Calibration blocks with two visits to the reference shaft.
 
-        A partner is another such block of the same golfer and epoch.
+        Each gives one null change per quantity, hence one degree of freedom.
         """
-        candidates = [
+        reference = self.reference_shaft_id
+        return tuple(
             block
             for block in self.calibration_blocks
-            if self.reference_shaft_id in block.shaft_sequence
-        ]
-        sizes = Counter((b.golfer_id, b.epoch_id) for b in candidates)
-        return tuple(b for b in candidates if sizes[(b.golfer_id, b.epoch_id)] > 1)
+            if block.shaft_sequence.count(reference) == MAX_VISITS
+        )
 
     @property
     def design(self) -> PairedStudyDesign:
@@ -587,13 +611,14 @@ class StudyPlan(SignedRecord):
         rules = preregistration.paired_study
         blocks = self.scored_blocks
         n_clusters = len(blocks if len(self.golfers) == 1 else self.golfers)
-        repeats = len(self.repeat_blocks)
+        freedom = "min_null_change_degrees_of_freedom"
+        required = rules.min_null_change_degrees_of_freedom
         shots = self.scored_shots_per_shaft
         return DesignCheck(
             (
                 MinimumCheck("min_units", rung.min_units, self.planned_units),
                 MinimumCheck("min_clusters", rung.min_clusters, n_clusters),
-                MinimumCheck("min_repeat_blocks", rules.min_repeat_blocks, repeats),
+                MinimumCheck(freedom, required, len(self.repeat_blocks)),
                 MinimumCheck("min_scored_shots", rules.min_scored_shots, shots),
             )
         )

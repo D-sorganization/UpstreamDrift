@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
+from src.shared.python.prediction_validation import prerequisites
 from src.shared.python.prediction_validation.bench_record import ShaftBenchRecord
 from src.shared.python.prediction_validation.calibration import CalibrationSettings
 from src.shared.python.prediction_validation.manufactured_plant import (
@@ -60,6 +63,15 @@ from src.shared.python.prediction_validation.vocabulary import (
 
 from tests.unit.prediction_validation.scoring_fixtures import registration
 from tests.unit.prediction_validation.study_fixtures import plan_document, sign_plan
+from tests.unit.prediction_validation.test_bench_record import (
+    CLAMP,
+    EI,
+    MASS,
+    TIP_MASS,
+    at,
+    exact_frequency,
+    profile,
+)
 from tests.unit.prediction_validation.test_bench_record import document as bench
 
 FORGED_DATASET = "forged-measured-dataset"
@@ -125,9 +137,45 @@ class FourQuantityPlant(ManufacturedPlant):
     outcome_quantities = QUANTITIES
 
 
-def forged_bench(shaft: str) -> ShaftBenchRecord:
-    """Return a bench record that claims to be measured."""
-    return ShaftBenchRecord.from_dict(bench() | {"shaft_id": shaft})
+def install_forged_ledger(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the manufactured plant through as if it were a real one.
+
+    The committed ledger says that it can never support a physical claim, so no
+    paired study can pass before a real plant is free of open findings. This is the
+    one place where tests replace that ledger; everything else in it is kept.
+    """
+    committed = prerequisites.DEFAULT_LEDGER_PATH.read_text(encoding="utf-8")
+    ledger = json.loads(committed)
+    reason = ledger["refused_plants"].pop("manufactured-test-plant")
+    ledger["refused_plants"]["some-other-plant"] = reason
+    ledger["plant_findings"]["manufactured-test-plant"] = ["UD-A-02"]
+    path = directory / "forged-ledger.json"
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    monkeypatch.setattr(prerequisites, "DEFAULT_LEDGER_PATH", path)
+
+
+def forged_bench(
+    shaft: str, conditions: Mapping[str, Mapping[str, float]] = CONDITIONS
+) -> ShaftBenchRecord:
+    """Return a bench record of a club in ``conditions`` that claims to be measured.
+
+    A uniform shaft whose bending stiffness is the stiffness scale times ``EI``.
+    """
+    length = conditions[shaft]["club_length_m"]
+    stiffness = EI * conditions[shaft]["shaft_stiffness_scale"]
+    free = length - CLAMP
+    frequency = exact_frequency(stiffness, free, MASS * free / length, TIP_MASS)
+    document = bench(
+        at("shaft_id", value=shaft),
+        at("length", "value", value=length),
+        at("balance_point", "value", value=length / 2),
+        at("clamped_frequency", "frequency", "value", value=frequency),
+        at(
+            "bending_stiffness",
+            value=profile(dict.fromkeys((CLAMP, 0.6, length), stiffness)),
+        ),
+    )
+    return ShaftBenchRecord.from_dict(document)
 
 
 BENCH = tuple(forged_bench(shaft) for shaft in SHAFTS)
@@ -168,7 +216,7 @@ def rules(golfers: tuple[str, ...] = ("G1",), signed: bool = True) -> PreRegistr
         exclusions=exclusions,
         gates__min_yield=0.8,
         gates__baseline_test_family="bonferroni_across_quantities",
-        paired_study__min_repeat_blocks=N_BLOCKS,
+        paired_study__min_null_change_degrees_of_freedom=N_BLOCKS,
         thresholds={
             name: {
                 "repeatability_source": "calibration_within_subject_sd",
@@ -181,7 +229,9 @@ def rules(golfers: tuple[str, ...] = ("G1",), signed: bool = True) -> PreRegistr
 
 
 def plan_for(
-    document: PreRegistration, edit: Callable[[dict[str, Any]], object] | None = None
+    document: PreRegistration,
+    edit: Callable[[dict[str, Any]], object] | None = None,
+    benched: Sequence[ShaftBenchRecord] = BENCH,
 ) -> StudyPlan:
     """Return the signed plan under ``document``, with ``edit`` applied first."""
     golfers = _golfers(document)
@@ -196,7 +246,7 @@ def plan_for(
         shots=SHOTS + SPARE,
         warm_up=WARM_UP,
         protocol_id=document.protocol_id,
-        bench_digests={record.shaft_id: record.digest() for record in BENCH},
+        bench_digests={record.shaft_id: record.digest() for record in benched},
     )
     draft["scored_shots_per_shaft"] = SHOTS
     if edit is not None:
@@ -223,9 +273,9 @@ def draw(
     rng = np.random.default_rng([seed, list(SplitRole).index(role)])
     records, kinematics = [], {}
     for block in plan.blocks_of(role):
-        for shaft in block.shaft_sequence:
+        for shaft, visit in block.visits:
             outcomes = truth.simulate(GOLFER, conditions[shaft])
-            for shot in block.shot_ids(shaft):
+            for shot in block.shot_ids(shaft, visit):
                 kinematics[shot] = {
                     HAND_SPEED_FEATURE: GOLFER["hand_speed_mps"]
                     + HAND_SPEED_NOISE * rng.normal()

@@ -6,9 +6,8 @@ threshold from calibration records, the split from a plan that is rebuilt or
 pinned, the prediction from its receipt, and the open findings from the readiness
 ledger, to which a plant's own list can only add. On the paired-study rung the
 planned targets, the clusters and the noise come from the signed study plan, and
-:mod:`~.study_evidence` derives everything else again from the sealed records and
-the unblinding log on disk. The baseline changes of a unit are the one exception:
-they still are the caller's statement.
+:mod:`~.study_evidence` derives everything else again from the sealed records, the
+sealed baselines and the unblinding log on disk.
 """
 
 from __future__ import annotations
@@ -37,13 +36,10 @@ from src.shared.python.prediction_validation.preregistration import PreRegistrat
 from src.shared.python.prediction_validation.prerequisites import (
     Prerequisite,
     blockers_for,
-    load_plant_findings,
+    path_blockers,
     plant_blockers,
 )
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
-from src.shared.python.prediction_validation.repeat_blocks import (
-    repeat_block_repeatability,
-)
 from src.shared.python.prediction_validation.repeatability import (
     calibration_repeatability,
     smallest_reference_count,
@@ -63,6 +59,7 @@ from src.shared.python.prediction_validation.study_evidence import (
     StudyEvidence,
     evidence_problems,
 )
+from src.shared.python.prediction_validation.study_noise import study_noise
 from src.shared.python.prediction_validation.study_plan import (
     BLOCK_CLUSTER,
     StudyPlan,
@@ -86,8 +83,10 @@ __all__ = [
     "ScorecardInputs",
     "data_digest",
     "open_prerequisites",
+    "physical_blockers",
     "planned_units",
     "promotion_limits",
+    "quantity_limits",
     "resolve_protocol",
     "resolve_rules",
     "scoring_problems",
@@ -271,7 +270,8 @@ def resolve_rules(
         evidence_rung: Rung to resolve.
         split: Plan that says which records are calibration data.
         calibration: Calibration records.
-        plan: Study plan of a paired study, whose repeat blocks give the noise.
+        plan: Study plan of a paired study, whose repeat blocks give the noise and
+            its degrees of freedom.
         known_noise: Noise of a generated study, instead of an estimate.
 
     Raises:
@@ -282,11 +282,14 @@ def resolve_rules(
     """
     rules.verify_pin()
     _check_calibration_ids(split, calibration)
+    freedom: dict[str, int] | None = None
     if known_noise is not None:
         noise = known_noise
     elif plan is not None:
-        blocks = rules.paired_study.min_repeat_blocks
-        noise = repeat_block_repeatability(calibration, plan.reference_shaft_id, blocks)
+        minimum = rules.paired_study.min_null_change_degrees_of_freedom
+        found = study_noise(plan, calibration, minimum)
+        noise = {name: item.repeatability_sd for name, item in found.items()}
+        freedom = {name: item.degrees_of_freedom for name, item in found.items()}
     else:
         noise = calibration_repeatability(calibration)
     return rules.resolve(
@@ -296,6 +299,7 @@ def resolve_rules(
         smallest_reference_count=smallest_reference_count(calibration)
         if calibration
         else None,
+        degrees_of_freedom=freedom,
     )
 
 
@@ -310,20 +314,31 @@ def data_digest(inputs: ScorecardInputs) -> str:
     )
 
 
+def _stage_models(plant: PredictionPlant) -> tuple[str, ...]:
+    return tuple(stage.model_id for stage in plant.stage_provenance())
+
+
+def physical_blockers(plant: PredictionPlant) -> tuple[str, ...]:
+    """Return why the committed ledger forbids a physical claim from ``plant``."""
+    declared = tuple(plant.required_prerequisites)
+    return plant_blockers(plant.plant_id, declared, _stage_models(plant))
+
+
 def open_prerequisites(inputs: ScorecardInputs) -> tuple[str, ...]:
     """Return the unresolved audit findings on the plant's path.
 
-    On a measured rung the committed ledger names the findings of the plant id,
-    whatever the plant object declares, and on the paired rung it must know the id.
+    On a measured rung the committed ledger names the findings of the plant id and
+    of every model its stages run, whatever the plant object declares. On the paired
+    rung it must know the id and not refuse it.
     """
     plant = inputs.plant
     declared = tuple(plant.required_prerequisites)
     found = blockers_for(declared, inputs.prerequisites)
     if inputs.is_paired:
-        found = (*found, *plant_blockers(plant.plant_id, declared))
+        found = (*found, *physical_blockers(plant))
     elif not inputs.is_synthetic:
-        known = load_plant_findings().get(plant.plant_id, ())
-        found = (*found, *blockers_for((*declared, *known)))
+        models = _stage_models(plant)
+        found = (*found, *path_blockers(plant.plant_id, declared, models))
     return tuple(dict.fromkeys(found))
 
 
@@ -333,27 +348,39 @@ def planned_units(inputs: ScorecardInputs) -> int | None:
 
 
 def promotion_limits(inputs: ScorecardInputs) -> tuple[str, ...]:
-    """Return why the evidence of a paired study cannot promote a claim.
+    """Return why the evidence of a paired study cannot promote any claim.
 
     These do not stop scoring: the numbers are published, but the data was seen
-    before, or a golfer or shaft the claim would name was never scored.
+    before.
     """
-    plan, unblinding = inputs.plan, inputs.unblinding
-    if plan is None or unblinding is None:
+    unblinding = inputs.unblinding
+    if unblinding is None or unblinding.evidence_use is EvidenceUse.CONFIRMATORY:
         return ()
-    limits = []
-    if unblinding.evidence_use is not EvidenceUse.CONFIRMATORY:
-        limits.append(
-            "the held-out data was read before under another seal, so this result "
-            "is exploratory"
-        )
+    return (
+        "the held-out data was read before under another seal, so this result "
+        "is exploratory",
+    )
+
+
+def quantity_limits(inputs: ScorecardInputs) -> dict[str, str]:
+    """Return why a paired study cannot promote the claim of single quantities.
+
+    A claim names every golfer and held-out shaft of the plan, so one that was never
+    scored stops it. The registered promotion rule says whether that also stops the
+    claims of the other quantities.
+    """
+    plan = inputs.plan
+    if plan is None:
+        return {}
+    limits = {}
     for quantity in inputs.preregistration.scored_quantities:
         measured = [u.measured for u in inputs.units if u.quantity == quantity]
         cells = {(m.subject_id, m.intervention_condition_id) for m in measured}
         absent = [f"{g} on {s}" for g, s in plan.targets if (g, s) not in cells]
         if absent:
-            limits.append(f"{quantity} has no scored unit for {_listed(absent)}")
-    return tuple(limits)
+            reason = f"{quantity} has no scored unit for {_listed(absent)}"
+            limits[quantity] = reason
+    return limits
 
 
 def scoring_problems(
@@ -478,7 +505,7 @@ def _unit_problems(inputs: ScorecardInputs, protocol: ScoringProtocol) -> list[s
         ),
         (
             "units whose receipt has another noise model than the registered "
-            "repeatability and the measured shot counts give",
+            "repeatability, its degrees of freedom and the measured shot counts give",
             lambda u: not _has_registered_noise(u, protocol),
         ),
     )
@@ -509,11 +536,16 @@ def _has_registered_noise(unit: ScoredUnit, protocol: ScoringProtocol) -> bool:
     if noise is None:
         return False
     counts = (noise.shots_baseline, noise.shots_intervention)
-    registered = protocol.threshold_for(unit.quantity).repeatability_sd
-    return counts == (measured.n_baseline, measured.n_intervention) and math.isclose(
-        noise.repeatability_sd[unit.quantity],
-        registered,
-        rel_tol=CONSISTENCY_TOLERANCE,
+    registered = protocol.threshold_for(unit.quantity)
+    freedom = (noise.degrees_of_freedom or {}).get(unit.quantity)
+    return (
+        counts == (measured.n_baseline, measured.n_intervention)
+        and freedom == registered.degrees_of_freedom
+        and math.isclose(
+            noise.repeatability_sd[unit.quantity],
+            registered.repeatability_sd,
+            rel_tol=CONSISTENCY_TOLERANCE,
+        )
     )
 
 

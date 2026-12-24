@@ -8,8 +8,10 @@ and its evidence use, the exclusions and the scored units. A scored unit, a
 calibration shot or a log entry that a caller changed therefore stops the scoring.
 
 The predictions are computed again with the plant, which costs about as much as
-sealing did. They must come out bit for bit, so seal, score and promote with the
-same software on the same kind of machine.
+sealing did. They must agree with the sealed ones within a small declared share of
+their intervals (:data:`~.study_predictions.INTERVAL_SHARE`), so another machine or
+library version does not stop a study. The numbers that are scored are the sealed
+ones, whose digests must match exactly.
 
 What cannot be found out: a study that was invented consistently, from the raw
 exports to a seal and a log made for them, or a second attempt in a new directory.
@@ -17,11 +19,12 @@ exports to a seal and a log made for them, or a second attempt in a new director
 
 from __future__ import annotations
 
+import math
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from src.shared.python.prediction_validation.comparability import ExcludedPair
 from src.shared.python.prediction_validation.errors import (
@@ -31,7 +34,6 @@ from src.shared.python.prediction_validation.errors import (
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
 from src.shared.python.prediction_validation.paired_units import (
-    RegressionBaseline,
     comparable_pairs,
     scored_unit,
 )
@@ -75,6 +77,9 @@ __all__ = [
     "derive_units",
     "evidence_problems",
 ]
+
+#: Rounding allowed in a baseline change, relative to it and to one shot's noise.
+_BASELINE_TOLERANCE: Final = 1e-9
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -262,14 +267,14 @@ def calibration_measurements(
 
 def derive_units(
     evidence: StudyEvidence,
-    calibration: tuple[OutcomeMeasurement, ...],
     protocol: ScoringProtocol,
 ) -> tuple[tuple[ScoredUnit, ...], tuple[ExcludedPair, ...]]:
     """Return the scored units and the excluded pairs of the held-out records.
 
+    The baseline of every unit comes from the regression in the seal.
+
     Args:
         evidence: Seal, receipts and records.
-        calibration: Result of :func:`calibration_measurements`.
         protocol: Resolved rules.
 
     Raises:
@@ -285,15 +290,14 @@ def derive_units(
     pairs, excluded = comparable_pairs(
         plan, study.data_manifest, evidence.receipts, visits, protocol
     )
-    baseline = RegressionBaseline(
-        plan.reference_shaft_id,
-        calibration,
-        study.calibration.kinematics,
-        held_out,
-        rules.kinematic_regression.features,
-        protocol,
+    regressions = evidence.manifest.baseline_regressions
+    absent = set(protocol.scored_quantities) - set(regressions)
+    if absent:
+        raise ScoringRefusedError(f"the seal has no regression for {listed(absent)}")
+    units = tuple(
+        scored_unit(pair, regressions, held_out.kinematics, protocol) for pair in pairs
     )
-    return tuple(scored_unit(pair, baseline, protocol) for pair in pairs), excluded
+    return units, excluded
 
 
 def evidence_problems(
@@ -330,15 +334,14 @@ def evidence_problems(
                 "the held-out records are not those of the unblinding record"
             )
         expected_shots = calibration_measurements(study)
-        expected, _ = derive_units(evidence, expected_shots, protocol)
+        expected, _ = derive_units(evidence, protocol)
     except PredictionValidationError as exc:
         return [str(exc)]
     problems = []
     if calibration != expected_shots:
         problems.append("the calibration shots are not those of the sealed records")
-    changed = {_facts(unit) for unit in expected} ^ {_facts(unit) for unit in units}
-    if changed or len(units) != len(expected):
-        names = {f"{unit_id}#{quantity}" for unit_id, quantity, *_ in changed}
+    names = _changed_units(units, expected, protocol)
+    if names or len(units) != len(expected):
         problems.append(
             "the units are not those the sealed receipts and the held-out records "
             f"give: {listed(names)}"
@@ -347,12 +350,7 @@ def evidence_problems(
 
 
 def _facts(unit: ScoredUnit) -> tuple[str, str, str, str, str]:
-    """Return what the records fix about a unit.
-
-    The baseline changes are left out. They still are the caller's statement, as
-    :func:`derive_units` already computes them; compare them here once the baselines
-    of this rung are settled.
-    """
+    """Return what the records fix about a unit, its baselines apart."""
     return (
         unit.unit_id,
         unit.quantity,
@@ -360,3 +358,30 @@ def _facts(unit: ScoredUnit) -> tuple[str, str, str, str, str]:
         unit.receipt.digest(),
         unit.measured.digest(),
     )
+
+
+def _changed_units(
+    units: tuple[ScoredUnit, ...],
+    expected: tuple[ScoredUnit, ...],
+    protocol: ScoringProtocol,
+) -> set[str]:
+    """Return the names of the units that differ from what the records give."""
+    changed = {_facts(unit) for unit in expected} ^ {_facts(unit) for unit in units}
+    names = {f"{unit_id}#{quantity}" for unit_id, quantity, *_ in changed}
+    stated = {_facts(unit): unit.baseline_changes for unit in units}
+    for unit in expected:
+        given = stated.get(_facts(unit))
+        if given is None:
+            continue
+        noise = protocol.threshold_for(unit.quantity).repeatability_sd
+        if set(given) != set(unit.baseline_changes) or any(
+            not math.isclose(
+                given[name],
+                value,
+                rel_tol=_BASELINE_TOLERANCE,
+                abs_tol=_BASELINE_TOLERANCE * noise,
+            )
+            for name, value in unit.baseline_changes.items()
+        ):
+            names.add(f"{unit.unit_id}#{unit.quantity}")
+    return names

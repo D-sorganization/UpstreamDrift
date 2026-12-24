@@ -8,7 +8,7 @@ clusters, noise and exclusions follow from the signed plan, the signed
 pre-registration and the data manifest written at collection time.
 
 What is checked: signatures and digests of both documents, bench-record digests,
-the software self-check, the predictions themselves, every planned shot, the role
+the condition of every shaft against its bench record, the software self-check, the predictions themselves, every planned shot, the role
 and dataset of every record, and that each record names a raw export listed in the
 data manifest. With an export directory the raw files are hashed again.
 :func:`~.scorecard.build_scorecard` repeats these checks, except the bench records
@@ -17,8 +17,8 @@ and the raw files, so calling it directly gains nothing.
 What cannot be checked: records that were invented consistently, together with
 their raw exports, look the same as measured ones. Nor can software see that
 held-out data was opened elsewhere before sealing, that the log was deleted, or
-that a second attempt was made in a new directory. The signatures of the plan and
-the document stand for that part.
+that a second attempt was made in a new directory, or that a plant runs other models
+than its stages name. The signatures of the plan and the document stand for that part.
 """
 
 from __future__ import annotations
@@ -29,6 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
+from src.shared.python.prediction_validation.bench_conditions import (
+    check_bench_conditions,
+)
 from src.shared.python.prediction_validation.bench_record import (
     ShaftBenchRecord,
     require_bench_evidence,
@@ -38,12 +41,15 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
-from src.shared.python.prediction_validation.prerequisites import plant_blockers
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
+from src.shared.python.prediction_validation.repeat_blocks import NullChangeNoise
 from src.shared.python.prediction_validation.scorecard import (
     Scorecard,
     ScorecardInputs,
     build_scorecard,
+)
+from src.shared.python.prediction_validation.scorecard_inputs import (
+    physical_blockers,
 )
 from src.shared.python.prediction_validation.sealing import (
     SealedPredictions,
@@ -53,6 +59,7 @@ from src.shared.python.prediction_validation.sealing import (
     read_unblinding_log,
     record_unblinding,
     require_consistent_log,
+    software_versions,
 )
 from src.shared.python.prediction_validation.study_evidence import (
     PairedStudyInputs,
@@ -60,9 +67,11 @@ from src.shared.python.prediction_validation.study_evidence import (
     calibration_measurements,
     derive_units,
 )
+from src.shared.python.prediction_validation.study_noise import study_noise
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_predictions import (
     check_seal,
+    fitted_baselines,
     paired_protocol,
     predict_targets,
     software_rung_digest,
@@ -73,7 +82,10 @@ from src.shared.python.prediction_validation.study_records import (
     listed,
     verify_raw_exports,
 )
-from src.shared.python.prediction_validation.study_report import render_study_report
+from src.shared.python.prediction_validation.study_report import (
+    ReportFacts,
+    render_study_report,
+)
 from src.shared.python.prediction_validation.vocabulary import (
     EvidenceRung,
     PredictionStatus,
@@ -148,18 +160,20 @@ def seal_predictions(
 
     Raises:
         PredictionValidationError: If a document is not signed, a digest does not
-            match, a bench record is not measured evidence, a record is held out,
+            match, a bench record is not measured evidence or not the shaft that the
+            conditions describe, a record is held out,
             generated, open data, missing or unplanned, or the software rung did
             not pass.
     """
     plan = study.plan
     study.require_signed()
-    blockers = plant_blockers(
-        study.plant.plant_id, tuple(study.plant.required_prerequisites)
-    )
+    blockers = physical_blockers(study.plant)
     if blockers:
         return SealingResult(None, (), blockers)
-    _check_bench_records(plan, bench_records)
+    benched = _check_bench_records(plan, bench_records)
+    check_bench_conditions(
+        study.plant, plan.reference_shaft_id, benched, study.conditions
+    )
     _check_outcomes(study)
     check_data_manifest(plan, study.preregistration, study.data_manifest)
     calibration_measurements(study)
@@ -173,6 +187,8 @@ def seal_predictions(
     manifest = SealedPredictions.seal(
         **study.sealed_digests(),
         software_rung_digest=software,
+        software_versions=software_versions(),
+        baseline_regressions=fitted_baselines(study),
         receipt_digests=tuple(receipt.digest() for receipt in receipts),
         prior_unblinding_digest=prior,
     )
@@ -209,7 +225,7 @@ def score_study(
     """
     study.require_signed()
     plant = study.plant
-    blockers = plant_blockers(plant.plant_id, tuple(plant.required_prerequisites))
+    blockers = physical_blockers(plant)
     if blockers:
         raise ScoringRefusedError(f"open prerequisites: {'; '.join(blockers)}")
     check_seal(study, manifest, receipts)
@@ -233,7 +249,7 @@ def score_study(
     )
     calibration = calibration_measurements(study)
     protocol = paired_protocol(study, calibration)
-    units, excluded = derive_units(evidence, calibration, protocol)
+    units, excluded = derive_units(evidence, protocol)
     plan = study.plan
     inputs = ScorecardInputs(
         preregistration=study.preregistration,
@@ -250,6 +266,13 @@ def score_study(
     scorecard = build_scorecard(inputs)
     logger.info("paired study verdict: %s", scorecard.verdict.value)
     log = read_unblinding_log(directory)
+    facts = ReportFacts(
+        planned_pairs=plan.planned_units * len(protocol.scored_quantities),
+        exports_hashed=export_directory is not None,
+        failed_openings=log.failed_openings(manifest.manifest_digest) if log else 0,
+        noise=_scored_noise(study, protocol.scored_quantities),
+        sealed_versions=manifest.software_versions,
+    )
     return StudyResult(
         scorecard=scorecard,
         scorecard_inputs=inputs,
@@ -261,15 +284,25 @@ def score_study(
             scorecard,
             unblinding,
             excluded,
-            planned_pairs=plan.planned_units * len(protocol.scored_quantities),
-            exports_hashed=export_directory is not None,
-            failed_openings=log.failed_openings(manifest.manifest_digest) if log else 0,
+            facts,
         ),
     )
 
 
-def _check_bench_records(plan: StudyPlan, records: Sequence[ShaftBenchRecord]) -> None:
-    """Refuse a missing, foreign, changed or generated bench record."""
+def _scored_noise(
+    study: PairedStudyInputs, quantities: Sequence[str]
+) -> dict[str, NullChangeNoise]:
+    """Return the noise of the repeat blocks with its published diagnostic."""
+    rules = study.preregistration.paired_study
+    minimum = rules.min_null_change_degrees_of_freedom
+    found = study_noise(study.plan, calibration_measurements(study), minimum)
+    return {name: found[name] for name in quantities}
+
+
+def _check_bench_records(
+    plan: StudyPlan, records: Sequence[ShaftBenchRecord]
+) -> dict[str, ShaftBenchRecord]:
+    """Return the records by shaft; refuse a missing, changed or generated one."""
     by_shaft = {require_bench_evidence(item).shaft_id: item for item in records}
     planned = {shaft.shaft_id: shaft.bench_record_digest for shaft in plan.shafts}
     if set(by_shaft) != set(planned) or len(records) != len(planned):
@@ -282,6 +315,7 @@ def _check_bench_records(plan: StudyPlan, records: Sequence[ShaftBenchRecord]) -
         raise ContractError(
             f"bench records are not the ones the plan names: {listed(changed)}"
         )
+    return by_shaft
 
 
 def _check_outcomes(study: PairedStudyInputs) -> None:

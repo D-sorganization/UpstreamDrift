@@ -144,6 +144,7 @@ def _identity_section(scorecard: Scorecard) -> list[str]:
         ["Protocol", _text(scorecard.protocol_id)],
         ["Pre-Registration Signed", "yes" if scorecard.signed else "no"],
         ["Evidence Rung", scorecard.evidence_rung.value],
+        ["Promotion Rule", scorecard.promotion_rule],
         ["Plant", _text(f"{scorecard.plant_id} {scorecard.plant_version}")],
         ["Population", _text(scorecard.population)],
         ["Pre-Registration Digest", f"`{scorecard.preregistration_digest}`"],
@@ -177,12 +178,25 @@ def _decision_section(scorecard: Scorecard) -> list[str]:
         and claim.tolerance is not None
         and claim.tolerance_unit is not None
     ]
+    kept = [
+        _title(claim.quantity)
+        for claim in scorecard.supported_claims
+        if claim.tier is not ClaimTier.VALIDATED
+    ]
+    note = [
+        f"Not validated, and still **{ClaimTier.EXPERIMENTAL.value}** under the "
+        f"registered rule `{scorecard.promotion_rule}`: {', '.join(kept)}.",
+        "",
+        *(f"- {_text(reason)}" for reason in scorecard.quantity_limits.values()),
+        "",
+    ]
     return [
         *lines,
         f"The evidence is eligible for the tier **{decision.tier.value}**:",
         "",
         *claims,
         "",
+        *(note if kept else []),
     ]
 
 

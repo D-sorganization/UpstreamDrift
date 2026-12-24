@@ -13,14 +13,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from src.shared.python.physics.impact_model import ImpactModelType
+from src.shared.python.prediction_validation import outcome_chain
 from src.shared.python.prediction_validation.errors import PrerequisiteError
 from src.shared.python.prediction_validation.prerequisites import (
     REQUIRED_FINDINGS,
     Prerequisite,
     blockers_for,
-    load_plant_findings,
+    load_plant_rules,
     load_prerequisites,
     open_findings,
+    path_blockers,
     plant_blockers,
     validate_release_gate,
 )
@@ -28,6 +31,8 @@ from src.shared.python.prediction_validation.prerequisites import (
 pytestmark = pytest.mark.unit
 
 _SHA = "a" * 40
+CHAIN = "grip_driven_shaft_outcome_chain"
+RUST_FLIGHT = "physics.ball_simulator.BallFlightSimulator"
 
 
 def _entry(finding: str, status: str = "resolved") -> dict[str, Any]:
@@ -46,7 +51,9 @@ def _entry(finding: str, status: str = "resolved") -> dict[str, Any]:
 def _document(release_status: str = "blocked") -> dict[str, Any]:
     return {
         "release_status": release_status,
-        "plant_findings": {"plant-1": ["UD-Q-02"], "plant-2": []},
+        "plant_findings": {"plant-1": ["UD-Q-02"]},
+        "stage_findings": {"model-1": ["UD-A-10"]},
+        "refused_plants": {"plant-2": "Fixture plant."},
         "prerequisites": [_entry(finding) for finding in REQUIRED_FINDINGS],
     }
 
@@ -220,35 +227,74 @@ def test_gate_refuses_a_duplicated_finding(tmp_path: Path) -> None:
         load_prerequisites(_write(tmp_path, document))
 
 
-def test_the_ledger_maps_plants_to_findings(tmp_path: Path) -> None:
-    found = load_plant_findings(_write(tmp_path, _document()))
-    assert found == {"plant-1": ("UD-Q-02",), "plant-2": ()}
-    committed = load_plant_findings()
-    assert committed["grip_driven_shaft_outcome_chain"] == ("UD-A-02", "UD-L-19")
-    assert committed["manufactured-test-plant"] == ()
+def test_the_ledger_maps_plants_and_stages_to_findings(tmp_path: Path) -> None:
+    found = load_plant_rules(_write(tmp_path, _document()))
+    assert found.plant_findings == {"plant-1": ("UD-Q-02",)}
+    assert found.stage_findings == {"model-1": ("UD-A-10",)}
+    assert found.refused_plants == {"plant-2": "Fixture plant."}
+    committed = load_plant_rules()
+    assert committed.plant_findings == {CHAIN: ("UD-A-02", "UD-L-19")}
+    assert set(committed.refused_plants) == {"manufactured-test-plant"}
 
 
+@pytest.mark.parametrize("name", ["plant_findings", "stage_findings"])
 @pytest.mark.parametrize(
     "block",
-    [None, {}, [], {"p": "UD-A-02"}, {"p": [1]}, {" ": []}, {"p": ["UD-Z-99"]}],
+    [
+        None,
+        {},
+        [],
+        {"p": "UD-A-02"},
+        {"p": []},
+        {"p": [1]},
+        {" ": ["UD-A-02"]},
+        {"p": ["UD-Z-99"]},
+    ],
 )
-def test_a_malformed_plant_mapping_is_refused(tmp_path: Path, block: object) -> None:
-    document = _document() | {"plant_findings": block}
+def test_a_malformed_mapping_is_refused(
+    tmp_path: Path, name: str, block: object
+) -> None:
+    document = _document() | {name: block}
     with pytest.raises(PrerequisiteError):
-        load_plant_findings(_write(tmp_path, document))
+        load_plant_rules(_write(tmp_path, document))
     with pytest.raises(PrerequisiteError):
         validate_release_gate(document)
 
 
+@pytest.mark.parametrize("block", [None, {}, {"p": ""}, {"p": 1}, {"plant-1": "Both."}])
+def test_a_malformed_refusal_is_refused(tmp_path: Path, block: object) -> None:
+    with pytest.raises(PrerequisiteError):
+        load_plant_rules(_write(tmp_path, _document() | {"refused_plants": block}))
+
+
 def test_a_plant_can_add_a_finding_and_never_remove_one() -> None:
-    chain = "grip_driven_shaft_outcome_chain"
     # UD-L-19 is open in the committed ledger, and the plant object is silent.
-    (mapped,) = plant_blockers(chain, ())
+    (mapped,) = plant_blockers(CHAIN, ())
     assert mapped.startswith("UD-L-19")
-    more = plant_blockers(chain, ("UD-L-19", "UD-A-10"))
+    more = plant_blockers(CHAIN, ("UD-L-19", "UD-A-10"))
     assert [item[:7] for item in more] == ["UD-L-19", "UD-A-10"]
-    assert plant_blockers("manufactured-test-plant", ()) == ()
-    assert plant_blockers("manufactured-test-plant", ("UD-X-99",)) != ()
+
+
+def test_a_stage_brings_its_findings_under_any_plant_id() -> None:
+    for plant in (CHAIN, "manufactured-test-plant", "renamed"):
+        found = path_blockers(plant, (), (RUST_FLIGHT,))
+        assert any(item.startswith("UD-A-10") for item in found)
+        assert found == plant_blockers(plant, (), (RUST_FLIGHT,))[-len(found) :]
+    assert path_blockers("renamed", (), ("another.model",)) == ()
+
+
+def test_the_models_with_findings_are_the_ones_the_chain_names() -> None:
+    # A renamed stage would otherwise lose its findings without a word.
+    source = Path(outcome_chain.__file__).read_text(encoding="utf-8")
+    impact = f"physics.impact_model.{ImpactModelType.RIGID_BODY.name.lower()}"
+    for model in load_plant_rules().stage_findings:
+        assert model == impact or f'"{model}"' in source
+
+
+def test_a_manufactured_plant_supports_no_physical_claim_but_may_predict() -> None:
+    (reason,) = plant_blockers("manufactured-test-plant", ())
+    assert "never support a physical claim" in reason
+    assert path_blockers("manufactured-test-plant", (), ()) == ()
 
 
 def test_a_plant_the_ledger_does_not_know_is_blocked() -> None:

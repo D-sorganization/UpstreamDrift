@@ -11,7 +11,10 @@ import math
 from dataclasses import dataclass
 from typing import Any, Final, Self
 
-from src.shared.python.prediction_validation.baselines import REQUIRED_BASELINES
+from src.shared.python.prediction_validation.baselines import (
+    DERIVED_BASELINES,
+    REQUIRED_BASELINES,
+)
 from src.shared.python.prediction_validation.errors import (
     ContractError,
 )
@@ -59,7 +62,7 @@ _ENOUGH_DATA_GATES: Final = _SAMPLE_SIZE_GATES | {MIN_YIELD}
 _JUDGED_GATES: Final = (
     _SAMPLE_SIZE_GATES
     | {ACCURACY, INTERVAL_COVERAGE, INTERVAL_SHARPNESS}
-    | {f"{BEATS_PREFIX}{name}" for name in REQUIRED_BASELINES}
+    | {f"{BEATS_PREFIX}{name}" for name in (*REQUIRED_BASELINES, *DERIVED_BASELINES)}
 )
 _UPPER_LIMIT_GATES: Final = frozenset({ACCURACY, INTERVAL_SHARPNESS})
 #: Unit of a ratio of two widths.
@@ -88,7 +91,7 @@ class GateResult(ContractRecord):
     Attributes:
         name: ``min_units``, ``min_clusters``, ``min_yield``, ``accuracy``,
             ``interval_coverage``, ``interval_sharpness`` or
-            ``beats_<baseline>``.
+            ``beats_<baseline>``, ``beats_doubled_prediction`` included.
         threshold: Limit; an inclusive ``(low, high)`` band for
             ``interval_coverage``.
         measured: Value compared with the limit.

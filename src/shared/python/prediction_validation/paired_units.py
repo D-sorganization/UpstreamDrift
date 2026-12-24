@@ -9,17 +9,13 @@ records. The cluster comes from the plan.
 
 from __future__ import annotations
 
-import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from src.shared.python.prediction_validation.baselines import (
     KINEMATIC_REGRESSION,
     NO_CHANGE,
-    KinematicRecord,
     KinematicRegression,
-    fit_kinematic_regression,
-    kinematic_regression_change,
     no_change_prediction,
 )
 from src.shared.python.prediction_validation.comparability import (
@@ -36,6 +32,9 @@ from src.shared.python.prediction_validation.measurement import (
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.scoring import ScoredUnit
+from src.shared.python.prediction_validation.study_baseline import (
+    within_block_change,
+)
 from src.shared.python.prediction_validation.study_plan import (
     BLOCK_CLUSTER,
     BlockPlan,
@@ -43,14 +42,12 @@ from src.shared.python.prediction_validation.study_plan import (
 )
 from src.shared.python.prediction_validation.study_records import (
     StudyDataManifest,
-    StudyRecords,
     VisitKey,
     VisitRecords,
 )
 
 __all__ = [
     "ComparablePair",
-    "RegressionBaseline",
     "comparable_pairs",
     "pair_exclusion",
     "scored_unit",
@@ -150,86 +147,40 @@ def comparable_pairs(
                         )
                     )
                     continue
-                reference = visits[block.block_id, plan.reference_shaft_id, quantity]
-                held_out = visits[block.block_id, shaft, quantity]
+                reference = visits[block.block_id, plan.reference_shaft_id, 0, quantity]
+                held_out = visits[block.block_id, shaft, 0, quantity]
                 shots = (reference.values[:needed], held_out.values[:needed])
                 pairs.append(ComparablePair(block, receipt, *shots))
     return tuple(pairs), tuple(excluded)
 
 
-class RegressionBaseline:
-    """Kinematic regression of each quantity, fitted on calibration shots only."""
-
-    def __init__(
-        self,
-        reference_shaft_id: str,
-        calibration: tuple[OutcomeMeasurement, ...],
-        kinematics: Mapping[str, Mapping[str, float]],
-        held_out: StudyRecords,
-        features: Sequence[str],
-        protocol: ScoringProtocol,
-    ) -> None:
-        """Fit one regression per scored quantity.
-
-        Args:
-            reference_shaft_id: Shaft every change is measured against.
-            calibration: Valid calibration records of all golfers.
-            kinematics: Features of the calibration shots.
-            held_out: Held-out records, whose kinematics are the inputs.
-            features: Registered kinematic features.
-            protocol: Resolved rules.
-        """
-        self._reference = reference_shaft_id
-        self._calibration = calibration
-        self._held_out_kinematics = held_out.kinematics
-        self._models: dict[str, KinematicRegression] = {
-            quantity: fit_kinematic_regression(
-                [
-                    KinematicRecord(m, kinematics[m.shot_id])
-                    for m in calibration
-                    if m.quantity == quantity
-                ],
-                features,
-                protocol.ridge_lambda,
-            )
-            for quantity in protocol.scored_quantities
-        }
-
-    def change(self, shots: Sequence[OutcomeMeasurement]) -> float:
-        """Return the predicted change for the held-out shots of one pair.
-
-        The reference mean is the golfer's calibration mean. The block's own
-        reference mean is part of the measured change, so using it would show the
-        baseline its answer.
-        """
-        first = shots[0]
-        model = self._models[first.quantity]
-        reference = [
-            m.value
-            for m in self._calibration
-            if (m.subject_id, m.condition_id, m.quantity)
-            == (first.subject_id, self._reference, first.quantity)
-        ]
-        kinematics = self._held_out_kinematics
-        rows = [
-            [kinematics[shot.shot_id][name] for name in model.feature_names]
-            for shot in shots
-        ]
-        return kinematic_regression_change(model, rows, statistics.fmean(reference))
-
-
 def scored_unit(
-    pair: ComparablePair, baseline: RegressionBaseline, protocol: ScoringProtocol
+    pair: ComparablePair,
+    regressions: Mapping[str, KinematicRegression],
+    kinematics: Mapping[str, Mapping[str, float]],
+    protocol: ScoringProtocol,
 ) -> ScoredUnit:
-    """Return the unit of one pair, clustered by the registered rule."""
+    """Return the unit of one pair, clustered by the registered rule.
+
+    Args:
+        pair: Shots of both visits.
+        regressions: Sealed kinematic regression by quantity.
+        kinematics: Features of the held-out shots, the only thing about them that
+            the regression sees.
+        protocol: Resolved rules.
+    """
     block = pair.block
     by_block = protocol.cluster == BLOCK_CLUSTER
+    measured = measured_change(pair.reference, pair.held_out)
+    model = regressions[measured.quantity]
     return ScoredUnit(
         receipt=pair.receipt,
-        measured=measured_change(pair.reference, pair.held_out),
+        measured=measured,
         cluster_id=block.block_id if by_block else block.golfer_id,
         baseline_changes={
             NO_CHANGE: no_change_prediction(),
-            KINEMATIC_REGRESSION: baseline.change(pair.held_out),
+            KINEMATIC_REGRESSION: within_block_change(
+                model, pair.reference, pair.held_out, kinematics
+            ),
         },
     )

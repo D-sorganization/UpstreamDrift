@@ -19,7 +19,7 @@ from src.shared.python.prediction_validation.gate_statistics import (
     student_t_width_factor,
 )
 from src.shared.python.prediction_validation.protocol import (
-    REPEAT_BLOCK_SD,
+    NULL_CHANGE_SD,
     ResolvedThreshold,
 )
 from src.shared.python.prediction_validation.repeat_blocks import (
@@ -82,7 +82,11 @@ def test_order_of_blocks_and_of_visits_does_not_matter() -> None:
 def test_the_result_feeds_the_existing_threshold() -> None:
     noise = null_change_repeatability(nulls([0.3, -0.3, 0.3]), 3)["club_speed"]
     threshold = ResolvedThreshold(
-        "club_speed", noise.repeatability_sd, REPEAT_BLOCK_SD, 2.0
+        "club_speed",
+        noise.repeatability_sd,
+        NULL_CHANGE_SD,
+        2.0,
+        noise.degrees_of_freedom,
     )
     # Same shot counts: the noise of a change is the spread of the null changes.
     assert threshold.change_noise_sd(10, 10) == pytest.approx(0.3)

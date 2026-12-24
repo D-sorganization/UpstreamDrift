@@ -107,7 +107,7 @@ def test_missing_shots_are_listed() -> None:
 def test_a_registered_exclusion_accounts_for_a_shot(rule: str) -> None:
     data = manifest(ShotExclusion(FIRST.shot_id, None, rule))
     records = without(lambda m: m.shot_id != FIRST.shot_id)
-    key = (FIRST.block_id, FIRST.condition_id, FIRST.quantity)
+    key = (FIRST.block_id, FIRST.condition_id, 0, FIRST.quantity)
     assert len(check(records, data)[key].values) == SHOTS + SPARE - 1
     with pytest.raises(ContractError, match="excluded at collection"):
         check(HELD_OUT, data)

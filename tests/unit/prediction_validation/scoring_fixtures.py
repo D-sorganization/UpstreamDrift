@@ -149,10 +149,13 @@ def registration_document(
             "max_interval_width_ratio": 3.0,
             "baseline_test_family": "per_quantity",
             "min_yield": 0.01,
+            "promotion_rule": "all_quantities",
+            "derived_comparisons": ["doubled_prediction"],
         },
         "paired_study": {
-            "noise_rule": "same_shaft_repeat_blocks",
-            "min_repeat_blocks": 2,
+            "noise_rule": "within_block_null_changes",
+            "min_null_change_degrees_of_freedom": 2,
+            "noise_interval_rule": "student_t",
             "min_scored_shots": SHOTS,
         },
         "rungs": {
@@ -195,7 +198,10 @@ def protocol(**edits: Any) -> ScoringProtocol:
     """Return the fixture rules resolved for the paired-study rung."""
     rules = registration(**edits)
     noise = dict.fromkeys(rules.scored_quantities, REPEATABILITY)
-    return rules.resolve("paired_study", SPLIT.split_digest, noise)
+    freedom = dict.fromkeys(rules.scored_quantities, 12)
+    return rules.resolve(
+        "paired_study", SPLIT.split_digest, noise, degrees_of_freedom=freedom
+    )
 
 
 POPULATION = study_plan(registration()).population

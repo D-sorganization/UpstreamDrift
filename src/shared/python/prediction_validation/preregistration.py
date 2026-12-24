@@ -33,12 +33,16 @@ from src.shared.python.prediction_validation.protocol import (
     MIN_BAND_DRAWS,
     MIN_CLUSTERS_FLOOR,
     MIN_UNITS_FLOOR,
+    NULL_CHANGE_SD,
     REPEAT_BLOCK_SD,
+    STUDENT_T,
     SYNTHETIC_SD,
     GateSettings,
     ResolvedThreshold,
     ScoringProtocol,
+    require_coherent_promotion,
     require_correlation,
+    require_derived_comparisons,
     require_resolved_tails,
     require_test_family,
     require_width_ratio,
@@ -73,7 +77,7 @@ __all__ = [
     "BASELINES",
     "DEFAULT_PREREGISTRATION_PATH",
     "METRICS",
-    "MIN_REPEAT_BLOCKS_FLOOR",
+    "MIN_FREEDOM_FLOOR",
     "PREREGISTRATION_SCHEMA_NAME",
     "SHARED_CALIBRATION_MEAN",
     "ExclusionRule",
@@ -115,8 +119,8 @@ METRICS: Final[frozenset[str]] = frozenset(
 #: shots behind the smallest mean, single shots share ``1 / (1 + n)``.
 SHARED_CALIBRATION_MEAN: Final = "shared_calibration_mean"
 
-#: One pair of blocks is the least that shows a between-block spread.
-MIN_REPEAT_BLOCKS_FLOOR: Final = 2
+#: One null change alone gives a noise that is off by any factor.
+MIN_FREEDOM_FLOOR: Final = 2
 
 _FIT_ON_CALIBRATION: Final = "calibration_only"
 _REPEATABILITY_RULES: Final[frozenset[str]] = frozenset({CALIBRATION_SD, DECLARED_SD})
@@ -154,6 +158,18 @@ def _require_exact_keys(value: object, expected: Iterable[str], name: str) -> No
     wanted = set(expected)
     if not isinstance(value, Mapping) or set(value) != wanted:
         raise ContractError(f"{name} must have exactly the keys {sorted(wanted)}")
+
+
+def _refuse_retired_noise_rule(document: object) -> None:
+    """Say why the earlier noise rule is gone, which the JSON schema cannot."""
+    rules = document.get("paired_study") if isinstance(document, Mapping) else None
+    if isinstance(rules, Mapping) and rules.get("noise_rule") == REPEAT_BLOCK_SD:
+        raise ContractError(
+            f"noise_rule {REPEAT_BLOCK_SD!r} is retired on the paired rung: it counts "
+            "offsets between blocks, which cancel in a change measured inside a block, "
+            "so drift loosened the accuracy limit and widened the intervals; register "
+            f"{NULL_CHANGE_SD!r}"
+        )
 
 
 @dataclass(frozen=True)
@@ -265,27 +281,37 @@ class PairedStudyRules(ContractRecord):
     """Smallest study plan the paired-study rung accepts, and its noise rule.
 
     Attributes:
-        noise_rule: Always :data:`~.protocol.REPEAT_BLOCK_SD`: on this rung the
-            noise of every quantity comes from same-shaft repeat blocks, whatever
-            ``thresholds`` says for the others.
-        min_repeat_blocks: Fewest calibration blocks on the reference shaft that
-            share golfer and epoch with another one.
+        noise_rule: Always :data:`~.protocol.NULL_CHANGE_SD`: on this rung the noise
+            of every quantity comes from changes between two visits to the reference
+            shaft inside one repeat block, whatever ``thresholds`` says for the
+            others.
+        min_null_change_degrees_of_freedom: Fewest degrees of freedom of that noise.
+            Every repeat block with two valid visits gives one.
+        noise_interval_rule: Always :data:`~.protocol.STUDENT_T`: intervals allow for
+            a noise estimated from so few.
         min_scored_shots: Fewest scored shots in one visit to a shaft.
     """
 
     noise_rule: str
-    min_repeat_blocks: int
+    min_null_change_degrees_of_freedom: int
+    noise_interval_rule: str
     min_scored_shots: int
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""
-        if self.noise_rule != REPEAT_BLOCK_SD:
-            raise ContractError(
-                f"noise_rule must be {REPEAT_BLOCK_SD!r}, got {self.noise_rule!r}"
-            )
+        for name, expected in (
+            ("noise_rule", NULL_CHANGE_SD),
+            ("noise_interval_rule", STUDENT_T),
+        ):
+            if getattr(self, name) != expected:
+                raise ContractError(
+                    f"{name} must be {expected!r}, got {getattr(self, name)!r}"
+                )
         self._normalise(
-            min_repeat_blocks=require_count(
-                self.min_repeat_blocks, "min_repeat_blocks", MIN_REPEAT_BLOCKS_FLOOR
+            min_null_change_degrees_of_freedom=require_count(
+                self.min_null_change_degrees_of_freedom,
+                "min_null_change_degrees_of_freedom",
+                MIN_FREEDOM_FLOOR,
             ),
             min_scored_shots=require_count(
                 self.min_scored_shots, "min_scored_shots", MIN_SHOTS_PER_CONDITION
@@ -304,6 +330,8 @@ class GateRules(ContractRecord):
     max_interval_width_ratio: float
     baseline_test_family: str
     min_yield: float
+    promotion_rule: str
+    derived_comparisons: tuple[str, ...]
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""
@@ -325,6 +353,10 @@ class GateRules(ContractRecord):
             ),
             baseline_test_family=require_test_family(self.baseline_test_family),
             min_yield=require_yield(self.min_yield, "min_yield"),
+            promotion_rule=require_coherent_promotion(
+                self.promotion_rule, self.baseline_test_family
+            ),
+            derived_comparisons=require_derived_comparisons(self.derived_comparisons),
         )
 
 
@@ -484,6 +516,7 @@ class PreRegistration(SignedRecord):
                 any rule of this class.
         """
         try:
+            _refuse_retired_noise_rule(document)
             validate_document(PREREGISTRATION_SCHEMA_NAME, document)
             return super().from_dict(document)
         except ContractError as exc:
@@ -518,6 +551,7 @@ class PreRegistration(SignedRecord):
         repeatability: Mapping[str, float],
         *,
         smallest_reference_count: int | None = None,
+        degrees_of_freedom: Mapping[str, int] | None = None,
     ) -> ScoringProtocol:
         """Resolve the rules into the values the scorecard may use.
 
@@ -531,6 +565,8 @@ class PreRegistration(SignedRecord):
                 calibration data, or the known noise of a synthetic study.
             smallest_reference_count: Fewest calibration shots behind a reference
                 mean; needed only by a rung whose correlation is computed.
+            degrees_of_freedom: Of each repeatability; needed by the paired-study
+                rung, whose noise is an estimate, and by no other.
 
         Raises:
             PreRegistrationError: If the sign-off is invalid, the rung is not
@@ -556,7 +592,9 @@ class PreRegistration(SignedRecord):
             baselines=self.baselines,
             ridge_lambda=self.kinematic_regression.ridge_lambda,
             thresholds=tuple(
-                self._resolve_threshold(name, evidence_rung, repeatability)
+                self._resolve_threshold(
+                    name, evidence_rung, repeatability, degrees_of_freedom or {}
+                )
                 for name in self.scored_quantities
             ),
             gates=GateSettings(
@@ -572,6 +610,8 @@ class PreRegistration(SignedRecord):
                 max_interval_width_ratio=self.gates.max_interval_width_ratio,
                 baseline_test_family=self.gates.baseline_test_family,
                 min_yield=self.gates.min_yield,
+                promotion_rule=self.gates.promotion_rule,
+                derived_comparisons=self.gates.derived_comparisons,
             ),
             split_digest=split_digest,
             scored_unit=rung_rule.scored_unit,
@@ -583,6 +623,7 @@ class PreRegistration(SignedRecord):
         quantity: str,
         rung: EvidenceRung,
         repeatability: Mapping[str, float],
+        degrees_of_freedom: Mapping[str, int],
     ) -> ResolvedThreshold:
         rule = self.thresholds[quantity]
         source = rule.repeatability_source
@@ -602,6 +643,7 @@ class PreRegistration(SignedRecord):
             repeatability_sd=deviation,
             repeatability_source=source,
             accuracy_multiplier=rule.accuracy_multiplier,
+            degrees_of_freedom=degrees_of_freedom.get(quantity),
         )
 
 

@@ -78,7 +78,10 @@ def resolve(
     sds: dict[str, float] | None = None,
 ) -> ScoringProtocol:
     values = repeatability(document) if sds is None else sds
-    return PreRegistration.from_dict(document).resolve(rung, SPLIT_DIGEST, values)
+    freedom = dict.fromkeys(values, 12) if rung == "paired_study" else None
+    return PreRegistration.from_dict(document).resolve(
+        rung, SPLIT_DIGEST, values, degrees_of_freedom=freedom
+    )
 
 
 def leaves(node: Any, path: tuple[Any, ...] = ()) -> list[tuple[tuple[Any, ...], Any]]:
@@ -130,7 +133,14 @@ def test_every_registered_rung_resolves_with_its_own_minimums() -> None:
     record = load_preregistration()
     sds = dict.fromkeys(record.scored_quantities, 0.5)
     for name, rule in record.rungs.items():
-        protocol = record.resolve(name, SPLIT_DIGEST, sds, smallest_reference_count=10)
+        paired = name == "paired_study"
+        protocol = record.resolve(
+            name,
+            SPLIT_DIGEST,
+            sds,
+            smallest_reference_count=10,
+            degrees_of_freedom=dict.fromkeys(sds, 12) if paired else None,
+        )
         gates = protocol.gates
         assert (gates.min_units, gates.min_clusters) == (
             rule.min_units,
@@ -409,7 +419,8 @@ def test_resolve_copies_the_registered_values() -> None:
     assert protocol.gates.min_units == rung["min_units"]
     assert protocol.gates.min_clusters == rung["min_clusters"]
     for name, value in document["gates"].items():
-        assert getattr(protocol.gates, name) == value
+        expected = tuple(value) if isinstance(value, list) else value
+        assert getattr(protocol.gates, name) == expected
     assert (protocol.scored_unit, protocol.cluster) == (
         rung["scored_unit"],
         rung["cluster"],

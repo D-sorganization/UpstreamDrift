@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from src.shared.python.prediction_validation import study_predictions
+from src.shared.python.prediction_validation import prerequisites, study_predictions
 from src.shared.python.prediction_validation import preregistration as prereg_module
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
@@ -33,6 +33,7 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     SETTINGS,
     ForgedStudy,
     forged_study,
+    install_forged_ledger,
 )
 from tests.unit.prediction_validation.test_bench_record import document as bench
 
@@ -44,6 +45,8 @@ PLANT_FILE = "study-plant.json"
 SETUP_FILE = "study-setup.json"
 SCORECARD_FILE = "paired-study-scorecard.json"
 REPORT_FILE = "paired-study-report.md"
+
+COMMITTED_LEDGER = prerequisites.DEFAULT_LEDGER_PATH
 
 _SOFTWARE_RUNS: dict[str, Any] = {}
 _run_software_rung = study_predictions.run_synthetic_validation
@@ -83,6 +86,14 @@ def _cached_software_rung(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         study_predictions, "run_synthetic_validation", _software_rung_once
     )
+
+
+@pytest.fixture(autouse=True)
+def _forged_plant_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the manufactured plant through, see ``install_forged_ledger``."""
+    directory = tmp_path / "ledger"
+    directory.mkdir()
+    install_forged_ledger(directory, monkeypatch)
 
 
 def _write(path: Path, document: object) -> Path:
@@ -231,6 +242,7 @@ def sealed_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         patch.setattr(
             study_predictions, "run_synthetic_validation", _software_rung_once
         )
+        install_forged_ledger(made.root, patch)
         assert main(made.seal_args()) == 0
     return made.seal
 
@@ -453,6 +465,26 @@ def test_unsigned_documents_are_refused_by_seal_and_score(
         assert "is not signed and pinned" in _one_line(capsys)
     assert {p.name: p.read_bytes() for p in sealed.seal.iterdir()} == before
     assert not sealed.out.exists()
+
+
+def test_the_committed_ledger_blocks_the_manufactured_plant(
+    files: Files, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(prerequisites, "DEFAULT_LEDGER_PATH", COMMITTED_LEDGER)
+    assert main(files.seal_args()) == 1
+    assert "never support a physical claim" in " ".join(capsys.readouterr())
+    assert not files.seal.exists()
+
+
+def test_a_condition_that_is_not_the_bench_shaft_is_refused(
+    files: Files, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conditions = _load(files.conditions)
+    conditions["long"]["club_length_m"] = 3.0
+    _write(files.conditions, conditions)
+    assert main(files.seal_args()) == 2
+    assert "disagree with their bench record" in _one_line(capsys)
+    assert not files.seal.exists()
 
 
 def test_an_open_audit_finding_blocks_with_no_numbers(

@@ -151,7 +151,9 @@
         "coverage_band_seed",
         "max_interval_width_ratio",
         "baseline_test_family",
-        "min_yield"
+        "min_yield",
+        "promotion_rule",
+        "derived_comparisons"
       ],
       "properties": {
         "baseline_test_confidence": {
@@ -180,6 +182,14 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 1
+        },
+        "promotion_rule": {
+          "enum": ["all_quantities", "each_quantity"],
+          "description": "The loader refuses each_quantity unless baseline_test_family is bonferroni_across_quantities."
+        },
+        "derived_comparisons": {
+          "const": ["doubled_prediction"],
+          "description": "Comparisons that scoring computes from the prediction itself. Each one is a required gate."
         }
       }
     },
@@ -202,14 +212,23 @@
     "paired_study": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["noise_rule", "min_repeat_blocks", "min_scored_shots"],
+      "required": [
+        "noise_rule",
+        "min_null_change_degrees_of_freedom",
+        "noise_interval_rule",
+        "min_scored_shots"
+      ],
       "properties": {
         "noise_rule": {
-          "const": "same_shaft_repeat_blocks"
+          "const": "within_block_null_changes"
         },
-        "min_repeat_blocks": {
+        "min_null_change_degrees_of_freedom": {
           "type": "integer",
-          "minimum": 2
+          "minimum": 2,
+          "description": "One per repeat block with two valid visits to the reference shaft."
+        },
+        "noise_interval_rule": {
+          "const": "student_t"
         },
         "min_scored_shots": {
           "type": "integer",

@@ -13,6 +13,7 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
+from src.shared.python.prediction_validation.baselines import KinematicRegression
 from src.shared.python.prediction_validation.schema_validation import load_schema
 from src.shared.python.prediction_validation.sealing import (
     SEALING_SCHEMA_NAME,
@@ -31,6 +32,9 @@ from src.shared.python.prediction_validation.sealing import (
 pytestmark = pytest.mark.unit
 
 A, B, C = "aa" * 32, "bb" * 32, "cc" * 32
+REGRESSION = KinematicRegression.fit(
+    [[0.0], [1.0], [2.0]], [0.0, 1.0, 3.0], 1.0, ("peak_hand_speed_mps",)
+)
 
 
 def seal(**changes: Any) -> SealedPredictions:
@@ -45,6 +49,8 @@ def seal(**changes: Any) -> SealedPredictions:
         "plant_identity": A,
         "conditions_digest": A,
         "settings_digest": A,
+        "software_versions": {"python": "3.12.0", "numpy": "2.0.0", "scipy": "1.14.0"},
+        "baseline_regressions": {"club_speed": REGRESSION},
         "receipt_digests": (A, B),
         "prior_unblinding_digest": None,
     }
@@ -82,6 +88,14 @@ def test_round_trip_and_schema(tmp_path: Path) -> None:
         ("study_id", "other"),
         ("manifest_digest", B),
         ("extra", 1),
+        ("software_versions", {"python": "3.12.0", "numpy": "2.0.0"}),
+        (
+            "software_versions",
+            {"python": "3.12.1", "numpy": "2.0.0", "scipy": "1.14.0"},
+        ),
+        ("baseline_regressions", {}),
+        ("baseline_regressions", {"ball_speed": REGRESSION.to_dict()}),
+        ("baseline_regressions", {"club_speed": {}}),
     ],
 )
 def test_any_edit_breaks_the_seal(name: str, value: Any) -> None:

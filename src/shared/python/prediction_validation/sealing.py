@@ -2,7 +2,8 @@
 
 A seal is one digest over the plan, the rules, the calibration data, the raw
 export digests, the plant with its configuration, its conditions and fit settings,
-and every receipt. It is made before held-out data is read. One log per study
+the fitted regression baselines, the software versions and every receipt. It is
+made before held-out data is read. One log per study
 directory holds two append-only lists. An opening is written before held-out data
 is loaded, so a load that fails still leaves its trace; a reading is written once
 the content is known. Data that was opened before under another seal can only be
@@ -21,13 +22,17 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from importlib.metadata import version
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, ClassVar, Final, Self
 
+from src.shared.python.prediction_validation.baselines import KinematicRegression
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
@@ -58,9 +63,12 @@ __all__ = [
     "record_unblinding",
     "require_consistent_log",
     "require_logged",
+    "software_versions",
 ]
 
 SEALING_SCHEMA_NAME: Final = "prediction-sealing-v1"
+#: Distributions besides Python whose version can change the last digits.
+_NUMERICAL_DISTRIBUTIONS: Final = ("numpy", "scipy")
 #: File name of the log, beside the manifest.
 UNBLINDING_LOG_NAME: Final = "prediction-unblinding-log.json"
 
@@ -70,6 +78,14 @@ class EvidenceUse(StrEnum):
 
     CONFIRMATORY = "confirmatory"
     EXPLORATORY = "exploratory"
+
+
+def software_versions() -> dict[str, str]:
+    """Return the versions of Python, NumPy and SciPy that run here."""
+    return {
+        "python": platform.python_version(),
+        **{name: version(name) for name in _NUMERICAL_DISTRIBUTIONS},
+    }
 
 
 def _digests(value: object, name: str, *, minimum: int) -> tuple[str, ...]:
@@ -93,6 +109,25 @@ class _SealingRecord(ContractRecord):
         return super().from_dict(document)
 
 
+def _checked_versions(value: object) -> Mapping[str, str]:
+    names = {"python", *_NUMERICAL_DISTRIBUTIONS}
+    if not isinstance(value, Mapping) or set(value) != names:
+        raise ContractError(f"software_versions must name exactly {sorted(names)}")
+    return MappingProxyType(
+        {name: require_text(value[name], f"{name} version") for name in sorted(names)}
+    )
+
+
+def _checked_regressions(value: object) -> Mapping[str, KinematicRegression]:
+    if not isinstance(value, Mapping) or not value:
+        raise ContractError("baseline_regressions must map quantities to models")
+    for quantity, model in value.items():
+        require_text(quantity, "baseline_regressions quantity")
+        if not isinstance(model, KinematicRegression):
+            raise ContractError(f"baseline_regressions[{quantity!r}] is not a model")
+    return MappingProxyType(dict(value))
+
+
 @dataclass(frozen=True)
 class SealedPredictions(_SealingRecord):
     """Everything that was fixed before held-out data was read.
@@ -107,6 +142,9 @@ class SealedPredictions(_SealingRecord):
         plant_identity: :func:`~.plant.plant_identity` of the plant that predicted.
         conditions_digest: Digest of the condition parameters of every shaft.
         settings_digest: Digest of the fit settings and the number of draws.
+        software_versions: Versions of Python, NumPy and SciPy that predicted.
+        baseline_regressions: Fitted kinematic regression of each quantity, from
+            which the scorecard computes the baseline of every scored unit.
         receipt_digests: One digest per golfer and held-out shaft, in plan order.
         prior_unblinding_digest: Digest of the unblinding log as it was at
             sealing, or ``None`` if there was none.
@@ -127,6 +165,8 @@ class SealedPredictions(_SealingRecord):
     plant_identity: str
     conditions_digest: str
     settings_digest: str
+    software_versions: Mapping[str, str] = field(hash=False)
+    baseline_regressions: Mapping[str, KinematicRegression] = field(hash=False)
     receipt_digests: tuple[str, ...]
     prior_unblinding_digest: str | None
     manifest_digest: str
@@ -149,7 +189,11 @@ class SealedPredictions(_SealingRecord):
         if self.prior_unblinding_digest is not None:
             require_sha256(self.prior_unblinding_digest, "prior_unblinding_digest")
         self._normalise(
-            receipt_digests=_digests(self.receipt_digests, "receipt_digests", minimum=1)
+            receipt_digests=_digests(
+                self.receipt_digests, "receipt_digests", minimum=1
+            ),
+            software_versions=_checked_versions(self.software_versions),
+            baseline_regressions=_checked_regressions(self.baseline_regressions),
         )
         body = self.to_dict()
         del body["manifest_digest"]
@@ -161,7 +205,18 @@ class SealedPredictions(_SealingRecord):
         """Return the sealed record of every field but ``manifest_digest``."""
         body = {"schema": cls.schema, **fields}
         body["receipt_digests"] = list(fields["receipt_digests"])
+        body["software_versions"] = dict(fields["software_versions"])
+        models = _checked_regressions(fields["baseline_regressions"])
+        body["baseline_regressions"] = {q: m.to_dict() for q, m in models.items()}
         return cls(**fields, manifest_digest=record_digest(body))
+
+    @classmethod
+    def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:
+        models = {
+            quantity: KinematicRegression.from_dict(document)
+            for quantity, document in values["baseline_regressions"].items()
+        }
+        return {**values, "baseline_regressions": models}
 
 
 @dataclass(frozen=True)

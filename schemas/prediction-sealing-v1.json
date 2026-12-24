@@ -31,6 +31,8 @@
         "plant_identity",
         "conditions_digest",
         "settings_digest",
+        "software_versions",
+        "baseline_regressions",
         "receipt_digests",
         "prior_unblinding_digest",
         "manifest_digest"
@@ -66,6 +68,33 @@
         "settings_digest": {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
         },
+        "software_versions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["python", "numpy", "scipy"],
+          "properties": {
+            "python": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            "numpy": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            "scipy": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            }
+          }
+        },
+        "baseline_regressions": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Kinematic regression of each quantity, fitted on calibration shots centred per golfer and shaft.",
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/kinematicRegression"
+          }
+        },
         "receipt_digests": {
           "type": "array",
           "minItems": 1,
@@ -85,6 +114,69 @@
         },
         "manifest_digest": {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "kinematicRegression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_names",
+        "feature_mean",
+        "feature_scale",
+        "coefficients",
+        "intercept",
+        "dropped_features",
+        "ridge_lambda",
+        "n_calibration_rows"
+      ],
+      "properties": {
+        "feature_names": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "feature_mean": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "feature_scale": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "coefficients": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "intercept": {
+          "type": "number"
+        },
+        "dropped_features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "ridge_lambda": {
+          "type": "number",
+          "minimum": 0
+        },
+        "n_calibration_rows": {
+          "type": "integer",
+          "minimum": 2
         }
       }
     },

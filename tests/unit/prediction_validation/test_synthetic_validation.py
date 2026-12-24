@@ -154,10 +154,14 @@ def test_adapting_truth_loses_to_both_baselines_on_club_speed() -> None:
     assert failed_gates(result)["club_speed"] >= BASELINE_GATES
 
 
-def test_without_a_real_effect_the_only_failure_is_no_change() -> None:
+def test_without_a_real_effect_only_the_comparisons_with_zero_fail() -> None:
     result = scenario("no_effect")
     assert result.scorecard.verdict == "failed"
-    assert set().union(*failed_gates(result).values()) == {"beats_no_change"}
+    # Twice no change is no change, so neither comparison can show an improvement.
+    assert set().union(*failed_gates(result).values()) == {
+        "beats_no_change",
+        "beats_doubled_prediction",
+    }
     # Length does not enter the launch angle, so model and baseline are both
     # exactly zero and a strict improvement is impossible for any seed.
     launch = next(

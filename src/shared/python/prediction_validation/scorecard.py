@@ -10,12 +10,16 @@ constructed, and each gate is compared with the metrics beside it. That catches
 an edited document; it cannot catch a consistently invented one. A scorecard read
 from disk is therefore for display only, and :func:`promote_receipt` builds its
 own from the inputs.
+
+The registered promotion rule says what one failed quantity costs: every claim, or
+only its own. The overall verdict is ``failed`` in both cases.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, ClassVar, Final
 from urllib.parse import quote
 
@@ -24,7 +28,12 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
-from src.shared.python.prediction_validation.protocol import ScoringProtocol
+from src.shared.python.prediction_validation.protocol import (
+    ALL_QUANTITIES,
+    BONFERRONI,
+    ScoringProtocol,
+    require_coherent_promotion,
+)
 from src.shared.python.prediction_validation.receipt import (
     PredictionReceipt,
     PromotionEvidence,
@@ -48,6 +57,7 @@ from src.shared.python.prediction_validation.scorecard_inputs import (
     open_prerequisites,
     planned_units,
     promotion_limits,
+    quantity_limits,
     resolve_protocol,
     scoring_problems,
 )
@@ -86,6 +96,8 @@ __all__ = [
     "promote_receipt",
 ]
 
+#: Default of an argument that maps quantities to something.
+_NOTHING: Final[Mapping[str, Any]] = MappingProxyType({})
 #: The only assumption a predicted receipt may carry in v1.
 _CLAIM_ASSUMPTION: Final = AdaptationAssumption.FIXED_HAND_MOTION
 
@@ -119,12 +131,27 @@ def decide_tier(
     open_prerequisites: Sequence[str],
     verdict: ScorecardVerdict,
     promotion_limits: Sequence[str] = (),
+    promotion_rule: str = ALL_QUANTITIES,
+    quantity_verdicts: Mapping[str, ScorecardVerdict] = _NOTHING,
+    quantity_limits: Mapping[str, str] = _NOTHING,
 ) -> TierDecision:
     """Return the tier decision with every reason that applies.
 
-    Only a signed paired study without open prerequisites whose scored
-    quantities all passed, and whose evidence has no limit such as data that was
-    read before, is eligible for ``validated``.
+    Only a signed paired study without open prerequisites, whose evidence has no
+    limit such as data that was read before, is eligible for ``validated``. Under
+    ``all_quantities`` every scored quantity must also have passed without a limit
+    of its own; under ``each_quantity`` at least one must have, and only such
+    quantities are promoted.
+
+    Args:
+        evidence_rung: Rung of the evidence.
+        signed: Whether the pre-registration was signed and pinned.
+        open_prerequisites: Unresolved findings.
+        verdict: Overall verdict.
+        promotion_limits: Limits that stop every claim.
+        promotion_rule: Registered rule.
+        quantity_verdicts: Verdict by quantity; used by ``each_quantity`` only.
+        quantity_limits: Limits that stop the claim of one quantity.
     """
     reasons: list[str] = []
     if evidence_rung not in PROMOTING_RUNGS:
@@ -134,8 +161,19 @@ def decide_tier(
     if open_prerequisites:
         reasons.append(f"open prerequisites: {'; '.join(open_prerequisites)}")
     reasons += promotion_limits
-    if verdict is not ScorecardVerdict.PASSED:
-        reasons.append(f"the overall verdict is {verdict.value}, not passed")
+    if promotion_rule == ALL_QUANTITIES:
+        reasons += quantity_limits.values()
+        if verdict is not ScorecardVerdict.PASSED:
+            reasons.append(f"the overall verdict is {verdict.value}, not passed")
+    elif not any(
+        result is ScorecardVerdict.PASSED and name not in quantity_limits
+        for name, result in quantity_verdicts.items()
+    ):
+        reasons += quantity_limits.values()
+        reasons.append(
+            f"no quantity passed without a limit; the overall verdict is "
+            f"{verdict.value}"
+        )
     return TierDecision(
         tier=ClaimTier.EXPERIMENTAL if reasons else ClaimTier.VALIDATED,
         eligible_for_promotion=not reasons,
@@ -176,8 +214,11 @@ class Scorecard(ContractRecord):
         population: Who or what the units represent.
         open_prerequisites: Unresolved findings; each one is also a blocker.
         blockers: Reasons nothing was scored.
-        promotion_limits: Reasons the evidence of a paired study cannot promote a
+        promotion_rule: Registered rule on what a failed quantity costs the others.
+        promotion_limits: Reasons the evidence of a paired study cannot promote any
             claim although it was scored, for example exploratory use.
+        quantity_limits: Reasons that concern the claim of one quantity. Under
+            ``all_quantities`` each of them stops every claim.
         quantities: One result per scored quantity; empty when blocked.
         verdict: Overall verdict.
         tier_decision: Tier the evidence supports.
@@ -204,7 +245,9 @@ class Scorecard(ContractRecord):
     population: str
     open_prerequisites: tuple[str, ...]
     blockers: tuple[str, ...]
+    promotion_rule: str
     promotion_limits: tuple[str, ...]
+    quantity_limits: Mapping[str, str] = field(hash=False)
     quantities: tuple[QuantityResult, ...]
     verdict: ScorecardVerdict
     tier_decision: TierDecision
@@ -246,8 +289,19 @@ class Scorecard(ContractRecord):
         )
         for digest in self.intervention_digests:
             require_sha256(digest, "intervention_digests")
+        # The families of a coherent document always admit Bonferroni.
+        require_coherent_promotion(self.promotion_rule, BONFERRONI)
+        self._check_quantity_limits()
         self._check_blocked_state()
         self._check_conclusions()
+
+    def _check_quantity_limits(self) -> None:
+        limits = self.quantity_limits
+        if not isinstance(limits, Mapping) or not set(limits) <= set(SCORED_QUANTITIES):
+            raise ContractError("quantity_limits must map scored quantities to reasons")
+        for name, reason in limits.items():
+            require_text(reason, f"quantity_limits[{name!r}]")
+        self._normalise(quantity_limits=MappingProxyType(dict(limits)))
 
     @property
     def evidence_reference(self) -> str:
@@ -310,6 +364,9 @@ class Scorecard(ContractRecord):
             open_prerequisites=self.open_prerequisites,
             verdict=self.verdict,
             promotion_limits=self.promotion_limits,
+            promotion_rule=self.promotion_rule,
+            quantity_verdicts={q.quantity: q.verdict for q in self.quantities},
+            quantity_limits=self.quantity_limits,
         )
         if self.tier_decision != decision:
             raise ContractError("the tier decision contradicts the evidence")
@@ -318,6 +375,7 @@ class Scorecard(ContractRecord):
             decision,
             self.population,
             self.evidence_reference,
+            self.quantity_limits,
         )
         if self.supported_claims != claims:
             raise ContractError("the supported claims contradict the evidence")
@@ -335,12 +393,14 @@ def _supported_claims(
     decision: TierDecision,
     population: str,
     reference: str,
+    limits: Mapping[str, str],
 ) -> tuple[ClaimRecord, ...]:
     claims = []
     for result in results:
         validated = (
             decision.eligible_for_promotion
             and result.verdict is ScorecardVerdict.PASSED
+            and result.quantity not in limits
         )
         tolerance = (
             require_finite(result.gate(ACCURACY).threshold, "accuracy threshold")
@@ -510,13 +570,17 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
             for name in protocol.scored_quantities
         )
     verdict = _overall_verdict(blockers, results)
-    limits = promotion_limits(inputs)
+    limits, single = promotion_limits(inputs), quantity_limits(inputs)
+    rule = protocol.gates.promotion_rule
     decision = decide_tier(
         evidence_rung=protocol.evidence_rung,
         signed=protocol.signed,
         open_prerequisites=findings,
         verdict=verdict,
         promotion_limits=limits,
+        promotion_rule=rule,
+        quantity_verdicts={result.quantity: result.verdict for result in results},
+        quantity_limits=single,
     )
     protocol_digest = record_digest(asdict(protocol))
     plant = (inputs.plant.plant_id, inputs.plant.plant_version)
@@ -541,12 +605,14 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
         population=inputs.population,
         open_prerequisites=findings,
         blockers=blockers,
+        promotion_rule=rule,
         promotion_limits=limits,
+        quantity_limits=single,
         quantities=results,
         verdict=verdict,
         tier_decision=decision,
         supported_claims=_supported_claims(
-            results, decision, inputs.population, reference
+            results, decision, inputs.population, reference, single
         ),
     )
 
@@ -559,13 +625,15 @@ def promote_receipt(
     The scorecard is built here from the inputs. A finished scorecard is not
     accepted, because one read from a document proves nothing. This is the only
     function that writes a ``validated`` claim, and running it again is the only
-    way to verify one.
+    way to verify one. Under the registered rule ``each_quantity`` a quantity that
+    was not validated keeps its experimental claim beside the validated ones.
 
     Raises:
         PredictionValidationError: If the rules cannot be resolved.
         ScoringRefusedError: If the evidence is not eligible for promotion, the
             receipt is blocked or is not one of those that were scored, or one of
-            its quantities was not validated.
+            its quantities was not validated under ``all_quantities``, or none of
+            them under ``each_quantity``.
     """
     scorecard = build_scorecard(inputs)
     decision = scorecard.tier_decision
@@ -595,13 +663,15 @@ def promote_receipt(
         for claim in scorecard.supported_claims
         if claim.tier is ClaimTier.VALIDATED
     }
-    uncovered = sorted({c.quantity for c in receipt.changes} - set(validated))
-    if uncovered:
+    predicted = {change.quantity for change in receipt.changes}
+    uncovered = sorted(predicted - set(validated))
+    strict = scorecard.promotion_rule == ALL_QUANTITIES
+    if uncovered and (strict or len(uncovered) == len(predicted)):
         raise ScoringRefusedError(f"the scorecard did not validate {uncovered}")
     if receipt.digest() not in {unit.receipt.digest() for unit in inputs.units}:
         raise ScoringRefusedError("the receipt is not one of those that were scored")
     return replace(
         receipt,
-        claims=tuple(validated[change.quantity] for change in receipt.changes),
+        claims=tuple(validated.get(c.quantity, c) for c in receipt.claims),
         promotion=PromotionEvidence(scorecard.digest(), scorecard.evidence_rung),
     )

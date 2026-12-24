@@ -21,7 +21,9 @@
     "population",
     "open_prerequisites",
     "blockers",
+    "promotion_rule",
     "promotion_limits",
+    "quantity_limits",
     "quantities",
     "verdict",
     "tier_decision",
@@ -87,9 +89,22 @@
         "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
       }
     },
+    "promotion_rule": {
+      "enum": ["all_quantities", "each_quantity"]
+    },
+    "quantity_limits": {
+      "type": "object",
+      "description": "Reasons that stop the claim of one quantity, and under all_quantities every claim.",
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      },
+      "additionalProperties": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
     "promotion_limits": {
       "type": "array",
-      "description": "Reasons the evidence of a paired study cannot promote a claim although it was scored.",
+      "description": "Reasons the evidence of a paired study cannot promote any claim although it was scored.",
       "items": {
         "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
       }
@@ -201,10 +216,10 @@
             "const": true
           },
           "verdict": {
-            "const": "passed"
+            "enum": ["passed", "failed"]
           },
           "supported_claims": {
-            "items": {
+            "contains": {
               "properties": {
                 "tier": {
                   "const": "validated"
@@ -214,6 +229,32 @@
           },
           "promotion_limits": {
             "maxItems": 0
+          }
+        },
+        "if": {
+          "properties": {
+            "promotion_rule": {
+              "const": "all_quantities"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "verdict": {
+              "const": "passed"
+            },
+            "supported_claims": {
+              "items": {
+                "properties": {
+                  "tier": {
+                    "const": "validated"
+                  }
+                }
+              }
+            },
+            "quantity_limits": {
+              "maxProperties": 0
+            }
           }
         }
       },
@@ -286,6 +327,9 @@
           },
           "promotion_limits": {
             "maxItems": 0
+          },
+          "quantity_limits": {
+            "maxProperties": 0
           }
         }
       }

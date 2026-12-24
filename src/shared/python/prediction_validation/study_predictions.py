@@ -3,19 +3,24 @@
 The same functions make the predictions before sealing and make them again when a
 seal is checked, so a receipt that anyone wrote or changed by hand is found: it is
 not what the plant predicts from the sealed calibration data, conditions, settings
-and seed. Both need the plant to be deterministic.
+and seed. Both need the plant to be deterministic. Rounding differs between machines
+and library versions, so numbers are compared within :data:`INTERVAL_SHARE` of the
+predictive interval, and everything that is not a computed number exactly.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from functools import lru_cache
 from typing import Final
 
 import numpy as np
 
+from src.shared.python.prediction_validation.baselines import KinematicRegression
 from src.shared.python.prediction_validation.calibration import calibrate_subject
 from src.shared.python.prediction_validation.errors import (
     ContractError,
@@ -35,10 +40,18 @@ from src.shared.python.prediction_validation.preregistration import PreRegistrat
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import (
     NoiseModel,
+    PredictedChange,
     PredictionReceipt,
 )
 from src.shared.python.prediction_validation.scorecard_inputs import resolve_rules
-from src.shared.python.prediction_validation.sealing import SealedPredictions
+from src.shared.python.prediction_validation.sealing import (
+    SealedPredictions,
+    software_versions,
+)
+from src.shared.python.prediction_validation.study_baseline import (
+    fit_study_regressions,
+    regressions_agree,
+)
 from src.shared.python.prediction_validation.study_evidence import (
     PairedStudyInputs,
     calibration_measurements,
@@ -56,13 +69,25 @@ from src.shared.python.prediction_validation.vocabulary import (
 )
 
 __all__ = [
+    "INTERVAL_SHARE",
     "check_seal",
+    "fitted_baselines",
     "paired_protocol",
     "predict_targets",
     "software_rung_digest",
 ]
 
 logger = logging.getLogger(__name__)
+
+#: How far a repeated prediction may be from the sealed one, as a share of the width
+#: of the sealed predictive interval. The interval ends themselves carry a Monte
+#: Carlo error of some percent of that width, a hundred times more, so nothing that
+#: is scored could turn on it. Rounding is many orders smaller.
+INTERVAL_SHARE: Final = 1e-4
+#: Relative rounding allowed in the noise that the receipt states.
+_NOISE_TOLERANCE: Final = 1e-9
+#: Relative rounding allowed in the fit quality, which is printed and not scored.
+_FIT_TOLERANCE: Final = 1e-4
 
 _SEED_WORDS: Final = 4
 _SEED_HEX: Final = 8
@@ -103,6 +128,15 @@ def paired_protocol(
     )
 
 
+def fitted_baselines(study: PairedStudyInputs) -> dict[str, KinematicRegression]:
+    """Fit the regression baseline of every quantity on the calibration shots."""
+    return fit_study_regressions(
+        calibration_measurements(study),
+        study.calibration.kinematics,
+        study.preregistration.kinematic_regression,
+    )
+
+
 def _fit_records(
     plan: StudyPlan, calibration: Iterable[OutcomeMeasurement]
 ) -> tuple[OutcomeMeasurement, ...]:
@@ -119,7 +153,12 @@ def _fit_records(
 def _noise_model(plan: StudyPlan, protocol: ScoringProtocol) -> NoiseModel:
     shots = plan.scored_shots_per_shaft
     repeatability = {t.quantity: t.repeatability_sd for t in protocol.thresholds}
-    return NoiseModel(shots, shots, repeatability)
+    freedom = {
+        t.quantity: t.degrees_of_freedom
+        for t in protocol.thresholds
+        if t.degrees_of_freedom is not None
+    }
+    return NoiseModel(shots, shots, repeatability, freedom)
 
 
 @lru_cache(maxsize=_REMEMBERED)
@@ -206,8 +245,10 @@ def check_seal(
     Raises:
         ScoringRefusedError: If the seal names other inputs or another software
             self-check, a receipt is not the sealed one, belongs to another plant or
-            configuration, or is not what the plant predicts from the sealed
-            inputs, which include the calibration data.
+            configuration, or a receipt or a baseline is not what the sealed inputs
+            give, which include the calibration data. The self-check must pass
+            again; its digest is compared only under the sealed software versions,
+            because it changes with the last digit of any number.
     """
     if not isinstance(manifest, SealedPredictions):
         raise ContractError("manifest must be a SealedPredictions record")
@@ -218,15 +259,81 @@ def check_seal(
     if tuple(item.digest() for item in receipts) != manifest.receipt_digests:
         raise ScoringRefusedError("the receipts are not exactly the sealed ones")
     _check_origin(study, receipts)
-    if software_rung_digest(study.preregistration) != manifest.software_rung_digest:
+    software = software_rung_digest(study.preregistration)
+    same_versions = dict(manifest.software_versions) == software_versions()
+    if same_versions and software != manifest.software_rung_digest:
         raise ScoringRefusedError(
             "the manifest names another software self-check than these rules give"
         )
-    if tuple(receipts) != predict_targets(study):
+    protocol = paired_protocol(study, calibration_measurements(study))
+    noise = {t.quantity: t.repeatability_sd for t in protocol.thresholds}
+    sealed, fitted = manifest.baseline_regressions, fitted_baselines(study)
+    if not regressions_agree(sealed, fitted, noise):
         raise ScoringRefusedError(
-            "the receipts are not what the plant predicts from the sealed inputs with "
-            "this software on this machine"
+            "the sealed regression baselines are not what the calibration data give"
         )
+    again = predict_targets(study)
+    if any(
+        not _receipts_agree(old, new) for old, new in zip(receipts, again, strict=True)
+    ):
+        raise ScoringRefusedError(
+            "the receipts are not what the plant predicts from the sealed inputs"
+        )
+
+
+def _receipts_agree(sealed: PredictionReceipt, again: PredictionReceipt) -> bool:
+    """Whether two receipts differ by no more than rounding."""
+    first, second = sealed.noise_model, again.noise_model
+    if first is not None and second is not None:
+        if not _noise_agrees(first, second):
+            return False
+        again = replace(again, noise_model=first)
+    fit, refit = sealed.reduced_chi_square, again.reduced_chi_square
+    if fit is not None and refit is not None:
+        if not math.isclose(fit, refit, rel_tol=_FIT_TOLERANCE):
+            return False
+        again = replace(again, reduced_chi_square=fit)
+    if len(sealed.changes) != len(again.changes):
+        return False
+    pairs = zip(sealed.changes, again.changes, strict=True)
+    if any(not _changes_agree(old, new) for old, new in pairs):
+        return False
+    return sealed == replace(again, changes=sealed.changes)
+
+
+def _noise_agrees(sealed: NoiseModel, again: NoiseModel) -> bool:
+    spread = again.repeatability_sd
+    if set(sealed.repeatability_sd) != set(spread) or not all(
+        math.isclose(value, spread[name], rel_tol=_NOISE_TOLERANCE)
+        for name, value in sealed.repeatability_sd.items()
+    ):
+        return False
+    return sealed == replace(again, repeatability_sd=sealed.repeatability_sd)
+
+
+def _numbers(change: PredictedChange) -> tuple[float, ...]:
+    predictive = change.predictive_interval or ()
+    values = (change.baseline_value, change.predicted_value, change.change)
+    return (*values, *change.expected_interval, *predictive)
+
+
+def _changes_agree(sealed: PredictedChange, again: PredictedChange) -> bool:
+    if sealed.predictive_interval is None or again.predictive_interval is None:
+        return sealed == again
+    low, high = sealed.predictive_interval
+    allowed = INTERVAL_SHARE * (high - low)
+    kept = replace(
+        again,
+        baseline_value=sealed.baseline_value,
+        predicted_value=sealed.predicted_value,
+        change=sealed.change,
+        expected_interval=sealed.expected_interval,
+        predictive_interval=sealed.predictive_interval,
+    )
+    return kept == sealed and all(
+        abs(old - new) <= allowed
+        for old, new in zip(_numbers(sealed), _numbers(again), strict=True)
+    )
 
 
 def _check_origin(

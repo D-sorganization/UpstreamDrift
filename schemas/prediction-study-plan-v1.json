@@ -164,7 +164,7 @@
             "items": {
               "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
             },
-            "uniqueItems": true
+            "description": "Only the reference shaft may occur twice, and only in a calibration block."
           },
           "shots_per_shaft": {
             "type": "integer",

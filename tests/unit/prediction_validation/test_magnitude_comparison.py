@@ -134,6 +134,6 @@ def test_the_sign_convention_does_not_matter() -> None:
     assert flipped.low == pytest.approx(kept.low)
 
 
-def test_existing_metrics_do_not_contain_it_yet() -> None:
+def test_the_metrics_contain_it_beside_the_required_baselines() -> None:
     names = [c.baseline for c in compute_metrics(units(), protocol()).comparisons]
-    assert sorted(names) == sorted(REQUIRED_BASELINES)
+    assert sorted(names) == sorted((*REQUIRED_BASELINES, DOUBLED_PREDICTION))

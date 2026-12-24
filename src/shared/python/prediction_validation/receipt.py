@@ -17,6 +17,7 @@ import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, ClassVar, Final, Self
 
 from src.shared.python.prediction_validation.claim_record import ClaimRecord
@@ -131,11 +132,20 @@ class PromotionEvidence(ContractRecord):
 
 @dataclass(frozen=True)
 class NoiseModel(ContractRecord):
-    """Shot counts and per-shot repeatability behind a predictive interval."""
+    """Shot counts and per-shot repeatability behind a predictive interval.
+
+    Attributes:
+        shots_baseline: Shots averaged in the baseline condition.
+        shots_intervention: Shots averaged in the intervention condition.
+        repeatability_sd: Per-shot standard deviation by quantity, in SI units.
+        degrees_of_freedom: Of each of these numbers if they were estimated;
+            ``None`` if they count as known. Documents leave ``None`` out.
+    """
 
     shots_baseline: int
     shots_intervention: int
     repeatability_sd: Mapping[str, float] = field(hash=False)
+    degrees_of_freedom: Mapping[str, int] | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         """Validate and freeze the fields."""
@@ -152,6 +162,40 @@ class NoiseModel(ContractRecord):
             ),
             repeatability_sd=spread,
         )
+        if self.degrees_of_freedom is not None:
+            self._normalise(degrees_of_freedom=self._checked_freedom(set(spread)))
+
+    def _checked_freedom(self, quantities: set[str]) -> Mapping[str, int]:
+        freedom = self.degrees_of_freedom
+        if not isinstance(freedom, Mapping) or set(freedom) != quantities:
+            raise ContractError(
+                "degrees_of_freedom must cover exactly the quantities of "
+                "repeatability_sd"
+            )
+        return MappingProxyType(
+            {
+                name: require_count(freedom[name], f"degrees_of_freedom[{name!r}]", 1)
+                for name in freedom
+            }
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the record as plain JSON types, without unset fields."""
+        document = super().to_dict()
+        if self.degrees_of_freedom is None:
+            del document["degrees_of_freedom"]
+        return document
+
+    @classmethod
+    def from_dict(cls, document: Mapping[str, Any]) -> Self:
+        """Build the record; ``degrees_of_freedom`` may be absent.
+
+        Raises:
+            ContractError: As for the base record.
+        """
+        if isinstance(document, Mapping):
+            document = {"degrees_of_freedom": None, **document}
+        return super().from_dict(document)
 
 
 def _level(value: object) -> float:

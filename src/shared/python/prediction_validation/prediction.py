@@ -27,6 +27,9 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     PredictionValidationError,
 )
+from src.shared.python.prediction_validation.gate_statistics import (
+    student_t_variates,
+)
 from src.shared.python.prediction_validation.intervention import InterventionSpec
 from src.shared.python.prediction_validation.plant import (
     ParameterEstimate,
@@ -36,7 +39,7 @@ from src.shared.python.prediction_validation.plant import (
 )
 from src.shared.python.prediction_validation.prerequisites import (
     Prerequisite,
-    blockers_for,
+    path_blockers,
 )
 from src.shared.python.prediction_validation.receipt import (
     NoiseModel,
@@ -193,9 +196,13 @@ def _start_run(
 ) -> _Run:
     for quantity in plant.outcome_quantities:
         require_scorable(quantity)
-    blockers: tuple[str, ...] = ()
-    if plant.required_prerequisites:
-        blockers = blockers_for(plant.required_prerequisites, settings.prerequisites)
+    # The ledger knows the findings of the plant and its stages; it may declare more.
+    blockers = path_blockers(
+        plant.plant_id,
+        tuple(plant.required_prerequisites),
+        tuple(stage.model_id for stage in plant.stage_provenance()),
+        settings.prerequisites,
+    )
     if set(estimate.names) != set(plant.subject_parameter_names):
         blockers += (
             f"the estimate covers {sorted(estimate.names)}, but the plant needs "
@@ -285,6 +292,16 @@ def _change_noise_sd(
     return model.repeatability_sd[quantity] * math.sqrt(shots)
 
 
+def _noise_variates(run: _Run, column: int, quantity: str) -> FloatArray:
+    """Return standard draws, wider if the noise was estimated from few changes."""
+    model = run.settings.noise_model
+    freedom = None if model is None else model.degrees_of_freedom
+    draws = run.noise[:, column]
+    if freedom is None or quantity not in freedom:
+        return draws
+    return student_t_variates(draws, freedom[quantity])
+
+
 def _changes(
     run: _Run, spec: InterventionSpec, before: FloatArray, after: FloatArray
 ) -> tuple[PredictedChange, ...]:
@@ -297,7 +314,9 @@ def _changes(
         predictive = (
             None
             if noise_sd is None
-            else _interval(sampled + noise_sd * run.noise[:, column], level)
+            else _interval(
+                sampled + noise_sd * _noise_variates(run, column, quantity), level
+            )
         )
         changes.append(
             PredictedChange(
@@ -384,7 +403,8 @@ def predict_intervention(
 
     The change is evaluated at the estimate's mean. ``expected_interval`` is the
     equal-tailed interval of the changes sampled with common random numbers;
-    ``predictive_interval`` adds the shot noise of a measured mean difference.
+    ``predictive_interval`` adds the shot noise of a measured mean difference, with
+    Student t draws where the noise model gives degrees of freedom.
 
     A fit is only valid for the plant it was made with: an estimate that names
     another plant identity, or that narrows a nuisance parameter of the plant,

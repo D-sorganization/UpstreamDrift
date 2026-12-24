@@ -63,7 +63,7 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     rules,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("forged_plant_ledger")]
 
 
 def evidence(**changes: Any) -> StudyEvidence:

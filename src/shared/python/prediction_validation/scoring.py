@@ -539,7 +539,7 @@ def compute_metrics(
         coverage=interval_coverage(units, protocol),
         comparisons=tuple(
             compare_with_baseline(units, name, confidence)
-            for name in protocol.baselines
+            for name in (*protocol.baselines, *protocol.gates.derived_comparisons)
         ),
     )
 

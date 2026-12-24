@@ -457,8 +457,15 @@
     }
   ],
   "plant_findings": {
-    "grip_driven_shaft_outcome_chain": ["UD-A-02", "UD-L-19"],
-    "manufactured-test-plant": []
+    "grip_driven_shaft_outcome_chain": ["UD-A-02", "UD-L-19"]
+  },
+  "stage_findings": {
+    "physics.impact_model.rigid_body": ["UD-A-02"],
+    "club_fitting.grip_driven_shaft.simulate_grip_driven_shaft": ["UD-L-19"],
+    "physics.ball_simulator.BallFlightSimulator": ["UD-A-10"]
+  },
+  "refused_plants": {
+    "manufactured-test-plant": "a manufactured plant is test equipment with formulas made up for software tests; it describes no golfer and can never support a physical claim"
   },
   "prerequisites": [
     {
