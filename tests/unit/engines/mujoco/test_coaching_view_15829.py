@@ -1,6 +1,8 @@
 """WP-2 coaching view invariants, including segmented load shading."""
 
+import hashlib
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -78,3 +80,15 @@ def test_cut_copies_share_a_normal_but_opposite_faces_do_not() -> None:
     pieces.stitch_piece_normals(normals, rest)
     np.testing.assert_array_equal(normals[0], normals[1])
     assert normals[2, 1] == 1 and normals[3, 1] == -1
+
+
+@pytest.mark.parametrize("side", ["native-before", "native-after"])
+def test_capture_manifest_binds_committed_images_and_source_commit(side: str) -> None:
+    folder = ROOT / "docs/development/graphics-15829" / side
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"[0-9a-f]{40}", manifest.get("source_commit", ""))
+    actual = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in folder.glob("*.png")
+    }
+    assert actual and manifest["image_sha256"] == actual

@@ -3,13 +3,14 @@
   "renderer": "mujoco.Renderer 3.8.0",
   "backend": "egl",
   "exposure": "none: fixed-function GL; lights are in scene_lighting.json",
+  "source_commit": "886ca5f9071f9c956731b9f989fe2d4dd5a5015f",
   "source_sha256": {
     "src/engines/physics_engines/mujoco/python/body_skin_layer.py": "a8ba3bba2802eb1f9153e7c6cdac343e22efbce33591db078b8dbf4d7783480d",
     "src/engines/physics_engines/mujoco/python/body_skin_pieces.py": "709e2458aa21ffbe6afb27feb229be6b619f5ecdf50b80ac9337762d3dc9c168",
     "src/engines/physics_engines/mujoco/python/scene_lighting.json": "f4893a989167bfa260d7f34797a34610f6419ad955a26461ae895f5db10c433a"
   },
   "bundle_sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
-  "capture_script_sha256": "b0f35a5164fb047c61c638ea418ba4148b6bfe8b29dd98d947266a9c748c58d6",
+  "capture_script_sha256": "150ba8940bfbb371965f86e252fe6e91b540cc483617848f646025dd9f6aeba3",
   "frames": [
     0,
     1103,
@@ -52,7 +53,7 @@
   "image_sha256": {
     "1280-0.png": "bae3efb265d47d23192bbb0bacd9ced7d30e4f5365f66790f72f1756438fa146",
     "1280-1.png": "d77e858ef2dbc66599b7cb5f96d48d13fecb0dd28d3f7f8c9fbe1ddb922417bf",
-    "1280-2.png": "0e1dab57106266c02fa79274c7dcd00a572c6978a5ae45428e28c179d811a003",
+    "1280-2.png": "f5e8f49d83092d828660fa9e976baacfa2db9d4831b50b5f7b88e9a95dd38c7b",
     "1280-3.png": "5ef0e22496ee1a7385bd100ca9b8dff220299791f07d47761a567b135956d384",
     "1280-4.png": "fe142517cbf677a104183bf984dd5bd3073f1cc64263b2ee3dfb30a54d9dd9ed",
     "390-0.png": "de6cb051b285e8d11c54076a082cdeefc6818ad7eef38dce1d3e20bae5524a80",

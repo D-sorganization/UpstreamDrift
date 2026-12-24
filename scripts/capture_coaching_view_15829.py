@@ -11,6 +11,8 @@ import hashlib
 import json
 import logging
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import mujoco
@@ -39,6 +41,20 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _source_commit(root: Path) -> str:
+    """Return the commit of ``root``; raise if its rendered sources are edited."""
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git is required to record the source commit")
+    run = [git, "-C", str(root)]
+    dirty = subprocess.check_output(
+        [*run, "status", "--porcelain", "--", *SOURCES], text=True
+    )
+    if dirty:
+        raise ValueError(f"commit the rendered sources before capturing:\n{dirty}")
+    return subprocess.check_output([*run, "rev-parse", "HEAD"], text=True).strip()
+
+
 def main() -> None:
     """Render every frame at every size and write ``manifest.json``."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -46,6 +62,7 @@ def main() -> None:
     out = parser.parse_args().out
     out.mkdir(parents=True, exist_ok=True)
     root = Path(layer.__file__).resolve().parents[5]
+    source_commit = _source_commit(root)
 
     bundle = np.load(root / BUNDLE, allow_pickle=False)
     spec = json.loads(bundle["spec"].tobytes())
@@ -99,6 +116,7 @@ def main() -> None:
         "renderer": f"mujoco.Renderer {mujoco.__version__}",
         "backend": os.environ.get("MUJOCO_GL", "default"),
         "exposure": "none: fixed-function GL; lights are in scene_lighting.json",
+        "source_commit": source_commit,
         "source_sha256": {
             name: _sha256(root / name) for name in SOURCES if (root / name).exists()
         },
