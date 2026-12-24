@@ -194,6 +194,7 @@ def test_manifest_checked_on_every_asset_commit() -> None:
     config = yaml.safe_load(PRECOMMIT.read_text(encoding="utf-8"))
     assert any(
         "fetch.py verify" in hook.get("entry", "")
+        and "--public-root ui/public" in hook.get("entry", "")
         and hook.get("always_run")
         and not hook.get("pass_filenames", True)
         for repo in config["repos"]
@@ -249,3 +250,64 @@ def test_public_tree_rejects_invalid_pin_specs(
     (tmp_path / "a.hdr").write_bytes(PAYLOAD)
     with pytest.raises(ValueError, match="invalid legacy pin"):
         fetch.verify_public(tmp_path, bad_pins)  # type: ignore[arg-type]
+
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:  # pragma: no cover - platform without symlinks
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+
+def test_load_manifest_rejects_symlinked_manifest(tmp_path: Path) -> None:
+    link = tmp_path / "linked.json"
+    _symlink(link, _write_manifest(tmp_path, []))
+    with pytest.raises(ValueError, match="symlinked manifest"):
+        _load().load_manifest(link)
+
+
+def test_verify_tree_rejects_symlinked_root(tmp_path: Path) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    _write_manifest(real, [])
+    _symlink(link, real)
+    with pytest.raises(ValueError, match="symlinked asset directory"):
+        _load().verify_tree(link / "manifest.json")
+
+
+@pytest.mark.parametrize("is_dir", [False, True])
+def test_verify_tree_rejects_symlinked_entry(tmp_path: Path, is_dir: bool) -> None:
+    root, target = tmp_path / "assets", tmp_path / "target"
+    root.mkdir()
+    entries: list[dict[str, object]] = []
+    if is_dir:
+        target.mkdir()
+    else:  # listed with matching bytes: only the symlink guard can reject it
+        target.write_bytes(PAYLOAD)
+        entries = [_entry(path="linked", storage="git")]
+    _symlink(root / "linked", target)
+    with pytest.raises(ValueError, match="symlinked asset"):
+        _load().verify_tree(_write_manifest(root, entries))
+
+
+def test_verify_public_rejects_symlinked_root(tmp_path: Path) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    _symlink(link, real)
+    with pytest.raises(ValueError, match="symlinked public directory"):
+        _load().verify_public(link, {})
+
+
+@pytest.mark.parametrize("is_dir", [False, True])
+def test_verify_public_rejects_symlinked_entry(tmp_path: Path, is_dir: bool) -> None:
+    root, target = tmp_path / "public", tmp_path / "target"
+    root.mkdir()
+    pins: dict[str, tuple[int, str]] = {}
+    if is_dir:
+        target.mkdir()
+    else:  # pinned with matching bytes: only the symlink guard can reject it
+        target.write_bytes(PAYLOAD)
+        pins = {"linked": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())}
+    _symlink(root / "linked", target)
+    with pytest.raises(ValueError, match="symlinked public asset"):
+        _load().verify_public(root, pins)
