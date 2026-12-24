@@ -8,7 +8,7 @@
  * See issue #1201, #1199
  */
 
-import { useRef, useMemo, useState, useCallback, useEffect } from 'react';
+import { lazy, Suspense, useRef, useMemo, useState, useCallback, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Grid, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -27,7 +27,13 @@ import { defaultForceColorScale } from './forceColors';
 import { segmentForcesAtTime } from './segmentForceFrame';
 import type { SegmentForceFrame } from './segmentForceFrame';
 
+import type { ReplayView } from '@/avatar/Golfer';
+import { replayFollowPosition } from '@/avatar/retarget';
+
+const ReplayGolfer = lazy(() => import('@/avatar/Golfer').then(m => ({ default: m.Golfer })));
+
 interface Props {
+  replay?: ReplayView;
   /** Qualified signed axial loads synchronized to frame.time; absent means unavailable. */
   segmentLoads?: SegmentForceFrame;
   engine: string;
@@ -63,20 +69,26 @@ function CameraController({
   followMode,
   rootRef,
   orbitRef,
+  replay,
+  replayTrack,
 }: {
+  replay?: ReplayView;
+  replayTrack: string;
   followMode: boolean;
   rootRef: React.RefObject<THREE.Group | null>;
   orbitRef: React.RefObject<OrbitControlsImpl | null>;
 }) {
   useFrame(() => {
-    if (!followMode || !rootRef.current || !orbitRef.current) return;
+    if (!followMode || !orbitRef.current) return;
+    // Replay poses nodes below a static root, so follow the recorded track.
     // Guard partially-initialized (or test-mocked) refs (#7452)
-    if (typeof rootRef.current.getWorldPosition !== 'function') return;
+    if (!replay && typeof rootRef.current?.getWorldPosition !== 'function') return;
 
     const controls = orbitRef.current;
     if (!controls.object || !controls.target) return;
-    const worldPosition = new THREE.Vector3();
-    rootRef.current.getWorldPosition(worldPosition);
+    const worldPosition = replay
+      ? replayFollowPosition(replay.recording, replay.seconds, replayTrack)
+      : rootRef.current!.getWorldPosition(new THREE.Vector3());
 
     // Shift camera by the target translation delta to track target smoothly
     const targetDelta = worldPosition.clone().sub(controls.target);
@@ -90,6 +102,7 @@ function CameraController({
 }
 
 export function Scene3D({
+  replay,
   segmentLoads,
   engine: _engine, // eslint-disable-line @typescript-eslint/no-unused-vars
   frame,
@@ -115,6 +128,7 @@ export function Scene3D({
   const [selectedObject, setSelectedObject] = useState<THREE.Object3D | null>(null);
   const [transformMode, setTransformMode] = useState<'translate' | 'rotate'>('translate');
   const [followMode, setFollowMode] = useState<boolean>(false);
+  const [followTrack, setFollowTrack] = useState('body.pelvis');
 
   // Handle camera presets
   const handleCameraPreset = useCallback((preset: 'front' | 'side' | 'top') => {
@@ -158,6 +172,7 @@ export function Scene3D({
       if (preset === 'front' || preset === 'side' || preset === 'top') {
         handleCameraPreset(preset);
       } else if (preset.startsWith('follow')) {
+        setFollowTrack(preset.replace('follow_', ''));
         setFollowMode(true);
       }
     });
@@ -194,6 +209,7 @@ export function Scene3D({
         gl={{ toneMapping: THREE.ACESFilmicToneMapping }}
         camera={{ position: [1.3, 1.45, 2.65], fov: 51 }}
         className="bg-gray-900 w-full h-full"
+        dpr={replay ? 1 : undefined}
         onClick={() => {
           // Deselect on clicking empty background
           if (selectedObject) {
@@ -217,6 +233,8 @@ export function Scene3D({
           followMode={followMode}
           rootRef={rootRef}
           orbitRef={orbitRef}
+          replay={replay}
+          replayTrack={followTrack}
         />
 
         <Grid
@@ -231,7 +249,7 @@ export function Scene3D({
         />
 
         {/* Selected Link Gizmo Controls */}
-        {selectedObject && (
+        {!replay && selectedObject && (
           <TransformControls
             object={selectedObject}
             mode={transformMode}
@@ -242,6 +260,7 @@ export function Scene3D({
         {/* See issue #1201: Use URDF model when available, fallback to capsule geometry */}
         <group
           onClick={(e) => {
+            if (replay) return;
             e.stopPropagation();
             let current: THREE.Object3D | null = e.object;
             while (current && current.parent) {
@@ -254,7 +273,13 @@ export function Scene3D({
             }
           }}
         >
-          {useURDF ? (
+          {replay ? (
+            <group>
+              <Suspense fallback={null}>
+                <ReplayGolfer {...replay} />
+              </Suspense>
+            </group>
+          ) : useURDF ? (
             <URDFViewer
               model={urdfModel}
               jointAngles={urdfJointAngles}
@@ -278,25 +303,25 @@ export function Scene3D({
           )}
         </group>
 
-        <ClubTrajectory frames={frames} />
-        <ForceColorLayer rootRef={rootRef} segmentIds={segmentIds} forces={segmentForces} scale={forceScale} />
+        {!replay && <ClubTrajectory frames={frames} />}
+        {!replay && <ForceColorLayer rootRef={rootRef} segmentIds={segmentIds} forces={segmentForces} scale={forceScale} />}
 
         {/* See issue #1179, #1199, #11308: Force/torque overlays */}
-        <ForceOverlayComponent glyphs={glyphs} />
+        {!replay && <ForceOverlayComponent glyphs={glyphs} />}
 
         <axesHelper args={[1]} />
         <Lighting preset={lighting} subject={rootRef} />
       </Canvas>
       {/* Legend overlay for force/torque glyphs (ADR-0052, #11308) */}
-      {glyphs && (
+      {!replay && glyphs && (
         <ForceLegend glyphs={glyphs} className="absolute bottom-16 right-4 z-20 max-w-xs" />
       )}
-      <details className="absolute top-2 right-2 z-20 max-h-[70%] overflow-auto rounded bg-gray-900/95 text-white">
+      {!replay && <details className="absolute top-2 right-2 z-20 max-h-[70%] overflow-auto rounded bg-gray-900/95 text-white">
         <summary className="cursor-pointer p-2">Segment Force Colors</summary>
         <ForceColorControls scale={forceScale} onChange={setForceScale} />
         {!segmentIds.some(id => Object.prototype.hasOwnProperty.call(segmentForces, id) && segmentForces[id] !== null) &&
           <p className="px-3 pb-3">Axial load data unavailable for this frame.</p>}
-      </details>
+      </details>}
 
       {/* Floating Interactive Controls Panel. #14279: below sm the groups wrap
           inside the canvas width instead of overflowing a phone screen. */}
@@ -323,7 +348,10 @@ export function Scene3D({
             Top
           </button>
           <button
-            onClick={() => setFollowMode(!followMode)}
+            onClick={() => {
+              setFollowTrack('body.pelvis');
+              setFollowMode(!followMode);
+            }}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               followMode ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
             }`}
@@ -349,6 +377,7 @@ export function Scene3D({
         <div className="flex items-center gap-1">
           <span className="hidden sm:inline text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
           <button
+            disabled={!!replay}
             onClick={() => setTransformMode('translate')}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               transformMode === 'translate' ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
@@ -357,6 +386,7 @@ export function Scene3D({
             Translate
           </button>
           <button
+            disabled={!!replay}
             onClick={() => setTransformMode('rotate')}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               transformMode === 'rotate' ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
