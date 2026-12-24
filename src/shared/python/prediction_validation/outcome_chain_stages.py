@@ -16,6 +16,7 @@ launcher helper module, and importing this package must stay light.
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -67,11 +68,16 @@ RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 #: ratings, 2 and 4 links, stiffness scales 0.5 to 1.3, lead-ins 0.06 to 0.45 s,
 #: records 0.2 and 0.5 ms apart. With r the residual of the fixed-point iteration:
 #: - converged (r below 1e-6): at most 0.058 from scale 0.8 up. Softer shafts reach
-#:   0.18, because their settled bend itself moves faster, so the limit also refuses
-#:   some good starts at scales 0.4 to 0.6;
+#:   0.18, because their settled bend itself moves faster; the estimator alone
+#:   refuses some converged soft starts, so a reported residual decides instead;
 #: - r up to 5e-4: at most 0.110; r from 1.1e-3 to 0.04: at least 0.136;
 #: - not converged (r above 0.05): at least 4.4.
 _MAX_START_ERROR_RAD: Final = 0.1
+#: Largest accepted fixed-point residual of the starting bend, rad. A run
+#: that reports its static-bend residual is judged by it: the bands above put
+#: converged starts below 1e-6 and the first unconverged band at 1.1e-3 or
+#: more, so 1e-6 accepts exactly the converged starts.
+_MAX_START_BEND_RESIDUAL_RAD: Final = 1e-6
 #: Records the start check needs, and their largest spacing in seconds. Wider
 #: records average the start away: on the driver (Stiff, scales 0.6 to 1.0)
 #: unsettled starts give at least 0.74 at 20 ms but only 0.12 at 50 ms.
@@ -177,8 +183,9 @@ def _start_error_rad(run: ShaftRun, chain: ShaftChain) -> float:
     bend, or a rate taken from two wrong bends, leaves the springs out of
     balance. For a scale of 0.4 at a 0.25 s lead-in (2 links) the iteration
     moves away from the bend: the start is 0.04 rad off, its rate reads
-    58 rad/s instead of 0.5, and the error is about 60 rad. The second difference of the first three records gives the
-    acceleration without the velocity; dividing it by the square of the club's
+    58 rad/s instead of 0.5, and the error is about 60 rad. The second
+    difference of the first three records gives the acceleration without the
+    velocity; dividing it by the square of the club's
     clamped angular frequency gives the error in radians.
     """
     if len(run.times_s) < _START_RECORDS:
@@ -198,8 +205,45 @@ def _start_error_rad(run: ShaftRun, chain: ShaftChain) -> float:
     return float(acceleration) / (frequency**2 * chain.stiffness_scale)
 
 
+def _reported_start_residual_rad(run: ShaftRun) -> float | None:
+    """Return the run's reported static-bend residual, or ``None`` if absent.
+
+    Raises:
+        PredictionValidationError: The residual is present but is a bool, a
+            non-real or wrong-typed value, non-finite, or negative.
+    """
+    residual = getattr(run, "static_bend_residual_rad", None)
+    if residual is None:
+        return None
+    if isinstance(residual, (bool, np.bool_)) or not isinstance(residual, numbers.Real):
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled: the reported residual "
+            f"{residual!r} is not a real number"
+        )
+    value = float(residual)
+    if not math.isfinite(value) or value < 0.0:
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled: the reported residual "
+            f"{value!r} rad is not finite and non-negative"
+        )
+    return value
+
+
 def _require_settled_start(run: ShaftRun, chain: ShaftChain) -> None:
-    """Refuse a run whose quasi-static starting bend did not converge."""
+    """Refuse a run whose quasi-static starting bend did not converge.
+
+    A run that reports its fixed-point residual is judged by that residual,
+    so a converged start is accepted however fast its settled bend moves. A
+    run without one falls back to the acceleration estimator.
+    """
+    residual = _reported_start_residual_rad(run)
+    if residual is not None:
+        if not residual <= _MAX_START_BEND_RESIDUAL_RAD:
+            raise PredictionValidationError(
+                f"the starting shaft bend is not settled (residual {residual:.3g} rad); "
+                "use a longer lead_in_s or a stiffer shaft"
+            )
+        return
     error = _start_error_rad(run, chain)
     if not error <= _MAX_START_ERROR_RAD:
         raise PredictionValidationError(

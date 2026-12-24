@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import numbers
 import math
 from typing import Any
 
@@ -100,6 +101,9 @@ class ShaftRun:
     ``max_grip_deviation_m`` is the largest distance between the simulated
     club-body origin and its prescribed position over the run (``None`` when
     not recorded). The hands are prescribed, so anything but 0.0 is a defect.
+    ``static_bend_residual_rad`` is the largest final fixed-point step, rad,
+    over the quasi-static bends that set the start (``None`` when not
+    recorded); a converged start reports one below the caller's limit.
     """
 
     times_s: np.ndarray
@@ -117,6 +121,20 @@ class ShaftRun:
     repaired_times_s: np.ndarray
     impact_chain_club_m: np.ndarray | None = None
     max_grip_deviation_m: float | None = None
+    static_bend_residual_rad: float | None = None
+
+    def __post_init__(self) -> None:
+        residual = self.static_bend_residual_rad
+        if residual is None:
+            return
+        if isinstance(residual, (bool, np.bool_)) or not isinstance(
+            residual, numbers.Real
+        ):
+            raise TypeError("static_bend_residual_rad must be a real number")
+        value = float(residual)
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError("static_bend_residual_rad must be finite and >= 0")
+        object.__setattr__(self, "static_bend_residual_rad", value)
 
     @property
     def head_speed_mps(self) -> np.ndarray:
@@ -184,6 +202,8 @@ class _ChainSim:
         self.nc = model.nv - 6
         self.M = np.zeros((model.nv, model.nv))
         self.stiff = np.asarray(model.jnt_stiffness)[1:].copy()
+        self.start_bend_residual_rad: float | None = None
+        self._tracking_start_residual = False
 
     def set_state(self, t: float, qc: np.ndarray, vc: np.ndarray) -> np.ndarray:
         """Load pose and chain state at ``t``; return the root acceleration."""
@@ -201,15 +221,32 @@ class _ChainSim:
         f = self.d.qfrc_passive - self.d.qfrc_bias
         return np.linalg.solve(self.M[6:, 6:], f[6:] - self.M[6:, :6] @ a_root)
 
-    def quasi_static(self, t: float) -> np.ndarray:
-        """Chain deflection at rest relative to the grip (zero chain accel)."""
+    def quasi_static_with_residual(self, t: float) -> tuple[np.ndarray, float]:
+        """Chain deflection at rest relative to the grip, with its residual.
+
+        The residual is the largest component of the last fixed-point step,
+        in rad: below ``_QUASI_STATIC_TOL`` the iteration converged, and a
+        start judged unconverged after ``_QUASI_STATIC_ITERATIONS`` steps
+        reports the step it stopped at instead of discarding it.
+        """
         qc, vc = np.zeros(self.nc), np.zeros(self.nc)
+        residual = math.inf
         for _ in range(_QUASI_STATIC_ITERATIONS):
             step = (self.M[6:, 6:] @ self.accel(t, qc, vc)) / self.stiff
             qc = qc + step
-            if np.max(np.abs(step)) < _QUASI_STATIC_TOL:
+            residual = float(np.max(np.abs(step))) if step.size else 0.0
+            if residual < _QUASI_STATIC_TOL:
                 break
-        return qc
+        if self._tracking_start_residual:
+            current = self.start_bend_residual_rad
+            self.start_bend_residual_rad = (
+                residual if current is None else max(current, residual)
+            )
+        return qc, residual
+
+    def quasi_static(self, t: float) -> np.ndarray:
+        """Chain deflection at rest relative to the grip (zero chain accel)."""
+        return self.quasi_static_with_residual(t)[0]
 
     def static_bend_rate(self, t: float) -> np.ndarray:
         """Rate of the quasi-static bend at ``t``, by central difference (#17197).
@@ -231,7 +268,12 @@ class _ChainSim:
         across a lead-in sweep keeps a small dependence on ``lead_in_s``. The
         flex sweep discloses that residual.
         """
-        qc, vc = self.quasi_static(t0), self.static_bend_rate(t0)
+        self.start_bend_residual_rad = None
+        self._tracking_start_residual = True
+        try:
+            qc, vc = self.quasi_static(t0), self.static_bend_rate(t0)
+        finally:
+            self._tracking_start_residual = False
         rec = [(t0, qc, vc)]
         for k in range(int(round((t1 - t0) / dt))):
             t = t0 + k * dt
@@ -384,4 +426,5 @@ def simulate_grip_driven_shaft(
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
         float(np.max(o["grip_dev"])),
+        static_bend_residual_rad=sim.start_bend_residual_rad,
     )

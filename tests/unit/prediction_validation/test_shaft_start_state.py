@@ -60,9 +60,15 @@ def _run(scale: float = 1.0, **changes: Any) -> tuple[Any, Any]:
     return stages.run_shaft(case, chain, 0.0, settings), chain
 
 
-def _synthetic(chain_q: np.ndarray, step: float = 1e-3) -> tuple[Any, Any]:
+def _synthetic(
+    chain_q: np.ndarray, step: float = 1e-3, residual: Any = None
+) -> tuple[Any, Any]:
     """Return a run and a chain whose clamped angular frequency is 10 rad/s."""
-    run = SimpleNamespace(times_s=step * np.arange(len(chain_q)), chain_q=chain_q)
+    run = SimpleNamespace(
+        times_s=step * np.arange(len(chain_q)),
+        chain_q=chain_q,
+        static_bend_residual_rad=residual,
+    )
     record = {"flex_cpm": 10.0 * 60.0 / (2.0 * math.pi)}
     return run, SimpleNamespace(record=record, stiffness_scale=2.0)
 
@@ -136,18 +142,36 @@ def test_unsettled_start_is_far_above_the_limit(
     assert stages._start_error_rad(run, chain) > 4.0
 
 
-def test_converged_start_of_a_very_soft_shaft_can_be_refused(
+def test_converged_soft_start_is_accepted_by_its_residual(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The limit errs on the safe side: more iterations do not change the error."""
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        _run(0.4, lead_in_s=0.3)
-    monkeypatch.setattr(stages, "_require_settled_start", lambda run, chain: None)
-    error = stages._start_error_rad(*_run(0.4, lead_in_s=0.3))
-    assert error == pytest.approx(0.107, abs=5e-3)
+    """A converged soft shaft passes although the acceleration estimator refuses it.
+
+    The estimator reads about 0.107 rad here (above the old 0.1 rad limit) and
+    more iterations do not change it, because the settled bend itself moves
+    fast. The simulation reports the fixed-point residual, which is at the
+    converged level, and the start is judged by that residual.
+    """
+    run, chain = _run(0.4, lead_in_s=0.3)
+    assert stages._start_error_rad(run, chain) == pytest.approx(0.107, abs=5e-3)
+    assert run.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
     monkeypatch.setattr(simulation, "_QUASI_STATIC_ITERATIONS", 2000)
-    again = stages._start_error_rad(*_run(0.4, lead_in_s=0.3))
-    assert again == pytest.approx(error, rel=1e-6)
+    again, _ = _run(0.4, lead_in_s=0.3)
+    assert again.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
+
+
+def test_residual_judges_the_start_when_reported() -> None:
+    """A tiny residual accepts a start the estimator refuses, and vice versa."""
+    stages._require_settled_start(*_synthetic(_path(0.0, 21.0), residual=0.0))
+    with pytest.raises(PredictionValidationError, match="residual"):
+        stages._require_settled_start(*_synthetic(_path(0.0, 0.0), residual=0.01))
+
+
+@pytest.mark.parametrize("residual", [True, math.nan, math.inf, -1e-9, "1e-9", 1 + 1j])
+def test_invalid_residual_is_refused(residual: Any) -> None:
+    """Bool, non-finite, negative, complex and wrong-typed residuals never pass."""
+    with pytest.raises(PredictionValidationError, match="residual"):
+        stages._require_settled_start(*_synthetic(_path(0.0, 0.0), residual=residual))
 
 
 # --- the disclosure ---------------------------------------------------------
