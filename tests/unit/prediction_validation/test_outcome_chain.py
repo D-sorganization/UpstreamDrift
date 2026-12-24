@@ -180,36 +180,34 @@ def test_unsettled_starting_bend_is_refused() -> None:
         stages.run_shaft(case, stages.build_chain(case, shaft), 0.0, settings)
 
 
-def _settle_gate(times: Any, chain_q: Any) -> None:
-    case = make_case()
-    shaft = stages.ShaftSettings(1.0, 1.0, DRIVER.shaft_mass_kg)
-    run = SimpleNamespace(
-        times_s=np.asarray(times, dtype=float),
-        chain_q=np.asarray(chain_q, dtype=float),
+def _settle_gate(residual: float | None) -> None:
+    """Judge a run whose chain moves and accelerates from its first record on."""
+    times = np.arange(4) * 5e-4
+    run: Any = SimpleNamespace(
+        times_s=times,
+        chain_q=(2.0 * times + 100.0 * times**2)[:, None] * np.ones(4),
+        static_bend_residual_rad=residual,
     )
-    stages._require_settled_start(run, stages.build_chain(case, shaft))
+    stages._require_settled_start(run)
 
 
 def test_settle_gate_accepts_a_moving_bend_at_its_rate() -> None:
     """Since #17199 the chain starts at the static bend's rate, not at rest.
 
-    A bend translating at a constant rate has no starting acceleration, so
-    the first-step displacement mostly says the bend moves; the gate must
-    look at the change of the step, not the step itself.
+    The bend also accelerates, more so for a soft shaft. Only the residual of the
+    search for the bend says whether the start is right.
     """
-    times = np.arange(4) * 5e-4
-    _settle_gate(times, (2.0 * times)[:, None] * np.ones(4))
+    _settle_gate(8e-13)
 
 
-def test_settle_gate_refuses_an_accelerating_start() -> None:
-    times = np.arange(4) * 5e-4
+def test_settle_gate_refuses_a_start_that_did_not_converge() -> None:
     with pytest.raises(PredictionValidationError, match="not settled"):
-        _settle_gate(times, (100.0 * times**2)[:, None] * np.ones(4))
+        _settle_gate(5.4e-4)
 
 
-def test_settle_gate_refuses_too_few_records() -> None:
+def test_settle_gate_refuses_a_run_that_cannot_show_convergence() -> None:
     with pytest.raises(PredictionValidationError, match="not settled"):
-        _settle_gate([0.0, 5e-4], [[0.0], [1e-3]])
+        _settle_gate(None)
 
 
 def _strike(loft_deg: float, speed_mps: float = 45.0, open_deg: float = 0.0) -> Any:
@@ -521,11 +519,29 @@ def test_import_loads_no_engine_or_launcher() -> None:
 # --- lead-in sensitivity ----------------------------------------------------
 
 SWEEP = dataclasses.replace(
-    FAST, lead_in_s=0.35, integration_dt_s=2e-3, record_every=5, post_impact_s=0.01
+    FAST, lead_in_s=0.35, integration_dt_s=1e-3, record_every=10, post_impact_s=0.01
 )
 SOFT = CONDITION | {"shaft_stiffness_scale": 0.8}
 #: Club-speed change to SOFT at lead-ins of 0.25, 0.35 and 0.45 s, m/s.
-LEAD_IN_CHANGES = [-0.0368, -0.0137, -0.0240]
+LEAD_IN_CHANGES = [-0.0368, -0.0136, -0.0240]
+
+
+def test_step_above_one_millisecond_is_refused_by_name() -> None:
+    """The lead-in is a whole number of records, so only the step is wrong."""
+    settings = dataclasses.replace(FAST, integration_dt_s=0.25 / 249)
+    with pytest.raises(ContractError, match="integration_dt_s of 1.004 ms"):
+        make_case(settings=settings)
+
+
+@pytest.mark.parametrize("score", [0.0, 0.45])
+def test_step_of_one_millisecond_is_accepted_at_every_lead_in(score: float) -> None:
+    """The second score stretches the step above the limit; the draw still runs."""
+    pytest.importorskip("mujoco")
+    moved = _with_lead_in(SWEEP, score)
+    assert (moved.integration_dt_s > SWEEP.integration_dt_s) == (score != 0.0)
+    plant = GripDrivenShaftPlant(make_case(settings=SWEEP))
+    outcomes = plant.simulate(SUBJECT | {"lead_in_score": score}, CONDITION)
+    assert outcomes["club_speed"] == pytest.approx(44.3, abs=0.1)
 
 
 def test_nominal_lead_in_leaves_the_settings_alone() -> None:
@@ -553,12 +569,13 @@ def test_lead_in_is_uniform_over_the_declared_range() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(180)
 def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
     """The reported interval holds the changes measured at three lead-ins.
 
     The start at the static bend's rate (#17197) keeps one sign, but the size of
-    the change still depends on the lead-in. The 2 ms step changes club speed by
-    less than 0.001 m/s here.
+    the change still depends on the lead-in. The 1 ms step changes club speed by
+    less than 1e-5 m/s here.
     """
     pytest.importorskip("mujoco")
     measured = []
@@ -580,15 +597,21 @@ def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(180)
 def test_interval_without_the_lead_in_allowance_misses_the_spread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """At a fixed lead-in the 90 percent interval is -0.013 to -0.010 m/s."""
+    """At a fixed lead-in the 90 percent interval is -0.013 to -0.010 m/s.
+
+    The change at the nominal lead-in of 0.35 s lies at its lower end, so the
+    claim rests on the changes at 0.25 and 0.45 s, both 0.01 m/s or more outside.
+    """
     pytest.importorskip("mujoco")
     monkeypatch.setattr(outcome_chain, "LEAD_IN_HALF_RANGE_S", 0.0)
     low, high = _club_speed_interval()
     assert (low, high) == pytest.approx((-0.0134, -0.0102), abs=5e-4)
-    assert not any(low <= change <= high for change in LEAD_IN_CHANGES)
+    shortest, _, longest = LEAD_IN_CHANGES
+    assert max(shortest, longest) < low - 0.01
 
 
 def _club_speed_interval() -> tuple[float, float]:

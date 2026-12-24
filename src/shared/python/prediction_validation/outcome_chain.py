@@ -41,6 +41,7 @@ from src.shared.python.prediction_validation.outcome_chain_stages import (
     impact_law,
     launch_and_flight,
     launch_outcomes,
+    require_allowed_step,
     require_flight_model,
     run_shaft,
 )
@@ -159,9 +160,9 @@ class GripDrivenCase:
 
     Raises:
         ContractError: On a wrong type, a non-finite value, a club whose head is
-            not the catalogue head, settings under which impact does not fall
-            on a recorded sample, or a track that does not cover the declared
-            lead-in range.
+            not the catalogue head, an integration step above 1 ms, settings under
+            which impact does not fall on a recorded sample, or a track that does
+            not cover the declared lead-in range.
     """
 
     track: ClubPoseTrack
@@ -198,6 +199,7 @@ class GripDrivenCase:
             raise ContractError(
                 f"club {self.club.name!r} must carry a catalogue head: {sorted(CLUBS)}"
             )
+        require_allowed_step(settings)
         per_record = settings.integration_dt_s * settings.record_every
         ratio = settings.lead_in_s / per_record
         if abs(ratio - round(ratio)) > _SAMPLE_RATIO_TOLERANCE:
@@ -269,7 +271,7 @@ class GripDrivenShaftPlant:
         rust = case.flight_model is FlightModelChoice.RUST_BALL_FLIGHT
         self.case = case
         self.plant_id = "grip_driven_shaft_outcome_chain"
-        self.plant_version = "3"
+        self.plant_version = "4"
         self.subject_parameter_names: tuple[str, ...] = tuple(_SUBJECT_PRIOR)
         self.condition_parameter_names: tuple[str, ...] = (
             "shaft_stiffness_scale",

@@ -55,6 +55,7 @@ __all__ = [
     "impact_law",
     "launch_and_flight",
     "launch_outcomes",
+    "require_allowed_step",
     "require_flight_model",
     "run_shaft",
 ]
@@ -62,21 +63,29 @@ __all__ = [
 RAD_PER_DEG: Final = math.pi / 180.0
 RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 
-#: Largest accepted start error, rad (see ``_require_settled_start``). Measured on
-#: the reference arc over 2760 starts: driver and 7-iron, Ladies, Stiff and X-Stiff
-#: ratings, 2 and 4 links, stiffness scales 0.5 to 1.3, lead-ins 0.06 to 0.45 s,
-#: records 0.2 and 0.5 ms apart. With r the residual of the fixed-point iteration:
-#: - converged (r below 1e-6): at most 0.058 from scale 0.8 up. Softer shafts reach
-#:   0.18, because their settled bend itself moves faster, so the limit also refuses
-#:   some good starts at scales 0.4 to 0.6;
-#: - r up to 5e-4: at most 0.110; r from 1.1e-3 to 0.04: at least 0.136;
-#: - not converged (r above 0.05): at least 4.4.
-_MAX_START_ERROR_RAD: Final = 0.1
-#: Records the start check needs, and their largest spacing in seconds. Wider
-#: records average the start away: on the driver (Stiff, scales 0.6 to 1.0)
-#: unsettled starts give at least 0.74 at 20 ms but only 0.12 at 50 ms.
-_START_RECORDS: Final = 3
-_MAX_START_RECORD_SPACING_S: Final = 0.02
+#: Largest accepted residual of the static bends the shaft starts from, rad. The
+#: iteration that finds them aims at 1e-12 and gives up without an error. Every
+#: outcome was compared with a run from the exact bend (root finder) at the edge of
+#: convergence: driver and 7-iron, Ladies to X-Stiff, 2 and 4 links (driver also 1),
+#: scales 0.5 to 1.0. As a share of the change from stiffness scale 1.0 to 0.8 in the
+#: same outcome, the largest difference is 0.009 at 1e-6, 0.08 at 1e-5 and 5 at 1e-3.
+_MAX_START_BEND_RESIDUAL_RAD: Final = 1e-6
+#: Largest accepted integration step times the fastest rate of the chain. RK4 loses
+#: stability between 2.62 and 2.95, depending on how the motion decays. Measured
+#: against a finer step, no run up to 2.5 was unstable (1 to 4 links); the first
+#: wrong run came at 2.64 with 3 links and at 2.85 with 4. The number says nothing
+#: about accuracy.
+_MAX_STEP_STABILITY_NUMBER: Final = 2.5
+#: Largest accepted nominal integration step, s, whatever the stability number: 1 to
+#: 3 links are stable at steps of several ms. Most steps that do not divide the 2 ms
+#: sample spacing of the track shift the outcomes, by more the longer the step is.
+#: The largest shift, as a share of the change from stiffness scale 1.0 to
+#: 0.8 in the same outcome (0.35 s lead-in, scales 1.0 and 0.8; driver Stiff and
+#: 7-iron X-Stiff with 2 links, driver X-Stiff with 3), is 0.02 up to 0.2 ms, 0.11 up
+#: to 0.5 ms and 0.54 up to 1 ms; the driver with 2 links reaches 1.4 at 1.6 ms and
+#: 7.9 at 4 ms. Both shafts shift alike: up to 1 ms the change itself moves by at most
+#: 0.005 of its size.
+_MAX_INTEGRATION_STEP_S: Final = 1e-3
 
 _FRAME_ID: Final = "prediction_validation:z_up,explicit_target_direction"
 
@@ -166,45 +175,53 @@ def build_chain(case: GripDrivenCase, shaft: ShaftSettings) -> ShaftChain:
         return replace(chain, damping_beta_s=chain.damping_beta_s * shaft.damping_scale)
 
 
-def _start_error_rad(run: ShaftRun, chain: ShaftChain) -> float:
-    """Return how far the start is from a settled bend, in radians.
+def _require_settled_start(run: ShaftRun) -> None:
+    """Refuse a run that starts from a static bend that was not found.
 
-    The simulation's fixed-point iteration for the starting bend stops without
-    an error when it fails, which happens when the club already turns fast at
-    the start of a short lead-in. The chain starts at that bend and at its rate
-    (#17197), so its velocity says nothing about the error. Its acceleration
-    does: a settled chain follows the slowly moving static bend, while a wrong
-    bend, or a rate taken from two wrong bends, leaves the springs out of
-    balance. For a scale of 0.4 at a 0.25 s lead-in (2 links) the iteration
-    moves away from the bend: the start is 0.04 rad off, its rate reads
-    58 rad/s instead of 0.5, and the error is about 60 rad. The second difference of the first three records gives the
-    acceleration without the velocity; dividing it by the square of the club's
-    clamped angular frequency gives the error in radians.
+    The simulation looks for the bend, and for the two bends that give its rate,
+    with a fixed-point iteration that stops without an error when it fails. That
+    happens for a soft shaft when the club already turns fast at the start of a
+    short lead-in. The acceleration of the first records cannot replace the
+    residual: a soft shaft from an exact bend accelerates as much as a stiffer
+    one from a wrong bend.
     """
-    if len(run.times_s) < _START_RECORDS:
+    residual = run.static_bend_residual_rad
+    if residual is None or not residual <= _MAX_START_BEND_RESIDUAL_RAD:
+        found = "not recorded" if residual is None else f"{residual:.3g} rad"
         raise PredictionValidationError(
-            "the starting shaft bend is not settled as far as the run shows: "
-            f"fewer than {_START_RECORDS} records"
+            "the starting shaft bend is not settled: the static bend was not found "
+            f"(residual {found}); use a longer lead_in_s or a stiffer shaft"
         )
-    step = float(run.times_s[1] - run.times_s[0])
-    if not 0.0 < step <= _MAX_START_RECORD_SPACING_S:
-        raise PredictionValidationError(
-            "the starting shaft bend is not settled as far as the run shows: "
-            f"records {step:.3g} s apart cannot resolve it"
-        )
-    bend_change = np.diff(run.chain_q[:_START_RECORDS], n=2, axis=0)
-    acceleration = np.abs(bend_change).max() / step**2
-    frequency = 2.0 * math.pi * float(chain.record["flex_cpm"]) / 60.0
-    return float(acceleration) / (frequency**2 * chain.stiffness_scale)
 
 
-def _require_settled_start(run: ShaftRun, chain: ShaftChain) -> None:
-    """Refuse a run whose quasi-static starting bend did not converge."""
-    error = _start_error_rad(run, chain)
-    if not error <= _MAX_START_ERROR_RAD:
+def _require_stable_step(run: ShaftRun) -> None:
+    """Refuse a run whose integration step is too long for the shaft.
+
+    Such a run starts well and drifts away before impact, often without
+    diverging, so nothing in its first records shows it.
+    """
+    number = run.step_stability_number
+    if number is None or not number <= _MAX_STEP_STABILITY_NUMBER:
+        found = "not recorded" if number is None else f"{number:.3g}"
         raise PredictionValidationError(
-            f"the starting shaft bend is not settled (error about {error:.3g} rad); "
-            "use a longer lead_in_s or a stiffer shaft"
+            "the integration step is too long for this shaft (stability number "
+            f"{found}, limit {_MAX_STEP_STABILITY_NUMBER}); use a shorter "
+            "integration_dt_s or fewer chain_links"
+        )
+
+
+def require_allowed_step(settings: FittingSettings) -> None:
+    """Refuse nominal settings whose integration step is too coarse.
+
+    The case checks its nominal step here, not the step of each sampled lead-in:
+    the sampling stretches the step a little so that impact stays a record, and
+    that must not refuse single draws of an allowed case.
+    """
+    step = settings.integration_dt_s
+    if not step <= _MAX_INTEGRATION_STEP_S:
+        raise ContractError(
+            f"integration_dt_s of {step * 1e3:.4g} ms is above the largest accepted "
+            f"step of {_MAX_INTEGRATION_STEP_S * 1e3:.4g} ms"
         )
 
 
@@ -240,7 +257,8 @@ def run_shaft(
         )
         if run.max_grip_deviation_m is None:
             raise PredictionValidationError("the run recorded no grip deviation")
-        _require_settled_start(run, chain)
+        _require_settled_start(run)
+        _require_stable_step(run)
         provenance = chain.record["profile_status"]
         texts = {flag: DISCLOSURES[key] for flag, key in FLAG_DISCLOSURE_KEYS.items()}
         texts[EI_FLAG] = ei_disclosure(provenance)

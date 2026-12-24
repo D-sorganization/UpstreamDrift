@@ -553,3 +553,19 @@ as large as its numerical sensitivity: with the simulation lead-in time it varie
 now starts the shaft at the rate of its static bend, which keeps the sign but not the
 size, and #17197 is still open. The intervals sample that lead-in, the central change
 does not. Do not quote it as a result.
+
+The physics plant refuses three cases that would finish with wrong numbers. In the first, the
+static bend that starts the shaft was not found; this happens to a soft shaft on a short
+lead-in, and a longer `lead_in_s` or a stiffer shaft helps. One refused draw blocks a
+receipt: with the declared prior, a Ladies driver shaft at stiffness scale 0.8 and 2 links,
+this happened in 1 of 12 studies of 1000 draws, and in none with 4 links. In the second,
+the integration step is too long for the shaft: a run with 4 links at 0.556 ms ends with
+145 m of carry instead of 185 m. Use a shorter `integration_dt_s` or fewer `chain_links`;
+the default step suits up to 4 links. In the third, the nominal step is above 1 ms, which
+is too coarse with any number of links.
+
+At the default settings (0.1 ms, 4 links) halving the step moves no outcome by more than
+2e-7 of its change from stiffness scale 1.0 to 0.8 (driver, Stiff and Ladies, both scales,
+lead-in 0.35 s). Between the default step and the limits the plant does not check accuracy:
+with 4 links an outcome shifts by up to 0.145 of that change at about 0.47 ms. Chapter 72
+gives the limits.

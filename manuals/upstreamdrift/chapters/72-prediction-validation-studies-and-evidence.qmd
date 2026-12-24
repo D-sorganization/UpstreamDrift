@@ -154,11 +154,28 @@ The physics plant `grip_driven_shaft_outcome_chain` (`outcome_chain.py`,
 
 The flight model has no default and no fallback in the Python record. The plant
 does not produce side spin. The simulation starts the shaft at its static bend and
-at that bend's rate (#17197). The plant refuses a start error above 0.1 rad: the
-starting acceleration of the bend, from the second difference of the first three
-records, divided by the square of the club's clamped angular frequency. A starting
-bend that did not converge gives far more; a very soft shaft on a short lead-in can
-be refused although it converged (`test_shaft_start_state.py`). It also refuses a
+at that bend's rate (#17197). The plant refuses three cases
+(`test_shaft_start_state.py`):
+
+- *A start whose static bend was not found.* The search is an iteration that can fail
+  without an error when a soft shaft meets a short lead-in. The plant accepts a
+  residual of at most $10^{-6}$ rad, where no outcome differs from a start at the exact
+  bend by more than a hundredth of the change from stiffness scale 1.0 to 0.8.
+- *An integration step too long for the shaft.* The step times the fastest rate of the
+  linearised chain must be at most 2.5; the integrator becomes unstable between 2.6
+  and 2.9. With 4 links this is a step of about 0.49 ms for a driver with a Stiff
+  shaft; with 6 links it is about 0.05 ms, so the default step of 0.1 ms is refused.
+- *A nominal step above 1 ms.* With 1 to 3 links such a step is stable, but it can shift
+  an outcome by more than the shaft change.
+
+At the default settings (0.1 ms, 4 links) halving the step moves no outcome by more than
+$2 \times 10^{-7}$ of its change from stiffness scale 1.0 to 0.8 (driver, Stiff and
+Ladies, both scales, lead-in 0.35 s). Between the default step and the limits the plant
+does not check accuracy: with 4 links an outcome shifts by up to 0.145 of the change at
+about 0.47 ms, and with 2 links by up to 0.54 below 1 ms. Both shafts shift alike, so
+the change itself moves by at most 0.005 of its size in the cases measured up to 1 ms.
+
+The plant also refuses a
 club face that is not approaching the ball, a launch angle outside $[0, \pi/2)$,
 and flight or spin outside the model envelope. Back spin is the spin component
 about the horizontal axis square to the launch heading (top spin is negative);
@@ -188,7 +205,7 @@ shaft mass keeps the same flex frequency rating, so the modulus is recalibrated.
 Head mass and club length are not offered. The path requires audit findings
 `UD-A-02` (resolved) and `UD-L-19` (open), so every receipt from this plant is
 currently `blocked`. The Rust flight choice also requires `UD-A-10` (open). The
-plant version is `3`.
+plant version is `4`.
 
 ## Verification Status
 

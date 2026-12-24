@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+from typing import Any
 
 import numpy as np
 import pytest
@@ -152,3 +153,77 @@ def test_input_contracts() -> None:
         ClubPoseTrack(track.times_s[::-1], track.grip_m, track.rotation)
     with pytest.raises(ValueError):
         HeadGeometry(np.zeros(3), np.zeros(3))
+
+
+# --- numerical state of a run -----------------------------------------------
+
+
+def test_run_reports_a_converged_start() -> None:
+    result = run(1.0)
+    assert result.static_bend_residual_rad is not None
+    assert 0.0 <= result.static_bend_residual_rad < 1e-12
+
+
+@pytest.mark.parametrize("residual", [True, "1e-9", 1 + 1j, np.nan, np.inf, -1e-9])
+def test_run_record_refuses_an_invalid_residual(residual: Any) -> None:
+    with pytest.raises((TypeError, ValueError), match="static_bend_residual_rad"):
+        dataclasses.replace(run(1.0), static_bend_residual_rad=residual)
+
+
+def arc_sim(links: int) -> g._ChainSim:
+    """Sim of :func:`run` for the Stiff driver with ``links`` links."""
+    t0 = IMPACT_S - FAST.lead_in_s - FAST.history_before_start_s
+    motion = GripMotion(
+        arc_track(), grip_point_in_club(cm.DRIVER), t0, -SAMPLE_DT, FAST
+    )
+    chain = build_shaft_chain(cm.DRIVER, links)
+    return g._ChainSim(g.chain_model(chain, FAST.integration_dt_s), motion)
+
+
+def test_start_residual_shows_an_iteration_cut_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(g, "_QUASI_STATIC_ITERATIONS", 2)
+    sim = moving_bend_sim()
+    sim.run(T0_S, T0_S, 1e-4, 1)
+    assert sim.start_bend_residual_rad is not None
+    assert sim.start_bend_residual_rad > 1e-6
+
+
+@pytest.mark.parametrize("offset_s", [-1e-3, 0.0, 1e-3])
+def test_start_residual_covers_the_bends_of_the_rate(
+    offset_s: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure at any one of the three bends shows, not only at the first."""
+    sim = moving_bend_sim()
+    sim.run(T0_S, T0_S, 1e-4, 1)
+    assert sim.start_bend_residual_rad is not None
+    assert sim.start_bend_residual_rad < 1e-12
+    accel = sim.accel
+
+    def never_in_balance_at_one_time(
+        t: float, qc: np.ndarray, vc: np.ndarray
+    ) -> np.ndarray:
+        if abs(t - T0_S - offset_s) < 1e-9:
+            return np.ones_like(qc)
+        return accel(t, qc, vc)
+
+    monkeypatch.setattr(sim, "accel", never_in_balance_at_one_time)
+    sim.run(T0_S, T0_S, 1e-4, 1)
+    assert sim.start_bend_residual_rad > 1e-6
+
+
+def test_fastest_rate_of_one_link_is_its_natural_frequency() -> None:
+    """For a lightly damped joint the eigenvalue magnitude is sqrt(k / m)."""
+    sim = arc_sim(1)
+    bend = np.zeros(sim.nc)
+    rate = sim.fastest_rate(-0.06, bend)
+    eigenvalues = np.linalg.eigvals(np.linalg.solve(sim.M[6:, 6:], np.diag(sim.stiff)))
+    assert rate == pytest.approx(float(np.sqrt(eigenvalues.real.max())), rel=1e-6)
+
+
+def test_step_stability_number_is_the_step_times_the_fastest_rate() -> None:
+    result = run(1.0)
+    sim = arc_sim(4)
+    rate = sim.fastest_rate(-0.06, result.chain_q[0])
+    assert result.step_stability_number == pytest.approx(2e-4 * rate)
