@@ -202,6 +202,49 @@ def _ball(rim: Array, along: Array, wide: Array, ball: WristBall) -> Mesh:
 
 
 @dataclass(frozen=True)
+class PalmClosing:
+    """How far the palms of a seat's pair close (#17112): the reach and largest
+    shift of ``correctives.palm_pad`` and ``pair.palm_fold.offset_m`` of the
+    hand settings, metres. The pad is shared, so it moves the lead palm too."""
+
+    pad_reach_m: float
+    pad_max_shift_m: float
+    fold_offset_m: float
+
+    def __post_init__(self) -> None:
+        """Require positive, finite lengths."""
+        lengths = (self.pad_reach_m, self.pad_max_shift_m, self.fold_offset_m)
+        if not all(
+            isinstance(v, float) and math.isfinite(v) and v > 0.0 for v in lengths
+        ):
+            raise ValueError("palm closing lengths must be positive, finite floats")
+
+    @classmethod
+    def from_mapping(cls, raw: Any) -> PalmClosing:
+        """The closing a seat's ``palm_closing`` entry names.
+
+        Precondition: ``raw`` is a mapping with exactly the three lengths as
+        real numbers (``TypeError`` / ``ValueError`` otherwise).
+        """
+        if not isinstance(raw, Mapping):
+            raise TypeError("a seat's palm_closing must be a mapping")
+        names = [field.name for field in fields(cls)]
+        if sorted(raw) != sorted(names):
+            raise ValueError(f"palm_closing must set exactly {names}")
+        values = [raw[name] for name in names]
+        if any(isinstance(v, bool) or not isinstance(v, int | float) for v in values):
+            raise TypeError("palm closing lengths must be real numbers")
+        return cls(*(float(v) for v in values))
+
+    def applied_to(self, raw: dict[str, Any]) -> None:
+        """Set this closing in the fresh hand-settings mapping ``raw``."""
+        pad = raw["correctives"]["palm_pad"]
+        pad["reach_m"] = self.pad_reach_m
+        pad["max_shift_m"] = self.pad_max_shift_m
+        raw["pair"]["palm_fold"]["offset_m"] = self.fold_offset_m
+
+
+@dataclass(frozen=True)
 class TrailSeat:
     """A named seat of the trail hand on the grip (#15150): how far off square
     the club lies across the hand, the bend of its drawn wrist and how far the
@@ -211,12 +254,13 @@ class TrailSeat:
     and the knuckles it abducts toward the little finger and holds in their
     sideways range, as ``side_close.knuckle_abduction_deg`` of the same.
 
-    Three more are ``None`` where the seat keeps what the hand settings have:
+    Four more are ``None`` where the seat keeps what the hand settings have:
     how far its trigger forefinger is held apart
     (``side_close.trigger_spread_deg``, zero closes it), what its thumb is laid
-    to (one of ``THUMB_TARGETS``; ``knuckle`` closes the V on the forefinger)
-    and the half width of the blend from forearm to hand
-    (``wrist.trail.blend_half_width_m``, zero is no blend)."""
+    to (one of ``THUMB_TARGETS``; ``knuckle`` closes the V on the forefinger),
+    the half width of the blend from forearm to hand
+    (``wrist.trail.blend_half_width_m``, zero is no blend) and how far the
+    palms of its pair close (:class:`PalmClosing`)."""
 
     name: str
     club_cross_angle_deg: float
@@ -228,6 +272,7 @@ class TrailSeat:
     trigger_spread_deg: float | None = None
     thumb_target: str | None = None
     wrist_blend_half_width_m: float | None = None
+    palm_closing: PalmClosing | None = None
 
     def __post_init__(self) -> None:
         """Require finite seat angles, a cross angle under 90 degrees, a trigger
@@ -252,6 +297,10 @@ class TrailSeat:
             raise ValueError(
                 f"trail seat {self.name!r}: thumb_target must be one of {THUMB_TARGETS}"
             )
+        if self.palm_closing is not None and not isinstance(
+            self.palm_closing, PalmClosing
+        ):
+            raise TypeError(f"trail seat {self.name!r}: palm_closing is a PalmClosing")
 
 
 #: What an entry of ``owner_trail_seats`` may set.
@@ -270,7 +319,7 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     is ``owner_trail_cross_angle_deg``, and ``wrist.trail``,
     ``placement.palm_centre_wrap_deg.trail``, ``metacarpal_arch.trail`` and
     ``side_close.knuckle_abduction_deg.trail`` of the hand settings; the
-    trigger spread, thumb target and wrist blend are then ``None``.
+    trigger spread, thumb target, wrist blend and palm closing are then ``None``.
     Preconditions: ``name`` is a string in the table and its entry sets only
     fields of :class:`TrailSeat` (``TypeError`` / ``ValueError`` otherwise). Postcondition: finite angles, validated.
     """
@@ -291,6 +340,7 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     arch = seat.get("metacarpal_arch", hand["metacarpal_arch"]["trail"])
     usual_swings = hand["side_close"]["knuckle_abduction_deg"]["trail"]
     swings = seat.get("knuckle_abduction_deg", usual_swings)
+    closing = seat.get("palm_closing")
     return TrailSeat(
         name=name,
         club_cross_angle_deg=float(cross),
@@ -309,6 +359,7 @@ def trail_seat(name: str | None = None) -> TrailSeat:
         trigger_spread_deg=_optional_float(seat.get("trigger_spread_deg")),
         thumb_target=seat.get("thumb_target"),
         wrist_blend_half_width_m=_optional_float(seat.get("wrist_blend_half_width_m")),
+        palm_closing=None if closing is None else PalmClosing.from_mapping(closing),
     )
 
 
@@ -320,13 +371,15 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     settings themselves when the seat has what they have; else a copy that
     differs in the trail wrist's bend and blend, the trail palm's roll and the
     trail hand's set metacarpal arch, abducted knuckles, trigger spread and
-    thumb target alone.
+    thumb target, and in the seat's palm closing, alone.
     """
     if not isinstance(seat, TrailSeat):
         raise TypeError("seat_settings needs a TrailSeat")
     bend = (seat.wrist_extension_deg, seat.wrist_ulnar_deviation_deg)
     usual = default_settings()
     raw = load_settings_mapping()
+    if seat.palm_closing is not None:
+        seat.palm_closing.applied_to(raw)
     raw["side_close"]["knuckle_abduction_deg"]["trail"] = dict(
         seat.knuckle_abduction_deg
     )
