@@ -293,6 +293,10 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "table:.tennis notes",
         "results--based hearsay",
         "section//notes hearsay",
+        "table-_tennis notes",
+        "table-2tennis notes",
+        "results-_based hearsay",
+        "abstract-2something hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -335,6 +339,10 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "table:.tennis notes",
         "results--based hearsay",
         "section//notes hearsay",
+        "table-_tennis notes",
+        "table-2tennis notes",
+        "results-_based hearsay",
+        "abstract-2something hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -389,6 +397,10 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
         "p. 4 table:.tennis",
         "p. 4 fig--x",
         "p. 4 supplement//notes",
+        "p. 4 table-_tennis",
+        "p. 4 table-2tennis",
+        "p. 4 table-_/tennis",
+        "p. 4 fig-_ment",
     ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(
@@ -407,6 +419,17 @@ def test_json_page_locator_slash_fig_abbreviation_is_accepted(
     # "Table/Fig. 2" stays concrete page evidence via the Fig. anchor even
     # though the bare Table word is followed by a slash.
     block = _json_block(locator="Table/Fig. 2, p. 4", access_channel="primary_pdf_text")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+    assert report.blocks[0].has_page_level_locator is True
+
+
+@pytest.mark.parametrize("locator", ["Table-2, p. 4", "Table-2a, p. 4"])
+def test_json_page_locator_digit_identifier_anchor_is_accepted(
+    tmp_path: Path, locator: str
+) -> None:
+    # A digit continuation (and a single-letter panel suffix) is an
+    # identifier, not a compound word, so it stays concrete page evidence.
+    block = _json_block(locator=locator, access_channel="primary_pdf_text")
     report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
     assert report.blocks[0].has_page_level_locator is True
 

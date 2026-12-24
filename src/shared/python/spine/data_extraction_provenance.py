@@ -94,15 +94,20 @@ _PAGE_NUM_RE = re.compile(
 )
 _TOKEN_TAIL_RE = re.compile(r"[\W_]+")
 _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
+# A punctuation run after an anchor word still forms a compound word when a
+# letter follows it, even with digits, underscores or further punctuation
+# intervening ("table-_tennis", "table-2tennis"); a digit identifier with at
+# most a single-letter panel suffix ("Table-2", "Table-2a") stays an anchor.
+_COMPOUND_TAIL_RE = r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|figure|supplemental\s+table|supplement)"
-    r"(?![\w]|[^\w\s]+[^\W\d_])"
-    r"|\bfigs?\.(?![^\W\d_])|\bfig(?![\w.]|[^\w\s]+[^\W\d_])"
+    r"(?![\w]|" + _COMPOUND_TAIL_RE + r")"
+    r"|\bfigs?\.(?![^\W\d_])|\bfig(?![\w.]|" + _COMPOUND_TAIL_RE + r")"
 )
 _UNVERIFIED_RE = re.compile(r"(?i)\b(?:unverified|tbd|pending|unknown)\b")
 _SECTION_ANCHOR_RE = re.compile(
     r"(?i)(?:\b(?:main\s+texts?|sections?|results?|abstracts?|tables?|figures?|supplements?)"
-    r"(?![\w]|[^\w\s]+[^\W\d_])|\bfigs?\.(?![^\W\d_]))"
+    r"(?![\w]|" + _COMPOUND_TAIL_RE + r")|\bfigs?\.(?![^\W\d_]))"
 )
 _PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
     {"primary_html_full_text", "primary_abstract"}
