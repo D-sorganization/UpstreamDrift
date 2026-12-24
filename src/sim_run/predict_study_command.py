@@ -6,7 +6,8 @@ MCP tool.
 
 ``plan-status`` reads, ``plan-sign`` is the owner's signature, ``seal`` predicts
 without held-out data and ``score`` reads it once the library has verified the
-seal. Every method decision lives in
+seal. The commands that write the documents these read are in
+``predict_study_authoring``. Every method decision lives in
 ``src.shared.python.prediction_validation``; the file layouts are described in
 ``predict_study_inputs``.
 
@@ -19,7 +20,6 @@ cheap.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -32,17 +32,23 @@ from src.sim_run.predict_inputs import (
     build_plant,
 )
 from src.sim_run.predict_preregistration_command import (
-    check_output,
     read_document,
     write_output,
+)
+from src.sim_run.predict_study_authoring import (
+    AUTHORING_COMMANDS,
+    add_authoring_commands,
 )
 from src.sim_run.predict_study_inputs import (
     PLANT_FILE,
     RECEIPTS_FILE,
     SEAL_FILE,
     SETUP_FILE,
+    SheetContext,
     StudySetup,
     check_samples,
+    check_target,
+    json_text,
     read_bench_records,
     read_conditions,
     read_data_manifest,
@@ -121,12 +127,15 @@ def _add_command(
     return parser
 
 
+_RECORDS_HELP: Final = "filled shot files (.csv) or records JSON; several are merged"
+
+
 def _add_data_options(parser: argparse.ArgumentParser) -> None:
     _path_option(parser, "--data-manifest", "study data manifest JSON")
     _path_option(
         parser,
         "--calibration",
-        "calibration records JSON; several files are merged",
+        f"calibration data: {_RECORDS_HELP}",
         nargs="+",
     )
 
@@ -161,7 +170,7 @@ def _add_score(commands: argparse._SubParsersAction) -> None:
     _path_option(
         parser,
         "--held-out",
-        "held-out records JSON; several files are merged",
+        f"held-out data: {_RECORDS_HELP}",
         nargs="+",
     )
     _path_option(parser, "--out", "directory for the scorecard and the report")
@@ -195,17 +204,7 @@ def add_study_command(subparsers: argparse._SubParsersAction) -> None:
     )
     _add_seal(commands)
     _add_score(commands)
-
-
-def _check_target(out: Path, *, force: bool) -> None:
-    """Refuse an output that may not be written, the unblinding log above all."""
-    from src.shared.python.prediction_validation.errors import ContractError
-    from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
-
-    names = {out.name.casefold(), out.resolve().name.casefold()}
-    if UNBLINDING_LOG_NAME.casefold() in names:
-        raise ContractError(f"{out} is an unblinding log, which is never overwritten")
-    check_output(out, force=force)
+    add_authoring_commands(commands, _SCOPE)
 
 
 def _check_directory(directory: Path, names: tuple[str, ...], *, force: bool) -> None:
@@ -216,7 +215,7 @@ def _check_directory(directory: Path, names: tuple[str, ...], *, force: bool) ->
         if part.exists() and not part.is_dir():
             raise ContractError(f"{part} is not a directory")
     for name in names:
-        _check_target(directory / name, force=force)
+        check_target(directory / name, force=force)
 
 
 def _check_log(directory: Path) -> None:
@@ -226,10 +225,6 @@ def _check_log(directory: Path) -> None:
     path = directory / UNBLINDING_LOG_NAME
     if path.exists():
         read_document(path)
-
-
-def _json_text(document: object) -> str:
-    return json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
 def _status_report(args: argparse.Namespace) -> dict[str, Any]:
@@ -268,7 +263,7 @@ def _status_report(args: argparse.Namespace) -> dict[str, Any]:
 def _plan_status(args: argparse.Namespace) -> int:
     report = _status_report(args)
     if args.format == "json":
-        sys.stdout.write(_json_text(report))
+        sys.stdout.write(json_text(report))
     else:
         lines = [f"{k}: {v}" for k, v in report.items() if v is not None]
         sys.stdout.write("\n".join(lines) + "\n")
@@ -281,7 +276,7 @@ def _plan_sign(args: argparse.Namespace) -> int:
         signed_study_plan,
     )
 
-    _check_target(args.out, force=args.force)
+    check_target(args.out, force=args.force)
     rules = read_preregistration(args.preregistration)
     signed = signed_study_plan(
         read_plan(args.plan).to_dict(),
@@ -289,7 +284,7 @@ def _plan_sign(args: argparse.Namespace) -> int:
         signed_on=args.signed_on,
     )
     StudyPlan.from_dict(signed).verify_against(rules)
-    write_output(_json_text(signed), args.out, force=args.force)
+    write_output(json_text(signed), args.out, force=args.force)
     sys.stdout.write(f"wrote {args.out}\n")
     return 0
 
@@ -302,12 +297,20 @@ def _study(
         PairedStudyInputs,
     )
 
+    from src.shared.python.prediction_validation.vocabulary import SplitRole
+
+    sheets = SheetContext(
+        read_plan(args.plan),
+        read_preregistration(args.preregistration),
+        read_data_manifest(args.data_manifest),
+        SplitRole.CALIBRATION,
+    )
     return PairedStudyInputs(
-        plan=read_plan(args.plan),
-        preregistration=read_preregistration(args.preregistration),
+        plan=sheets.plan,
+        preregistration=sheets.preregistration,
         plant=build_plant(plant["plant"], plant["club"], plant["flight_model"]),
-        data_manifest=read_data_manifest(args.data_manifest),
-        calibration=read_records(args.calibration),
+        data_manifest=sheets.manifest,
+        calibration=read_records(args.calibration, sheets),
         conditions=setup.conditions,
         settings=setup.settings,
         n_samples=setup.samples,
@@ -342,15 +345,15 @@ def _seal(args: argparse.Namespace) -> int:
     )
     if sealed.manifest is None:
         return _blocked(sealed.blockers)
-    receipts = _json_text([receipt.to_dict() for receipt in sealed.receipts])
+    receipts = json_text([receipt.to_dict() for receipt in sealed.receipts])
     if len(receipts.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         raise ContractError("the receipts are too large to be read back by score")
     # The manifest last: without it the other files are no seal.
     for name, text in (
-        (PLANT_FILE, _json_text(plant)),
-        (SETUP_FILE, _json_text(setup_document(setup))),
+        (PLANT_FILE, json_text(plant)),
+        (SETUP_FILE, json_text(setup_document(setup))),
         (RECEIPTS_FILE, receipts),
-        (SEAL_FILE, _json_text(sealed.manifest.to_dict())),
+        (SEAL_FILE, json_text(sealed.manifest.to_dict())),
     ):
         write_output(text, args.out / name, force=args.force)
     blocked = sum(bool(receipt.blockers) for receipt in sealed.receipts)
@@ -366,15 +369,21 @@ def _score(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation import paired_study, report
     from src.shared.python.prediction_validation.vocabulary import ClaimTier
 
+    from src.shared.python.prediction_validation.vocabulary import SplitRole
+
     _check_directory(args.out, (SCORECARD_FILE, REPORT_FILE), force=args.force)
     sealed = read_seal(args.seal)
     _check_log(args.seal)
+    study = _study(args, sealed.plant, sealed.setup)
+    sheets = SheetContext(
+        study.plan, study.preregistration, study.data_manifest, SplitRole.HELD_OUT
+    )
     result = paired_study.score_study(
-        _study(args, sealed.plant, sealed.setup),
+        study,
         sealed.manifest,
         sealed.receipts,
         # Not called until the library has verified the seal.
-        lambda: read_records(args.held_out),
+        lambda: read_records(args.held_out, sheets),
         args.seal,
         export_directory=args.exports,
     )
@@ -398,6 +407,7 @@ def _score(args: argparse.Namespace) -> int:
 def study_command(args: argparse.Namespace) -> int:
     """Run a ``study`` sub-command; refusals propagate to ``predict_command``."""
     handlers = {
+        **AUTHORING_COMMANDS,
         "plan-status": _plan_status,
         "plan-sign": _plan_sign,
         "seal": _seal,

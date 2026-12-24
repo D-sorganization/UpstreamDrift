@@ -5,7 +5,8 @@ text and number limits). A layout is the ``to_dict`` document of a library
 record, or a JSON list or object of such documents:
 
 * plan, pre-registration, data manifest, bench record: the record's document;
-* calibration and held-out records: ``measurements`` (outcome measurement
+* calibration and held-out records: a filled shot file (``.csv``, see
+  ``study_shot_files``), or JSON with ``measurements`` (outcome measurement
   documents) and ``kinematics`` (features by shot id), the two parts of
   ``StudyRecords``. The records of one role may be split over several files,
   for example one per session, because one file is limited in size;
@@ -20,11 +21,15 @@ cheap.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
-from src.sim_run.predict_preregistration_command import read_document
+from src.sim_run.predict_preregistration_command import (
+    check_output,
+    read_document,
+)
 
 if TYPE_CHECKING:
     from src.shared.python.prediction_validation.bench_record import (
@@ -43,6 +48,7 @@ if TYPE_CHECKING:
         StudyDataManifest,
         StudyRecords,
     )
+    from src.shared.python.prediction_validation.vocabulary import SplitRole
 
 __all__ = [
     "PLANT_FILE",
@@ -50,7 +56,10 @@ __all__ = [
     "SEAL_FILE",
     "SETUP_FILE",
     "SealDirectory",
+    "SheetContext",
     "StudySetup",
+    "check_target",
+    "json_text",
     "read_bench_records",
     "read_conditions",
     "read_data_manifest",
@@ -85,6 +94,31 @@ class StudySetup(NamedTuple):
     conditions: dict[str, dict[str, float]]
     settings: CalibrationSettings
     samples: int
+
+
+class SheetContext(NamedTuple):
+    """What the shot files of one split role are read against."""
+
+    plan: StudyPlan
+    preregistration: PreRegistration
+    manifest: StudyDataManifest
+    role: SplitRole
+
+
+def check_target(out: Path, *, force: bool) -> None:
+    """Refuse an output that may not be written, the unblinding log above all."""
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
+
+    names = {out.name.casefold(), out.resolve().name.casefold()}
+    if UNBLINDING_LOG_NAME.casefold() in names:
+        raise ContractError(f"{out} is an unblinding log, which is never overwritten")
+    check_output(out, force=force)
+
+
+def json_text(document: object) -> str:
+    """Return a document as the study commands write it."""
+    return json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
 class SealDirectory(NamedTuple):
@@ -161,11 +195,17 @@ def read_data_manifest(path: Path) -> StudyDataManifest:
     return StudyDataManifest.from_dict(_object(path))
 
 
-def read_records(paths: Sequence[Path]) -> StudyRecords:
+def read_records(
+    paths: Sequence[Path], sheets: SheetContext | None = None
+) -> StudyRecords:
     """Read the measurement records of one split role from one or more files.
 
+    Args:
+        paths: Records documents, or shot files ending in ``.csv``.
+        sheets: What shot files are read against; needed for any ``.csv``.
+
     Raises:
-        PredictionValidationError: If a file is not a records document, or two
+        PredictionValidationError: If a file is not what its name says, or two
             files hold kinematics of the same shot.
         OSError: If a file cannot be read.
     """
@@ -177,7 +217,18 @@ def read_records(paths: Sequence[Path]) -> StudyRecords:
 
     measurements: list[OutcomeMeasurement] = []
     kinematics: dict[str, Any] = {}
-    for path in paths:
+    filled = [path for path in paths if path.suffix.casefold() == ".csv"]
+    if filled:
+        from src.shared.python.prediction_validation.study_shot_files import (
+            read_shot_files,
+        )
+
+        if sheets is None:
+            raise ContractError(f"{filled[0]}: a shot file needs its study plan")
+        records = read_shot_files(filled, *sheets)
+        measurements += records.measurements
+        kinematics |= {shot: dict(v) for shot, v in records.kinematics.items()}
+    for path in (path for path in paths if path not in filled):
         document = _object(path, ("measurements", "kinematics"))
         rows, features = document["measurements"], document["kinematics"]
         if not isinstance(rows, list) or not isinstance(features, dict):

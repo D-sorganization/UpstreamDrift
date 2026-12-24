@@ -14,130 +14,246 @@ route and no MCP tool.
 
 ## Exit Codes
 
-| Code | Meaning                                                                     |
-| ---- | --------------------------------------------------------------------------- |
-| 0    | Done. For `score`, the claim tier is `validated`.                           |
-| 1    | `plan-status`: not verified. `seal`: blocked. `score`: not validated.       |
-| 2    | Refused input. One line on standard error says why. Also an argument error. |
+| Code | Meaning                                                                                                          |
+| ---- | ---------------------------------------------------------------------------------------------------------------- |
+| 0    | Done. For `score`, the claim tier is `validated`.                                                                |
+| 1    | `plan-draft`: written, not yet verifiable. `plan-status`: not verified. `seal`: blocked. `score`: not validated. |
+| 2    | Refused input; nothing written. One line on standard error says why. Also an argument error.                     |
 
-## Input Files
+## What You Type and What the Commands Write
 
-Each file is JSON and at most 1,000,000 bytes. No command creates these files,
-and there is no importer from a launch monitor or capture export.
+You give command-line arguments, measured numbers and facts from the collection
+session. No JSON document is written by hand.
 
-| File                             | Content                                                            |
-| -------------------------------- | ------------------------------------------------------------------ |
-| Plan                             | `ud-prediction-study-plan/v1` document                             |
-| Pre-registration                 | Default is the committed document                                  |
-| Bench record, one per shaft      | See the [bench record guide](shaft_bench_record.md)                |
-| Data manifest                    | `ud-study-data-manifest/v1`: plan digest, exports and exclusions   |
-| Calibration and held-out records | `{"measurements": [...], "kinematics": {shot id: features}}`       |
-| Conditions                       | `{shaft id: {condition parameter: number}}` for the plant          |
-| Fit settings                     | `{"initial_guess": {name: number}, "bounds": {name: [low, high]}}` |
+| Document                        | Written by                    | From                                  |
+| ------------------------------- | ----------------------------- | ------------------------------------- |
+| Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file    |
+| Study plan draft                | `plan-draft`                  | Arguments and the bench records       |
+| Pre-registration with the split | `pin-split`                   | The draft plan                        |
+| Signatures                      | The owner only                | `preregistration sign`, `plan-sign`   |
+| Collection log and shot files   | `shot-files`                  | The signed plan                       |
+| Data manifest                   | `data-manifest`               | The filled log and the raw exports    |
+| Conditions                      | `conditions`                  | Bench records and the head properties |
+| Fit settings                    | `fit-settings`                | Arguments                             |
 
-Each entry of `measurements` is a `ud-outcome-measurement/v1` document with its
-block, epoch and instrument. A records file holds about 2,000 measurements, so
-give `--calibration` and `--held-out` several files, for example one per block. A
-shot's kinematics must be in one file only.
+All are `ud-sim predict study` commands except `preregistration sign`. Each JSON
+file is at most 1,000,000 bytes and each CSV file at most 5,000,000 bytes.
 
-`plan-sign` does not build a plan. Write the draft yourself. Its scored block
-order and `block_order_digest` come from `block_order` and `block_order_digest`
-in `study_design.py`.
+The **fill-in file is the interchange format**. There is no importer for a
+TrackMan, Foresight, FlightScope or capture export: values are copied into the
+CSV. An importer for a specific instrument is future work that needs real exports
+of that instrument.
 
-### Repeat Blocks
+## Rules for a Fill-In File
 
-A repeat block is a calibration block whose `shaft_sequence` names the reference
-shaft twice. The change between the two visits is truly zero, so it shows the noise
-of a measured change. Each repeat block with enough valid shots in both visits gives
-one degree of freedom, and the pre-registration states how many are needed (12 in
-the draft). `seal` refuses a study with fewer, so plan spare repeat blocks: one lost
-visit in a study that has exactly the minimum stops it.
-
-The software does not check where in the block the two visits lie. Space them like
-the visits of a scored block, and use the orders reference-reference-other,
-other-reference-reference and reference-other-reference equally often.
-
-### Conditions and Bench Records
-
-`seal` compares every condition with the bench record of its shaft:
-
-| Parameter               | Must agree with                                                                      | Within |
-| ----------------------- | ------------------------------------------------------------------------------------ | ------ |
-| `club_length_m`         | Measured length                                                                      | 1 %    |
-| `shaft_mass_kg`         | Measured mass (`grip_driven_shaft`: mass per length of the modelled span)            | 10 %   |
-| `shaft_stiffness_scale` | Stiffness from the clamped frequency, relative to the reference shaft or to the club | 10 %   |
-
-Head mass and loft are not on a shaft bench record and are not compared, although
-the plan has one head. Any other parameter is refused.
+- Keep it a comma-separated UTF-8 CSV ("CSV UTF-8" in a spreadsheet), with a
+  decimal point.
+- Do not change the column names or the columns a command filled in. Columns may
+  be moved; none may be added, removed or renamed.
+- The unit is in the column name. Convert before typing: degrees times
+  `0.0174532925199` gives rad, rpm times `0.104719755120` gives rad/s, mph times
+  `0.44704` gives m/s.
+- A spreadsheet writes a CSV with the digits it shows. Show enough of them.
+- Any refusal names the file, the row and the column. Nothing is guessed.
 
 ## Sequence
 
-### 1. Enter the Split Digest
+Work in one folder outside the repository. The golfer and shaft ids below are
+examples.
+The commands are written for a Bash shell. PowerShell does not expand `bench-S*.json`;
+name each file there, and continue a line with a backtick instead of `\`.
 
-Write the draft plan, then run:
+### 1. Make the Bench Records
+
+For each shaft, once:
 
 ```bash
-ud-sim predict study plan-status --plan plan.json
+ud-sim predict study bench-sheet --shaft-id S1 --stations 5 --out bench-S1.csv
+# fill in the value column; see the bench record guide
+ud-sim predict study bench-record --sheet bench-S1.csv \
+  --raw-data raw-bench-S1.csv --out bench-S1.json
 ```
 
-It reads the plan and the pre-registration and writes nothing. It prints
-`split_digest`, `plan_digest`, `preregistration_digest`, the block and target
-counts, and `verified` with the reason if it is false. Enter `split_digest` at
-`rungs.paired_study.split_digest` of the pre-registration. It depends only on the
-golfer ids, shaft ids and shaft roles.
+`--torsion-stations` is for torsion measured at stations; without it the sheet
+asks for one value over a gauge length. The command hashes the raw data file. See
+the [bench record guide](shaft_bench_record.md) for what to measure.
 
-Entering it changes the digest of the pre-registration. Run `plan-status` again
-and copy the printed `preregistration_digest` into the plan.
+### 2. Draft the Plan
 
-### 2. Sign the Pre-Registration (Owner Only)
+```bash
+ud-sim predict study plan-draft --study-id shaft-2027 --golfer G1 \
+  --head-id head-1 --reference-shaft S1 --calibration-shaft S2 \
+  --held-out-shaft S3 S4 --scored-blocks 14 --calibration-blocks 2 \
+  --repeat-blocks 15 --scored-shots 10 --spare-shots 2 --warm-up-shots 1 \
+  --instrument-id monitor --epoch-id day-1 --derived carry_distance \
+  --seed 20270105 --bench bench-S*.json --out first-draft.json
+```
 
-See [what only the owner can do](README.md#what-only-the-owner-can-do).
+Block counts are per golfer. `--derived` lists the quantities the instrument
+computes rather than observes, or `none`. A derived quantity is never scored, so
+promotion is then impossible unless it is removed from the pre-registration
+before signing. The same arguments give the same plan.
 
-### 3. Sign the Plan (Owner Only)
+The command prints the visits and shots per golfer, the run order, the repeat
+blocks and the degrees of freedom they give against the registered minimum.
+**Check these against the lab schedule.** It refuses a design below a registered
+minimum or with too few calibration shots. It exits with 1 here, because the
+pre-registration does not yet pin the split.
+
+What the command takes from the protocol beyond what the software checks:
+
+- Calibration blocks come first. Repeat blocks are spread evenly among the scored
+  blocks. The protocol asks to spread them over the session and also lists them
+  with the calibration blocks collected first; `--repeat-placement first` gives
+  the second reading. **The owner chooses before signing.**
+- The visit orders reference-reference-other, other-reference-reference and
+  reference-other-reference are used equally often, so the study's repeat blocks
+  must be a multiple of 3. Without `--calibration-shaft` a repeat block is two
+  visits to the reference shaft only, and these orders cannot be used.
+
+The summary ends with advice, which refuses nothing. For example, a repeat block
+that is the only one of its golfer in its epoch still gives its degree of freedom,
+but the published between-block diagnostic cannot use it.
+
+`--epoch-id` takes one id for the whole study, or the same number of ids for each
+golfer, which become consecutive runs of that golfer's blocks. A plan of several
+golfers needs a pre-registration with subjects as clusters.
+
+### 3. Pin the Split (Before Signing)
+
+```bash
+ud-sim predict study pin-split --plan first-draft.json --out prereg.json
+```
+
+It writes an unsigned copy of the pre-registration with the split digest of the
+plan. The split depends only on the golfer ids, shaft ids and shaft roles. The
+command never writes the committed document and refuses a signed one. To keep the
+committed document as the one of record, replace it with this copy in a commit of
+your own before signing, and leave out `--preregistration` below.
+
+### 4. Sign the Pre-Registration (Owner Only)
+
+See [what only the owner can do](README.md#what-only-the-owner-can-do). For the
+copy:
+
+```bash
+ud-sim predict preregistration sign --path prereg.json \
+  --signed-by "<your name>" --signed-on YYYY-MM-DD --out signed-prereg.json
+```
+
+### 5. Draft Again and Sign the Plan (Owner Only)
+
+Run the `plan-draft` command of step 2 again, adding
+`--preregistration signed-prereg.json` and `--out plan.json`. The draft now cites
+the signed document and the command exits with 0. Then:
 
 ```bash
 ud-sim predict study plan-sign --plan plan.json \
+  --preregistration signed-prereg.json \
   --signed-by "<your name>" --signed-on YYYY-MM-DD --out signed-plan.json
 ```
 
-It reads the plan and the pre-registration and writes a signed copy. It refuses a
-plan that does not verify against the pre-registration, an agent or bot signer,
-and an existing `--out` without `--force`. A plan edited after signing has to be
-signed again.
+`plan-status` shows the state and the digests of a plan at any time and writes
+nothing. A plan that changes after signing has to be signed again.
 
-### 4. Collect the Data
+### 6. Write the Fill-In Files
 
-Follow the protocol's session procedure for **all** blocks, the scored ones
-included. A repeat block has two visits to the reference shaft, see
-[repeat blocks](#repeat-blocks). For the ids of its shots, keep counting: the index in
-`<block>/<shaft>/<index>` counts all shots with that shaft in that block from 000,
-warm-up included, so with 11 shots per visit the second visit starts at 011. Warm-up
-shots are dropped at every visit.
+```bash
+ud-sim predict study shot-files --plan signed-plan.json \
+  --preregistration signed-prereg.json --dataset-id shaft-2027 \
+  --rights-status "participant consent 2027-01" --out sheets
+```
 
-For each raw export write its name and SHA-256 into the data manifest,
-and write every exclusion there, deciding it from instrument status and capture
-gates only. Two more facts can take a scored pair out of the study, and only if
-the manifest states them: a visit that was not measured in its planned epoch
-(`relocated_visits`: `block_id`, `shaft_id`, `epoch_id`, `instrument_id`) and a
-shot that more than one record claims (`ambiguous_shots`: shot ids). A held-out
-record that shows either without being declared is refused at scoring. Make bench
-records and the calibration records.
+It writes three files without data, and never overwrites one:
 
-Hash the exports of the scored blocks without opening them. **Do not read any
-held-out value before step 5 is done.** The data manifest has to be complete at
-this point: the seal pins its digest, and `score` refuses a changed one.
+| File                    | Filled                 | Content                                   |
+| ----------------------- | ---------------------- | ----------------------------------------- |
+| `collection-log.csv`    | During collection      | Epoch, instrument and exclusions per shot |
+| `calibration-shots.csv` | After collection       | Measured values of the calibration blocks |
+| `held-out-shots.csv`    | **Only after sealing** | Measured values of the scored blocks      |
 
-### 5. Seal
+Each has one row per planned shot, in the order the shots are hit.
+
+### 7. Write the Conditions and Fit Settings
+
+Both are choices about the model, so make them before any data exists.
+
+```bash
+ud-sim predict study conditions --plan signed-plan.json --bench bench-S*.json \
+  --plant grip_driven_shaft --club driver --out conditions.json
+ud-sim predict study fit-settings --plant grip_driven_shaft \
+  --parameter stiffness_calibration_factor=1.0,0.5,1.5 \
+  --parameter damping_scale=1.0,0.5,2.0 \
+  --parameter impact_time_offset_s=0.0,-0.01,0.01 --out fit.json
+```
+
+The numbers above only show the form; they are not recommended values.
+`fit-settings` names the parameters a plant fits if you give others. `conditions`
+takes length, mass and stiffness from the bench records by the rules in
+[conditions and bench records](#conditions-and-bench-records). A plant with head
+parameters also needs `--head-mass-kg` and `--static-loft-rad`.
+
+### 8. Collect the Data
+
+Follow the protocol's session procedure for **all** blocks, in the run order of
+step 2. A shot id is `<block>/<shaft>/<index>`; the index counts all shots with
+that shaft in that block from 000, warm-up included, and runs on in a second
+visit. Warm-up shots are dropped at every visit; their rows may stay blank.
+
+Fill `collection-log.csv` as you go. Decide every entry from instrument status
+and capture gates only, never from a measured value:
+
+| Column               | Enter                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `excluded_rule`      | `unregistered_shot` (also a shot not hit) or `capture_not_admitted`, else blank                           |
+| `missing_quantities` | Quantities the instrument did not report, separated by `;`, for example `back_spin;carry_distance`        |
+| `ambiguous`          | `yes` if more than one record claims the shot (scored blocks only)                                        |
+| `epoch_id`           | Already filled. Change it, in **every** row of the visit, if a scored visit was measured in another epoch |
+| `instrument_id`      | The same, if another instrument was used                                                                  |
+
+A calibration visit cannot be relocated: the software refuses it. Keep every raw
+export, unchanged, in one folder such as `raw-exports`.
+
+### 9. Write the Data Manifest
+
+```bash
+ud-sim predict study data-manifest --plan signed-plan.json \
+  --preregistration signed-prereg.json \
+  --collection-log sheets/collection-log.csv --exports raw-exports \
+  --out data-manifest.json
+```
+
+It hashes every file in the folder without parsing it and writes the exclusions
+and deviations of the log. **The log must be complete now**: the seal pins the
+manifest, and `score` refuses a value that is missing without an exclusion.
+
+### 10. Fill the Calibration File and Seal
+
+In `calibration-shots.csv` give each row its `raw_export` file name, the measured
+values and the registered kinematic features. **Do not read any held-out value.**
+
+A value that does not exist is entered as `excluded`, and only where the
+collection log said so. The marker and the data manifest must agree:
+
+| Log entry              | Cells marked `excluded`                              |
+| ---------------------- | ---------------------------------------------------- |
+| `missing_quantities`   | Those quantities                                     |
+| `unregistered_shot`    | Every quantity; features too if there was no capture |
+| `capture_not_admitted` | Every quantity and every feature                     |
 
 ```bash
 ud-sim predict study seal --plan signed-plan.json \
-  --data-manifest data-manifest.json --calibration cal-*.json \
-  --bench bench-*.json --conditions conditions.json \
-  --fit-settings fit.json --plant manufactured --out study-seal
+  --preregistration signed-prereg.json --data-manifest data-manifest.json \
+  --calibration sheets/calibration-shots.csv --bench bench-S*.json \
+  --conditions conditions.json --fit-settings fit.json \
+  --plant grip_driven_shaft --out study-seal
 ```
 
-`--preregistration`, `--samples`, `--club`, `--flight-model` and `--force` are
-optional. The command takes no held-out file. It writes into `--out`:
+`--calibration` and `--held-out` also take several files, and JSON records
+documents (`measurements` and `kinematics`) if you have them from your own code.
+`--club`, `--flight-model`, `--samples` and `--force` are optional. The command
+takes no held-out file, and refuses one offered as calibration data before any
+value in it is read. It writes into `--out`:
 
 | File                       | Content                                           |
 | -------------------------- | ------------------------------------------------- |
@@ -160,17 +276,16 @@ finding `UD-L-19` is open, and with the Rust flight model also by `UD-A-10`. The
 readiness ledger refuses it for good. Findings are looked up by plant id and by the
 model of every stage the plant names.
 
-### 6. Read the Held-Out Data
+### 11. Fill the Held-Out File and Score
 
-Only now turn the raw exports of the scored blocks into held-out records files.
-
-### 7. Score
+Only now open the raw exports of the scored blocks and fill
+`held-out-shots.csv`, in the same way as step 10.
 
 ```bash
 ud-sim predict study score --plan signed-plan.json \
-  --data-manifest data-manifest.json --calibration cal-*.json \
-  --seal study-seal --held-out held-*.json --out study-result \
-  --exports raw-exports
+  --preregistration signed-prereg.json --data-manifest data-manifest.json \
+  --calibration sheets/calibration-shots.csv --seal study-seal \
+  --held-out sheets/held-out-shots.csv --out study-result --exports raw-exports
 ```
 
 The command checks the signatures, the seal and the receipts, makes the
@@ -183,7 +298,36 @@ them. It writes `paired-study-scorecard.json` and `paired-study-report.md` into
 `--out`, and records the reading in `prediction-unblinding-log.json` **in the seal
 directory**. No flag overwrites or deletes that log.
 
+A refused cell in the held-out file counts as a failed opening. Correct the cell
+and score again under the same seal; the report counts the failure.
+
 Publish the report whether the study passes or fails.
+
+## Repeat Blocks
+
+A repeat block is a calibration block whose `shaft_sequence` names the reference
+shaft twice. The change between the two visits is truly zero, so it shows the noise
+of a measured change. Each repeat block with enough valid shots in both visits,
+measured by the same instrument in one epoch, gives one degree of freedom, and the
+pre-registration states how many are needed (12 in the draft). `seal` refuses a
+study with fewer, so plan spare repeat blocks: one lost visit in a study that has
+exactly the minimum stops it.
+
+## Conditions and Bench Records
+
+`seal` compares every condition with the bench record of its shaft:
+
+| Parameter               | Must agree with                                                                      | Within  |
+| ----------------------- | ------------------------------------------------------------------------------------ | ------- |
+| `club_length_m`         | Measured length                                                                      | 1 %     |
+| `shaft_mass_kg`         | Measured mass (`grip_driven_shaft`: mass per length of the modelled span)            | 10 %    |
+| `shaft_stiffness_scale` | Stiffness from the clamped frequency, relative to the reference shaft or to the club | 10.25 % |
+
+The stiffness limit is the 5 percent frequency tolerance of the bench record,
+squared, because stiffness goes with the frequency squared.
+
+Head mass and loft are not on a shaft bench record and are not compared, although
+the plan has one head. Any other parameter is refused.
 
 ## Scoring Again
 
@@ -220,6 +364,8 @@ cannot be parsed counts as opened.
 | `not bench evidence` or `bench records`        | A synthetic, missing or changed bench record.                     |
 | `has the condition of`                         | A held-out shaft looks like a calibrated one to the model.        |
 | `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                  |
+| `the data manifest does not say so`            | A cell is `excluded` but the collection log did not exclude it.   |
+| `is a held_out shot in a file read as`         | A held-out file was given as calibration data. Nothing was read.  |
 | `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                   |
 | `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it. |
 | `not what the plant predicts`                  | Receipts edited and sealed again, or software that disagrees.     |
