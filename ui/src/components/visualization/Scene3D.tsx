@@ -332,11 +332,11 @@ export function Scene3D({
           </button>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-gray-200">
+        <label className="flex items-center gap-2 text-xs text-white/80">
           <span className="sr-only sm:not-sr-only">Lighting</span>
           <select
             aria-label="Lighting"
-            className="rounded-lg border border-white/15 bg-gray-800 px-2 py-1 text-white focus-visible:ring-2 focus-visible:ring-sky-300"
+            className="rounded-lg border border-white/15 bg-black/60 px-2 py-1 text-white focus-visible:ring-2 focus-visible:ring-sky-300"
             value={lighting}
             onChange={e => setLighting(e.target.value as LightingPreset)}
           >
