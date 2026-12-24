@@ -444,9 +444,10 @@ reference model) and `src/shared/python/model_appearance/club_chain_meshes.py`
   has been rendered and reviewed. The MuJoCo club meshes now follow the
   chain (see Chain Shaft Render).
 - Native-viewer stills of a deflected shaft (#12691 criterion 5) are not
-  done. The OpenSim exporter still draws the club meshes on the club body,
-  so it shows a straight shaft. The impact-window figure compares the
-  engines' dynamics instead.
+  done. The impact-window figure compares the engines' dynamics instead.
+- An exported chain `.osim` carries only the grip mesh. The native viewer
+  adds the shaft pieces and the head on the link bodies, so the file opened
+  on its own shows no shaft or head.
 - The chain swing diverges 10 ms after ball impact, and its pre-impact
   deflection (0.19 m) exceeds the small-deflection range (see above).
 
