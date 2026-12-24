@@ -72,6 +72,7 @@ NECK_PLUG = json.loads((fit.ASSET_DIR / "dress_settings.json").read_text())["lim
 SETTINGS = export.load_export_settings()
 DOCUMENT = document_from_dict({"schema_version": "appearance-v1"})
 LAYERS = ("skin", "shirt", "trousers")
+TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")  # of the default attire (#17211)
 
 
 def _export(backend: str | None) -> tuple[str, dict[str, Any]]:
@@ -200,9 +201,10 @@ def test_the_geom_guard_catches_a_visual_geom_made_collidable(plain: Any) -> Non
 
 def test_three_layers_follow_the_bodies(skinned: tuple[Any, Any]) -> None:
     model, summary = skinned
-    assert model.nskin == len(LAYERS)
-    assert [model.skin(i).name for i in range(3)] == [f"body_skin_{n}" for n in LAYERS]
-    assert summary["bones"] == {"skin": 12, "shirt": 11, "trousers": 6}
+    names = [model.skin(i).name for i in range(model.nskin)]
+    assert names == [f"body_skin_{n}" for n in LAYERS + TRIMS]
+    bones = {name: summary["bones"][name] for name in LAYERS}
+    assert bones == {"skin": 12, "shirt": 11, "trousers": 6}
     assert model.nskinbone == sum(summary["bones"].values())
     assert model.nskinvert == sum(summary["vertices"].values())
     roles = summary["bodies"]
@@ -342,10 +344,11 @@ def test_the_surface_survives_swing_like_poses(
         pose[joint] = pose.get(joint, 0.0) + change
     rest = _surface(model, dict(SETTINGS.bind_pose))
     posed = _surface(model, pose)
-    assert sorted(posed) == sorted(f"body_skin_{n}" for n in LAYERS)
+    assert sorted(posed) == sorted(f"body_skin_{n}" for n in LAYERS + TRIMS)
     band = SWING_LIMITS["area_ratio"]
     for layer_name, (vertices, faces) in posed.items():
-        assert np.isfinite(vertices).all() and len(faces) > 1000
+        body = layer_name.removeprefix("body_skin_") in LAYERS
+        assert np.isfinite(vertices).all() and len(faces) > (1000 if body else 300)
         ratio = mesh.area_ratio(rest[layer_name][0], vertices, faces)
         stretched = float(((ratio > band) | (ratio < 1.0 / band)).mean())
         folded = float(mesh.folded_faces(vertices, faces).mean())
