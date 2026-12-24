@@ -5,7 +5,9 @@ colours, never the library's noise-textured garment materials. The colour of
 a garment layer is the attire's (``attire_settings.json``), the appearance
 document's when the attire leaves it ``null`` or the spec asks for no attire
 (``subject.body_attire: "none"``), and always the document's when the
-document sets that garment's colour itself. Appearance only: no mass, no
+document sets that garment's colour itself. An attire may also carry the
+sizes and colours of a collar and sleeve cuffs (``trim``, built by
+``body_skin_trim``); no attire has none. Appearance only: no mass, no
 inertia, no contact. Headless.
 """
 
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from src.shared.python.model_appearance.body_skin_fit import ASSET_DIR
+from src.shared.python.model_appearance.body_skin_trim import TrimSettings
 
 NO_ATTIRE = "none"  # ``subject.body_attire`` keeping the document's colours
 LAYERS = ("shirt", "trousers")  # the garment layers an attire colours
@@ -41,10 +44,11 @@ def _rgba(value: Any, label: str) -> RGBA | None:
 
 @dataclass(frozen=True)
 class Attire:
-    """Plain colour per garment layer; ``None`` keeps the document's."""
+    """Plain colour per garment layer (``None``: the document's) and the trim."""
 
     shirt_rgba: RGBA | None
     trousers_rgba: RGBA | None
+    trim: TrimSettings | None = None
 
     def rgba(self, layer: str) -> RGBA | None:
         """The attire's colour of ``layer`` (one of ``LAYERS``)."""
@@ -69,6 +73,22 @@ class AttireSettings:
             raise ValueError(f"unknown attire {name!r}; known: {sorted(self.attires)}")
         return self.attires[name]
 
+    def worn_trim(self, name: str | None) -> TrimSettings | None:
+        """Trim worn with ``subject.body_attire`` ``name`` (``None``: the default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).trim
+
+
+def _trim(raw: Mapping[str, Any] | None, label: str) -> TrimSettings | None:
+    """Trim settings from JSON; ``ValueError`` or ``TypeError`` when invalid."""
+    if raw is None:
+        return None
+    return TrimSettings(
+        **{
+            key: _rgba(value, f"{label}.{key}") if key.endswith("_rgba") else value
+            for key, value in raw.items()
+        }
+    )
+
 
 def load_attire_settings(path: Path | None = None) -> AttireSettings:
     """Read ``attire_settings.json``; raises ``ValueError`` for invalid values."""
@@ -76,7 +96,8 @@ def load_attire_settings(path: Path | None = None) -> AttireSettings:
     try:
         attires = {
             name: Attire(
-                *(_rgba(entry[f"{k}_rgba"], f"{name}.{k}_rgba") for k in LAYERS)
+                *(_rgba(entry[f"{k}_rgba"], f"{name}.{k}_rgba") for k in LAYERS),
+                trim=_trim(entry["trim"], f"{name}.trim"),
             )
             for name, entry in raw["attires"].items()
         }

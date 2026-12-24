@@ -12,6 +12,7 @@ from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_fit as fit
 from src.shared.python.model_appearance import body_skin_mesh as mesh
 from src.shared.python.model_appearance import body_skin_trim as trim
+from src.shared.python.model_appearance.mesh_penetration import signed_mesh_distances
 from tests.unit.model_appearance.test_body_skin_fit import _subject
 
 pytestmark = pytest.mark.unit
@@ -80,9 +81,9 @@ def test_no_trim_vertex_is_inside_the_shirt_or_the_body(name: str) -> None:
     assert np.abs(_enclosed(points, SHIRT)).max() < 0.5
     middle = np.array([[0.02, 0.0, 0.3]])  # the check sees the chest as inside
     assert _enclosed(middle, SHIRT)[0] == pytest.approx(1.0, abs=1e-6)
-    for solid in (SHIRT, BARE):
-        height = mesh.surface_height(points, solid.vertices, solid.faces)
-        assert height.min() >= 0.0, (name, height.min())
+    for solid in (SHIRT, BARE):  # exact distance to the nearest triangle
+        apart = signed_mesh_distances(points, trim.closed_solid(solid))
+        assert apart.min() >= 0.001, (name, apart.min())
 
 
 @pytest.mark.parametrize("name", trim.TRIMS)
