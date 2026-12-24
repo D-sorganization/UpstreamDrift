@@ -1,0 +1,135 @@
+"""Owner-scoped job operations for the private tailnet application (#17259).
+
+Only bounded workbench evaluations are registered. Each authenticated login
+has a separate task namespace. Existing task expiry and worker limits apply.
+The public desktop API, local files and arbitrary routes are never mounted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, StreamingResponse
+
+from src.api.routes import bunker_workbench_jobs as jobs
+from src.api.routes.bunker_workbench import BunkerWorkbenchRequestV1
+from src.api.tailnet_access import WhoIs, create_backend, run_profile, whois_login
+from src.api.task_manager import TaskManager
+
+_PRIVATE = {"Cache-Control": "no-store"}
+
+
+def _progress(view: dict[str, Any]) -> dict[str, Any]:
+    """Never inline a result or worker exception into a status or event."""
+    return {
+        key: view[key]
+        for key in ("job_id", "input_digest", "status", "progress_percent")
+    }
+
+
+async def _events(
+    manager: TaskManager, job_id: str, whois: WhoIs, peer: tuple[str, int], owner: str
+) -> AsyncIterator[str]:
+    while True:
+        try:
+            verified = await run_in_threadpool(whois, *peer)
+            if not isinstance(verified, str) or verified.casefold() != owner:
+                return
+            view = _progress(jobs.get_job(job_id, manager))
+        except (OSError, HTTPException):
+            # The stream is already open. Revocation, lookup failure or job
+            # expiry ends it without sending error details or another frame.
+            return
+        yield f"data: {json.dumps(view)}\n\n"
+        if view["status"] not in {"pending", "running"}:
+            return
+        await asyncio.sleep(1)
+
+
+def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
+    """Create an isolated API that trusts only the A2 in-process channel."""
+    app = create_backend()
+    api = FastAPI(
+        openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False
+    )
+    stores: dict[str, TaskManager] = {}
+
+    async def owned_tasks(request: Request) -> TaskManager:
+        # No await during lookup/creation. Only an ingress-verified allowlist
+        # member can allocate a store, never a submitted owner or path value.
+        owner = getattr(request.state, "tailnet_login", None)
+        if not isinstance(owner, str) or not owner:
+            raise HTTPException(403)
+        if owner not in stores:
+            stores[owner] = TaskManager()
+        return stores[owner]
+
+    @api.post("/evaluate")
+    def submit(
+        payload: BunkerWorkbenchRequestV1, store: TaskManager = Depends(owned_tasks)
+    ) -> JSONResponse:
+        """Start one existing bounded solve under the verified login."""
+        view = jobs.submit_evaluate_job(payload, store)
+        return JSONResponse(_progress(view), status_code=202, headers=_PRIVATE)
+
+    @api.get("/{job_id}")
+    def status(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
+        """Return progress without exposing result data."""
+        return JSONResponse(_progress(jobs.get_job(job_id, store)), headers=_PRIVATE)
+
+    @api.post("/{job_id}/cancel")
+    def cancel(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
+        """Cancel only an owned and unsettled task."""
+        return JSONResponse(_progress(jobs.cancel_job(job_id, store)), headers=_PRIVATE)
+
+    @api.get("/{job_id}/artifact")
+    def artifact(
+        job_id: str, store: TaskManager = Depends(owned_tasks)
+    ) -> JSONResponse:
+        """Return exactly the completed record for this owner's job."""
+        result = jobs.get_job(job_id, store)["result"]
+        if result is None:
+            raise HTTPException(404)
+        return JSONResponse(
+            result,
+            headers={
+                **_PRIVATE,
+                "Content-Disposition": 'attachment; filename="result.json"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @api.get("/{job_id}/events")
+    async def events(
+        request: Request, job_id: str, store: TaskManager = Depends(owned_tasks)
+    ) -> StreamingResponse:
+        """Check ownership before opening, including on every reconnect."""
+        jobs.get_job(job_id, store)
+        peer = request.client
+        if peer is None:
+            raise HTTPException(403)
+        return StreamingResponse(
+            _events(
+                store,
+                job_id,
+                whois,
+                (peer.host, peer.port),
+                request.state.tailnet_login,
+            ),
+            media_type="text/event-stream",
+            headers=_PRIVATE,
+        )
+
+    app.mount("/api/v1/jobs", api)
+    return app
+
+
+if __name__ == "__main__":
+    run_profile(create_job_backend(), env=os.environ)

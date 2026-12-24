@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -72,10 +72,16 @@ def test_owner_can_reconnect_and_collect_only_their_result() -> None:
         assert artifact.json()["job_id"] == job_id
         assert artifact.json()["input_digest"] == accepted.json()["input_digest"]
         assert artifact.json()["record"]
+        with patch("src.api.task_manager.TaskManager.TTL_SECONDS", -1):
+            for suffix in ("", "/artifact", "/events"):
+                expired = client.get(path + suffix, headers=alice)
+                assert expired.status_code == 404
 
 
+@pytest.mark.parametrize("lost", [None, "bob", OSError()])
 def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
     monkeypatch: pytest.MonkeyPatch,
+    lost: object,
 ) -> None:
     """Do not emit another frame once the daemon withdraws the identity."""
     monkeypatch.setattr(
@@ -87,7 +93,7 @@ def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
         job = client.post(ROOT + "/evaluate", headers=headers, json=REQUEST).json()
         path = f"{ROOT}/{job['job_id']}"
         assert client.get(path + "/artifact", headers=headers).status_code == 404
-        whois.side_effect = ["alice", "alice", None]
+        whois.side_effect = ["alice", "alice", lost]
         stream = client.get(path + "/events", headers=headers)
         assert stream.text.count("data:") == 1
         assert "pending" in stream.text
