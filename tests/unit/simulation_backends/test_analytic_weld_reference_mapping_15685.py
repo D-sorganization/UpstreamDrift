@@ -25,6 +25,9 @@ def test_geometry_follows_the_hub_rotation(theta: float) -> None:
     hub = Rotation.from_rotvec(theta * y_axis).as_matrix()
     q, _ = case.state(theta, 0.0)
 
+    com = hub @ (np.array([0.6, 0.1, 0.0]) + np.array([0.5, 0.05, 0.0]))
+    np.testing.assert_allclose(case.com_m(theta), com, atol=1e-15)
+    np.testing.assert_allclose(q[1:4], com, atol=1e-15)
     np.testing.assert_allclose(q[4:], theta * y_axis, atol=1e-15)
     rot, grip = case.frame_at(q)
     np.testing.assert_allclose(grip, hub @ [0.6, 0.1, 0.0], atol=1e-15)
