@@ -5,8 +5,9 @@ import { usePageTitle } from '@/utils/usePageTitle';
 /**
  * Branded 404 page (UI/UX #7430). Rendered by the catch-all route so mistyped
  * or stale deep links show a recoverable message instead of a blank page.
+ * `reason` starts the sentence that ends with the requested path.
  */
-export function NotFoundPage() {
+export function NotFoundPage({ reason = 'No route matches' }) {
   usePageTitle('Page not found');
   const { pathname } = useLocation();
 
@@ -16,7 +17,7 @@ export function NotFoundPage() {
         <p className="text-5xl font-bold text-blue-500">404</p>
         <h1 className="mt-4 text-xl font-semibold text-white">Page not found</h1>
         <p className="mt-2 break-all text-sm text-gray-400">
-          No route matches <span className="font-mono text-gray-300">{pathname}</span>
+          {reason} <span className="font-mono text-gray-300">{pathname}</span>
         </p>
         <div className="mt-6 flex items-center justify-center gap-3">
           <Link to="/">

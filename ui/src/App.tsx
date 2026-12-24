@@ -131,6 +131,10 @@ const BunkerWorkbenchPage = lazy(() =>
     default: m.BunkerWorkbenchPage,
   })),
 );
+const ToolPage = lazy(() =>
+  import("./pages/ToolPage").then((m) => ({ default: m.ToolPage })),
+);
+
 /** Themed full-viewport fallback shown while a route chunk loads (#7433). */
 function PageLoadingFallback() {
   return (
@@ -149,7 +153,6 @@ function PageLoadingFallback() {
     </div>
   );
 }
-
 
 /**
  * Route-level error boundary: a crash on one page is contained and reset when
@@ -212,6 +215,8 @@ export function RoutedContent() {
             path="/tools/canonical-core/comparison"
             element={<CanonicalCoreShellPage mode="comparison" />}
           />
+          {/* Any other tool, from its served contract (#17283); static routes win. */}
+          <Route path="/tools/:toolId" element={<ToolPage />} />
           {/* Shot Tracer / ball-flight comparison (#7456) */}
           <Route path="/ball-flight" element={<BallFlightPage />} />
           <Route
@@ -219,10 +224,7 @@ export function RoutedContent() {
             element={<SwingObjectiveLabPage />}
           />
           {/* Golf Simulator Console (#10196) */}
-          <Route
-            path="/tools/golf-simulator"
-            element={<GolfSimulatorPage />}
-          />
+          <Route path="/tools/golf-simulator" element={<GolfSimulatorPage />} />
           {/* Chat (#3505): wires chat_ws backend into the UI */}
           <Route path="/chat" element={<ChatPage />} />
           {/* Settings (#7457): server-persisted preferences surface */}
