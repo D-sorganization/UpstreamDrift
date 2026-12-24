@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_network
 from unittest.mock import patch
 
 import httpx
@@ -12,6 +13,7 @@ from src.api import tailnet_access as ingress
 
 pytestmark = pytest.mark.unit
 ORIGIN = "https://192.0.2.1"
+FORWARDED = str(ip_network("100.64.0.0/10")[1])
 ENV = {
     "UPSTREAMDRIFT_TAILNET": "1",
     "UPSTREAMDRIFT_TAILNET_ORIGIN": ORIGIN,
@@ -85,7 +87,7 @@ def test_entry_point_installs_only_the_authenticated_surface() -> None:
         ingress.run_profile(ingress.create_backend(), env=ENV)
         app = run.call_args.args[0]
         client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 45210))
-        headers = {"Tailscale-User-Login": "reader", "X-Forwarded-For": "100.64.0.1"}
+        headers = {"Tailscale-User-Login": "reader", "X-Forwarded-For": FORWARDED}
         result = client.get("/api/v1/session", headers=headers)
         assert result.json() == {"login": "reader"}
         assert client.get("/api/launcher/manifest", headers=headers).status_code == 404
@@ -130,3 +132,16 @@ def test_websocket_is_closed_before_backend_dispatch() -> None:
         with TestClient(app, base_url=ORIGIN).websocket_connect("/api/v1/session"):
             pytest.fail("unexpected WebSocket acceptance")
     assert error.value.code == 1008
+
+
+def test_distinct_daemon_login_cannot_alias_an_allowed_account() -> None:
+    """Use Runner Dashboard's lowercase comparison without folding ß to ss."""
+    app = ingress.build_ingress(
+        ingress.create_backend(),
+        origin=ORIGIN,
+        logins=frozenset({"gross"}),
+        whois=lambda host, port: "groß",
+    )
+    client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 45210))
+    headers = {"Tailscale-User-Login": "gross", "X-Forwarded-For": FORWARDED}
+    assert client.get("/api/v1/session", headers=headers).status_code == 403
