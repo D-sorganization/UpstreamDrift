@@ -17,7 +17,9 @@ masses and inertias are those of the loft model. ``seeded_rollout_digest`` and
 ``#15829``). A MuJoCo skin has no texture
 coordinates and ignores its material's texture while meshes are multiplied by
 it, so the skin material is written without one: forearm, neck, hands and
-face then share one tone.
+face then share one tone. Each garment skin wears its own plain copy of its
+garment material in the attire's colour (``body_skin_attire``, #17211); the
+textured library garment stays as it is for the geoms that share it.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.model_appearance import body_skin_attire as attire
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
@@ -110,6 +113,43 @@ def _untextured(root: ET.Element, name: str, rgba: tuple[float, ...]) -> None:
             for key in _TEXTURE_KEYS:
                 material.attrib.pop(key, None)
             material.set("rgba", _nums(rgba, 6))
+
+
+def _garment_cloth(
+    root: ET.Element, material: str, layer: str, rgba: tuple[float, ...]
+) -> str:
+    """Add a plain copy of ``material`` named ``body_skin_<layer>_cloth``.
+
+    The library garment stays as it is for the geoms that share it; the copy
+    keeps its shading attributes, drops the texture and takes ``rgba``
+    (#17211). Precondition: ``material`` is defined under ``<asset>``.
+    """
+    for asset in root.iter("asset"):
+        for node in asset.findall("material"):
+            if node.get("name") == material:
+                attrs = {k: v for k, v in node.attrib.items() if k not in _TEXTURE_KEYS}
+                name = f"body_skin_{layer}_cloth"
+                attrs |= {"name": name, "rgba": _nums(rgba, 6)}
+                asset.append(ET.Element("material", attrs))
+                return name
+    raise ValueError(f"no material {material!r} under <asset> to copy")
+
+
+def _layer_rgba(
+    doc: AppearanceDocument, spec: Mapping[str, Any], layer: str, library_name: str
+) -> tuple[float, ...]:
+    """Plain colour of ``layer``: bare skin as the document has it, else attire."""
+    document = library.library_materials(doc)[library_name].rgba
+    if layer == "skin":
+        return document
+    stock = library.MATERIALS.get(library_name)
+    return attire.garment_rgba(
+        attire.load_attire_settings(),
+        spec.get("subject", {}).get("body_attire"),
+        layer,
+        document,
+        None if stock is None else stock.rgba,
+    )
 
 
 def spec_turns(
@@ -235,10 +275,11 @@ def attach_body_skin(
     for name, layer in layers.items():
         library_name = _layer_material(doc, roles, name)
         material = material_for(library_name)
+        rgba = _layer_rgba(doc, spec, name, library_name)
         if name == "skin":
-            _untextured(
-                root, material, library.library_materials(doc)[library_name].rgba
-            )
+            _untextured(root, material, rgba)
+        else:
+            material = _garment_cloth(root, material, name, rgba)
         node = ET.SubElement(
             deformable,
             "skin",
