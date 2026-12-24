@@ -1,7 +1,7 @@
 """Pin verifier recomputation paths in the spatial inertia gate (#17145).
 
 Spec: band2-upstreamdrift-20261223-6662
-(UD#17145 recomputation paths; Closes #17145)
+(UD#17145 recomputation paths; Refs #17145)
 
 Test-only slice: no runtime behaviour changes. Every test builds a
 *discriminating* forged record: its stored/sealed verdict disagrees with
