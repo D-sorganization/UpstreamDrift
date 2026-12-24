@@ -104,9 +104,13 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         return JSONResponse(_progress(view), status_code=202)
 
     @api.get("/{job_id}")
-    def status(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
-        """Return progress without exposing result data."""
-        return JSONResponse(_progress(jobs.get_job(job_id, store)))
+    def status(
+        request: Request, job_id: str, store: TaskManager = Depends(owned_tasks)
+    ) -> JSONResponse:
+        """Release progress only to the still-authorized submitting login."""
+        snapshot = JSONResponse(_progress(jobs.get_job(job_id, store)))
+        require_current_login(request)
+        return snapshot
 
     @api.post("/{job_id}/cancel")
     def cancel(
