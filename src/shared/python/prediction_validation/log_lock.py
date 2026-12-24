@@ -18,13 +18,14 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
 from src.shared.python.prediction_validation.errors import ScoringRefusedError
 
-__all__ = ["LOCK_SUFFIX", "LOCK_WAIT_SECONDS", "exclusive_log"]
+__all__ = ["LOCK_SUFFIX", "LOCK_WAIT_SECONDS", "HeldLock", "exclusive_log"]
 
 #: Added to the name of the log.
 LOCK_SUFFIX: Final = ".lock"
@@ -34,13 +35,43 @@ _POLL_SECONDS: Final = 0.02
 _WINDOWS: Final = "nt"
 
 
+@dataclass(frozen=True)
+class HeldLock:
+    """The lock file that this process created, and the line it wrote there."""
+
+    path: Path
+    owner: str
+
+    def require_held(self) -> None:
+        """Refuse to go on if the lock file is no longer the one of this process.
+
+        Between this check and the replacement of the log a moment remains that no
+        plain file system can close; it is far shorter than the work before it.
+
+        Raises:
+            ScoringRefusedError: If somebody removed or replaced the lock file.
+        """
+        if _holder(self.path) != self.owner:
+            raise ScoringRefusedError(
+                f"the lock {self.path} was removed or replaced while this scoring ran, "
+                "so the log beside it was not changed; check that no other scoring of "
+                "this study runs, then run the command again"
+            )
+
+
 @contextmanager
-def exclusive_log(log: Path, wait_seconds: float = LOCK_WAIT_SECONDS) -> Iterator[None]:
+def exclusive_log(
+    log: Path, wait_seconds: float = LOCK_WAIT_SECONDS
+) -> Iterator[HeldLock]:
     """Hold the only right to change ``log`` for the length of the block.
 
     Args:
         log: Log file; it need not exist yet, its directory must.
         wait_seconds: How long to wait for another holder.
+
+    Yields:
+        The lock. Whoever replaces the log calls :meth:`HeldLock.require_held`
+        immediately before.
 
     Raises:
         ScoringRefusedError: If another holder does not finish in time, or somebody
@@ -55,7 +86,7 @@ def exclusive_log(log: Path, wait_seconds: float = LOCK_WAIT_SECONDS) -> Iterato
             raise ScoringRefusedError(_held_message(lock))
         time.sleep(_POLL_SECONDS)
     try:
-        yield
+        yield HeldLock(lock, owner)
     finally:
         _release(lock, owner)
 

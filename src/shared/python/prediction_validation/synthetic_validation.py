@@ -281,6 +281,13 @@ def restrict_preregistration(
         protocol_id=f"{preregistration.protocol_id}{_VIEW_SUFFIX}",
         status_note=restriction.note,
         scored_quantities=scored,
+        plausible_ranges={q: preregistration.plausible_ranges[q] for q in scored},
+        paired_study=replace(
+            preregistration.paired_study,
+            max_noise_sd={
+                name: preregistration.paired_study.max_noise_sd[name] for name in scored
+            },
+        ),
         thresholds={name: preregistration.thresholds[name] for name in scored},
         sign_off=SignOff(SignOffStatus.DRAFT, None, None, None),
     )

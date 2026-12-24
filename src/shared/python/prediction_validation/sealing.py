@@ -38,7 +38,10 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
-from src.shared.python.prediction_validation.log_lock import exclusive_log
+from src.shared.python.prediction_validation.log_lock import (
+    HeldLock,
+    exclusive_log,
+)
 from src.shared.python.prediction_validation.schema_validation import (
     validate_document,
 )
@@ -473,14 +476,14 @@ def open_unblinding(
         OSError: If the log cannot be written; nothing may be loaded then.
     """
     opening = _opening(manifest, export_digests)
-    with exclusive_log(directory / UNBLINDING_LOG_NAME):
+    with exclusive_log(directory / UNBLINDING_LOG_NAME) as held:
         require_consistent_log(directory, manifest)
         log = read_unblinding_log(directory)
         openings = () if log is None else log.openings
         records = () if log is None else log.records
         if any(item.manifest_digest == manifest.manifest_digest for item in records):
             return
-        _write_log(directory, UnblindingLog((*openings, opening), records))
+        _write_log(directory, UnblindingLog((*openings, opening), records), held)
 
 
 def _opening(
@@ -519,7 +522,7 @@ def record_unblinding(
         held_out_sources=held_out_sources,
         evidence_use=EvidenceUse.CONFIRMATORY,
     )
-    with exclusive_log(directory / UNBLINDING_LOG_NAME):
+    with exclusive_log(directory / UNBLINDING_LOG_NAME) as held:
         require_consistent_log(directory, manifest)
         log = read_unblinding_log(directory)
         if log is None:
@@ -528,7 +531,8 @@ def record_unblinding(
             if record.is_same_reading(reading):
                 return record
         reading = replace(reading, evidence_use=log.evidence_use(reading))
-        _write_log(directory, UnblindingLog(log.openings, (*log.records, reading)))
+        complete = UnblindingLog(log.openings, (*log.records, reading))
+        _write_log(directory, complete, held)
     return reading
 
 
@@ -598,8 +602,12 @@ def require_logged(
         raise ScoringRefusedError("the log has no opening of the study's raw exports")
 
 
-def _write_log(directory: Path, log: UnblindingLog) -> None:
-    """Replace the log in one step, so a crash leaves the old or the new one."""
+def _write_log(directory: Path, log: UnblindingLog, held: HeldLock) -> None:
+    """Replace the log in one step, so a crash leaves the old or the new one.
+
+    Raises:
+        ScoringRefusedError: If the lock is no longer held; the log is then unchanged.
+    """
     text = json.dumps(log.to_dict(), indent=2, sort_keys=True, allow_nan=False)
     handle, name = tempfile.mkstemp(prefix=".unblinding-", dir=directory)
     try:
@@ -607,7 +615,8 @@ def _write_log(directory: Path, log: UnblindingLog) -> None:
             stream.write(text + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+        held.require_held()
         os.replace(name, directory / UNBLINDING_LOG_NAME)
-    except OSError:
+    except (OSError, ScoringRefusedError):
         Path(name).unlink(missing_ok=True)
         raise

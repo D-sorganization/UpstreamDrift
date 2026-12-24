@@ -35,6 +35,14 @@ pytestmark = pytest.mark.unit
 Table = list[dict[str, str]]
 QUANTITY = "club_speed [m/s]"
 FEATURE = "lead_hand_speed_at_impact [m/s]"
+#: Values inside the registered plausible ranges.
+USUAL = {
+    "club_speed": "47.5",
+    "ball_speed": "68.25",
+    "launch_angle": "0.2",
+    "back_spin": "260",
+    "lead_hand_speed_at_impact": "9.5",
+}
 
 
 def _rows(text: str) -> Table:
@@ -60,7 +68,7 @@ def _filled(role: SplitRole) -> Table:
         row["raw_export"] = "monitor.csv"
         for name in list(row):
             if name.endswith("]"):
-                row[name] = "1.25"
+                row[name] = USUAL[name.split(" [")[0]]
     return rows
 
 
@@ -133,6 +141,9 @@ def _set(column: str, value: str, row: int = 1) -> Callable[[Table], None]:
         (_set(QUANTITY, "1e999"), ["club_speed", "not finite"]),
         (_set(QUANTITY, "1,5"), ["club_speed", "not a number"]),
         (_set(QUANTITY, "1_000"), ["club_speed", "not a number"]),
+        (_set(QUANTITY, "0"), ["club_speed 0 m/s", "plausible range 15 to 60 m/s"]),
+        (_set("ball_speed [m/s]", "-68"), ["ball_speed -68 m/s", "10 to 90"]),
+        (_set(FEATURE, "94.5"), ["impact 94.5 m/s", "2 to 14", "correct the entry"]),
         (_set(QUANTITY, "excluded"), ["club_speed", "data manifest"]),
         (_set(FEATURE, "excluded"), ["lead_hand_speed_at_impact", "capture"]),
         (_set("shot_id", "no/such/000"), ["shot_id", "does not contain"]),
@@ -158,9 +169,9 @@ def test_a_bad_cell_names_the_file_row_and_column(
 @pytest.mark.parametrize(
     ("rename", "words"),
     [
-        ({QUANTITY: "club_speed [mph]"}, ["club_speed [mph]", "m/s"]),
-        ({QUANTITY: "club_speed"}, ["club_speed", "m/s"]),
-        ({QUANTITY: "smash [1]"}, ["smash", "unknown"]),
+        ({QUANTITY: "club_speed [mph]"}, ["column number 10", "club_speed [m/s]"]),
+        ({QUANTITY: "club_speed"}, ["column number 10", "club_speed [m/s]"]),
+        ({QUANTITY: "smash [1]"}, ["column number 10", "unknown column"]),
     ],
 )
 def test_a_wrong_column_is_refused(
@@ -176,6 +187,8 @@ def test_a_wrong_column_is_refused(
     assert "shots.csv, row 1" in message
     for word in words:
         assert word in message
+    # An unknown header can be the first line of another file, held-out data included.
+    assert "mph" not in message and "smash" not in message
 
 
 def test_a_missing_column_and_a_short_row_are_refused(tmp_path: Path) -> None:
@@ -260,7 +273,7 @@ def test_an_ambiguous_shot_may_have_two_rows_only_when_declared(
 ) -> None:
     rows = _filled(SplitRole.HELD_OUT)
     shot = next(row for row in rows if row["warm_up"] == "no")
-    second = dict(shot) | {QUANTITY: "2.5"}
+    second = dict(shot) | {QUANTITY: "48.5"}
     rows.append(second)
     with pytest.raises(ContractError, match="twice"):
         _read(tmp_path, rows, SplitRole.HELD_OUT)
@@ -344,3 +357,14 @@ def test_no_export_is_refused(tmp_path: Path) -> None:
     empty.mkdir()
     with pytest.raises(ContractError, match="no raw export"):
         data_manifest_from(plan_for(rules()), rules(), _log(tmp_path), empty)
+
+
+def test_a_slow_warm_up_swing_is_not_judged(tmp_path: Path) -> None:
+    rows = _filled(SplitRole.CALIBRATION)
+    warm_up = next(row for row in rows if row["warm_up"] == "yes")
+    warm_up[QUANTITY] = "12.5"
+    records = _read(tmp_path, rows)
+    assert all(m.shot_id != warm_up["shot_id"] for m in records.measurements)
+    warm_up[QUANTITY] = "slow"
+    with pytest.raises(ContractError, match="not a number"):
+        _read(tmp_path, rows)

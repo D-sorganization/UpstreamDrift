@@ -38,6 +38,9 @@ if TYPE_CHECKING:
     from src.shared.python.prediction_validation.calibration import (
         CalibrationSettings,
     )
+    from src.shared.python.prediction_validation.measurement import (
+        OutcomeMeasurement,
+    )
     from src.shared.python.prediction_validation.preregistration import (
         PreRegistration,
     )
@@ -206,6 +209,20 @@ def read_data_manifest(path: Path) -> StudyDataManifest:
     return StudyDataManifest.from_dict(_object(path))
 
 
+def calibration_sheets(
+    plan: Path, preregistration: Path | None, data_manifest: Path
+) -> SheetContext:
+    """Read what the calibration files of a study are checked against."""
+    from src.shared.python.prediction_validation.vocabulary import SplitRole
+
+    return SheetContext(
+        read_plan(plan),
+        read_preregistration(preregistration),
+        read_data_manifest(data_manifest),
+        SplitRole.CALIBRATION,
+    )
+
+
 def read_records(
     paths: Sequence[Path], sheets: SheetContext | None = None
 ) -> StudyRecords:
@@ -217,7 +234,8 @@ def read_records(
 
     Raises:
         PredictionValidationError: If a file is not what its name says or holds shots
-            of the other split role, which is found before any value is used, or two
+            of the other split role, which is found before any value is used, a value
+            lies outside its registered plausible range, or two
             files hold kinematics of the same shot or state other units.
         OSError: If a file cannot be read.
     """
@@ -255,9 +273,38 @@ def read_records(
         units |= stated
         if kinematics.keys() & features.keys():
             raise ContractError(f"{path}: a shot has kinematics in two files")
-        measurements += [OutcomeMeasurement.from_dict(row) for row in rows]
+        own = [OutcomeMeasurement.from_dict(row) for row in rows]
+        if sheets is not None:
+            _check_ranges(path, own, document, sheets)
+        measurements += own
         kinematics |= features
     return StudyRecords(tuple(measurements), kinematics, units)
+
+
+def _check_ranges(
+    path: Path,
+    measurements: Sequence[OutcomeMeasurement],
+    document: dict[str, Any],
+    sheets: SheetContext,
+) -> None:
+    """Refuse a value outside its registered range while the file is known by name."""
+    from src.shared.python.prediction_validation.plausible_values import (
+        require_plausible,
+    )
+    from src.shared.python.prediction_validation.vocabulary import (
+        require_finite_mapping,
+    )
+
+    features = {
+        shot: require_finite_mapping(values, f"kinematics of {shot}")
+        for shot, values in document["kinematics"].items()
+    }
+    rules = sheets.preregistration
+    registered = rules.kinematic_regression.feature_units
+    stated = document["kinematic_units"]
+    if any(stated.get(name) != unit for name, unit in registered.items()):
+        features = {}  # another unit is refused as such, see StudyRecords
+    require_plausible(sheets.plan, rules, measurements, features, str(path))
 
 
 def _records_document(path: Path) -> dict[str, Any]:

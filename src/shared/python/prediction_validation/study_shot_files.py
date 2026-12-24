@@ -14,7 +14,7 @@ file offered as calibration data is refused without reading it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -31,6 +31,10 @@ from src.shared.python.prediction_validation.fill_in import (
     read_fill_in,
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
+from src.shared.python.prediction_validation.plausible_values import (
+    PlausibleRange,
+    range_problem,
+)
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_records import (
@@ -61,6 +65,39 @@ class _Row(NamedTuple):
     path: Path
     row: FillInRow
     shot: PlannedShot
+
+
+class _Bound(NamedTuple):
+    """What a filled cell of one column may hold."""
+
+    name: str
+    unit: str
+    allowed: PlausibleRange
+
+
+def _bounds(preregistration: PreRegistration) -> dict[str, _Bound]:
+    """Return the registered range of every value column."""
+    rule = preregistration.kinematic_regression
+    return {
+        f"{name} [{units[name]}]": _Bound(name, units[name], ranges[name])
+        for units, ranges in (
+            (SCORED_QUANTITIES, preregistration.plausible_ranges),
+            (rule.feature_units, rule.feature_ranges),
+        )
+        for name in ranges
+    }
+
+
+def _plausible_number(
+    path: Path, row: FillInRow, column: str, bounds: Mapping[str, _Bound]
+) -> float:
+    """Return the number of one cell; refuse one outside its registered range."""
+    value = parse_number(path, row, column)
+    name, unit, allowed = bounds[column]
+    problem = range_problem(name, value, unit, allowed)
+    if problem is not None:
+        raise cell_error(path, row.number, column, problem)
+    return value
 
 
 def _columns(names: Sequence[str], units: Mapping[str, str]) -> dict[str, str]:
@@ -131,7 +168,10 @@ def _matched_rows(
 
 
 def _quantity_values(
-    entry: _Row, columns: Mapping[str, str], manifest: StudyDataManifest
+    entry: _Row,
+    columns: Mapping[str, str],
+    manifest: StudyDataManifest,
+    bounds: Mapping[str, _Bound],
 ) -> dict[str, float]:
     """Return the values of the quantities that the manifest does not exclude."""
     path, row, shot = entry
@@ -151,7 +191,7 @@ def _quantity_values(
                 problem = f"the data manifest excludes it, so enter {EXCLUDED}"
             raise cell_error(path, row.number, column, problem)
         if not excluded:
-            values[quantity] = parse_number(path, row, column)
+            values[quantity] = _plausible_number(path, row, column, bounds)
     return values
 
 
@@ -160,6 +200,7 @@ def _features(
     columns: Mapping[str, str],
     rules: set[str],
     has_values: bool,
+    bounds: Mapping[str, _Bound],
 ) -> dict[str, float] | None:
     """Return the kinematics of a shot, or ``None`` if it has none."""
     path, row, _ = entry
@@ -178,7 +219,10 @@ def _features(
             )
             raise cell_error(path, row.number, marked[0], problem)
         return None
-    return {name: parse_number(path, row, column) for name, column in columns.items()}
+    return {
+        name: _plausible_number(path, row, column, bounds)
+        for name, column in columns.items()
+    }
 
 
 def _source(entry: _Row, exports: Mapping[str, str]) -> str:
@@ -193,7 +237,7 @@ def _source(entry: _Row, exports: Mapping[str, str]) -> str:
     return exports[name]
 
 
-def _check_warm_up(entry: _Row, columns: Sequence[str]) -> None:
+def _check_warm_up(entry: _Row, columns: Iterable[str]) -> None:
     """A dropped shot may be left blank; what is typed must still be a value."""
     path, row, _ = entry
     for column in columns:
@@ -214,7 +258,8 @@ def read_shot_files(
     :func:`~.study_records.check_study_records` to decide, as for any records.
 
     Raises:
-        ContractError: If a file, a row or a cell is not as described above.
+        ContractError: If a file, a row or a cell is not as described above, or a
+            value lies outside its registered plausible range.
         OSError: If a file cannot be read.
     """
     quantities = _columns(preregistration.scored_quantities, SCORED_QUANTITIES)
@@ -226,14 +271,15 @@ def read_shot_files(
         rules.setdefault(item.shot_id, set()).add(item.rule)
     measurements: list[OutcomeMeasurement] = []
     kinematics: dict[str, dict[str, float]] = {}
-    columns = shot_columns(preregistration)
+    columns, bounds = shot_columns(preregistration), _bounds(preregistration)
     for entry in _matched_rows(paths, plan, columns, manifest, role):
         path, row, shot = entry
         if shot.warm_up:
-            _check_warm_up(entry, (*quantities.values(), *features.values()))
+            _check_warm_up(entry, bounds)
             continue
-        values = _quantity_values(entry, quantities, manifest)
-        found = _features(entry, features, rules.get(shot.shot_id, set()), bool(values))
+        values = _quantity_values(entry, quantities, manifest, bounds)
+        stated = rules.get(shot.shot_id, set())
+        found = _features(entry, features, stated, bool(values), bounds)
         if found is not None:
             if kinematics.setdefault(shot.shot_id, found) != found:
                 problem = "two rows of one shot state different kinematics"

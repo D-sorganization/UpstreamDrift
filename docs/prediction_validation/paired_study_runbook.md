@@ -29,7 +29,7 @@ session. No JSON document is written by hand.
 | ------------------------------- | ----------------------------- | ------------------------------------- |
 | Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file    |
 | Study plan draft                | `plan-draft`                  | Arguments and the bench records       |
-| Pre-registration with the split | `pin-split`                   | The draft plan                        |
+| Pre-registration with the split | `pin-split`                   | The draft plan and the noise ceilings |
 | Signatures                      | The owner only                | `preregistration sign`, `plan-sign`   |
 | Collection log and shot files   | `shot-files`                  | The signed plan                       |
 | Data manifest                   | `data-manifest`               | The filled log and the raw exports    |
@@ -120,14 +120,27 @@ but the published between-block diagnostic cannot use it.
 golfer, which become consecutive runs of that golfer's blocks. A plan of several
 golfers needs a pre-registration with subjects as clusters.
 
-### 3. Pin the Split (Before Signing)
+### 3. Pin the Split and Decide the Noise Ceilings (Before Signing)
 
 ```bash
-ud-sim predict study pin-split --plan first-draft.json --out prereg.json
+ud-sim predict study pin-split --plan first-draft.json \
+  --max-noise-sd club_speed=SD --max-noise-sd ball_speed=SD --out prereg.json
 ```
 
-It writes an unsigned copy of the pre-registration with the split digest of the
-plan. The split depends only on the golfer ids, shaft ids and shaft roles. The
+Replace each `SD` by your number, and give one ceiling for **every** scored
+quantity. [Noise Ceilings](#noise-ceilings) says how to get them. The committed
+draft holds none, and signing is refused until all are entered. That holds for the
+open-data rung too, because one document serves all rungs. `plan-status` and
+`preregistration status` list the open ones. To add ceilings later, run the command
+on its own output with `--preregistration`.
+
+Also read the ranges in `plausible_ranges` and `kinematic_regression.feature_ranges`.
+A value outside its range is refused wherever it is entered, and after sealing it
+cannot be excluded any more, so a range must hold everything this golfer can do. Make
+one wider or narrower before signing or not at all.
+
+The command writes an unsigned copy of the pre-registration with the split digest of
+the plan. The split depends only on the golfer ids, shaft ids and shaft roles. The
 command never writes the committed document and refuses a signed one. To keep the
 committed document as the one of record, replace it with this copy in a commit of
 your own before signing, and leave out `--preregistration` below.
@@ -215,7 +228,25 @@ and capture gates only, never from a measured value:
 A calibration visit cannot be relocated: the software refuses it. Keep every raw
 export, unchanged, in one folder such as `raw-exports`.
 
-### 9. Write the Data Manifest
+Give a real reason for every exclusion. The report shows, for each visit of each
+repeat block, how many shots were left out.
+
+### 9. Check the Rows, Then Write the Data Manifest
+
+**Before the manifest is written, a second person compares every row of the collection
+log with the notes of the session:** block, shaft, visit, shot number and exclusions,
+and the names of the raw exports. Nobody opens an export of a scored block for this.
+The same person compares every filled row, shot id by shot id, with the log and the
+export: the calibration rows before sealing (step 10), the held-out rows after sealing
+and before scoring (step 11).
+
+The software cannot do this. Values given to the wrong shot, visit, shaft or block
+that lie in their normal range look like any others. If the kinematics are misplaced,
+the regression has nothing to explain and is no longer a rival. In six simulated
+studies the golfer's hand speed explained the whole change, so that no model can beat
+the regression. A perfect model passed in none of them with the correct file, and in
+all six with the held-out kinematics moved by one visit. The only sign is the sentence
+on the regression in the report.
 
 ```bash
 ud-sim predict study data-manifest --plan signed-plan.json \
@@ -232,6 +263,11 @@ manifest, and `score` refuses a value that is missing without an exclusion.
 
 In `calibration-shots.csv` give each row its `raw_export` file name, the measured
 values and the registered kinematic features. **Do not read any held-out value.**
+
+Every value must lie in its registered plausible range. One that does not is refused
+with the file, row, value and range: correct the entry, or, if the shot has a recorded
+reason, exclude it in the collection log and write the data manifest again. Warm-up
+rows are not judged.
 
 A value that does not exist is entered as `excluded`, and only where the
 collection log said so. The marker and the data manifest must agree:
@@ -270,6 +306,10 @@ The manifest also holds the fitted kinematic regression of every quantity and th
 versions of Python, NumPy and SciPy. The regression baseline of each scored unit is
 computed from that regression; nobody can state it.
 
+The command also prints the null change of every repeat block with the shots
+each visit lost, also when it is blocked by a noise ceiling. **Read that table before
+you go on.** One null change far above the others is most often a typing slip.
+
 Send `manifest_digest` to someone else before any held-out value is read. The
 seal proves an order only to someone who had the digest beforehand.
 
@@ -303,7 +343,10 @@ them. It writes `paired-study-scorecard.json` and `paired-study-report.md` into
 directory**. No flag overwrites or deletes that log.
 
 A refused cell in the held-out file counts as a failed opening. Correct the cell
-and score again under the same seal; the report counts the failure.
+and score again under the same seal; the report counts the failure. This includes a
+value outside its plausible range. If the entry agrees with the export, the value was
+really measured, and the data manifest is sealed, so it can neither be entered nor
+excluded: the study ends there. Do not change the value.
 
 Publish the report whether the study passes or fails.
 
@@ -312,10 +355,19 @@ with the held-out shaft and the reference visit of the same block. Take the mean
 each kinematic feature that the regression uses, over the scored shots of a visit. If it
 lies further from the golfer's calibration mean than `max_feature_distance` standard
 deviations of the golfer's calibration shots, for either visit, the pair has no
-regression baseline. The quantity is then
+regression baseline. The standard deviation and mean leave out wild calibration shots,
+those more than 5 robust standard deviations from the median of their shaft, so one
+of them cannot widen the limit. The quantity is then
 **blocked**: the report names the block, the shaft and the feature and gives no number.
 Check the unit and the export of the visit it names first; a corrected file is a new
 reading, and `exploratory`.
+
+The report judges the regression in words, by a fixed rule. One minus its squared
+error over that of no change, on the scored pairs, is the share it explains. Below 10 %
+it counts as nothing, and beating it means no more than beating no change. This is
+information and not a gate. It can be true of the golfer, or show misplaced rows. A
+registered feature that has the same value in every calibration shot, or in every
+held-out shot of a golfer, blocks the quantity instead, by name.
 
 ### 12. Verify a Scorecard
 
@@ -337,6 +389,76 @@ a completed reading in the log. It prints the recomputed verdict and tier, and n
 every field in which the stored scorecard differs. Another version of Python, NumPy or
 SciPy can change the last digit of a number.
 
+## Noise Ceilings
+
+The accuracy limit and the admitted interval width are multiples of the noise that the
+study's own repeat blocks show. A slip that makes this noise larger therefore makes
+every limit looser: before the ceilings and ranges, one shot entered as 0 made the
+noise of club speed 6.2 times too large, and a model that predicts 1.6 times the true
+change was validated. `paired_study.max_noise_sd` bounds the noise. It is the largest
+admitted **standard deviation of a null change**, in SI units, per quantity. Above it
+the quantity is blocked, and the message names the estimate and the ceiling.
+
+### How to Get the Number
+
+Decide before signing, from data that are not part of the study:
+
+- **Pilot repeat blocks (better).** Collect repeat blocks with the same golfer,
+  instrument and number of shots. For each, take the difference between the means of
+  the two reference visits; the noise is the root of the mean squared difference. If
+  the pilot has a plan, a data manifest and a calibration file like a study, drafts
+  suffice, and this prints it with the table of null changes and writes nothing. A
+  plan needs the registered minimum of repeat blocks; do a smaller pilot by hand.
+
+  ```bash
+  ud-sim predict study noise-floor --plan pilot-plan.json \
+    --preregistration prereg.json --data-manifest pilot-manifest.json \
+    --calibration pilot-calibration.csv
+  ```
+
+- **Stated repeatability.** With a shot-to-shot standard deviation `s` and `n` scored
+  shots per visit the noise is `s * sqrt(2 / n)`, 0.447 `s` for 10 shots. `s` holds
+  the golfer's own spread too, which is often the larger part. A ceiling from the
+  instrument alone is too low and blocks an honest study.
+
+Multiply the noise by a margin. Pilot data know the noise only roughly: with 12
+repeat blocks to about one fifth. Do not reuse pilot blocks in the study.
+
+### What the Choice Costs
+
+By the ceiling as a multiple of the true noise, in percent of simulated studies with
+seven registered quantities. A "wrong model" is off by 1.5 or 2 standard deviations of
+a measured change on both shafts, and passes the accuracy and coverage gates:
+
+| Repeat Blocks and Ceiling | One Honest Quantity Blocked | Any of Seven Blocked | Wrong by 1.5 Passes at Most | Wrong by 2 Passes at Most |
+| ------------------------- | --------------------------- | -------------------- | --------------------------- | ------------------------- |
+| 12, honest noise          |                             |                      | 38.8                        | 9.3                       |
+| 12, 1.25 times            | 9.5                         | 50.2                 | 88.5                        | 32.2                      |
+| 12, 1.5 times             | 0.8                         | 5.3                  | 99.6                        | 84.7                      |
+| 12, 2 times               | 0.0                         | 0.0                  | 100.0                       | 100.0                     |
+| 24, honest noise          |                             |                      | 32.2                        | 4.1                       |
+| 24, 1.25 times            | 3.9                         | 24.3                 | 81.7                        | 22.2                      |
+| 24, 1.5 times             | 0.0                         | 0.3                  | 98.9                        | 74.9                      |
+| 24, 2 times               | 0.0                         | 0.0                  | 100.0                       | 100.0                     |
+
+"At most" is the case in which something inflates the noise right up to the ceiling.
+More repeat blocks allow a lower ceiling. A ceiling far above the true noise is none.
+
+False reasons for exclusions can inflate the noise as well. Leaving out the two spare
+shots of every visit by their values loses no block and makes the noise 2.04 times too
+large. A ceiling of 1.25 or 1.5 times the true noise blocks every such study, one of 2
+times blocks 57.0 % with 12 repeat blocks and 62.2 % with 24.
+
+### What Remains Undetected
+
+- A wrong value inside its range that leaves the noise below the ceiling.
+- A zero for a launch angle, face angle or launch direction, because zero is a real
+  angle. An angle in degrees near zero is not found either.
+- Yards entered as metres. Miles per hour entered as metres per second below about
+  27 m/s of club speed, 40 m/s of ball speed or 6.3 m/s of hand speed.
+- Values given to the wrong shot, visit, shaft or block, and false reasons for
+  exclusions that leave the noise below the ceiling.
+
 ## Repeat Blocks
 
 A repeat block is a calibration block whose `shaft_sequence` names the reference
@@ -345,13 +467,16 @@ of a measured change. Each repeat block with enough valid shots in both visits,
 measured by the same instrument in one epoch, gives one degree of freedom, and the
 pre-registration states how many are needed (12 in the draft). `seal` refuses a
 study with fewer, so plan spare repeat blocks: one lost visit in a study that has
-exactly the minimum stops it.
+exactly the minimum stops it. `plan-draft` prints how many may be lost, which the
+minimum and the share below both limit: 0 of 12, 3 of 15, 4 of 24 and 7 of 36.
 
 The pre-registration also states which share of the **planned** repeat blocks must give
 a null change (0.8 in the draft). With fewer the quantity is blocked, and if that holds
 for every quantity, `seal` stops. The report lists every repeat block that gave none,
-with the recorded reason. Exclude a shot for the status of the instrument only: the
-software cannot check why it was excluded.
+with the recorded reason, and the null change and excluded shots of all of them. The
+null changes of a blocked quantity are not shown there; `seal` printed them. Exclude a
+shot for the status of the instrument only: the software cannot check why it was
+excluded.
 
 ## Conditions and Bench Records
 
@@ -365,6 +490,10 @@ software cannot check why it was excluded.
 
 The stiffness limit is the 5 percent frequency tolerance of the bench record,
 squared, because stiffness goes with the frequency squared.
+
+A bench record with a value that no golf shaft has is refused, because another unit is
+the likely reason: length 0.5 to 1.5 m, mass 0.02 to 0.25 kg, clamped frequency 0.5 to
+20 Hz, tip mass 0.005 to 1 kg, bending and torsional stiffness 0.05 to 200 N m².
 
 Head mass and loft are not on a shaft bench record and are not compared, although
 the plan has one head. Any other parameter is refused.
@@ -385,52 +514,59 @@ cannot be parsed counts as opened.
 
 ## What the Refusals Mean
 
-| Message                                        | Meaning                                                           |
-| ---------------------------------------------- | ----------------------------------------------------------------- |
-| `is not signed and pinned`                     | A draft. The owner signs it.                                      |
-| `the body changed after signing`               | Edited after signing. Sign again.                                 |
-| `is not a full name`                           | Write at least two words of letters; drop digits and symbols.     |
-| `holds the title`                              | Drop the title.                                                   |
-| `not plain Latin`                              | Write the name in plain Latin letters.                            |
-| `names software or a role`                     | Only the repository owner signs, under their own name.            |
-| `name of an AI product`                        | Only the owner signs; use an initial for a listed given name.     |
-| `is a placeholder`                             | Write your own full name.                                         |
-| `does not pin the declared split plan`         | Do step 1.                                                        |
-| `cites another pre-registration`               | Copy the current `preregistration_digest` into the plan.          |
-| `is smaller than registered`                   | Too few units, clusters, repeat blocks or shots.                  |
-| `null changes` or `no repeat block has two`    | Too many repeat blocks lost shots. Collect more before sealing.   |
-| `may be hit twice`                             | Only the reference shaft, only in a calibration block.            |
-| `is retired on the paired rung`                | The document names the earlier noise rule.                        |
-| `disagree with their bench record`             | A condition does not describe the shaft that was measured.        |
-| `can never support a physical claim`           | The manufactured plant cannot be used for a study.                |
-| `is larger than 1000000 bytes`                 | Split the records over several files.                             |
-| `records that are not calibration data`        | A held-out record was offered to the fit.                         |
-| `missing without a registered exclusion`       | A planned value is neither present nor excluded.                  |
-| `not bench evidence` or `bench records`        | A synthetic, missing or changed bench record.                     |
-| `has the condition of`                         | A held-out shaft looks like a calibrated one to the model.        |
-| `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                  |
-| `the data manifest does not say so`            | A cell is `excluded` but the collection log did not exclude it.   |
-| `is a held_out shot in a file read as`         | A held-out file was given as calibration data. Nothing was read.  |
-| `is read as calibration data and holds shots`  | The same for a JSON document. No value was used.                  |
-| `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                   |
-| `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it. |
-| `not what the plant predicts`                  | Receipts edited and sealed again, or software that disagrees.     |
-| `not what the calibration data give`           | The regression in the seal was edited and sealed again.           |
-| `not in the prerequisite ledger`               | The plant id has no entry in the readiness ledger.                |
-| `not measured in epoch`                        | A visit was relocated and the data manifest does not say so.      |
-| `does not name as ambiguous`                   | Two records of one shot, not stated in the data manifest.         |
-| `open data is not evidence`                    | An open data set contains no equipment change.                    |
-| `the receipts are not exactly the sealed ones` | The receipts file was changed.                                    |
-| `names an earlier unblinding`                  | The log was removed or replaced.                                  |
-| `kinematic features in another unit`           | The feature's unit is not the registered one. Convert the values. |
-| `standard deviations from the golfer's`        | A held-out visit lies outside the calibrated swings; see step 11. |
-| `share 0.8 of the planned repeat blocks`       | Too many repeat blocks gave no null change for this quantity.     |
-| `design check of the golfer fits is looser`    | Fit settings beyond the registered limits.                        |
-| `another scoring is changing the log`          | Another command is using the log, or one was stopped; see below.  |
-| `no completed reading`                         | `verify` found nothing in the log that it could compute again.    |
-| `repeated key`                                 | A JSON document gives one key twice.                              |
-| `raw exports changed` or `cannot read export`  | An export differs from the data manifest or is missing.           |
-| `exists; pass --force`                         | An output is already there.                                       |
+| Message                                        | Meaning                                                             |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| `is not signed and pinned`                     | A draft. The owner signs it.                                        |
+| `the body changed after signing`               | Edited after signing. Sign again.                                   |
+| `is not a full name`                           | Write at least two words of letters; drop digits and symbols.       |
+| `holds the title`                              | Drop the title.                                                     |
+| `not plain Latin`                              | Write the name in plain Latin letters.                              |
+| `names software or a role`                     | Only the repository owner signs, under their own name.              |
+| `name of an AI product`                        | Only the owner signs; use an initial for a listed given name.       |
+| `is a placeholder or no person`                | Write your own full name.                                           |
+| `does not pin the declared split plan`         | Do step 3.                                                          |
+| `decide every noise ceiling before signing`    | A ceiling is `null`. Do step 3.                                     |
+| `outside the registered plausible range`       | Correct the entry, or exclude the shot for a recorded reason.       |
+| `is above the registered ceiling`              | The noise is too large; look for a slip in the table `seal` prints. |
+| `does not vary from shot to shot`              | A kinematic column holds one value. Check the export.               |
+| `which no golf shaft does`                     | A bench value in another unit. Convert it.                          |
+| `unknown column`                               | A renamed column, or another file. The name is not repeated.        |
+| `was removed or replaced`                      | Someone deleted the lock of a running command; see below.           |
+| `cites another pre-registration`               | Copy the current `preregistration_digest` into the plan.            |
+| `is smaller than registered`                   | Too few units, clusters, repeat blocks or shots.                    |
+| `null changes` or `no repeat block has two`    | Too many repeat blocks lost shots. Collect more before sealing.     |
+| `may be hit twice`                             | Only the reference shaft, only in a calibration block.              |
+| `is retired on the paired rung`                | The document names the earlier noise rule.                          |
+| `disagree with their bench record`             | A condition does not describe the shaft that was measured.          |
+| `can never support a physical claim`           | The manufactured plant cannot be used for a study.                  |
+| `is larger than 1000000 bytes`                 | Split the records over several files.                               |
+| `records that are not calibration data`        | A held-out record was offered to the fit.                           |
+| `missing without a registered exclusion`       | A planned value is neither present nor excluded.                    |
+| `not bench evidence` or `bench records`        | A synthetic, missing or changed bench record.                       |
+| `has the condition of`                         | A held-out shaft looks like a calibrated one to the model.          |
+| `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                    |
+| `the data manifest does not say so`            | A cell is `excluded` but the collection log did not exclude it.     |
+| `is a held_out shot in a file read as`         | A held-out file was given as calibration data. Nothing was read.    |
+| `is read as calibration data and holds shots`  | The same for a JSON document. No value was used.                    |
+| `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                     |
+| `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it.   |
+| `not what the plant predicts`                  | Receipts edited and sealed again, or software that disagrees.       |
+| `not what the calibration data give`           | The regression in the seal was edited and sealed again.             |
+| `not in the prerequisite ledger`               | The plant id has no entry in the readiness ledger.                  |
+| `not measured in epoch`                        | A visit was relocated and the data manifest does not say so.        |
+| `does not name as ambiguous`                   | Two records of one shot, not stated in the data manifest.           |
+| `open data is not evidence`                    | An open data set contains no equipment change.                      |
+| `the receipts are not exactly the sealed ones` | The receipts file was changed.                                      |
+| `names an earlier unblinding`                  | The log was removed or replaced.                                    |
+| `kinematic features in another unit`           | The feature's unit is not the registered one. Convert the values.   |
+| `standard deviations from the golfer's`        | A held-out visit lies outside the calibrated swings; see step 11.   |
+| `share 0.8 of the planned repeat blocks`       | Too many repeat blocks gave no null change for this quantity.       |
+| `design check of the golfer fits is looser`    | Fit settings beyond the registered limits.                          |
+| `another scoring is changing the log`          | Another command is using the log, or one was stopped; see below.    |
+| `no completed reading`                         | `verify` found nothing in the log that it could compute again.      |
+| `repeated key`                                 | A JSON document gives one key twice.                                |
+| `raw exports changed` or `cannot read export`  | An export differs from the data manifest or is missing.             |
+| `exists; pass --force`                         | An output is already there.                                         |
 
 ## What the Owner Must Not Do
 
@@ -452,4 +588,6 @@ cannot be parsed counts as opened.
 
 If a command was stopped while it wrote the log, a file `*.lock` stays beside the log
 and the next command names it. Make sure that no other command is running, delete that
-one file and nothing else, and run the command again.
+one file and nothing else, and run the command again. If the other command still ran, it
+stops without changing the log when it finds that its lock is gone. A moment between
+that check and the writing remains, so do make sure.

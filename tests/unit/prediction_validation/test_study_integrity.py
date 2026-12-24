@@ -28,6 +28,7 @@ from src.shared.python.prediction_validation.preregistration import (
     signed_document,
 )
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
+from src.shared.python.prediction_validation.scorecard_inputs import resolve_protocol
 from src.shared.python.prediction_validation.scorecard import (
     ScorecardInputs,
     build_scorecard,
@@ -208,6 +209,28 @@ def test_edited_calibration_shots_are_refused() -> None:
         shots[:-1],
     ):
         assert_blocked(paired_inputs(calibration=changed), "calibration shots")
+
+
+def test_edited_calibration_shots_set_no_limit() -> None:
+    """The noise comes from the sealed records, whatever a caller passes."""
+    honest = paired_inputs()
+    plan, shots = evidence().study.plan, honest.calibration
+    repeats = {block.block_id for block in plan.repeat_blocks}
+    wild = (replace(shots[0], value=shots[0].value + 5.0), *shots[1:])
+    without = tuple(shot for shot in shots if shot.block_id not in repeats)
+    limits = resolve_protocol(honest)
+    for changed in (wild, without):
+        edited_inputs = paired_inputs(calibration=changed)
+        assert resolve_protocol(edited_inputs) == limits
+        assert_blocked(edited_inputs, "calibration shots")
+
+
+def test_invalid_sealed_calibration_records_are_a_blocker() -> None:
+    study = evidence().study
+    records = study.calibration
+    short = replace(records, measurements=records.measurements[1:])
+    invalid = evidence(study=replace(study, calibration=short))
+    assert_blocked(paired_inputs(evidence=invalid), "seal")
 
 
 def test_evidence_of_another_study_is_refused() -> None:

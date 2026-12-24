@@ -119,6 +119,9 @@ def _status(args: argparse.Namespace) -> int:
     ]
     if block.status is SignOffStatus.SIGNED:
         lines += [f"signed_by: {block.signed_by}", f"signed_on: {block.signed_on}"]
+    if record.open_noise_ceilings:
+        names = ", ".join(record.open_noise_ceilings)
+        lines.append(f"noise ceilings to decide before signing: {names}")
     code = 0
     try:
         record.verify_pin()

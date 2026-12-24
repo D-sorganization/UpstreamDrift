@@ -486,6 +486,16 @@ class StudyPlan(SignedRecord):
         return tuple(block for block in self.blocks if self.role_of(block) is role)
 
     @property
+    def warm_up_ids(self) -> frozenset[str]:
+        """Every shot that is dropped by its place in the visit, of both roles."""
+        return frozenset(
+            shot
+            for block in self.blocks
+            for shaft, visit in block.visits
+            for shot in block.warm_up_ids(shaft, visit)
+        )
+
+    @property
     def scored_blocks(self) -> tuple[BlockPlan, ...]:
         """Blocks with held-out shafts."""
         return self.blocks_of(SplitRole.HELD_OUT)
@@ -563,8 +573,8 @@ class StudyPlan(SignedRecord):
 
         Raises:
             PreRegistrationError: If either sign-off block is invalid, the plan
-                cites another document, its split is not the pinned one, or it is
-                smaller than the registered minimums.
+                cites another document, its split is not the pinned one, a noise
+                ceiling is not decided, or it is smaller than the registered minimums.
         """
         self.verify_pin()
         preregistration.verify_pin()
@@ -582,6 +592,9 @@ class StudyPlan(SignedRecord):
             raise PreRegistrationError(
                 "the split of the study plan is not the one the pre-registration pins"
             )
+        open_ceilings = preregistration.ceiling_problem()
+        if open_ceilings is not None:
+            raise PreRegistrationError(open_ceilings)
         self._check_cluster_rule(rung)
         self._check_instruments(preregistration)
         self._check_minimums(preregistration)

@@ -28,11 +28,15 @@ from src.sim_run.predict_inputs import (
 )
 from src.sim_run.predict_preregistration_command import write_output
 from src.sim_run.predict_study_inputs import (
+    calibration_sheets,
+    SheetContext,
     check_target,
     json_text,
     read_bench_records,
+    read_data_manifest,
     read_plan,
     read_preregistration,
+    read_records,
     setup_document,
     StudySetup,
 )
@@ -173,6 +177,28 @@ def _plan_draft(args: argparse.Namespace) -> int:
     return 0 if problem is None else 1
 
 
+def _ceiling(text: str) -> tuple[str, float]:
+    name, _, number = text.partition("=")
+    try:
+        return name, float(number)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{text!r} is not QUANTITY=SD") from exc
+
+
+def _noise_floor(args: argparse.Namespace) -> int:
+    from src.shared.python.prediction_validation.noise_basis import (
+        noise_floor_lines,
+    )
+
+    sheets = calibration_sheets(args.plan, args.preregistration, args.data_manifest)
+    records = read_records(args.calibration, sheets)
+    lines = noise_floor_lines(
+        sheets.plan, sheets.preregistration, sheets.manifest, records
+    )
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
 def _pin_split(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.errors import ContractError
     from src.shared.python.prediction_validation.preregistration import (
@@ -189,12 +215,18 @@ def _pin_split(args: argparse.Namespace) -> int:
         )
     document = rules.to_dict()
     document["rungs"]["paired_study"]["split_digest"] = plan.split.split_digest
+    ceilings = dict(args.max_noise_sd or ())
+    if len(ceilings) != len(args.max_noise_sd or ()):
+        raise ContractError("--max-noise-sd names one quantity twice")
+    document["paired_study"]["max_noise_sd"] |= ceilings
     pinned = PreRegistration.from_dict(document)
     write_output(json_text(pinned.to_dict()), args.out, force=args.force)
+    missing = pinned.ceiling_problem()
     sys.stdout.write(
         f"wrote the unsigned {args.out}\n"
         f"preregistration_digest: {pinned.body_digest()}\n"
-        "The owner signs it; then run plan-draft again against the signed copy.\n"
+        + (f"not ready to be signed: {missing}\n" if missing else "")
+        + "The owner signs it; then run plan-draft again against the signed copy.\n"
     )
     return 0
 
@@ -384,9 +416,34 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
     ),
     "pin-split": (
         "Write an unsigned pre-registration copy that pins the plan's split",
-        "Refuses a signed source and never writes the committed document.",
-        (_PLAN, _PREREGISTRATION, _OUT, _FORCE),
+        "Refuses a signed source and never writes the committed document. The noise "
+        "ceilings are the owner's decision and can be entered here.",
+        (
+            _PLAN,
+            _PREREGISTRATION,
+            _optional(
+                "--max-noise-sd",
+                "QUANTITY=SD: noise ceiling, the largest admitted standard deviation "
+                "of a null change in SI units",
+                action="append",
+                type=_ceiling,
+            ),
+            _OUT,
+            _FORCE,
+        ),
         _pin_split,
+    ),
+    "noise-floor": (
+        "Print the noise of the repeat blocks of a calibration file",
+        "Writes nothing and needs no signature. For pilot repeat blocks, from which "
+        "the owner can choose the noise ceilings.",
+        (
+            _PLAN,
+            _PREREGISTRATION,
+            _path("--data-manifest", "data manifest JSON of the pilot"),
+            _path("--calibration", "filled calibration files", nargs="+"),
+        ),
+        _noise_floor,
     ),
     "shot-files": (
         "Write the empty collection log and shot files of a plan",

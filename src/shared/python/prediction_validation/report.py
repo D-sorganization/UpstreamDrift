@@ -22,7 +22,11 @@ from src.shared.python.prediction_validation.vocabulary import (
     ScorecardVerdict,
 )
 
-__all__ = ["render_scorecard_json", "render_scorecard_markdown"]
+__all__ = [
+    "regression_share",
+    "render_scorecard_json",
+    "render_scorecard_markdown",
+]
 
 _COUNT_UNITS = frozenset({"units", "clusters"})
 _SYNTHETIC_NOTICE = (
@@ -135,11 +139,21 @@ def _metric_rows(metrics: QuantityMetrics, unit: str) -> list[list[str]]:
                 f"{_number(reduction.high, f'({unit})^2')}",
             ]
         )
-    errors = {item.baseline: item.mse_baseline for item in metrics.comparisons}
-    regression, unchanged = errors[KINEMATIC_REGRESSION], errors[NO_CHANGE]
-    own = f"{1.0 - regression / unchanged:.3f}" if unchanged > 0.0 else "undefined"
+    share = regression_share(metrics)
+    own = "undefined" if share is None else f"{share:.3f}"
     rows.append(["Skill of the Kinematic Regression Itself Versus No Change", own])
     return rows
+
+
+def regression_share(metrics: QuantityMetrics) -> float | None:
+    """Return the share of the measured changes that the regression baseline explains.
+
+    One minus its squared error over that of "no change", on the scored pairs. Zero or
+    less means that it explains nothing. ``None`` if every measured change is zero.
+    """
+    errors = {item.baseline: item.mse_baseline for item in metrics.comparisons}
+    unchanged = errors[NO_CHANGE]
+    return 1.0 - errors[KINEMATIC_REGRESSION] / unchanged if unchanged > 0.0 else None
 
 
 def _quantity_section(result: QuantityResult) -> list[str]:

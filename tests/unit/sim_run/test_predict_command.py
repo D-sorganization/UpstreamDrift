@@ -369,6 +369,9 @@ def committed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "signed_on": None,
         "pinned_digest": None,
     }
+    # The owner decides the noise ceilings; without them nothing can be signed.
+    ceilings = document["paired_study"]["max_noise_sd"]
+    document["paired_study"]["max_noise_sd"] = dict.fromkeys(ceilings, 1.0)
     _write(path, document)
     monkeypatch.setattr(prereg_module, "DEFAULT_PREREGISTRATION_PATH", path)
     return path

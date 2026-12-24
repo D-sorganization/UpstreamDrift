@@ -9,7 +9,6 @@ and whatever the shots of a block share cancels in it as it does in a scored cha
 
 from __future__ import annotations
 
-import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -41,6 +40,7 @@ from src.shared.python.prediction_validation.vocabulary import PredictionStatus
 
 __all__ = [
     "LostRepeatBlock",
+    "admitted_losses",
     "lost_repeat_blocks",
     "null_changes",
     "repeat_block_shortfalls",
@@ -48,66 +48,6 @@ __all__ = [
 ]
 
 _MIN_PARTNERS = 2
-
-#: A shot further than this many leave-one-out within-block SDs from its own
-#: visit's mean is implausible as entered. The bound is relative to the
-#: block's own shot scatter, never a bare absolute distance, so it scales with
-#: the quantity and its noise.
-_IMPLAUSIBLE_SIGMAS = 8.0
-
-
-def _refuse_implausible_shots(
-    quantity: str,
-    block_id: str,
-    visits: Sequence[Sequence[OutcomeMeasurement]],
-) -> None:
-    """Refuse a shot whose value is implausible beside its block's other shots.
-
-    One shot entered as ``0`` (or in the wrong unit, or mistyped by orders of
-    magnitude) shifts its visit mean by the shot's full deviation over the
-    shot count, and that block alone can inflate the noise floor several-fold;
-    every accuracy limit and interval is a multiple of that floor. Each shot
-    is judged against its own visit's mean and the pooled within-visit SD of
-    the block's two visits, both computed without the shot itself: leaving
-    the candidate out stops it inflating the very scale it is judged against,
-    and judging within visits keeps a genuine drift between visits from
-    counting against its shots. When the remaining shots show no spread there
-    is no relative scale to judge against, so the check stands down rather
-    than guess. A mistake too small to reach the bound can still enter its
-    visit's mean; this guard bounds how much one entry mistake can loosen the
-    floor, it does not certify the entered values.
-
-    Raises:
-        ContractError: If a shot lies beyond the implausible bound.
-    """
-    for index, visit in enumerate(visits):
-        others_visit = visits[1 - index] if len(visits) == 2 else ()
-        for shot in visit:
-            rest = [other.value for other in visit if other is not shot]
-            if len(rest) < 2:
-                continue
-            centre = statistics.fmean(rest)
-            freedom = len(rest) - 1 + max(len(others_visit) - 1, 0)
-            if freedom < 2:
-                continue
-            squares = sum((value - centre) ** 2 for value in rest)
-            if others_visit:
-                other_centre = statistics.fmean(other.value for other in others_visit)
-                squares += sum(
-                    (other.value - other_centre) ** 2 for other in others_visit
-                )
-            scale = math.sqrt(squares / freedom)
-            if scale <= 0.0:
-                continue
-            distance = abs(shot.value - centre) / scale
-            if distance > _IMPLAUSIBLE_SIGMAS:
-                raise ContractError(
-                    f"{quantity}: shot {shot.shot_id} in repeat block {block_id} "
-                    f"is implausible as entered, {distance:.3g} within-block SDs "
-                    "from its visit mean; one implausible entered shot must "
-                    "not loosen the noise floor, so correct it or exclude it "
-                    "under a registered rule before the noise is estimated"
-                )
 
 
 @dataclass(frozen=True)
@@ -193,9 +133,6 @@ def null_changes(
     for block in plan.repeat_blocks:
         first, second = (_valid_shots(plan, block, visit, found) for visit in (0, 1))
         if _exclusion(plan, block, (first, second)) is None:
-            _refuse_implausible_shots(
-                quantity, block.block_id, (first[:needed], second[:needed])
-            )
             before, after = (
                 statistics.fmean(shot.value for shot in shots[:needed])
                 for shots in (first, second)
@@ -241,6 +178,12 @@ def lost_repeat_blocks(
     return tuple(lost)
 
 
+def admitted_losses(planned: int, min_yield: float) -> int:
+    """Return how many of ``planned`` repeat blocks may give no null change."""
+    kept = range(planned, -1, -1)
+    return sum(blocks / planned >= min_yield for blocks in kept if blocks < planned)
+
+
 def repeat_block_shortfalls(
     plan: StudyPlan,
     calibration: Sequence[OutcomeMeasurement],
@@ -265,7 +208,7 @@ def repeat_block_shortfalls(
     shortfalls = {}
     for quantity in quantities:
         lost = lost_repeat_blocks(plan, calibration, manifest, quantity)
-        if (planned - len(lost)) / planned < min_yield:
+        if len(lost) > admitted_losses(planned, min_yield):
             shortfalls[quantity] = (
                 f"{quantity}: less than the registered share {min_yield:g} of the "
                 "planned repeat blocks gave a null change; without one: "
@@ -309,8 +252,7 @@ def study_noise(
 
     Raises:
         ContractError: If a quantity has fewer usable repeat blocks than registered,
-            its null changes show no spread, or a repeat-block shot is implausible
-            as entered (see :func:`_refuse_implausible_shots`).
+            or its null changes show no spread.
     """
     noise: dict[str, NullChangeNoise] = {}
     for quantity in sorted({m.quantity for m in calibration}):

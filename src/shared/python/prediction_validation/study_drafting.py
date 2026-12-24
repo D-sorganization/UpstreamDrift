@@ -29,6 +29,7 @@ from src.shared.python.prediction_validation.study_design import (
     block_order,
     block_order_digest,
 )
+from src.shared.python.prediction_validation.study_noise import admitted_losses
 from src.shared.python.prediction_validation.study_plan import (
     ShaftPlan,
     ShaftRole,
@@ -432,6 +433,11 @@ def design_summary(plan: StudyPlan, preregistration: PreRegistration) -> list[st
     checks = {c.name: c for c in plan.minimums(preregistration).checks}
     freedom = checks["min_null_change_degrees_of_freedom"]
     units, clusters = checks["min_units"], checks["min_clusters"]
+    rules = preregistration.paired_study
+    spare = min(
+        freedom.planned - freedom.required,
+        admitted_losses(freedom.planned, rules.min_repeat_block_yield),
+    )
     shots = plan.blocks[0]
     lines = [
         f"study {plan.study_id}: seed {plan.randomisation_seed}, "
@@ -445,9 +451,10 @@ def design_summary(plan: StudyPlan, preregistration: PreRegistration) -> list[st
         f"(registered minimum {units.required}); clusters {clusters.planned} "
         f"(registered minimum {clusters.required})",
         f"repeat blocks: {freedom.planned}, one degree of freedom each (registered "
-        f"minimum {freedom.required}, spare {freedom.planned - freedom.required})",
+        f"minimum {freedom.required}); {spare} may be lost before a quantity is "
+        f"blocked (registered yield {rules.min_repeat_block_yield:g})",
     ]
-    if freedom.planned == freedom.required:
+    if spare == 0:
         lines.append("  no spare: one lost visit in a repeat block stops the study")
     derived = sorted(
         name

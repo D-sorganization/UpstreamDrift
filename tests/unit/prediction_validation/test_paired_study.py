@@ -61,6 +61,7 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     CONDITIONS,
     EXPORT,
     QUANTITIES,
+    RANGES,
     SETTINGS,
     SHAFTS,
     ForgedStudy,
@@ -376,19 +377,25 @@ def test_a_derived_quantity_is_never_scored(tmp_path: Path) -> None:
 )
 @given(
     seed=st.integers(0, 2**32 - 1),
-    scale=st.floats(1e-6, 1e6),
+    spread=st.floats(1e-6, 1.0),
 )
 def test_comparability_does_not_change_with_the_measured_values(
-    tmp_path: Path, seed: int, scale: float
+    tmp_path: Path, seed: int, spread: float
 ) -> None:
     study = damaged(tmp_path)
     inputs, records = study.inputs, study.held_out
-    noise = np.random.default_rng(seed).normal(0.0, scale, len(records.measurements))
+    # Anywhere inside the plausible range, which is all that a study can hold.
+    drawn = np.random.default_rng(seed).uniform(-0.5, 0.5, len(records.measurements))
+
+    def inside(quantity: str, place: float) -> float:
+        low, high = RANGES[quantity]["lowest"], RANGES[quantity]["highest"]
+        return (low + high) / 2.0 + spread * place * (high - low)
+
     changed = replace(
         records,
         measurements=tuple(
-            replace(m, value=value)
-            for m, value in zip(records.measurements, noise.tolist(), strict=True)
+            replace(m, value=inside(m.quantity, place))
+            for m, place in zip(records.measurements, drawn.tolist(), strict=True)
         ),
     )
     # The predictions do not depend on the deviations.

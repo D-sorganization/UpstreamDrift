@@ -158,6 +158,39 @@ PLACEHOLDERS = (
     "Jane Q. Doe",
     "John Doe Jr.",
 )
+#: Accepted until review R5: jobs, places, things and stock phrases.
+NO_PERSON = (
+    "Your Name",
+    "First Last",
+    "Not Applicable",
+    "Lab Computer",
+    "Study Operator",
+    "Continuous Integration",
+    "Quality Gate",
+    "Pull Request",
+    "Merge Queue",
+    "Foo Bar",
+    "Lorem Ipsum",
+    "Mickey  Mouse",
+    "To Be Determined",
+    "Large Language",
+    "Virtual Helper",
+    "Git Hub Actions",
+    "Repository Management",
+    "Root Account",
+    "Signed Off",
+    "Synthetic Person",
+    "Machine Learner",
+    "The Computer",
+    "Abc Def",
+    "A\u00e1 Bb",
+    "Staff Hub",
+    "Lastname Firstname",
+    "Not Signed",
+    "No One",
+    "Clawde Smith",
+    "Rowan Codingbot",
+)
 PEOPLE = (
     "Rowan Achterberg",
     "Anne-Marie O'Neill",
@@ -198,11 +231,16 @@ PEOPLE = (
     "Rowan Achterberg Sr.",
     "Martin St. John",
     "Ian McIvor",
+    # Single words of the refused phrases are names too.
+    "Rowan Gate",
+    "Mickey Achterberg",
+    "Abc Achterberg",
+    "Rowan Last",
 )
 
 
 @pytest.mark.parametrize(
-    "name", [*ONCE_ACCEPTED, *ALWAYS_REFUSED, *DRESSED_UP, *PLACEHOLDERS]
+    "name", [*ONCE_ACCEPTED, *ALWAYS_REFUSED, *DRESSED_UP, *PLACEHOLDERS, *NO_PERSON]
 )
 def test_a_name_that_is_not_the_owners_signature_is_refused(name: str) -> None:
     problem = agent_signer_problem(name)

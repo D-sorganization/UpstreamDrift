@@ -41,6 +41,7 @@ from src.sim_run.predict_study_authoring import (
     add_authoring_commands,
 )
 from src.sim_run.predict_study_inputs import (
+    calibration_sheets,
     PLANT_FILE,
     RECEIPTS_FILE,
     SEAL_FILE,
@@ -65,6 +66,7 @@ from src.sim_run.predict_study_inputs import (
 if TYPE_CHECKING:
     from src.shared.python.prediction_validation.paired_study import (
         PairedStudyInputs,
+        SealingResult,
         StudyResult,
     )
 
@@ -96,8 +98,9 @@ _DETAILS: Final = {
         "Exit codes: 0 written; 2 refused."
     ),
     "seal": (
-        "Takes no held-out data. Writes into --out, or nothing if blocked. Exit "
-        "codes: 0 sealed; 1 blocked, no numbers written; 2 refused."
+        "Takes no held-out data. Writes into --out, or nothing if blocked. Prints the "
+        "null change of every repeat block, which is calibration data. Exit codes: 0 "
+        "sealed; 1 blocked, nothing written; 2 refused."
     ),
     "score": (
         "The unblinding log is kept in the --seal directory and is never "
@@ -276,6 +279,7 @@ def _status_report(args: argparse.Namespace) -> dict[str, Any]:
         "repeat_blocks": len(plan.repeat_blocks),
         "targets": len(plan.targets),
         "planned_units": plan.planned_units,
+        "open_noise_ceilings": list(rules.open_noise_ceilings),
         "verified": problem is None,
         "problem": problem,
     }
@@ -318,14 +322,7 @@ def _study(
         PairedStudyInputs,
     )
 
-    from src.shared.python.prediction_validation.vocabulary import SplitRole
-
-    sheets = SheetContext(
-        read_plan(args.plan),
-        read_preregistration(args.preregistration),
-        read_data_manifest(args.data_manifest),
-        SplitRole.CALIBRATION,
-    )
+    sheets = calibration_sheets(args.plan, args.preregistration, args.data_manifest)
     return PairedStudyInputs(
         plan=sheets.plan,
         preregistration=sheets.preregistration,
@@ -338,10 +335,25 @@ def _study(
     )
 
 
-def _blocked(blockers: tuple[str, ...]) -> int:
-    reasons = " ".join("; ".join(blockers).split())
+def _blocked(sealed: SealingResult) -> int:
+    reasons = " ".join("; ".join(sealed.blockers).split())
+    _write_noise_basis(sealed)
     sys.stderr.write(f"ud-sim predict study seal: blocked: {reasons}\n")
     return 1
+
+
+def _write_noise_basis(sealed: SealingResult) -> None:
+    """Show what the noise is made of; all of it is calibration data."""
+    from src.shared.python.prediction_validation.noise_basis import (
+        repeat_block_table,
+    )
+
+    if sealed.repeat_blocks:
+        lines = [
+            "null change of every repeat block, and excluded shots (first, second visit):",
+            *repeat_block_table(sealed.repeat_blocks),
+        ]
+        sys.stdout.write("\n".join(lines) + "\n")
 
 
 def _seal(args: argparse.Namespace) -> int:
@@ -365,7 +377,7 @@ def _seal(args: argparse.Namespace) -> int:
         _study(args, plant, setup), read_bench_records(args.bench), args.out
     )
     if sealed.manifest is None:
-        return _blocked(sealed.blockers)
+        return _blocked(sealed)
     receipts = json_text([receipt.to_dict() for receipt in sealed.receipts])
     if len(receipts.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         raise ContractError("the receipts are too large to be read back by score")
@@ -377,6 +389,7 @@ def _seal(args: argparse.Namespace) -> int:
         (SEAL_FILE, json_text(sealed.manifest.to_dict())),
     ):
         write_output(text, args.out / name, force=args.force)
+    _write_noise_basis(sealed)
     blocked = sum(bool(receipt.blockers) for receipt in sealed.receipts)
     sys.stdout.write(
         f"sealed {len(sealed.receipts)} receipts ({blocked} blocked) in {args.out}\n"

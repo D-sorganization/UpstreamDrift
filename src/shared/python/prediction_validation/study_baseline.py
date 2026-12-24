@@ -15,7 +15,13 @@ A regression says nothing about swings far from those it was fitted on. A visit 
 features lie further from the golfer's calibration mean than the registered distance
 therefore has no regression baseline (:func:`far_features`). The distance is measured
 in the golfer's own spread over all calibration shafts, so that a golfer whose swing
-follows the shaft is allowed to follow it further.
+follows the shaft is allowed to follow it further. Mean and spread leave out wild
+calibration shots, so that one of them cannot widen the limit
+(:func:`feature_spreads`).
+
+A registered feature that does not vary leaves the regression without it. If that were
+accepted, a constant column would turn the baseline into "no change" and "beat the
+regression" into nothing, so the quantity is blocked (:func:`unusable_features`).
 """
 
 from __future__ import annotations
@@ -44,14 +50,25 @@ from src.shared.python.prediction_validation.vocabulary import SplitRole
 
 __all__ = [
     "REFIT_TOLERANCE",
+    "constant_features",
     "far_features",
     "feature_spreads",
     "fit_study_regressions",
     "regressions_agree",
+    "unusable_features",
     "within_block_change",
 ]
 
 Kinematics = Mapping[str, Mapping[str, float]]
+
+#: Median absolute deviation to standard deviation of a normal distribution.
+_MAD_TO_SD: Final = 1.482602218505602
+#: Distance from the median of its shaft, in such standard deviations, beyond which a
+#: calibration shot does not count in the spread. Of normal shots it leaves out fewer
+#: than one in a million.
+_WILD: Final = 5.0
+#: Deviation from the mean, relative to the largest value, that is only rounding.
+_CONSTANT: Final = 1e-12
 
 #: How far a fit repeated with other software may be from the sealed one: in shot
 #: standard deviations for an effect, and in feature spreads for a centre. Rounding
@@ -68,6 +85,17 @@ def _rows(
     )
 
 
+def _centred(rows: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Subtract the column means; what is only their rounding becomes zero.
+
+    Otherwise a constant column such as 10.2 keeps a spread of rounding errors, and the
+    fit would take it for a feature that varies.
+    """
+    centred = rows - rows.mean(axis=0)
+    rounding = _CONSTANT * np.abs(rows).max(axis=0)
+    return np.where(np.abs(centred) <= rounding, 0.0, centred)
+
+
 def fit_study_regressions(
     calibration: Sequence[OutcomeMeasurement],
     kinematics: Kinematics,
@@ -82,7 +110,8 @@ def fit_study_regressions(
 
     Raises:
         SplitLeakError: If a record is held out.
-        ContractError: If the fit is refused.
+        ContractError: If the fit is refused, for features that say the same thing
+            without a penalty, for example.
     """
     if any(m.split_role is not SplitRole.CALIBRATION for m in calibration):
         raise SplitLeakError("a held-out record reached the baseline fit")
@@ -97,15 +126,67 @@ def fit_study_regressions(
         for shots in cells[quantity].values():
             rows = _rows(shots, kinematics, rule.features)
             values = np.array([shot.value for shot in shots], dtype=np.float64)
-            features.append(rows - rows.mean(axis=0))
+            features.append(_centred(rows))
             outcomes.append(values - values.mean())
-        models[quantity] = KinematicRegression.fit(
-            np.concatenate(features),
-            np.concatenate(outcomes),
-            rule.ridge_lambda,
-            rule.features,
-        )
+        try:
+            models[quantity] = KinematicRegression.fit(
+                np.concatenate(features),
+                np.concatenate(outcomes),
+                rule.ridge_lambda,
+                rule.features,
+            )
+        except ContractError as exc:
+            raise ContractError(
+                f"{quantity}: no regression on {', '.join(rule.features)}: {exc}"
+            ) from exc
     return models
+
+
+def unusable_features(
+    regressions: Mapping[str, KinematicRegression],
+) -> dict[str, str]:
+    """Return which quantities have no regression baseline, naming the feature.
+
+    Args:
+        regressions: Regressions by quantity.
+    """
+    return {
+        quantity: (
+            f"{quantity}: the registered kinematic feature "
+            f"{', '.join(model.dropped_features)} does not vary from shot to shot in "
+            "the calibration data, so there is no regression baseline"
+        )
+        for quantity, model in regressions.items()
+        if model.dropped_features
+    }
+
+
+def constant_features(
+    held_out: Sequence[OutcomeMeasurement],
+    kinematics: Kinematics,
+    names: Sequence[str],
+) -> tuple[str, ...]:
+    """Return the features that have one value in all held-out shots of a golfer.
+
+    No swing repeats that exactly; one cell was copied down the column. The regression
+    would then predict no change for every pair, and beating it would mean nothing.
+
+    Args:
+        held_out: Held-out records of all golfers.
+        kinematics: Features of these shots.
+        names: Registered features.
+    """
+    shots: dict[str, set[str]] = defaultdict(set)
+    for item in held_out:
+        shots[item.subject_id].add(item.shot_id)
+    return tuple(
+        name
+        for name in names
+        if any(
+            len(own) > 1 and len({kinematics[shot][name] for shot in own}) == 1
+            for own in shots.values()
+        )
+    )
 
 
 def feature_spreads(
@@ -115,7 +196,14 @@ def feature_spreads(
 ) -> dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]]:
     """Return mean and spread of every feature over each golfer's calibration shots.
 
-    The spread is the root-mean-square distance from the mean, over all shafts.
+    The spread is the standard deviation over all shafts, without wild shots: those
+    further from the median of their shaft than :data:`_WILD` standard deviations,
+    which the median absolute deviation from these medians gives. For normal shots it
+    is the plain standard deviation, but no single shot can widen it by much. The median
+    absolute deviation itself is not used as the spread, because it varies more from
+    study to study, and because over all shafts at once it would ignore how far the
+    golfer's swing follows the shaft. A feature that has one value in more than half of
+    the shots keeps no spread, and then any other value is far.
 
     Args:
         calibration: Valid calibration records of all golfers.
@@ -128,7 +216,18 @@ def feature_spreads(
     spreads = {}
     for golfer, own in shots.items():
         values = _rows(tuple(own.values()), kinematics, names)
-        spreads[golfer] = (values.mean(axis=0), values.std(axis=0))
+        shafts = np.array([shot.condition_id for shot in own.values()])
+        centres = np.empty_like(values)
+        for shaft in np.unique(shafts):
+            chosen = shafts == shaft
+            centres[chosen] = np.median(values[chosen], axis=0)
+        distance = np.abs(values - centres)
+        limit = _WILD * _MAD_TO_SD * np.median(distance, axis=0)
+        kept = distance <= limit
+        spreads[golfer] = (
+            values.mean(axis=0, where=kept),
+            values.std(axis=0, where=kept),
+        )
     return spreads
 
 
@@ -143,7 +242,7 @@ def far_features(
 
     The distance is that of the visit's mean from the golfer's calibration mean, in
     standard deviations of the golfer's calibration shots. A feature that the
-    regression dropped does not count.
+    regression dropped does not count here; :func:`unusable_features` blocks it.
 
     Args:
         model: Sealed regression of the quantity.

@@ -64,15 +64,27 @@ def _study(directory: Path, **changes: Any) -> ForgedStudy:
     return forged_study(directory, model=FourQuantityPlant(), **changes)
 
 
-def _signed(**paired: float) -> PreRegistration:
-    """Return the fixture rules with other values for the paired study."""
+def _signed(feature_range: float | None = None, **paired: float) -> PreRegistration:
+    """Return the fixture rules with other values for the paired study.
+
+    With ``feature_range`` the plausible range is that wide on both sides of zero, so
+    that a slip reaches the check of the distance.
+    """
     body = rules().to_dict()
+    if feature_range is not None:
+        wide = {"lowest": -feature_range, "highest": feature_range}
+        body["kinematic_regression"]["feature_ranges"] = {FEATURE: wide}
     body["paired_study"] = {**body["paired_study"], **paired}
     body["sign_off"] = dict.fromkeys(("signed_by", "signed_on", "pinned_digest")) | {
         "status": "draft"
     }
     signed = signed_document(body, signed_by="Rowan Achterberg", signed_on="2026-12-24")
     return PreRegistration.from_dict(signed)
+
+
+def _any_range(directory: Path, **changes: Any) -> ForgedStudy:
+    """Return a study in which no feature value is implausible."""
+    return _study(directory, document=_signed(feature_range=1e6), **changes)
 
 
 def _moved(
@@ -131,7 +143,7 @@ def test_a_silent_unit_slip_blocks_every_quantity(
     tmp_path: Path, factor: float
 ) -> None:
     # Both visits of a block slip alike, so their difference alone looks harmless.
-    study = _study(tmp_path)
+    study = _any_range(tmp_path)
     sealed = study.seal()
     study.held_out = _moved(study.held_out, lambda _, value: factor * value)
     result = study.score(sealed)
@@ -255,7 +267,7 @@ def test_how_often_the_registered_distance_blocks_a_study(
     found = 0
     for seed in range(RANGE_STUDIES):
         rng = np.random.default_rng([17175, seed])
-        study = _study(tmp_path / str(seed), seed=seed)
+        study = _any_range(tmp_path / str(seed), seed=seed)
         study.directory.mkdir()
         study.change(calibration=honest(study.inputs.calibration, rng))
         sealed = study.seal()
@@ -360,7 +372,7 @@ def test_too_few_repeat_blocks_for_every_quantity_stop_the_sealing(
 
 
 def test_the_noise_of_a_blocked_study_is_not_in_its_report(tmp_path: Path) -> None:
-    study = _study(tmp_path)
+    study = _any_range(tmp_path)
     sealed = study.seal()
     study.held_out = _moved(study.held_out, lambda _, value: 0.0)
     report = study.score(sealed).report

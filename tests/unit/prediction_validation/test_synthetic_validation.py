@@ -247,7 +247,11 @@ def test_omitted_registered_quantities_are_recorded() -> None:
 
 
 def test_a_signed_document_gives_the_same_unsigned_view() -> None:
-    draft = load_preregistration()
+    body = load_preregistration().to_dict()
+    # The owner decides the ceilings; without them nothing can be signed.
+    ceilings = dict.fromkeys(body["scored_quantities"], 1.0)
+    body["paired_study"] = {**body["paired_study"], "max_noise_sd": ceilings}
+    draft = PreRegistration.from_dict(body)
     signed = PreRegistration.from_dict(
         signed_document(
             draft.to_dict(), signed_by="Rowan Achterberg", signed_on="2026-01-02"

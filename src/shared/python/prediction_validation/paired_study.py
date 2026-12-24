@@ -47,6 +47,15 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
+from src.shared.python.prediction_validation.noise_basis import (
+    RepeatBlockBasis,
+    joined_reasons,
+    noise_blockers,
+    repeat_block_basis,
+)
+from src.shared.python.prediction_validation.plausible_values import (
+    require_plausible,
+)
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.repeat_blocks import NullChangeNoise
@@ -76,9 +85,11 @@ from src.shared.python.prediction_validation.study_evidence import (
     derive_units,
     rebuilt_study,
 )
+from src.shared.python.prediction_validation.study_baseline import (
+    unusable_features,
+)
 from src.shared.python.prediction_validation.study_noise import (
     lost_repeat_blocks,
-    repeat_block_shortfalls,
     study_noise,
 )
 from src.shared.python.prediction_validation.study_plan import StudyPlan
@@ -129,14 +140,18 @@ class SealingResult:
         receipts: One per golfer and held-out shaft, in the order of
             :attr:`~.study_plan.StudyPlan.targets`. A failed fit gives blocked
             receipts, which lower the yield.
-        blockers: Why nothing was sealed: open prerequisite findings, too few usable
-            repeat blocks for every quantity, or that no golfer could be fitted. The
-            held-out data is then still unread.
+        blockers: Why nothing was sealed: open prerequisite findings, a reason for
+            every quantity (too few usable repeat blocks, noise above its ceiling, a
+            kinematic feature that cannot be used), or that no golfer could be fitted.
+            The held-out data is then still unread.
+        repeat_blocks: Null change and excluded shots of every repeat block, from
+            calibration data alone. Empty if open findings stopped the sealing.
     """
 
     manifest: SealedPredictions | None
     receipts: tuple[PredictionReceipt, ...]
     blockers: tuple[str, ...]
+    repeat_blocks: tuple[RepeatBlockBasis, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -192,10 +207,20 @@ def seal_predictions(
     )
     _check_outcomes(study)
     check_data_manifest(plan, study.preregistration, study.data_manifest)
-    short = _repeat_block_shortfalls(study)
-    if set(short) == set(study.preregistration.scored_quantities):
-        return SealingResult(None, (), tuple(short.values()))
-    for reason in short.values():
+    basis = _repeat_block_basis(study)
+    regressions = fitted_baselines(study)
+    unscored = joined_reasons(
+        noise_blockers(
+            plan,
+            calibration_measurements(study),
+            study.data_manifest,
+            study.preregistration,
+        ),
+        unusable_features(regressions),
+    )
+    if set(unscored) == set(study.preregistration.scored_quantities):
+        return SealingResult(None, (), tuple(unscored.values()), basis)
+    for reason in unscored.values():
         logger.warning("will not be scored: %s", reason)
     prior = current_log_digest(directory)
     software = software_rung_digest(study.preregistration)
@@ -203,17 +228,17 @@ def seal_predictions(
     if all(receipt.status is PredictionStatus.BLOCKED for receipt in receipts):
         # Reading the held-out data now would spend it without testing anything.
         reasons = dict.fromkeys(b for receipt in receipts for b in receipt.blockers)
-        return SealingResult(None, receipts, tuple(reasons))
+        return SealingResult(None, receipts, tuple(reasons), basis)
     manifest = SealedPredictions.seal(
         **study.sealed_digests(),
         software_rung_digest=software,
         software_versions=software_versions(),
-        baseline_regressions=fitted_baselines(study),
+        baseline_regressions=regressions,
         receipt_digests=tuple(receipt.digest() for receipt in receipts),
         prior_unblinding_digest=prior,
     )
     logger.info("sealed %d predictions of study %s", len(receipts), plan.study_id)
-    return SealingResult(manifest, receipts, ())
+    return SealingResult(manifest, receipts, (), basis)
 
 
 def score_study(
@@ -327,24 +352,24 @@ def _read_held_out(
     if not isinstance(held_out, StudyRecords):
         raise ContractError("load_held_out must return StudyRecords")
     held_out = rebuilt_records(held_out)
-    # A wrong unit is a reading that failed, not one that was completed.
-    rule = study.preregistration.kinematic_regression
-    held_out.require_units(rule.feature_units)
+    # A wrong unit or an implausible value is a reading that failed, not one that was
+    # completed.
+    rules = study.preregistration
+    held_out.require_units(rules.kinematic_regression.feature_units)
+    require_plausible(study.plan, rules, held_out.measurements, held_out.kinematics)
     digest = held_out.digest()
     if recompute:
         return held_out, completed_reading(directory, manifest, digest)
     return held_out, record_unblinding(directory, manifest, digest, held_out.sources)
 
 
-def _repeat_block_shortfalls(study: PairedStudyInputs) -> dict[str, str]:
-    """Return which quantities lost too many repeat blocks, with the reason."""
-    rules = study.preregistration
-    return repeat_block_shortfalls(
+def _repeat_block_basis(study: PairedStudyInputs) -> tuple[RepeatBlockBasis, ...]:
+    """Return what the noise of every scored quantity is made of."""
+    return repeat_block_basis(
         study.plan,
         calibration_measurements(study),
         study.data_manifest,
-        rules.scored_quantities,
-        rules.paired_study.min_repeat_block_yield,
+        study.preregistration.scored_quantities,
     )
 
 
@@ -366,6 +391,7 @@ def _report_facts(
             for quantity in quantities
             for lost in lost_repeat_blocks(plan, shots, study.data_manifest, quantity)
         ),
+        repeat_blocks=_repeat_block_basis(study),
         rules=study.preregistration.paired_study,
         probe_sds=study.settings.linearity_probe_sds,
         design_tolerance=study.settings.linearity_design_tolerance,

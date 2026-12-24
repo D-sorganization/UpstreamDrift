@@ -165,7 +165,8 @@ def read_fill_in(path: Path, columns: Sequence[str]) -> tuple[FillInRow, ...]:
         text = data.decode("utf-8-sig")
         lines = list(csv.reader(io.StringIO(text, newline=""), strict=True))
     except (UnicodeDecodeError, csv.Error) as exc:
-        raise ContractError(f"{path} is not a UTF-8 CSV file: {exc}") from exc
+        kind = type(exc).__name__
+        raise ContractError(f"{path} is not a UTF-8 CSV file ({kind})") from exc
     if not lines:
         raise ContractError(f"{path} is empty")
     header = lines[0]
@@ -183,21 +184,26 @@ def read_fill_in(path: Path, columns: Sequence[str]) -> tuple[FillInRow, ...]:
 
 
 def _check_header(path: Path, header: Sequence[str], columns: Sequence[str]) -> None:
+    """Refuse other columns, naming an unexpected one only by its place.
+
+    The file can be another one, held-out records included, so what it holds is not
+    repeated.
+    """
     named = {name.split(_UNIT_SEPARATOR)[0]: name for name in columns}
     seen: set[str] = set()
-    for name in header:
+    for place, name in enumerate(header, start=1):
         if name in seen:
             raise cell_error(path, _HEADER_ROW, name, "the column is there twice")
-        seen.add(name)
         if name in columns:
+            seen.add(name)
             continue
         expected = named.get(name.split(_UNIT_SEPARATOR)[0].strip())
         problem = (
-            "unknown column"
+            "unknown column; this may be another file"
             if expected is None
             else f"the registered unit is required, so the column is {expected!r}"
         )
-        raise cell_error(path, _HEADER_ROW, name, problem)
+        raise cell_error(path, _HEADER_ROW, f"number {place}", problem)
     for name in columns:
         if name not in seen:
             raise cell_error(path, _HEADER_ROW, name, "missing column")

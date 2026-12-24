@@ -35,6 +35,10 @@ from src.shared.python.prediction_validation.measurement import (
     OutcomeMeasurement,
     measurement_set_digest,
 )
+from src.shared.python.prediction_validation.noise_basis import (
+    joined_reasons,
+    noise_blockers,
+)
 from src.shared.python.prediction_validation.plant import (
     PredictionPlant,
     plant_identity,
@@ -64,18 +68,19 @@ from src.shared.python.prediction_validation.sealing import (
 )
 from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
 from src.shared.python.prediction_validation.study_evidence import (
-    calibration_measurements,
     StudyEvidence,
+    calibration_measurements,
     derive_units,
     evidence_problems,
     ledger_digest,
     rebuilt_evidence,
     stage_models,
 )
-from src.shared.python.prediction_validation.study_noise import (
-    repeat_block_shortfalls,
-    study_noise,
+from src.shared.python.prediction_validation.study_baseline import (
+    constant_features,
+    unusable_features,
 )
+from src.shared.python.prediction_validation.study_noise import study_noise
 from src.shared.python.prediction_validation.study_plan import (
     BLOCK_CLUSTER,
     StudyPlan,
@@ -325,9 +330,9 @@ def resolve_protocol(inputs: ScorecardInputs) -> ScoringProtocol:
 def _noise_records(inputs: ScorecardInputs) -> tuple[OutcomeMeasurement, ...]:
     """Return the calibration records that the noise is estimated from.
 
-    With evidence for the same plan these are the sealed ones, so that records a
-    caller edited are reported as a blocker instead of setting the thresholds or
-    stopping the noise estimate.
+    With evidence for the same plan these are the sealed ones. Records that a caller
+    edited then set no limit and cannot stop the estimate; the evidence check names
+    them. It also names sealed records that are invalid, so these do not raise here.
     """
     _check_calibration_ids(inputs.split, inputs.calibration)
     evidence, plan = inputs.evidence, inputs.plan
@@ -336,7 +341,10 @@ def _noise_records(inputs: ScorecardInputs) -> tuple[OutcomeMeasurement, ...]:
     study = evidence.study
     if study.plan.body_digest() != plan.body_digest():
         return inputs.calibration
-    return calibration_measurements(study)
+    try:
+        return calibration_measurements(study)
+    except PredictionValidationError:
+        return inputs.calibration
 
 
 def resolve_rules(
@@ -470,8 +478,9 @@ def quantity_blockers(
     """Return why single quantities of a paired study may not be scored at all.
 
     Unlike a quantity with a limit, such a quantity gets no number: its noise rests
-    on too few of the planned repeat blocks, or a held-out visit lies outside the
-    swings that its regression baseline was fitted on.
+    on too few of the planned repeat blocks or is above the registered ceiling, a
+    registered kinematic feature could not be used, or a held-out visit lies outside
+    the swings that its regression baseline was fitted on.
 
     Args:
         inputs: Inputs of the run.
@@ -486,22 +495,34 @@ def quantity_blockers(
         far = derive_units(evidence, protocol).out_of_range
     except PredictionValidationError:
         return {}  # the whole study is refused, see scoring_problems
-    found = repeat_block_shortfalls(
-        plan,
-        inputs.calibration,
-        study.data_manifest,
-        protocol.scored_quantities,
-        limits.min_repeat_block_yield,
-    )
-    for quantity, visits in far.items():
-        reason = (
+    distant = {
+        quantity: (
             f"{quantity}: a kinematic feature lies more than the registered "
             f"{limits.max_feature_distance:g} standard deviations from the "
             "golfer's calibration swings, where the regression baseline says "
             f"nothing: {listed(visits)}"
         )
-        found[quantity] = "; ".join(filter(None, (found.get(quantity), reason)))
-    return found
+        for quantity, visits in far.items()
+    }
+    names = rules.kinematic_regression.features
+    records = evidence.held_out
+    scored = [m for m in records.measurements if m.shot_id not in plan.warm_up_ids]
+    copied = constant_features(scored, records.kinematics, names)
+    constant = {
+        quantity: (
+            f"{quantity}: the registered kinematic feature {', '.join(copied)} does not "
+            "vary from shot to shot in the held-out data, so there is no regression "
+            "baseline"
+        )
+        for quantity in (rules.scored_quantities if copied else ())
+    }
+    regressions = evidence.manifest.baseline_regressions
+    return joined_reasons(
+        noise_blockers(plan, _noise_records(inputs), study.data_manifest, rules),
+        unusable_features(regressions),
+        constant,
+        distant,
+    )
 
 
 def scoring_problems(

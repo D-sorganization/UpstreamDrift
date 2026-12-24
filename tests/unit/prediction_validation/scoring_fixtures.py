@@ -97,6 +97,7 @@ _RUNG: dict[str, Any] = {
 }
 _GROUPS = (
     "scored_quantities",
+    "plausible_ranges",
     "interval_level",
     "metrics",
     "baselines",
@@ -110,6 +111,11 @@ _GROUPS = (
 )
 
 
+#: No generated value is outside, and no generated noise is above.
+_ANY_VALUE = {"lowest": -1e6, "highest": 1e6}
+_ANY_NOISE = 1e6
+
+
 def registration_document(
     quantities: tuple[str, ...] = ("club_speed",), **edits: Any
 ) -> dict[str, Any]:
@@ -119,6 +125,7 @@ def registration_document(
         "protocol_id": "fixture-shaft-v1",
         "status_note": "Test fixture.",
         "scored_quantities": list(quantities),
+        "plausible_ranges": {name: dict(_ANY_VALUE) for name in quantities},
         "interval_level": 0.9,
         "metrics": ["rmse", "interval_coverage"],
         "baselines": ["no_change", "kinematic_regression"],
@@ -127,6 +134,7 @@ def registration_document(
             "fit_on": "calibration_only",
             "features": ["lead_hand_speed_at_impact"],
             "feature_units": {"lead_hand_speed_at_impact": "m/s"},
+            "feature_ranges": {"lead_hand_speed_at_impact": dict(_ANY_VALUE)},
             "peak_prominence_fraction": 0.2,
         },
         "split": {"held_out_fraction": 0.3, "seed": 7},
@@ -159,6 +167,7 @@ def registration_document(
             "noise_interval_rule": "student_t",
             "min_scored_shots": SHOTS,
             "min_repeat_block_yield": 0.8,
+            "max_noise_sd": dict.fromkeys(quantities, _ANY_NOISE),
             "max_feature_distance": 8.0,
             "min_linearity_probe_sds": 2.0,
             "max_linearity_design_tolerance": 0.25,

@@ -34,6 +34,9 @@ from src.shared.python.prediction_validation.errors import (
     SplitLeakError,
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
+from src.shared.python.prediction_validation.plausible_values import (
+    require_plausible,
+)
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.schema_validation import (
     validate_document,
@@ -461,14 +464,16 @@ def check_study_records(
 
     Raises:
         SplitLeakError: If a record has the other role.
-        ContractError: If the kinematics are in another unit than registered, or a
-            record is not planned, contradicts the plan or
-            anything the manifest states, claims a shot another record claims
-            without the manifest saying so, or lacks a study field or kinematics.
+        ContractError: If the kinematics are in another unit than registered, a value
+            lies outside its registered plausible range, or a record is not planned,
+            contradicts the plan or anything the manifest states, claims a shot
+            another record claims without the manifest saying so, or lacks a study
+            field or kinematics.
         ScoringRefusedError: If a planned shot is missing without an exclusion.
     """
     records.require_role(role)
     records.require_units(preregistration.kinematic_regression.feature_units)
+    require_plausible(plan, preregistration, records.measurements, records.kinematics)
     check_data_manifest(plan, preregistration, manifest)
     planned = {
         shot: (block, shaft)
@@ -476,12 +481,7 @@ def check_study_records(
         for shaft, visit in block.visits
         for shot in block.shot_ids(shaft, visit)
     }
-    warm_up = {
-        shot
-        for block in plan.blocks_of(role)
-        for shaft, visit in block.visits
-        for shot in block.warm_up_ids(shaft, visit)
-    }
+    warm_up = plan.warm_up_ids
     quantities = preregistration.scored_quantities
     found: dict[tuple[str, str], list[OutcomeMeasurement]] = defaultdict(list)
     sources = {export.sha256 for export in manifest.exports}

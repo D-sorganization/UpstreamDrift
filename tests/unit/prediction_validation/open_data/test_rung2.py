@@ -104,6 +104,10 @@ def document(*, min_units: int = 40, min_clusters: int = 8) -> dict[str, Any]:
         "accuracy_multiplier": 2.0,
     }
     result["thresholds"] = {name: dict(rule) for name in QUANTITIES}
+    ranges = result["plausible_ranges"]
+    result["plausible_ranges"] = {name: ranges[name] for name in QUANTITIES}
+    # The owner decides the ceilings; without them nothing can be signed.
+    result["paired_study"]["max_noise_sd"] = dict.fromkeys(QUANTITIES, 1.0)
     result["kinematic_regression"]["ridge_lambda"] = 1.0
     result["kinematic_regression"]["features"] = list(FEATURE_NAMES)
     result["kinematic_regression"]["feature_units"] = dict(FEATURE_UNITS)
@@ -567,7 +571,9 @@ def test_calibration_swing_among_held_out_records_is_refused(
 def _other_features(body: dict[str, Any]) -> None:
     rule = body["kinematic_regression"]
     rule["feature_units"]["grip_pressure"] = "Pa"
+    rule["feature_ranges"]["grip_pressure"] = {"lowest": 0.0, "highest": 1e6}
     del rule["feature_units"][rule["features"][0]]
+    del rule["feature_ranges"][rule["features"][0]]
     rule["features"][0] = "grip_pressure"
 
 

@@ -10,12 +10,15 @@
    Latin transliteration (a rule of the signature);
 3. no word names software, a role, or an AI vendor, product or model, also
    when read without accents or with a capital I inside a word as an l;
-4. no word is a placeholder, and the name is not "John Doe" or "Jane Doe".
+4. no word is a placeholder, and the name is not "John Doe" or "Jane Doe";
+5. it is not, as a whole, one of :data:`NOT_A_PERSON`: names of jobs, places and
+   things that pass rules 1 to 4, whose single words people also have.
 
 This stops a program that signs under its own or a careless name. It cannot
 tell a person from a program that types a person's name, it does not catch a
 product missing from the lists, and it does not catch every plain letter or
-misspelling that passes for another. The control that matters is that the owner
+misspelling that passes for another. A job or a made-up name that is not in
+the lists passes. The control that matters is that the owner
 reviews the signed file in a pull request. The lists change only that way; there
 is no override, because a program could pass one too.
 """
@@ -29,6 +32,7 @@ from typing import Final
 
 __all__ = [
     "AGENT_IDENTITIES",
+    "NOT_A_PERSON",
     "PRODUCT_NAMES_PEOPLE_ALSO_HAVE",
     "UNDECOMPOSED_LETTERS",
     "agent_signer_problem",
@@ -38,6 +42,11 @@ __all__ = [
 def _listed(words: str) -> frozenset[str]:
     """Return the words of a space-separated list."""
     return frozenset(words.split())
+
+
+def _phrases(text: str) -> frozenset[str]:
+    """Return the phrases of a comma-separated list."""
+    return frozenset(" ".join(phrase.split()) for phrase in text.split(","))
 
 
 #: The cost of rule 3, kept in one place: AI products and model families whose
@@ -56,8 +65,8 @@ AGENT_IDENTITIES: Final[frozenset[str]] = PRODUCT_NAMES_PEOPLE_ALSO_HAVE | _list
     """
     agent ai21 aibot aider alibaba amazon amazon-q anthropic antigravity assistant
     autobot autopilot baichuan baidu bean-counter bytedance cartographer chatbot
-    chatglm chatgpt cibot codebot codeium codewhisperer codex cohere command-r
-    conductor copilot cursor databricks dbrx deepmind deepseek dependabot doubao
+    chatglm chatgpt cibot clawde codebot codeium codewhisperer codex codingbot cohere
+    command-r conductor copilot cursor databricks dbrx deepmind deepseek dependabot doubao
     exaone fable gaai gemini github-actions githubbot glm google gpt granite grok
     haiku huggingface hunyuan ibm imgbot internlm issue-remediator jamba klaude llama
     llm local maxwell-daemon mergebot microsoft minimax mistralai mixtral moonshot
@@ -79,6 +88,20 @@ _PLACEHOLDERS: Final = _listed(
     """
     admin anonymous dummy example fixture name nobody none null owner placeholder
     sample signer somebody tbd test todo unknown user
+    """
+)
+#: Whole names that are no person's, by their words without accents.
+NOT_A_PERSON: Final[frozenset[str]] = _phrases(
+    """
+    aa bb, abc def, branch protection, build server, change control, code owner,
+    code owners, continuous delivery, continuous deployment, continuous integration,
+    first last, firstname lastname, foo bar, git hub, git hub actions, git lab,
+    lab computer, lab manager, lab operator, large language, last first,
+    lastname firstname, lorem ipsum, machine learner, machine learning, merge queue,
+    mickey mouse, no one, not applicable, not available, not signed, pull request,
+    quality gate, release manager, repository management, root account, signed off,
+    staff hub, study operator, synthetic person, the computer, the lab, the operator,
+    the team, to be decided, to be determined, to be signed, virtual helper
     """
 )
 _STOCK_GIVEN_NAMES: Final = frozenset({"john", "jane"})
@@ -271,7 +294,8 @@ def _is_placeholder(words: list[str]) -> bool:
     stock = family == _STOCK_FAMILY_NAME and bool(
         _STOCK_GIVEN_NAMES.intersection(words)
     )
-    return stock or bool(_PLACEHOLDERS.intersection(words))
+    whole = " ".join(words) in NOT_A_PERSON
+    return stock or whole or bool(_PLACEHOLDERS.intersection(words))
 
 
 def _form_problem(signed_by: str, name: str, tokens: list[str]) -> str | None:
@@ -314,7 +338,7 @@ def agent_signer_problem(signed_by: str) -> str | None:
     )
     if problem is None and _is_placeholder(words):
         return (
-            f"signed_by {signed_by!r} is a placeholder; {_ONLY_OWNER}, so write "
-            "your own full name"
+            f"signed_by {signed_by!r} is a placeholder or no person; {_ONLY_OWNER}, so "
+            "write your own full name"
         )
     return problem

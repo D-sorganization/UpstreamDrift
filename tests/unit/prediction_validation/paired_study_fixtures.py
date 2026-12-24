@@ -84,6 +84,14 @@ NOISE = {
     "back_spin": 15.0,
 }
 HAND_SPEED_NOISE = 0.1
+#: The proposals of the committed draft, repeated so that the owner may change them.
+RANGES = {
+    "club_speed": {"lowest": 15.0, "highest": 60.0},
+    "ball_speed": {"lowest": 10.0, "highest": 90.0},
+    "launch_angle": {"lowest": -0.35, "highest": 0.9},
+    "back_spin": {"lowest": 50.0, "highest": 1000.0},
+}
+HAND_SPEED_RANGE = {"lowest": 2.0, "highest": 14.0}
 GOLFER = dict(zip(SUBJECT_PARAMETERS, (9.5, 4.0, 0.01), strict=True))
 SHAFTS = {
     "ref": "reference",
@@ -116,6 +124,11 @@ N_BLOCKS = 12
 SHOTS = 10
 SPARE = 2
 WARM_UP = 1
+#: True standard deviation of a null change between two visits of ``SHOTS`` shots.
+NULL_CHANGE_SD = {name: sd * (2 / SHOTS) ** 0.5 for name, sd in NOISE.items()}
+#: Noise ceiling of the fixture over that. An honest study of 12 repeat blocks exceeds
+#: it three times in a million.
+CEILING_MULTIPLE = 2.0
 EXPORT = b"forged launch-monitor export"
 EXPORT_SHA = hashlib.sha256(EXPORT).hexdigest()
 SETTINGS = CalibrationSettings(
@@ -214,6 +227,11 @@ def rules(golfers: tuple[str, ...] = ("G1",), signed: bool = True) -> PreRegistr
             "split_digest": None,
         },
         exclusions=exclusions,
+        plausible_ranges=RANGES,
+        kinematic_regression__feature_ranges={HAND_SPEED_FEATURE: HAND_SPEED_RANGE},
+        paired_study__max_noise_sd={
+            name: CEILING_MULTIPLE * sd for name, sd in NULL_CHANGE_SD.items()
+        },
         gates__min_yield=0.8,
         gates__baseline_test_family="bonferroni_across_quantities",
         paired_study__min_null_change_degrees_of_freedom=N_BLOCKS,

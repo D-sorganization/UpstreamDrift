@@ -50,6 +50,7 @@ __all__ = [
     "BENCH_RECORD_SCHEMA_NAME",
     "CONSISTENCY_TOLERANCE",
     "MIN_BENCH_REPEATS",
+    "PLAUSIBLE_BENCH_VALUES",
     "BenchConsistency",
     "BenchProcedure",
     "BenchProfile",
@@ -84,6 +85,17 @@ MAX_TIP_GAP_FRACTION: Final = 0.2
 LENGTH_MATCH_TOLERANCE: Final = 0.01
 #: The shaft is a small part of the vibrating mass, so its density matters less.
 DENSITY_MATCH_TOLERANCE: Final = 0.10
+
+#: What a golf shaft and its frequency test can be, in the units of the record. The
+#: bounds are wide and only catch another unit: grams, ounces, inches, centimetres,
+#: cycles per minute or pound-force square inches typed without conversion.
+PLAUSIBLE_BENCH_VALUES: Final[Mapping[str, tuple[float, float]]] = {
+    "length": (0.5, 1.5),
+    "mass": (0.02, 0.25),
+    "clamped_frequency": (0.5, 20.0),
+    "tip_mass_kg": (0.005, 1.0),
+    "stiffness": (0.05, 200.0),
+}
 
 _METRE: Final = "m"
 _KILOGRAM: Final = "kg"
@@ -397,6 +409,7 @@ class ShaftBenchRecord(ContractRecord):
             raise ContractError("measured must be true or false")
         if self.raw_data_sha256 is not None:
             require_sha256(self.raw_data_sha256, "raw_data_sha256")
+        self._check_plausible()
         self._check_geometry()
         if self.measured:
             self._check_measured()
@@ -450,6 +463,28 @@ class ShaftBenchRecord(ContractRecord):
                 else torsion.procedure
             ),
         }
+
+    def _check_plausible(self) -> None:
+        """Refuse a value that only another unit explains."""
+        test = self.clamped_frequency
+        values = [
+            ("length", self.length.value, _METRE),
+            ("mass", self.mass.value, _KILOGRAM),
+            ("clamped_frequency", test.frequency.value, _HERTZ),
+            ("tip_mass_kg", test.tip_mass_kg, _KILOGRAM),
+        ]
+        for profile in (self.bending_stiffness, self.torsional_stiffness):
+            if isinstance(profile, TorsionGauge):
+                values.append(("stiffness", profile.stiffness.value, _STIFFNESS))
+            else:
+                values += [("stiffness", s.value, _STIFFNESS) for s in profile.stations]
+        for name, value, unit in values:
+            low, high = PLAUSIBLE_BENCH_VALUES[name]
+            if not low <= value <= high:
+                raise ContractError(
+                    f"{name} {value:g} {unit} lies outside {low:g} to {high:g} {unit}, "
+                    "which no golf shaft does; check the unit"
+                )
 
     def _check_geometry(self) -> None:
         length = self.length.value

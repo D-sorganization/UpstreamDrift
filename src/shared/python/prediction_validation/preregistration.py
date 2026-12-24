@@ -27,6 +27,11 @@ from src.shared.python.prediction_validation.gate_statistics import (
 from src.shared.python.prediction_validation.measurement import (
     MIN_SHOTS_PER_CONDITION,
 )
+from src.shared.python.prediction_validation.plausible_values import (
+    PlausibleRange,
+    require_ceilings,
+    require_ranges,
+)
 from src.shared.python.prediction_validation.protocol import (
     CALIBRATION_SD,
     DECLARED_SD,
@@ -132,6 +137,7 @@ _REGISTERED_RUNGS: Final[frozenset[str]] = frozenset(
 _RATIONALE_GROUPS: Final[frozenset[str]] = frozenset(
     {
         "scored_quantities",
+        "plausible_ranges",
         "interval_level",
         "metrics",
         "baselines",
@@ -183,6 +189,8 @@ class KinematicRegressionRule(ContractRecord):
         features: Declared feature names.
         feature_units: Unit of every feature. This is the only place that states it;
             records in another unit are refused.
+        feature_ranges: Plausible range of every feature in that unit; a study file
+            with a value outside is refused.
         peak_prominence_fraction: Smallest prominence of a hand-speed peak, as a
             fraction of the largest speed, for the feature extraction to accept it.
     """
@@ -191,6 +199,7 @@ class KinematicRegressionRule(ContractRecord):
     fit_on: str
     features: tuple[str, ...]
     feature_units: Mapping[str, str] = field(hash=False)
+    feature_ranges: Mapping[str, PlausibleRange] = field(hash=False)
     peak_prominence_fraction: float
 
     def __post_init__(self) -> None:
@@ -208,6 +217,9 @@ class KinematicRegressionRule(ContractRecord):
             features=features,
             feature_units=require_unit_mapping(
                 self.feature_units, features, "feature_units"
+            ),
+            feature_ranges=require_ranges(
+                self.feature_ranges, features, "feature_ranges"
             ),
             peak_prominence_fraction=require_open_fraction(
                 self.peak_prominence_fraction, "peak_prominence_fraction"
@@ -301,10 +313,14 @@ class PairedStudyRules(ContractRecord):
         min_repeat_block_yield: Smallest share of the planned repeat blocks that must
             give a null change for a quantity. Below it the quantity is blocked, so
             that calm repeat blocks cannot be left out at will.
+        max_noise_sd: Noise ceiling by scored quantity: the largest admitted standard
+            deviation of a null change, in SI units. Every limit is a multiple of the
+            noise the calibration files show, so above this the quantity is blocked.
+            Null until the owner decides, and no document with a null is signed.
         max_feature_distance: How far the mean of a kinematic feature over one
             held-out visit may lie from the golfer's calibration mean, in standard
-            deviations of the golfer's calibration shots. Beyond it the regression baseline
-            says nothing, and the quantity is blocked.
+            deviations of the golfer's calibration shots, robustly estimated. Beyond it
+            the regression baseline says nothing, and the quantity is blocked.
         min_linearity_probe_sds: Smallest probe distance a study may use in the
             design check of the golfer fits.
         max_linearity_design_tolerance: Largest tolerance it may use there.
@@ -315,6 +331,7 @@ class PairedStudyRules(ContractRecord):
     noise_interval_rule: str
     min_scored_shots: int
     min_repeat_block_yield: float
+    max_noise_sd: Mapping[str, float | None] = field(hash=False)
     max_feature_distance: float
     min_linearity_probe_sds: float
     max_linearity_design_tolerance: float
@@ -341,6 +358,7 @@ class PairedStudyRules(ContractRecord):
             min_repeat_block_yield=require_yield(
                 self.min_repeat_block_yield, "min_repeat_block_yield"
             ),
+            max_noise_sd=require_ceilings(self.max_noise_sd, "max_noise_sd"),
             **{
                 name: require_positive(getattr(self, name), name)
                 for name in (
@@ -468,6 +486,8 @@ class PreRegistration(SignedRecord):
         protocol_id: Identifier of the protocol.
         status_note: What the owner should know before signing.
         scored_quantities: Measurable outcomes that will be scored.
+        plausible_ranges: Lowest and highest value of every scored quantity that a
+            study file may hold, in SI units.
         interval_level: Nominal level of the predictive intervals.
         metrics: Reported metrics, from :data:`METRICS`.
         baselines: Exactly :data:`BASELINES`.
@@ -489,6 +509,7 @@ class PreRegistration(SignedRecord):
     protocol_id: str
     status_note: str
     scored_quantities: tuple[str, ...]
+    plausible_ranges: Mapping[str, PlausibleRange]
     interval_level: float
     metrics: tuple[str, ...]
     baselines: tuple[str, ...]
@@ -523,12 +544,17 @@ class PreRegistration(SignedRecord):
         exclusions = tuple(self.exclusions)
         _require_unique_names([item.id for item in exclusions], "exclusion ids")
         _require_exact_keys(self.thresholds, quantities, "thresholds")
+        ceilings = self.paired_study.max_noise_sd
+        _require_exact_keys(ceilings, quantities, "paired_study.max_noise_sd")
         _require_exact_keys(self.rungs, _REGISTERED_RUNGS, "rungs")
         _require_exact_keys(self.rationale, _RATIONALE_GROUPS, "rationale")
         for group, sentence in self.rationale.items():
             require_text(sentence, f"rationale[{group!r}]")
         self._normalise(
             scored_quantities=quantities,
+            plausible_ranges=require_ranges(
+                self.plausible_ranges, quantities, "plausible_ranges"
+            ),
             interval_level=require_open_fraction(self.interval_level, "interval_level"),
             metrics=metrics,
             baselines=baselines,
@@ -576,6 +602,29 @@ class PreRegistration(SignedRecord):
             "paired_study": PairedStudyRules.from_dict(values["paired_study"]),
             "sign_off": SignOff.from_dict(values["sign_off"]),
         }
+
+    @property
+    def open_noise_ceilings(self) -> tuple[str, ...]:
+        """Quantities whose noise ceiling the owner has not decided, sorted."""
+        ceilings = self.paired_study.max_noise_sd
+        return tuple(name for name, value in ceilings.items() if value is None)
+
+    def _sign_off_problem(self) -> str | None:
+        """Also refuse a signature over an open noise ceiling."""
+        problem = super()._sign_off_problem()
+        if problem is None and self.sign_off.status is SignOffStatus.SIGNED:
+            return self.ceiling_problem()
+        return problem
+
+    def ceiling_problem(self) -> str | None:
+        """Return which noise ceilings are missing before signing, or ``None``."""
+        if not self.open_noise_ceilings:
+            return None
+        return (
+            "paired_study.max_noise_sd is null for "
+            f"{', '.join(self.open_noise_ceilings)}; decide every noise ceiling "
+            "before signing (step 3 of the paired study runbook)"
+        )
 
     def resolve(
         self,

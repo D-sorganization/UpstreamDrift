@@ -176,6 +176,21 @@ def test_the_summary_gives_what_the_lab_schedule_needs() -> None:
     text = "\n".join(design_summary(plan, rules()))
     assert "golfer G1: 26 blocks" in text
     assert "repeat blocks: 12" in text and "registered minimum 12" in text
-    assert "spare 0" in text and "one lost visit" in text
+    assert "; 0 may be lost" in text and "one lost visit" in text
     assert "not checked by the software" in text
     assert "share a golfer" not in text
+
+
+@pytest.mark.parametrize(
+    ("planned", "spare"),
+    # By the minimum of 12 alone 12 of 24 and 24 of 36 would be spare, but a yield of
+    # 0.8 needs 20 and 29 of them.
+    [(12, 0), (15, 3), (24, 4), (36, 7)],
+)
+def test_the_spare_repeat_blocks_respect_the_registered_yield(
+    planned: int, spare: int
+) -> None:
+    plan = draft_plan(described(repeat_blocks=planned), rules(), DIGESTS)
+    text = "\n".join(design_summary(plan, rules()))
+    assert f"; {spare} may be lost before a quantity is blocked" in text
+    assert ("one lost visit" in text) is (spare == 0)

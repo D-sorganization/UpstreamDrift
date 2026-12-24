@@ -10,6 +10,7 @@
     "protocol_id",
     "status_note",
     "scored_quantities",
+    "plausible_ranges",
     "interval_level",
     "metrics",
     "baselines",
@@ -39,6 +40,17 @@
       "uniqueItems": true,
       "items": {
         "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      }
+    },
+    "plausible_ranges": {
+      "type": "object",
+      "description": "Plausible range of every scored quantity in SI units; a study file with a value outside is refused. The loader checks that the keys equal scored_quantities.",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/plausibleRange"
       }
     },
     "interval_level": {
@@ -77,6 +89,7 @@
         "fit_on",
         "features",
         "feature_units",
+        "feature_ranges",
         "peak_prominence_fraction"
       ],
       "properties": {
@@ -105,6 +118,14 @@
             "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
           },
           "description": "Unit of every feature, stated here only; records in another unit are refused."
+        },
+        "feature_ranges": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/plausibleRange"
+          },
+          "description": "Plausible range of every feature in its registered unit; a study file with a value outside is refused."
         }
       }
     },
@@ -227,6 +248,7 @@
         "noise_interval_rule",
         "min_scored_shots",
         "min_repeat_block_yield",
+        "max_noise_sd",
         "max_feature_distance",
         "min_linearity_probe_sds",
         "max_linearity_design_tolerance"
@@ -253,10 +275,29 @@
           "maximum": 1,
           "description": "Share of the planned repeat blocks that must give a null change; below it the quantity is blocked."
         },
+        "max_noise_sd": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Largest admitted standard deviation of a null change by scored quantity, in SI units; above it the quantity is blocked. Null until the owner decides; a document with a null cannot be signed."
+        },
         "max_feature_distance": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Largest distance of a held-out visit's kinematics from the golfer's calibration swings, in standard deviations of those; beyond it the quantity is blocked."
+          "description": "Largest distance of a held-out visit's kinematics from the golfer's calibration swings, in robustly estimated standard deviations of those; beyond it the quantity is blocked."
         },
         "min_linearity_probe_sds": {
           "type": "number",
@@ -275,6 +316,7 @@
       "additionalProperties": false,
       "required": [
         "scored_quantities",
+        "plausible_ranges",
         "interval_level",
         "metrics",
         "baselines",
@@ -288,6 +330,9 @@
       ],
       "properties": {
         "scored_quantities": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "plausible_ranges": {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
         },
         "interval_level": {
@@ -371,6 +416,19 @@
       "type": "number",
       "exclusiveMinimum": 0,
       "exclusiveMaximum": 1
+    },
+    "plausibleRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lowest", "highest"],
+      "properties": {
+        "lowest": {
+          "type": "number"
+        },
+        "highest": {
+          "type": "number"
+        }
+      }
     },
     "threshold": {
       "type": "object",

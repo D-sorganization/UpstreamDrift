@@ -67,6 +67,13 @@ def test_a_filled_sheet_gives_the_record_with_the_digest_of_the_raw_data(
         ("length.procedure.repeats", "2.5", "whole number"),
         ("measured", "yes", "true or false"),
         ("length.procedure.repeats", "2", "repeats"),
+        ("length.value", "45", "length 45 m lies outside 0.5 to 1.5 m.*unit"),
+        ("length.value", "114.3", "length 114.3 m"),
+        ("mass.value", "65", "mass 65 kg"),
+        ("mass.value", "2.3", "mass 2.3 kg"),
+        ("clamped_frequency.frequency.value", "250", "clamped_frequency 250 Hz"),
+        ("clamped_frequency.tip_mass_kg", "205", "tip_mass_kg 205 kg"),
+        ("bending_stiffness.stations.0.value", "3400", "stiffness 3400 N"),
     ],
 )
 def test_a_bad_entry_is_refused(

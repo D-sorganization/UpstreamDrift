@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.comparability import (
@@ -11,9 +13,16 @@ from src.shared.python.prediction_validation.comparability import (
     ExclusionCode,
     count_by_code,
 )
+from src.shared.python.prediction_validation.noise_basis import (
+    RepeatBlockBasis,
+    repeat_block_table,
+)
 from src.shared.python.prediction_validation.preregistration import PairedStudyRules
 from src.shared.python.prediction_validation.repeat_blocks import NullChangeNoise
-from src.shared.python.prediction_validation.report import render_scorecard_markdown
+from src.shared.python.prediction_validation.report import (
+    regression_share,
+    render_scorecard_markdown,
+)
 from src.shared.python.prediction_validation.scorecard import Scorecard
 from src.shared.python.prediction_validation.sealing import (
     UnblindingRecord,
@@ -27,7 +36,10 @@ from src.shared.python.prediction_validation.vocabulary import (
     ScorecardVerdict,
 )
 
-__all__ = ["ReportFacts", "render_study_report"]
+__all__ = ["WEAK_SHARE", "ReportFacts", "baseline_sentence", "render_study_report"]
+
+#: A regression that explains less of the measured changes than this counts as nothing.
+WEAK_SHARE: Final = 0.1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,6 +53,7 @@ class ReportFacts:
             without a reading.
         noise: Noise of a measured change by scored quantity.
         lost_repeat_blocks: Repeat blocks without a null change, by quantity.
+        repeat_blocks: Null change and excluded shots of every repeat block.
         rules: Registered rules of the paired study.
         probe_sds: Probe distance the design check of the golfer fits used.
         design_tolerance: Tolerance it used.
@@ -52,6 +65,7 @@ class ReportFacts:
     failed_openings: int
     noise: Mapping[str, NullChangeNoise]
     lost_repeat_blocks: Sequence[LostRepeatBlock]
+    repeat_blocks: Sequence[RepeatBlockBasis]
     rules: PairedStudyRules
     probe_sds: float
     design_tolerance: float
@@ -101,9 +115,65 @@ def _lost_section(facts: ReportFacts) -> list[str]:
     ]
 
 
-def _noise_section(
-    noise: Mapping[str, NullChangeNoise], scorecard: Scorecard
-) -> list[str]:
+def _basis_section(facts: ReportFacts, scorecard: Scorecard) -> list[str]:
+    """Show the null change of every repeat block and the shots its visits lost.
+
+    The counts are no result and are always shown. The null changes of a blocked
+    quantity are not.
+    """
+    refused = scorecard.verdict is ScorecardVerdict.BLOCKED
+    names = {item.quantity for item in facts.repeat_blocks}
+    hidden = frozenset(names if refused else scorecard.quantity_blockers)
+    return [
+        "### Null Change of Every Repeat Block",
+        "",
+        "In brackets: the excluded shots of the first and of the second visit. One "
+        "null change far larger than the others, or exclusions in every block, can be "
+        "why the noise is large, and every limit is a multiple of it. Software cannot "
+        "tell whether an entry is wrong or a reason was invented.",
+        "",
+        *repeat_block_table(facts.repeat_blocks, hidden),
+    ]
+
+
+def baseline_sentence(quantity: str, share: float | None) -> str:
+    """Say in words how much it means to beat the regression baseline.
+
+    The rule is fixed: ``share`` is the part of the squared measured changes of the
+    scored pairs that the regression explains, and below :data:`WEAK_SHARE` it counts
+    as nothing. This informs the reader and is not a gate.
+
+    Args:
+        quantity: Scored quantity.
+        share: Result of :func:`~.report.regression_share`.
+    """
+    if share is None or share < WEAK_SHARE:
+        return (
+            f"{quantity}: the regression explains less than {WEAK_SHARE:.0%} of the "
+            "measured changes. Beating it means no more than beating no change."
+        )
+    return f"{quantity}: the regression explains {share:.0%} of the measured changes."
+
+
+def _baseline_section(scorecard: Scorecard) -> list[str]:
+    """Judge the regression baseline of every scored quantity in words."""
+    lines = [
+        f"- {baseline_sentence(item.quantity, regression_share(item.metrics))}"
+        for item in scorecard.quantities
+        if item.metrics is not None
+    ]
+    return [
+        "## Strength of the Kinematic Regression",
+        "",
+        "One minus the squared error of the regression over that of no change, on the "
+        "scored pairs. This is information and not a gate. A weak regression can be a "
+        "fact about the swing or a kinematics file with rows in the wrong place.",
+        "",
+        *(lines or ["Not reported, because nothing was scored."]),
+    ]
+
+
+def _noise_section(facts: ReportFacts, scorecard: Scorecard, shots: int) -> list[str]:
     """Return the noise of each scored quantity with the between-block diagnostic.
 
     A blocked quantity, and every quantity of a blocked scorecard, has no number.
@@ -114,15 +184,17 @@ def _noise_section(
             "",
             "Not reported, because scoring was refused.",
         ]
+    ceilings, change = facts.rules.max_noise_sd, math.sqrt(2.0 / shots)
     rows = [
         f"- {name}: {item.repeatability_sd:.4g} {SCORED_QUANTITIES[name]} per shot, "
-        f"{item.degrees_of_freedom} degrees of freedom, ratio "
+        f"{change * item.repeatability_sd:.4g} for a null change (registered ceiling "
+        f"{ceilings[name]:g}), {item.degrees_of_freedom} degrees of freedom, ratio "
         + (
             "not available"
             if item.between_block_ratio is None
             else f"{item.between_block_ratio:.2f}"
         )
-        for name, item in noise.items()
+        for name, item in facts.noise.items()
         if name not in scorecard.quantity_blockers
     ]
     rows += [f"- {name}: blocked, no number" for name in scorecard.quantity_blockers]
@@ -192,9 +264,13 @@ def render_study_report(
         f"{rules.max_feature_distance:g} standard deviations from the golfer's "
         "calibration swings",
         "",
-        *_noise_section(facts.noise, scorecard),
+        *_noise_section(facts, scorecard, plan.scored_shots_per_shaft),
+        "",
+        *_basis_section(facts, scorecard),
         "",
         *_lost_section(facts),
+        "",
+        *_baseline_section(scorecard),
         "",
         "## Excluded Pairs",
         "",

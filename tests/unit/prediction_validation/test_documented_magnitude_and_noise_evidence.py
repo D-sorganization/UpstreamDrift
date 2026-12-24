@@ -67,6 +67,7 @@ from tests.unit.prediction_validation.gate_simulation_fixtures import (
     REFERENCE_STUDIES,
     REPEAT_BLOCKS,
     REPEAT_SHOTS,
+    ROUNDING,
     SEED,
     SHAFTS,
     SHOTS,
@@ -76,23 +77,21 @@ from tests.unit.prediction_validation.gate_simulation_fixtures import (
     Model,
     Noise,
     Z,
+    accuracy_and_coverage,
     band,
+    check_rate,
     exact_magnitude_power,
     judge,
     lower_limits,
     measure,
     older_rule,
+    rate_tolerance,
     rates,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.slow]
 
 logger = logging.getLogger(__name__)
-
-#: Two-sided tail of the Monte-Carlo tolerance.
-_TEST_TAIL: Final = 1e-4
-#: Rates are printed in tenths of a percent.
-_ROUNDING: Final = 0.0005
 
 # --- Documented numbers, in percent unless stated ---------------------------
 
@@ -365,23 +364,6 @@ TWO_SHAFTS: Final[Mapping[tuple[tuple[float, float], tuple[float, float]], float
 }
 
 
-def _tolerance(rate: float, *, documented: bool = True) -> float:
-    """Return the allowed distance of a recomputed from a documented rate.
-
-    With ``documented`` false the rate is a theoretical one without own error.
-    """
-    # One study at least, so that a documented 0 does not demand exactly 0.
-    spread = max(rate * (1.0 - rate), 1.0 / STUDIES)
-    runs = 1.0 / STUDIES + (1.0 / REFERENCE_STUDIES if documented else 0.0)
-    error = float(norm.isf(_TEST_TAIL / 2.0)) * math.sqrt(spread * runs)
-    return error + (_ROUNDING if documented else 0.0)
-
-
-def _check(found: float, percent: float, what: object) -> None:
-    logger.info("%s: %.2f %% (documented %.1f %%)", what, 100 * found, percent)
-    assert abs(found - percent / 100) <= _tolerance(percent / 100), what
-
-
 # --- The simulation is the scoring code -------------------------------------
 
 
@@ -495,10 +477,10 @@ def test_pass_rates_before_and_after_the_doubled_comparison(
     proposed = PROPOSED_GRID[confidence][fraction]
     for column, d in enumerate(CHANGES):
         found = rates(Model(d, fraction), TODAY, confidence)
-        _check(found["without_doubled"], before[column], ("before", fraction, d))
-        _check(found["all"], after[column], ("after", fraction, d))
+        check_rate(found["without_doubled"], before[column], ("before", fraction, d))
+        check_rate(found["all"], after[column], ("after", fraction, d))
         found = rates(Model(d, fraction), PROPOSED, confidence)
-        _check(found["all"], proposed[column], ("proposed", fraction, d))
+        check_rate(found["all"], proposed[column], ("proposed", fraction, d))
 
 
 @pytest.mark.parametrize("confidence", [BONFERRONI, CONFIDENCE])
@@ -515,7 +497,7 @@ def test_both_comparisons_pass_at_the_exact_rate(
         doubled = (2.0 * fraction * d - measured) ** 2 - error**2
         passed &= lower_limits(doubled, confidence) > 0.0
         exact = exact_magnitude_power(d, fraction, confidence)
-        allowed = _tolerance(exact, documented=False)
+        allowed = rate_tolerance(exact, documented=False)
         assert abs(float(passed.mean()) - exact) <= allowed, d
 
 
@@ -535,8 +517,8 @@ def test_an_offset_between_blocks_inflates_only_the_older_estimate(
         (2.0, 4.0, 6.0), older_rates, with_doubled, strict=True
     ):
         found = rates(Model(d, 0.5), older)
-        _check(found["without_doubled"], percent, ("older", drift, d))
-        _check(found["all"], both, ("older and doubled", drift, d))
+        check_rate(found["without_doubled"], percent, ("older", drift, d))
+        check_rate(found["all"], both, ("older and doubled", drift, d))
 
 
 def test_half_the_effect_with_null_change_noise() -> None:
@@ -547,7 +529,7 @@ def test_half_the_effect_with_null_change_noise() -> None:
     assert exact == pytest.approx(NULL_CHANGE_RATIO, abs=0.0005)
     for d, percent in zip((2.0, 4.0, 6.0), NULL_CHANGE_HALF_EFFECT, strict=True):
         found = rates(Model(d, 0.5))
-        _check(found["without_doubled"], percent, d)
+        check_rate(found["without_doubled"], percent, d)
         assert found["all"] == 0.0
 
 
@@ -580,7 +562,7 @@ def test_coverage_of_a_stated_ninety_percent_interval(degrees: int) -> None:
         (student_t_width_factor(LEVEL, degrees), LEVEL),
     ):
         covered = float((error <= Z * factor * sd).mean())
-        assert abs(covered - exact) <= _tolerance(exact, documented=False)
+        assert abs(covered - exact) <= rate_tolerance(exact, documented=False)
 
 
 def order_effect(
@@ -615,7 +597,7 @@ def test_a_known_zero_mean_keeps_an_order_effect_in_the_noise(
     ratio, coverage = order_effect(effect, golfers, known_zero=known_zero)
     documented_ratio, percent = ORDER_EFFECT[case]
     assert ratio == pytest.approx(documented_ratio, abs=0.01)
-    _check(coverage, percent, case)
+    check_rate(coverage, percent, case)
 
 
 # --- Job 3: before signing --------------------------------------------------
@@ -627,38 +609,22 @@ def test_power_of_a_perfect_model(confidence: float, repeat_blocks: int) -> None
     noise = Noise(repeat_blocks)
     same, opposite = POWER[confidence, repeat_blocks]
     for d, percent, other in zip(POWER_CHANGES, same, opposite, strict=True):
-        _check(rates(Model(d), noise, confidence)["all"], percent, d)
-        _check(rates(Model((d, -d)), noise, confidence)["all"], other, (d, -d))
+        check_rate(rates(Model(d), noise, confidence)["all"], percent, d)
+        check_rate(rates(Model((d, -d)), noise, confidence)["all"], other, (d, -d))
 
 
 @pytest.mark.parametrize("repeat_blocks", sorted(CEILING))
 def test_the_noise_estimate_limits_the_pass_rate(repeat_blocks: int) -> None:
     found = rates(Model(8.0), Noise(repeat_blocks))["all"]
-    _check(found, CEILING[repeat_blocks], repeat_blocks)
-
-
-def _accuracy_and_coverage(
-    rng: np.random.Generator, squares: FloatArray, offset: float, quantities: int
-) -> float:
-    """Return the pass rate of the two gates that depend on the noise estimate.
-
-    ``squares`` are the squared null changes behind each study's estimate.
-    """
-    sd = np.sqrt(squares.mean(axis=1))
-    half = Z * student_t_width_factor(LEVEL, squares.shape[1]) * sd
-    error = np.abs(measure(rng, len(sd), offset))
-    covered = (error <= half[:, None, None]).sum(axis=(1, 2))
-    low, high = band(quantities)
-    accurate = np.sqrt((error**2).mean(axis=(1, 2))) <= MULTIPLIER * sd
-    return float((accurate & (covered >= low) & (covered <= high)).mean())
+    check_rate(found, CEILING[repeat_blocks], repeat_blocks)
 
 
 @pytest.mark.parametrize("quantities", sorted(CEILING_BY_QUANTITIES))
 def test_fewer_registered_quantities_lower_the_ceiling_of_each(quantities: int) -> None:
     rng = np.random.default_rng([SEED, 9])
     squares = rng.normal(size=(STUDIES, REPEAT_BLOCKS)) ** 2
-    found = _accuracy_and_coverage(rng, squares, 0.0, quantities)
-    _check(found, CEILING_BY_QUANTITIES[quantities], quantities)
+    found = accuracy_and_coverage(rng, squares, 0.0, quantities)
+    check_rate(found, CEILING_BY_QUANTITIES[quantities], quantities)
 
 
 @pytest.mark.parametrize(
@@ -678,7 +644,7 @@ def test_the_chance_that_all_seven_quantities_pass(
     one = rates(Model(change), Noise(repeat_blocks), confidence)["all"]
     n = len(QUANTITIES)
     # The tolerance of one rate, carried through the power.
-    allowed = n * one ** (n - 1) * _tolerance(one) + _ROUNDING
+    allowed = n * one ** (n - 1) * rate_tolerance(one) + ROUNDING
     assert abs(one**n - documented / 100) <= allowed, (change, confidence)
 
 
@@ -694,8 +660,8 @@ def test_what_leaving_out_calm_repeat_blocks_can_do(key: tuple[int, int]) -> Non
     logger.info("%s: noise ratio %.4f (documented %.3f)", key, found, ratio)
     assert found == pytest.approx(ratio, abs=0.004)
     for given, percent in ((squares, honest), (noisiest, selected)):
-        rate = _accuracy_and_coverage(rng, given, SELECTION_OFFSET, len(QUANTITIES))
-        _check(rate, percent, (key, given.shape[1]))
+        rate = accuracy_and_coverage(rng, given, SELECTION_OFFSET, len(QUANTITIES))
+        check_rate(rate, percent, (key, given.shape[1]))
 
 
 @pytest.mark.parametrize("key", sorted(SMALLEST_CHANGE))
@@ -704,7 +670,7 @@ def test_the_planning_rule(key: tuple[float, int, int, float]) -> None:
     confidence, repeat_blocks, together, target = key
     noise, documented = Noise(repeat_blocks), SMALLEST_CHANGE[key]
     needed = target ** (1.0 / together)
-    allowed = _tolerance(needed, documented=False)
+    allowed = rate_tolerance(needed, documented=False)
     if documented is None:
         ceiling = rates(Model(8.0), noise, confidence)["all"]
         assert ceiling < needed - allowed
@@ -719,7 +685,7 @@ def test_the_planning_rule(key: tuple[float, int, int, float]) -> None:
 @pytest.mark.parametrize("name", sorted(FALSE_PASS_MODELS))
 def test_false_pass_rates(name: str, confidence: float) -> None:
     found = rates(FALSE_PASS_MODELS[name], PROPOSED, confidence)
-    _check(found["all"], FALSE_PASS[confidence][name], name)
+    check_rate(found["all"], FALSE_PASS[confidence][name], name)
 
 
 @pytest.mark.parametrize("confidence", [BONFERRONI, CONFIDENCE])
@@ -731,7 +697,7 @@ def test_a_model_no_better_than_a_reference_passes_at_the_test_level(
 ) -> None:
     level = (1.0 - confidence) / 2.0
     found = rates(Model(1.0, fraction), PROPOSED, confidence)[comparison]
-    assert abs(found - level) <= _tolerance(level, documented=False)
+    assert abs(found - level) <= rate_tolerance(level, documented=False)
 
 
 def seven_quantities(null: Model, confidence: float) -> dict[str, float]:
@@ -754,7 +720,7 @@ def test_all_must_pass_needs_no_division_but_single_promotion_does() -> None:
     null = Model(1.0, 2.0)
     level = (1.0 - CONFIDENCE) / 2.0
     undivided = seven_quantities(null, CONFIDENCE)
-    allowed = _tolerance(level, documented=False)
+    allowed = rate_tolerance(level, documented=False)
     assert undivided["all_pass_one_null_at_most"] <= level + allowed
     assert undivided["all_pass_one_null"] <= undivided["all_pass_one_null_at_most"]
     assert undivided["any_pass_all_null"] > 5 * level
@@ -772,7 +738,7 @@ def test_all_must_pass_needs_no_division_but_single_promotion_does() -> None:
 def test_coverage_and_sharpness_by_interval_width(width: float) -> None:
     coverage, sharpness = WIDTHS[width]
     found = rates(Model(4.0, width=width))
-    _check(found["coverage"], coverage, width)
+    check_rate(found["coverage"], coverage, width)
     assert found["sharpness"] == sharpness
 
 
@@ -782,4 +748,4 @@ def test_the_gates_judge_the_common_size_not_each_shaft(
 ) -> None:
     truth, predicted = case
     found = rates(Model(truth, 0.0, shift=predicted))
-    _check(found["all"], TWO_SHAFTS[case], case)
+    check_rate(found["all"], TWO_SHAFTS[case], case)

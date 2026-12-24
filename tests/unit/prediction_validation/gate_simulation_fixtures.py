@@ -10,6 +10,7 @@ decides every gate as the scoring functions do.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from functools import cache
@@ -29,6 +30,8 @@ from src.shared.python.prediction_validation.gate_statistics import (
     family_wise_confidence,
     student_t_width_factor,
 )
+
+logger = logging.getLogger(__name__)
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
@@ -69,6 +72,11 @@ Z: Final = float(norm.isf((1.0 - LEVEL) / 2.0))
 #: Standard deviation of a block's mean change and of the study's mean change.
 _BLOCK_SD: Final = math.sqrt((1.0 + CORRELATION) / 2.0)
 _MEAN_SD: Final = _BLOCK_SD / math.sqrt(BLOCKS)
+
+#: Two-sided tail of the Monte-Carlo tolerance.
+_TEST_TAIL: Final = 1e-4
+#: Rates are printed in tenths of a percent.
+ROUNDING: Final = 0.0005
 
 
 @dataclass(frozen=True)
@@ -247,3 +255,56 @@ def exact_magnitude_power(d: float, fraction: float, confidence: float) -> float
     limit = freedom * (0.5 * prediction / (quantile * _MEAN_SD)) ** 2
     end = min(limit, float(chi2.isf(1e-12, freedom)))
     return float(integrate.quad(given, 0.0, end, limit=200)[0])
+
+
+def rate_tolerance(rate: float, *, documented: bool = True) -> float:
+    """Return the allowed distance of a recomputed from a documented rate.
+
+    With ``documented`` false the rate is a theoretical one without own error.
+    """
+    # One study at least, so that a documented 0 does not demand exactly 0.
+    spread = max(rate * (1.0 - rate), 1.0 / STUDIES)
+    runs = 1.0 / STUDIES + (1.0 / REFERENCE_STUDIES if documented else 0.0)
+    error = float(norm.isf(_TEST_TAIL / 2.0)) * math.sqrt(spread * runs)
+    return error + (ROUNDING if documented else 0.0)
+
+
+def check_rate(found: float, percent: float, what: object) -> None:
+    logger.info("%s: %.2f %% (documented %.1f %%)", what, 100 * found, percent)
+    assert abs(found - percent / 100) <= rate_tolerance(percent / 100), what
+
+
+def gates_on_noise(
+    rng: np.random.Generator,
+    sd: FloatArray,
+    degrees: int,
+    offset: float,
+    quantities: int = len(QUANTITIES),
+) -> BoolArray:
+    """Return which studies pass the two gates that depend on the noise estimate.
+
+    Args:
+        rng: Source of the measured changes.
+        sd: Estimated over true noise of each study.
+        degrees: Degrees of freedom of the estimate.
+        offset: Error of the model on both shafts, in noise SDs.
+        quantities: Registered quantities, which share the error of the coverage gate.
+    """
+    half = Z * student_t_width_factor(LEVEL, degrees) * sd
+    error = np.abs(measure(rng, len(sd), offset))
+    covered = (error <= half[:, None, None]).sum(axis=(1, 2))
+    low, high = band(quantities)
+    accurate = np.sqrt((error**2).mean(axis=(1, 2))) <= MULTIPLIER * sd
+    return np.asarray(accurate & (covered >= low) & (covered <= high))
+
+
+def accuracy_and_coverage(
+    rng: np.random.Generator, squares: FloatArray, offset: float, quantities: int
+) -> float:
+    """Return the pass rate of these two gates.
+
+    ``squares`` are the squared null changes behind each study's estimate.
+    """
+    sd = np.sqrt(squares.mean(axis=1))
+    degrees = squares.shape[1]
+    return float(gates_on_noise(rng, sd, degrees, offset, quantities).mean())

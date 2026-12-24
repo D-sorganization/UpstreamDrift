@@ -25,7 +25,10 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
-from src.shared.python.prediction_validation.log_lock import exclusive_log
+from src.shared.python.prediction_validation.log_lock import (
+    HeldLock,
+    exclusive_log,
+)
 from src.shared.python.prediction_validation.open_data.rung2_records import (
     WHOLE_SWING_RULES,
 )
@@ -121,11 +124,11 @@ def record_reading(directory: Path, reading: Reading) -> int:
         OSError: If the log cannot be written; the old one is then intact.
     """
     path = directory / READING_LOG_NAME
-    with exclusive_log(path):
-        return _add_reading(path, reading)
+    with exclusive_log(path) as held:
+        return _add_reading(path, reading, held)
 
 
-def _add_reading(path: Path, reading: Reading) -> int:
+def _add_reading(path: Path, reading: Reading, held: HeldLock) -> int:
     earlier = _earlier(path)
     others = sum(item != reading for item in earlier)
     if reading not in earlier:
@@ -136,5 +139,10 @@ def _add_reading(path: Path, reading: Reading) -> int:
             json.dumps(log.to_dict(), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        try:
+            held.require_held()
+        except ScoringRefusedError:
+            staged.unlink()
+            raise
         staged.replace(path)
     return others
