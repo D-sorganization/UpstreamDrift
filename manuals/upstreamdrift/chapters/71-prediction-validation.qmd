@@ -237,6 +237,17 @@ shots minus the mean prediction over the reference-shaft shots of the same block
 fit is sealed before the held-out data is read, and it is computed again from the
 calibration shots when the seal is checked.
 
+Every registered feature carries a registered unit (`feature_units` in the
+pre-registration: m/s, rad or s for the draft features). The records must state the
+unit of every feature they carry (`kinematic_units`), and records in another unit
+are refused by name, so a silent unit slip cannot reach the regression. A held-out
+visit whose mean kinematics lie further from the golfer's calibration mean than the
+registered distance (`max_feature_distance`, draft: 8 standard deviations of the
+calibration shots) has no regression baseline: the quantity is blocked, naming the
+block, the shaft and the feature. The distance limits extrapolation; it does not
+make a visit inside the limit correct. The report prints the regression's own skill
+against the measured change.
+
 ## Scoring
 
 `scoring.py` and `scorecard.py` compare the model change $p_i$ with the measured
@@ -451,7 +462,10 @@ the sign-off block. A signed document must pin that digest, so any later edit
 invalidates the signature. It is currently an unsigned draft whose values are
 proposals. Only the repository owner may sign it. The signer check refuses names of
 agents, bots, vendors, products and models, names that mix alphabets, and a signing
-date in the future. A name in a file cannot prove who typed it.
+date in the future. It also requires a full name of two or more words in plain Latin
+letters, without digits or a title and without a word that names software, a role,
+an AI product or a placeholder. The check is a guard against accidents and says so:
+a name in a file cannot prove who typed it.
 
 The owner decides at signing, among other values: the promotion rule together with
 the test family (three of the four combinations are accepted), 12 or 24 degrees of
@@ -503,6 +517,19 @@ commands are in the runbook (see References).
    log, and only then calls the loader of the held-out data. It logs the reading and
    builds the scorecard.
 
+Every entry point that can lead to a tier, a promotion or a rendered page accepts
+the exact library types only and rebuilds each record from its document form before
+use, so an object altered inside the process (a shadowed digest, an always-equal
+subclass) does not reach a verdict. What code in the same process can still do is
+replace the library itself; the claim is therefore checked by recomputing it from
+the study files. `ud-sim predict study verify` does that and writes nothing. The
+seal and the scorecard name the digest of the readiness-ledger rules they were
+judged against, and another ledger is refused. Every change of both logs is made
+under an exclusive lock file, so simultaneous scorings do not lose a log entry.
+The design-check settings a study used are printed in its report, and settings
+looser than the registered limits (a probe nearer than the registered distance, or
+a tolerance above the registered maximum) are refused.
+
 **Seal.** The seal pins the study, the digests of the plan, the pre-registration, the
 software-rung self-check, the data manifest, the calibration shots, the conditions,
 the settings and every receipt, the plant identity, the software versions, the
@@ -550,6 +577,15 @@ $$\sigma_q^2 = \frac{1}{R} \sum_{r=1}^{R}
 What the shots of a block share cancels, as it does in a scored change, and drift
 inside a block counts as noise. The report also gives the ratio of a between-block
 estimate to this one, as a diagnostic that no gate uses.
+
+A quantity that loses too many repeat blocks is blocked: the usable blocks must
+reach the registered yield (`min_repeat_block_yield`, draft: 0.8 of the planned
+repeat blocks), and the report lists every lost block with its recorded reason.
+Dropping the calmest blocks before the seal would otherwise inflate the noise
+estimate and loosen every noise-based gate. Selection inside the floor is limited,
+not closed: in the seeded simulation, a model off by 1.5 noise standard deviations
+passes the accuracy and coverage gates in 56.3 % of studies where the unselected
+share is 36.3 %, and a seeded test binds those numbers.
 
 This driver has been run only on forged provenance drawn from the manufactured plant,
 with a test ledger. No plant can be sealed for a physical study today: the

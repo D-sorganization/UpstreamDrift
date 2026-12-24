@@ -222,13 +222,21 @@ Its values are proposals. No agent may sign it.
    seven must pass. A quantity that your instrument derives instead of observing
    (often carry) is never scored, so promotion is then impossible unless you remove
    it before signing.
-2. The interval level, baselines, ridge penalty and regression features.
+2. The interval level, baselines, ridge penalty and regression features, with the
+   registered unit of every feature (`feature_units`). Records must state the unit
+   of every feature they carry; another unit is refused by name. A held-out visit
+   further than the registered feature distance (draft: 8 standard deviations of
+   the calibration shots from the calibration mean) has no regression baseline and
+   blocks its quantity.
 3. The threshold rule and the gates, with the derived comparison
    `doubled_prediction`.
 4. The minimum units and clusters for each rung, and the paired study minimums
    (12 degrees of freedom of the noise from repeat blocks, 10 scored shots per shaft
-   visit). A repeat block is a calibration block with two visits to the reference
-   shaft.
+   visit, a repeat-block yield of at least 0.8 of the planned blocks, and the
+   design-check limits: a linearity probe at least 2 standard deviations out and a
+   design tolerance of at most 0.25). A repeat block is a calibration block with two
+   visits to the reference shaft. A quantity that loses too many repeat blocks is
+   blocked, and the report lists every lost block with its recorded reason.
 5. The split rules. The paired study holds out whole shafts, and its
    `split_digest` is empty: compute it with `paired_split(golfers,
 shafts).split_digest` and enter it before signing.
@@ -310,8 +318,16 @@ non-synthetic data becomes possible; signing alone promotes nothing.
 
 The signer check refuses names of agents, bots, vendors, products and models, also
 with digits, run together, spaced out or with zero-width characters, and names that
-mix alphabets. It refuses a signing date in the future. "Claude" and "Jules" are
-refused even as given names, so such a person signs with an initial or a login.
+mix alphabets. It requires a full name of two or more words in plain Latin letters,
+without digits or a title and without a word that names software, a role, an AI
+product or a placeholder; it is a guard against accidents, not proof of identity.
+It refuses a signing date in the future. "Claude" and "Jules" are refused even as
+given names, so such a person signs with an initial or a login.
+
+A study claim is checked by recomputing it from the study files:
+`ud-sim predict study verify` writes nothing. The seal and the scorecard name the
+digest of the readiness-ledger rules they were judged against, and another ledger
+is refused.
 
 ## Getting the Open Dataset
 

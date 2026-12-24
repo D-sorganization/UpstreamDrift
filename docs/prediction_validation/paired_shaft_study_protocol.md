@@ -116,6 +116,8 @@ plan against the pre-registration checks every minimum.
 | Clusters (scored blocks, one golfer)        | 12      |
 | Degrees of freedom of the noise             | 12      |
 | Scored shots per shaft visit, after warm-up | 10      |
+| Usable repeat blocks, of those planned      | 0.8     |
+| Held-out feature distance, in SD            | 8       |
 
 The draft registers blocks as clusters, which fits one golfer. A study of several
 golfers needs a pre-registration with subjects as clusters.
@@ -127,7 +129,11 @@ both visits, measured by the same instrument in one epoch, gives one degree of
 freedom.
 
 - Plan spare repeat blocks. In a study with exactly the minimum, one lost visit
-  stops the seal.
+  stops the seal. A quantity whose usable repeat blocks fall below the registered
+  yield (draft: 0.8 of those planned) is blocked, and the report lists every lost
+  block with its recorded reason, so dropping the calmest blocks before the seal
+  cannot quietly loosen the noise-based gates. Selection inside the floor remains
+  possible and is stated in the manual chapter.
 - Space the two reference visits like the visits of a scored block.
 - Use the orders reference-reference-other, other-reference-reference and
   reference-other-reference equally often.
@@ -161,7 +167,16 @@ stricter.
 Calibration shots must leave at least 30 pooled degrees of freedom for each
 quantity (31 shots at a single condition): the study estimates its fit weights
 from the data. With estimated noise, a calibration design close to the tolerance of
-the design check is accepted for some studies only, so leave a margin.
+the design check is accepted for some studies only, so leave a margin. The design
+check settings are registered limits (draft: a linearity probe at least 2 standard
+deviations out, a design tolerance of at most 0.25); looser settings are refused,
+and the settings a study used are printed in its report.
+
+Held-out kinematics carry their unit. The unit of every registered feature is
+registered in the pre-registration, the records state the unit of every feature
+they carry, and another unit is refused by name. A held-out visit further than the
+registered distance (draft: 8 standard deviations of the calibration shots) from
+the golfer's calibration mean has no regression baseline and blocks its quantity.
 
 ## Session Procedure
 

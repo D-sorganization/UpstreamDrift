@@ -110,12 +110,20 @@ decisions and their reasons are:
 
 The two baselines are `no_change`, which predicts zero, and
 `kinematic_regression`, a ridge regression on declared kinematic features fitted
-on calibration units only.
+on calibration units only. Every declared feature carries a registered unit in
+the pre-registration, and the records must state the unit of every feature they
+carry; records in another unit are refused. On the paired-study rung a held-out
+visit further than the registered feature distance from the golfer's calibration
+mean has no regression baseline, and its quantity is blocked.
 
 For each quantity the scorecard records these gates: minimum units, minimum
 clusters, minimum yield of the planned targets, accuracy against a pre-registered
 multiple of measurement repeatability, improvement over each baseline, interval
-coverage and interval sharpness. A cluster is the unit of independent observation:
+coverage and interval sharpness. On the paired-study rung the noise comes from
+the null changes of usable repeat blocks, so a registered minimum yield of those
+blocks gates each quantity as well: below the floor the quantity is blocked, and
+the report lists every lost block with its recorded reason. Selection inside the
+floor is limited, not closed, and the manual chapter states by how much. A cluster is the unit of independent observation:
 the subject in multi-subject data, and the randomised block in a single-golfer
 paired study. The verdict is `passed`, `failed`, `blocked` or `insufficient_data`.
 A blocked result carries reasons and no metrics. A failed result carries its
@@ -148,6 +156,15 @@ have informed it. The seal, not the plan, pins the raw data digests, because the
 plan is signed before any data exists. The limit is that software cannot detect
 consistently invented records, data opened outside the tool or a deleted log.
 
+Entry points that can lead to a tier, a promotion or a rendered page accept the
+exact library types only and rebuild each record from its document form, so an
+object altered inside the process cannot reach a verdict. Code in the same
+process can still replace the library, so a claim is checked by recomputing it
+from the study files (`ud-sim predict study verify`, which writes nothing). The
+seal and the scorecard name the digest of the readiness-ledger rules they were
+judged against, and another ledger is refused. Both logs are changed only under
+an exclusive lock file, so simultaneous scorings do not lose a log entry.
+
 ### Pre-Registration and Split Discipline
 
 The pre-registration states the scored quantities, metrics, baselines, split,
@@ -157,7 +174,10 @@ not match its body is rejected. Splits are seeded and hash-ordered, within
 subject or by subject, or declared by a design that holds out whole conditions, in
 which case the pre-registration pins the split digest. A split leak, including
 duplicate content across roles, is refused, and calibration refuses held-out
-measurements. A signer named as an agent or a bot is refused.
+measurements. A signer named as an agent or a bot is refused. The signer check
+requires a full name of two or more words in plain Latin letters, without digits
+or a title and without a word that names software, a role, an AI product or a
+placeholder; it guards against accidents and proves nothing about who typed it.
 
 A non-synthetic rung is blocked without a signed, matching pin. The synthetic
 rung may be scored unsigned and is always labelled synthetic.
