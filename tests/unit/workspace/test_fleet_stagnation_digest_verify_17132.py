@@ -298,3 +298,67 @@ def test_verdict_row_with_nulled_timestamp_is_detected():
     forged["summary"]["healthy"] += 1
     problems = verify_digest(forged)
     assert any("issue:#1" in p and "timestamp" in p for p in problems)
+
+
+def test_signals_not_a_list_is_detected():
+    forged = genuine_digest()
+    forged["signals"] = {r["subject_id"]: r for r in forged["signals"]}
+    assert verify_digest(forged) == ["signals must be a list of rows"]
+
+
+def test_non_dict_row_is_detected():
+    forged = genuine_digest()
+    row = forged["signals"][0]
+    assert row["state"] == "stagnant"
+    forged["signals"][0] = list(row.values())  # same evidence, no field names
+    forged["summary"]["stagnant"] -= 1
+    assert verify_digest(forged) == ["row 0: must be a dict"]
+
+
+@pytest.mark.parametrize("change", ["missing", "extra"])
+def test_row_with_wrong_fields_is_detected(change):
+    forged = genuine_digest()
+    row = forged["signals"][0]
+    assert row["state"] == "stagnant"
+    if change == "missing":
+        del row["last_progress_at"]
+    else:
+        row["note"] = "forged"
+    forged["summary"]["stagnant"] -= 1  # a malformed row is not counted
+    assert verify_digest(forged) == ["row 0: fields do not match ROW_FIELDS"]
+
+
+def test_unrecognised_state_on_s3_row_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["signal"] == "S3")
+    assert row["state"] == "stagnant"
+    row["state"] = "paused"  # S3 verdicts are not recomputed, so only this guard
+    forged["summary"]["stagnant"] -= 1
+    assert verify_digest(forged) == ["S3:lane-capacity: unknown state 'paused'"]
+
+
+def test_unrecognised_state_on_elapsed_row_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    assert row["state"] == "stagnant"
+    row["state"] = "paused"
+    forged["summary"]["stagnant"] -= 1
+    expected = "S1:issue:#1: state must be stagnant, healthy, or unknown"
+    assert expected in verify_digest(forged)
+
+
+def test_unsorted_rows_are_detected():
+    forged = genuine_digest()
+    forged["signals"].reverse()
+    assert verify_digest(forged) == ["signals are not sorted by (signal, subject_id)"]
+
+
+@pytest.mark.parametrize("threshold", [float("nan"), True], ids=["nan", "bool"])
+def test_invalid_threshold_on_unknown_row_is_detected(threshold):
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#3")
+    assert row["state"] == "unknown"
+    row["threshold_hours"] = threshold
+    assert verify_digest(forged) == [
+        "S1:issue:#3: threshold_hours must be positive and finite"
+    ]
