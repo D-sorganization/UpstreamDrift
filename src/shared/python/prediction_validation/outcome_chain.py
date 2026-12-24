@@ -85,10 +85,11 @@ ASSUMED_IMPACT_TIME_OFFSET_SD_S: Final = 0.001
 
 #: Half width of the sampled lead-in range about ``settings.lead_in_s``. This is a
 #: numerical-sensitivity allowance, NOT a physical uncertainty of the golfer or
-#: the shaft. The simulation releases the shaft at rest in its static bend while
-#: that bend is moving, which starts a lightly damped free vibration that still
-#: rings at impact; its phase there follows the lead-in. The measured period is
-#: about 0.16 s (driver, reference arc), so a 0.20 s range spans every phase.
+#: the shaft. The simulation starts the shaft at its static bend and at that bend's
+#: rate, but not at its acceleration (#17197). The mismatch starts a small, lightly
+#: damped free vibration that still rings at impact; its phase there follows the
+#: lead-in. The club-speed change repeats after about 0.19 s of lead-in (driver,
+#: reference arc), so a 0.20 s range spans every phase.
 LEAD_IN_HALF_RANGE_S: Final = 0.10
 #: Impact-time offsets, in prior standard deviations, the pose track must cover.
 _IMPACT_OFFSET_MARGIN_SDS: Final = 5.0
@@ -120,12 +121,14 @@ _PATH_FINDINGS: Final = ("UD-A-02", "UD-L-19")
 _RUST_FLIGHT_FINDINGS: Final = ("UD-A-10",)
 
 #: Measured on the reference arc (driver, four links, scale 1.0 to 0.8): the
-#: club-speed change is +0.008, -0.063 and -0.035 m/s for lead-ins of 0.25, 0.35
-#: and 0.45 s, and halving the time step leaves it unchanged.
+#: club-speed change is -0.050, -0.020 and -0.042 m/s for lead-ins of 0.25, 0.35
+#: and 0.45 s. It lies between -0.050 and -0.016 m/s for lead-ins from 0.20 to
+#: 0.45 s; before the start had the bend's rate, between -0.127 and +0.041 m/s.
 _LEAD_IN_TREATMENT: Final = (
-    "The shaft starts at rest in its static bend, which excites a lightly damped "
-    "free vibration that still rings at impact, so small club-speed changes "
-    "depend on the lead-in time. The subject parameter lead_in_score therefore "
+    "The shaft starts at its static bend and at that bend's rate, but not at its "
+    "acceleration. The remaining free vibration is lightly damped and still rings "
+    "at impact, so the size of small club-speed changes depends on the lead-in "
+    "time. The subject parameter lead_in_score therefore "
     f"samples the lead-in uniformly within {LEAD_IN_HALF_RANGE_S} s of the nominal "
     "value: a numerical-sensitivity allowance, not a physical uncertainty. The "
     "value at the estimate's mean uses the nominal lead-in only."
@@ -266,7 +269,7 @@ class GripDrivenShaftPlant:
         rust = case.flight_model is FlightModelChoice.RUST_BALL_FLIGHT
         self.case = case
         self.plant_id = "grip_driven_shaft_outcome_chain"
-        self.plant_version = "2"
+        self.plant_version = "3"
         self.subject_parameter_names: tuple[str, ...] = tuple(_SUBJECT_PRIOR)
         self.condition_parameter_names: tuple[str, ...] = (
             "shaft_stiffness_scale",

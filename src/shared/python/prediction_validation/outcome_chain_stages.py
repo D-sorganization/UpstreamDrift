@@ -62,10 +62,21 @@ __all__ = [
 RAD_PER_DEG: Final = math.pi / 180.0
 RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 
-#: Largest accepted error of the quasi-static starting bend, rad. Measured on the
-#: reference arc (driver, 2 and 4 links, scales 0.4 and 1.0, lead-in 0.06 to
-#: 0.35 s): settled starts give at most 0.006, unsettled ones at least 7.
+#: Largest accepted start error, rad (see ``_require_settled_start``). Measured on
+#: the reference arc over 2760 starts: driver and 7-iron, Ladies, Stiff and X-Stiff
+#: ratings, 2 and 4 links, stiffness scales 0.5 to 1.3, lead-ins 0.06 to 0.45 s,
+#: records 0.2 and 0.5 ms apart. With r the residual of the fixed-point iteration:
+#: - converged (r below 1e-6): at most 0.058 from scale 0.8 up. Softer shafts reach
+#:   0.18, because their settled bend itself moves faster, so the limit also refuses
+#:   some good starts at scales 0.4 to 0.6;
+#: - r up to 5e-4: at most 0.110; r from 1.1e-3 to 0.04: at least 0.136;
+#: - not converged (r above 0.05): at least 4.4.
 _MAX_START_ERROR_RAD: Final = 0.1
+#: Records the start check needs, and their largest spacing in seconds. Wider
+#: records average the start away: on the driver (Stiff, scales 0.6 to 1.0)
+#: unsettled starts give at least 0.74 at 20 ms but only 0.12 at 50 ms.
+_START_RECORDS: Final = 3
+_MAX_START_RECORD_SPACING_S: Final = 0.02
 
 _FRAME_ID: Final = "prediction_validation:z_up,explicit_target_direction"
 
@@ -155,19 +166,41 @@ def build_chain(case: GripDrivenCase, shaft: ShaftSettings) -> ShaftChain:
         return replace(chain, damping_beta_s=chain.damping_beta_s * shaft.damping_scale)
 
 
-def _require_settled_start(run: ShaftRun, chain: ShaftChain) -> None:
-    """Refuse a run whose quasi-static starting bend did not converge.
+def _start_error_rad(run: ShaftRun, chain: ShaftChain) -> float:
+    """Return how far the start is from a settled bend, in radians.
 
     The simulation's fixed-point iteration for the starting bend stops without
     an error when it fails, which happens when the club already turns fast at
-    the start of a short lead-in. A settled chain starts with almost no
-    acceleration; dividing the starting acceleration by the square of the club's
-    clamped angular frequency gives the bend error in radians.
+    the start of a short lead-in. The chain starts at that bend and at its rate
+    (#17197), so its velocity says nothing about the error. Its acceleration
+    does: a settled chain follows the slowly moving static bend, while a wrong
+    bend, or a rate taken from two wrong bends, leaves the springs out of
+    balance. For a scale of 0.4 at a 0.25 s lead-in (2 links) the iteration
+    moves away from the bend: the start is 0.04 rad off, its rate reads
+    58 rad/s instead of 0.5, and the error is about 60 rad. The second difference of the first three records gives the
+    acceleration without the velocity; dividing it by the square of the club's
+    clamped angular frequency gives the error in radians.
     """
+    if len(run.times_s) < _START_RECORDS:
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled as far as the run shows: "
+            f"fewer than {_START_RECORDS} records"
+        )
     step = float(run.times_s[1] - run.times_s[0])
-    acceleration = 2.0 * np.abs(run.chain_q[1] - run.chain_q[0]).max() / step**2
+    if not 0.0 < step <= _MAX_START_RECORD_SPACING_S:
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled as far as the run shows: "
+            f"records {step:.3g} s apart cannot resolve it"
+        )
+    bend_change = np.diff(run.chain_q[:_START_RECORDS], n=2, axis=0)
+    acceleration = np.abs(bend_change).max() / step**2
     frequency = 2.0 * math.pi * float(chain.record["flex_cpm"]) / 60.0
-    error = float(acceleration) / (frequency**2 * chain.stiffness_scale)
+    return float(acceleration) / (frequency**2 * chain.stiffness_scale)
+
+
+def _require_settled_start(run: ShaftRun, chain: ShaftChain) -> None:
+    """Refuse a run whose quasi-static starting bend did not converge."""
+    error = _start_error_rad(run, chain)
     if not error <= _MAX_START_ERROR_RAD:
         raise PredictionValidationError(
             f"the starting shaft bend is not settled (error about {error:.3g} rad); "

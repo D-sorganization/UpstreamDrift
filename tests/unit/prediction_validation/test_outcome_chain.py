@@ -22,6 +22,7 @@ import pytest
 
 from src.shared.python.club_fitting.grip_motion import load_settings
 from src.shared.python.motion_matching.club_models import DRIVER, IRON_7
+from src.shared.python.prediction_validation import outcome_chain
 from src.shared.python.prediction_validation import outcome_chain_stages as stages
 from src.shared.python.prediction_validation.errors import (
     ContractError,
@@ -487,6 +488,13 @@ def test_import_loads_no_engine_or_launcher() -> None:
 
 # --- lead-in sensitivity ----------------------------------------------------
 
+SWEEP = dataclasses.replace(
+    FAST, lead_in_s=0.35, integration_dt_s=2e-3, record_every=5, post_impact_s=0.01
+)
+SOFT = CONDITION | {"shaft_stiffness_scale": 0.8}
+#: Club-speed change to SOFT at lead-ins of 0.25, 0.35 and 0.45 s, m/s.
+LEAD_IN_CHANGES = [-0.0368, -0.0137, -0.0240]
+
 
 def test_nominal_lead_in_leaves_the_settings_alone() -> None:
     assert _with_lead_in(FAST, 0.0) is FAST
@@ -516,22 +524,17 @@ def test_lead_in_is_uniform_over_the_declared_range() -> None:
 def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
     """The reported interval holds the changes measured at three lead-ins.
 
-    A softer shaft gains or loses club speed depending on the lead-in, so an
-    honest interval also contains zero. Without the lead-in parameter the 90
-    percent interval was -0.080 to -0.053 m/s and missed the +0.047 m/s found at
-    0.25 s. The 2 ms step changes club speed by less than 0.001 m/s here.
+    The start at the static bend's rate (#17197) keeps one sign, but the size of
+    the change still depends on the lead-in. The 2 ms step changes club speed by
+    less than 0.001 m/s here.
     """
     pytest.importorskip("mujoco")
-    settings = dataclasses.replace(
-        FAST, lead_in_s=0.35, integration_dt_s=2e-3, record_every=5, post_impact_s=0.01
-    )
-    soft = CONDITION | {"shaft_stiffness_scale": 0.8}
     measured = []
     for lead_in in (0.25, 0.35, 0.45):
-        moved = dataclasses.replace(settings, lead_in_s=lead_in)
-        case = make_case(settings=settings)
+        moved = dataclasses.replace(SWEEP, lead_in_s=lead_in)
+        case = make_case(settings=SWEEP)
         speeds = []
-        for condition in (CONDITION, soft):
+        for condition in (CONDITION, SOFT):
             shaft = stages.ShaftSettings(
                 condition["shaft_stiffness_scale"], 1.0, DRIVER.shaft_mass_kg
             )
@@ -539,9 +542,26 @@ def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
             delivery = stages.delivery_at_impact(case, run, 0.0)
             speeds.append(delivery.parameters.clubhead_speed_mps)
         measured.append(speeds[1] - speeds[0])
-    assert min(measured) < 0.0 < max(measured)
+    assert measured == pytest.approx(LEAD_IN_CHANGES, abs=5e-4)
+    low, high = _club_speed_interval()
+    assert low <= min(measured) and max(measured) <= high
 
-    plant = GripDrivenShaftPlant(make_case(settings=settings))
+
+@pytest.mark.slow
+def test_interval_without_the_lead_in_allowance_misses_the_spread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At a fixed lead-in the 90 percent interval is -0.013 to -0.010 m/s."""
+    pytest.importorskip("mujoco")
+    monkeypatch.setattr(outcome_chain, "LEAD_IN_HALF_RANGE_S", 0.0)
+    low, high = _club_speed_interval()
+    assert (low, high) == pytest.approx((-0.0134, -0.0102), abs=5e-4)
+    assert not any(low <= change <= high for change in LEAD_IN_CHANGES)
+
+
+def _club_speed_interval() -> tuple[float, float]:
+    """Return the 90 percent interval of the club-speed change to ``SOFT``."""
+    plant = GripDrivenShaftPlant(make_case(settings=SWEEP))
     receipt = predict_intervention(
         plant,
         declared_prior(),
@@ -550,7 +570,7 @@ def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
             kind="shaft_swap",
             description="20 percent softer shaft",
             baseline_condition=CONDITION,
-            intervention_condition=soft,
+            intervention_condition=SOFT,
             adaptation_assumption="fixed_hand_motion",
         ),
         PredictionSettings(
@@ -564,8 +584,7 @@ def test_interval_covers_the_lead_in_spread_of_club_speed() -> None:
     assert receipt.blockers == ()
     change = next(c for c in receipt.changes if c.quantity == "club_speed")
     low, high = change.expected_interval
-    assert low <= min(measured) and max(measured) <= high
-    assert low < 0.0 < high
+    return low, high
 
 
 # --- the full chain ---------------------------------------------------------

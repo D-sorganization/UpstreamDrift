@@ -153,7 +153,12 @@ The physics plant `grip_driven_shaft_outcome_chain` (`outcome_chain.py`,
 : Outcome Chain Stages {#tbl-prediction-chain}
 
 The flight model has no default and no fallback in the Python record. The plant
-does not produce side spin. It refuses a starting bend error above 0.1 rad, a
+does not produce side spin. The simulation starts the shaft at its static bend and
+at that bend's rate (#17197). The plant refuses a start error above 0.1 rad: the
+starting acceleration of the bend, from the second difference of the first three
+records, divided by the square of the club's clamped angular frequency. A starting
+bend that did not converge gives far more; a very soft shaft on a short lead-in can
+be refused although it converged (`test_shaft_start_state.py`). It also refuses a
 club face that is not approaching the ball, a launch angle outside $[0, \pi/2)$,
 and flight or spin outside the model envelope. Back spin is the spin component
 about the horizontal axis square to the launch heading (top spin is negative);
@@ -183,7 +188,7 @@ shaft mass keeps the same flex frequency rating, so the modulus is recalibrated.
 Head mass and club length are not offered. The path requires audit findings
 `UD-A-02` (resolved) and `UD-L-19` (open), so every receipt from this plant is
 currently `blocked`. The Rust flight choice also requires `UD-A-10` (open). The
-plant version is `2`.
+plant version is `3`.
 
 ## Verification Status
 
@@ -230,7 +235,8 @@ Software verification only, in `tests/unit/prediction_validation/`:
 - `test_scoring.py`, `test_scorecard.py`, `test_baselines.py`,
   `test_calibration.py`, `test_prediction.py`, `test_preregistration.py`,
   `test_split.py`, `test_outcome_chain.py` and the other modules in that directory
-  cover the formulas and refusals above.
+  cover the formulas and refusals above. `test_shaft_start_state.py` (partly slow)
+  covers the start of the shaft and the lead-in sweep under Limitations.
 - `cross_engine.py` can compare predicted changes between engines. Agreement is
   verification, never validation, and the full-body MuJoCo against Pinocchio
   comparison is outstanding (#15794).
@@ -241,11 +247,15 @@ has been scored.
 ## Limitations and Known Sensitivities
 
 - **Stiffness change and lead-in.** On the synthetic reference arc (driver,
-  stiffness scale 1.0 to 0.8), the club-speed change is +0.008, -0.063 and
-  -0.035 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s, while halving the
-  time step leaves it unchanged. The sign depends on a numerical choice. The
-  intervals include a sampled lead-in of 0.10 s either way; the central change does
-  not.
+  stiffness scale 1.0 to 0.8), the club-speed change is -0.050, -0.020 and
+  -0.042 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s. For lead-ins from
+  0.20 to 0.45 s it keeps one sign and varies by 0.034 m/s, about as much as the
+  change itself. A start at rest, as before the fix on `main`, gave -0.127 to
+  +0.041 m/s, both signs (`test_shaft_start_state.py`). The remainder comes from the
+  acceleration of the static bend, which the start does not match, and #17197 is
+  still open. The intervals include a sampled lead-in of 0.10 s either way; the
+  central change does not. At a fixed lead-in the interval would be narrow and wrong
+  (`test_outcome_chain.py`).
 - Strikes are at face centre, so off-centre effects are absent.
 - Sign conventions assume a right-handed golfer.
 - Bending stiffness is calibrated from a flex frequency rating, not from a bench

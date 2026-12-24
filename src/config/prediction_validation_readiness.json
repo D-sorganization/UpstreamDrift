@@ -131,11 +131,14 @@
         "src/shared/python/prediction_validation/outcome_chain.py",
         "src/shared/python/prediction_validation/outcome_chain_stages.py"
       ],
-      "tests": ["tests/unit/prediction_validation/test_outcome_chain.py"],
+      "tests": [
+        "tests/unit/prediction_validation/test_outcome_chain.py",
+        "tests/unit/prediction_validation/test_shaft_start_state.py"
+      ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17176],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time (#17197). Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open."
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.034 m/s with the lead-in on the reference arc, so the allowance stays and #17197 is open. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open."
     },
     {
       "key": "M6",

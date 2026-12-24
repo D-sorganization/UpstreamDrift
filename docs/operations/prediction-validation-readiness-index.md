@@ -88,9 +88,9 @@ governance pathway.
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **Source:** `src/shared/python/prediction_validation/outcome_chain.py` · `src/shared/python/prediction_validation/outcome_chain_stages.py`
-- **Existing tests:** `tests/unit/prediction_validation/test_outcome_chain.py`
+- **Existing tests:** `tests/unit/prediction_validation/test_outcome_chain.py` · `tests/unit/prediction_validation/test_shaft_start_state.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time (#17197). Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open.
+**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.034 m/s with the lead-in on the reference arc, so the allowance stays and #17197 is open. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open.
 
 ### M6 — Synthetic Recovery on a Manufactured Plant
 
