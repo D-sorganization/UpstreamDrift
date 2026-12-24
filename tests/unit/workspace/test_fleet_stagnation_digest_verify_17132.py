@@ -231,6 +231,31 @@ def test_bool_schema_version_is_detected():
     assert any("schema_version" in p for p in problems)
 
 
+def test_unknown_signal_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    row["signal"] = "XX"
+    row["state"] = "healthy"
+    row["age_hours"] = 0.0
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    forged["signals"].sort(key=lambda r: (r["signal"], r["subject_id"]))
+    problems = verify_digest(forged)
+    assert any("XX" in p and "signal" in p for p in problems)
+
+
+def test_elapsed_row_relabelled_to_s3_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    row["signal"] = "S3"  # S3's only genuine subject is "lane-capacity"
+    row["state"] = "healthy"
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    forged["signals"].sort(key=lambda r: (r["signal"], r["subject_id"]))
+    problems = verify_digest(forged)
+    assert any("issue:#1" in p and "S3" in p for p in problems)
+
+
 def test_genuine_future_event_unknown_row_verifies_clean():
     digest = generate_digest(
         {

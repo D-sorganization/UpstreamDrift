@@ -557,6 +557,8 @@ def render_digest(digest: dict) -> str:
 
 
 _ELAPSED_SIGNALS = frozenset({"S1", "S2", "S5"})
+_SIGNALS = frozenset({"S1", "S2", "S3", "S4", "S5"})
+_FIXED_SUBJECTS = {"S3": "lane-capacity", "S4": "queue"}
 _FIXED_THRESHOLDS = {"S1": S1_THRESHOLD_HOURS, "S5": S5_THRESHOLD_HOURS}
 
 
@@ -678,7 +680,15 @@ def verify_digest(digest: Any) -> list:
             counts[row["state"]] += 1
         else:
             problems.append(f"{key[0]}:{key[1]}: unknown state {row.get('state')!r}")
-        if row.get("signal") in _ELAPSED_SIGNALS:
+        signal_name = row["signal"]
+        if signal_name not in _SIGNALS:
+            problems.append(f"{signal_name}:{key[1]}: unknown signal")
+        elif signal_name in _FIXED_SUBJECTS and key[1] != _FIXED_SUBJECTS[signal_name]:
+            problems.append(
+                f"{signal_name}:{key[1]}: subject must be "
+                f"{_FIXED_SUBJECTS[signal_name]!r} for {signal_name}"
+            )
+        elif signal_name in _ELAPSED_SIGNALS:
             _verify_elapsed_row(row, clock, problems)
     if keys != sorted(keys):
         problems.append("signals are not sorted by (signal, subject_id)")
