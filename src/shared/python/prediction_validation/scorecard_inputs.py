@@ -64,6 +64,7 @@ from src.shared.python.prediction_validation.sealing import (
 )
 from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
 from src.shared.python.prediction_validation.study_evidence import (
+    calibration_measurements,
     StudyEvidence,
     derive_units,
     evidence_problems,
@@ -315,10 +316,26 @@ def resolve_protocol(inputs: ScorecardInputs) -> ScoringProtocol:
         inputs.preregistration,
         inputs.evidence_rung,
         inputs.split,
-        inputs.calibration,
+        _noise_records(inputs),
         plan=inputs.plan,
         known_noise=inputs.known_noise,
     )
+
+
+def _noise_records(inputs: ScorecardInputs) -> tuple[OutcomeMeasurement, ...]:
+    """Return the calibration records that the noise is estimated from.
+
+    With evidence for the same plan these are the sealed ones, so that records a
+    caller edited are reported as a blocker instead of setting the thresholds or
+    stopping the noise estimate.
+    """
+    _check_calibration_ids(inputs.split, inputs.calibration)
+    evidence, plan = inputs.evidence, inputs.plan
+    if evidence is None or plan is None:
+        return inputs.calibration
+    if evidence.study.plan.body_digest() != plan.body_digest():
+        return inputs.calibration
+    return calibration_measurements(evidence.study)
 
 
 def resolve_rules(
