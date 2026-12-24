@@ -112,16 +112,33 @@ def _run_rule2(title: str, changed: list[str]) -> subprocess.CompletedProcess[st
 
 
 @pytest.mark.parametrize(
-    "path", ["ui/src/App.tsx", "src/a.py", "rust_core/lib.rs", "api/main.py"]
+    "path",
+    [
+        "ui/src/App.tsx",
+        "ui/src-tauri/src/main.rs",
+        "src/a.py",
+        "rust_core/lib.rs",
+        "api/main.py",
+    ],
 )
 def test_rule2_counts_implementation_roots(path: str) -> None:
     result = _run_rule2("feat(ui): add viewer", [path])
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("path", ["docs/ui/guide.md", "tests/ui/test_a.py", "uikit/a"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/ui/guide.md",
+        "tests/ui/test_a.py",
+        "uikit/a",
+        "ui/README.md",
+        "ui/assets/README.md",
+        "ui/package-lock.json",
+    ],
+)
 def test_rule2_still_rejects_feature_claim_without_implementation(path: str) -> None:
     result = _run_rule2("feat(ui): add viewer", [path])
     assert result.returncode == 1
     assert "RULE 2" in result.stdout
-    assert "`ui/`" in result.stdout
+    assert "`ui/src/`" in result.stdout
