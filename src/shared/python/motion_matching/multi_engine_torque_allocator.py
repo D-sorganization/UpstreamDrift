@@ -234,8 +234,8 @@ class MujocoForceAdapter:
         ``CLOSED_LOOP_DERIVATIVES`` is PARTIAL (finite difference, NSX-87).
 
         ``M`` and ``h`` come from ``mj_fullM`` and ``qfrc_bias``, the closure
-        rows from the weld site Jacobians, and the drift from a declared
-        central finite difference (:attr:`closure_drift_method`).  Nothing is
+        rows from the weld site Jacobians, and the drift from the exact site
+        accelerations at ``qacc = 0`` (:attr:`closure_drift_method`).  Nothing is
         read from stock soft-constraint stepping, whose solref/solimp
         compliance has its own divergence-registry entry.  Everything else is
         ``NONE`` at this boundary.
@@ -268,7 +268,7 @@ class MujocoForceAdapter:
 
     # -- closed-loop snapshot capability (NSX-51, #12579) -------------------
 
-    closure_drift_method = "central_finite_difference"
+    closure_drift_method = "analytic_site_acceleration"
     """How :meth:`compute_closure_drift` obtains ``Jdot v`` (recorded in provenance)."""
 
     @property
@@ -283,14 +283,14 @@ class MujocoForceAdapter:
     def compute_closure_drift(self, q: Array, v: Array) -> Array:
         """Native ``Jdot v`` (6,) of :meth:`compute_grip_jacobian` at ``(q, v)``.
 
-        Central finite difference of the weld Jacobian along ``v`` (MuJoCo has
-        no analytic derivative; ``mj_jacDot`` is a first-order difference).
+        Exact: the relative acceleration of the two weld sites at ``qacc = 0``
+        (#15685). The adapter's evaluated state is not changed.
         Preconditions: finite vectors of length ``nv``.  Postcondition: finite
         6-vector in the WORLD frame of :attr:`native_closure_convention`.
         """
         configuration = self._checked_vector(q, self._nq, "configuration")
         velocity = self._checked_vector(v, self._nv, "velocity")
-        drift = self._model.closure_drift_central_difference(configuration, velocity)
+        drift = self._model.closure_drift_analytic(configuration, velocity)
         if drift.shape != (6,) or not np.isfinite(drift).all():
             raise ValueError("Invalid native weld velocity drift")
         return drift
