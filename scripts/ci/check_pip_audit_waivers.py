@@ -8,7 +8,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -222,7 +222,8 @@ def load_waivers(path: Path) -> list[Waiver]:
 
 def _coerce_today(today: date | datetime | None) -> date:
     if today is None:
-        return date.today()
+        # UTC, so every runner lapses a waiver at the same instant (#17056).
+        return datetime.now(timezone.utc).date()
     if isinstance(today, bool):
         raise WaiverContractError("today must be a date or UTC datetime")
     if isinstance(today, datetime):
@@ -292,6 +293,14 @@ def build_ignore_flags(waivers: list[Waiver]) -> list[str]:
     return flags
 
 
+def _parse_today(raw_value: str) -> date:
+    """Parse ``--today`` with the same strict format as ``expires_on``."""
+    try:
+        return _parse_expiry(raw_value)
+    except WaiverContractError as exc:
+        raise argparse.ArgumentTypeError("--today must be YYYY-MM-DD") from exc
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -306,6 +315,11 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="Optional pip-audit JSON report used to reject stale waivers.",
     )
+    parser.add_argument(
+        "--today",
+        type=_parse_today,
+        help="Injected UTC evaluation date (YYYY-MM-DD) for waiver expiry.",
+    )
     return parser.parse_args()
 
 
@@ -313,7 +327,7 @@ def main() -> int:
     """Validate waivers and print ignore flags for shell consumption."""
     args = parse_args()
     waivers = load_waivers(args.waiver_file)
-    expired = find_expired_waivers(waivers)
+    expired = find_expired_waivers(waivers, today=args.today)
     if expired:
         for waiver in expired:
             print(
