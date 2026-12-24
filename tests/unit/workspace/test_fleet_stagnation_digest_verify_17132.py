@@ -175,3 +175,32 @@ def test_oversized_header_values_are_reported_not_raised():
     problems = verify_digest(forged)
     assert any("schema_version" in p for p in problems)
     assert any("summary" in p for p in problems)
+
+
+def test_stagnant_downgraded_to_unknown_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    assert row["state"] == "stagnant"
+    row["state"] = "unknown"
+    row["age_hours"] = None
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["unknown"] += 1
+    problems = verify_digest(forged)
+    assert any("S1:issue:#1" in p and "unknown" in p for p in problems)
+
+
+def test_genuine_future_event_unknown_row_verifies_clean():
+    digest = generate_digest(
+        {
+            "snapshot_clock": iso(CLOCK),
+            "claims": [
+                {
+                    "subject_id": "issue:#4",
+                    "last_progress_at": iso(CLOCK + timedelta(hours=1)),
+                }
+            ],
+        }
+    )
+    row = next(r for r in digest["signals"] if r["subject_id"] == "issue:#4")
+    assert row["state"] == "unknown" and row["last_progress_at"] is not None
+    assert verify_digest(digest) == []

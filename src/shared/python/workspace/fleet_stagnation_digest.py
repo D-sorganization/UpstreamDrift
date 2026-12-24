@@ -571,6 +571,9 @@ def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> No
     if state == STATE_UNKNOWN:
         if age is not None:
             problems.append(f"{label}: unknown row carries fabricated age_hours")
+        stamp = _parse_instant(row.get("last_progress_at"))
+        if stamp is not None and clock is not None and stamp <= clock:
+            problems.append(f"{label}: unknown state hides a recomputable age")
         raw_threshold = row.get("threshold_hours")
         if raw_threshold is not None:
             if _finite_hours(raw_threshold) is None:
@@ -616,8 +619,8 @@ def verify_digest(digest: Any) -> list:
     An empty list means the digest is internally consistent: every
     elapsed-signal (S1/S2/S5) verdict recomputes from ``generated_at``,
     ``last_progress_at``, and ``threshold_hours`` (relative tolerance
-    1e-9), S1/S5 thresholds equal the module constants, unknown rows carry no fabricated age, rows are sorted and
-    unique, and the summary counts re-derive from the rows. A forged
+    1e-9), S1/S5 thresholds equal the module constants, unknown rows carry no fabricated age and no timestamp at or
+    before the clock, rows are sorted and unique, and the summary counts re-derive from the rows. A forged
     record — flipped state, invented age, NaN threshold, inflated
     summary — yields discrepancy strings naming the subject instead of
     being trusted. Preconditions: ``digest`` is a dict (else
