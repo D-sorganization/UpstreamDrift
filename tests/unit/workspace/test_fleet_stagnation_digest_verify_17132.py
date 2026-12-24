@@ -158,6 +158,15 @@ def test_oversized_number_is_reported_not_raised(field, huge):
     assert any("issue:#1" in p and field in p for p in verify_digest(forged))
 
 
+def test_forged_unknown_row_threshold_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#3")
+    assert row["state"] == "unknown"
+    row["threshold_hours"] = 9999.0  # S1 rows carry the 24.0 h constant
+    problems = verify_digest(forged)
+    assert any("issue:#3" in p and "threshold_hours" in p for p in problems)
+
+
 def test_oversized_header_values_are_reported_not_raised():
     forged = genuine_digest()
     forged["schema_version"] = 10**5000

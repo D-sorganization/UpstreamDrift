@@ -571,6 +571,14 @@ def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> No
     if state == STATE_UNKNOWN:
         if age is not None:
             problems.append(f"{label}: unknown row carries fabricated age_hours")
+        raw_threshold = row.get("threshold_hours")
+        if raw_threshold is not None:
+            if _finite_hours(raw_threshold) is None:
+                problems.append(f"{label}: threshold_hours must be positive and finite")
+            else:
+                fixed = _FIXED_THRESHOLDS.get(row["signal"])
+                if fixed is not None and float(raw_threshold) != fixed:
+                    problems.append(f"{label}: threshold_hours must equal {fixed}")
         return
     if state not in (STATE_STAGNANT, STATE_HEALTHY):
         problems.append(f"{label}: state must be stagnant, healthy, or unknown")
