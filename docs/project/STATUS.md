@@ -123,6 +123,8 @@ current issue state or physical completion.
 | DV-13061 | Open-FP Force Plate Hardware Qualification for Measured Vertical GRF                                                              | parked | Awaiting DV-13082               | 2026-10-19  |
 | DV-13082 | Qualified Open-FP Device Record for Measured Vertical Ground Reaction                                                             | parked | Awaiting verified prerequisites | 2026-10-19  |
 | DV-14176 | Putting Analytics: Calibrate Skill Presets Against Published Reference Data                                                       | parked | Awaiting verified prerequisites | 2026-11-01  |
+| DV-17186 | MPL-11: Shaft Bench Record for the Study Shafts                                                                                   | parked | Awaiting verified prerequisites | 2026-12-23  |
+| DV-17187 | MPL-12: Paired Shaft Study Protocol and Data Collection                                                                           | parked | Awaiting verified prerequisites | 2026-12-23  |
 
 ## Blockers
 
@@ -185,6 +187,8 @@ none of it supplies the missing external evidence.
 - DV-14176: Board decision pending on whether to resource the [Owner Plan](https://github.com/D-sorganization/UpstreamDrift/blob/main/docs/development/planning/DV-14176.md) (first recorded 2026-11-01); accountable owner, licensed-data access and execution capacity remain unverified.
 - DV-14176: Decide how to obtain Broadie (2014) table A.5 tour make-percentage and expected-putts values with source page references; prerequisite evidence remains unavailable.
 - DV-14176: Decide whether licensing permits use of a PGA Tour ShotLink extract and obtain published amateur make-rate tables for scratch, 10 and 20 handicap; prerequisite evidence remains unavailable.
+- DV-17186: Board decision pending on whether to resource the [Owner Plan](https://github.com/D-sorganization/UpstreamDrift/blob/main/docs/development/planning/DV-17186.md) (first recorded 2026-12-23); accountable owner, access dates, funding and execution capacity remain unverified.
+- DV-17187: Board decision pending on whether to resource the [Owner Plan](https://github.com/D-sorganization/UpstreamDrift/blob/main/docs/development/planning/DV-17187.md) (first recorded 2026-12-23); accountable owner, access dates, funding and execution capacity remain unverified.
 
 ## Reactivation
 

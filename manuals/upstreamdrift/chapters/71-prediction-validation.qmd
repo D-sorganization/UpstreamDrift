@@ -1,0 +1,403 @@
+# Measured Prediction Loop: Scored What-If Predictions
+
+## Status
+
+Evidence class: derived, provisional. Not reviewed and not approved. Implementation:
+`src/shared/python/prediction_validation/` (epic #17175, work package MPL-16,
+issue #17191). The registry blocker `UP-MPL-prediction-validation-inventory`
+stays open until UP-D1 inventories the pathway. No physical validation exists:
+every number produced so far comes from a manufactured plant or from synthetic
+inputs.
+
+## Purpose and Scope
+
+The loop asks one question: by how much does a measurable outcome change, for one
+golfer, when a declared piece of equipment changes, under a declared assumption
+about how the golfer adapts? A prediction is written as a receipt, and a
+scorecard later compares it with held-out measurements.
+
+Not claimed:
+
+- Internal quantities, such as joint torques or muscle forces, are never scored.
+  The scored names are club speed, attack angle, club path, face angle, dynamic
+  loft, ball speed, launch angle, launch direction, back spin, side spin, spin
+  axis and carry distance.
+- Golfer adaptation is not modelled. The only admitted assumption is
+  `fixed_hand_motion`; `fixed_joint_torques` and `reoptimized` exist in the
+  vocabulary and are refused.
+- A passing software check is not scientific or physical validation.
+
+## Plant Abstraction and Assumptions
+
+A plant is a deterministic function from subject parameters $\theta$ and equipment
+condition parameters $c$ to outcomes,
+
+$$y = h(\theta, c).$$
+
+$\theta$ describes the golfer (and, for the physics plant, unmeasured model
+properties) and is estimated or declared. $c$ describes the equipment and is set
+by the intervention, which names a baseline condition $c_0$ and an intervention
+condition $c_1$ with the same parameter names.
+
+**Fixed-hand-motion assumption.** The motion of the hands on the grip is the same
+under $c_0$ and $c_1$. Consequence: the golfer does not re-time the release,
+change speed or otherwise respond to the new equipment. If a golfer does adapt,
+the predicted change omits the adaptation, and only a comparison with measured
+outcomes can show the size of that error.
+
+## Calibration
+
+`calibration.py` fits $\theta$ for one subject from calibration-role shots only; a
+held-out record raises before any arithmetic. Each parameter is scaled to
+$[0, 1]$ by its declared bounds, $\theta_k = l_k + u_k (h_k - l_k)$. With one
+residual per shot record $i$ of quantity $q_i$,
+
+$$r_i(u) = \frac{h_{q_i}(\theta(u), c_i) - y_i}{\sigma_{q_i}}, \qquad
+\hat u = \arg\min_{u \in [0,1]^n} \tfrac12 \lVert r(u) \rVert^2 .$$
+
+The fit uses `scipy.optimize.least_squares` with a three-point Jacobian and
+tolerances of $10^{-12}$. The weight $\sigma_q$ is the declared noise standard
+deviation or, if none is declared, the spread pooled over conditions,
+
+$$\sigma_q^2 = \frac{\sum_g n_g\, v_{qg}}{\sum_g (n_g - 1)},$$
+
+where $v_{qg}$ is the population variance of the $n_g$ shots of quantity $q$ in
+condition $g$. Pooling is refused below 30 degrees of freedom or for zero spread.
+
+The covariance is the Gauss-Newton approximation scaled by the residual variance,
+
+$$s^2 = \frac{\lVert r(\hat u) \rVert^2}{m - n}, \qquad
+\Sigma_\theta = s^2 \,(J^\top J)^{+} \odot (w w^\top), \qquad w = h - l,$$
+
+with $m$ residuals, $n$ parameters, $J$ the Jacobian in scaled parameters and
+$\odot$ the elementwise product (`estimation/fit_uncertainty.py`). The factor
+$s^2$ applies even though the residuals are already weighted, so a misfit widens
+the covariance.
+
+The calibration is refused when the fit does not converge, the Jacobian is not
+finite, the Jacobian is rank deficient (singular values below $10^{-7}$ of the
+largest), a parameter lies on a bound, or there are not more residuals than
+parameters. The estimate records a digest of the measurements, plant, conditions
+and settings.
+
+## Prediction
+
+`prediction.py` draws $\theta_i \sim \mathcal N(\hat\theta, \Sigma_\theta)$,
+$i = 1 \dots N$, and evaluates both conditions with the same draw (common random
+numbers). The central change is taken at the mean, not as an average of draws:
+
+$$\Delta = h(\hat\theta, c_1) - h(\hat\theta, c_0), \qquad
+\delta_i = h(\theta_i, c_1) - h(\theta_i, c_0).$$
+
+With the interval level $L$ and $a = (1-L)/2$, the **expected interval** is the
+$[a, 1-a]$ quantile range of $\delta_i$. It carries parameter uncertainty only.
+The **predictive interval** is for a measured difference of shot means:
+
+$$\tilde\delta_i = \delta_i + \sigma_q \sqrt{\frac{1}{n_0} + \frac{1}{n_1}}\; z_i,
+\qquad z_i \sim \mathcal N(0, 1),$$
+
+with $\sigma_q$ the shot-to-shot repeatability and $n_0$, $n_1$ the planned shot
+counts. It is absent when no noise model covers the quantity. $N$ must be at least
+$\lceil 2/(1-L) \rceil$.
+
+**No-op identity.** If $c_1 = c_0$, the change and both intervals are exactly
+zero, and no shot noise is added.
+
+A receipt is `blocked`, with reasons and no numbers, when a prerequisite audit
+finding on the plant's path is open or untracked, the estimate does not name the
+plant's parameters, the assumption is not admitted, the conditions do not match
+the plant, the plant refuses a case, or an outcome is not finite. Every claim on
+a new receipt is `experimental`.
+
+## Baselines
+
+A model must beat two baselines (`baselines.py`).
+
+- **No change:** the predicted change is zero.
+- **Kinematic regression:** ridge regression from swing features to the outcome,
+  fitted on calibration rows only. Features are standardised with the calibration
+  mean and population standard deviation, $z = (x - \bar x)/s_x$; a feature with
+  no spread is dropped. The intercept is $\bar y$ and is not penalised:
+
+$$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
++ \lambda \lVert b \rVert^2,
+\qquad (Z^\top Z + \lambda I)\,\hat b = Z^\top (y - \bar y).$$
+
+The squared error is summed, not averaged, so $\lambda$ is not divided by the
+number of rows. A rank-deficient system and a fit on fewer than two rows are
+refused. The predicted change is the mean prediction over the held-out shots minus
+the baseline-condition mean.
+
+## Scoring
+
+`scoring.py` and `scorecard.py` compare the model change $p_i$ with the measured
+change $m_i$ over scored units $i$. A measured change is a difference of shot
+means with standard error $\mathrm{SE}_i = \sqrt{s_0^2/n_0 + s_1^2/n_1}$.
+
+| Metric | Definition |
+| --- | --- |
+| Root-Mean-Square Error | $\sqrt{\frac1n \sum (p_i - m_i)^2}$ |
+| Mean Absolute Error | $\frac1n \sum \lvert p_i - m_i \rvert$ |
+| Bias | $\frac1n \sum (p_i - m_i)$ |
+| Noise Floor | $\sqrt{\frac1n \sum \sigma_q^2 (1/n_{0i} + 1/n_{1i})}$ |
+| Sign Agreement | Fraction with $\operatorname{sign} p_i = \operatorname{sign} m_i$ among units with $\lvert m_i \rvert > 2\,\mathrm{SE}_i$ |
+| Interval Coverage | Count with $m_i$ inside the predictive interval, limits included |
+| Interval Sharpness | Median interval width over the width shot noise alone requires at level $L$ |
+| Skill | $1 - \mathrm{MSE}_{\text{model}} / \mathrm{MSE}_{\text{baseline}}$ |
+
+: Scorecard Metrics {#tbl-prediction-metrics}
+
+The noise floor uses the repeatability $\sigma_q$ from the pre-registered
+threshold rule, never the variance of held-out shots. The scorecard computes
+$\sigma_q$ itself from calibration records that belong to the split plan's
+calibration set; only the synthetic rung may state a known noise. Sign agreement is reported
+but is not a gate; with no eligible unit it is not defined, and a predicted zero
+never agrees. Skill is not defined when the baseline error is zero.
+
+**Baseline test.** For each baseline, the per-unit reduction is
+$d_i = (b_i - m_i)^2 - (p_i - m_i)^2$, with $b_i$ the baseline change. Let
+$\bar d_j$ be its mean in cluster $j$ of $k \ge 2$ clusters. The interval is
+
+$$
+\bar d \pm t_{k-1,\,1-\alpha/2}\, \frac{s}{\sqrt{k}},
+$$
+
+where $\bar d$ and $s$ are the mean and standard deviation of the $\bar d_j$, each
+cluster has equal weight, and $1 - \alpha$ is the registered confidence (draft:
+95 %, two-sided). It is not corrected for the number of baselines or quantities,
+because all of these gates must pass.
+
+**Gates, per quantity.** `min_units` and `min_clusters` must be met first;
+otherwise the verdict is `insufficient_data` and no metric is computed. Then:
+
+| Gate | Passes When |
+| --- | --- |
+| `accuracy` | $\mathrm{RMSE} \le k \times$ noise floor, $k$ the registered multiplier |
+| `beats_no_change` | Lower limit of the reduction interval is strictly above zero |
+| `beats_kinematic_regression` | Lower limit of the reduction interval is strictly above zero |
+| `interval_coverage` | Covered count lies in the coverage band |
+| `interval_sharpness` | Interval sharpness is at most the registered ratio (draft: 3) |
+
+: Quantity Gates {#tbl-prediction-gates}
+
+The coverage band is the range of covered counts expected from a calibrated model.
+Units of one cluster can share an error, such as the mean of the same baseline
+shots, so the band is simulated with the rung's registered within-cluster
+correlation $\rho$ and a registered seed and number of draws. With $\rho = 0$, or one
+unit per cluster, it is the exact range
+$[F^{-1}(\alpha/2), F^{-1}(1-\alpha/2)]$ of a $\mathrm{Binomial}(n, L)$ count. The
+draft registers $\rho = 0.5$ for the synthetic and paired-study rungs. For open data
+it registers the rule $\rho = 1/(1 + n)$, with $n$ the smallest number of calibration
+swings behind a participant's mean. For $m$ scored quantities each band uses
+$\alpha = \alpha_{\text{family}}/m$ (Bonferroni).
+
+**Error rates of the gates.** These are simulated rates, not measurements.
+
+| Quantity | 6 Clusters | 12 Clusters | 30 Clusters |
+| --- | --- | --- | --- |
+| Baseline test, near-normal cluster means | 2.65 % | 2.25 % | 2.40 % |
+| Percentile bootstrap it replaced | 6.7 % | 4.5 % | 3.2 % |
+| Baseline test, some clusters missed much more than others | 7.2 % | 6.6 % | 6.0 % |
+
+: False-Pass Rates Against a Nominal 2.5 % {#tbl-prediction-error-rates}
+
+The baseline test therefore holds its nominal rate only when the cluster means of
+$d_i$ are near normal. A model that is right on 90 % of clusters and grossly wrong on
+10 % passes 34 % of studies with 6 clusters and 9 % with 30. In general, $k$ clusters
+without a gross miss cannot exclude a gross-miss rate below about $3/k$, so a
+`validated` claim covers the population of the studied clusters only to that
+resolution. In a paired study of one golfer the prediction is the same in every
+block, so the comparison with `no_change` is exact under normal noise. That argument
+does not cover `kinematic_regression`.
+
+A calibrated model failed a single coverage gate in 0.9 to 3.2 % of simulated
+studies, against a nominal 5 %. With the correction, studies of five and eight
+quantities failed at least one coverage gate in 2.1 and 3.2 %; without it, in 12.6
+and 19.7 %. The coverage gate cannot reject intervals that are too wide below about
+36 independent units (51 to 55 with the correction), because the band then reaches
+the full count. The sharpness gate exists for that case. It uses the median width, so
+it does not detect a minority of very wide intervals.
+
+**Verdicts.** A quantity passes only if every gate passes. The scorecard is
+`blocked` (no quantities) if anything forbids scoring:
+
+- an unsigned pre-registration outside the synthetic rung, or an open prerequisite;
+- a split that is not the registered one, a split leak, a unit outside the held-out
+  set, or a duplicate unit;
+- synthetic data on another rung, or measured data on the synthetic rung;
+- a unit whose interval level, plant, population or adaptation assumption differs
+  from the scorecard's, or whose cluster breaks the registered cluster rule;
+- missing or extra baselines, quantities outside the protocol, or no units.
+
+Otherwise it is `passed` if every quantity passes, `insufficient_data`
+if every quantity lacks data, and `failed` in all other cases.
+
+**Tier decision.** A claim becomes `validated` only if the evidence rung is
+`paired_study`, the pre-registration is signed and pinned, no prerequisite is open
+and the verdict is `passed`. Its tolerance is then the accuracy gate threshold.
+Otherwise it stays `experimental` and the scorecard lists the reasons. Promotion
+builds the scorecard from the pre-registration, split plan, records and receipts; a
+scorecard read from a file cannot promote. A receipt is promoted only if its own
+intervention was among those scored.
+
+## Evidence Rungs
+
+| Rung | What It Can Show | What It Cannot Show |
+| --- | --- | --- |
+| Synthetic | The software recovers a known answer and fails a model that is wrong in a known way | Anything about golfers |
+| Open Data | How hard the two baselines are to beat on public swings | A physics-plant prediction: there is no club tracking and no equipment change |
+| Bench | Properties of a shaft under test | An outcome of a golfer |
+| Paired Study | Whether predicted changes match measured changes for the golfer studied | Performance for other golfers |
+
+: Evidence Rungs {#tbl-prediction-rungs}
+
+Only the paired study can promote a claim. The committed pre-registration
+(`src/config/prediction_validation_preregistration.json`) registers rules for the
+synthetic, open-data and paired-study rungs, and none for the bench rung.
+
+**Pre-registration and pin.** The document fixes the scored quantities, interval
+level, baselines, split rule, threshold rule, gates, exclusions and per-rung
+sample sizes. Its digest covers everything except the sign-off block. A signed
+document must pin that digest, so any later edit invalidates the signature. It is
+currently an unsigned draft whose values are proposals. Only the repository owner
+may sign it.
+
+**Splits.** `split.py` orders unit ids by the SHA-256 of seed and id, and holds
+out the first $\lceil f n \rceil$ within each subject (`within_subject`) or over
+subjects (`by_subject`). A split that leaves nothing for calibration is refused.
+The synthetic and paired studies hold out whole conditions, so their membership is
+declared (`declared_by_design`). A declared split on a measured rung must match the
+plan digest in the pre-registration.
+
+**Clusters and subjects.** The baseline test and the minimum-independence gate act
+on clusters, which the rung defines: subjects for synthetic and open data, blocks
+for the paired study. With one golfer, ten blocks are ten clusters and still one
+subject, so the population of any claim is that golfer. Measurement records do not
+name a block, so the block of a unit is stated by whoever runs the study.
+
+## Grip-Driven Shaft Outcome Chain
+
+The physics plant `grip_driven_shaft_outcome_chain` (`outcome_chain.py`,
+`outcome_chain_stages.py`) replays one recorded or synthetic grip track:
+
+| Stage | Model Used |
+| --- | --- |
+| Shaft Chain | `motion_matching.club_shaft_chain.build_shaft_chain`, lumped links from a frequency-rated flex profile |
+| Grip-Driven Shaft | `club_fitting.grip_driven_shaft.simulate_grip_driven_shaft` in MuJoCo |
+| Impact State | `impact_parameters.extract.extract_impact_parameters`, face-centre strike, zero club angular velocity, right-handed |
+| Launch | Rigid-body impact model in `physics.impact_model` |
+| Flight | A declared choice of the Waterloo-Penner model or the Rust-backed ball simulator; carry only, no roll |
+
+: Outcome Chain Stages {#tbl-prediction-chain}
+
+The flight model has no default and no fallback in the Python record. The plant
+does not produce side spin. It refuses a starting bend error above 0.1 rad, a
+club face that is not approaching the ball, a launch angle outside $[0, \pi/2)$,
+and flight or spin outside the model envelope. Back spin is the spin component
+about the horizontal axis square to the launch heading (top spin is negative);
+launch direction is positive to the right.
+
+**Declared prior.** Without calibration the subject parameters are a declared
+normal prior. The widths are assumptions, not measurements, until the shaft bench
+record of DV-17186 exists.
+
+| Parameter | Meaning | Mean | Standard Deviation |
+| --- | --- | --- | --- |
+| `stiffness_calibration_factor` | Multiplier on modelled bending stiffness | 1.0 | 0.10 |
+| `damping_scale` | Multiplier on modelled damping | 1.0 | 0.20 |
+| `impact_time_offset_s` | Shift of the impact sample, s | 0 | 0.001 |
+
+: Declared Prior (Assumed) {#tbl-prediction-prior}
+
+Condition parameters are `shaft_stiffness_scale` and `shaft_mass_kg`. Changing
+shaft mass keeps the same flex frequency rating, so the modulus is recalibrated.
+Head mass and club length are not offered. The path requires audit findings
+`UD-A-02` (resolved) and `UD-L-19` (open), so every receipt from this plant is
+currently `blocked`. The Rust flight choice also requires `UD-A-10`, which the
+ledger does not track; an untracked finding blocks.
+
+## Verification Status
+
+Software verification only, in `tests/unit/prediction_validation/`:
+
+- `test_prediction_coverage.py`: over 400 synthetic replications of the
+  manufactured plant, both interval types hold the truth or the measured mean
+  difference a number of times inside the exact 99.9 % binomial range for a 90 %
+  interval (339 to 378). The negative control, a plant whose golfer adapts,
+  must fail: fewer than 60 % of club-speed results fall inside the interval.
+- `test_synthetic_validation.py`: a fixed-hand truth passes every gate and still
+  supports no claim; an adapting truth fails; a study without a real effect fails
+  `beats_no_change`.
+- `test_scoring.py`, `test_scorecard.py`, `test_baselines.py`,
+  `test_calibration.py`, `test_prediction.py`, `test_preregistration.py`,
+  `test_split.py`, `test_outcome_chain.py` and the other modules in that directory
+  cover the formulas and refusals above.
+- `cross_engine.py` can compare predicted changes between engines. Agreement is
+  verification, never validation, and the full-body MuJoCo against Pinocchio
+  comparison is outstanding (#15794).
+
+**No physical validation exists.** No measured swing, bench measurement or study
+has been scored.
+
+## Limitations and Known Sensitivities
+
+- **Stiffness change and lead-in.** On the synthetic reference arc (driver,
+  stiffness scale 1.0 to 0.8), the club-speed change is +0.008, -0.063 and
+  -0.035 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s, while halving the
+  time step leaves it unchanged. The sign depends on a numerical choice, and the
+  intervals do not cover this.
+- Strikes are at face centre, so off-centre effects are absent.
+- Sign conventions assume a right-handed golfer.
+- Bending stiffness is calibrated from a flex frequency rating, not from a bench
+  measurement; the shaft-chain builder takes no measured stiffness profile.
+- The reference grip track is a synthetic arc, not a measured swing.
+- The open-data rung has no club tracking, so no physics plant can be driven
+  there.
+- The gates have the limits stated under Error rates of the gates in Scoring.
+- The within-cluster correlation of the coverage band is registered or follows from
+  shot counts; it is not estimated from the scored units.
+- The draft does not yet pin a split plan for the paired study. Paired scoring stays
+  blocked until the owner enters its digest and signs.
+- The registration has no field for shot counts or block order.
+- The scorecard checks that records agree with each other and with the registered
+  rules. It cannot detect records that were invented consistently.
+
+## Units and Symbols
+
+| Symbol | Meaning | Unit |
+| --- | --- | --- |
+| $\theta$ | Subject parameters | Plant-specific |
+| $c$, $c_0$, $c_1$ | Condition, baseline and intervention | Plant-specific |
+| $y$, $h$ | Outcomes and plant map | Per quantity |
+| $\Sigma_\theta$ | Parameter covariance | Products of parameter units |
+| $r$, $J$ | Weighted residuals and Jacobian | Dimensionless |
+| $\sigma_q$ | Shot-to-shot standard deviation | Unit of $q$ |
+| $\Delta$, $\delta_i$ | Central and sampled change | Unit of $q$ |
+| $p_i$, $m_i$, $b_i$ | Model, measured and baseline change | Unit of $q$ |
+| $L$ | Interval level | Dimensionless |
+| $N$ | Parameter draws | Count |
+| $d_i$ | Squared-error reduction | Squared unit of $q$ |
+| $k$ | Clusters; also the accuracy multiplier in the `accuracy` gate | Count; dimensionless |
+| $\rho$ | Within-cluster correlation | Dimensionless |
+| $\lambda$ | Ridge penalty | Dimensionless |
+| $n_0$, $n_1$ | Shots per condition | Count |
+
+: Symbols and Units {#tbl-prediction-symbols}
+
+Speeds are in m/s, angles in rad, spin rates in rad/s and carry distance in m.
+
+## Reproduction
+
+```bash
+python3 -m pytest tests/unit/prediction_validation \
+  tests/config/prediction_validation_readiness -q
+ud-sim predict self-check
+ud-sim predict preregistration status
+```
+
+## References
+
+- `docs/adr/0065-measured-prediction-loop-contract.md` (status: proposed).
+- `src/config/prediction_validation_readiness.json`, the readiness ledger.
+- `docs/prediction_validation/README.md`, the user guide.
+- `docs/prediction_validation/paired_shaft_study_protocol.md`.
