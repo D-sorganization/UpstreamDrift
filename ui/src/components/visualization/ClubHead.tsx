@@ -18,6 +18,12 @@ function toGeometry(data: ClubHeadData): THREE.BufferGeometry {
   const raw = new THREE.BufferGeometry();
   raw.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   const welded = mergeVertices(raw, 1e-6);
+  const positions = welded.getAttribute('position');
+  const uv = new Float32Array(positions.count * 2);
+  for (let i = 0; i < positions.count; i++) {
+    uv.set([positions.getZ(i) / 0.12, (positions.getY(i) + positions.getX(i) * 0.3) / 0.08], 2 * i);
+  }
+  welded.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   welded.computeVertexNormals();
   raw.dispose();
   return welded;
