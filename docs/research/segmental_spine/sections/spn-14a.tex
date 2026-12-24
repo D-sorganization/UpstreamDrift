@@ -296,7 +296,8 @@ and the sweep table) come from the driver below, run from the repository root
 with the project dependencies and matplotlib installed; OpenSim is not needed:
 \begin{verbatim}
 git submodule update --init vendor/ud-tools
-python3 -m scripts.research.spn14a_os9_kinematic_sensitivity --jobs 4
+PYTHONPATH=vendor/ud-tools/src/shared/python:vendor/ud-tools/src \
+  python3 -m scripts.research.spn14a_os9_kinematic_sensitivity --jobs 4
 # Input: all 530 frames of ik_states_continuous.sto in
 #   docs/development/opensim_tour_matching/evidence/
 #   os9_address_registration/

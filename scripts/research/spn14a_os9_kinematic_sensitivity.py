@@ -1,7 +1,12 @@
 """Reproduce the SPN-14a OS-9 kinematic sensitivity numbers (Refs #12769).
 
-Run ``python3 -m scripts.research.spn14a_os9_kinematic_sensitivity`` from the
-repository root. It needs the core project dependencies, matplotlib (imported by
+Run from the repository root (the vendor paths stop the root ``shared/``
+directory shadowing the vendored package)::
+
+    PYTHONPATH=vendor/ud-tools/src/shared/python:vendor/ud-tools/src \\
+      python3 -m scripts.research.spn14a_os9_kinematic_sensitivity
+
+It needs the core project dependencies, matplotlib (imported by
 the spine package) and the ``vendor/ud-tools`` submodule, but not OpenSim. It
 prints the computed values of the "Thoracolumbar Kinematic Sensitivity on OS-9" paragraph
 in ``docs/research/segmental_spine/sections/spn-14a.tex``: 15 runs of the full
