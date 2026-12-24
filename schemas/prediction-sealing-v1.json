@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-sealing-v1.json",
+  "title": "UpstreamDrift Sealed Predictions and Unblinding Log (v1)",
+  "description": "The seal made before held-out data is read, one reading of held-out data, and the append-only log of readings (epic #17175).",
+  "type": "object",
+  "required": ["schema"],
+  "oneOf": [
+    {
+      "$ref": "#/$defs/sealedPredictions"
+    },
+    {
+      "$ref": "#/$defs/unblindingRecord"
+    },
+    {
+      "$ref": "#/$defs/unblindingLog"
+    }
+  ],
+  "$defs": {
+    "sealedPredictions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "plan_digest",
+        "preregistration_digest",
+        "software_rung_digest",
+        "data_manifest_digest",
+        "calibration_digest",
+        "receipt_digests",
+        "prior_unblinding_digest",
+        "manifest_digest"
+      ],
+      "properties": {
+        "schema": {
+          "const": "ud-sealed-predictions/v1"
+        },
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "plan_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "software_rung_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "data_manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "calibration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "receipt_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "prior_unblinding_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "unblindingRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "manifest_digest",
+        "plan_digest",
+        "preregistration_digest",
+        "held_out_digest",
+        "held_out_sources",
+        "evidence_use"
+      ],
+      "properties": {
+        "schema": {
+          "const": "ud-unblinding-record/v1"
+        },
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "plan_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "held_out_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "held_out_sources": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "evidence_use": {
+          "enum": ["confirmatory", "exploratory"]
+        }
+      }
+    },
+    "unblindingLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "records"],
+      "properties": {
+        "schema": {
+          "const": "ud-unblinding-log/v1"
+        },
+        "records": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/unblindingRecord"
+          }
+        }
+      }
+    }
+  }
+}

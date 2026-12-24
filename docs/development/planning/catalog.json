@@ -527,6 +527,102 @@
         "evidence": null
       },
       "activation_issue": null
+    },
+    {
+      "id": "DV-17186",
+      "title": "MPL-11: Shaft Bench Record for the Study Shafts",
+      "source_issue": "https://github.com/D-sorganization/UpstreamDrift/issues/17186",
+      "source_snapshot": "source-17186.json",
+      "record": "DV-17186.md",
+      "disposition": "defer",
+      "kind": "physical-measurement",
+      "status": "deferred",
+      "rationale": "The shaft model calibrates bending stiffness from a flex frequency rating on a generic tapered tube; no study shaft has been bench-measured and there is no input for a measured EI(s) profile. An equipment what-if for a shaft swap needs measured properties of the actual shafts, which only a person with a shaft bench can produce. No simulated or assumed value may replace them.",
+      "prerequisites": [
+        {
+          "name": "At least three physical study shafts, each with a unique identifier and its trim and assembly state recorded",
+          "evidence": null
+        },
+        {
+          "name": "Shaft bench for station-wise three-point bending, a torsion fixture and a clamped-frequency analyser, with calibrated force, displacement, torque, angle and frequency instruments",
+          "evidence": null
+        },
+        {
+          "name": "Calibrated scale and balance-point fixture",
+          "evidence": null
+        },
+        {
+          "name": "Named operator accountable for the measurements and their calibration records",
+          "evidence": null
+        },
+        {
+          "name": "Owner approval of physical data collection (epic #17175)",
+          "evidence": null
+        }
+      ],
+      "acceptance": [
+        "Bench data exists for at least three study shafts: EI(s) by three-point bending at recorded stations (m, N·m^2), GJ by torsion test (N·m^2), clamped frequency with clamp length and tip mass (Hz or cpm), mass and balance point.",
+        "Every quantity records instrument identity, calibration date, repeat count of at least three with the shaft remounted, and a standard uncertainty.",
+        "The record exists in this catalog and is never replaced by a simulated or assumed value.",
+        "When data arrives, the shaft model consumes the measured profile and the receipt declares it as bench-measured."
+      ],
+      "board": {
+        "decision": "pending",
+        "evidence": null
+      },
+      "activation_issue": null
+    },
+    {
+      "id": "DV-17187",
+      "title": "MPL-12: Paired Shaft Study Protocol and Data Collection",
+      "source_issue": "https://github.com/D-sorganization/UpstreamDrift/issues/17187",
+      "source_snapshot": "source-17187.json",
+      "record": "DV-17187.md",
+      "disposition": "defer",
+      "kind": "human-validation",
+      "status": "deferred",
+      "rationale": "Only a paired study on real swings can test whether a predicted effect of a shaft swap matches what is measured, and it is the only evidence rung that can promote an equipment what-if claim from experimental to validated. It needs a golfer, a capture rig, a launch monitor and the owner's approval of physical data collection; no agent can execute it.",
+      "prerequisites": [
+        {
+          "name": "Owner approval of physical data collection",
+          "evidence": null
+        },
+        {
+          "name": "Participant informed consent and data-handling approval",
+          "evidence": null
+        },
+        {
+          "name": "Pre-registration (MPL-2, #17177) signed by the repository owner before collection",
+          "evidence": null
+        },
+        {
+          "name": "Bench records for at least three shafts (DV-17186)",
+          "evidence": null
+        },
+        {
+          "name": "Capture rig for grip and club pose tracking, with calibration and uncertainty records",
+          "evidence": null
+        },
+        {
+          "name": "Launch monitor with recorded model, firmware and setup",
+          "evidence": null
+        },
+        {
+          "name": "Golfer, single study head, venue and a named study operator",
+          "evidence": null
+        }
+      ],
+      "acceptance": [
+        "A deferred-validation record exists and the protocol is committed before any data is collected.",
+        "The protocol fixes shot counts, randomized block order, exclusions and the held-out shafts in advance, in a pre-registration signed by the repository owner before collection.",
+        "The same golfer and head are used with at least three bench-measured shafts; the fit uses one shaft only and the others are predicted as held-out data, with no calibration and held-out data mixed.",
+        "Results are published whether the gates pass or fail; a null result is an acceptable outcome, and no claim is promoted to validated unless every pre-registered gate passes."
+      ],
+      "board": {
+        "decision": "pending",
+        "evidence": null
+      },
+      "activation_issue": null
     }
   ]
 }
