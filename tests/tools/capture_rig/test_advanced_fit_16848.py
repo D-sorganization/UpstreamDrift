@@ -13,10 +13,11 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtCore import QRect, QSettings  # noqa: E402
-from PyQt6.QtGui import QColor  # noqa: E402
+from PyQt6.QtGui import QColor, QFont  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
     QCheckBox,
     QComboBox,
+    QHBoxLayout,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -29,10 +30,12 @@ from PyQt6.QtWidgets import (  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.shared.python.theme.colors import BUILTIN_THEMES  # noqa: E402
+from src.shared.python.theme.typography import Sizes, Weights, get_qfont  # noqa: E402
 from src.shared.python.theme.palette import get_current_colors  # noqa: E402
-from src.tools.capture_rig import simple_panel, styling, workflow  # noqa: E402
+from src.tools.capture_rig import simple_panel, step_rail, styling, workflow  # noqa: E402
 from src.tools.capture_rig.flow_layout import FlowLayout  # noqa: E402
 from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
+from src.tools.capture_rig.labels import ElidedButton  # noqa: E402
 from src.tools.capture_rig.simple_panel import Mode  # noqa: E402
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
@@ -157,6 +160,41 @@ def test_the_workflow_pane_fits_whichever_step_is_open(
         rig.rail.select_step(step.key)
         qtbot.wait(5)
         assert _overflow(rig, "rail") <= 0, step.title
+
+
+def test_the_workflow_pane_fits_in_a_wider_font(
+    rig: CaptureRigWidget, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each machine has its own fonts; the pane must not depend on them."""
+
+    def wide(size: int, weight: int) -> QFont:
+        font = get_qfont(size, weight)
+        font.setStretch(150)
+        return font
+
+    monkeypatch.setattr(step_rail, "get_qfont", wide)
+    for step in workflow.STEPS:
+        rig.rail.select_step(step.key)
+        qtbot.wait(5)
+        assert _overflow(rig, "rail") <= 0, step.title
+
+
+def test_a_shortened_button_still_gives_its_whole_name(qtbot: QtBot) -> None:
+    host = QWidget()
+    qtbot.addWidget(host)
+    button = ElidedButton("Check Camera Assignments")
+    button.setToolTip("Checks the plan.")
+    QHBoxLayout(host).addWidget(button)
+    host.show()
+    host.resize(600, 60)
+    assert button.text() == button.full_text
+    assert button.hover_text() == "Checks the plan."
+    host.resize(100, 60)
+    assert button.text() != button.full_text
+    assert button.hover_text() == "Check Camera Assignments\nChecks the plan."
+    assert button.accessibleName() == "Check Camera Assignments"
+    host.resize(600, 60)
+    assert button.text() == button.full_text
 
 
 def test_every_dock_tab_shows_its_name(rig: CaptureRigWidget) -> None:

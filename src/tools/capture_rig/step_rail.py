@@ -34,7 +34,7 @@ from src.shared.python.theme.typography import Sizes, Weights, get_qfont
 
 from . import styling, workflow
 from .flow_layout import FlowLayout
-from .labels import ElidedLabel
+from .labels import ElidedButton, ElidedLabel
 from .workflow import Status, Step, StepState
 
 #: The rail lives in a side dock: it must never widen the tile past this.
@@ -94,30 +94,15 @@ class RailLabel(ElidedLabel):
         self.setFont(get_qfont(size, weight))
 
 
-class RailStepButton(QPushButton):
+class RailStepButton(ElidedButton):
     """Keyboard-accessible step navigation with the rail's compact elision."""
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
-        self.full_text = text
         self.setFlat(True)
         self.setFont(get_qfont(Sizes.MD, Weights.MEDIUM))
-        self.setAccessibleName(text)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(28)
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
-        """Zero width: the title shortens, so it must not widen the rail."""
-        return QSize(0, super().minimumSizeHint().height())
-
-    def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802
-        """Shorten the title to the new width."""
-        super().resizeEvent(event)
-        self.setText(
-            self.fontMetrics().elidedText(
-                self.full_text, Qt.TextElideMode.ElideRight, max(0, self.width() - 20)
-            )
-        )
 
 
 class StepRail(QWidget):
@@ -295,7 +280,7 @@ class StepRail(QWidget):
     def _button(
         self, action: str, allowed: frozenset[str], *, primary: bool
     ) -> QPushButton:
-        button = QPushButton(action_label(action, self._labels))
+        button = ElidedButton(action_label(action, self._labels))
         button.setEnabled(action in allowed)
         button.setToolTip(self.hint_of(action))
         button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)

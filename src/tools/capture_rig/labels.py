@@ -9,9 +9,9 @@ whole of it in the tooltip, so nothing is lost by making the tile narrow.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QFontMetrics, QResizeEvent
-from PyQt6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PyQt6.QtCore import QEvent, QSize, Qt
+from PyQt6.QtGui import QFontMetrics, QHelpEvent, QResizeEvent
+from PyQt6.QtWidgets import QLabel, QPushButton, QSizePolicy, QToolTip, QWidget
 
 
 class ElidedLabel(QLabel):
@@ -58,6 +58,59 @@ class ElidedLabel(QLabel):
         metrics = QFontMetrics(self.font())
         fitted = metrics.elidedText(
             self.full_text, Qt.TextElideMode.ElideRight, self.width()
+        )
+        if fitted != self.text():
+            self.setText(fitted)
+
+
+class ElidedButton(QPushButton):
+    """A button that shortens its text rather than widening its parent.
+
+    Fonts differ between machines, so a pane sized for one font would clip a
+    button measured in another. Invariant: :attr:`full_text` is the button's
+    whole label, and also what a screen reader says.
+    """
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.full_text = text
+        self.setAccessibleName(text)
+
+    def hover_text(self) -> str:
+        """The tooltip, opening with the whole label while it is shortened."""
+        tip = self.toolTip()
+        if self.text() == self.full_text or self.full_text in tip:
+            return tip
+        return f"{self.full_text}\n{tip}" if tip else self.full_text
+
+    def event(self, e: QEvent | None) -> bool:
+        """Show :meth:`hover_text` as the tooltip."""
+        if isinstance(e, QHelpEvent) and e.type() == QEvent.Type.ToolTip:
+            QToolTip.showText(e.globalPos(), self.hover_text(), self)
+            return True
+        return super().event(e)
+
+    def _frame(self) -> int:
+        """Width the style adds around the text."""
+        drawn = self.fontMetrics().horizontalAdvance(self.text())
+        return super().sizeHint().width() - drawn
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        """Room for the whole label, so a shortened button can grow back."""
+        whole = self.fontMetrics().horizontalAdvance(self.full_text)
+        return QSize(self._frame() + whole, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        """Zero width: the label shortens instead."""
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, a0: QResizeEvent | None) -> None:  # noqa: N802 (Qt API)
+        """Fit the label to the new width."""
+        super().resizeEvent(a0)
+        fitted = self.fontMetrics().elidedText(
+            self.full_text,
+            Qt.TextElideMode.ElideRight,
+            max(0, self.width() - self._frame()),
         )
         if fitted != self.text():
             self.setText(fitted)
