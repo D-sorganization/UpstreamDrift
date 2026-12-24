@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+import re
 from typing import Any
 
 from src.tools.bunker_shot_gui.design import (
@@ -38,6 +39,13 @@ def solve() -> tuple[WorkbenchComparison, DesignEvaluation]:
     return pair, refused
 
 
+def report_sections(report: str) -> list[str]:
+    """Keep simulation times and all values except measured wall-clock runtime."""
+    return re.sub(
+        r"^(Solver runtime +)[0-9.]+ ms$", r"\1<elapsed> ms", report, flags=re.MULTILINE
+    ).split("\n\n")
+
+
 def snapshot(
     report: str,
     verdict: str,
@@ -51,7 +59,7 @@ def snapshot(
         return [format(value, ".10g") for value in values]
 
     return {
-        "report": report.split("\n"),
+        "report": report_sections(report),
         "verdict": verdict,
         "density": limits(density) if density else None,
         "loads": {
