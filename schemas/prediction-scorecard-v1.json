@@ -1,0 +1,852 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-scorecard-v1.json",
+  "title": "UpstreamDrift Prediction Scorecard (v1)",
+  "type": "object",
+  "description": "Predictions scored against held-out measurements under a pre-registered protocol (epic #17175). A blocked scorecard carries reasons and no number; a failed one keeps its numbers.",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "protocol_id",
+    "preregistration_digest",
+    "protocol_digest",
+    "split_digest",
+    "data_digest",
+    "dataset_ids",
+    "intervention_digests",
+    "evidence_rung",
+    "signed",
+    "plant_id",
+    "plant_version",
+    "population",
+    "open_prerequisites",
+    "blockers",
+    "promotion_limits",
+    "quantities",
+    "verdict",
+    "tier_decision",
+    "supported_claims"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-prediction-scorecard/v1"
+    },
+    "protocol_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "preregistration_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "protocol_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "split_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "data_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "dataset_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "intervention_digests": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+      }
+    },
+    "evidence_rung": {
+      "enum": ["synthetic", "open_data", "bench", "paired_study"]
+    },
+    "signed": {
+      "type": "boolean"
+    },
+    "plant_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "plant_version": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "population": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "open_prerequisites": {
+      "type": "array",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "promotion_limits": {
+      "type": "array",
+      "description": "Reasons the evidence of a paired study cannot promote a claim although it was scored.",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "quantities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/quantityResult"
+      }
+    },
+    "verdict": {
+      "enum": ["passed", "failed", "blocked", "insufficient_data"]
+    },
+    "tier_decision": {
+      "$ref": "#/$defs/tierDecision"
+    },
+    "supported_claims": {
+      "type": "array",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "blocked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "blockers": {
+            "minItems": 1
+          },
+          "quantities": {
+            "maxItems": 0
+          },
+          "supported_claims": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "blockers": {
+            "maxItems": 0
+          },
+          "open_prerequisites": {
+            "maxItems": 0
+          },
+          "dataset_ids": {
+            "minItems": 1
+          },
+          "intervention_digests": {
+            "minItems": 1
+          },
+          "quantities": {
+            "minItems": 1
+          },
+          "supported_claims": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "passed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "quantities": {
+            "items": {
+              "properties": {
+                "verdict": {
+                  "const": "passed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tier_decision": {
+            "properties": {
+              "tier": {
+                "const": "validated"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence_rung": {
+            "const": "paired_study"
+          },
+          "signed": {
+            "const": true
+          },
+          "verdict": {
+            "const": "passed"
+          },
+          "supported_claims": {
+            "items": {
+              "properties": {
+                "tier": {
+                  "const": "validated"
+                }
+              }
+            }
+          },
+          "promotion_limits": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "supported_claims": {
+            "items": {
+              "properties": {
+                "tier": {
+                  "const": "experimental"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "signed": {
+            "const": false
+          },
+          "evidence_rung": {
+            "not": {
+              "const": "synthetic"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "verdict": {
+            "const": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "evidence_rung": {
+            "const": "paired_study"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "quantities": {
+            "items": {
+              "properties": {
+                "n_planned": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "quantities": {
+            "items": {
+              "properties": {
+                "n_planned": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "promotion_limits": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "reductionInterval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimate", "low", "high", "confidence", "n_clusters"],
+      "properties": {
+        "estimate": {
+          "type": "number"
+        },
+        "low": {
+          "type": "number"
+        },
+        "high": {
+          "type": "number"
+        },
+        "confidence": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "n_clusters": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "signAgreement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n_eligible", "fraction"],
+      "properties": {
+        "n_eligible": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fraction": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n_units",
+        "n_covered",
+        "empirical",
+        "nominal",
+        "band_low",
+        "band_high",
+        "band_method"
+      ],
+      "properties": {
+        "n_units": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "n_covered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "empirical": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "nominal": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "band_low": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "band_high": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "band_method": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline",
+        "mse_model",
+        "mse_baseline",
+        "skill",
+        "mse_reduction"
+      ],
+      "properties": {
+        "baseline": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "mse_model": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mse_baseline": {
+          "type": "number",
+          "minimum": 0
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mse_reduction": {
+          "$ref": "#/$defs/reductionInterval"
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rmse",
+        "mae",
+        "bias",
+        "noise_floor",
+        "accuracy_multiplier",
+        "interval_sharpness",
+        "sign_agreement",
+        "coverage",
+        "comparisons"
+      ],
+      "properties": {
+        "rmse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mae": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bias": {
+          "type": "number"
+        },
+        "noise_floor": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "accuracy_multiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "interval_sharpness": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sign_agreement": {
+          "$ref": "#/$defs/signAgreement"
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/comparison"
+          },
+          "minItems": 2
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "description": "threshold is an inclusive (low, high) band for interval_coverage and a single number otherwise.",
+      "additionalProperties": false,
+      "required": ["name", "threshold", "measured", "passed", "unit", "reason"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(min_units|min_clusters|min_yield|accuracy|interval_coverage|interval_sharpness|beats_.+)$"
+        },
+        "threshold": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "measured": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "unit": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "reason": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        }
+      },
+      "if": {
+        "properties": {
+          "name": {
+            "const": "interval_coverage"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "threshold": {
+            "type": "array"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "threshold": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "quantityResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quantity",
+        "unit",
+        "verdict",
+        "n_units",
+        "n_clusters",
+        "n_planned",
+        "gates",
+        "metrics"
+      ],
+      "properties": {
+        "quantity": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+        },
+        "unit": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "verdict": {
+          "enum": ["passed", "failed", "insufficient_data"]
+        },
+        "n_units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "n_clusters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "n_planned": {
+          "description": "Held-out targets in the study plan; null without a plan.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gate"
+          }
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/metrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredUnit"
+        },
+        {
+          "properties": {
+            "gates": {
+              "allOf": [
+                {
+                  "contains": {
+                    "properties": {
+                      "name": {
+                        "const": "min_units"
+                      }
+                    },
+                    "required": ["name"]
+                  }
+                },
+                {
+                  "contains": {
+                    "properties": {
+                      "name": {
+                        "const": "min_clusters"
+                      }
+                    },
+                    "required": ["name"]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "insufficient_data"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "metrics": {
+                "type": "null"
+              },
+              "gates": {
+                "minItems": 2,
+                "maxItems": 3,
+                "contains": {
+                  "properties": {
+                    "passed": {
+                      "const": false
+                    }
+                  },
+                  "required": ["passed"]
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "metrics": {
+                "type": "object"
+              },
+              "gates": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "properties": {
+                        "name": {
+                          "const": "accuracy"
+                        }
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "name": {
+                          "const": "interval_coverage"
+                        }
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "name": {
+                          "const": "interval_sharpness"
+                        }
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "name": {
+                          "const": "beats_no_change"
+                        }
+                      },
+                      "required": ["name"]
+                    }
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "name": {
+                          "const": "beats_kinematic_regression"
+                        }
+                      },
+                      "required": ["name"]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "passed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "gates": {
+                "items": {
+                  "properties": {
+                    "passed": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "gates": {
+                "contains": {
+                  "properties": {
+                    "passed": {
+                      "const": false
+                    }
+                  },
+                  "required": ["passed"]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "n_planned": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "gates": {
+                "not": {
+                  "contains": {
+                    "properties": {
+                      "name": {
+                        "const": "min_yield"
+                      }
+                    },
+                    "required": ["name"]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "gates": {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "min_yield"
+                    }
+                  },
+                  "required": ["name"]
+                }
+              }
+            }
+          },
+          "description": "The yield is judged exactly when a study plan states the targets."
+        }
+      ]
+    },
+    "tierDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "eligible_for_promotion", "reasons"],
+      "properties": {
+        "tier": {
+          "enum": ["validated", "experimental"]
+        },
+        "eligible_for_promotion": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "validated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "eligible_for_promotion": {
+            "const": true
+          },
+          "reasons": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "eligible_for_promotion": {
+            "const": false
+          },
+          "reasons": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  }
+}
