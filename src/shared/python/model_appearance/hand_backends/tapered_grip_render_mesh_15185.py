@@ -32,8 +32,8 @@ from .tapered_grip import (
 Array: TypeAlias = NDArray[np.float64]
 CONFIG_DIR = Path(__file__).resolve().parents[5] / "scripts" / "config"
 _PARITY_SLACK = 1.0e-9
-_DEFAULT_RADIAL_SEGMENTS = 32
-_DEFAULT_AXIAL_SEGMENTS = 12
+_MIN_RADIAL_SEGMENTS = 8
+_MIN_AXIAL_SEGMENTS = 2
 _REAL_TYPES = (int, float, np.floating)
 _WHOLE_TYPES = (int, np.integer)
 
@@ -72,14 +72,40 @@ def _read_settings(name: str) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _grip_tessellation(document: Mapping[str, Any]) -> tuple[int, int]:
+    """``(radial, axial)`` segment counts the settings ask the drawn grip for.
+
+    The bounds are the mesh's own (a ring needs enough sides to read round and
+    a tube needs two stations), stated here once and enforced by
+    :class:`GripRenderMeshConfig`; an unusable value names the settings key.
+    """
+    return (
+        _require_whole(
+            _setting(document, "grip_radial_segments"),
+            "grip_radial_segments",
+            _MIN_RADIAL_SEGMENTS,
+        ),
+        _require_whole(
+            _setting(document, "grip_axial_segments"),
+            "grip_axial_segments",
+            _MIN_AXIAL_SEGMENTS,
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class GripRenderMeshConfig:
-    """How finely to draw the grip, and where the hand holds it."""
+    """How finely to draw the grip, and where the hand holds it.
+
+    Both segment counts are required, so the only place they can come from is
+    ``scripts/config/hand_visual_quality.json`` (#15185): a default here would
+    be a second drawn definition that the settings could not switch.
+    """
 
     grip_radius_m: float
     below_butt_m: float
-    radial_segments: int = _DEFAULT_RADIAL_SEGMENTS
-    axial_segments: int = _DEFAULT_AXIAL_SEGMENTS
+    radial_segments: int
+    axial_segments: int
 
     def __post_init__(self) -> None:
         """Fail closed on an unusable dimension or tessellation."""
@@ -87,8 +113,8 @@ class GripRenderMeshConfig:
             raise ValueError("grip_radius_m must be a positive radius (m)")
         if _require_finite(self.below_butt_m, "below_butt_m") < 0.0:
             raise ValueError("below_butt_m is a station (m) below the grip crown")
-        _require_whole(self.radial_segments, "radial_segments", 8)
-        _require_whole(self.axial_segments, "axial_segments", 2)
+        _require_whole(self.radial_segments, "radial_segments", _MIN_RADIAL_SEGMENTS)
+        _require_whole(self.axial_segments, "axial_segments", _MIN_AXIAL_SEGMENTS)
 
 
 def load_grip_render_mesh_config(
@@ -97,21 +123,28 @@ def load_grip_render_mesh_config(
     *,
     quality: Mapping[str, Any] | None = None,
 ) -> GripRenderMeshConfig:
-    """The grip of ``scripts/config``, drawn at the club's own tessellation.
+    """The grip of ``scripts/config``, drawn at the tessellation it asks for.
 
-    The radius comes from ``grip_radius_m`` in ``hand_visual_quality.json`` and the
-    taper and butt cap from the ``golf_grip.json`` profile, so no drawn dimension is
-    a source literal; the segment counts default to the tube the club already drew,
-    and #15154 can raise them through :class:`GripRenderMeshConfig`.
+    The radius comes from ``grip_radius_m`` in ``hand_visual_quality.json``, the
+    taper and butt cap from the ``golf_grip.json`` profile, and how finely to
+    draw it from ``grip_radial_segments`` and ``grip_axial_segments`` beside the
+    radius, so no drawn dimension is a source literal. A missing or unusable
+    tessellation key is refused by name before a mesh is built.
     ``grip_radius_m`` covers a club under a hand solved on another radius.
     """
+    quality_doc = quality
+    if quality_doc is None:
+        quality_doc = _read_settings("hand_visual_quality.json")
+    radial_segments, axial_segments = _grip_tessellation(quality_doc)
     radius_m = grip_radius_m
     if radius_m is None:
-        quality_doc = quality
-        if quality_doc is None:
-            quality_doc = _read_settings("hand_visual_quality.json")
         radius_m = _setting(quality_doc, "grip_radius_m")
-    return GripRenderMeshConfig(grip_radius_m=radius_m, below_butt_m=below_butt_m)
+    return GripRenderMeshConfig(
+        grip_radius_m=radius_m,
+        below_butt_m=below_butt_m,
+        radial_segments=radial_segments,
+        axial_segments=axial_segments,
+    )
 
 
 @dataclass(frozen=True)
