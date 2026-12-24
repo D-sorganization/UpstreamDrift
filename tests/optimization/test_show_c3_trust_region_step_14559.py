@@ -19,6 +19,7 @@ from src.optimization.show_c3_trust_region_step import (
     check_impact_tolerances,
     evaluate_trust_region_step,
     run_reduced_model_determinism_gate,
+    verify_reduced_model_verdicts,
 )
 
 pytestmark = pytest.mark.unit
@@ -270,6 +271,32 @@ def test_ac05_pre_coercion_rejects_bool_nan_inf_out_of_range_and_wrong_type(
                 initial_radius_nm=1.0,
                 seed=bad_seed,  # type: ignore[arg-type]
             )
+
+
+@pytest.mark.parametrize(
+    "mixed", [[0.0, True], (True, 0.0), [np.bool_(False), 1.0], [0.0, np.array(True)]]
+)
+def test_ac05_rejects_bool_inside_mixed_sequence(mixed: object) -> None:
+    z, ones = np.zeros(2), np.ones(2)
+    with pytest.raises(ShowC3TrustRegionError):
+        apply_spline_torque_perturbation(
+            mixed, z, tau_min_nm=-ones, tau_max_nm=ones, trust_radius_nm=1.0
+        )
+
+
+@pytest.mark.parametrize("flag", ["targets_met", "converged"])
+def test_forged_verdict_flag_fails_recomputation(flag: str) -> None:
+    tgt = ImpactTargetSpec(0.0, 0.0, 0.0, 46.5)
+    res = run_reduced_model_determinism_gate(
+        np.zeros(4),
+        tau_min_nm=np.full(4, -3.0),
+        tau_max_nm=np.full(4, 3.0),
+        target=tgt,
+        initial_radius_nm=1.0,
+    )
+    _check(verify_reduced_model_verdicts(res, tgt), "Genuine record must verify")
+    object.__setattr__(res, flag, False)  # forged record
+    _check(not verify_reduced_model_verdicts(res, tgt), f"Forged {flag} verified")
 
 
 def test_ac06_ast_purity_no_assert_no_print() -> None:

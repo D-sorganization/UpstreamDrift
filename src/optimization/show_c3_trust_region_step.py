@@ -48,11 +48,13 @@ def _array(value: object, name: str) -> np.ndarray:
         _fail(f"{name} must be a 1-D numeric array", value)
     try:
         raw = np.asarray(value)
+        items = np.asarray(value, dtype=object).flat
+        has_bool = any(np.asarray(item).dtype.kind == "b" for item in items)
     except (TypeError, ValueError) as exc:
         raise ShowC3TrustRegionError(
             f"{name} must be a 1-D numeric array", value
         ) from exc
-    if raw.dtype.kind not in "fiu" or raw.ndim != 1 or raw.size == 0:
+    if has_bool or raw.dtype.kind not in "fiu" or raw.ndim != 1 or raw.size == 0:
         _fail(f"{name} must be a non-empty 1-D real array", value)
     out = np.array(raw, dtype=np.float64, copy=True)
     if not np.all(np.isfinite(out)):
@@ -445,6 +447,16 @@ def check_impact_tolerances(measured: ImpactMetrics, target: ImpactTargetSpec) -
         and abs(measured.club_speed_mps - target.matched_speed_mps)
         <= target.speed_atol_mps
     )
+
+
+def verify_reduced_model_verdicts(
+    result: ReducedModelRegressionResult, target: ImpactTargetSpec
+) -> bool:
+    """True iff stored verdict flags match recomputation from impact and target."""
+    if not isinstance(result, ReducedModelRegressionResult):
+        _fail("result must be ReducedModelRegressionResult", result)
+    met = check_impact_tolerances(result.impact, target)
+    return result.targets_met is met and result.converged is met
 
 
 def _metrics(vec: np.ndarray) -> ImpactMetrics:
