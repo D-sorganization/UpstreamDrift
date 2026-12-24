@@ -20,8 +20,8 @@ Contract
   the window is reported at the window size, which still alerts.
 * Only completed runs with ``event == "schedule"`` are evidence. A
   ``failure``/``timed_out``/``startup_failure`` verdict extends a streak and ``success``/``neutral``
-  ends it; ``cancelled``/``skipped``/``action_required`` say nothing about lane
-  health, so they neither extend nor end it.
+  ends it; ``cancelled``/``skipped``/``action_required``/``stale`` say nothing
+  about lane health, so they neither extend nor end it.
 * A run repeated across concatenated payloads counts once; two different
   records sharing a run id raise :class:`ValueError`.
 * A record the watcher cannot classify raises :class:`ValueError`. The script
@@ -73,7 +73,9 @@ DEFAULT_WORKFLOWS_DIR = Path(".github") / "workflows"
 ISSUE_TITLE = "Scheduled workflows failing on consecutive runs"
 FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 CLEAR_CONCLUSIONS = frozenset({"success", "neutral"})
-NON_VERDICT_CONCLUSIONS = frozenset({"cancelled", "skipped", "action_required"})
+NON_VERDICT_CONCLUSIONS = frozenset(
+    {"cancelled", "skipped", "action_required", "stale"}
+)
 _KNOWN_CONCLUSIONS = FAILURE_CONCLUSIONS | CLEAR_CONCLUSIONS | NON_VERDICT_CONCLUSIONS
 
 

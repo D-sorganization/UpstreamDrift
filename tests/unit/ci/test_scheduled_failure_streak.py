@@ -193,6 +193,7 @@ def test_non_verdict_conclusions_neither_extend_nor_reset_a_streak() -> None:
         _run("Weekly Lane", "failure", run_id=4),
         _run("Weekly Lane", "cancelled", run_id=3),
         _run("Weekly Lane", "skipped", run_id=2),
+        _run("Weekly Lane", "stale", run_id=5),
         _run("Weekly Lane", "failure", run_id=1),
     )
     streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
@@ -666,7 +667,7 @@ def test_workflow_denies_the_close_path_on_an_incomplete_sweep() -> None:
 # contract says such a record raises instead of being guessed at.
 
 
-@pytest.mark.parametrize("conclusion", ["bogus", "stale", "Success", "FAILURE"])
+@pytest.mark.parametrize("conclusion", ["bogus", "Success", "FAILURE"])
 def test_unknown_conclusion_fails_closed(conclusion: str) -> None:
     mod = _load_module()
     runs = _payload(
