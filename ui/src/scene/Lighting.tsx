@@ -3,6 +3,7 @@ import { Environment } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
+import { Surface } from '@/avatar/Surface';
 import { logger } from '@/utils/logger';
 import { daylight, skyMap, contactOpacity, type LightingPreset } from './daylight';
 export type { LightingPreset } from './daylight';
@@ -90,7 +91,7 @@ export function Lighting({ preset, subject }: { preset: LightingPreset; subject:
         shadow-camera-top={3} shadow-camera-near={0.1} shadow-camera-far={15} />
       <mesh receiveShadow position-y={-0.004} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[40, 64]} />
-        <meshStandardMaterial color="#698657" roughness={0.96} />
+        <Surface kind="turf" />
       </mesh>
       <Contacts subject={subject} />
     </>

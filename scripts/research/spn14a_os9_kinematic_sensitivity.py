@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -68,10 +69,57 @@ def load_os9_targets() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return data[:, cols.index("time")], trunk, targets
 
 
+def _validated_delta_pp(delta_pp: object) -> float:
+    """Return ``delta_pp`` as a float under the SPN-14a input contract (#17221).
+
+    Accepts int/float and numpy integer/floating scalars.  Bool is refused
+    first (it subclasses int, so ``True`` would otherwise pass as 1.0), as are
+    strings, ``None``, Decimal, complex, and arrays/sequences (no coercion or
+    squeeze).  Non-finite values are refused here, at the helper boundary,
+    rather than deep inside ``LinearCouplingLaw`` matrix validation.
+    """
+    if isinstance(delta_pp, (bool, np.bool_)):
+        raise TypeError(
+            f"delta_pp must be a real number (int/float), not bool: {delta_pp!r}"
+        )
+    if not isinstance(delta_pp, (int, float, np.integer, np.floating)):
+        raise TypeError(
+            "delta_pp must be a real number (int/float or numpy scalar), "
+            f"got {type(delta_pp).__name__}: {delta_pp!r}"
+        )
+    try:
+        value = float(delta_pp)
+    except OverflowError:
+        raise ValueError(
+            f"delta_pp must be finite, got a value that overflows float: {delta_pp!r}"
+        ) from None
+    if not math.isfinite(value):
+        raise ValueError(f"delta_pp must be finite, got {value!r}")
+    return value
+
+
 def perturbed_bruno_law(delta_pp: float) -> LinearCouplingLaw:
-    """Shift bruno2015_regional lumbar share by delta_pp on all three axes."""
+    """Shift bruno2015_regional lumbar share by delta_pp on all three axes.
+
+    Contract (#17221): ``delta_pp`` is a finite int/float (or numpy scalar),
+    never bool/str/sequence, and every resulting regional share must lie in
+    [0, 100].  With bruno2015 lumbar shares FE 51 / LB 27 / AR 17 the
+    admissible interval (inclusive) is derived from those shares, not
+    hardcoded: lumbar = base + delta_pp, thoracic = 100 - lumbar.
+    """
+    value = _validated_delta_pp(delta_pp)
     entry = load_coupling_laws()[BRUNO]
     splits = entry["distribution"]["regional_percent"]
+    for ax in AXES:
+        lumbar_share = float(splits[ax]["lumbar"]) + value
+        thoracic_share = 100.0 - float(splits[ax]["lumbar"]) - value
+        if not (0.0 <= lumbar_share <= 100.0 and 0.0 <= thoracic_share <= 100.0):
+            raise ValueError(
+                f"delta_pp={value!r} pushes the {ax} regional share outside "
+                f"[0, 100] (lumbar {lumbar_share!r}, thoracic "
+                f"{thoracic_share!r} percentage points)"
+            )
+    delta_pp = value
     n_lum = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.LUMBAR)
     n_tho = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.THORACIC)
     mats = {}
