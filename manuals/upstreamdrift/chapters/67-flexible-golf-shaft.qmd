@@ -319,7 +319,8 @@ bound and not a parity tolerance. The previous run's engine entries stay in
 the receipt under `previous_run.impact_window.engines`
 (`evidence/flex_shaft/r11/r11_chain_deflection_impact_window.png`, receipt
 `r11_chain_receipt.json`, script `chain_deflection.py`). The figure is
-evidence of identical dynamics, not a native render.
+evidence of identical dynamics, not a native render; the native stills are
+described below.
 
 Findings on the MuJoCo chain model itself (R6), reproduced by every engine
 and not resolved here:
@@ -334,6 +335,38 @@ and not resolved here:
   component at impact differs between the runs (62 mm against 7 mm), because
   it is read in the last milliseconds before contact, where the deflection
   grows fast; the cause was not isolated.
+
+### Native Impact-Window Stills
+
+Each engine's own viewer draws that engine's own open-loop rollout from 80 ms
+before impact, not the MuJoCo reference. The stills are face-on, at 70 ms and
+30 ms before impact and at the sample nearest impact
+(`evidence/flex_shaft/r11/native_stills/`, script `render_native_stills.py`).
+The manifest `native_stills_manifest.json` records the image hashes, engine
+versions, shaft angles and Clubhead deflection for every still.
+
+| Time from Impact (ms) | Clubhead Deflection $(x, y, z)$, Club Frame (mm) | Largest Difference to MuJoCo (m) |
+|---|---|---|
+| −70 | (91.9, −30.8, −183.8) | $1.4 \times 10^{-12}$ |
+| −30 | (−52.9, −19.6, −158.6) | $1.7 \times 10^{-11}$ |
+| 0 | (61.8, −3.3, 33.9) | $1.2 \times 10^{-10}$ |
+
+Every still shows one bent shaft with the head on its tip, bent the same way in
+all five engines. The cameras and scenes differ: the OpenSim viewer fits its
+camera to the swing, so its golfer sits off centre.
+
+The viewers draw asynchronously, so each sample is captured twice after a
+discarded warm-up frame. A blank picture, two captures that differ, or a sample
+equal to the one before it stops the run. OpenSim and MyoSuite ran in separate
+environments that CI does not have. The gate checks the hashes and recorded
+numbers without any engine, and recomputes each deflection from the recorded
+shaft angles where MuJoCo is installed.
+
+The stills come from a new local export of the chain bundle, not the receipt's
+bundle. Its peak deflection is 0.218 m against 0.195 m in the receipt; exports
+differ, as noted under the findings above. The stills show that the engines
+agree. They do not validate the size of the bend, which is outside the
+small-deflection range.
 
 ## Ground-Supported Pipeline Run (#12686)
 
@@ -443,8 +476,6 @@ reference model) and `src/shared/python/model_appearance/club_chain_meshes.py`
 - Criterion 6 is still open: no down-the-line still of a deflected shaft
   has been rendered and reviewed. The MuJoCo club meshes now follow the
   chain (see Chain Shaft Render).
-- Native-viewer stills of a deflected shaft (#12691 criterion 5) are not
-  done. The impact-window figure compares the engines' dynamics instead.
 - An exported chain `.osim` carries only the grip mesh. The native viewer
   adds the shaft pieces and the head on the link bodies, so the file opened
   on its own shows no shaft or head.
