@@ -19,10 +19,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QResizeEvent
 from PyQt6.QtWidgets import (
-    QHBoxLayout,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -34,6 +33,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.typography import Sizes, Weights, get_qfont
 
 from . import styling, workflow
+from .flow_layout import FlowLayout
 from .labels import ElidedLabel
 from .workflow import Status, Step, StepState
 
@@ -106,7 +106,12 @@ class RailStepButton(QPushButton):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(28)
 
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        """Zero width: the title shortens, so it must not widen the rail."""
+        return QSize(0, super().minimumSizeHint().height())
+
     def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802
+        """Shorten the title to the new width."""
         super().resizeEvent(event)
         self.setText(
             self.fontMetrics().elidedText(
@@ -281,12 +286,11 @@ class StepRail(QWidget):
         self.secondary = buttons
         if not buttons:
             return
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(LayoutMetrics.SPACING_SM)
+        holder = QWidget()  # a widget, so _clear() removes the row with it
+        row = FlowLayout(holder, spacing=LayoutMetrics.SPACING_SM)
         for button in buttons:
-            row.addWidget(button)
-        self._body.addLayout(row)
+            row.add_widget(button)
+        self._body.addWidget(holder)
 
     def _button(
         self, action: str, allowed: frozenset[str], *, primary: bool

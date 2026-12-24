@@ -44,6 +44,17 @@ class FlowLayout(QLayout):
         self.addWidget(widget)
         self._next_starts_line = False
 
+    def insert_widget(self, index: int, widget: QWidget) -> None:
+        """Place ``widget`` before the item at ``index``, on that item's row.
+
+        Precondition: ``0 <= index <= count()``.
+        """
+        require(0 <= index <= self.count(), "index out of range", index)
+        self.add_widget(widget)
+        self._items.insert(index, self._items.pop())
+        self._line_starts.insert(index, self._line_starts.pop())
+        self.invalidate()
+
     # -- QLayout plumbing -----------------------------------------------------
     def addItem(self, item: QLayoutItem | None) -> None:  # noqa: N802 (Qt override)
         """Append ``item``; ``None`` (Qt's nullable signature) is ignored."""

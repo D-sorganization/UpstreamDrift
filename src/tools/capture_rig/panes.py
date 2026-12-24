@@ -42,7 +42,8 @@ DRAWERS: tuple[str, ...] = (LOG_KEY,)
 #: rest. Without these every dock claims its full size hint and the central
 #: widget is squeezed back to nothing, which is the bug this module exists to
 #: fix.
-CONTROL_WIDTH = LayoutMetrics.SIDEBAR_MIN_WIDTH
+#: The controls also need room for a scroll bar beside their widest action.
+CONTROL_WIDTH = LayoutMetrics.SIDEBAR_MIN_WIDTH + 2 * LayoutMetrics.SPACING_LG
 VIEW_WIDTH = LayoutMetrics.SIDEBAR_MIN_WIDTH + LayoutMetrics.SIDEBAR_MIN_WIDTH // 2
 DOCK_WIDTHS: dict[str, int] = {
     "rail": CONTROL_WIDTH,

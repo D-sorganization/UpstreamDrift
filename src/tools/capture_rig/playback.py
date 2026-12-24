@@ -42,6 +42,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
 from .control_tips import PLAYBACK_TIPS, apply_tips, describe
+from .flow_layout import FlowLayout
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -81,6 +82,17 @@ HELP: dict[str, str] = {
 def _hint(text: str, enabled: bool, why: str) -> str:
     """``text``, plus a ``Disabled:`` line when the control is greyed out."""
     return text if enabled else f"{text}\n\nDisabled: {why}."
+
+
+def _labelled(text: str, control: QWidget) -> QWidget:
+    """``control`` with its label, kept together when the row wraps."""
+    pair = QWidget()
+    row = QHBoxLayout(pair)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(LayoutMetrics.SPACING_SM)
+    row.addWidget(QLabel(text))
+    row.addWidget(control, 1)
+    return pair
 
 
 class PlaybackPanel(QWidget):
@@ -150,7 +162,7 @@ class PlaybackPanel(QWidget):
         self.image.resized.connect(self._resize_timer.start)
 
     # -- construction ------------------------------------------------------
-    def _transport(self) -> QHBoxLayout:
+    def _transport(self) -> FlowLayout:
         """Play / speed / frame-step / export, under the canvas."""
         self.speed_spin = QDoubleSpinBox()
         describe(self.speed_spin, HELP["speed"], name="Playback speed")
@@ -173,27 +185,26 @@ class PlaybackPanel(QWidget):
         self.export_button = QPushButton("Export PNG…")
         describe(self.export_button, HELP["export"])
         self.export_button.clicked.connect(self._export_clicked)
-        row = QHBoxLayout()
-        row.setSpacing(LayoutMetrics.SPACING_SM)
-        row.addWidget(self.play_button)
-        row.addWidget(self.step_back_button)
-        row.addWidget(self.step_forward_button)
-        row.addWidget(QLabel("speed"))
-        row.addWidget(self.speed_spin)
-        row.addStretch(1)
-        row.addWidget(self.export_button)
+        row = FlowLayout(spacing=LayoutMetrics.SPACING_SM)
+        for control in (
+            self.play_button,
+            self.step_back_button,
+            self.step_forward_button,
+            _labelled("speed", self.speed_spin),
+            self.export_button,
+        ):
+            row.add_widget(control)
         return row
 
-    def _build(self, transport: QHBoxLayout) -> None:
-        top = QHBoxLayout()
-        top.setSpacing(LayoutMetrics.SPACING_SM)
-        top.addWidget(QLabel("View"))
-        top.addWidget(self.view_combo, 1)
-        top.addWidget(QLabel("Set"))
-        top.addWidget(self.set_combo, 1)
-        top.addWidget(self.overlay_check)
-        top.addWidget(QLabel("min conf"))
-        top.addWidget(self.confidence_spin)
+    def _build(self, transport: FlowLayout) -> None:
+        top = FlowLayout(spacing=LayoutMetrics.SPACING_SM)
+        for label, control in (
+            ("View", self.view_combo),
+            ("Set", self.set_combo),
+            ("", self.overlay_check),
+            ("min conf", self.confidence_spin),
+        ):
+            top.add_widget(_labelled(label, control) if label else control)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(LayoutMetrics.SPACING_SM)

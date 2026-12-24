@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QWidget
 
 from src.shared.python.core.contracts import require
@@ -53,6 +54,7 @@ STEP_KINDS: tuple[str, ...] = ("done", "current", "ready", "blocked", "skipped")
 HEADER_OBJECT_NAME = "captureRigHeader"
 MIN_TEXT_CONTRAST = 4.5  # WCAG AA for body text
 _MIX_STEPS = 20
+_ARROW_WIDTH = 20
 
 
 def color_of(style: str) -> str:
@@ -231,6 +233,51 @@ def apply_theme(root: QWidget) -> None:
     """Put the generated stylesheet on ``root`` and keep it updated on theme change."""
     require(root is not None, "root widget is required")
     theme_manager().apply_theme_to_window(root)
+    _ArrowStyler(root).apply()
+
+
+class _ArrowStyler(QObject):
+    """Adds the control arrows after every sheet the theme puts on its parent.
+
+    A child of the window, so Qt drops its theme connection with the window.
+    """
+
+    def __init__(self, root: QWidget) -> None:
+        super().__init__(root)
+        self._root = root
+        connect_theme_changed(self.apply)
+
+    def apply(self, *_theme: object) -> None:
+        """Append the arrows once to whatever sheet the window has now."""
+        sheet, arrows = self._root.styleSheet(), control_arrows_style()
+        if arrows not in sheet:
+            self._root.setStyleSheet(sheet + arrows)
+
+
+def control_arrows_style() -> str:
+    """Arrows for drop-downs and number boxes.
+
+    The shared theme styles these controls but supplies no arrow picture, so
+    Qt draws nothing on a drop-down and stray lines on a number box. The
+    arrows are triangles made of borders, so they need no image and follow
+    the palette.
+    """
+    c = get_current_colors()
+    side = "border-left: 4px solid {0}; border-right: 4px solid {0};"
+    sides = side.format(c["input_bg"])
+    down = f"width: 0; height: 0; {sides} border-top: 5px solid {c['text']};"
+    up = f"width: 0; height: 0; {sides} border-bottom: 5px solid {c['text']};"
+    button = (
+        f"subcontrol-origin: border; width: {_ARROW_WIDTH}px; "
+        f"border: none; background-color: {c['input_bg']}; margin: 1px;"
+    )
+    spin = "QAbstractSpinBox"
+    return (
+        f"\nQComboBox::down-arrow {{ {down} }}"
+        f" {spin}::up-button {{ {button} subcontrol-position: top right; }}"
+        f" {spin}::down-button {{ {button} subcontrol-position: bottom right; }}"
+        f" {spin}::up-arrow {{ {up} }} {spin}::down-arrow {{ {down} }}"
+    )
 
 
 def connect_theme_changed(slot: Callable[[str], None] | Callable[[], None]) -> None:

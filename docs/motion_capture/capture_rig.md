@@ -315,8 +315,8 @@ take) and the **Layout** bar on the right. The action buttons are grouped by
 workflow step, each group opening with a label naming the step it belongs to,
 so the grid reads in the same order as the Workflow rail. The groups sit in a
 wrapping (flow) layout (`src/tools/capture_rig/flow_layout.py`, #9844) — as
-do the header, the status chips, the layout bar and the record transport
-(#9846), and long text elides rather than widening the tile
+do the header, the status chips, the layout bar, the record transport
+(#9846) and the playback controls (#16848), and long text elides rather than widening the tile
 (`src/tools/capture_rig/labels.py`): they
 reflow onto as many rows as the pane is wide enough for, and a section label
 always opens the row its first button starts on, so the grid never sets a

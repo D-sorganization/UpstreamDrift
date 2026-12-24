@@ -37,6 +37,7 @@ from src.shared.python.core.contracts import require
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.responsive import wrap_in_scroll_area
 
+from . import styling
 from .control_tips import describe
 from .flow_layout import FlowLayout
 from .view_windows import CentralView, window_shortcuts
@@ -234,6 +235,7 @@ class PaneHost(QMainWindow):
             | QMainWindow.DockOption.AllowNestedDocks
             | QMainWindow.DockOption.AllowTabbedDocks
         )
+        self.setStyleSheet(styling.compact_tabs_style())
         self.setCentralWidget(central)
         self.central_view = CentralView(self)
         self._widths = dict(widths or {})
