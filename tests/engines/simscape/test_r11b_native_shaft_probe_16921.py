@@ -134,7 +134,9 @@ def test_tv06_forged_matlab_evidence_rejected() -> None:
         for line in _EVIDENCE.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert records, "evidence file is empty"
+    assert sorted(r["model_file"] for r in records) == sorted(
+        p.name for p in _MODELS.glob("*.slx")
+    )
     for record in records:
         verify_native_shaft_evidence(record, _MODELS / record["model_file"])
     forged = dict(records[0])

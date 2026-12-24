@@ -15,6 +15,10 @@ function out_path = gs3dx_r11b_native_shaft_probe()
 %   Simscape R6 revolute spring-damper chain build.
 %   Model: muse/muse-ember-1.1
 
+    release = version('-release');
+    assert(string(release) == "2025b", 'gs3dx:r11b_probe:WrongRelease', ...
+        'MATLAB R2025b is required; running on %s.', release);
+
     here = fileparts(mfilename('fullpath'));
     root = fileparts(here);
     models_dir = fullfile(root, 'models');
@@ -45,7 +49,7 @@ function rec = probe_one(slx_path, slx_name)
     rec = struct();
     rec.model_file = slx_name;
     rec.model_sha256 = gs3dx_sha256(slx_path);
-    rec.matlab_release = 'R2025b';
+    rec.matlab_release = ['R' version('-release')];
     rec.flexible_reference_active = ~isempty(flex);
 
     rigid_sub = '';
