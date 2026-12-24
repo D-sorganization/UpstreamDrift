@@ -128,6 +128,32 @@ def test_issue_referenced_paths_ignores_unprefixed_paths() -> None:
     assert mod._issue_referenced_paths("docs/other.py and random.txt") == []
 
 
+def test_issue_referenced_paths_ignores_prose_ui_ux_pair() -> None:
+    """`ui/ux` is prose, not a referenced path: ui/ must not become a requirement."""
+    body = "Polish the ui/ux of the viewer before the v3 cut."
+    assert mod._issue_referenced_paths(body, path_exists=lambda p: False) == []
+
+
+def test_issue_referenced_paths_keeps_existing_directory_reference() -> None:
+    body = "Add a strategy under src/shared/python/motion_matching and wire it up."
+    assert mod._issue_referenced_paths(
+        body, path_exists=lambda p: p == "src/shared/python/motion_matching"
+    ) == ["src/shared/python/motion_matching"]
+
+
+def test_issue_referenced_paths_drops_absent_extensionless_reference() -> None:
+    body = "Add a strategy under src/shared/python/motion_matching and wire it up."
+    assert mod._issue_referenced_paths(body, path_exists=lambda p: False) == []
+
+
+def test_repo_path_exists_confines_to_repo_root(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    assert mod._repo_path_exists("src", tmp_path) is True
+    assert mod._repo_path_exists("src/missing.py", tmp_path) is False
+    assert mod._repo_path_exists("../outside", tmp_path) is False
+    assert mod._repo_path_exists("/etc", tmp_path) is False
+
+
 def test_first_path_match_directory_prefix() -> None:
     changed = ["src/dashboard/deep/nested/main.py"]
     assert mod._first_path_match(changed, ["src/dashboard/deep"]) == (
@@ -277,6 +303,33 @@ def test_evaluate_rule3_issue_10965_regression() -> None:
 def test_evaluate_skips_issue_without_path_references() -> None:
     failures = mod._evaluate_rule3("Fixes #1", [], _stub_loader({"1": "no paths"}))
     assert failures == []
+
+
+def test_evaluate_prose_ui_ux_is_not_a_path_requirement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A prose-only `ui/ux` must not refuse a closing PR that touches no ui/ path."""
+    monkeypatch.setattr(mod, "_repo_path_exists", lambda candidate: False)
+    failures = mod._evaluate_rule3(
+        "Closes #17295",
+        ["src/dashboard/main.py"],
+        _stub_loader({"17295": "Polish the ui/ux of the viewer."}),
+    )
+    assert failures == []
+
+
+def test_evaluate_does_not_credit_ui_docs_for_ui_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ui/src/ reference must not be satisfied by ui/README.md."""
+    monkeypatch.setattr(mod, "_repo_path_exists", lambda candidate: False)
+    failures = mod._evaluate_rule3(
+        "Closes #17295",
+        ["ui/README.md"],
+        _stub_loader({"17295": "Polish the ui/ux; the work lives in ui/src/App.tsx."}),
+    )
+    assert len(failures) == 1
+    assert "#17295" in failures[0]
 
 
 def test_evaluate_skips_inaccessible_issue() -> None:
