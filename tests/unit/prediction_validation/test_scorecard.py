@@ -721,6 +721,15 @@ def test_the_paired_rung_needs_a_plan_a_log_entry_and_the_evidence() -> None:
             inputs(**{name: getattr(given, name)})
 
 
+@pytest.mark.parametrize("bogus", [True, 1.5, "seal", float("nan")])
+def test_the_evidence_must_be_a_study_evidence_record(bogus: object) -> None:
+    # A digest, a flag or any other stand-in for the sealed evidence is refused.
+    with pytest.raises(ContractError, match="needs a study plan"):
+        replace(paired_inputs(), evidence=bogus)
+    with pytest.raises(ContractError, match="paired rung only"):
+        inputs(evidence=bogus)
+
+
 def _first(**changes: Any) -> tuple[ScoredUnit, ...]:
     """Return the units of the paired study with ``changes`` to the first one."""
     (unit, *others) = paired_inputs().units
