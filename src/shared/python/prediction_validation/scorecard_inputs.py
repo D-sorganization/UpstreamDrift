@@ -333,9 +333,10 @@ def _noise_records(inputs: ScorecardInputs) -> tuple[OutcomeMeasurement, ...]:
     evidence, plan = inputs.evidence, inputs.plan
     if evidence is None or plan is None:
         return inputs.calibration
-    if evidence.study.plan.body_digest() != plan.body_digest():
+    study = evidence.study
+    if study.plan.body_digest() != plan.body_digest():
         return inputs.calibration
-    return calibration_measurements(evidence.study)
+    return calibration_measurements(study)
 
 
 def resolve_rules(
