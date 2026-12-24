@@ -96,7 +96,13 @@ DEFAULT_MODE = Mode.SIMPLE
 BIND_TIMEOUT_S = 45.0  # bounded wait for a live camera before offering a rescan
 NO_CAMERAS_TEXT = "No cameras found - Rescan"
 DETAIL_LINES = 40  # recent command output kept for "Show details"
-STEP_TITLES = ("Connect", "Assign views and exposure", "Calibrate", "Record", "Review")
+STEP_TITLES = (
+    "1. Connect",
+    "2. Assign views and exposure",
+    "3. Calibrate",
+    "4. Record",
+    "5. Review",
+)
 _CHIP_KIND = dict(zip(CameraState, ("ok", "warning", "neutral"), strict=True))
 #: The chips and the plan resolver name the same three camera states.
 _CAMERA_HEALTH = {state: CameraHealth[state.name] for state in CameraState}
@@ -122,7 +128,10 @@ def _page(*widgets: QWidget, fill: QWidget | None = None) -> QWidget:
     page = QWidget()
     layout = QVBoxLayout(page)
     for widget in widgets:
-        layout.addWidget(widget)
+        if isinstance(widget, QPushButton):
+            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            layout.addWidget(widget)
     if fill is None:
         layout.addStretch(1)
     else:
@@ -446,7 +455,7 @@ class CalibrateStep(QWidget):
         )
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
-        layout.addWidget(self.continue_button)
+        layout.addWidget(self.continue_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
         self.set_evidence(None)
 
@@ -940,6 +949,7 @@ class ModeShell(QWidget):
         super().__init__(rig)
         self._settings: QSettings = rig.layout_store.settings
         self.simple = SimplePanel(rig)
+        self._advanced_only: list[QWidget] = []
         advanced_page = QWidget()
         column = QVBoxLayout(advanced_page)
         column.setContentsMargins(0, 0, 0, 0)
@@ -953,7 +963,7 @@ class ModeShell(QWidget):
         self.toggle.clicked.connect(lambda: self.set_mode(self._other()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.toggle)
+        layout.addWidget(self.toggle, 0, Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.stack, 1)
         saved = str(self._settings.value(MODE_KEY, DEFAULT_MODE.value))
         self.set_mode(Mode(saved) if saved in {m.value for m in Mode} else DEFAULT_MODE)
@@ -961,6 +971,11 @@ class ModeShell(QWidget):
     def refresh_calibration(self, media: SessionMedia | None) -> None:
         """Forward the session's applied calibration to the Simple page."""
         self.simple.refresh_calibration(media)
+
+    def show_in_advanced(self, widget: QWidget) -> None:
+        """Show ``widget``, which lives outside the shell, in Advanced mode only."""
+        self._advanced_only.append(widget)
+        widget.setVisible(self.mode() is Mode.ADVANCED)
 
     def mode(self) -> Mode:
         """Which mode, Simple or Advanced, is shown."""
@@ -972,6 +987,8 @@ class ModeShell(QWidget):
     def set_mode(self, mode: Mode) -> None:
         """Flip the visible page and remember it; never touches the cameras."""
         self.stack.setCurrentIndex(0 if mode is Mode.SIMPLE else 1)
+        for widget in self._advanced_only:
+            widget.setVisible(mode is Mode.ADVANCED)
         other = self._other().value.title()
         self.toggle.setText(f"{mode.value.title()} mode (switch to {other})")
         self._settings.setValue(MODE_KEY, mode.value)

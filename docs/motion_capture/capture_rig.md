@@ -289,7 +289,8 @@ every camera delivering?" without opening the log:
 | One per camera | `face_on · 12.0 fps`                           | The live view's frame rate over the last 2 s, judged against the rate the stream promised. |
 
 A reading that cannot be known yet says `Unavailable`; it is never drawn as
-zero or as healthy. A planned camera that stalled or failed stays in the row as
+zero or as healthy. A camera that is not ready also says the rate it should
+reach, such as `face_on · 9.5 of 12 fps`. A planned camera that stalled or failed stays in the row as
 `No frames` and holds the verdict at `Not ready`, so the row cannot read Ready
 while a view the take needs is dark. Hover a chip for what it measures.
 
@@ -319,7 +320,7 @@ During a take the cameras belong to the recorder, so the row is hidden.
 
 The tile follows the application theme (#9816). Its header is one toolbar:
 the session line on the left, then a status strip of three chips (cameras
-bound, recorder state with the live REC readout, and the outcome of the last
+live, recorder state with the live REC readout, and the outcome of the last
 take) and the **Layout** bar on the right. The action buttons are grouped by
 workflow step, each group opening with a label naming the step it belongs to,
 so the grid reads in the same order as the Workflow rail. The groups sit in a
