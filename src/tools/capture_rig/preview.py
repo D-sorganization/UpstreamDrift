@@ -347,6 +347,7 @@ class PreviewPanel(QWidget):
                 store=layout_store,
                 default=DEFAULT_LIVE_LAYOUT,
                 editor_title="Edit live layout",
+                fit=True,
             )
         )
         self.chooser.set_frame_provider(self.frame_for)

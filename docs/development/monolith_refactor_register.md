@@ -20,6 +20,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1200 | `src/launchers/cross_engine_dashboard.py` |
 | 1200 | `src/shared/python/motion_matching/execution/spec_builder.py` |
 | 1200 | `src/tools/shot_pattern_analysis/matched_lean_control.py` |
+| 1199 | `src/api/local_server.py` |
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
@@ -49,7 +50,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1176 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1175 | `src/tools/native_viewer_export/cli.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
-| 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
 | 1168 | `src/shared/python/shadow_tracker/ingestion.py` |
