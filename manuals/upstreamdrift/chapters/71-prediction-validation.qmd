@@ -256,32 +256,39 @@ it registers the rule $\rho = 1/(1 + n)$, with $n$ the smallest number of calibr
 swings behind a participant's mean. For $m$ scored quantities each band uses
 $\alpha = \alpha_{\text{family}}/m$ (Bonferroni).
 
-**Error rates of the gates.** These are simulated rates, not measurements. The
-baseline-test rates are for a single comparison at 95 % two-sided confidence, before
-the correction for several quantities.
+**Error rates of the gates.** These are properties of the rules under assumed
+models, not measurements. The baseline-test rates are for a single comparison at 95 %
+two-sided confidence, before the correction for several quantities, with two units per
+cluster. Each simulated rate below uses 1,000,000 simulated studies with fixed seeds.
 
 | Quantity | 6 Clusters | 12 Clusters | 30 Clusters |
 | --- | --- | --- | --- |
-| Baseline test, near-normal cluster means | 2.65 % | 2.25 % | 2.40 % |
-| Baseline test, some clusters missed much more than others | 7.2 % | 6.6 % | 6.0 % |
+| Baseline test, near-normal cluster means (exact) | 2.5 % | 2.5 % | 2.5 % |
+| Baseline test, some clusters missed much more than others (1,000,000 studies each) | 7.4 % | 7.3 % | 5.9 % |
 
 : False-Pass Rates Against a Nominal 2.5 % {#tbl-prediction-error-rates}
 
-The baseline test therefore holds its nominal rate only when the cluster means of
-$d_i$ are near normal. A model that is right on 90 % of clusters and grossly wrong on
-10 % passes 34 % of studies with 6 clusters and 9 % with 30. In general, $k$ clusters
-without a gross miss cannot exclude a gross-miss rate below about $3/k$, so a
-`validated` claim covers the population of the studied clusters only to that
-resolution. In a paired study of one golfer the prediction is the same in every
-block, so the comparison with `no_change` is exact under normal noise. That argument
-does not cover `kinematic_regression`.
+The near-normal row is exact, because the Student $t$ test of normal cluster means
+has its nominal rate. Simulation agrees: two such models give 2.47 % to 2.53 % at 6,
+12 and 30 clusters, with 1,000,000 simulated studies for each model and cluster count.
+The baseline test therefore holds its nominal rate when the cluster means of $d_i$ are
+near normal, and can exceed it when they are skewed. Consider a model that is exact on
+a cluster with probability 90 % and grossly wrong on it otherwise, with the miss sized
+so that its expected squared error equals that of `no_change`. It passes 33.5 % of
+1,000,000 simulated studies with 6 clusters and 9.3 % of 1,000,000 with 30. In
+general, $k$ clusters without a gross miss cannot exclude a gross-miss rate below
+about $3/k$, so a `validated` claim covers the population of the studied clusters only
+to that resolution. In a paired study of one golfer the prediction is the same in
+every block, so the comparison with `no_change` is exact under normal noise. That
+argument does not cover `kinematic_regression`.
 
 The simulations of the tests hold a calibrated model's failure rate on a coverage
-gate at or below the nominal rate. The coverage gate cannot reject intervals that
-are too wide below about 36 independent units (51 to 55 with the correction for
-five to eight quantities), because the band then reaches the full count. The
-sharpness gate exists for that case. It uses the median width, so it does not
-detect a minority of very wide intervals.
+gate at or below the nominal rate. For independent units the coverage gate cannot
+reject intervals that are too wide below 36 units (51 to 55 with the correction for
+five to eight quantities), because the band then reaches the full count. These counts
+follow exactly from the binomial distribution and use no simulation. The sharpness
+gate exists for that case. It uses the median width, so it does not detect a minority
+of very wide intervals.
 
 **Verdicts.** A quantity passes only if every gate passes. The scorecard is
 `blocked` (no quantities) if anything forbids scoring:
@@ -543,6 +550,9 @@ python3 -m pytest tests/unit/prediction_validation \
   tests/config/prediction_validation_readiness -q
 ud-sim predict self-check
 ud-sim predict preregistration status
+# Recompute the gate error rates quoted under Scoring.
+python3 -m pytest tests/unit/prediction_validation/test_documented_gate_evidence.py \
+  -m slow -q
 ```
 
 ## References

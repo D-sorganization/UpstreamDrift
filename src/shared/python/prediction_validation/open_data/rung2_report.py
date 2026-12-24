@@ -99,6 +99,26 @@ def _benchmark_section(result: Rung2Result) -> list[str]:
     return lines
 
 
+def _reading_section(result: Rung2Result) -> list[str]:
+    if result.held_out_digest is None:
+        text = "Not applicable: no held-out outcome was read."
+    elif result.exploratory:
+        text = (
+            "**Exploratory reading.** The log in the run directory holds "
+            f"{result.earlier_other_readings} earlier reading(s) of held-out "
+            "outcomes under another exclusion list, prediction seal or dataset "
+            "manifest, so these numbers may reflect choices made after the "
+            "outcomes were seen."
+        )
+    else:
+        text = (
+            "No earlier reading under another exclusion list, prediction seal or "
+            "dataset manifest is logged in the run directory. A deleted log or "
+            "another directory would not show here."
+        )
+    return ["## Earlier Readings", "", text, ""]
+
+
 def _data_section(result: Rung2Result) -> list[str]:
     read = result.held_out_digest is not None
     scope = "both roles" if read else "calibration swings only"
@@ -135,6 +155,7 @@ def render_rung2_markdown(result: Rung2Result) -> str:
         ["Pre-Registration Digest", f"`{result.preregistration_digest}`"],
         ["Split Digest", f"`{result.split_digest}`"],
         ["Manifest Digest", f"`{result.manifest_digest}`"],
+        ["Declared Exclusion List Digest", f"`{result.exclusion_digest}`"],
         ["Calibration Set Digest", f"`{result.calibration_digest}`"],
         [
             "Sealed Prediction Digest",
@@ -163,6 +184,7 @@ def render_rung2_markdown(result: Rung2Result) -> str:
         "",
         *(f"- {blocker}" for blocker in card.blockers),
         "",
+        *_reading_section(result),
         *_benchmark_section(result),
         *_data_section(result),
         "## Identity",

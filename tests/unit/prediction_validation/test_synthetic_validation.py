@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from src.shared.python.prediction_validation.calibration import calibrate_subject
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PreRegistrationError,
@@ -22,17 +21,12 @@ from src.shared.python.prediction_validation.manufactured_plant import (
     AdaptingGolferPlant,
     ManufacturedPlant,
 )
-from src.shared.python.prediction_validation.prediction import (
-    PredictionSettings,
-    predict_intervention,
-)
 from src.shared.python.prediction_validation.preregistration import (
     PreRegistration,
     load_preregistration,
     signed_document,
 )
 from src.shared.python.prediction_validation.prerequisites import Prerequisite
-from src.shared.python.prediction_validation.receipt import NoiseModel
 from src.shared.python.prediction_validation.report import render_scorecard_markdown
 from src.shared.python.prediction_validation.scorecard import build_scorecard
 from src.shared.python.prediction_validation.split import declared_split
@@ -174,15 +168,23 @@ def test_without_a_real_effect_the_only_failure_is_no_change() -> None:
         require_software_rung_passed(result)
 
 
-def test_the_run_is_deterministic_and_depends_on_both_seeds() -> None:
+def test_the_run_is_deterministic() -> None:
     reference = scenario("fixed")
     again = run_synthetic_validation(config())
     assert again.scorecard.digest() == reference.scorecard.digest()
     assert again.study_digest == reference.study_digest
     assert again.receipts == reference.receipts
+
+
+def test_the_run_depends_on_the_study_seed() -> None:
+    reference = scenario("fixed")
     other_study = run_synthetic_validation(config(design=reference_synthetic_design(1)))
     assert other_study.scorecard.digest() != reference.scorecard.digest()
     assert other_study.study_digest != reference.study_digest
+
+
+def test_the_run_depends_on_the_prediction_seed() -> None:
+    reference = scenario("fixed")
     other_draws = run_synthetic_validation(config(prediction_seed=1))
     assert other_draws.study_digest == reference.study_digest
     assert other_draws.receipts != reference.receipts

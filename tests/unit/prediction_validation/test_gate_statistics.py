@@ -148,11 +148,12 @@ def test_known_limit_skewed_losses_exceed_the_nominal_rate(clusters: int) -> Non
     assert not at_most(passes(skewed_null, clusters), STUDIES, FALSE_PASS)
 
 
-def test_a_better_model_passes_more_often_with_more_clusters() -> None:
+@pytest.mark.parametrize(("clusters", "power"), [(6, 0.05), (12, 0.5), (30, 0.9)])
+def test_a_better_model_passes_more_often_with_more_clusters(
+    clusters: int, power: float
+) -> None:
     """Power floors of 1/20, 1/2 and 9/10; all exceed the 2.5 percent of the null."""
-    assert at_least(passes(better_model, 6), STUDIES, 0.05)
-    assert at_least(passes(better_model, 12), STUDIES, 0.5)
-    assert at_least(passes(better_model, 30), STUDIES, 0.9)
+    assert at_least(passes(better_model, clusters), STUDIES, power)
 
 
 def test_cluster_interval_matches_a_hand_computation() -> None:

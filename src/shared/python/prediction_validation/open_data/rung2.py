@@ -21,7 +21,9 @@ means, never with their own.
 rules, the split, copies across roles and the exclusions. Held-out kinematics are
 loaded only once the pre-registration is signed and pinned and no prerequisite is
 open. From them and the calibration fit every prediction is computed and sealed
-under one digest, and only then is the held-out outcome source called.
+under one digest, the reading is logged in the run directory, and only then is
+the held-out outcome source called. A logged earlier reading under another
+exclusion list or seal makes the result exploratory; see ``reading_log.py``.
 """
 
 from __future__ import annotations
@@ -67,6 +69,11 @@ from src.shared.python.prediction_validation.open_data.manifest import (
 )
 from src.shared.python.prediction_validation.open_data.outcomes import (
     NATURAL_CONDITION_ID,
+)
+from src.shared.python.prediction_validation.open_data.reading_log import (
+    Reading,
+    exclusion_digest,
+    record_reading,
 )
 from src.shared.python.prediction_validation.open_data.rung2_records import (
     CAPTURE_NOT_ADMITTED,
@@ -501,6 +508,7 @@ class _Comparison:
     benchmarks: tuple[BaselineBenchmark, ...]
     noise_floors: Mapping[str, float]
     refusals: Mapping[str, str]
+    earlier_other_readings: int
 
 
 def _compare(
@@ -517,6 +525,13 @@ def _compare(
         calibration_digest=calibration.digest,
         prediction_digests=tuple(item.digest() for item in predictions.values()),
     )
+    reading = Reading(
+        manifest_digest=manifest_digest(inputs.manifest),
+        exclusion_digest=exclusion_digest(inputs.declared_exclusions),
+        seal_digest=seal.digest(),
+    )
+    # Logged first: from here on the caller may have seen the outcomes.
+    others = record_reading(inputs.run_directory, reading)
     held_out = _admit(inputs, SplitRole.HELD_OUT, inputs.load_held_out(seal))
     benchmarks: list[BaselineBenchmark] = []
     floors: dict[str, float] = {}
@@ -539,7 +554,7 @@ def _compare(
             refusals[quantity] = str(exc)
             continue
         floors[quantity] = noise_floor(units, protocol.threshold_for(quantity))
-    return _Comparison(seal, held_out, tuple(benchmarks), floors, refusals)
+    return _Comparison(seal, held_out, tuple(benchmarks), floors, refusals, others)
 
 
 def _model_scorecard(inputs: Rung2Inputs, calibration: _Admitted) -> Scorecard:
@@ -586,6 +601,7 @@ def run_rung2(inputs: Rung2Inputs) -> Rung2Result:
             sits in both roles, or a swing has no content digest.
         ContractError: If records or features are missing, malformed or not
             covered by the dataset manifest.
+        ScoringRefusedError: If the log of earlier readings cannot be read.
     """
     _check_rules(inputs)
     calibration = _admit(inputs, SplitRole.CALIBRATION, inputs.load_calibration())
@@ -625,4 +641,8 @@ def run_rung2(inputs: Rung2Inputs) -> Rung2Result:
         manifest_digest=manifest_digest(inputs.manifest),
         calibration_digest=calibration.digest,
         held_out_digest=None if compared is None else compared.held_out.digest,
+        exclusion_digest=exclusion_digest(inputs.declared_exclusions),
+        earlier_other_readings=(
+            0 if compared is None else compared.earlier_other_readings
+        ),
     )

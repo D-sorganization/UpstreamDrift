@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ClassVar, Final
 
@@ -223,6 +224,8 @@ class Rung2Inputs:
         load_held_out_features: Returns the features of the held-out swings.
         load_held_out: Returns the held-out records. It receives the seal over
             the predictions, which therefore exists before any outcome is read.
+        run_directory: Existing directory of this run. Every reading of held-out
+            outcomes is logged in it, so keep it for all reruns.
         declared_exclusions: Swing ids per whole-swing exclusion rule
             (``unregistered_shot``, ``capture_not_admitted``), decided without
             reference to any outcome value. Each id is in the plan and under one
@@ -240,13 +243,18 @@ class Rung2Inputs:
     load_calibration: Callable[[], Iterable[OutcomeMeasurement]]
     load_held_out_features: Callable[[], FeatureTable]
     load_held_out: Callable[[PredictionManifest], Iterable[OutcomeMeasurement]]
+    run_directory: Path
     declared_exclusions: Mapping[str, Iterable[str]] = field(default_factory=dict)
     required_prerequisites: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Validate the manifest type and the declared exclusions."""
+        """Validate the manifest, the run directory and the exclusions."""
         if not isinstance(self.manifest, DatasetManifest):
             raise ContractError("manifest must be a DatasetManifest")
+        if not (isinstance(self.run_directory, Path) and self.run_directory.is_dir()):
+            raise ContractError(
+                f"run_directory must be an existing directory: {self.run_directory!r}"
+            )
         required = require_text_tuple(
             self.required_prerequisites, "required_prerequisites"
         )
@@ -319,6 +327,10 @@ class Rung2Result:
         calibration_digest: Identity of the admitted calibration records.
         held_out_digest: Identity of the admitted held-out records, or ``None``
             when they were not read.
+        exclusion_digest: Digest of the declared whole-swing exclusions.
+        earlier_other_readings: Readings logged in the run directory under
+            another dataset manifest, exclusion list or prediction seal. Any
+            makes this result exploratory.
     """
 
     model_scorecard: Scorecard
@@ -336,6 +348,13 @@ class Rung2Result:
     manifest_digest: str
     calibration_digest: str
     held_out_digest: str | None
+    exclusion_digest: str
+    earlier_other_readings: int
+
+    @property
+    def exploratory(self) -> bool:
+        """True when the outcomes had been read under another list or seal."""
+        return self.earlier_other_readings > 0
 
     def __post_init__(self) -> None:
         """Refuse a result that states more than this rung can support."""
@@ -353,6 +372,12 @@ class Rung2Result:
             )
         if read:
             self.protocol.require_scorable()
+        require_sha256(self.exclusion_digest, "exclusion_digest")
+        if require_count(self.earlier_other_readings, "earlier_other_readings", 0):
+            if not read:
+                raise ContractError(
+                    "held-out data was not read, so no reading can be exploratory"
+                )
         compared = {item.quantity for item in self.baseline_benchmark or ()}
         if set(self.noise_floors) != compared:
             raise ContractError("every compared quantity needs its noise floor")

@@ -227,6 +227,7 @@ def inputs(
         "load_calibration": lambda: outcomes(SplitRole.CALIBRATION),
         "load_held_out_features": lambda: features(plan.held_out_ids),
         "load_held_out": lambda sealed: outcomes(SplitRole.HELD_OUT),
+        "run_directory": tmp_path,
     }
     return Rung2Inputs(**(fields | changes))
 
