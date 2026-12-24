@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import weakref
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -218,3 +219,20 @@ def test_a_failed_camera_is_not_live_by_the_time_the_screens_hear_of_it(
     panel._on_failed("cam_a", "unplugged")
     panel._workers.clear()
     assert heard[-1] == {"cam_a": CameraState.MISSING, "cam_b": CameraState.LIVE}
+
+
+def test_a_drawn_frame_stays_held_so_no_new_frame_can_pass_for_it(
+    qtbot: QtBot,
+) -> None:
+    """Memory of a freed frame is reused, and would look already drawn."""
+    preview = FakePreview("cam_a")
+    picture = _shown(qtbot, preview)
+    frame = preview.frame_for(SourceRef(kind="live", view="cam_a"))
+    held = weakref.ref(frame)
+    frames = [frame]
+    preview.frame_for = lambda _source: frames[0]  # type: ignore[method-assign]
+    picture.refresh()
+    picture._timer.stop()
+    del frame
+    frames.clear()
+    assert held() is not None

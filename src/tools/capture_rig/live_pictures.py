@@ -60,7 +60,8 @@ class LivePicture(QLabel):
         self.view = view
         self._preview = preview
         self._source = SourceRef(kind="live", view=view)
-        self._drawn: tuple[int, QSize] | None = None
+        # The frame itself, not its id: a freed frame's id can be reused.
+        self._drawn: tuple[Any, QSize] | None = None
         self.setAccessibleName(f"Live picture of {view}")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(MIN_PICTURE)
@@ -86,10 +87,9 @@ class LivePicture(QLabel):
             self.setText(NO_PICTURE)
             return
         room = self.contentsRect().size()
-        key = (id(frame), room)
-        if key == self._drawn:
+        if self._drawn and self._drawn[0] is frame and self._drawn[1] == room:
             return
-        self._drawn = key
+        self._drawn = (frame, room)
         self.setPixmap(
             bgr_to_pixmap(frame).scaled(
                 room,
