@@ -58,6 +58,7 @@ def test_owner_can_reconnect_and_collect_only_their_result() -> None:
         for suffix in ("", "/artifact", "/events"):
             response = client.get(path + suffix, headers=_headers("bob"))
             assert response.status_code == 404
+            assert response.headers.get("cache-control") == "no-store"
             assert job_id not in response.text
         assert client.post(path + "/cancel", headers=_headers("bob")).status_code == 404
         whois.return_value = "alice"
@@ -67,6 +68,7 @@ def test_owner_can_reconnect_and_collect_only_their_result() -> None:
         for _ in range(2):
             stream = client.get(path + "/events", headers=alice)
             assert stream.headers["content-type"].startswith("text/event-stream")
+            assert stream.headers["cache-control"] == "no-store"
             assert "completed" in stream.text and "record" not in stream.text
         artifact = client.get(path + "/artifact", headers=alice)
         assert artifact.headers["cache-control"] == "no-store"
@@ -96,7 +98,9 @@ def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
         headers = _headers("gross")
         job = client.post(ROOT + "/evaluate", headers=headers, json=REQUEST).json()
         path = f"{ROOT}/{job['job_id']}"
-        assert client.get(path + "/artifact", headers=headers).status_code == 404
+        waiting = client.get(path + "/artifact", headers=headers)
+        assert waiting.status_code == 404
+        assert waiting.headers.get("cache-control") == "no-store"
         whois.side_effect = ["gross", "GROSS", lost, None]
         stream = client.get(path + "/events", headers=headers)
         assert stream.text.count("data:") == 1
