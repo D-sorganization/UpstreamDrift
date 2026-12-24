@@ -32,7 +32,24 @@ from src.shared.python.simulation_backends.protocol import (
 
 pytestmark = [pytest.mark.unit, pytest.mark.scientific]
 
-ATOL = 1e-11
+RTOL = 1e-11
+
+
+def _assert_close(
+    actual, expected, rtol: float = RTOL, scale: float | None = None
+) -> None:
+    """Relative check scaled by the expected norm (never a bare absolute)."""
+    actual_arr = np.asarray(actual, dtype=np.float64)
+    expected_arr = np.asarray(expected, dtype=np.float64)
+    if scale is None:
+        scale = max(
+            float(np.linalg.norm(expected_arr)), float(np.linalg.norm(actual_arr))
+        )
+    tol = rtol * scale if scale > 0 else rtol * 1e-300
+    diff = float(np.max(np.abs(actual_arr - expected_arr))) if actual_arr.size else 0.0
+    assert diff <= tol, f"diff {diff} > {tol} (scale {scale})"
+
+
 #: hub angle [rad], hub rate [rad/s], hub torque [N m]
 STATES = ((0.0, 0.0, 0.0), (0.7, 0.0, 4.0), (0.7, -6.0, 0.0), (-1.9, 11.0, -3.5))
 states = pytest.mark.parametrize(("theta", "omega", "torque"), STATES)
@@ -59,7 +76,13 @@ def _split(case, theta, omega, torque, frame_at=None):
 def test_case_is_a_constrained_provider_on_its_closure(case) -> None:
     assert isinstance(case, ConstrainedEquationsOfMotionProvider)
     q, v = case.state(0.7, -6.0)
-    np.testing.assert_allclose(case.closure_jacobian(q) @ v, 0.0, atol=1e-13)
+    _assert_close(
+        case.closure_jacobian(q) @ v,
+        0.0,
+        rtol=1e-13,
+        scale=float(np.linalg.norm(case.closure_jacobian(q)))
+        * float(np.linalg.norm(v)),
+    )
     # The tilt makes the gyroscopic moment and the off-axis weld moment real.
     assert np.linalg.norm(case.bias_forces(q, v)[4:]) > 1.0
 
@@ -72,8 +95,8 @@ def test_hub_acceleration_is_the_compound_pendulum(case, theta, omega, torque) -
         case, q, v, case.load(torque)
     )
     ref = case.reference(theta, omega, torque)
-    np.testing.assert_allclose(a_drift[0], ref.drift.alpha, atol=ATOL)
-    np.testing.assert_allclose(a_control[0], ref.control.alpha, atol=ATOL)
+    _assert_close(a_drift[0], ref.drift.alpha)
+    _assert_close(a_control[0], ref.control.alpha)
 
 
 @states
@@ -83,13 +106,17 @@ def test_hand_on_club_parts_match_newton_euler(case, theta, omega, torque) -> No
     ref = case.reference(theta, omega, torque)
     for part, expected in (("ztcf", ref.drift), ("zvcf", ref.control)):
         trail = split.part("trail", part)
-        np.testing.assert_allclose(trail.force_n[0], expected.force_n, atol=ATOL)
-        np.testing.assert_allclose(trail.torque_nm[0], expected.torque_nm, atol=ATOL)
-        np.testing.assert_allclose(trail.point_m[0], ref.grip_point_m, atol=1e-14)
+        _assert_close(trail.force_n[0], expected.force_n)
+        _assert_close(trail.torque_nm[0], expected.torque_nm)
+        _assert_close(trail.point_m[0], ref.grip_point_m, rtol=1e-14)
         # One weld carries the club: nothing is left for a second hand.
         lead = split.part("lead", part)
-        np.testing.assert_allclose(lead.force_n[0], 0.0, atol=ATOL)
-        np.testing.assert_allclose(lead.torque_nm[0], 0.0, atol=ATOL)
+        scale = max(
+            float(np.linalg.norm(expected.force_n)),
+            float(np.linalg.norm(expected.torque_nm)),
+        )
+        _assert_close(lead.force_n[0], 0.0, scale=scale)
+        _assert_close(lead.torque_nm[0], 0.0, scale=scale)
 
 
 def test_drift_is_centripetal_weight_and_gyroscopic(case) -> None:
@@ -98,14 +125,14 @@ def test_drift_is_centripetal_weight_and_gyroscopic(case) -> None:
     ref = case.reference(theta, omega, 0.0)
     q, v = case.state(theta, omega)
     force = hand_force_split(case, case.frame_at, q, v, case.load(0.0)).drift_n[0]
-    np.testing.assert_allclose(force, ref.drift.force_n, atol=ATOL)
+    _assert_close(force, ref.drift.force_n)
     radial = case.com_m(theta) * np.array([1.0, 0.0, 1.0])
     assert force @ radial < -0.5 * case.club_mass_kg * omega**2 * (radial @ radial)
     still = case.reference(np.pi / 2, 0.0, 0.0)  # club hangs straight down
-    np.testing.assert_allclose(
+    _assert_close(
         still.drift.force_n,
         [0.0, 0.0, case.club_mass_kg * case.gravity_m_s2],
-        atol=1e-14,
+        rtol=1e-14,
     )
     # The off-axis weld moment grows with the square of the rate.
     slow, fast = (case.reference(0.3, w, 0.0).drift.torque_nm[[0, 2]] for w in (0, 9))
@@ -116,7 +143,7 @@ def test_control_has_no_velocity_or_gravity(case) -> None:
     fast, still = (case.reference(0.7, w, 4.0).control for w in (-6.0, 0.0))
     np.testing.assert_array_equal(fast.force_n, still.force_n)
     doubled = case.reference(0.7, 0.0, 8.0).control
-    np.testing.assert_allclose(doubled.force_n, 2 * still.force_n, atol=1e-14)
+    _assert_close(doubled.force_n, 2 * still.force_n, rtol=1e-14)
 
 
 class _FlippedDrift(TiltedClubOnHub):
@@ -150,7 +177,7 @@ def test_self_consistency_misses_what_the_closed_form_catches(mutant, frame_at) 
     q, v = wrong.state(theta, omega)
     (_, lam_d), (_, lam_c) = drift_and_control_states(wrong, q, v, wrong.load(torque))
     _, lam = constrained_acceleration_at(wrong, q, v, wrong.load(torque))
-    np.testing.assert_allclose(lam_d + lam_c, lam, atol=1e-11)
+    _assert_close(lam_d + lam_c, lam)
 
     split = _split(wrong, theta, omega, torque, frame_at)
     ref = TiltedClubOnHub().reference(theta, omega, torque)
@@ -171,3 +198,85 @@ def test_contracts(case) -> None:
         case.state(np.nan, 0.0)
     with pytest.raises(ValueError, match="length 7"):
         case.mass_matrix(np.zeros(3))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"hub_inertia_kg_m2": True},
+        {"hub_inertia_kg_m2": np.nan},
+        {"hub_inertia_kg_m2": np.inf},
+        {"hub_inertia_kg_m2": -1.0},
+        {"hub_inertia_kg_m2": "0.35"},
+        {"hub_inertia_kg_m2": None},
+        {"club_mass_kg": False},
+        {"club_mass_kg": np.inf},
+        {"gravity_m_s2": 0.0},
+        {"gravity_m_s2": -9.81},
+        {"gravity_m_s2": True},
+        {"club_inertia_kg_m2": np.diag([1.0, 1.0, np.nan])},
+        {"club_inertia_kg_m2": np.eye(2)},
+        {"club_inertia_kg_m2": np.full((3, 3), True)},
+        {"club_inertia_kg_m2": [[1, 0, 0], [0, 1, 0], [0, 0, "1"]]},
+        {"grip_m": [0.1, 0.2]},
+        {"grip_m": [0.1, np.inf, 0.0]},
+        {"grip_m": np.array([True, False, True])},
+        {"com_offset_m": [0.1, 0.2, 1j]},
+        {"tilt_rotvec": "abc"},
+        {"grip_frame_rotvec": [0.0, None, 0.0]},
+    ],
+)
+def test_constructor_rejects_invalid_scalars_and_vectors(kwargs) -> None:
+    with pytest.raises(ValueError):
+        TiltedClubOnHub(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "bad", [True, False, np.nan, np.inf, -np.inf, "1.0", None, [1.0], 1 + 2j]
+)
+@pytest.mark.parametrize("arg", ["theta", "omega", "torque"])
+def test_state_load_reference_reject_invalid_scalars(case, bad, arg) -> None:
+    values = {"theta": 0.0, "omega": 0.0, "torque": 0.0}
+    values[arg] = bad
+    with pytest.raises(ValueError):
+        if arg == "torque":
+            case.reference(values["theta"], values["omega"], values["torque"])
+            case.load(values["torque"])
+        else:
+            case.state(values["theta"], values["omega"])
+
+
+@pytest.mark.parametrize(
+    "bad_v",
+    [
+        np.full(7, True),
+        np.full(7, np.nan),
+        np.full(7, np.inf),
+        np.zeros(6),
+        np.zeros((7, 1)),
+        np.array(["1"] * 7),
+        np.array([1 + 1j] * 7),
+        [1.0] * 6 + [None],
+        "1234567",
+        None,
+    ],
+)
+def test_vector_inputs_reject_bool_nan_inf_and_wrong_types(case, bad_v) -> None:
+    with pytest.raises(ValueError):
+        case.mass_matrix(bad_v)
+    with pytest.raises(ValueError):
+        case.bias_forces(np.zeros(7), bad_v)
+
+
+def test_inertia_symmetry_tolerance_is_relative() -> None:
+    # A large-magnitude inertia may differ by a relatively tiny asymmetry;
+    # a bare absolute atol=1e-12 would reject it, a relative check accepts.
+    base = np.diag([1e9, 1e9, 1e9])
+    skewed = base.copy()
+    skewed[0, 1] = 1e-4  # 1e-13 relative to the 1e9 scale
+    TiltedClubOnHub(club_inertia_kg_m2=skewed)
+    # But a relatively large asymmetry is still rejected at any scale.
+    bad = base.copy()
+    bad[0, 1] = 1e3  # 1e-6 relative
+    with pytest.raises(ValueError):
+        TiltedClubOnHub(club_inertia_kg_m2=bad)

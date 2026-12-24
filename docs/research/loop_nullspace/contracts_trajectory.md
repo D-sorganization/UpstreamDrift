@@ -605,8 +605,9 @@ hand-on-club force and free torque in closed form from Newton-Euler
 (`I_yy alpha = tau + (rho x m g) . y`, centripetal force `m omega^2 rho_perp`,
 gyroscopic moment `omega^2 y x (I y)`), using no Jacobian, `Jdot v` or solver.
 `tests/unit/simulation_backends/test_analytic_weld_reference_15685.py` holds
-`drift_and_control_states` and `hand_wrench_split` to it within 1e-11 (measured
-1.7e-12 N and N m at up to 11 rad/s) and shows each of the three errors missing
+`drift_and_control_states` and `hand_wrench_split` to it within 1e-11 relative
+to the force/torque norm (measured 1.7e-12 N and N m at up to 11 rad/s) and
+shows each of the three errors missing
 it by more than 0.1. Limits: it is a 7-coordinate numpy mechanism, so it checks
 the split algebra, the `-lambda`-on-the-club sign and the grip-frame rotation,
 not an engine's `M`, `h`, `J_c` or `Jdot v` on the golfer model.

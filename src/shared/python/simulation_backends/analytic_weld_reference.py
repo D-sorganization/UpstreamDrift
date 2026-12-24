@@ -65,10 +65,44 @@ def _rot(rotvec: ArrayLike) -> Array:
     )
 
 
+def _as_float_array(value: object) -> np.ndarray:
+    """Raw array without coercion; rejects bool/complex/object/str dtypes."""
+    try:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("must be a finite numeric array") from exc
+    if raw.dtype.kind not in "fiu":
+        raise ValueError("must be a finite numeric array")
+    return np.asarray(raw, dtype=np.float64)
+
+
+def _finite_scalar(value: object, name: str, *, positive: bool = False) -> float:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a finite scalar")
+    try:
+        raw = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite scalar") from exc
+    if raw.ndim != 0 or raw.dtype.kind not in "fiu":
+        raise ValueError(f"{name} must be a finite scalar")
+    result = float(raw)
+    if not np.isfinite(result) or (positive and result <= 0.0):
+        suffix = " positive and finite" if positive else " finite"
+        raise ValueError(f"{name} must be{suffix}, got {result}")
+    return result
+
+
 def _vector(value: ArrayLike, name: str) -> Array:
-    arr = np.asarray(value, dtype=np.float64)
+    arr = _as_float_array(value)
     if arr.shape != (_NV,) or not np.isfinite(arr).all():
         raise ValueError(f"{name} must be a finite vector of length {_NV}")
+    return arr
+
+
+def _vec3(value: ArrayLike, name: str) -> Array:
+    arr = _as_float_array(value)
+    if arr.shape != (3,) or not np.isfinite(arr).all():
+        raise ValueError(f"{name} must be a finite vector of length 3")
     return arr
 
 
@@ -121,25 +155,30 @@ class TiltedClubOnHub:
 
     def __post_init__(self) -> None:
         for name in ("hub_inertia_kg_m2", "club_mass_kg", "gravity_m_s2"):
-            value = float(getattr(self, name))
-            if not (np.isfinite(value) and value > 0.0):
-                raise ValueError(f"{name} must be positive and finite, got {value}")
-        inertia = np.array(self.club_inertia_kg_m2, dtype=np.float64)
-        if (
-            inertia.shape != (3, 3)
-            or not np.isfinite(inertia).all()
-            or not np.allclose(inertia, inertia.T, rtol=0.0, atol=1e-12)
-            or float(np.min(np.linalg.eigvalsh(inertia))) <= 0.0
-        ):
+            object.__setattr__(
+                self, name, _finite_scalar(getattr(self, name), name, positive=True)
+            )
+        try:
+            inertia = _as_float_array(self.club_inertia_kg_m2)
+        except ValueError as exc:
+            raise ValueError(
+                "club_inertia_kg_m2 must be a symmetric positive definite 3 x 3"
+            ) from exc
+        scale = float(np.linalg.norm(inertia)) if inertia.size else 0.0
+        symmetric = (
+            inertia.shape == (3, 3)
+            and bool(np.isfinite(inertia).all())
+            and float(np.max(np.abs(inertia - inertia.T))) <= 1e-12 * max(scale, 1e-300)
+            if inertia.shape == (3, 3)
+            else False
+        )
+        if not symmetric or float(np.min(np.linalg.eigvalsh(inertia))) <= 0.0:
             raise ValueError(
                 "club_inertia_kg_m2 must be a symmetric positive definite 3 x 3"
             )
         object.__setattr__(self, "club_inertia_kg_m2", inertia)
         for name in ("grip_m", "com_offset_m", "tilt_rotvec", "grip_frame_rotvec"):
-            vec = np.array(getattr(self, name), dtype=np.float64)
-            if vec.shape != (3,) or not np.isfinite(vec).all():
-                raise ValueError(f"{name} must be a finite vector of length 3")
-            object.__setattr__(self, name, vec)
+            object.__setattr__(self, name, _vec3(getattr(self, name), name))
 
     # --- Kinematics ---------------------------------------------------------
 
@@ -149,8 +188,8 @@ class TiltedClubOnHub:
 
     def state(self, theta: float, omega: float) -> tuple[Array, Array]:
         """Closure-consistent ``(q, v)`` at hub angle and rate; finite scalars."""
-        if not (np.isfinite(theta) and np.isfinite(omega)):
-            raise ValueError("theta and omega must be finite")
+        theta = _finite_scalar(theta, "theta")
+        omega = _finite_scalar(omega, "omega")
         spin = omega * _AXIS
         rho = self.com_m(theta)
         q = np.concatenate([[theta], rho, theta * _AXIS])
@@ -158,7 +197,7 @@ class TiltedClubOnHub:
 
     def load(self, torque: float) -> Array:
         """Generalised load of a torque on the hub joint alone."""
-        return np.concatenate([[float(torque)], np.zeros(_NV - 1)])
+        return np.concatenate([[_finite_scalar(torque, "torque")], np.zeros(_NV - 1)])
 
     def frame_at(self, q: ArrayLike) -> tuple[Array, Array]:
         """Canonical grip frame ``(R world<-grip, origin)`` on the hub."""
@@ -231,9 +270,8 @@ class TiltedClubOnHub:
         ``omega`` and ``torque``; control is linear in ``torque`` and free of
         ``omega`` and gravity.
         """
+        torque = _finite_scalar(torque, "torque")
         q, _ = self.state(theta, omega)
-        if not np.isfinite(torque):
-            raise ValueError("torque must be finite")
         rho, inertia = q[1:4], self._world_inertia(q)
         grip = self.frame_at(q)[1]
         radial = np.cross(_AXIS, np.cross(_AXIS, rho))  # -rho_perp
@@ -257,5 +295,5 @@ class TiltedClubOnHub:
         return WeldReference(
             grip_point_m=grip,
             drift=part(alpha_drift, omega, self._weight()),
-            control=part(float(torque) / total, 0.0, np.zeros(3)),
+            control=part(torque / total, 0.0, np.zeros(3)),
         )
