@@ -14,7 +14,7 @@ are not locators under this grammar and are refused.
 
 Contracts: input must be a ``str`` (bool/None/non-str refused naming the
 type), within ``MAX_LOCATOR_LENGTH``, single-line, no control/format
-characters or non-breaking space. Output is a ``LocatorParse`` AST or a
+characters, line/paragraph separators or non-ASCII spaces. Output is a ``LocatorParse`` AST or a
 typed ``LocatorError`` reason token. ``parse(render(x)) == x``; a forged
 AST disagreeing with the grammar is refused at construction.
 """
@@ -103,8 +103,13 @@ class LocatorParse:
             value = getattr(self, field)
             if value is not None:
                 object.__setattr__(self, field, _validate_word(value, field))
+        if self.regions[0].lower().startswith("sentence "):
+            raise LocatorError("missing region")
         for word in (*self.regions, self.descriptor or ""):
-            if _sentence_ref_of(word) or _split_trailing_sentence(word)[1] is not None:
+            if (
+                _sentence_ref_of(word) is not None
+                or _split_trailing_sentence(word)[1] is not None
+            ):
                 raise LocatorError("invalid record: sentence ref inside words")
         if self.page_start is not None:
             _check_int(self.page_start, "page_start")
@@ -190,7 +195,8 @@ def parse_locator(value: object) -> LocatorParse:
     if len(value) > MAX_LOCATOR_LENGTH:
         raise LocatorError("length cap")
     for ch in value:
-        if ch == "\u00a0" or unicodedata.category(ch) in ("Cc", "Cf"):
+        category = unicodedata.category(ch)
+        if category in ("Cc", "Cf", "Zl", "Zp") or (category == "Zs" and ch != " "):
             raise LocatorError("control character")
     text = " ".join(value.split())
     if not text:
@@ -240,8 +246,10 @@ def parse_locator(value: object) -> LocatorParse:
             page_start, page_end, found = _parse_page_segment(last)
             sentence_ref = _merge_sentence(sentence_ref, found)
             raw = head
-        raw, trailing = _split_trailing_sentence(raw.strip())
-        sentence_ref = _merge_sentence(sentence_ref, trailing)
+        # SentenceRef follows PageRef, so none may precede a page segment.
+        if page_start is None:
+            raw, trailing = _split_trailing_sentence(raw.strip())
+            sentence_ref = _merge_sentence(sentence_ref, trailing)
         descriptor = _validate_word(raw, "descriptor")
     elif tail.startswith(","):
         page_start, page_end, found = _parse_page_segment(tail[1:])

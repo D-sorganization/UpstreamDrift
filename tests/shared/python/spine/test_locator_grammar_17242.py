@@ -288,3 +288,35 @@ def test_every_accepted_record_round_trips(qualifier, descriptor, pages, sentenc
         sentence_ref=sentence_ref,
     )
     assert parse_locator(record.render()) == record
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "sentence 0",
+        "Results: sentence 0",
+        "Results: x sentence 2, p. 4",
+        "Results: x sentence 2, pp. 4-6",
+        "Results sentence 2, p. 4",
+        "Results:\u2028range of motion",
+        "Results:\u2029range of motion",
+        "Results:\u2003range of motion",
+    ],
+)
+def test_second_review_locators_refused(value):
+    assert is_valid_locator(value) is False
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"regions": ("sentence 0",)},
+        {"regions": ("Sentence 0",)},
+        {"regions": ("sentence foo",)},
+        {"regions": ("sentence foo",), "descriptor": "bar"},
+        {"descriptor": "sentence 0"},
+    ],
+)
+def test_second_review_records_refused(kwargs):
+    with pytest.raises(LocatorError):
+        LocatorParse(**{"regions": ("Results",), **kwargs})
