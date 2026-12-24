@@ -22,6 +22,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from src.shared.python.prediction_validation.errors import PrerequisiteError
+from src.shared.python.prediction_validation.vocabulary import record_digest
 
 __all__ = [
     "DEFAULT_LEDGER_PATH",
@@ -34,6 +35,7 @@ __all__ = [
     "open_findings",
     "path_blockers",
     "plant_blockers",
+    "plant_rules_digest",
     "validate_release_gate",
 ]
 
@@ -112,6 +114,25 @@ class PlantRules:
         for model in stage_models:
             known += self.stage_findings.get(model, ())
         return known
+
+
+def plant_rules_digest(path: Path | None = None) -> str:
+    """Return the digest of the ledger's plant rules, committed ones by default.
+
+    A seal and a scorecard name it, so that a result judged by an edited ledger can
+    be told from one judged by the committed ledger.
+
+    Raises:
+        PrerequisiteError: If the ledger cannot be read.
+    """
+    rules = load_plant_rules(path)
+    return record_digest(
+        {
+            "plant_findings": {k: list(v) for k, v in rules.plant_findings.items()},
+            "stage_findings": {k: list(v) for k, v in rules.stage_findings.items()},
+            "refused_plants": dict(rules.refused_plants),
+        }
+    )
 
 
 def _text(value: object, name: str, context: str) -> str:

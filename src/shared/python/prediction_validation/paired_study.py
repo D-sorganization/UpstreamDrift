@@ -8,17 +8,22 @@ clusters, noise and exclusions follow from the signed plan, the signed
 pre-registration and the data manifest written at collection time.
 
 What is checked: signatures and digests of both documents, bench-record digests,
-the condition of every shaft against its bench record, the software self-check, the predictions themselves, every planned shot, the role
+the condition of every shaft against its bench record, the software self-check, the
+predictions themselves, every planned shot, the unit of every kinematic feature, the role
 and dataset of every record, and that each record names a raw export listed in the
 data manifest. With an export directory the raw files are hashed again.
 :func:`~.scorecard.build_scorecard` repeats these checks, except the bench records
-and the raw files, so calling it directly gains nothing.
+and the raw files, so calling it directly gains nothing. Every record is rebuilt from
+its own document first (:mod:`~.canonical`), so an altered object gains nothing either.
 
-What cannot be checked: records that were invented consistently, together with
-their raw exports, look the same as measured ones. Nor can software see that
-held-out data was opened elsewhere before sealing, that the log was deleted, or
-that a second attempt was made in a new directory, or that a plant runs other models
-than its stages name. The signatures of the plan and the document stand for that part.
+What cannot be checked: records that were invented consistently, kinematics as well as
+outcomes, together with their raw exports, look the same as measured ones. Nor can
+software see that held-out data was opened elsewhere before sealing, that the log was
+deleted, that a second attempt was made in a new directory, that a plant runs other
+models than its stages name, or that code in the same process replaced this library. A
+tier is therefore only as good as the process that computed it; a claim is checked by
+computing it again from the study files with ``ud-sim predict study verify``. The
+signatures of the plan and the document stand for the rest.
 """
 
 from __future__ import annotations
@@ -36,11 +41,13 @@ from src.shared.python.prediction_validation.bench_record import (
     ShaftBenchRecord,
     require_bench_evidence,
 )
+from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.comparability import ExcludedPair
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
+from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.repeat_blocks import NullChangeNoise
 from src.shared.python.prediction_validation.scorecard import (
@@ -54,6 +61,7 @@ from src.shared.python.prediction_validation.scorecard_inputs import (
 from src.shared.python.prediction_validation.sealing import (
     SealedPredictions,
     UnblindingRecord,
+    completed_reading,
     current_log_digest,
     open_unblinding,
     read_unblinding_log,
@@ -66,8 +74,13 @@ from src.shared.python.prediction_validation.study_evidence import (
     StudyEvidence,
     calibration_measurements,
     derive_units,
+    rebuilt_study,
 )
-from src.shared.python.prediction_validation.study_noise import study_noise
+from src.shared.python.prediction_validation.study_noise import (
+    lost_repeat_blocks,
+    repeat_block_shortfalls,
+    study_noise,
+)
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_predictions import (
     check_seal,
@@ -80,6 +93,7 @@ from src.shared.python.prediction_validation.study_records import (
     StudyRecords,
     check_data_manifest,
     listed,
+    rebuilt_records,
     verify_raw_exports,
 )
 from src.shared.python.prediction_validation.study_report import (
@@ -115,8 +129,9 @@ class SealingResult:
         receipts: One per golfer and held-out shaft, in the order of
             :attr:`~.study_plan.StudyPlan.targets`. A failed fit gives blocked
             receipts, which lower the yield.
-        blockers: Why nothing was sealed: open prerequisite findings, or that no
-            golfer could be fitted. The held-out data is then still unread.
+        blockers: Why nothing was sealed: open prerequisite findings, too few usable
+            repeat blocks for every quantity, or that no golfer could be fitted. The
+            held-out data is then still unread.
     """
 
     manifest: SealedPredictions | None
@@ -165,6 +180,7 @@ def seal_predictions(
             generated, open data, missing or unplanned, or the software rung did
             not pass.
     """
+    study = rebuilt_study(study)
     plan = study.plan
     study.require_signed()
     blockers = physical_blockers(study.plant)
@@ -176,7 +192,11 @@ def seal_predictions(
     )
     _check_outcomes(study)
     check_data_manifest(plan, study.preregistration, study.data_manifest)
-    calibration_measurements(study)
+    short = _repeat_block_shortfalls(study)
+    if set(short) == set(study.preregistration.scored_quantities):
+        return SealingResult(None, (), tuple(short.values()))
+    for reason in short.values():
+        logger.warning("will not be scored: %s", reason)
     prior = current_log_digest(directory)
     software = software_rung_digest(study.preregistration)
     receipts = predict_targets(study)
@@ -204,6 +224,7 @@ def score_study(
     directory: Path,
     *,
     export_directory: Path | None = None,
+    recompute: bool = False,
 ) -> StudyResult:
     """Check the seal, read the held-out data once and score it.
 
@@ -217,12 +238,17 @@ def score_study(
         directory: Directory of the unblinding log, beside the manifest.
         export_directory: Directory of the raw exports. If given, every file is
             hashed again before the held-out data is read.
+        recompute: Compute the result of a logged reading again. Nothing is written,
+            and other data or another seal than the logged one is refused.
 
     Raises:
         PredictionValidationError: If a check fails. Once the held-out data may
             have been read, the log on disk says so, whatever fails afterwards.
         OSError: If the unblinding log cannot be written.
     """
+    study = rebuilt_study(study)
+    manifest = rebuilt(manifest, SealedPredictions)
+    receipts = tuple(rebuilt(receipt, PredictionReceipt) for receipt in receipts)
     study.require_signed()
     plant = study.plant
     blockers = physical_blockers(plant)
@@ -233,29 +259,25 @@ def score_study(
     if export_directory is not None:
         verify_raw_exports(study.data_manifest, export_directory)
 
-    open_unblinding(directory, manifest, study.data_manifest.export_digests)
-    held_out = load_held_out()
-    if not isinstance(held_out, StudyRecords):
-        raise ContractError("load_held_out must return StudyRecords")
-    unblinding = record_unblinding(
-        directory, manifest, held_out.digest(), held_out.sources
+    held_out, unblinding = _read_held_out(
+        study, manifest, load_held_out, directory, recompute=recompute
     )
     evidence = StudyEvidence(
         study=study,
         manifest=manifest,
-        receipts=tuple(receipts),
+        receipts=receipts,
         held_out=held_out,
         directory=directory,
     )
     calibration = calibration_measurements(study)
     protocol = paired_protocol(study, calibration)
-    units, excluded = derive_units(evidence, protocol)
+    derived = derive_units(evidence, protocol)
     plan = study.plan
     inputs = ScorecardInputs(
         preregistration=study.preregistration,
         evidence_rung=EvidenceRung.PAIRED_STUDY,
         split=plan.split,
-        units=units,
+        units=derived.units,
         calibration=calibration,
         plant=plant,
         population=plan.population,
@@ -265,27 +287,89 @@ def score_study(
     )
     scorecard = build_scorecard(inputs)
     logger.info("paired study verdict: %s", scorecard.verdict.value)
-    log = read_unblinding_log(directory)
-    facts = ReportFacts(
-        planned_pairs=plan.planned_units * len(protocol.scored_quantities),
-        exports_hashed=export_directory is not None,
-        failed_openings=log.failed_openings(manifest.manifest_digest) if log else 0,
-        noise=_scored_noise(study, protocol.scored_quantities),
-        sealed_versions=manifest.software_versions,
+    facts = _report_facts(
+        evidence, protocol, exports_hashed=export_directory is not None
     )
     return StudyResult(
         scorecard=scorecard,
         scorecard_inputs=inputs,
-        excluded_pairs=excluded,
+        excluded_pairs=derived.excluded,
         unblinding=unblinding,
         report=render_study_report(
             plan,
             study.data_manifest,
             scorecard,
             unblinding,
-            excluded,
+            derived.excluded,
             facts,
         ),
+    )
+
+
+def _read_held_out(
+    study: PairedStudyInputs,
+    manifest: SealedPredictions,
+    load_held_out: Callable[[], StudyRecords],
+    directory: Path,
+    *,
+    recompute: bool,
+) -> tuple[StudyRecords, UnblindingRecord]:
+    """Read the held-out data and return it with its log entry.
+
+    The opening is logged before the data is loaded. With ``recompute`` nothing is
+    written, and the log must hold a completed reading of the same data already.
+    """
+    if recompute:
+        completed_reading(directory, manifest)
+    else:
+        open_unblinding(directory, manifest, study.data_manifest.export_digests)
+    held_out = load_held_out()
+    if not isinstance(held_out, StudyRecords):
+        raise ContractError("load_held_out must return StudyRecords")
+    held_out = rebuilt_records(held_out)
+    # A wrong unit is a reading that failed, not one that was completed.
+    rule = study.preregistration.kinematic_regression
+    held_out.require_units(rule.feature_units)
+    digest = held_out.digest()
+    if recompute:
+        return held_out, completed_reading(directory, manifest, digest)
+    return held_out, record_unblinding(directory, manifest, digest, held_out.sources)
+
+
+def _repeat_block_shortfalls(study: PairedStudyInputs) -> dict[str, str]:
+    """Return which quantities lost too many repeat blocks, with the reason."""
+    rules = study.preregistration
+    return repeat_block_shortfalls(
+        study.plan,
+        calibration_measurements(study),
+        study.data_manifest,
+        rules.scored_quantities,
+        rules.paired_study.min_repeat_block_yield,
+    )
+
+
+def _report_facts(
+    evidence: StudyEvidence, protocol: ScoringProtocol, *, exports_hashed: bool
+) -> ReportFacts:
+    """Collect what the report says besides the records themselves."""
+    study, manifest = evidence.study, evidence.manifest
+    plan, quantities = study.plan, protocol.scored_quantities
+    log = read_unblinding_log(evidence.directory)
+    shots = calibration_measurements(study)
+    return ReportFacts(
+        planned_pairs=plan.planned_units * len(quantities),
+        exports_hashed=exports_hashed,
+        failed_openings=log.failed_openings(manifest.manifest_digest) if log else 0,
+        noise=_scored_noise(study, quantities),
+        lost_repeat_blocks=tuple(
+            lost
+            for quantity in quantities
+            for lost in lost_repeat_blocks(plan, shots, study.data_manifest, quantity)
+        ),
+        rules=study.preregistration.paired_study,
+        probe_sds=study.settings.linearity_probe_sds,
+        design_tolerance=study.settings.linearity_design_tolerance,
+        sealed_versions=manifest.software_versions,
     )
 
 
@@ -303,6 +387,7 @@ def _check_bench_records(
     plan: StudyPlan, records: Sequence[ShaftBenchRecord]
 ) -> dict[str, ShaftBenchRecord]:
     """Return the records by shaft; refuse a missing, changed or generated one."""
+    records = [rebuilt(item, ShaftBenchRecord) for item in records]
     by_shaft = {require_bench_evidence(item).shaft_id: item for item in records}
     planned = {shaft.shaft_id: shaft.bench_record_digest for shaft in plan.shafts}
     if set(by_shaft) != set(planned) or len(records) != len(planned):

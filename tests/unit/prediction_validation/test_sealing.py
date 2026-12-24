@@ -49,6 +49,7 @@ def seal(**changes: Any) -> SealedPredictions:
         "plant_identity": A,
         "conditions_digest": A,
         "settings_digest": A,
+        "plant_rules_digest": A,
         "software_versions": {"python": "3.12.0", "numpy": "2.0.0", "scipy": "1.14.0"},
         "baseline_regressions": {"club_speed": REGRESSION},
         "receipt_digests": (A, B),

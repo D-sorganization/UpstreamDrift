@@ -38,6 +38,7 @@ __all__ = [
     "ClaimTier",
     "ContractRecord",
     "EvidenceRung",
+    "MAX_MAGNITUDE",
     "PredictionStatus",
     "ScorecardVerdict",
     "SplitMode",
@@ -61,6 +62,8 @@ __all__ = [
     "require_sha256",
     "require_text",
     "require_text_tuple",
+    "require_unit_mapping",
+    "unique_keys",
 ]
 
 
@@ -160,6 +163,11 @@ SCORED_QUANTITIES: Final[Mapping[str, str]] = MappingProxyType(
 #: ``dataset_id`` of every record that code generated instead of measuring.
 SYNTHETIC_DATASET_ID: Final = "synthetic"
 
+#: Largest number a record may hold. No physical quantity in SI units comes near it,
+#: and products of its square with a count still fit a float, so that no gate or fit
+#: can overflow on a number that was let in.
+MAX_MAGNITUDE: Final = 1e50
+
 _SHA256_PATTERN: Final = re.compile(r"[0-9a-f]{64}")
 _PLACEHOLDER_SHA256: Final = "0" * 64
 
@@ -229,7 +237,10 @@ def require_text_tuple(value: Iterable[str], name: str) -> tuple[str, ...]:
 
 
 def require_finite(value: object, name: str) -> float:
-    """Return ``value`` as a finite float, folding negative zero to zero."""
+    """Return ``value`` as a float up to :data:`MAX_MAGNITUDE` in size.
+
+    Negative zero becomes zero.
+    """
     if isinstance(value, bool) or not isinstance(value, Real):
         raise ContractError(f"{name} must be a number, got {value!r}")
     try:
@@ -238,6 +249,8 @@ def require_finite(value: object, name: str) -> float:
         raise ContractError(f"{name} does not fit a float") from exc
     if not math.isfinite(number):
         raise ContractError(f"{name} must be finite, got {number!r}")
+    if abs(number) > MAX_MAGNITUDE:
+        raise ContractError(f"{name} must be at most {MAX_MAGNITUDE:g} in size")
     # Records that compare equal must hash equal, and JSON keeps the sign of -0.0.
     return number + 0.0
 
@@ -298,6 +311,34 @@ def require_finite_mapping(value: object, name: str) -> Mapping[str, float]:
     return MappingProxyType(
         {key: require_finite(value[key], f"{name}[{key!r}]") for key in sorted(value)}
     )
+
+
+def require_unit_mapping(
+    value: object, names: Iterable[str], name: str
+) -> Mapping[str, str]:
+    """Return a read-only copy of a mapping from exactly ``names`` to units."""
+    wanted = sorted(names)
+    if not isinstance(value, Mapping) or set(value) != set(wanted):
+        raise ContractError(f"{name} must give one unit for each of {wanted}")
+    return MappingProxyType(
+        {key: require_text(value[key], f"{name}[{key!r}]") for key in wanted}
+    )
+
+
+def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object, refusing a repeated key; an ``object_pairs_hook``.
+
+    ``json`` would silently keep the last of two values.
+
+    Raises:
+        ContractError: If a key occurs twice.
+    """
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        names = [key for key, _ in pairs]
+        repeated = sorted({key for key in names if names.count(key) > 1})
+        raise ContractError(f"repeated key {repeated} in one JSON object")
+    return document
 
 
 def require_sha256(value: object, name: str) -> str:
@@ -370,7 +411,8 @@ def record_digest(document: Mapping[str, Any]) -> str:
 
 def _plain(value: Any) -> Any:
     if isinstance(value, ContractRecord):
-        return value.to_dict()
+        # On the class, so that an attribute of the instance cannot replace it.
+        return type(value).to_dict(value)
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, Mapping):
@@ -425,7 +467,7 @@ class ContractRecord:
 
     def digest(self) -> str:
         """Return the canonical SHA-256 of :meth:`to_dict`."""
-        return record_digest(self.to_dict())
+        return record_digest(type(self).to_dict(self))
 
     @classmethod
     def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:

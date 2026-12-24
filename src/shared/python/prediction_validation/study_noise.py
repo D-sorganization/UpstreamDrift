@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from src.shared.python.prediction_validation.comparability import (
+    ExclusionCode,
     PairMetadata,
     VisitMetadata,
     exclusion_code,
@@ -30,11 +32,39 @@ from src.shared.python.prediction_validation.study_plan import (
     Observation,
     StudyPlan,
 )
+from src.shared.python.prediction_validation.study_records import (
+    StudyDataManifest,
+    listed,
+)
 from src.shared.python.prediction_validation.vocabulary import PredictionStatus
 
-__all__ = ["null_changes", "study_noise"]
+__all__ = [
+    "LostRepeatBlock",
+    "lost_repeat_blocks",
+    "null_changes",
+    "repeat_block_shortfalls",
+    "study_noise",
+]
 
 _MIN_PARTNERS = 2
+
+
+@dataclass(frozen=True)
+class LostRepeatBlock:
+    """A planned repeat block that gave no null change for one quantity.
+
+    Attributes:
+        block_id: The block.
+        quantity: Quantity it gave no null change for.
+        code: Why its two visits do not make a pair.
+        rules: Registered exclusion rules that the data manifest states for its shots
+            and this quantity, sorted.
+    """
+
+    block_id: str
+    quantity: str
+    code: ExclusionCode
+    rules: tuple[str, ...]
 
 
 def _shots_by_id(
@@ -54,10 +84,10 @@ def _valid_shots(
     return tuple(found[shot] for shot in ids if shot in found)
 
 
-def _comparable(
+def _exclusion(
     plan: StudyPlan, block: BlockPlan, visits: Sequence[Sequence[OutcomeMeasurement]]
-) -> bool:
-    """Whether the rules of a scored pair let these two visits stand.
+) -> ExclusionCode | None:
+    """Return why the rules of a scored pair refuse these two visits, or ``None``.
 
     A null change needs no prediction. A quantity that the instrument derives keeps
     its noise, because its limits have to exist although none of its pairs is scored.
@@ -72,7 +102,7 @@ def _comparable(
         )
         for shots in visits
     )
-    code = exclusion_code(
+    return exclusion_code(
         PairMetadata(
             receipt_status=PredictionStatus.PREDICTED,
             has_bench_record=True,  # a plan has one for every shaft
@@ -84,7 +114,6 @@ def _comparable(
             held_out=second,
         )
     )
-    return code is None
 
 
 def null_changes(
@@ -102,7 +131,7 @@ def null_changes(
     changes = []
     for block in plan.repeat_blocks:
         first, second = (_valid_shots(plan, block, visit, found) for visit in (0, 1))
-        if _comparable(plan, block, (first, second)):
+        if _exclusion(plan, block, (first, second)) is None:
             before, after = (
                 statistics.fmean(shot.value for shot in shots[:needed])
                 for shots in (first, second)
@@ -111,6 +140,74 @@ def null_changes(
                 NullChange(quantity, block.block_id, after - before, needed, needed)
             )
     return tuple(changes)
+
+
+def lost_repeat_blocks(
+    plan: StudyPlan,
+    calibration: Sequence[OutcomeMeasurement],
+    manifest: StudyDataManifest,
+    quantity: str,
+) -> tuple[LostRepeatBlock, ...]:
+    """Return every planned repeat block that :func:`null_changes` leaves out.
+
+    Args:
+        plan: Study plan.
+        calibration: Valid calibration records.
+        manifest: Data manifest, which states the excluded shots.
+        quantity: Quantity to look at.
+    """
+    found = _shots_by_id(calibration, quantity)
+    stated = {
+        (item.shot_id, item.rule)
+        for item in manifest.exclusions
+        if item.quantity in (None, quantity)
+    }
+    lost = []
+    for block in plan.repeat_blocks:
+        visits = [_valid_shots(plan, block, visit, found) for visit in (0, 1)]
+        code = _exclusion(plan, block, visits)
+        if code is not None:
+            shots = {
+                shot
+                for visit in (0, 1)
+                for shot in block.shot_ids(plan.reference_shaft_id, visit)
+            }
+            rules = tuple(sorted({rule for shot, rule in stated if shot in shots}))
+            lost.append(LostRepeatBlock(block.block_id, quantity, code, rules))
+    return tuple(lost)
+
+
+def repeat_block_shortfalls(
+    plan: StudyPlan,
+    calibration: Sequence[OutcomeMeasurement],
+    manifest: StudyDataManifest,
+    quantities: Sequence[str],
+    min_yield: float,
+) -> dict[str, str]:
+    """Return why the noise of a quantity rests on too few of its repeat blocks.
+
+    The calibration values are known when the exclusions are written, so whoever
+    writes them could leave out the calm blocks: the noise would look larger and the
+    accuracy limit and the intervals would be wider than they should be.
+
+    Args:
+        plan: Study plan.
+        calibration: Valid calibration records.
+        manifest: Data manifest.
+        quantities: Scored quantities.
+        min_yield: Registered share of the planned repeat blocks.
+    """
+    planned = max(len(plan.repeat_blocks), 1)
+    shortfalls = {}
+    for quantity in quantities:
+        lost = lost_repeat_blocks(plan, calibration, manifest, quantity)
+        if (planned - len(lost)) / planned < min_yield:
+            shortfalls[quantity] = (
+                f"{quantity}: less than the registered share {min_yield:g} of the "
+                "planned repeat blocks gave a null change; without one: "
+                f"{listed(item.block_id for item in lost)}"
+            )
+    return shortfalls
 
 
 def _between_blocks(

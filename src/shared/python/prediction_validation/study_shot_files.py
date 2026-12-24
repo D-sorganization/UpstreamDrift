@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, NamedTuple
 
 from src.shared.python.prediction_validation.fill_in import (
@@ -45,7 +44,6 @@ from src.shared.python.prediction_validation.vocabulary import (
 
 __all__ = [
     "EXCLUDED",
-    "FEATURE_UNITS",
     "SOURCE_COLUMNS",
     "read_shot_files",
     "shot_columns",
@@ -54,15 +52,6 @@ __all__ = [
 
 #: Cell of a value the data manifest excludes.
 EXCLUDED: Final = "excluded"
-#: Units of the registered features, as ``open_data.kinematic_features`` defines.
-FEATURE_UNITS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "peak_lead_hand_speed": "m/s",
-        "lead_hand_speed_at_impact": "m/s",
-        "peak_pelvis_thorax_separation": "rad",
-        "downswing_duration": "s",
-    }
-)
 #: Where a row's values come from.
 SOURCE_COLUMNS: Final = ("raw_export", "dataset_id", "rights_status")
 _CAPTURE: Final = "capture_not_admitted"
@@ -75,18 +64,18 @@ class _Row(NamedTuple):
 
 
 def _columns(names: Sequence[str], units: Mapping[str, str]) -> dict[str, str]:
-    """Return ``{name: column}``; a name without a unit is refused by lookup."""
+    """Return ``{name: column}`` with the unit of every name."""
     return {name: f"{name} [{units[name]}]" for name in names}
 
 
 def shot_columns(preregistration: PreRegistration) -> tuple[str, ...]:
     """Return the columns of a shot file under ``preregistration``."""
-    features = preregistration.kinematic_regression.features
+    rule = preregistration.kinematic_regression
     return (
         *IDENTITY_COLUMNS,
         *SOURCE_COLUMNS,
         *_columns(preregistration.scored_quantities, SCORED_QUANTITIES).values(),
-        *_columns(features, FEATURE_UNITS).values(),
+        *_columns(rule.features, rule.feature_units).values(),
     )
 
 
@@ -229,7 +218,8 @@ def read_shot_files(
         OSError: If a file cannot be read.
     """
     quantities = _columns(preregistration.scored_quantities, SCORED_QUANTITIES)
-    features = _columns(preregistration.kinematic_regression.features, FEATURE_UNITS)
+    rule = preregistration.kinematic_regression
+    features = _columns(rule.features, rule.feature_units)
     exports = {export.name: export.sha256 for export in manifest.exports}
     rules: dict[str, set[str]] = {}
     for item in manifest.exclusions:
@@ -270,4 +260,5 @@ def read_shot_files(
             )
             for quantity, value in values.items()
         ]
-    return StudyRecords(tuple(measurements), kinematics)
+    # The unit is part of every column name, which the reader compared.
+    return StudyRecords(tuple(measurements), kinematics, rule.feature_units)

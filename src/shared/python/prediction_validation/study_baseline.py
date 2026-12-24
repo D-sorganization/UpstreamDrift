@@ -10,6 +10,12 @@ for a scored pair is the difference between the two visits of the block:
 The constant of the model and anything the shots of the block share cancel, as they
 do in the measured change. Only kinematics of the held-out block are used, never one
 of its outcomes.
+
+A regression says nothing about swings far from those it was fitted on. A visit whose
+features lie further from the golfer's calibration mean than the registered distance
+therefore has no regression baseline (:func:`far_features`). The distance is measured
+in the golfer's own spread over all calibration shafts, so that a golfer whose swing
+follows the shaft is allowed to follow it further.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ from src.shared.python.prediction_validation.vocabulary import SplitRole
 
 __all__ = [
     "REFIT_TOLERANCE",
+    "far_features",
+    "feature_spreads",
     "fit_study_regressions",
     "regressions_agree",
     "within_block_change",
@@ -98,6 +106,61 @@ def fit_study_regressions(
             rule.features,
         )
     return models
+
+
+def feature_spreads(
+    calibration: Sequence[OutcomeMeasurement],
+    kinematics: Kinematics,
+    names: Sequence[str],
+) -> dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]]:
+    """Return mean and spread of every feature over each golfer's calibration shots.
+
+    The spread is the root-mean-square distance from the mean, over all shafts.
+
+    Args:
+        calibration: Valid calibration records of all golfers.
+        kinematics: Features of the calibration shots.
+        names: Registered features, which give the order of the values.
+    """
+    shots: dict[str, dict[str, OutcomeMeasurement]] = defaultdict(dict)
+    for item in calibration:
+        shots[item.subject_id][item.shot_id] = item
+    spreads = {}
+    for golfer, own in shots.items():
+        values = _rows(tuple(own.values()), kinematics, names)
+        spreads[golfer] = (values.mean(axis=0), values.std(axis=0))
+    return spreads
+
+
+def far_features(
+    model: KinematicRegression,
+    visit: Sequence[OutcomeMeasurement],
+    kinematics: Kinematics,
+    spread: tuple[NDArray[np.float64], NDArray[np.float64]],
+    max_distance: float,
+) -> tuple[str, ...]:
+    """Return the features of one visit that the regression was not fitted for.
+
+    The distance is that of the visit's mean from the golfer's calibration mean, in
+    standard deviations of the golfer's calibration shots. A feature that the
+    regression dropped does not count.
+
+    Args:
+        model: Sealed regression of the quantity.
+        visit: The scored shots of the visit.
+        kinematics: Features of these shots.
+        spread: Mean and spread of the golfer, see :func:`feature_spreads`.
+        max_distance: Registered limit.
+    """
+    names = model.feature_names
+    centre, deviation = spread
+    offset = np.abs(_rows(visit, kinematics, names).mean(axis=0) - centre)
+    far = offset > max_distance * deviation
+    return tuple(
+        name
+        for name, beyond in zip(names, far.tolist(), strict=True)
+        if beyond and name not in model.dropped_features
+    )
 
 
 def within_block_change(

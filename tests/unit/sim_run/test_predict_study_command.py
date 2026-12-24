@@ -46,6 +46,7 @@ SETUP_FILE = "study-setup.json"
 SCORECARD_FILE = "paired-study-scorecard.json"
 REPORT_FILE = "paired-study-report.md"
 
+HAND_SPEED = "lead_hand_speed_at_impact"
 COMMITTED_LEDGER = prerequisites.DEFAULT_LEDGER_PATH
 
 _SOFTWARE_RUNS: dict[str, Any] = {}
@@ -109,6 +110,7 @@ def _records_document(records: StudyRecords) -> dict[str, Any]:
     return {
         "measurements": [item.to_dict() for item in records.measurements],
         "kinematics": {k: dict(v) for k, v in records.kinematics.items()},
+        "kinematic_units": dict(records.kinematic_units),
     }
 
 
@@ -531,7 +533,11 @@ def test_records_may_be_split_over_several_files(files: Files) -> None:
         )
     ):
         kinematics = {name: document["kinematics"][name] for name in names}
-        part = {"measurements": rows, "kinematics": kinematics}
+        part = {
+            "measurements": rows,
+            "kinematics": kinematics,
+            "kinematic_units": document["kinematic_units"],
+        }
         parts.append(_write(files.root / f"part-{index}.json", part))
     assert read_records(parts).digest() == files.study.inputs.calibration.digest()
 
@@ -662,6 +668,147 @@ def test_an_unwritable_output_is_refused_before_the_data_is_read(
     assert "--force" in _one_line(capsys)
     assert str(sealed.held_out.resolve()) not in opened
     assert (sealed.out / REPORT_FILE).read_text(encoding="utf-8") == "old"
+
+
+# --- verify -------------------------------------------------------------------
+
+
+def _verify_args(files: Files, *extra: str) -> list[str]:
+    """Return the arguments of ``verify`` for what ``score`` wrote."""
+    given = files.score_args(*extra)
+    given[given.index("score")] = "verify"
+    kept = [item for item in given if not item.startswith("--out")]
+    return [*kept, f"--scorecard={files.out / SCORECARD_FILE}"]
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Return the content of every file below ``root``."""
+    return {str(p): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_verify_computes_a_stored_scorecard_again_and_writes_nothing(
+    sealed: Files, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(sealed.score_args()) == 0
+    before = _tree(sealed.root)
+    capsys.readouterr()
+    assert main(_verify_args(sealed)) == 0
+    out = capsys.readouterr().out
+    assert "identical" in out and "recomputed claim tier: validated" in out
+    assert _tree(sealed.root) == before
+
+
+def test_verify_finds_a_scorecard_that_the_files_do_not_give(
+    sealed: Files, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(sealed.score_args()) == 0
+    path = sealed.out / SCORECARD_FILE
+    document = _load(path)
+    # Consistent in itself, so that only computing it again can tell.
+    document["plant_rules_digest"] = "ab" * 32
+    _write(path, document)
+    capsys.readouterr()
+    assert main(_verify_args(sealed)) == 1
+    assert (
+        "DIFFERENT" in (out := capsys.readouterr().out) and "plant_rules_digest" in out
+    )
+
+
+def test_verify_is_never_a_first_reading(
+    sealed: Files, opened: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(sealed.score_args()) == 0
+    log = sealed.seal / UNBLINDING_LOG_NAME
+    kept = log.read_bytes()
+    log.unlink()
+    capsys.readouterr()
+    opened.clear()
+    assert main(_verify_args(sealed)) == 2
+    assert "no completed reading" in _one_line(capsys)
+    assert str(sealed.held_out.resolve()) not in opened and not log.exists()
+    log.write_bytes(kept)
+    document = _load(sealed.held_out)
+    document["measurements"][0]["value"] *= 1.001
+    _write(sealed.held_out, document)
+    assert main(_verify_args(sealed)) == 2
+    assert "no completed reading of this held-out data" in _one_line(capsys)
+    assert log.read_bytes() == kept
+
+
+# --- units, magnitudes, repeated keys and the role of a file ---------------------
+
+
+@pytest.mark.parametrize("units", [{HAND_SPEED: "mph"}, {}])
+def test_kinematics_in_another_unit_are_refused_by_name(
+    sealed: Files, units: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    for path in (sealed.calibration, sealed.held_out):
+        document = _load(path)
+        document["kinematic_units"] = units
+        _write(path, document)
+        name = "calibration" if path == sealed.calibration else "held_out"
+        assert main(_arguments(sealed, name)) == 2
+        assert HAND_SPEED in _one_line(capsys)
+        if path == sealed.calibration:
+            document["kinematic_units"] = {HAND_SPEED: "m/s"}
+            _write(path, document)
+
+
+@pytest.mark.parametrize("value", [1e308, -1e200, 1.1e50, 10**60])
+@pytest.mark.parametrize("name", ["calibration", "held_out"])
+def test_a_number_no_quantity_can_have_is_refused(
+    sealed: Files, name: str, value: float, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _target(sealed, name)
+    document = _load(path)
+    document["measurements"][0]["value"] = value
+    _write(path, document)
+    assert main(_arguments(sealed, name)) == 2
+    assert "larger than" in _one_line(capsys)
+
+
+@pytest.mark.parametrize("value", [1e50, -1e49, 1e-300, 5e-324, 0.0])
+def test_the_largest_and_smallest_accepted_numbers_give_no_traceback(
+    sealed: Files, value: float, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = _load(sealed.held_out)
+    for part in range(3):
+        if part < 2:
+            document["measurements"][part * 7]["value"] = value
+        else:
+            shot = next(iter(document["kinematics"]))
+            document["kinematics"][shot][HAND_SPEED] = value
+        _write(sealed.held_out, document)
+        assert main(sealed.score_args("--force")) in (1, 2)
+        assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["calibration", "held_out", "bench", "conditions"])
+def test_a_repeated_key_is_refused(
+    sealed: Files, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _target(sealed, name)
+    text = path.read_text(encoding="utf-8")
+    key = next(iter(json.loads(text)))
+    path.write_text("{" + f'"{key}": null, ' + text.lstrip()[1:], encoding="utf-8")
+    assert main(_arguments(sealed, name)) == 2
+    assert "repeated key" in _one_line(capsys)
+
+
+@pytest.mark.parametrize("relabel", [False, True])
+def test_held_out_shots_as_calibration_are_refused_before_a_value_is_used(
+    files: Files, relabel: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = _load(files.held_out)
+    for row in document["measurements"]:
+        row["value"] = "987.654"  # no number: whoever used it would complain
+        if relabel:
+            row["split_role"] = "calibration"
+    files.calibration = _write(files.root / "wrong.json", document)
+    assert main(files.seal_args()) == 2
+    error = _one_line(capsys)
+    assert "refused before any value is used" in error and "987" not in error
+    assert not files.seal.exists()
 
 
 def test_the_same_reading_again_changes_nothing(sealed: Files) -> None:

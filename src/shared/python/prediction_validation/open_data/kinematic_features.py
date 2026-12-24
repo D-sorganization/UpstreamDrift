@@ -45,6 +45,7 @@ from src.shared.python.prediction_validation.errors import ContractError
 
 __all__ = [
     "FEATURE_NAMES",
+    "FEATURE_UNITS",
     "JOINT_ROLE_NAMES",
     "PEAK_PROMINENCE_FRACTION",
     "extract_kinematic_features",
@@ -57,6 +58,9 @@ FEATURE_NAMES: Final = (
     "peak_pelvis_thorax_separation",
     "downswing_duration",
 )
+#: Unit in which :func:`extract_kinematic_features` returns each of them. The
+#: pre-registration states the units that count; the rung refuses any difference.
+FEATURE_UNITS: Final = dict(zip(FEATURE_NAMES, ("m/s", "m/s", "rad", "s"), strict=True))
 JOINT_ROLE_NAMES: Final = (
     "lead_hand",
     "left_pelvis",

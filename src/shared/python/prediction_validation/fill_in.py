@@ -21,7 +21,10 @@ from typing import Final, NamedTuple
 
 from src.shared.python.prediction_validation.errors import ContractError
 from src.shared.python.prediction_validation.study_plan import BlockPlan, StudyPlan
-from src.shared.python.prediction_validation.vocabulary import SplitRole
+from src.shared.python.prediction_validation.vocabulary import (
+    MAX_MAGNITUDE,
+    SplitRole,
+)
 
 __all__ = [
     "IDENTITY_COLUMNS",
@@ -118,7 +121,7 @@ def check_identity(path: Path, row: FillInRow, shot: PlannedShot) -> None:
 
 
 def parse_number(path: Path, row: FillInRow, column: str) -> float:
-    """Return the finite number of one cell, written with a decimal point.
+    """Return the number of one cell, written with a decimal point.
 
     Raises:
         ContractError: If the cell is anything else.
@@ -128,8 +131,9 @@ def parse_number(path: Path, row: FillInRow, column: str) -> float:
         problem = "blank" if not text else f"{text[:40]!r} is not a number"
         raise cell_error(path, row.number, column, problem)
     value = float(text)
-    if not math.isfinite(value):
-        raise cell_error(path, row.number, column, f"{text[:40]!r} is not finite")
+    if not math.isfinite(value) or abs(value) > MAX_MAGNITUDE:
+        problem = f"{text[:40]!r} is not finite, or larger than any value can be"
+        raise cell_error(path, row.number, column, problem)
     return value
 
 

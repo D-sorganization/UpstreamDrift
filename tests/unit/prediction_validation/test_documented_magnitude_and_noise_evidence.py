@@ -76,6 +76,7 @@ from tests.unit.prediction_validation.gate_simulation_fixtures import (
     Model,
     Noise,
     Z,
+    band,
     exact_magnitude_power,
     judge,
     lower_limits,
@@ -269,6 +270,29 @@ SMALLEST_CHANGE: Final[Mapping[tuple[float, int, int, float], float | None]] = {
 #: Highest pass rate of a perfect model on one quantity, at a change of eight noise
 #: SDs, by repeat blocks. The noise estimate, not the change, limits it.
 CEILING: Final[Mapping[int, float]] = {12: 97.8, 24: 99.1, 30: 99.4, 36: 99.5}
+#: The same with the coverage band of another number of registered quantities, at 12
+#: repeat blocks. Fewer quantities share the error, so each band is narrower.
+CEILING_BY_QUANTITIES: Final[Mapping[int, float]] = {1: 93.8, 4: 96.3, 7: 97.8}
+#: Chance that all seven quantities pass, if they are independent, by confidence of one
+#: test at 12 repeat blocks: at true changes of ``ALL_SEVEN_CHANGES``.
+ALL_SEVEN_CHANGES: Final = (1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
+ALL_SEVEN: Final[Mapping[float, Row]] = {
+    BONFERRONI: (0.0, 0.0, 0.9, 30.4, 73.2, 85.3),
+    CONFIDENCE: (0.0, 1.7, 44.2, 80.1, 85.1, 85.4),
+}
+#: The same at a change of eight noise SDs, by repeat blocks.
+ALL_SEVEN_CEILING: Final[Mapping[int, float]] = {12: 85.4, 24: 94.1}
+#: What leaving out the calmest repeat blocks can still do inside the registered yield
+#: of 0.8, by ``(planned, kept)`` repeat blocks: root-mean-square noise estimate over
+#: truth, then passes of the accuracy and coverage gates by a model that is off by 1.5
+#: noise SDs on both shafts, with all planned blocks and with the noisiest ones only.
+SELECTION: Final[Mapping[tuple[int, int], tuple[float, float, float]]] = {
+    (15, 12): (1.113, 36.3, 56.3),
+    (24, 20): (1.093, 32.1, 49.3),
+    (36, 29): (1.111, 29.5, 50.5),
+}
+SELECTION_YIELD: Final = 0.8
+SELECTION_OFFSET: Final = 1.5
 #: Models that must not pass. A model with twice the true change is exactly as
 #: good as no change, one with two thirds exactly as good as its own double. The
 #: skewed null misses every block by another amount and equals no change on average.
@@ -611,6 +635,67 @@ def test_power_of_a_perfect_model(confidence: float, repeat_blocks: int) -> None
 def test_the_noise_estimate_limits_the_pass_rate(repeat_blocks: int) -> None:
     found = rates(Model(8.0), Noise(repeat_blocks))["all"]
     _check(found, CEILING[repeat_blocks], repeat_blocks)
+
+
+def _accuracy_and_coverage(
+    rng: np.random.Generator, squares: FloatArray, offset: float, quantities: int
+) -> float:
+    """Return the pass rate of the two gates that depend on the noise estimate.
+
+    ``squares`` are the squared null changes behind each study's estimate.
+    """
+    sd = np.sqrt(squares.mean(axis=1))
+    half = Z * student_t_width_factor(LEVEL, squares.shape[1]) * sd
+    error = np.abs(measure(rng, len(sd), offset))
+    covered = (error <= half[:, None, None]).sum(axis=(1, 2))
+    low, high = band(quantities)
+    accurate = np.sqrt((error**2).mean(axis=(1, 2))) <= MULTIPLIER * sd
+    return float((accurate & (covered >= low) & (covered <= high)).mean())
+
+
+@pytest.mark.parametrize("quantities", sorted(CEILING_BY_QUANTITIES))
+def test_fewer_registered_quantities_lower_the_ceiling_of_each(quantities: int) -> None:
+    rng = np.random.default_rng([SEED, 9])
+    squares = rng.normal(size=(STUDIES, REPEAT_BLOCKS)) ** 2
+    found = _accuracy_and_coverage(rng, squares, 0.0, quantities)
+    _check(found, CEILING_BY_QUANTITIES[quantities], quantities)
+
+
+@pytest.mark.parametrize(
+    ("change", "confidence", "repeat_blocks", "documented"),
+    [
+        *(
+            (change, confidence, REPEAT_BLOCKS, percent)
+            for confidence, row in ALL_SEVEN.items()
+            for change, percent in zip(ALL_SEVEN_CHANGES, row, strict=True)
+        ),
+        *((8.0, BONFERRONI, n, percent) for n, percent in ALL_SEVEN_CEILING.items()),
+    ],
+)
+def test_the_chance_that_all_seven_quantities_pass(
+    change: float, confidence: float, repeat_blocks: int, documented: float
+) -> None:
+    one = rates(Model(change), Noise(repeat_blocks), confidence)["all"]
+    n = len(QUANTITIES)
+    # The tolerance of one rate, carried through the power.
+    allowed = n * one ** (n - 1) * _tolerance(one) + _ROUNDING
+    assert abs(one**n - documented / 100) <= allowed, (change, confidence)
+
+
+@pytest.mark.parametrize("key", sorted(SELECTION))
+def test_what_leaving_out_calm_repeat_blocks_can_do(key: tuple[int, int]) -> None:
+    planned, kept = key
+    assert kept == math.ceil(SELECTION_YIELD * planned)
+    ratio, honest, selected = SELECTION[key]
+    rng = np.random.default_rng([SEED, 10])
+    squares = np.sort(rng.normal(size=(STUDIES, planned)) ** 2, axis=1)
+    noisiest = squares[:, planned - kept :]
+    found = math.sqrt(float(noisiest.mean()))
+    logger.info("%s: noise ratio %.4f (documented %.3f)", key, found, ratio)
+    assert found == pytest.approx(ratio, abs=0.004)
+    for given, percent in ((squares, honest), (noisiest, selected)):
+        rate = _accuracy_and_coverage(rng, given, SELECTION_OFFSET, len(QUANTITIES))
+        _check(rate, percent, (key, given.shape[1]))
 
 
 @pytest.mark.parametrize("key", sorted(SMALLEST_CHANGE))

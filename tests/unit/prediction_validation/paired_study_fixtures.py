@@ -298,7 +298,8 @@ def draw(
                             instrument_id="monitor",
                         )
                     )
-    return StudyRecords(tuple(records), kinematics)
+    units = {HAND_SPEED_FEATURE: "m/s"}
+    return StudyRecords(tuple(records), kinematics, units)
 
 
 @dataclass

@@ -14,10 +14,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from types import MappingProxyType
+from dataclasses import dataclass, replace
 from typing import Final
 
 from src.shared.python.prediction_validation.baselines import REQUIRED_BASELINES
+from src.shared.python.prediction_validation.canonical import (
+    json_copy,
+    rebuilt,
+    require_exact,
+)
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PredictionValidationError,
@@ -25,6 +31,7 @@ from src.shared.python.prediction_validation.errors import (
     SplitLeakError,
 )
 from src.shared.python.prediction_validation.measurement import (
+    MeasuredChange,
     OutcomeMeasurement,
     measurement_set_digest,
 )
@@ -38,8 +45,10 @@ from src.shared.python.prediction_validation.prerequisites import (
     blockers_for,
     path_blockers,
     plant_blockers,
+    plant_rules_digest,
 )
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
+from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.repeatability import (
     calibration_repeatability,
     smallest_reference_count,
@@ -57,14 +66,22 @@ from src.shared.python.prediction_validation.sealing import (
 from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
 from src.shared.python.prediction_validation.study_evidence import (
     StudyEvidence,
+    derive_units,
     evidence_problems,
+    rebuilt_evidence,
 )
-from src.shared.python.prediction_validation.study_noise import study_noise
+from src.shared.python.prediction_validation.study_noise import (
+    repeat_block_shortfalls,
+    study_noise,
+)
 from src.shared.python.prediction_validation.study_plan import (
     BLOCK_CLUSTER,
     StudyPlan,
 )
-from src.shared.python.prediction_validation.study_records import is_open_dataset
+from src.shared.python.prediction_validation.study_records import (
+    is_open_dataset,
+    listed,
+)
 from src.shared.python.prediction_validation.vocabulary import (
     ADMITTED_ADAPTATION_ASSUMPTIONS,
     EvidenceRung,
@@ -82,11 +99,14 @@ __all__ = [
     "SUBJECT_CLUSTER",
     "ScorecardInputs",
     "data_digest",
+    "judged_by",
     "open_prerequisites",
     "physical_blockers",
     "planned_units",
     "promotion_limits",
+    "quantity_blockers",
     "quantity_limits",
+    "rebuilt_inputs",
     "resolve_protocol",
     "resolve_rules",
     "scoring_problems",
@@ -200,6 +220,52 @@ class ScorecardInputs:
     def is_declared_split(self) -> bool:
         """Whether the split membership is declared by the study design."""
         return self.split.mode is SplitMode.DECLARED_BY_DESIGN
+
+
+def rebuilt_inputs(inputs: ScorecardInputs) -> ScorecardInputs:
+    """Return ``inputs`` with every record rebuilt from its document.
+
+    See :mod:`~.canonical`. The plant is the caller's code and stays as it is.
+
+    Raises:
+        ContractError: If a record has another type than the library's.
+    """
+    require_exact(inputs, ScorecardInputs, "scorecard inputs")
+    receipts: dict[int, PredictionReceipt] = {}
+    units = []
+    for unit in inputs.units:
+        require_exact(unit, ScoredUnit, "scored unit")
+        # Many units share one receipt object, and reading one takes a while.
+        key = id(unit.receipt)
+        if key not in receipts:
+            receipts[key] = rebuilt(unit.receipt, PredictionReceipt)
+        units.append(
+            ScoredUnit(
+                receipt=receipts[key],
+                measured=rebuilt(unit.measured, MeasuredChange),
+                cluster_id=json_copy(unit.cluster_id, "cluster_id"),
+                baseline_changes=json_copy(
+                    dict(unit.baseline_changes), "baseline_changes"
+                ),
+            )
+        )
+    plan, reading, evidence = inputs.plan, inputs.unblinding, inputs.evidence
+    return replace(
+        inputs,
+        preregistration=rebuilt(inputs.preregistration, PreRegistration),
+        split=rebuilt(inputs.split, SplitPlan),
+        units=tuple(units),
+        calibration=tuple(rebuilt(m, OutcomeMeasurement) for m in inputs.calibration),
+        population=json_copy(inputs.population, "population"),
+        plan=None if plan is None else rebuilt(plan, StudyPlan),
+        unblinding=None if reading is None else rebuilt(reading, UnblindingRecord),
+        evidence=None if evidence is None else rebuilt_evidence(evidence),
+    )
+
+
+def judged_by(inputs: ScorecardInputs) -> str | None:
+    """Return the digest of the ledger's plant rules, which synthetic runs ignore."""
+    return None if inputs.is_synthetic else plant_rules_digest()
 
 
 def _listed(identifiers: Iterable[str]) -> str:
@@ -383,17 +449,66 @@ def quantity_limits(inputs: ScorecardInputs) -> dict[str, str]:
     return limits
 
 
-def scoring_problems(
+def quantity_blockers(
     inputs: ScorecardInputs, protocol: ScoringProtocol
+) -> dict[str, str]:
+    """Return why single quantities of a paired study may not be scored at all.
+
+    Unlike a quantity with a limit, such a quantity gets no number: its noise rests
+    on too few of the planned repeat blocks, or a held-out visit lies outside the
+    swings that its regression baseline was fitted on.
+
+    Args:
+        inputs: Inputs of the run.
+        protocol: Resolved rules.
+    """
+    plan, evidence, rules = inputs.plan, inputs.evidence, inputs.preregistration
+    if plan is None or evidence is None:
+        return {}
+    study = evidence.study
+    limits = rules.paired_study
+    try:
+        far = derive_units(evidence, protocol).out_of_range
+    except PredictionValidationError:
+        return {}  # the whole study is refused, see scoring_problems
+    found = repeat_block_shortfalls(
+        plan,
+        inputs.calibration,
+        study.data_manifest,
+        protocol.scored_quantities,
+        limits.min_repeat_block_yield,
+    )
+    for quantity, visits in far.items():
+        reason = (
+            f"{quantity}: a kinematic feature lies more than the registered "
+            f"{limits.max_feature_distance:g} standard deviations from the "
+            "golfer's calibration swings, where the regression baseline says "
+            f"nothing: {listed(visits)}"
+        )
+        found[quantity] = "; ".join(filter(None, (found.get(quantity), reason)))
+    return found
+
+
+def scoring_problems(
+    inputs: ScorecardInputs,
+    protocol: ScoringProtocol,
+    blocked: Mapping[str, str] = MappingProxyType({}),
 ) -> tuple[str, ...]:
-    """Return every reason, other than open findings, not to score the units."""
+    """Return every reason, other than open findings, not to score the units.
+
+    Args:
+        inputs: Inputs of the run.
+        protocol: Resolved rules.
+        blocked: Quantities that are not scored, see :func:`quantity_blockers`. Their
+            units may lack the regression baseline.
+    """
     return (
         *protocol.scoring_blockers(),
         *_baseline_problems(protocol),
         *inputs.further_blockers,
         *_split_problems(inputs),
         *_provenance_problems(inputs),
-        *_unit_problems(inputs, protocol),
+        *_unit_problems(inputs, protocol, blocked),
         *_study_problems(inputs),
         *_evidence_problems(inputs, protocol),
     )
@@ -454,7 +569,9 @@ def _provenance_problems(inputs: ScorecardInputs) -> list[str]:
     return [f"{k} on the {rung} rung: {_listed(v)}" for k, v in found.items() if v]
 
 
-def _unit_problems(inputs: ScorecardInputs, protocol: ScoringProtocol) -> list[str]:
+def _unit_problems(
+    inputs: ScorecardInputs, protocol: ScoringProtocol, blocked: Mapping[str, str]
+) -> list[str]:
     units = inputs.units
     problems = []
     if not inputs.calibration:
@@ -480,7 +597,10 @@ def _unit_problems(inputs: ScorecardInputs, protocol: ScoringProtocol) -> list[s
         ),
         (
             "units whose baselines are not exactly the protocol's",
-            lambda u: set(u.baseline_changes) != set(protocol.baselines),
+            lambda u: (
+                u.quantity not in blocked
+                and set(u.baseline_changes) != set(protocol.baselines)
+            ),
         ),
         (
             "units with another interval level than the protocol",

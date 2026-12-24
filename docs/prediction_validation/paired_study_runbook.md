@@ -14,11 +14,11 @@ route and no MCP tool.
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                          |
-| ---- | ---------------------------------------------------------------------------------------------------------------- |
-| 0    | Done. For `score`, the claim tier is `validated`.                                                                |
-| 1    | `plan-draft`: written, not yet verifiable. `plan-status`: not verified. `seal`: blocked. `score`: not validated. |
-| 2    | Refused input; nothing written. One line on standard error says why. Also an argument error.                     |
+| Code | Meaning                                                                                                                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Done. For `score`, the claim tier is `validated`. For `verify`, the scorecard is the same.                                                    |
+| 1    | `plan-draft`: written, not yet verifiable. `plan-status`: not verified. `seal`: blocked. `score`: not validated. `verify`: another scorecard. |
+| 2    | Refused input; nothing written. One line on standard error says why. Also an argument error.                                                  |
 
 ## What You Type and What the Commands Write
 
@@ -50,7 +50,8 @@ of that instrument.
   decimal point.
 - Do not change the column names or the columns a command filled in. Columns may
   be moved; none may be added, removed or renamed.
-- The unit is in the column name. Convert before typing: degrees times
+- The unit is in the column name. For the kinematic features it is the unit the
+  pre-registration states. Convert before typing: degrees times
   `0.0174532925199` gives rad, rpm times `0.104719755120` gives rad/s, mph times
   `0.44704` gives m/s.
 - A spreadsheet writes a CSV with the digits it shows. Show enough of them.
@@ -250,10 +251,13 @@ ud-sim predict study seal --plan signed-plan.json \
 ```
 
 `--calibration` and `--held-out` also take several files, and JSON records
-documents (`measurements` and `kinematics`) if you have them from your own code.
+documents if you have them from your own code. Such a document has the keys
+`measurements`, `kinematics` (features by shot id) and `kinematic_units` (the unit of
+every feature, for example `"peak_lead_hand_speed": "m/s"`). A unit other than the one
+in `kinematic_regression.feature_units` of the pre-registration is refused by name.
 `--club`, `--flight-model`, `--samples` and `--force` are optional. The command
-takes no held-out file, and refuses one offered as calibration data before any
-value in it is read. It writes into `--out`:
+takes no held-out file, and refuses one offered as calibration data, in either
+format, before any value in it is used. It writes into `--out`:
 
 | File                       | Content                                           |
 | -------------------------- | ------------------------------------------------- |
@@ -303,6 +307,29 @@ and score again under the same seal; the report counts the failure.
 
 Publish the report whether the study passes or fails.
 
+A held-out visit whose mean kinematics lie further from the golfer's calibration swings
+than the registered `max_feature_distance` has no regression baseline. The quantity is
+then **blocked**: the report names the visit and the feature and gives no number. Check
+the unit and the export first; a corrected file is a new reading, and `exploratory`.
+
+### 12. Verify a Scorecard
+
+A scorecard or report file proves nothing by itself, because anyone can write one. To
+check it, compute it again from the study files:
+
+```bash
+ud-sim predict study verify --plan signed-plan.json \
+  --preregistration signed-prereg.json --data-manifest data-manifest.json \
+  --calibration sheets/calibration-shots.csv --seal study-seal \
+  --held-out sheets/held-out-shots.csv --exports raw-exports \
+  --scorecard study-result/paired-study-scorecard.json
+```
+
+It writes nothing and is not a new reading: it refuses a seal or held-out data without
+a completed reading in the log. It prints the recomputed verdict and tier, and names
+every field in which the stored scorecard differs. Another version of Python, NumPy or
+SciPy can change the last digit of a number.
+
 ## Repeat Blocks
 
 A repeat block is a calibration block whose `shaft_sequence` names the reference
@@ -312,6 +339,12 @@ measured by the same instrument in one epoch, gives one degree of freedom, and t
 pre-registration states how many are needed (12 in the draft). `seal` refuses a
 study with fewer, so plan spare repeat blocks: one lost visit in a study that has
 exactly the minimum stops it.
+
+The pre-registration also states which share of the **planned** repeat blocks must give
+a null change (0.8 in the draft). With fewer the quantity is blocked, and if that holds
+for every quantity, `seal` stops. The report lists every repeat block that gave none,
+with the recorded reason. Exclude a shot for the status of the instrument only: the
+software cannot check why it was excluded.
 
 ## Conditions and Bench Records
 
@@ -366,6 +399,7 @@ cannot be parsed counts as opened.
 | `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                  |
 | `the data manifest does not say so`            | A cell is `excluded` but the collection log did not exclude it.   |
 | `is a held_out shot in a file read as`         | A held-out file was given as calibration data. Nothing was read.  |
+| `is read as calibration data and holds shots`  | The same for a JSON document. No value was used.                  |
 | `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                   |
 | `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it. |
 | `not what the plant predicts`                  | Receipts edited and sealed again, or software that disagrees.     |
@@ -376,6 +410,13 @@ cannot be parsed counts as opened.
 | `open data is not evidence`                    | An open data set contains no equipment change.                    |
 | `the receipts are not exactly the sealed ones` | The receipts file was changed.                                    |
 | `names an earlier unblinding`                  | The log was removed or replaced.                                  |
+| `kinematic features in another unit`           | The feature's unit is not the registered one. Convert the values. |
+| `standard deviations from the golfer's`        | A held-out visit lies outside the calibrated swings; see step 11. |
+| `share 0.8 of the planned repeat blocks`       | Too many repeat blocks gave no null change for this quantity.     |
+| `design check of the golfer fits is looser`    | Fit settings beyond the registered limits.                        |
+| `another scoring is changing the log`          | Another command is using the log, or one was stopped; see below.  |
+| `no completed reading`                         | `verify` found nothing in the log that it could compute again.    |
+| `repeated key`                                 | A JSON document gives one key twice.                              |
 | `raw exports changed` or `cannot read export`  | An export differs from the data manifest or is missing.           |
 | `exists; pass --force`                         | An output is already there.                                       |
 
@@ -389,3 +430,14 @@ cannot be parsed counts as opened.
   earlier reading from the software.
 - Do not change bounds, conditions or the plant and seal again after a reading.
 - Do not sign a plan or a pre-registration after seeing held-out data.
+- Do not enter outcomes or kinematics that were not measured. Records that were
+  invented consistently, with their exports, look like measured ones to the software.
+- Do not name a model in a plant's stages that the plant does not run. The ledger can
+  only judge the models that are named.
+- Do not score with altered software. Code in the same process can replace any check, so
+  a tier is only as good as the process that computed it. Others check it with `verify`
+  on their own installation.
+
+If a command was stopped while it wrote the log, a file `*.lock` stays beside the log
+and the next command names it. Make sure that no other command is running, delete that
+one file and nothing else, and run the command again.

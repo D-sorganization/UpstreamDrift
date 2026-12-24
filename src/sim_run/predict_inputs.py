@@ -112,9 +112,11 @@ def load_document(data: bytes, source: str) -> Any:
         source: What to call the document in a refusal.
 
     Raises:
-        ContractError: If the document is too large or deep, or is not JSON.
+        ContractError: If the document is too large or deep, is not JSON, or repeats
+            a key.
     """
     from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.vocabulary import unique_keys
 
     if len(data) > MAX_DOCUMENT_BYTES:
         raise ContractError(_too_large(source))
@@ -128,7 +130,8 @@ def load_document(data: bytes, source: str) -> Any:
         elif token in (b"]", b"}"):
             depth -= 1
     try:
-        document = json.loads(data.decode("utf-8"))
+        text = data.decode("utf-8")
+        document = json.loads(text, object_pairs_hook=unique_keys)
     except (ValueError, RecursionError) as exc:
         # ValueError covers bad syntax, bad UTF-8 and over-long integers.
         raise ContractError(f"{source} is not valid JSON: {exc}") from exc
@@ -139,6 +142,7 @@ def load_document(data: bytes, source: str) -> Any:
 def _scalar_size(value: object, source: str) -> int:
     """Return the approximate JSON length of a scalar, refusing unusable ones."""
     from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.vocabulary import MAX_MAGNITUDE
 
     if isinstance(value, str):
         try:
@@ -149,6 +153,9 @@ def _scalar_size(value: object, source: str) -> int:
         raise ContractError(f"{source} holds an integer that is too large")
     if isinstance(value, float) and not math.isfinite(value):
         raise ContractError(f"{source} holds a non-finite number")
+    if isinstance(value, int | float) and abs(value) > MAX_MAGNITUDE:
+        # Larger numbers overflow in sums of squares long before they are infinite.
+        raise ContractError(f"{source} holds a number larger than {MAX_MAGNITUDE:g}")
     return 4
 
 

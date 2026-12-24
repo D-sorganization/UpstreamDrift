@@ -31,6 +31,7 @@ from src.shared.python.prediction_validation.open_data.identifiability import (
 )
 from src.shared.python.prediction_validation.open_data.kinematic_features import (
     FEATURE_NAMES,
+    FEATURE_UNITS,
     PEAK_PROMINENCE_FRACTION,
     extract_kinematic_features,
 )
@@ -105,6 +106,7 @@ def document(*, min_units: int = 40, min_clusters: int = 8) -> dict[str, Any]:
     result["thresholds"] = {name: dict(rule) for name in QUANTITIES}
     result["kinematic_regression"]["ridge_lambda"] = 1.0
     result["kinematic_regression"]["features"] = list(FEATURE_NAMES)
+    result["kinematic_regression"]["feature_units"] = dict(FEATURE_UNITS)
     result["kinematic_regression"]["peak_prominence_fraction"] = (
         PEAK_PROMINENCE_FRACTION
     )
@@ -563,7 +565,15 @@ def test_calibration_swing_among_held_out_records_is_refused(
 
 
 def _other_features(body: dict[str, Any]) -> None:
-    body["kinematic_regression"]["features"][0] = "grip_pressure"
+    rule = body["kinematic_regression"]
+    rule["feature_units"]["grip_pressure"] = "Pa"
+    del rule["feature_units"][rule["features"][0]]
+    rule["features"][0] = "grip_pressure"
+
+
+def _other_feature_units(body: dict[str, Any]) -> None:
+    rule = body["kinematic_regression"]
+    rule["feature_units"][rule["features"][0]] = "mph"
 
 
 def _other_unit(body: dict[str, Any]) -> None:
@@ -586,6 +596,7 @@ def _other_exclusions(body: dict[str, Any]) -> None:
     ("edit", "match"),
     [
         (_other_features, "features"),
+        (_other_feature_units, "feature units"),
         (_other_unit, "participant_mean"),
         (_other_cluster, "swing"),
         (_other_exclusions, "windy_day"),

@@ -12,7 +12,7 @@ repository may sign it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ClassVar, Final, Self
@@ -71,6 +71,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     require_sha256,
     require_text,
     require_text_tuple,
+    require_unit_mapping,
 )
 
 __all__ = [
@@ -179,7 +180,9 @@ class KinematicRegressionRule(ContractRecord):
     Attributes:
         ridge_lambda: Ridge penalty on standardised features.
         fit_on: Always ``calibration_only``.
-        features: Declared feature names for the open-data rung.
+        features: Declared feature names.
+        feature_units: Unit of every feature. This is the only place that states it;
+            records in another unit are refused.
         peak_prominence_fraction: Smallest prominence of a hand-speed peak, as a
             fraction of the largest speed, for the feature extraction to accept it.
     """
@@ -187,6 +190,7 @@ class KinematicRegressionRule(ContractRecord):
     ridge_lambda: float
     fit_on: str
     features: tuple[str, ...]
+    feature_units: Mapping[str, str] = field(hash=False)
     peak_prominence_fraction: float
 
     def __post_init__(self) -> None:
@@ -198,9 +202,13 @@ class KinematicRegressionRule(ContractRecord):
             raise ContractError(
                 f"fit_on must be {_FIT_ON_CALIBRATION!r}, got {self.fit_on!r}"
             )
+        features = _require_unique_names(self.features, "features")
         self._normalise(
             ridge_lambda=penalty,
-            features=_require_unique_names(self.features, "features"),
+            features=features,
+            feature_units=require_unit_mapping(
+                self.feature_units, features, "feature_units"
+            ),
             peak_prominence_fraction=require_open_fraction(
                 self.peak_prominence_fraction, "peak_prominence_fraction"
             ),
@@ -290,12 +298,26 @@ class PairedStudyRules(ContractRecord):
         noise_interval_rule: Always :data:`~.protocol.STUDENT_T`: intervals allow for
             a noise estimated from so few.
         min_scored_shots: Fewest scored shots in one visit to a shaft.
+        min_repeat_block_yield: Smallest share of the planned repeat blocks that must
+            give a null change for a quantity. Below it the quantity is blocked, so
+            that calm repeat blocks cannot be left out at will.
+        max_feature_distance: How far the mean of a kinematic feature over one
+            held-out visit may lie from the golfer's calibration mean, in standard
+            deviations of the golfer's calibration shots. Beyond it the regression baseline
+            says nothing, and the quantity is blocked.
+        min_linearity_probe_sds: Smallest probe distance a study may use in the
+            design check of the golfer fits.
+        max_linearity_design_tolerance: Largest tolerance it may use there.
     """
 
     noise_rule: str
     min_null_change_degrees_of_freedom: int
     noise_interval_rule: str
     min_scored_shots: int
+    min_repeat_block_yield: float
+    max_feature_distance: float
+    min_linearity_probe_sds: float
+    max_linearity_design_tolerance: float
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""
@@ -316,6 +338,17 @@ class PairedStudyRules(ContractRecord):
             min_scored_shots=require_count(
                 self.min_scored_shots, "min_scored_shots", MIN_SHOTS_PER_CONDITION
             ),
+            min_repeat_block_yield=require_yield(
+                self.min_repeat_block_yield, "min_repeat_block_yield"
+            ),
+            **{
+                name: require_positive(getattr(self, name), name)
+                for name in (
+                    "max_feature_distance",
+                    "min_linearity_probe_sds",
+                    "max_linearity_design_tolerance",
+                )
+            },
         )
 
 
@@ -445,7 +478,7 @@ class PreRegistration(SignedRecord):
         gates: Statistical settings.
         rungs: Unit, cluster and sample-size rules per evidence rung.
         paired_study: Smallest accepted study plan and its noise rule.
-        rationale: One sentence per rule group.
+        rationale: Reasons and limits of every rule group.
         sign_off: The only block outside :meth:`body_digest`.
     """
 

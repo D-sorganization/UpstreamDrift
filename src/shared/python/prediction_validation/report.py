@@ -5,6 +5,11 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from src.shared.python.prediction_validation.baselines import (
+    KINEMATIC_REGRESSION,
+    NO_CHANGE,
+)
+from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.scorecard import (
     GateResult,
     QuantityResult,
@@ -24,11 +29,27 @@ _SYNTHETIC_NOTICE = (
     "> **Synthetic data.** These units were generated, not measured. "
     "This scorecard supports no claim."
 )
+#: What a rendered page is, said beside every tier.
+_RESTATEMENT = (
+    "This page restates a scorecard file. Neither proves anything by itself, because "
+    "a file can be written by hand. The claim is verified by computing the scorecard "
+    "again from "
+)
+_VERIFY_STUDY = (
+    "the study files: run `ud-sim predict study verify` with the options of `score` "
+    "and `--scorecard`, see its `--help`."
+)
+_VERIFY_OTHER = "its inputs with `build_scorecard`."
 
 
 def render_scorecard_json(scorecard: Scorecard) -> str:
-    """Return the scorecard as JSON with sorted keys and a final newline."""
-    document = scorecard.to_dict()
+    """Return the scorecard as JSON with sorted keys and a final newline.
+
+    Raises:
+        ContractError: If the object is not a scorecard whose conclusions follow
+            from its own numbers.
+    """
+    document = Scorecard.to_dict(rebuilt(scorecard, Scorecard))
     return json.dumps(document, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
@@ -114,6 +135,10 @@ def _metric_rows(metrics: QuantityMetrics, unit: str) -> list[list[str]]:
                 f"{_number(reduction.high, f'({unit})^2')}",
             ]
         )
+    errors = {item.baseline: item.mse_baseline for item in metrics.comparisons}
+    regression, unchanged = errors[KINEMATIC_REGRESSION], errors[NO_CHANGE]
+    own = f"{1.0 - regression / unchanged:.3f}" if unchanged > 0.0 else "undefined"
+    rows.append(["Skill of the Kinematic Regression Itself Versus No Change", own])
     return rows
 
 
@@ -139,6 +164,10 @@ def _quantity_section(result: QuantityResult) -> list[str]:
     ]
 
 
+def _digest(value: str | None) -> str:
+    return "not asked on this rung" if value is None else f"`{value}`"
+
+
 def _identity_section(scorecard: Scorecard) -> list[str]:
     rows = [
         ["Protocol", _text(scorecard.protocol_id)],
@@ -151,6 +180,7 @@ def _identity_section(scorecard: Scorecard) -> list[str]:
         ["Resolved Protocol Digest", f"`{scorecard.protocol_digest}`"],
         ["Split Digest", f"`{scorecard.split_digest}`"],
         ["Data Digest", f"`{scorecard.data_digest}`"],
+        ["Plant Rules Digest", _digest(scorecard.plant_rules_digest)],
         ["Datasets", _text(", ".join(scorecard.dataset_ids)) or "none"],
         ["Scored Interventions", str(len(scorecard.intervention_digests))],
     ]
@@ -159,7 +189,9 @@ def _identity_section(scorecard: Scorecard) -> list[str]:
 
 def _decision_section(scorecard: Scorecard) -> list[str]:
     decision = scorecard.tier_decision
-    lines = ["## Tier Decision", ""]
+    paired = scorecard.evidence_rung is EvidenceRung.PAIRED_STUDY
+    verify = _VERIFY_STUDY if paired else _VERIFY_OTHER
+    lines = ["## Tier Decision", "", _RESTATEMENT + verify, ""]
     if not decision.eligible_for_promotion:
         reasons = [f"- {_text(reason)}" for reason in decision.reasons]
         return [
@@ -183,6 +215,7 @@ def _decision_section(scorecard: Scorecard) -> list[str]:
         for claim in scorecard.supported_claims
         if claim.tier is not ClaimTier.VALIDATED
     ]
+    kept += [_title(quantity) for quantity in scorecard.quantity_blockers]
     note = [
         f"Not validated, and still **{ClaimTier.EXPERIMENTAL.value}** under the "
         f"registered rule `{scorecard.promotion_rule}`: {', '.join(kept)}.",
@@ -204,8 +237,14 @@ def render_scorecard_markdown(scorecard: Scorecard) -> str:
     """Return the scorecard as Markdown.
 
     A blocked scorecard shows only its identity and the reasons. A synthetic one
-    always starts with a notice that it supports no claim.
+    always starts with a notice that it supports no claim. The object is rebuilt from
+    its document first, so that an altered one is refused.
+
+    Raises:
+        ContractError: If the object is not a scorecard whose conclusions follow
+            from its own numbers.
     """
+    scorecard = rebuilt(scorecard, Scorecard)
     lines = ["# Prediction Scorecard", ""]
     if scorecard.evidence_rung is EvidenceRung.SYNTHETIC:
         lines += [_SYNTHETIC_NOTICE, ""]
@@ -221,6 +260,15 @@ def render_scorecard_markdown(scorecard: Scorecard) -> str:
         ]
     for result in scorecard.quantities:
         lines += _quantity_section(result)
+    for quantity, reason in scorecard.quantity_blockers.items():
+        lines += [
+            f"## {_title(quantity)}",
+            "",
+            "Verdict: **blocked**. No number is reported for this quantity.",
+            "",
+            f"- {_text(reason)}",
+            "",
+        ]
     lines += _decision_section(scorecard)
     lines += _identity_section(scorecard)
     return "\n".join(lines).rstrip("\n") + "\n"

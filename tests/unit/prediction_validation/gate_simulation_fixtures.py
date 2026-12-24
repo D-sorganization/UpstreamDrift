@@ -118,12 +118,12 @@ def older_rule(between: FloatArray, within: FloatArray) -> FloatArray:
 
 
 @cache
-def band() -> tuple[int, int]:
-    """Return the registered coverage band of one quantity."""
+def band(quantities: int = len(QUANTITIES)) -> tuple[int, int]:
+    """Return the coverage band of one of ``quantities`` registered quantities."""
     found = coverage_band(
         (SHAFTS,) * BLOCKS,
         level=LEVEL,
-        confidence=BONFERRONI,
+        confidence=family_wise_confidence(CONFIDENCE, quantities),
         within_cluster_correlation=CORRELATION,
         draws=BAND_DRAWS,
         seed=BAND_SEED,

@@ -76,6 +76,7 @@
         "ridge_lambda",
         "fit_on",
         "features",
+        "feature_units",
         "peak_prominence_fraction"
       ],
       "properties": {
@@ -96,6 +97,14 @@
         },
         "peak_prominence_fraction": {
           "$ref": "#/$defs/openFraction"
+        },
+        "feature_units": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "description": "Unit of every feature, stated here only; records in another unit are refused."
         }
       }
     },
@@ -216,7 +225,11 @@
         "noise_rule",
         "min_null_change_degrees_of_freedom",
         "noise_interval_rule",
-        "min_scored_shots"
+        "min_scored_shots",
+        "min_repeat_block_yield",
+        "max_feature_distance",
+        "min_linearity_probe_sds",
+        "max_linearity_design_tolerance"
       ],
       "properties": {
         "noise_rule": {
@@ -233,6 +246,27 @@
         "min_scored_shots": {
           "type": "integer",
           "minimum": 2
+        },
+        "min_repeat_block_yield": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Share of the planned repeat blocks that must give a null change; below it the quantity is blocked."
+        },
+        "max_feature_distance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Largest distance of a held-out visit's kinematics from the golfer's calibration swings, in standard deviations of those; beyond it the quantity is blocked."
+        },
+        "min_linearity_probe_sds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Smallest probe distance a study may use in the design check of the golfer fits."
+        },
+        "max_linearity_design_tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Largest tolerance a study may use in that check."
         }
       }
     },
@@ -287,7 +321,7 @@
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
         }
       },
-      "description": "One sentence per rule group."
+      "description": "Reasons and limits of every rule group."
     },
     "sign_off": {
       "type": "object",

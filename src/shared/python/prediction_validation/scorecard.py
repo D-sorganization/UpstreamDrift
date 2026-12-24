@@ -23,6 +23,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, Final
 from urllib.parse import quote
 
+from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.claim_record import ClaimRecord
 from src.shared.python.prediction_validation.errors import (
     ContractError,
@@ -54,10 +55,13 @@ from src.shared.python.prediction_validation.scorecard_gates import (
 from src.shared.python.prediction_validation.scorecard_inputs import (
     ScorecardInputs,
     data_digest,
+    judged_by,
     open_prerequisites,
     planned_units,
     promotion_limits,
+    quantity_blockers,
     quantity_limits,
+    rebuilt_inputs,
     resolve_protocol,
     scoring_problems,
 )
@@ -151,7 +155,8 @@ def decide_tier(
         promotion_limits: Limits that stop every claim.
         promotion_rule: Registered rule.
         quantity_verdicts: Verdict by quantity; used by ``each_quantity`` only.
-        quantity_limits: Limits that stop the claim of one quantity.
+        quantity_limits: Limits that stop the claim of one quantity, and the reasons
+            of quantities that were not scored at all.
     """
     reasons: list[str] = []
     if evidence_rung not in PROMOTING_RUNGS:
@@ -181,11 +186,24 @@ def decide_tier(
     )
 
 
+def _checked_reasons(value: object, name: str) -> Mapping[str, str]:
+    """Return a read-only copy of a mapping from scored quantities to reasons."""
+    if not isinstance(value, Mapping) or not set(value) <= set(SCORED_QUANTITIES):
+        raise ContractError(f"{name} must map scored quantities to reasons")
+    return MappingProxyType(
+        {key: require_text(value[key], f"{name}[{key!r}]") for key in value}
+    )
+
+
 def _overall_verdict(
-    blockers: Sequence[str], results: Sequence[QuantityResult]
+    blockers: Sequence[str],
+    results: Sequence[QuantityResult],
+    blocked_quantities: Mapping[str, str],
 ) -> ScorecardVerdict:
     if blockers:
         return ScorecardVerdict.BLOCKED
+    if blocked_quantities:
+        return ScorecardVerdict.FAILED
     verdicts = {result.verdict for result in results}
     if verdicts == {ScorecardVerdict.PASSED}:
         return ScorecardVerdict.PASSED
@@ -219,10 +237,15 @@ class Scorecard(ContractRecord):
             claim although it was scored, for example exploratory use.
         quantity_limits: Reasons that concern the claim of one quantity. Under
             ``all_quantities`` each of them stops every claim.
+        quantity_blockers: Why single quantities were not scored. They have no
+            result, no number and no claim, and the overall verdict is not
+            ``passed``. If it concerns all of them, the reasons are ``blockers``.
+        plant_rules_digest: Digest of what the readiness ledger said about plants;
+            ``None`` on the synthetic rung, which does not ask it.
         quantities: One result per scored quantity; empty when blocked.
         verdict: Overall verdict.
         tier_decision: Tier the evidence supports.
-        supported_claims: One claim per scored quantity; empty when blocked.
+        supported_claims: One claim per result; empty when blocked.
 
     Raises:
         ContractError: If the verdict, decision or claims do not follow from the
@@ -248,6 +271,8 @@ class Scorecard(ContractRecord):
     promotion_rule: str
     promotion_limits: tuple[str, ...]
     quantity_limits: Mapping[str, str] = field(hash=False)
+    quantity_blockers: Mapping[str, str] = field(hash=False)
+    plant_rules_digest: str | None
     quantities: tuple[QuantityResult, ...]
     verdict: ScorecardVerdict
     tier_decision: TierDecision
@@ -291,17 +316,28 @@ class Scorecard(ContractRecord):
             require_sha256(digest, "intervention_digests")
         # The families of a coherent document always admit Bonferroni.
         require_coherent_promotion(self.promotion_rule, BONFERRONI)
-        self._check_quantity_limits()
+        for name in ("quantity_limits", "quantity_blockers"):
+            self._normalise(**{name: _checked_reasons(getattr(self, name), name)})
+        self._check_quantity_blockers()
         self._check_blocked_state()
         self._check_conclusions()
 
-    def _check_quantity_limits(self) -> None:
-        limits = self.quantity_limits
-        if not isinstance(limits, Mapping) or not set(limits) <= set(SCORED_QUANTITIES):
-            raise ContractError("quantity_limits must map scored quantities to reasons")
-        for name, reason in limits.items():
-            require_text(reason, f"quantity_limits[{name!r}]")
-        self._normalise(quantity_limits=MappingProxyType(dict(limits)))
+    def _check_quantity_blockers(self) -> None:
+        """Keep a blocked quantity apart from the results, and name the ledger."""
+        blocked = self.quantity_blockers
+        if blocked and self.evidence_rung is not EvidenceRung.PAIRED_STUDY:
+            raise ContractError("only a paired study blocks single quantities")
+        if blocked and self.verdict is ScorecardVerdict.BLOCKED:
+            raise ContractError("a blocked scorecard states its reasons as blockers")
+        if any(result.quantity in blocked for result in self.quantities):
+            raise ContractError("a blocked quantity carries no result")
+        synthetic = self.evidence_rung is EvidenceRung.SYNTHETIC
+        if (self.plant_rules_digest is None) is not synthetic:
+            raise ContractError(
+                "measured rungs name the plant rules they were judged by"
+            )
+        if self.plant_rules_digest is not None:
+            require_sha256(self.plant_rules_digest, "plant_rules_digest")
 
     @property
     def evidence_reference(self) -> str:
@@ -356,7 +392,8 @@ class Scorecard(ContractRecord):
             raise ContractError("generated and measured data are on the wrong rung")
 
     def _check_conclusions(self) -> None:
-        if self.verdict is not _overall_verdict(self.blockers, self.quantities):
+        single = self.quantity_blockers
+        if self.verdict is not _overall_verdict(self.blockers, self.quantities, single):
             raise ContractError("the verdict contradicts the quantity results")
         decision = decide_tier(
             evidence_rung=self.evidence_rung,
@@ -366,7 +403,7 @@ class Scorecard(ContractRecord):
             promotion_limits=self.promotion_limits,
             promotion_rule=self.promotion_rule,
             quantity_verdicts={q.quantity: q.verdict for q in self.quantities},
-            quantity_limits=self.quantity_limits,
+            quantity_limits={**self.quantity_limits, **single},
         )
         if self.tier_decision != decision:
             raise ContractError("the tier decision contradicts the evidence")
@@ -549,14 +586,21 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
             example because the sign-off pin does not match or a calibration
             record is not calibration data. No scorecard can name its rules then.
     """
-    if not isinstance(inputs, ScorecardInputs):
-        raise ContractError("a scorecard is built from ScorecardInputs")
+    return _build(rebuilt_inputs(inputs))
+
+
+def _build(inputs: ScorecardInputs) -> Scorecard:
+    """Build the scorecard of inputs that were rebuilt."""
     protocol = resolve_protocol(inputs)
     findings = open_prerequisites(inputs)
+    unscored = quantity_blockers(inputs, protocol)
     blockers = (
-        *scoring_problems(inputs, protocol),
+        *scoring_problems(inputs, protocol, unscored),
         *(f"open prerequisite: {item}" for item in findings),
     )
+    if blockers or set(unscored) == set(protocol.scored_quantities):
+        blockers = (*blockers, *unscored.values())
+        unscored = {}
     results: tuple[QuantityResult, ...] = ()
     if not blockers:
         ordered = sorted(inputs.units, key=lambda unit: unit.unit_id)
@@ -568,8 +612,9 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
                 protocol,
             )
             for name in protocol.scored_quantities
+            if name not in unscored
         )
-    verdict = _overall_verdict(blockers, results)
+    verdict = _overall_verdict(blockers, results, unscored)
     limits, single = promotion_limits(inputs), quantity_limits(inputs)
     rule = protocol.gates.promotion_rule
     decision = decide_tier(
@@ -580,7 +625,7 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
         promotion_limits=limits,
         promotion_rule=rule,
         quantity_verdicts={result.quantity: result.verdict for result in results},
-        quantity_limits=single,
+        quantity_limits={**single, **unscored},
     )
     protocol_digest = record_digest(asdict(protocol))
     plant = (inputs.plant.plant_id, inputs.plant.plant_version)
@@ -608,6 +653,8 @@ def build_scorecard(inputs: ScorecardInputs) -> Scorecard:
         promotion_rule=rule,
         promotion_limits=limits,
         quantity_limits=single,
+        quantity_blockers=unscored,
+        plant_rules_digest=judged_by(inputs),
         quantities=results,
         verdict=verdict,
         tier_decision=decision,
@@ -635,7 +682,9 @@ def promote_receipt(
             its quantities was not validated under ``all_quantities``, or none of
             them under ``each_quantity``.
     """
-    scorecard = build_scorecard(inputs)
+    receipt = rebuilt(receipt, PredictionReceipt)
+    inputs = rebuilt_inputs(inputs)
+    scorecard = _build(inputs)
     decision = scorecard.tier_decision
     if not decision.eligible_for_promotion:
         reasons = "; ".join((*decision.reasons, *scorecard.blockers))

@@ -7,8 +7,8 @@ record, or a JSON list or object of such documents:
 * plan, pre-registration, data manifest, bench record: the record's document;
 * calibration and held-out records: a filled shot file (``.csv``, see
   ``study_shot_files``), or JSON with ``measurements`` (outcome measurement
-  documents) and ``kinematics`` (features by shot id), the two parts of
-  ``StudyRecords``. The records of one role may be split over several files,
+  documents), ``kinematics`` (features by shot id) and ``kinematic_units`` (unit by
+  feature, as registered), the parts of ``StudyRecords``. The records of one role may be split over several files,
   for example one per session, because one file is limited in size;
 * conditions: the plant's condition parameters by shaft id;
 * fit settings: ``initial_guess`` and ``bounds`` of ``CalibrationSettings``;
@@ -67,6 +67,7 @@ __all__ = [
     "read_plan",
     "read_preregistration",
     "read_records",
+    "read_scorecard",
     "read_seal",
     "check_samples",
     "setup_document",
@@ -181,6 +182,16 @@ def read_preregistration(path: Path | None) -> PreRegistration:
     )
 
 
+def read_scorecard(path: Path) -> dict[str, Any]:
+    """Read a stored scorecard document; nothing it says is checked here.
+
+    Raises:
+        PredictionValidationError: If the file holds no JSON object.
+        OSError: If it cannot be read.
+    """
+    return _object(path)
+
+
 def read_data_manifest(path: Path) -> StudyDataManifest:
     """Read the data manifest written at collection time.
 
@@ -205,8 +216,9 @@ def read_records(
         sheets: What shot files are read against; needed for any ``.csv``.
 
     Raises:
-        PredictionValidationError: If a file is not what its name says, or two
-            files hold kinematics of the same shot.
+        PredictionValidationError: If a file is not what its name says or holds shots
+            of the other split role, which is found before any value is used, or two
+            files hold kinematics of the same shot or state other units.
         OSError: If a file cannot be read.
     """
     from src.shared.python.prediction_validation.errors import ContractError
@@ -217,7 +229,12 @@ def read_records(
 
     measurements: list[OutcomeMeasurement] = []
     kinematics: dict[str, Any] = {}
+    units: dict[str, str] = {}
     filled = [path for path in paths if path.suffix.casefold() == ".csv"]
+    documents = [(p, _records_document(p)) for p in paths if p not in filled]
+    if sheets is not None:
+        for path, document in documents:
+            _check_role(path, document, sheets)
     if filled:
         from src.shared.python.prediction_validation.study_shot_files import (
             read_shot_files,
@@ -228,20 +245,60 @@ def read_records(
         records = read_shot_files(filled, *sheets)
         measurements += records.measurements
         kinematics |= {shot: dict(v) for shot, v in records.kinematics.items()}
-    for path in (path for path in paths if path not in filled):
-        document = _object(path, ("measurements", "kinematics"))
+        units |= records.kinematic_units
+    for path, document in documents:
         rows, features = document["measurements"], document["kinematics"]
-        if not isinstance(rows, list) or not isinstance(features, dict):
-            raise ContractError(
-                f"{path}: measurements must be a list and kinematics an object"
-            )
-        if not all(isinstance(row, dict) for row in rows):
-            raise ContractError(f"{path}: a measurement is not an object")
+        stated = document["kinematic_units"]
+        for name in units.keys() & stated.keys():
+            if units[name] != stated[name]:
+                raise ContractError(f"{path}: {name} has another unit in another file")
+        units |= stated
         if kinematics.keys() & features.keys():
             raise ContractError(f"{path}: a shot has kinematics in two files")
         measurements += [OutcomeMeasurement.from_dict(row) for row in rows]
         kinematics |= features
-    return StudyRecords(tuple(measurements), kinematics)
+    return StudyRecords(tuple(measurements), kinematics, units)
+
+
+def _records_document(path: Path) -> dict[str, Any]:
+    """Read one records document and check its layout, but no value."""
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    document = _object(path, ("measurements", "kinematics", "kinematic_units"))
+    rows = document["measurements"]
+    maps = (document["kinematics"], document["kinematic_units"])
+    if not isinstance(rows, list) or not all(isinstance(item, dict) for item in maps):
+        raise ContractError(
+            f"{path}: measurements must be a list, kinematics and kinematic_units "
+            "objects"
+        )
+    if not all(isinstance(row, dict) for row in rows):
+        raise ContractError(f"{path}: a measurement is not an object")
+    return document
+
+
+def _check_role(path: Path, document: dict[str, Any], sheets: SheetContext) -> None:
+    """Refuse shots of the other split role by their names, before any value."""
+    from src.shared.python.prediction_validation.errors import SplitLeakError
+    from src.shared.python.prediction_validation.fill_in import planned_shots
+    from src.shared.python.prediction_validation.study_records import listed
+
+    plan, role = sheets.plan, sheets.role
+    other = {
+        shot.shot_id
+        for shot in planned_shots(plan)
+        if plan.role_of(shot.block) is not role
+    }
+    foreign = [shot for shot in document["kinematics"] if shot in other]
+    for index, row in enumerate(document["measurements"]):
+        shot = str(row.get("measurement_id")).split("#", maxsplit=1)[0]
+        if shot in other or row.get("split_role") != role.value:
+            foreign.append(shot if shot in other else f"measurement {index}")
+    if foreign:
+        raise SplitLeakError(
+            f"{path} is read as {role.value} data and holds shots that are not: "
+            f"{listed(foreign)}; refused before any value is used"
+        )
 
 
 def read_bench_records(paths: Sequence[Path]) -> tuple[ShaftBenchRecord, ...]:

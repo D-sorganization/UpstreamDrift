@@ -24,6 +24,8 @@
     "promotion_rule",
     "promotion_limits",
     "quantity_limits",
+    "quantity_blockers",
+    "plant_rules_digest",
     "quantities",
     "verdict",
     "tier_decision",
@@ -126,6 +128,27 @@
       "items": {
         "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json"
       }
+    },
+    "quantity_blockers": {
+      "type": "object",
+      "description": "Why single quantities of a paired study were not scored; they have no result, no number and no claim.",
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      },
+      "additionalProperties": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "plant_rules_digest": {
+      "description": "Digest of what the readiness ledger said about plants; null on the synthetic rung.",
+      "anyOf": [
+        {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "allOf": [
@@ -147,6 +170,9 @@
           },
           "supported_claims": {
             "maxItems": 0
+          },
+          "quantity_blockers": {
+            "maxProperties": 0
           }
         }
       },
@@ -191,6 +217,9 @@
                 }
               }
             }
+          },
+          "quantity_blockers": {
+            "maxProperties": 0
           }
         }
       }
@@ -253,6 +282,9 @@
               }
             },
             "quantity_limits": {
+              "maxProperties": 0
+            },
+            "quantity_blockers": {
               "maxProperties": 0
             }
           }
@@ -330,6 +362,32 @@
           },
           "quantity_limits": {
             "maxProperties": 0
+          },
+          "quantity_blockers": {
+            "maxProperties": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "evidence_rung": {
+            "const": "synthetic"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "plant_rules_digest": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "plant_rules_digest": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
           }
         }
       }

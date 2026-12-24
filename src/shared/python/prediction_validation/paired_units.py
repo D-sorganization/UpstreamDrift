@@ -159,6 +159,8 @@ def scored_unit(
     regressions: Mapping[str, KinematicRegression],
     kinematics: Mapping[str, Mapping[str, float]],
     protocol: ScoringProtocol,
+    *,
+    in_range: bool = True,
 ) -> ScoredUnit:
     """Return the unit of one pair, clustered by the registered rule.
 
@@ -168,19 +170,20 @@ def scored_unit(
         kinematics: Features of the held-out shots, the only thing about them that
             the regression sees.
         protocol: Resolved rules.
+        in_range: Whether the regression was fitted for swings like these. If not,
+            the unit has no regression baseline, and its quantity cannot be scored.
     """
     block = pair.block
     by_block = protocol.cluster == BLOCK_CLUSTER
     measured = measured_change(pair.reference, pair.held_out)
-    model = regressions[measured.quantity]
+    baselines = {NO_CHANGE: no_change_prediction()}
+    if in_range:
+        baselines[KINEMATIC_REGRESSION] = within_block_change(
+            regressions[measured.quantity], pair.reference, pair.held_out, kinematics
+        )
     return ScoredUnit(
         receipt=pair.receipt,
         measured=measured,
         cluster_id=block.block_id if by_block else block.golfer_id,
-        baseline_changes={
-            NO_CHANGE: no_change_prediction(),
-            KINEMATIC_REGRESSION: within_block_change(
-                model, pair.reference, pair.held_out, kinematics
-            ),
-        },
+        baseline_changes=baselines,
     )

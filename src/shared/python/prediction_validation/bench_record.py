@@ -40,6 +40,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     require_finite,
     require_sha256,
     require_text,
+    unique_keys,
 )
 
 if TYPE_CHECKING:
@@ -516,7 +517,8 @@ def load_bench_record(path: Path) -> ShaftBenchRecord:
         ContractError: If the file is not JSON, or either check refuses it.
     """
     try:
-        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
+        document = json.loads(text, object_pairs_hook=unique_keys)
     except ValueError as exc:
         raise ContractError(f"{path} is not a JSON document: {exc}") from exc
     validate_document(BENCH_RECORD_SCHEMA_NAME, document)

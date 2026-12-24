@@ -5,13 +5,14 @@ and signing must never be reachable remotely, so there is no REST route and no
 MCP tool.
 
 ``plan-status`` reads, ``plan-sign`` is the owner's signature, ``seal`` predicts
-without held-out data and ``score`` reads it once the library has verified the
-seal. The commands that write the documents these read are in
+without held-out data, ``score`` reads it once the library has verified the
+seal, and ``verify`` computes a stored scorecard again. The commands that write the documents these read are in
 ``predict_study_authoring``. Every method decision lives in
 ``src.shared.python.prediction_validation``; the file layouts are described in
 ``predict_study_inputs``.
 
-Exit codes: 0 done; 1 blocked, not verified or not promoted; 2 refused input.
+Exit codes: 0 done; 1 blocked, not verified, not promoted or not the same; 2 refused
+input.
 
 The package is imported inside the functions so that building the parser stays
 cheap.
@@ -56,6 +57,7 @@ from src.sim_run.predict_study_inputs import (
     read_plan,
     read_preregistration,
     read_records,
+    read_scorecard,
     read_seal,
     setup_document,
 )
@@ -63,6 +65,7 @@ from src.sim_run.predict_study_inputs import (
 if TYPE_CHECKING:
     from src.shared.python.prediction_validation.paired_study import (
         PairedStudyInputs,
+        StudyResult,
     )
 
 __all__ = ["REPORT_FILE", "SCORECARD_FILE", "add_study_command", "study_command"]
@@ -81,6 +84,7 @@ _SUMMARIES: Final = {
     "plan-sign": "Write a signed copy of a study plan (repository owner only)",
     "seal": "Predict every held-out shaft and seal the predictions",
     "score": "Verify the seal, then read the held-out data and score it",
+    "verify": "Compute a stored scorecard again from the study files",
 }
 _DETAILS: Final = {
     "plan-status": (
@@ -100,6 +104,13 @@ _DETAILS: Final = {
         "overwritten by a flag. Keep one seal directory per study. Exit codes: "
         "0 the claim tier is validated; 1 it is not (scorecard and report are "
         "still written); 2 refused."
+    ),
+    "verify": (
+        "Takes the files of score and the scorecard it wrote. Writes nothing, and is "
+        "no new reading: a seal or data without a completed reading in the log is "
+        "refused. Under other versions of Python, NumPy or SciPy the last digit of a "
+        "number, and with it a digest, can differ although nothing was changed. Exit "
+        "codes: 0 the stored scorecard is what the files give; 1 it is not; 2 refused."
     ),
 }
 
@@ -163,8 +174,11 @@ def _add_seal(commands: argparse._SubParsersAction) -> None:
     )
 
 
-def _add_score(commands: argparse._SubParsersAction) -> None:
-    parser = _add_command(commands, "score")
+def _add_reading(
+    commands: argparse._SubParsersAction, name: str
+) -> argparse.ArgumentParser:
+    """Add a command that reads the held-out data of a seal."""
+    parser = _add_command(commands, name)
     _add_data_options(parser)
     _path_option(parser, "--seal", "directory written by seal")
     _path_option(
@@ -173,13 +187,18 @@ def _add_score(commands: argparse._SubParsersAction) -> None:
         f"held-out data: {_RECORDS_HELP}",
         nargs="+",
     )
-    _path_option(parser, "--out", "directory for the scorecard and the report")
     _path_option(
         parser,
         "--exports",
         "directory of the raw exports, to hash them again",
         required=False,
     )
+    return parser
+
+
+def _add_score(commands: argparse._SubParsersAction) -> None:
+    parser = _add_reading(commands, "score")
+    _path_option(parser, "--out", "directory for the scorecard and the report")
     parser.add_argument(
         "--force", action="store_true", help="replace an existing scorecard and report"
     )
@@ -204,6 +223,8 @@ def add_study_command(subparsers: argparse._SubParsersAction) -> None:
     )
     _add_seal(commands)
     _add_score(commands)
+    verify = _add_reading(commands, "verify")
+    _path_option(verify, "--scorecard", f"stored scorecard, {SCORECARD_FILE}")
     add_authoring_commands(commands, _SCOPE)
 
 
@@ -365,20 +386,18 @@ def _seal(args: argparse.Namespace) -> int:
     return 0
 
 
-def _score(args: argparse.Namespace) -> int:
-    from src.shared.python.prediction_validation import paired_study, report
-    from src.shared.python.prediction_validation.vocabulary import ClaimTier
-
+def _result(args: argparse.Namespace, *, recompute: bool) -> StudyResult:
+    """Score the study of the given files, or compute a logged result again."""
+    from src.shared.python.prediction_validation import paired_study
     from src.shared.python.prediction_validation.vocabulary import SplitRole
 
-    _check_directory(args.out, (SCORECARD_FILE, REPORT_FILE), force=args.force)
     sealed = read_seal(args.seal)
     _check_log(args.seal)
     study = _study(args, sealed.plant, sealed.setup)
     sheets = SheetContext(
         study.plan, study.preregistration, study.data_manifest, SplitRole.HELD_OUT
     )
-    result = paired_study.score_study(
+    return paired_study.score_study(
         study,
         sealed.manifest,
         sealed.receipts,
@@ -386,7 +405,39 @@ def _score(args: argparse.Namespace) -> int:
         lambda: read_records(args.held_out, sheets),
         args.seal,
         export_directory=args.exports,
+        recompute=recompute,
     )
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from src.shared.python.prediction_validation.scorecard import Scorecard
+
+    # A document whose conclusions contradict its own numbers is refused here.
+    stored = Scorecard.from_dict(read_scorecard(args.scorecard)).to_dict()
+    result = _result(args, recompute=True)
+    scorecard = result.scorecard
+    again = scorecard.to_dict()
+    changed = [name for name, value in again.items() if stored[name] != value]
+    tier = scorecard.tier_decision.tier
+    sys.stdout.write(
+        f"recomputed verdict: {scorecard.verdict}\n"
+        f"evidence use: {result.unblinding.evidence_use}\n"
+        f"recomputed claim tier: {tier}\n"
+        + (
+            f"DIFFERENT: the stored scorecard has another {', '.join(changed)}\n"
+            if changed
+            else "identical: the stored scorecard is what the study files give\n"
+        )
+    )
+    return 1 if changed else 0
+
+
+def _score(args: argparse.Namespace) -> int:
+    from src.shared.python.prediction_validation import report
+    from src.shared.python.prediction_validation.vocabulary import ClaimTier
+
+    _check_directory(args.out, (SCORECARD_FILE, REPORT_FILE), force=args.force)
+    result = _result(args, recompute=False)
     for name, text in (
         (SCORECARD_FILE, report.render_scorecard_json(result.scorecard)),
         (REPORT_FILE, result.report),
@@ -412,5 +463,6 @@ def study_command(args: argparse.Namespace) -> int:
         "plan-sign": _plan_sign,
         "seal": _seal,
         "score": _score,
+        "verify": _verify,
     }
     return handlers[args.study_command](args)

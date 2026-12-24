@@ -13,23 +13,35 @@ their intervals (:data:`~.study_predictions.INTERVAL_SHARE`), so another machine
 library version does not stop a study. The numbers that are scored are the sealed
 ones, whose digests must match exactly.
 
-What cannot be found out: a study that was invented consistently, from the raw
-exports to a seal and a log made for them, or a second attempt in a new directory.
+:func:`rebuilt_study` and :func:`rebuilt_evidence` give the same content as library
+records that no caller holds, see :mod:`~.canonical`.
+
+What cannot be found out: a study that was invented consistently, kinematics and
+outcomes alike, from the raw exports to a seal and a log made for them, a second
+attempt in a new directory, or a process whose code was changed.
 """
 
 from __future__ import annotations
 
 import math
+import os
+from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
+from src.shared.python.prediction_validation.canonical import (
+    json_copy,
+    rebuilt,
+    require_exact,
+)
 from src.shared.python.prediction_validation.comparability import ExcludedPair
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PredictionValidationError,
+    PreRegistrationError,
     ScoringRefusedError,
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
@@ -42,6 +54,9 @@ from src.shared.python.prediction_validation.plant import (
     plant_identity,
 )
 from src.shared.python.prediction_validation.preregistration import PreRegistration
+from src.shared.python.prediction_validation.prerequisites import (
+    plant_rules_digest,
+)
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
 from src.shared.python.prediction_validation.scoring import ScoredUnit
@@ -50,12 +65,17 @@ from src.shared.python.prediction_validation.sealing import (
     UnblindingRecord,
     require_logged,
 )
+from src.shared.python.prediction_validation.study_baseline import (
+    far_features,
+    feature_spreads,
+)
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_records import (
     StudyDataManifest,
     StudyRecords,
     check_study_records,
     listed,
+    rebuilt_records,
 )
 from src.shared.python.prediction_validation.vocabulary import (
     SplitRole,
@@ -71,11 +91,14 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "DerivedUnits",
     "PairedStudyInputs",
     "StudyEvidence",
     "calibration_measurements",
     "derive_units",
     "evidence_problems",
+    "rebuilt_evidence",
+    "rebuilt_study",
 ]
 
 #: Rounding allowed in a baseline change, relative to it and to one shot's noise.
@@ -166,18 +189,33 @@ class PairedStudyInputs:
             "settings_digest": record_digest(
                 {"fit": settings, "n_samples": self.n_samples}
             ),
+            "plant_rules_digest": plant_rules_digest(),
         }
 
     def require_signed(self) -> None:
-        """Refuse unsigned documents and a plan of other rules.
+        """Refuse unsigned documents, a plan of other rules and a looser fit check.
 
         Raises:
-            PreRegistrationError: If a document is not signed and pinned, or the
-                plan does not follow the pre-registration.
+            PreRegistrationError: If a document is not signed and pinned, the
+                plan does not follow the pre-registration, or the design check of
+                the golfer fits is looser than registered.
         """
         self.preregistration.require_signed()
         self.plan.require_signed()
         self.plan.verify_against(self.preregistration)
+        rules, settings = self.preregistration.paired_study, self.settings
+        if (
+            settings.linearity_probe_sds < rules.min_linearity_probe_sds
+            or settings.linearity_design_tolerance
+            > rules.max_linearity_design_tolerance
+        ):
+            raise PreRegistrationError(
+                "the design check of the golfer fits is looser than registered: it "
+                f"probes at {settings.linearity_probe_sds:g} standard deviations and "
+                f"tolerates {settings.linearity_design_tolerance:g}, registered are "
+                f"at least {rules.min_linearity_probe_sds:g} and at most "
+                f"{rules.max_linearity_design_tolerance:g}"
+            )
 
 
 def _plain(value: Any) -> Any:
@@ -245,6 +283,52 @@ class StudyEvidence:
         object.__setattr__(self, "receipts", receipts)
 
 
+def rebuilt_study(study: PairedStudyInputs) -> PairedStudyInputs:
+    """Return ``study`` with every record rebuilt from its document.
+
+    The plant is code of the caller and is used as given; its id, version and
+    configuration are in the seal.
+
+    Raises:
+        ContractError: If a record has another type than the library's.
+    """
+    # Imported on use: the calibration loads SciPy.
+    from src.shared.python.prediction_validation.calibration import (
+        CalibrationSettings,
+    )
+
+    require_exact(study, PairedStudyInputs, "study")
+    require_exact(study.settings, CalibrationSettings, "settings")
+    conditions = {shaft: dict(values) for shaft, values in study.conditions.items()}
+    settings = json_copy(CalibrationSettings.to_document(study.settings), "settings")
+    return PairedStudyInputs(
+        plan=rebuilt(study.plan, StudyPlan),
+        preregistration=rebuilt(study.preregistration, PreRegistration),
+        plant=study.plant,
+        data_manifest=rebuilt(study.data_manifest, StudyDataManifest),
+        calibration=rebuilt_records(study.calibration),
+        conditions=json_copy(conditions, "conditions"),
+        settings=CalibrationSettings(**settings),
+        n_samples=json_copy(study.n_samples, "n_samples"),
+    )
+
+
+def rebuilt_evidence(evidence: StudyEvidence) -> StudyEvidence:
+    """Return ``evidence`` with every record rebuilt from its document.
+
+    Raises:
+        ContractError: If a record has another type than the library's.
+    """
+    require_exact(evidence, StudyEvidence, "evidence")
+    return StudyEvidence(
+        study=rebuilt_study(evidence.study),
+        manifest=rebuilt(evidence.manifest, SealedPredictions),
+        receipts=tuple(rebuilt(r, PredictionReceipt) for r in evidence.receipts),
+        held_out=rebuilt_records(evidence.held_out),
+        directory=Path(os.fspath(evidence.directory)),
+    )
+
+
 def calibration_measurements(
     study: PairedStudyInputs,
 ) -> tuple[OutcomeMeasurement, ...]:
@@ -265,10 +349,26 @@ def calibration_measurements(
     return tuple(m for visit in visits.values() for m in visit.values)
 
 
+class DerivedUnits(NamedTuple):
+    """What the held-out records of a study give.
+
+    Attributes:
+        units: One unit per comparable pair.
+        excluded: Planned pairs that are not comparable.
+        out_of_range: By quantity, every visit with a kinematic feature further from
+            the golfer's calibration swings than registered. Its units have no
+            regression baseline, so the quantity cannot be scored.
+    """
+
+    units: tuple[ScoredUnit, ...]
+    excluded: tuple[ExcludedPair, ...]
+    out_of_range: Mapping[str, tuple[str, ...]]
+
+
 def derive_units(
     evidence: StudyEvidence,
     protocol: ScoringProtocol,
-) -> tuple[tuple[ScoredUnit, ...], tuple[ExcludedPair, ...]]:
+) -> DerivedUnits:
     """Return the scored units and the excluded pairs of the held-out records.
 
     The baseline of every unit comes from the regression in the seal.
@@ -294,10 +394,39 @@ def derive_units(
     absent = set(protocol.scored_quantities) - set(regressions)
     if absent:
         raise ScoringRefusedError(f"the seal has no regression for {listed(absent)}")
-    units = tuple(
-        scored_unit(pair, regressions, held_out.kinematics, protocol) for pair in pairs
+    features = rules.kinematic_regression.features
+    limit = rules.paired_study.max_feature_distance
+    shots = calibration_measurements(study)
+    spreads = feature_spreads(shots, study.calibration.kinematics, features)
+    far: dict[str, dict[str, None]] = defaultdict(dict)
+    units = []
+    for pair in pairs:
+        quantity = pair.held_out[0].quantity
+        beyond = {
+            f"{name} of block {pair.block.block_id}, shaft {visit[0].condition_id}": None
+            for visit in (pair.reference, pair.held_out)
+            for name in far_features(
+                regressions[quantity],
+                visit,
+                held_out.kinematics,
+                spreads[pair.block.golfer_id],
+                limit,
+            )
+        }
+        if beyond:
+            far[quantity].update(beyond)
+        units.append(
+            scored_unit(
+                pair,
+                regressions,
+                held_out.kinematics,
+                protocol,
+                in_range=not beyond,
+            )
+        )
+    return DerivedUnits(
+        tuple(units), excluded, {name: tuple(found) for name, found in far.items()}
     )
-    return units, excluded
 
 
 def evidence_problems(
@@ -334,7 +463,7 @@ def evidence_problems(
                 "the held-out records are not those of the unblinding record"
             )
         expected_shots = calibration_measurements(study)
-        expected, _ = derive_units(evidence, protocol)
+        expected = derive_units(evidence, protocol).units
     except PredictionValidationError as exc:
         return [str(exc)]
     problems = []

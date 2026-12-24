@@ -23,6 +23,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ClassVar, Final, Self
 
+from src.shared.python.prediction_validation.canonical import (
+    json_copy,
+    rebuilt,
+    require_exact,
+)
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
@@ -44,6 +49,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     require_sha256,
     require_text,
     require_text_tuple,
+    require_unit_mapping,
 )
 
 __all__ = [
@@ -61,6 +67,7 @@ __all__ = [
     "check_study_records",
     "is_open_dataset",
     "listed",
+    "rebuilt_records",
     "verify_raw_exports",
 ]
 
@@ -305,10 +312,12 @@ class StudyRecords:
     Attributes:
         measurements: One record per shot and quantity.
         kinematics: Pre-registered kinematic features by shot id.
+        kinematic_units: Unit of every feature in ``kinematics``, as recorded.
     """
 
     measurements: tuple[OutcomeMeasurement, ...]
     kinematics: Mapping[str, Mapping[str, float]] = field(hash=False)
+    kinematic_units: Mapping[str, str] = field(hash=False)
 
     def __post_init__(self) -> None:
         """Validate and freeze the fields."""
@@ -319,6 +328,11 @@ class StudyRecords:
             shot: require_finite_mapping(values, f"kinematics of {shot}")
             for shot, values in self.kinematics.items()
         }
+        named = {name for values in features.values() for name in values}
+        if isinstance(self.kinematic_units, Mapping):
+            named |= set(self.kinematic_units)
+        units = require_unit_mapping(self.kinematic_units, named, "kinematic_units")
+        object.__setattr__(self, "kinematic_units", units)
         object.__setattr__(self, "measurements", records)
         object.__setattr__(self, "kinematics", MappingProxyType(features))
 
@@ -334,6 +348,7 @@ class StudyRecords:
                 "kinematics": {
                     shot: dict(self.kinematics[shot]) for shot in self.kinematics
                 },
+                "kinematic_units": dict(self.kinematic_units),
             }
         )
 
@@ -353,6 +368,24 @@ class StudyRecords:
             raise SplitLeakError(
                 f"records that are not {role.value} data: {listed(foreign)}"
             )
+
+    def require_units(self, registered: Mapping[str, str]) -> None:
+        """Refuse kinematics in another unit than the registered one.
+
+        Args:
+            registered: Unit by registered feature.
+
+        Raises:
+            ContractError: If a feature has another unit or none.
+        """
+        wrong = [
+            f"{name} is recorded in {self.kinematic_units.get(name)!r}, "
+            f"the pre-registration registers {unit!r}"
+            for name, unit in registered.items()
+            if self.kinematic_units.get(name) != unit
+        ]
+        if wrong:
+            raise ContractError(f"kinematic features in another unit: {listed(wrong)}")
 
     def require_measured(self) -> None:
         """Refuse generated records and open data.
@@ -378,6 +411,21 @@ class StudyRecords:
                 "synthetic data is not evidence on the paired-study rung: "
                 f"{listed(generated)}"
             )
+
+
+def rebuilt_records(records: StudyRecords) -> StudyRecords:
+    """Return ``records`` rebuilt from their documents, see :mod:`~.canonical`.
+
+    Raises:
+        ContractError: If anything in them has another type than the library's.
+    """
+    require_exact(records, StudyRecords, "study records")
+    kinematics = {shot: dict(values) for shot, values in records.kinematics.items()}
+    return StudyRecords(
+        tuple(rebuilt(item, OutcomeMeasurement) for item in records.measurements),
+        json_copy(kinematics, "kinematics"),
+        json_copy(dict(records.kinematic_units), "kinematic_units"),
+    )
 
 
 @dataclass(frozen=True)
@@ -413,12 +461,14 @@ def check_study_records(
 
     Raises:
         SplitLeakError: If a record has the other role.
-        ContractError: If a record is not planned, contradicts the plan or
+        ContractError: If the kinematics are in another unit than registered, or a
+            record is not planned, contradicts the plan or
             anything the manifest states, claims a shot another record claims
             without the manifest saying so, or lacks a study field or kinematics.
         ScoringRefusedError: If a planned shot is missing without an exclusion.
     """
     records.require_role(role)
+    records.require_units(preregistration.kinematic_regression.feature_units)
     check_data_manifest(plan, preregistration, manifest)
     planned = {
         shot: (block, shaft)

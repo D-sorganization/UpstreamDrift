@@ -126,6 +126,7 @@ def registration_document(
             "ridge_lambda": 1.0,
             "fit_on": "calibration_only",
             "features": ["lead_hand_speed_at_impact"],
+            "feature_units": {"lead_hand_speed_at_impact": "m/s"},
             "peak_prominence_fraction": 0.2,
         },
         "split": {"held_out_fraction": 0.3, "seed": 7},
@@ -157,6 +158,10 @@ def registration_document(
             "min_null_change_degrees_of_freedom": 2,
             "noise_interval_rule": "student_t",
             "min_scored_shots": SHOTS,
+            "min_repeat_block_yield": 0.8,
+            "max_feature_distance": 8.0,
+            "min_linearity_probe_sds": 2.0,
+            "max_linearity_design_tolerance": 0.25,
         },
         "rungs": {
             name: copy.deepcopy(_RUNG)

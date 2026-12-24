@@ -14,7 +14,7 @@ import json
 import logging
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Final
 
@@ -22,6 +22,7 @@ import numpy as np
 
 from src.shared.python.prediction_validation.baselines import KinematicRegression
 from src.shared.python.prediction_validation.calibration import calibrate_subject
+from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
@@ -55,6 +56,7 @@ from src.shared.python.prediction_validation.study_baseline import (
 from src.shared.python.prediction_validation.study_evidence import (
     PairedStudyInputs,
     calibration_measurements,
+    rebuilt_study,
 )
 from src.shared.python.prediction_validation.study_plan import Observation, StudyPlan
 from src.shared.python.prediction_validation.synthetic_validation import (
@@ -92,7 +94,7 @@ _FIT_TOLERANCE: Final = 1e-4
 _SEED_WORDS: Final = 4
 _SEED_HEX: Final = 8
 #: Recent results kept, so that scoring and every promotion of one study do not
-#: repeat the work. The key is the whole input, the plant object included.
+#: repeat the work. The key holds the digests of all inputs and the plant object.
 _REMEMBERED: Final = 4
 
 
@@ -161,7 +163,19 @@ def _noise_model(plan: StudyPlan, protocol: ScoringProtocol) -> NoiseModel:
     return NoiseModel(shots, shots, repeatability, freedom)
 
 
-@lru_cache(maxsize=_REMEMBERED)
+@dataclass(frozen=True)
+class _Question:
+    """Inputs of a prediction, compared by the digests of the rebuilt records.
+
+    The records themselves are not compared, because an altered one can say that it
+    equals another.
+    """
+
+    plant: PredictionPlant
+    digests: tuple[tuple[str, str], ...]
+    study: PairedStudyInputs = field(compare=False)
+
+
 def predict_targets(study: PairedStudyInputs) -> tuple[PredictionReceipt, ...]:
     """Fit every golfer and answer every held-out shaft, in the order of the plan.
 
@@ -170,6 +184,17 @@ def predict_targets(study: PairedStudyInputs) -> tuple[PredictionReceipt, ...]:
     Raises:
         PredictionValidationError: If a calibration record or the rules are refused.
     """
+    given = rebuilt_study(study)
+    digests = tuple(given.sealed_digests().items())
+    kept = _predict(_Question(given.plant, digests, given))
+    # Copies, so that nobody can alter what the cache holds.
+    return tuple(rebuilt(receipt, PredictionReceipt) for receipt in kept)
+
+
+@lru_cache(maxsize=_REMEMBERED)
+def _predict(question: _Question) -> tuple[PredictionReceipt, ...]:
+    """Predict once per question."""
+    study = question.study
     plan, plant = study.plan, study.plant
     shots = calibration_measurements(study)
     protocol = paired_protocol(study, shots)

@@ -60,6 +60,7 @@ from src.shared.python.prediction_validation.open_data.identifiability import (
 )
 from src.shared.python.prediction_validation.open_data.kinematic_features import (
     FEATURE_NAMES,
+    FEATURE_UNITS,
     PEAK_PROMINENCE_FRACTION,
     feature_matrix,
 )
@@ -222,6 +223,12 @@ def _check_rules(inputs: Rung2Inputs) -> None:
         raise PreRegistrationError(
             f"pre-registered features {rules.kinematic_regression.features} are not "
             f"the implemented {FEATURE_NAMES}"
+        )
+    units = dict(rules.kinematic_regression.feature_units)
+    if units != FEATURE_UNITS:
+        raise PreRegistrationError(
+            f"pre-registered feature units {units} are not the implemented "
+            f"{FEATURE_UNITS}"
         )
     prominence = rules.kinematic_regression.peak_prominence_fraction
     if prominence != PEAK_PROMINENCE_FRACTION:

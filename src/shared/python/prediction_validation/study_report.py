@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from src.shared.python.prediction_validation.canonical import rebuilt
 from src.shared.python.prediction_validation.comparability import (
     ExcludedPair,
     ExclusionCode,
     count_by_code,
 )
+from src.shared.python.prediction_validation.preregistration import PairedStudyRules
 from src.shared.python.prediction_validation.repeat_blocks import NullChangeNoise
 from src.shared.python.prediction_validation.report import render_scorecard_markdown
 from src.shared.python.prediction_validation.scorecard import Scorecard
@@ -17,9 +19,13 @@ from src.shared.python.prediction_validation.sealing import (
     UnblindingRecord,
     software_versions,
 )
+from src.shared.python.prediction_validation.study_noise import LostRepeatBlock
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_records import StudyDataManifest
-from src.shared.python.prediction_validation.vocabulary import SCORED_QUANTITIES
+from src.shared.python.prediction_validation.vocabulary import (
+    SCORED_QUANTITIES,
+    ScorecardVerdict,
+)
 
 __all__ = ["ReportFacts", "render_study_report"]
 
@@ -34,6 +40,10 @@ class ReportFacts:
         failed_openings: Loads of the held-out data under this seal that ended
             without a reading.
         noise: Noise of a measured change by scored quantity.
+        lost_repeat_blocks: Repeat blocks without a null change, by quantity.
+        rules: Registered rules of the paired study.
+        probe_sds: Probe distance the design check of the golfer fits used.
+        design_tolerance: Tolerance it used.
         sealed_versions: Software versions of the seal.
     """
 
@@ -41,6 +51,10 @@ class ReportFacts:
     exports_hashed: bool
     failed_openings: int
     noise: Mapping[str, NullChangeNoise]
+    lost_repeat_blocks: Sequence[LostRepeatBlock]
+    rules: PairedStudyRules
+    probe_sds: float
+    design_tolerance: float
     sealed_versions: Mapping[str, str]
 
 
@@ -57,8 +71,49 @@ def _software(sealed: Mapping[str, str]) -> str:
     )
 
 
-def _noise_section(noise: Mapping[str, NullChangeNoise]) -> list[str]:
-    """Return the noise of each quantity with the between-block diagnostic."""
+def _lost_section(facts: ReportFacts) -> list[str]:
+    """List every repeat block that gave no null change, with the stated reason."""
+    grouped: dict[tuple[str, str, tuple[str, ...]], list[str]] = {}
+    for item in facts.lost_repeat_blocks:
+        key = (item.block_id, item.code.value, item.rules)
+        grouped.setdefault(key, []).append(item.quantity)
+    share = facts.rules.min_repeat_block_yield
+    head = (
+        "Every planned repeat block gave a null change for every quantity."
+        if not grouped
+        else "These repeat blocks gave no null change and do not count in the noise. "
+        "The calibration values were known when the shots were excluded, and software "
+        "cannot check that the reason was the instrument:"
+    )
+    return [
+        "### Repeat Blocks Without a Null Change",
+        "",
+        head,
+        "",
+        *(
+            f"- {block}: {code}, excluded shots by {', '.join(rules) or 'no rule'} "
+            f"({', '.join(names)})"
+            for (block, code, rules), names in grouped.items()
+        ),
+        *([""] if grouped else []),
+        f"A quantity needs a registered share of at least {share:g} of the planned "
+        "repeat blocks.",
+    ]
+
+
+def _noise_section(
+    noise: Mapping[str, NullChangeNoise], scorecard: Scorecard
+) -> list[str]:
+    """Return the noise of each scored quantity with the between-block diagnostic.
+
+    A blocked quantity, and every quantity of a blocked scorecard, has no number.
+    """
+    if scorecard.verdict is ScorecardVerdict.BLOCKED:
+        return [
+            "## Noise of a Measured Change",
+            "",
+            "Not reported, because scoring was refused.",
+        ]
     rows = [
         f"- {name}: {item.repeatability_sd:.4g} {SCORED_QUANTITIES[name]} per shot, "
         f"{item.degrees_of_freedom} degrees of freedom, ratio "
@@ -68,7 +123,9 @@ def _noise_section(noise: Mapping[str, NullChangeNoise]) -> list[str]:
             else f"{item.between_block_ratio:.2f}"
         )
         for name, item in noise.items()
+        if name not in scorecard.quantity_blockers
     ]
+    rows += [f"- {name}: blocked, no number" for name in scorecard.quantity_blockers]
     return [
         "## Noise of a Measured Change",
         "",
@@ -99,6 +156,9 @@ def render_study_report(
         excluded: Pairs that were not scored.
         facts: What the driver found out besides.
     """
+    scorecard = rebuilt(scorecard, Scorecard)
+    unblinding = rebuilt(unblinding, UnblindingRecord)
+    rules = facts.rules
     exports = len(data_manifest.exports)
     deviations = {
         "visits outside their planned epoch": len(data_manifest.relocated_visits),
@@ -124,8 +184,17 @@ def render_study_report(
         f"- Held-out data: `{unblinding.held_out_digest}`",
         f"- Earlier loads under this seal that failed: {facts.failed_openings}",
         f"- Software: {_software(facts.sealed_versions)}",
+        f"- Design check of the golfer fits: probes at {facts.probe_sds:g} standard "
+        f"deviations (registered: at least {rules.min_linearity_probe_sds:g}), "
+        f"tolerance {facts.design_tolerance:g} (registered: at most "
+        f"{rules.max_linearity_design_tolerance:g})",
+        "- Kinematic features may lie at most "
+        f"{rules.max_feature_distance:g} standard deviations from the golfer's "
+        "calibration swings",
         "",
-        *_noise_section(facts.noise),
+        *_noise_section(facts.noise, scorecard),
+        "",
+        *_lost_section(facts),
         "",
         "## Excluded Pairs",
         "",
@@ -150,11 +219,13 @@ def render_study_report(
         "",
         "Every planned shot is present or excluded by a registered rule, and every "
         "record names a raw export whose digest was written down at collection. "
-        f"{hashed} Records that were invented consistently, together with their "
+        f"{hashed} Records that were invented consistently, kinematics as well as "
+        "outcomes, together with their "
         "exports, cannot be told from measured ones by software, and neither can "
         "held-out data that was opened elsewhere before sealing, a deleted log, a "
         "second attempt in a new directory or a plant that runs other models than "
-        "its stages name.",
+        "its stages name. Code that ran in the same process can have replaced this "
+        "software, so the result is only as good as the process that computed it.",
         "",
     ]
     return "\n".join(lines)

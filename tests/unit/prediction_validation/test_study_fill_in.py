@@ -18,7 +18,6 @@ from src.shared.python.prediction_validation.study_collection import (
     data_manifest_from,
 )
 from src.shared.python.prediction_validation.study_shot_files import (
-    FEATURE_UNITS,
     read_shot_files,
     shot_file_text,
 )
@@ -104,14 +103,6 @@ def test_templates_hold_every_planned_shot_and_no_data() -> None:
         data = [n for n in rows[0] if n.endswith("]")]
         assert QUANTITY in data and FEATURE in data and "ball_speed [m/s]" in data
         assert all(row[n] == "" for row in rows for n in data)
-
-
-def test_every_registered_feature_has_a_unit() -> None:
-    from src.shared.python.prediction_validation.open_data.kinematic_features import (
-        FEATURE_NAMES,
-    )
-
-    assert set(FEATURE_UNITS) == set(FEATURE_NAMES)
 
 
 @pytest.mark.parametrize("role", list(SplitRole))

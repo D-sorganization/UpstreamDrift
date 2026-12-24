@@ -4,9 +4,10 @@ A seal is one digest over the plan, the rules, the calibration data, the raw
 export digests, the plant with its configuration, its conditions and fit settings,
 the fitted regression baselines, the software versions and every receipt. It is
 made before held-out data is read. One log per study
-directory holds two append-only lists. An opening is written before held-out data
-is loaded, so a load that fails still leaves its trace; a reading is written once
-the content is known. Data that was opened before under another seal can only be
+directory holds two lists, to which this module only adds, one process at a time
+(:mod:`~.log_lock`). The log is a plain file that somebody can edit or delete. An
+opening is written before held-out data is loaded, so a load that fails still leaves
+its trace; a reading is written once the content is known. Data that was opened before under another seal can only be
 scored as exploratory, and the log refuses a stated evidence use that its own
 entries contradict.
 
@@ -37,6 +38,7 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
+from src.shared.python.prediction_validation.log_lock import exclusive_log
 from src.shared.python.prediction_validation.schema_validation import (
     validate_document,
 )
@@ -47,6 +49,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     require_records,
     require_sha256,
     require_text,
+    unique_keys,
 )
 
 __all__ = [
@@ -57,6 +60,7 @@ __all__ = [
     "UnblindingLog",
     "UnblindingOpening",
     "UnblindingRecord",
+    "completed_reading",
     "current_log_digest",
     "open_unblinding",
     "read_unblinding_log",
@@ -145,6 +149,7 @@ class SealedPredictions(_SealingRecord):
         software_versions: Versions of Python, NumPy and SciPy that predicted.
         baseline_regressions: Fitted kinematic regression of each quantity, from
             which the scorecard computes the baseline of every scored unit.
+        plant_rules_digest: Digest of what the readiness ledger says about plants.
         receipt_digests: One digest per golfer and held-out shaft, in plan order.
         prior_unblinding_digest: Digest of the unblinding log as it was at
             sealing, or ``None`` if there was none.
@@ -167,6 +172,7 @@ class SealedPredictions(_SealingRecord):
     settings_digest: str
     software_versions: Mapping[str, str] = field(hash=False)
     baseline_regressions: Mapping[str, KinematicRegression] = field(hash=False)
+    plant_rules_digest: str
     receipt_digests: tuple[str, ...]
     prior_unblinding_digest: str | None
     manifest_digest: str
@@ -183,6 +189,7 @@ class SealedPredictions(_SealingRecord):
             "plant_identity",
             "conditions_digest",
             "settings_digest",
+            "plant_rules_digest",
             "manifest_digest",
         ):
             require_sha256(getattr(self, name), name)
@@ -395,6 +402,11 @@ class UnblindingLog(_SealingRecord):
         return all(item.manifest_digest in seals for item in self.records[:read])
 
 
+def _log_document(path: Path) -> Any:
+    text = path.read_text(encoding="utf-8")
+    return json.loads(text, object_pairs_hook=unique_keys)
+
+
 def read_unblinding_log(directory: Path) -> UnblindingLog | None:
     """Return the log of ``directory``, or ``None`` if there is none.
 
@@ -403,7 +415,7 @@ def read_unblinding_log(directory: Path) -> UnblindingLog | None:
     """
     path = directory / UNBLINDING_LOG_NAME
     try:
-        return UnblindingLog.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        return UnblindingLog.from_dict(_log_document(path))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, RecursionError) as exc:
@@ -454,18 +466,19 @@ def open_unblinding(
         export_digests: Digest of every raw export of the study.
 
     Raises:
-        ScoringRefusedError: If the log cannot be read, or lacks an entry the
-            manifest names.
+        ScoringRefusedError: If the log cannot be read, lacks an entry the manifest
+            names, or stays locked by another scoring.
         OSError: If the log cannot be written; nothing may be loaded then.
     """
-    require_consistent_log(directory, manifest)
-    log = read_unblinding_log(directory)
-    openings = () if log is None else log.openings
-    records = () if log is None else log.records
-    if any(item.manifest_digest == manifest.manifest_digest for item in records):
-        return
     opening = _opening(manifest, export_digests)
-    _write_log(directory, UnblindingLog((*openings, opening), records))
+    with exclusive_log(directory / UNBLINDING_LOG_NAME):
+        require_consistent_log(directory, manifest)
+        log = read_unblinding_log(directory)
+        openings = () if log is None else log.openings
+        records = () if log is None else log.records
+        if any(item.manifest_digest == manifest.manifest_digest for item in records):
+            return
+        _write_log(directory, UnblindingLog((*openings, opening), records))
 
 
 def _opening(
@@ -492,13 +505,9 @@ def record_unblinding(
 
     Raises:
         ScoringRefusedError: If the log cannot be read, lacks an entry the manifest
-            names, or has no opening under this seal.
+            names, has no opening under this seal, or stays locked by another scoring.
         OSError: If the log cannot be written; the old one is then intact.
     """
-    require_consistent_log(directory, manifest)
-    log = read_unblinding_log(directory)
-    if log is None:
-        raise ScoringRefusedError("held-out data was read without opening the log")
     reading = UnblindingRecord(
         study_id=manifest.study_id,
         manifest_digest=manifest.manifest_digest,
@@ -508,12 +517,46 @@ def record_unblinding(
         held_out_sources=held_out_sources,
         evidence_use=EvidenceUse.CONFIRMATORY,
     )
-    for record in log.records:
-        if record.is_same_reading(reading):
-            return record
-    reading = replace(reading, evidence_use=log.evidence_use(reading))
-    _write_log(directory, UnblindingLog(log.openings, (*log.records, reading)))
+    with exclusive_log(directory / UNBLINDING_LOG_NAME):
+        require_consistent_log(directory, manifest)
+        log = read_unblinding_log(directory)
+        if log is None:
+            raise ScoringRefusedError("held-out data was read without opening the log")
+        for record in log.records:
+            if record.is_same_reading(reading):
+                return record
+        reading = replace(reading, evidence_use=log.evidence_use(reading))
+        _write_log(directory, UnblindingLog(log.openings, (*log.records, reading)))
     return reading
+
+
+def completed_reading(
+    directory: Path, manifest: SealedPredictions, held_out_digest: str | None = None
+) -> UnblindingRecord:
+    """Return the first logged reading under ``manifest``, without writing anything.
+
+    Args:
+        directory: Directory of the log.
+        manifest: Seal of the predictions.
+        held_out_digest: Content the reading must have had; any by default.
+
+    Raises:
+        ScoringRefusedError: If the log cannot be read, lacks an entry the manifest
+            names, or holds no such reading. Computing a result again is then not
+            possible, because it would be a new reading.
+    """
+    require_consistent_log(directory, manifest)
+    log = read_unblinding_log(directory)
+    for record in () if log is None else log.records:
+        if record.manifest_digest == manifest.manifest_digest and (
+            held_out_digest in (None, record.held_out_digest)
+        ):
+            return record
+    what = "" if held_out_digest is None else " of this held-out data"
+    raise ScoringRefusedError(
+        f"{UNBLINDING_LOG_NAME} holds no completed reading{what} under this seal, so "
+        "there is no result to compute again"
+    )
 
 
 def require_logged(

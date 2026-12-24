@@ -25,6 +25,7 @@ from src.shared.python.prediction_validation.errors import (
     ContractError,
     ScoringRefusedError,
 )
+from src.shared.python.prediction_validation.log_lock import exclusive_log
 from src.shared.python.prediction_validation.open_data.rung2_records import (
     WHOLE_SWING_RULES,
 )
@@ -115,10 +116,16 @@ def record_reading(directory: Path, reading: Reading) -> int:
     still leaves its trace. An identical reading is not logged twice.
 
     Raises:
-        ScoringRefusedError: If the log exists but cannot be read.
+        ScoringRefusedError: If the log exists but cannot be read, or stays locked
+            by another run.
         OSError: If the log cannot be written; the old one is then intact.
     """
     path = directory / READING_LOG_NAME
+    with exclusive_log(path):
+        return _add_reading(path, reading)
+
+
+def _add_reading(path: Path, reading: Reading) -> int:
     earlier = _earlier(path)
     others = sum(item != reading for item in earlier)
     if reading not in earlier:
