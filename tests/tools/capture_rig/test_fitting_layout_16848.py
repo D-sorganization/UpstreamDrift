@@ -127,8 +127,10 @@ def test_a_picker_made_with_its_cameras_draws_what_it_names(
     options = ChooserOptions(store=LayoutStore(tmp_path), fit=True)
     widget = LayoutChooser(options=options, sources=sources)
     qtbot.addWidget(widget)
-    assert widget.spec().name == widget.combo.currentText() == "three_across"
-    assert _shown(widget) == set(VIEWS[:3])
+    for _ in range(2):  # as built, then after being given the same cameras again
+        assert widget.spec().name == widget.combo.currentText() == "three_across"
+        assert _shown(widget) == set(VIEWS[:3])
+        widget.set_sources(sources)
 
 
 def test_export_uses_the_layout_on_screen(qtbot: QtBot, tmp_path: Path) -> None:
