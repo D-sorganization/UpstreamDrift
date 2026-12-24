@@ -17,7 +17,9 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, StreamingResponse
+from starlette.types import Message, Receive, Scope, Send
 
 from src.api.routes import bunker_workbench_jobs as jobs
 from src.api.routes.bunker_workbench import BunkerWorkbenchRequestV1
@@ -29,8 +31,6 @@ from src.api.tailnet_access import (
     whois_login,
 )
 from src.api.task_manager import TaskManager
-
-_PRIVATE = {"Cache-Control": "no-store"}
 
 
 def _progress(view: dict[str, Any]) -> dict[str, Any]:
@@ -84,17 +84,17 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
     ) -> JSONResponse:
         """Start one existing bounded solve under the verified login."""
         view = jobs.submit_evaluate_job(payload, store)
-        return JSONResponse(_progress(view), status_code=202, headers=_PRIVATE)
+        return JSONResponse(_progress(view), status_code=202)
 
     @api.get("/{job_id}")
     def status(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
         """Return progress without exposing result data."""
-        return JSONResponse(_progress(jobs.get_job(job_id, store)), headers=_PRIVATE)
+        return JSONResponse(_progress(jobs.get_job(job_id, store)))
 
     @api.post("/{job_id}/cancel")
     def cancel(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
         """Cancel only an owned and unsettled task."""
-        return JSONResponse(_progress(jobs.cancel_job(job_id, store)), headers=_PRIVATE)
+        return JSONResponse(_progress(jobs.cancel_job(job_id, store)))
 
     @api.get("/{job_id}/artifact")
     def artifact(
@@ -107,7 +107,6 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         return JSONResponse(
             result,
             headers={
-                **_PRIVATE,
                 "Content-Disposition": 'attachment; filename="result.json"',
                 "X-Content-Type-Options": "nosniff",
             },
@@ -131,10 +130,19 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
                 request.state.tailnet_login,
             ),
             media_type="text/event-stream",
-            headers=_PRIVATE,
         )
 
-    app.mount("/api/v1/jobs", api)
+    async def private_jobs(scope: Scope, receive: Receive, send: Send) -> None:
+        # A 404 can mean "not ready" or "not yours". Never reuse it across
+        # polls or logins. Set headers without buffering the event stream.
+        async def send_private(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        await api(scope, receive, send_private)
+
+    app.mount("/api/v1/jobs", private_jobs)
     return app
 
 

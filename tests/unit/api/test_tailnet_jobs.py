@@ -7,11 +7,10 @@ from unittest.mock import Mock, patch
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
-
 from src.api.routes.bunker_workbench_jobs import JOB_POOL
 from src.api.tailnet_access import build_ingress
 from src.api.tailnet_jobs import create_job_backend
+from starlette.testclient import TestClient
 
 pytestmark = pytest.mark.unit
 ORIGIN = "https://192.0.2.1"
