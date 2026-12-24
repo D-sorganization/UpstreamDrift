@@ -1,5 +1,8 @@
 {
   "grip_radius_m": 0.010917,
+  "_grip_tessellation": "#15185: how finely the tapered grip is drawn — sides round the axis, and stations from the mouth to the butt crown. Before these keys the counts were literals in tapered_grip_render_mesh_15185.py; 32 and 12 are those same values, so every frame drawn before them is unchanged. Measured with that module's own gate on the shipped golf_grip.json profile at GripSpec.legacy()'s 0.032 m station: the worst drawn surface vertex stands 1.7e-18 m off the obstacle the solver closes on at 8 x 2 (58 vertices, 112 faces), at 32 x 12 (610, 1216) and at 64 x 24 (2370, 4736) alike, against the gate's budget of 1e-9 of the 0.2717 m drawn height, i.e. 2.7e-10 m — the loft places every ring ON the profile, so resolution changes how the grip shades, not which grip is drawn. 8 sides is the least that reads round at these radii and 2 stations the least a tube can have; tighter is refused.",
+  "grip_radial_segments": 32,
+  "grip_axial_segments": 12,
   "owner_lead_below_cap_edge_m": 0.085,
   "owner_lead_heel_pad_depth_m": 0.065,
   "_owner_trail_cross_angle_deg": "Owner, 2026-11-17 (#15265): the club lies this far off square across the trail hand, so its heel pad reaches back over the lead thumb and the hands sit closer. The legacy grip has 40. Swept 2026-11-17 from 40 to 59: below 52 the base of the thumb is left uncovered, above 54 the hands pass through each other or a finger leaves its seat.",

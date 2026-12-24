@@ -66,9 +66,9 @@ def test_group_actions_rejects_duplicates() -> None:
 
 
 def test_tile_status_texts() -> None:
-    assert cameras_text(0) == "cameras: none bound"
-    assert cameras_text(1) == "cameras: 1 bound"
-    assert cameras_text(3) == "cameras: 3 bound"
+    assert cameras_text(0) == "cameras: none live"
+    assert cameras_text(1) == "cameras: 1 live"
+    assert cameras_text(3) == "cameras: 3 live"
     assert recording_kind(Phase.IDLE) == "neutral"
     assert recording_kind(Phase.COUNTDOWN) == "warning"
     assert recording_kind(Phase.RECORDING) == "record"
@@ -79,7 +79,7 @@ def test_tile_status_texts() -> None:
     assert failed.last_take_text() == "last take: failed (exit 3)"
     assert failed.last_take_kind() == "warning"
     with pytest.raises(ValueError):
-        TileStatus(cameras_bound=-1)
+        TileStatus(cameras_live=-1)
 
 
 # -- widgets -----------------------------------------------------------------------
@@ -89,7 +89,7 @@ def test_status_strip_renders_chips() -> None:
     strip.set_cameras(2)
     strip.set_recording(Phase.RECORDING, "● REC 00:01 / 00:10")
     strip.set_last_take(1)
-    assert strip.cameras.text() == "cameras: 2 bound"
+    assert strip.cameras.text() == "cameras: 2 live"
     assert strip.recording.text() == "● REC 00:01 / 00:10"
     assert strip.last_take.text() == "last take: failed (exit 1)"
     assert strip.recording.styleSheet() != strip.cameras.styleSheet()
@@ -117,7 +117,7 @@ def test_tile_header_tracks_cameras_recording_and_last_take() -> None:
     widget.record_bar.badge_changed.emit("Starting in 3")
     assert widget.status_strip.recording.text() == "Starting in 3"
     widget.preview.state_changed.emit(True)
-    assert widget.status_strip.cameras.text() == "cameras: none bound"
+    assert widget.status_strip.cameras.text() == "cameras: none live"
     widget._take_running = True
     widget._on_command_finished(2)
     assert widget.status_strip.last_take.text() == "last take: failed (exit 2)"

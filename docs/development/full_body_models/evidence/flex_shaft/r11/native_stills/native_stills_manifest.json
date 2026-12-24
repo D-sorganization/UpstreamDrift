@@ -1,0 +1,419 @@
+{
+  "schema": "r11-chain-native-stills/v1",
+  "issue": 12691,
+  "method": "Every still is one engine's native viewer drawing that engine's own open-loop rollout of the bundle from 80 ms before impact. Pictures are unedited; deflection_m is the Clubhead displacement from the straight shaft in the club frame, by that engine's kinematics (chain_deflection.py).",
+  "bundle": {
+    "command": "scripts.same_input_bundle export --duration 1.330 --shaft-model chain",
+    "sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+    "note": "a local export, not the bundle of r11_chain_receipt.json: hashes and the last milliseconds before impact differ between exports",
+    "dt_s": 0.001,
+    "impact_split_time_s": 1.322953640157547
+  },
+  "view": "face_on",
+  "size_px": [
+    560,
+    420
+  ],
+  "samples": [
+    {
+      "index": 1253,
+      "time_from_impact_s": -0.0699536401575469
+    },
+    {
+      "index": 1293,
+      "time_from_impact_s": -0.02995364015754709
+    },
+    {
+      "index": 1323,
+      "time_from_impact_s": 4.635984245293656e-05
+    }
+  ],
+  "engines": {
+    "mujoco": {
+      "viewer": "mujoco.Renderer, offscreen EGL",
+      "environment": "Shared Linux environment",
+      "libraries": {
+        "python": "3.12.16",
+        "mujoco": "3.17.0",
+        "drake": "1.58.0",
+        "pin": "4.1.0",
+        "meshcat": "0.3.2",
+        "playwright": "1.66.1",
+        "numpy": "2.5.5"
+      },
+      "bundle_sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+      "max_coordinate_error_vs_reference_rad": 0.0,
+      "stills": [
+        {
+          "file": "r11_mujoco_face_on_1253.png",
+          "sha256": "27503ffc48a5e03669f8a1f6c338ed7bffe76595ff48b42c7311b8fc1124f503",
+          "index": 1253,
+          "deflection_m": [
+            0.09192838181467175,
+            -0.030760336402764425,
+            -0.18376705541579963
+          ],
+          "shaft_q_rad": [
+            -0.13106398931114824,
+            -0.06494457997979723,
+            -0.10298065916239552,
+            -0.050977346695387844,
+            -0.0720366082996661,
+            -0.035780619254298325,
+            -0.03153077973472668,
+            -0.015792980910351778
+          ]
+        },
+        {
+          "file": "r11_mujoco_face_on_1293.png",
+          "sha256": "be65314013bda5addbc9ff6779dd4e61a68d93081804b0abd8fd8cf18236ec53",
+          "index": 1293,
+          "deflection_m": [
+            -0.05291685426419819,
+            -0.019600077509760314,
+            -0.15864629718725445
+          ],
+          "shaft_q_rad": [
+            -0.12717120970497808,
+            0.04095541358094308,
+            -0.07935995762811092,
+            0.026602702920415205,
+            -0.045008503408002776,
+            0.01625015603488807,
+            -0.017245605483088323,
+            0.008566257593066093
+          ]
+        },
+        {
+          "file": "r11_mujoco_face_on_1323.png",
+          "sha256": "248e692fc7de70d2ca508f0b555f69f8dddc00b3162fe2ef926f5b685f2f29b0",
+          "index": 1323,
+          "deflection_m": [
+            0.06175435436965412,
+            -0.0033235965625205924,
+            0.033948417345368166
+          ],
+          "shaft_q_rad": [
+            0.027188380071587963,
+            -0.0540334102461686,
+            0.0161898627780023,
+            -0.02844995454428648,
+            0.009513146935867472,
+            -0.011754332313515995,
+            0.0057920703311689315,
+            0.0005461039272155145
+          ]
+        }
+      ]
+    },
+    "drake": {
+      "viewer": "Drake MeshCat, captured in headless Chromium",
+      "environment": "Shared Linux environment; playwright added from a scratch directory",
+      "libraries": {
+        "python": "3.12.16",
+        "mujoco": "3.17.0",
+        "drake": "1.58.0",
+        "pin": "4.1.0",
+        "meshcat": "0.3.2",
+        "playwright": "1.66.1",
+        "numpy": "2.5.5"
+      },
+      "bundle_sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+      "max_coordinate_error_vs_reference_rad": 1.6865042945513053e-08,
+      "stills": [
+        {
+          "file": "r11_drake_face_on_1253.png",
+          "sha256": "83e320540f101c09538d2ba50ede34c460d5e6ca8fb418739910a246f28bef36",
+          "index": 1253,
+          "deflection_m": [
+            0.09192838181342203,
+            -0.030760336402028784,
+            -0.1837670554143976
+          ],
+          "shaft_q_rad": [
+            -0.13106398931497482,
+            -0.06494457998043789,
+            -0.10298065915359537,
+            -0.05097734669247269,
+            -0.07203660830111708,
+            -0.03578061925396477,
+            -0.03153077973393054,
+            -0.01579298090971057
+          ]
+        },
+        {
+          "file": "r11_drake_face_on_1293.png",
+          "sha256": "f7c89b93444eaad18a1baf69cfc2e7a37894b2e3ff02c95cced75c2297f2db9d",
+          "index": 1293,
+          "deflection_m": [
+            -0.05291685426204478,
+            -0.019600077513893942,
+            -0.15864629720399917
+          ],
+          "shaft_q_rad": [
+            -0.12717120969954426,
+            0.040955413570329634,
+            -0.07935995766561253,
+            0.02660270293358507,
+            -0.04500850340855927,
+            0.016250156030522163,
+            -0.017245605487083333,
+            0.00856625759585935
+          ]
+        },
+        {
+          "file": "r11_drake_face_on_1323.png",
+          "sha256": "abe4b3e39f7c68eab1671602aadc5bd7f8b082e25fa9aebb3c6d03c609d2df69",
+          "index": 1323,
+          "deflection_m": [
+            0.06175435425363401,
+            -0.003323596550413562,
+            0.03394841729087177
+          ],
+          "shaft_q_rad": [
+            0.027188380023140953,
+            -0.05403341014298214,
+            0.016189862748707488,
+            -0.02844995449936079,
+            0.00951314693442021,
+            -0.011754332283419064,
+            0.005792070327521097,
+            0.0005461039357328734
+          ]
+        }
+      ]
+    },
+    "pinocchio": {
+      "viewer": "Pinocchio MeshcatVisualizer, captured in headless Chromium",
+      "environment": "Shared Linux environment; playwright added from a scratch directory",
+      "libraries": {
+        "python": "3.12.16",
+        "mujoco": "3.17.0",
+        "drake": "1.58.0",
+        "pin": "4.1.0",
+        "meshcat": "0.3.2",
+        "playwright": "1.66.1",
+        "numpy": "2.5.5"
+      },
+      "bundle_sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+      "max_coordinate_error_vs_reference_rad": 1.6843226563478808e-08,
+      "stills": [
+        {
+          "file": "r11_pinocchio_face_on_1253.png",
+          "sha256": "9d0312695fe8b454987dcc55190cc32c92cba17e7842c2bc6451419c0266b2ec",
+          "index": 1253,
+          "deflection_m": [
+            0.09192838181342099,
+            -0.03076033640202852,
+            -0.1837670554143964
+          ],
+          "shaft_q_rad": [
+            -0.1310639893149742,
+            -0.0649445799804373,
+            -0.10298065915359463,
+            -0.05097734669247207,
+            -0.07203660830111647,
+            -0.03578061925396429,
+            -0.03153077973393021,
+            -0.01579298090971052
+          ]
+        },
+        {
+          "file": "r11_pinocchio_face_on_1293.png",
+          "sha256": "872fd72f478ce642ff8728910b6d237fd216cd6e0387b279572773b6f8cc60f2",
+          "index": 1293,
+          "deflection_m": [
+            -0.05291685426204357,
+            -0.019600077513880033,
+            -0.15864629720393833
+          ],
+          "shaft_q_rad": [
+            -0.12717120969949974,
+            0.04095541357032808,
+            -0.07935995766557764,
+            0.02660270293358377,
+            -0.04500850340853612,
+            0.01625015603052223,
+            -0.01724560548707477,
+            0.008566257595863507
+          ]
+        },
+        {
+          "file": "r11_pinocchio_face_on_1323.png",
+          "sha256": "8bbbbfaaa766c5df35f775b234286b6ad22403df7df8d9decf243a39617d7aa1",
+          "index": 1323,
+          "deflection_m": [
+            0.06175435425369372,
+            -0.003323596550424449,
+            0.033948417291003855
+          ],
+          "shaft_q_rad": [
+            0.02718838002323618,
+            -0.05403341014302575,
+            0.01618986274877522,
+            -0.02844995449939,
+            0.009513146934470279,
+            -0.011754332283442703,
+            0.00579207032755595,
+            0.0005461039357157227
+          ]
+        }
+      ]
+    },
+    "opensim": {
+      "viewer": "OpenSim simbody-visualizer, captured with xwd under Xvfb",
+      "environment": "Shared Linux environment; the OpenSim 4.6 wheel added from a scratch directory (not available in CI)",
+      "libraries": {
+        "python": "3.12.16",
+        "mujoco": "3.17.0",
+        "drake": "1.58.0",
+        "pin": "4.1.0",
+        "opensim": "4.6",
+        "meshcat": "0.3.2",
+        "playwright": "1.66.1",
+        "numpy": "2.5.5"
+      },
+      "bundle_sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+      "max_coordinate_error_vs_reference_rad": 3.2026881147118047e-12,
+      "stills": [
+        {
+          "file": "r11_opensim_face_on_1253.png",
+          "sha256": "a78d6a0689fb73ec23e954714b9b0c432d07005e65048aa91575d3985203c071",
+          "index": 1253,
+          "deflection_m": [
+            0.09192838181467171,
+            -0.03076033640276376,
+            -0.18376705541579869
+          ],
+          "shaft_q_rad": [
+            -0.1310639893111477,
+            -0.06494457997979702,
+            -0.1029806591623948,
+            -0.050977346695387525,
+            -0.07203660829966535,
+            -0.03578061925429797,
+            -0.03153077973472622,
+            -0.01579298091035162
+          ]
+        },
+        {
+          "file": "r11_opensim_face_on_1293.png",
+          "sha256": "031dd9d70966a81c2fc2c8e1a2feec80dd65a313a4ed5b29a5b829492a7334e3",
+          "index": 1293,
+          "deflection_m": [
+            -0.05291685426420095,
+            -0.019600077509760887,
+            -0.15864629718725679
+          ],
+          "shaft_q_rad": [
+            -0.12717120970497944,
+            0.040955413580945,
+            -0.07935995762811202,
+            0.02660270292041653,
+            -0.0450085034080037,
+            0.016250156034888927,
+            -0.017245605483088896,
+            0.008566257593066532
+          ]
+        },
+        {
+          "file": "r11_opensim_face_on_1323.png",
+          "sha256": "da1031ba5d53fd882ce25b4bc2496e06cfb863b2e263ca0b7e1bc0a175cd9bc6",
+          "index": 1323,
+          "deflection_m": [
+            0.061754354369655144,
+            -0.0033235965625204944,
+            0.03394841734536645
+          ],
+          "shaft_q_rad": [
+            0.027188380071586866,
+            -0.05403341024616973,
+            0.016189862778001253,
+            -0.028449954544286945,
+            0.009513146935866636,
+            -0.01175433231351596,
+            0.005792070331168538,
+            0.0005461039272158282
+          ]
+        }
+      ]
+    },
+    "myosuite": {
+      "viewer": "MyoSuite MJRenderer, offscreen EGL",
+      "environment": "Scratch environment with MyoSuite 3.0.0 and MuJoCo 3.17.0 (not available in CI)",
+      "libraries": {
+        "python": "3.12.16",
+        "mujoco": "3.17.0",
+        "drake": "1.58.0",
+        "pin": "4.1.0",
+        "myosuite": "3.0.0",
+        "meshcat": "0.3.2",
+        "numpy": "2.5.5"
+      },
+      "bundle_sha256": "6ce795465c1931774322a7dfb5ea09d023e760ed6a7fc9a612a2529b600e483a",
+      "max_coordinate_error_vs_reference_rad": 0.0,
+      "stills": [
+        {
+          "file": "r11_myosuite_face_on_1253.png",
+          "sha256": "b058a1f3514768bc59dcc4ddfddfd2a04c298cb6fc44206223c58af6c4606041",
+          "index": 1253,
+          "deflection_m": [
+            0.09192838181467175,
+            -0.030760336402764425,
+            -0.18376705541579963
+          ],
+          "shaft_q_rad": [
+            -0.13106398931114824,
+            -0.06494457997979723,
+            -0.10298065916239552,
+            -0.050977346695387844,
+            -0.0720366082996661,
+            -0.035780619254298325,
+            -0.03153077973472668,
+            -0.015792980910351778
+          ]
+        },
+        {
+          "file": "r11_myosuite_face_on_1293.png",
+          "sha256": "1da09528edfff4d2ea6598412c8e0da776c9fa004a4899d2ca7af3898100f4a7",
+          "index": 1293,
+          "deflection_m": [
+            -0.05291685426419819,
+            -0.019600077509760314,
+            -0.15864629718725445
+          ],
+          "shaft_q_rad": [
+            -0.12717120970497808,
+            0.04095541358094308,
+            -0.07935995762811092,
+            0.026602702920415205,
+            -0.045008503408002776,
+            0.01625015603488807,
+            -0.017245605483088323,
+            0.008566257593066093
+          ]
+        },
+        {
+          "file": "r11_myosuite_face_on_1323.png",
+          "sha256": "b91de9dc2ac734df76c89352c262f8e03e7c29fc25a822cff65ded6a1f7878f5",
+          "index": 1323,
+          "deflection_m": [
+            0.06175435436965412,
+            -0.0033235965625205924,
+            0.033948417345368166
+          ],
+          "shaft_q_rad": [
+            0.027188380071587963,
+            -0.0540334102461686,
+            0.0161898627780023,
+            -0.02844995454428648,
+            0.009513146935867472,
+            -0.011754332313515995,
+            0.0057920703311689315,
+            0.0005461039272155145
+          ]
+        }
+      ]
+    }
+  }
+}
