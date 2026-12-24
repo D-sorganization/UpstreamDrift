@@ -596,6 +596,22 @@ ground model of the tip-to-tail render, which also welds both feet flat
 about 3.8 rad/s and 0.36 m/s at 1.2 s. An exact split under that weld is not
 evidence for the flat-foot assumption.
 
+Engine agreement and `drift + control = total` are self-consistency checks: a
+flipped closure drift, a dropped gyroscopic term, or grip-frame rows read as
+world-frame rows all pass them. `simulation_backends/analytic_weld_reference.py`
+is the independent reference (#15685): a club with a tilted inertia welded to a
+hub turning about a fixed horizontal axis, with the drift and control
+hand-on-club force and free torque in closed form from Newton-Euler
+(`I_yy alpha = tau + (rho x m g) . y`, centripetal force `m omega^2 rho_perp`,
+gyroscopic moment `omega^2 y x (I y)`), using no Jacobian, `Jdot v` or solver.
+`tests/unit/simulation_backends/test_analytic_weld_reference_15685.py` holds
+`drift_and_control_states` and `hand_wrench_split` to it within 1e-11 relative
+to the force/torque norm (measured 1.7e-12 N and N m at up to 11 rad/s) and
+shows each of the three errors missing
+it by more than 0.1. Limits: it is a 7-coordinate numpy mechanism, so it checks
+the split algebra, the `-lambda`-on-the-club sign and the grip-frame rotation,
+not an engine's `M`, `h`, `J_c` or `Jdot v` on the golfer model.
+
 Track S compares quantities derived from the snapshot: the rigid KKT
 acceleration and grip-wrench multiplier, kinetic energy, power, closure singular
 values (rank 6) and the closed-form grip-wrench envelope over a unit actuator

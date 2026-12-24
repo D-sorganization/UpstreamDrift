@@ -17,3 +17,7 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 ## Measured Prediction Loop
 
 `src/shared/python/prediction_validation/` (#17175, [ADR-0065](../../adr/0065-measured-prediction-loop-contract.md)) owns the headless contract for predicting the change in measurable outcomes under a declared intervention and scoring it against held-out measurements. `InterventionSpec` (`intervention.py`) declares the baseline and intervention conditions; `predict_intervention` (`prediction.py`) runs them through an injected `PredictionPlant` (`plant.py`) and returns a `PredictionReceipt` (`receipt.py`), which is `blocked` and carries no numbers when a requirement is unmet. `preregistration.py` pins the rules before held-out data is read, `split.py` builds seeded calibration and held-out plans and refuses leaks, and `scorecard.py` applies the gates and emits the tier decision. New what-if or prediction features must emit receipts through this package rather than inventing a parallel format. Engines and data sources are injected; do not import `src.engines` or `src.api` from it.
+
+## Closed-Form Weld Reference
+
+`src/shared/python/simulation_backends/analytic_weld_reference.py` (`TiltedClubOnHub`) is the independently derived Newton-Euler reference for the ZTCF/ZVCF hand-on-club split (#15685). Test-only software reference, not a golfer or club model.
