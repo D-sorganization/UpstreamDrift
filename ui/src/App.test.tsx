@@ -99,10 +99,10 @@ describe('App', () => {
   });
 
   it('renders the branded 404 page for unknown routes (#7430)', async () => {
-    window.history.pushState({}, '', '/tools/does-not-exist');
+    window.history.pushState({}, '', '/does-not-exist');
     render(<App />, { wrapper: createWrapper() });
     expect(screen.getByText('Page not found')).toBeInTheDocument();
-    expect(screen.getByText('/tools/does-not-exist')).toBeInTheDocument();
+    expect(screen.getByText('/does-not-exist')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /back to dashboard/i })).toBeInTheDocument();
   });
 

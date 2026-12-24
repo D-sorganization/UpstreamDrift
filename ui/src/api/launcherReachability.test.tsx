@@ -9,7 +9,7 @@
  */
 
 import { Suspense } from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { RoutedContent } from '../App';
@@ -108,6 +108,8 @@ describe('ORG-04: Launcher Reachability Acceptance Tests', () => {
         });
 
         it('navigating router to /tools/movement-optimizer renders 404 NotFoundPage', async () => {
+            // The generic /tools/:toolId page (#17283) asks the API, which has no such tool.
+            vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
             render(
                 <MemoryRouter initialEntries={['/tools/movement-optimizer']}>
                     <Suspense fallback={<div>Loading...</div>}>
@@ -120,6 +122,7 @@ describe('ORG-04: Launcher Reachability Acceptance Tests', () => {
                 expect(screen.getByText('Page not found')).toBeInTheDocument();
             });
             expect(screen.getByText('404')).toBeInTheDocument();
+            vi.unstubAllGlobals();
         });
     });
 
