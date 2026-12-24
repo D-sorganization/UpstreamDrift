@@ -44,6 +44,17 @@ def _dbc_str(field: str, value: object) -> str:
     return value
 
 
+def _dbc_rel_py(field: str, value: object) -> str:
+    path = _dbc_str(field, value)
+    if (
+        not path.endswith(".py")
+        or path.startswith(("/", "\\"))
+        or ".." in Path(path).parts
+    ):
+        raise ValueError(f"{field} must be a repo-relative .py path: {path!r}")
+    return path
+
+
 @dataclass(frozen=True)
 class AllowlistEntry:
     """One pinned ignore, keyed on code + stable context anchor."""
@@ -53,15 +64,9 @@ class AllowlistEntry:
     anchor_text: str
 
     def __post_init__(self) -> None:
-        file = _dbc_str("file", self.file)
+        _dbc_rel_py("file", self.file)
         code = _dbc_str("code", self.code)
         anchor = _dbc_str("anchor_text", self.anchor_text)
-        if (
-            not file.endswith(".py")
-            or file.startswith(("/", "\\"))
-            or ".." in Path(file).parts
-        ):
-            raise ValueError(f"file must be a repo-relative .py path: {file!r}")
         if _CODE_RE.fullmatch(code) is None:
             raise ValueError(f"code must be a mypy error code: {code!r}")
         if not anchor.strip() or "\n" in anchor or "\r" in anchor:
@@ -125,6 +130,17 @@ def validate_targets(
     """
     if isinstance(root, bool) or not isinstance(root, Path):
         raise TypeError(f"root must be Path, got {type(root).__name__}")
+    if isinstance(entries, bool) or not isinstance(entries, (list, tuple)):
+        raise TypeError(
+            f"entries must be list[AllowlistEntry], got {type(entries).__name__}"
+        )
+    if targets is not None:
+        if isinstance(targets, bool) or not isinstance(targets, (list, tuple)):
+            raise TypeError(
+                f"targets must be list[str] or None, got {type(targets).__name__}"
+            )
+        for rel in targets:
+            _dbc_rel_py("target", rel)
     problems: list[str] = []
     seen: set[tuple[str, str, str]] = set()
     by_file: dict[str, list[AllowlistEntry]] = {}
@@ -514,6 +530,42 @@ def test_empty_file_with_entry_reds(tmp_path: Path) -> None:
     _tree(tmp_path, "")
     problems = validate_targets(tmp_path, [_ENTRY_A])
     assert any("0 ignores" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "targets",
+    [
+        True,
+        "gate.py",
+        b"gate.py",
+        1.5,
+        float("nan"),
+        float("inf"),
+        3,
+        [True],
+        [1.5],
+        [float("nan")],
+        [""],
+        ["gate.txt"],
+        ["../gate.py"],
+        ["/gate.py"],
+    ],
+)
+def test_validate_targets_rejects_bad_targets_argument(
+    tmp_path: Path, targets: object
+) -> None:
+    _tree(tmp_path)
+    with pytest.raises((TypeError, ValueError)):
+        validate_targets(tmp_path, list(_ENTRIES), targets)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("entries", [True, "mod_a.py", 1.5, float("inf"), None])
+def test_validate_targets_rejects_bad_entries_argument(
+    tmp_path: Path, entries: object
+) -> None:
+    _tree(tmp_path)
+    with pytest.raises((TypeError, ValueError)):
+        validate_targets(tmp_path, entries)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
