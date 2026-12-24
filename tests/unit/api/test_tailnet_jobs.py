@@ -135,8 +135,9 @@ def test_submission_rechecks_login_after_reading_input(lost: object) -> None:
 
 
 @pytest.mark.parametrize("lost", [None, "bob", httpx.ReadTimeout("unavailable")])
-def test_artifact_requires_current_login_after_rendering(lost: object) -> None:
-    """Withhold even a prepared download if the requester lost access."""
+@pytest.mark.parametrize("suffix", ["", "/artifact"])
+def test_read_requires_current_login_after_rendering(lost: object, suffix: str) -> None:
+    """Withhold prepared progress and downloads if the requester lost access."""
     from starlette.responses import JSONResponse
 
     whois = Mock(return_value="alice")
@@ -144,19 +145,29 @@ def test_artifact_requires_current_login_after_rendering(lost: object) -> None:
 
     def revoke_on_render(response: JSONResponse, content: object) -> bytes:
         body = render(response, content)
-        if content == result:
+        if content == expected:
             whois.side_effect = [lost]
         return body
 
+    progress = {
+        "job_id": "job",
+        "input_digest": "private digest",
+        "status": "completed",
+        "progress_percent": 100,
+    }
     result = {"record": "private result"}
+    expected = result if suffix else progress
     with (
         _client(whois) as client,
-        patch("src.api.tailnet_jobs.jobs.get_job", return_value={"result": result}),
+        patch(
+            "src.api.tailnet_jobs.jobs.get_job",
+            return_value={**progress, "result": result},
+        ),
         patch.object(JSONResponse, "render", revoke_on_render),
     ):
-        response = client.get(ROOT + "/job/artifact", headers=_headers("alice"))
+        response = client.get(ROOT + "/job" + suffix, headers=_headers("alice"))
         assert response.status_code == 403
-        assert "private result" not in response.text
+        assert "private" not in response.text
         assert "content-disposition" not in response.headers
         assert response.headers["cache-control"] == "no-store"
 
