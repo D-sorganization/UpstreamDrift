@@ -16,7 +16,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from src.shared.python.core.process_safety import managed_popen
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.tools.async_action import AsyncActionBar, WorkerContext
-from .core import PATTERN_NAMES
+from .summary_display import summary_display
 from .preview import scale_previews
 from src.tools.shot_pattern_analysis.presets import CLUB_PRESETS, get_club_preset
 
@@ -529,56 +529,14 @@ class MainWidget(QtWidgets.QWidget):
         if self._closed:
             return
         output_dir = Path(result["output_dir"])
-        patterns = result["summary"]["patterns"]
-        config = result["summary"]["config"]
-        scoring = result["summary"].get("course_scoring") or result["summary"].get(
-            "approach_scoring", {}
-        )
-        scoring_available = scoring.get("status", "available") == "available"
-        self.summary_table.setRowCount(len(patterns))
-        columns = (
-            ("aimed_lateral_sd_m", "{:.2f} m"),
-            ("aimed_target_hit_fraction", "{:.1%}"),
-            ("aimed_target_rmse_m", "{:.2f} m"),
-            ("mean_carry_m", "{:.1f} m"),
-            ("mean_strokes_gained", "{:+.3f}"),
-        )
-        for row, name in enumerate(PATTERN_NAMES):
-            self.summary_table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
-            self.summary_table.setItem(
-                row,
-                1,
-                QtWidgets.QTableWidgetItem(f"{config['loft_deg']:.1f}°"),
-            )
-            stats = dict(patterns[name])
-            if scoring_available:
-                stats.update(scoring["patterns"][name])
-            for col, (field, template) in enumerate(columns, start=2):
-                value = (
-                    template.format(stats[field]) if field in stats else "Unavailable"
+        display = summary_display(result["summary"])
+        self.summary_table.setRowCount(len(display.rows))
+        for row, cells in enumerate(display.rows):
+            for column, text in enumerate(cells):
+                self.summary_table.setItem(
+                    row, column, QtWidgets.QTableWidgetItem(text)
                 )
-                self.summary_table.setItem(row, col, QtWidgets.QTableWidgetItem(value))
-        if scoring_available:
-            paired = scoring["paired_benefit_vs_straight"]
-            intervals = "; ".join(
-                f"{name}: {values['estimate']:+.3f} "
-                f"[{values['lower_95']:+.3f}, {values['upper_95']:+.3f}] strokes"
-                for name, values in paired.items()
-            )
-            scenario = scoring.get(
-                "scenario", "Historical Tour Course Scoring Hypothesis"
-            )
-            scoring_text = (
-                f"Model-Conditional Strokes Gained: {scenario}. It Is Not a "
-                f"Player-Score Prediction. Paired Difference vs. Straight (95% Monte "
-                f"Carlo Interval): {intervals}."
-            )
-        else:
-            scoring_text = (
-                "Model-Conditional Strokes Gained Is Unavailable for This Configuration: "
-                f"{scoring.get('reason', 'unsupported target geometry')}"
-            )
-        self.scoring_label.setText(scoring_text)
+        self.scoring_label.setText(display.scoring)
         for filename, label in self.figure_labels.items():
             path = output_dir / filename
             pixmap = QtGui.QPixmap(str(path))
