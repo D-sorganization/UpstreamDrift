@@ -13,12 +13,14 @@ environment, keeping the actual values private.
 | Variable | Required Value |
 | --- | --- |
 | `UPSTREAMDRIFT_TAILNET` | Exactly `1`. Other values start no listener. |
-| `UPSTREAMDRIFT_TAILNET_ORIGIN` | The canonical HTTPS origin used by the browser, without a path or trailing slash. |
-| `UPSTREAMDRIFT_TAILNET_LOGINS` | Comma-separated logins permitted to use the profile. |
+| `UPSTREAMDRIFT_TAILNET_ORIGIN` | The canonical HTTPS origin used by the browser, without a path, trailing slash or explicit default port. |
+| `UPSTREAMDRIFT_TAILNET_LOGINS` | Comma-separated ASCII logins. Matching ignores ASCII case. |
 
 Run `python -m src.api.tailnet_access`. Direct the private Serve proxy to
 the IPv4 loopback listener on port 8766. Leave proxy header rewriting off
 in the application server. Do not route Serve to the desktop API.
+If the port is occupied, startup fails without trying another port.
+The profile disables access logging and does not log denied requests.
 
 ## Access Boundary
 

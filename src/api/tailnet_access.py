@@ -55,12 +55,19 @@ def whois_login(host: str, port: int) -> str | None:
         return None
     profile = data.get("UserProfile") if isinstance(data, dict) else None
     login = profile.get("LoginName") if isinstance(profile, dict) else None
-    return login.strip() if isinstance(login, str) and login.strip() else None
+    if not isinstance(login, str) or not login.isascii():
+        return None
+    return login.strip() or None
 
 
 def verified_login_matches(verified: str | None, login: str) -> bool:
-    """Match Runner Dashboard's lowercase login rule at every delivery."""
-    return bool(login) and isinstance(verified, str) and verified.lower() == login
+    """Compare the daemon login with a canonical ASCII principal."""
+    return (
+        bool(login)
+        and isinstance(verified, str)
+        and verified.isascii()
+        and verified.lower() == login
+    )
 
 
 def _authority(origin: str) -> str:
@@ -75,7 +82,7 @@ def _authority(origin: str) -> str:
     authority = host if port in (None, 443) else f"{host}:{port}"
     if port == 0 or origin != f"https://{authority}":
         raise ValueError("A canonical HTTPS origin is required")
-    return parsed.netloc
+    return authority
 
 
 def _candidate(scope: Scope, origin: str, authority: str) -> str | None:
@@ -101,7 +108,7 @@ def _candidate(scope: Scope, origin: str, authority: str) -> str | None:
         return None
     if not any(device in network for network in _NETWORKS):
         return None
-    return logins[0].strip().lower()
+    return logins[0].strip().lower() if logins[0].isascii() else None
 
 
 def build_ingress(
@@ -109,6 +116,8 @@ def build_ingress(
 ) -> ASGIApp:
     """Require one allowlisted, daemon-confirmed principal per HTTP request."""
     authority = _authority(origin)
+    if not all(login.isascii() for login in logins):
+        raise ValueError("Tailnet logins must be ASCII")
     allowed = frozenset(s.strip().lower() for s in logins if s.strip())
     if not allowed:
         raise ValueError("At least one tailnet login is required")
