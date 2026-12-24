@@ -146,6 +146,11 @@ Targets of a hand live in `skinned_targets.py`.
   (#15278) it is 18 mm with `max_shift_m` 6 mm and `pair.palm_fold.offset_m`
   2 mm, which keeps both limits: trail open space median 8.73 to 8.06 mm. The
   evidence has a fifth view, `golfer` (`evidence_settings.json`).
+  The non-default `covered_square` seat was fitted with the earlier closing
+  (13, 8 and 8 mm); with the new one its lead thumb crown gap measured 6.4 mm
+  against `max_thumb_channel_gap_m` 2.5 mm. It therefore names its own
+  closing (`owner_trail_seats.covered_square.palm_closing`, #17112), built by
+  `seat_settings`; the default seat and its pair are unchanged.
 - A tighter grip with the fingertips under the lead thumb's pad is open.
   `squeeze.finger_depth_m` is not the lever: 3 mm moves the ring fingertip
   away, 3.3 mm puts skin 4 mm inside the grip, 4 mm puts finger bone inside
