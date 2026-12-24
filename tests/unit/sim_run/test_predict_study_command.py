@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import random
 import sys
@@ -729,8 +730,14 @@ def _mutate(document: Any, chooser: random.Random) -> Any:
 
 @pytest.mark.parametrize("name", _INPUTS)
 def test_mutated_documents_never_give_a_traceback(
-    sealed: Files, name: str, capsys: pytest.CaptureFixture[str]
+    sealed: Files,
+    name: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # A handler another test left on a closed stream makes ``logging`` print its
+    # own traceback on stderr; only the command's output is under test here.
+    monkeypatch.setattr(logging, "raiseExceptions", False)
     path = _target(sealed, name)
     original = path.read_text(encoding="utf-8")
     chooser = random.Random(f"mutate {name}")

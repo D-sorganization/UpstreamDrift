@@ -20,6 +20,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1200 | `src/launchers/cross_engine_dashboard.py` |
 | 1200 | `src/shared/python/motion_matching/execution/spec_builder.py` |
 | 1200 | `src/tools/shot_pattern_analysis/matched_lean_control.py` |
+| 1199 | `src/api/local_server.py` |
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
@@ -49,7 +50,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1176 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1175 | `src/tools/native_viewer_export/cli.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
-| 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
 | 1168 | `src/shared/python/shadow_tracker/ingestion.py` |
@@ -225,6 +225,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 846 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_render.m` |
 | 845 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |
 | 845 | `src/shared/python/motion_capture/markerless_publication_projection.py` |
+| 844 | `src/shared/python/prediction_validation/scoring.py` |
 | 842 | `src/engines/physics_engines/opensim/python/msk_lift_model.py` |
 | 842 | `src/engines/physics_engines/pinocchio/python/motion_matching/simulate.py` |
 | 842 | `src/shared/python/gui_pkg/help_content.py` |
@@ -261,6 +262,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 812 | `src/shared/python/motion_matching/club_only/ui_integration.py` |
 | 812 | `src/tools/starting_pose_matcher/live_view_controller.py` |
 | 811 | `src/engines/physics_engines/drake/python/src/pose_editor_tab.py` |
+| 811 | `src/shared/python/prediction_validation/scorecard.py` |
 | 811 | `src/tools/model_explorer/joint_manipulator.py` |
 | 810 | `src/shared/python/humanoid_character_builder/mesh/mesh_processor.py` |
 | 809 | `src/shared/python/model_generation/converters/urdf_parser.py` |
