@@ -195,8 +195,8 @@ export function Scene3D({
     >
       <Canvas
         camera={{ position: [3, 2, 3], fov: 50 }}
-        dpr={replay ? 1 : undefined}
         className="bg-gray-900 w-full h-full"
+        dpr={replay ? 1 : undefined}
         onClick={() => {
           // Deselect on clicking empty background
           if (selectedObject) {
@@ -340,8 +340,9 @@ export function Scene3D({
           </button>
         </div>
 
-        {/* Transform Gizmo Controls */}
-        {!replay && <div className="flex items-center gap-1">
+        {!replay && (
+        /* Transform Gizmo Controls */
+        <div className="flex items-center gap-1">
           <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
           <button
             onClick={() => setTransformMode('translate')}
@@ -370,7 +371,7 @@ export function Scene3D({
               Clear
             </button>
           )}
-        </div>}
+        </div>)}
       </div>
     </div>
   );
