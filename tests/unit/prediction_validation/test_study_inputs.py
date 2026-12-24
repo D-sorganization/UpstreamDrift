@@ -142,6 +142,28 @@ def test_a_visit_that_lost_too_many_shots_gives_no_degree_of_freedom() -> None:
         study_noise(PLAN, _without(tuple(every)), 2)
 
 
+@pytest.mark.parametrize("quantity", ["club_speed", "ball_speed"])
+@pytest.mark.parametrize("bad_value", [0.0, 1e6])
+def test_one_implausible_shot_cannot_inflate_the_noise_floor(
+    quantity: str, bad_value: float
+) -> None:
+    """One entered-as-zero (or wild) calibration shot must refuse, not loosen gates."""
+    wanted = set(REPEAT.shot_ids("ref", 0))
+    target = next(
+        m
+        for m in SHOTS_OF_CALIBRATION
+        if m.quantity == quantity and m.shot_id in wanted
+    )
+    corrupted = tuple(
+        replace(m, value=bad_value)
+        if m.shot_id == target.shot_id and m.quantity == quantity
+        else m
+        for m in SHOTS_OF_CALIBRATION
+    )
+    with pytest.raises(ContractError, match="implausible"):
+        study_noise(PLAN, corrupted, 2)
+
+
 def test_the_ratio_shows_drift_and_needs_two_blocks_of_a_golfer() -> None:
     quiet = study_noise(PLAN, SHOTS_OF_CALIBRATION, 2)["club_speed"]
     drift = {b.block_id: 3 * i * NOISE["club_speed"] for i, b in enumerate(PLAN.blocks)}
