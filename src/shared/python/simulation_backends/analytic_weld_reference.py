@@ -44,6 +44,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
 Array = NDArray[np.float64]
 
 __all__ = ["PartReference", "TiltedClubOnHub", "WeldReference"]
@@ -112,7 +114,7 @@ class TiltedClubOnHub:
     com_offset_m: Array = field(default_factory=lambda: np.array([0.5, 0.05, 0.0]))
     tilt_rotvec: Array = field(default_factory=lambda: np.array([0.6, 0.0, 0.25]))
     grip_frame_rotvec: Array = field(default_factory=lambda: np.array([0.3, -0.5, 0.8]))
-    gravity_m_s2: float = 9.81
+    gravity_m_s2: float = float(GRAVITY_M_S2)
 
     is_constrained = True
     nv = _NV
