@@ -111,3 +111,58 @@ def test_verify_does_not_mutate_digest():
     before = copy.deepcopy(digest)
     verify_digest(digest)
     assert digest == before
+
+
+@pytest.mark.parametrize("signal", ["S1", "S5"])
+def test_forged_threshold_is_detected(signal):
+    forged = generate_digest(
+        {
+            "snapshot_clock": iso(CLOCK),
+            "claims": [],
+            "prs": [],
+            ("claims" if signal == "S1" else "prs"): [
+                {
+                    "subject_id": "item:#1",
+                    "last_progress_at": iso(CLOCK - timedelta(hours=100)),
+                    "last_activity_at": iso(CLOCK - timedelta(hours=100)),
+                }
+            ],
+        }
+    )
+    row = next(r for r in forged["signals"] if r["subject_id"] == "item:#1")
+    assert row["state"] == "stagnant"
+    row["threshold_hours"] = 1000.0
+    row["state"] = "healthy"
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    problems = verify_digest(forged)
+    assert any(f"{signal}:item:#1" in p and "threshold_hours" in p for p in problems)
+
+
+@pytest.mark.parametrize("field", ["subject_id", "signal", "state"])
+def test_unhashable_row_field_is_reported_not_raised(field):
+    forged = genuine_digest()
+    forged["signals"][0][field] = ["forged"]
+    problems = verify_digest(forged)
+    assert any("row 0" in p and "string" in p for p in problems)
+
+
+@pytest.mark.parametrize("field", ["threshold_hours", "age_hours"])
+@pytest.mark.parametrize(
+    "huge", [10**400, 10**5000], ids=["float-overflow", "repr-limit"]
+)
+def test_oversized_number_is_reported_not_raised(field, huge):
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    row[field] = huge
+    assert any("issue:#1" in p and field in p for p in verify_digest(forged))
+
+
+def test_oversized_header_values_are_reported_not_raised():
+    forged = genuine_digest()
+    forged["schema_version"] = 10**5000
+    forged["summary"]["healthy"] = 10**5000
+    forged["generated_at"] = "0001-01-01T00:00:00+01:00"
+    problems = verify_digest(forged)
+    assert any("schema_version" in p for p in problems)
+    assert any("summary" in p for p in problems)
