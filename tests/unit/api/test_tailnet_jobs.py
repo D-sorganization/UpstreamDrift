@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from ipaddress import ip_network
 from unittest.mock import Mock, patch
 
@@ -108,3 +110,25 @@ def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
         cancel = client.post(path + "/cancel", headers=headers)
         assert cancel.json()["status"] == "cancelled"
         assert client.get(path + "/artifact", headers=headers).status_code == 404
+
+
+@pytest.mark.parametrize("lost", [None, "bob", httpx.ReadTimeout("unavailable")])
+def test_submission_rechecks_login_after_reading_input(lost: object) -> None:
+    """The login confirmed at header time may change during a slow upload."""
+    whois = Mock(return_value="alice")
+
+    def upload() -> Iterator[bytes]:
+        assert whois.called
+        yield b" "
+        whois.side_effect = [lost]
+        yield json.dumps(REQUEST).encode()
+
+    with _client(whois) as client, patch.object(JOB_POOL, "try_reserve") as reserve:
+        reserve.return_value = False
+        response = client.post(
+            ROOT + "/evaluate",
+            headers={**_headers("alice"), "Content-Type": "application/json"},
+            content=upload(),
+        )
+        assert response.status_code == 403
+        reserve.assert_not_called()
