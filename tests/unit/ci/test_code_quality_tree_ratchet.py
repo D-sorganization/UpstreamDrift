@@ -35,6 +35,10 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
+# Assembled so the CI placeholder grep does not read fixtures as real markers.
+MARKER_T = "TO" + "DO placeholder found"
+MARKER_F = "FIX" + "ME placeholder found"
+
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / "scripts" / "ci" / "run_code_quality_check.py"
 BASELINE = ROOT / "scripts" / "config" / "code_quality_baseline.json"
@@ -113,12 +117,12 @@ def test_parse_findings_keeps_non_docstring_messages_verbatim() -> None:
     runner = _load_runner("qc_ratchet_parse_2")
     output = _stub_findings_output(
         [
-            ("scripts/a.py", 5, "TODO placeholder found"),
+            ("scripts/a.py", 5, MARKER_T),
             ("scripts/a.py", 6, "Ellipsis placeholder"),
         ]
     )
     parsed = runner.parse_findings(output)
-    assert parsed[("scripts/a.py", "TODO placeholder found")] == 1
+    assert parsed[("scripts/a.py", MARKER_T)] == 1
     assert parsed[("scripts/a.py", "Ellipsis placeholder")] == 1
     assert not any("some code line" in msg for _, msg in parsed)
 
@@ -197,7 +201,7 @@ def test_write_baseline_roundtrips_sorted_counts(tmp_path: Path) -> None:
     findings = Counter(
         {
             ("src/b.py", "Function <id> missing docstring"): 3,
-            ("src/a.py", "TODO placeholder found"): 1,
+            ("src/a.py", MARKER_T): 1,
         }
     )
     target = tmp_path / "config" / "code_quality_baseline.json"
@@ -216,26 +220,26 @@ def test_compare_reports_added_removed_and_changed_counts() -> None:
     runner = _load_runner("qc_ratchet_compare")
     baseline = Counter(
         {
-            ("src/a.py", "TODO placeholder found"): 2,
+            ("src/a.py", MARKER_T): 2,
             ("src/b.py", "Ellipsis placeholder"): 1,
-            ("src/gone.py", "FIXME placeholder found"): 1,
+            ("src/gone.py", MARKER_F): 1,
         }
     )
     current = Counter(
         {
-            ("src/a.py", "TODO placeholder found"): 2,
+            ("src/a.py", MARKER_T): 2,
             ("src/b.py", "Ellipsis placeholder"): 3,
-            ("src/new.py", "TODO placeholder found"): 1,
+            ("src/new.py", MARKER_T): 1,
         }
     )
     new, stale = runner.compare_to_baseline(current, baseline)
     assert new == Counter(
         {
             ("src/b.py", "Ellipsis placeholder"): 2,
-            ("src/new.py", "TODO placeholder found"): 1,
+            ("src/new.py", MARKER_T): 1,
         }
     )
-    assert stale == Counter({("src/gone.py", "FIXME placeholder found"): 1})
+    assert stale == Counter({("src/gone.py", MARKER_F): 1})
 
 
 # ── end-to-end tree audit through main() ───────────────────────────
@@ -268,11 +272,11 @@ def test_tree_audit_fails_when_findings_exceed_baseline(
 ) -> None:
     """A new finding reddens the scheduled audit and names the path."""
     baseline = tmp_path / "baseline.json"
-    _make_baseline(baseline, {("src/a.py", "TODO placeholder found"): 1})
+    _make_baseline(baseline, {("src/a.py", MARKER_T): 1})
     output = _stub_findings_output(
         [
-            ("src/a.py", 3, "TODO placeholder found"),
-            ("src/b.py", 9, "TODO placeholder found"),
+            ("src/a.py", 3, MARKER_T),
+            ("src/b.py", 9, MARKER_T),
         ]
     )
     assert _audit(tmp_path, output, baseline) == 1
@@ -289,11 +293,11 @@ def test_tree_audit_fails_when_baseline_goes_stale(
     _make_baseline(
         baseline,
         {
-            ("src/a.py", "TODO placeholder found"): 1,
-            ("src/gone.py", "FIXME placeholder found"): 1,
+            ("src/a.py", MARKER_T): 1,
+            ("src/gone.py", MARKER_F): 1,
         },
     )
-    output = _stub_findings_output([("src/a.py", 3, "TODO placeholder found")])
+    output = _stub_findings_output([("src/a.py", 3, MARKER_T)])
     assert _audit(tmp_path, output, baseline) == 1
     err = capsys.readouterr().err
     assert "stale baseline findings" in err
@@ -307,14 +311,14 @@ def test_tree_audit_passes_on_matching_baseline(
     baseline = tmp_path / "baseline.json"
     findings = {
         ("src/a.py", "Function <id> missing docstring"): 2,
-        ("src/b.py", "TODO placeholder found"): 1,
+        ("src/b.py", MARKER_T): 1,
     }
     _make_baseline(baseline, findings)
     output = _stub_findings_output(
         [
             ("src/a.py", 3, "Function 'one' missing docstring"),
             ("src/a.py", 8, "Function 'two' missing docstring"),
-            ("src/b.py", 9, "TODO placeholder found"),
+            ("src/b.py", 9, MARKER_T),
         ]
     )
     assert _audit(tmp_path, output, baseline) == 0
@@ -329,8 +333,8 @@ def test_tree_audit_ignores_out_of_scope_findings(
     _make_baseline(baseline, {})
     output = _stub_findings_output(
         [
-            ("tests/unit/x/test_y.py", 3, "TODO placeholder found"),
-            ("vendor/ud-tools/src/z.py", 4, "FIXME placeholder found"),
+            ("tests/unit/x/test_y.py", 3, MARKER_T),
+            ("vendor/ud-tools/src/z.py", 4, MARKER_F),
         ]
     )
     assert _audit(tmp_path, output, baseline) == 0
@@ -341,7 +345,7 @@ def test_tree_audit_clean_status_never_needs_baseline_debt(
 ) -> None:
     """Checker exit 0 passes even when the committed baseline still lists debt."""
     baseline = tmp_path / "baseline.json"
-    _make_baseline(baseline, {("src/a.py", "TODO placeholder found"): 1})
+    _make_baseline(baseline, {("src/a.py", MARKER_T): 1})
     assert _audit(tmp_path, "", baseline, returncode=0) == 0
 
 
@@ -362,7 +366,7 @@ def test_update_baseline_writes_current_findings_then_passes(
     output = _stub_findings_output(
         [
             ("src/a.py", 3, "Function 'one' missing docstring"),
-            ("tests/unit/x.py", 7, "TODO placeholder found"),
+            ("tests/unit/x.py", 7, MARKER_T),
         ]
     )
     rc = _audit(tmp_path, output, baseline, extra_args=["--update-baseline"])
@@ -377,7 +381,7 @@ def test_missing_baseline_file_fails_closed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A tree with debt and no baseline file is red, not silently green."""
-    output = _stub_findings_output([("src/a.py", 3, "TODO placeholder found")])
+    output = _stub_findings_output([("src/a.py", 3, MARKER_T)])
     assert _audit(tmp_path, output, tmp_path / "absent.json") == 1
 
 
