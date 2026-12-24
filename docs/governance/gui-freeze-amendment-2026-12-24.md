@@ -21,16 +21,16 @@ requests, and bug and regression fixes only (see #15522).
 The owner directive of 2026-12-24 admits the slices of epic #17252 under the
 freeze, and nothing else. The freeze stays in force for all other GUI work.
 
-| Slice    | Work                                                                              | Freeze Status           |
-| -------- | --------------------------------------------------------------------------------- | ----------------------- |
-| B0       | This record and ADR-0066 (documents only)                                         | Admitted                |
-| B1       | Generated parity matrix: API, PyQt6 and web, as a CI artifact                     | Admitted, no GUI change |
-| B2 to B4 | Golden-output fixtures, then extraction with PyQt6 rewired to call the core       | Admitted, no new widget |
-| B5       | Schema and UI-hints contract in the API                                           | Admitted, no GUI change |
-| B6       | One generic schema-driven tool page in the React/Tauri client                     | Admitted by amendment   |
-| B7 to B8 | Shared viewers in the React/Tauri client, one per pull request                    | Admitted by amendment   |
-| B9       | Node-scoped services with allowlisted operations for MATLAB and Docker            | Admitted, owner open    |
-| B10      | Per-tool PyQt6 retirement checklist                                               | Admitted, checklist only |
+| Slice    | Work                                                                        | Freeze Status            |
+| -------- | --------------------------------------------------------------------------- | ------------------------ |
+| B0       | This record and ADR-0066 (documents only)                                   | Admitted                 |
+| B1       | Generated parity matrix: API, PyQt6 and web, as a CI artifact               | Admitted, no GUI change  |
+| B2 to B4 | Golden-output fixtures, then extraction with PyQt6 rewired to call the core | Admitted, no new widget  |
+| B5       | Schema and UI-hints contract in the API                                     | Admitted, no GUI change  |
+| B6       | One generic schema-driven tool page in the React/Tauri client               | Admitted by amendment    |
+| B7 to B8 | Shared viewers in the React/Tauri client, one per pull request              | Admitted by amendment    |
+| B9       | Node-scoped services with allowlisted operations for MATLAB and Docker      | Admitted, owner open     |
+| B10      | Per-tool PyQt6 retirement checklist                                         | Admitted, checklist only |
 
 B6, B7 and B8 add web client surfaces, which the freeze as it stood did not
 allow. They are the substance of this amendment. The other slices were already
