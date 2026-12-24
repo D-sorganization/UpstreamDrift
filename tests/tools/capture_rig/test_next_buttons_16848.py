@@ -21,6 +21,9 @@ from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.next_bar import NextBar  # noqa: E402
 from src.tools.capture_rig.preview import CameraState  # noqa: E402
 from src.tools.capture_rig.simple_panel import Mode, SimplePanel, Step  # noqa: E402
+from src.tools.capture_rig.simple_steps import (  # noqa: E402
+    load_simple_steps_settings,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
 
@@ -130,3 +133,41 @@ def test_a_next_button_needs_a_name_and_a_tip(
 ) -> None:
     with pytest.raises(PreconditionError):
         NextBar(label, tip)
+
+
+def test_connect_closes_when_the_preview_is_switched_off(
+    simple: SimplePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Switching the preview off reports only ``state_changed``."""
+    _report(simple, monkeypatch, LIVE)
+    preview = simple._rig.preview
+    monkeypatch.setattr(preview, "camera_states", lambda: {"cam_a": MISSING})
+    preview.state_changed.emit(False)
+    assert not simple.connect_next.button.isEnabled()
+
+
+def test_a_shared_angle_warns_but_does_not_hold_assign(simple: SimplePanel) -> None:
+    step = simple.assign_step
+    assert step is not None
+    step.set_cameras(["cam_a", "cam_b"])
+    for camera in ("cam_a", "cam_b"):
+        step.set_role(camera, "FO")
+    assert step.warning_text() != ""
+    assert step.next_bar.button.isEnabled()
+
+
+def test_assign_starts_closed(qtbot: QtBot) -> None:
+    step = simple_panel.AssignStep(load_simple_steps_settings())
+    qtbot.addWidget(step)
+    assert not step.next_bar.button.isEnabled()
+
+
+def test_only_an_open_button_stands_out(qtbot: QtBot) -> None:
+    bar = NextBar("Next: Calibrate", "Go on.")
+    qtbot.addWidget(bar)
+    bold = bar.button.styleSheet()
+    assert bold != ""
+    bar.wait_for("an angle")
+    assert bar.button.styleSheet() == ""
+    bar.wait_for(" ")
+    assert bar.button.styleSheet() == bold
