@@ -1,7 +1,9 @@
 # Measured Prediction Loop: User Guide
 
 Epic #17175. The calculations, with equations, are in the design-manual chapter
-[Measured Prediction Loop](../../manuals/upstreamdrift/chapters/71-prediction-validation.qmd).
+[Measured Prediction Loop](../../manuals/upstreamdrift/chapters/71-prediction-validation.qmd),
+whose source continues in
+[a second file](../../manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd).
 The contract is [ADR-0065](../adr/0065-measured-prediction-loop-contract.md) and
 progress is tracked in the
 [readiness index](../operations/prediction-validation-readiness-index.md).

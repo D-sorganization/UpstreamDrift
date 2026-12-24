@@ -582,7 +582,7 @@
       "title": "Grip-Driven Shaft Outcome Chain",
       "owner": "Refs #17175; MPL-5 #17180",
       "evidence_class": "provisional",
-      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "manual_chapter": "manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd",
       "implementation_paths": [
         "src/shared/python/prediction_validation/outcome_chain.py",
         "src/shared/python/prediction_validation/outcome_chain_stages.py"

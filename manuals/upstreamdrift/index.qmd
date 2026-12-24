@@ -146,3 +146,5 @@ UP-D8. No generated HTML, LaTeX, PDF, or DOCX artifact is approved.
 {{< include chapters/70-trunk-girdle-volume.qmd >}}
 
 {{< include chapters/71-prediction-validation.qmd >}}
+
+{{< include chapters/72-prediction-validation-studies-and-evidence.qmd >}}

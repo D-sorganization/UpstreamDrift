@@ -208,7 +208,7 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17188](https://github.com/D-sorganization/UpstreamDrift/issues/17188)
-- **Source:** `manuals/upstreamdrift/chapters/71-prediction-validation.qmd` · `manuals/upstreamdrift/calculation-registry.json` · `docs/prediction_validation/README.md`
+- **Source:** `manuals/upstreamdrift/chapters/71-prediction-validation.qmd` · `manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd` · `manuals/upstreamdrift/calculation-registry.json` · `docs/prediction_validation/README.md`
 - **Existing tests:** —
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188.

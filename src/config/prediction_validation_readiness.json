@@ -423,6 +423,7 @@
       "merge_shas": [],
       "implementation": [
         "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+        "manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd",
         "manuals/upstreamdrift/calculation-registry.json",
         "docs/prediction_validation/README.md"
       ],
