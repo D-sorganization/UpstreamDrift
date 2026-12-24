@@ -350,10 +350,21 @@ def main(argv: list[str] | None = None) -> int:
         findings.extend(current)
     for finding in findings:
         location = f":{finding.line}" if finding.line else ""
-        print(
-            f"{finding.path.as_posix()}{location}: {finding.kind}: {finding.actual!r} -> {finding.expected!r}"
+        message = (
+            f"{finding.path.as_posix()}{location}: {finding.kind}: "
+            f"{finding.actual!r} -> {finding.expected!r}"
         )
-    print(f"{len(paths)} document(s) checked; {len(findings)} violation(s).")
+        print(message, flush=True)
+        # Plain stdout never surfaces on a failed sub-check in the GitHub
+        # UI (PR #17199 was ejected with no visible reason), so also emit
+        # a workflow annotation naming the file, line and titles.
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        file_property = finding.path.as_posix().replace("%", "%25").replace(",", "%2C")
+        line_property = f",line={finding.line}" if finding.line else ""
+        print(f"::error file={file_property}{line_property}::{escaped}", flush=True)
+    print(
+        f"{len(paths)} document(s) checked; {len(findings)} violation(s).", flush=True
+    )
     return int(bool(findings))
 
 

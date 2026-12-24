@@ -10,6 +10,7 @@ from scripts.check_document_title_case import (
     changed_lines_for_path,
     expected_title,
     findings_for_text,
+    main,
 )
 
 pytestmark = pytest.mark.unit
@@ -42,6 +43,26 @@ def test_quarto_and_latex_structural_titles_are_checked() -> None:
         "A Guide to Drift",
         "Why Timing Matters",
     ]
+
+
+def test_main_names_each_offending_title_before_exiting_nonzero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # PR #17199 was ejected from the merge queue by this gate while the
+    # sub-check showed no output: plain stdout lines never surface there.
+    # Each violation must therefore also be emitted as a GitHub workflow
+    # ``::error`` annotation naming the file, line and offending title,
+    # before ``main`` returns its nonzero exit code.
+    (tmp_path / "bad.md").write_text("# a guide to drift\n", encoding="utf-8")
+
+    result = main(["--root", str(tmp_path), "bad.md"])
+
+    out = capsys.readouterr().out
+    assert result == 1
+    assert "bad.md:1" in out
+    assert "a guide to drift" in out
+    assert "A Guide to Drift" in out
+    assert "::error file=bad.md,line=1::" in out
 
 
 def test_zero_context_diff_parser_returns_only_added_line_numbers() -> None:
