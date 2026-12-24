@@ -302,6 +302,18 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "results- based hearsay",
         "abstract- something hearsay",
         "section- based hearsay",
+        "table -tennis notes",
+        "table - tennis notes",
+        "results - based hearsay",
+        "section - based hearsay",
+        "abstract - something hearsay",
+        "figure - of-speech notes",
+        "table -2tennis notes",
+        "table/ tennis notes",
+        "table /tennis notes",
+        "table / tennis notes",
+        "section / based hearsay",
+        "results /based hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -353,6 +365,18 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "results- based hearsay",
         "abstract- something hearsay",
         "section- based hearsay",
+        "table -tennis notes",
+        "table - tennis notes",
+        "results - based hearsay",
+        "section - based hearsay",
+        "abstract - something hearsay",
+        "figure - of-speech notes",
+        "table -2tennis notes",
+        "table/ tennis notes",
+        "table /tennis notes",
+        "table / tennis notes",
+        "section / based hearsay",
+        "results /based hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -414,6 +438,13 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
         "p. 4 table- tennis",
         "p. 4 table-- tennis",
         "p. 4 fig- ment",
+        "p. 4 table -tennis",
+        "p. 4 table - tennis",
+        "p. 4 table -2tennis",
+        "p. 4 fig - ment",
+        "p. 4 table/ tennis",
+        "p. 4 table /tennis",
+        "p. 4 table / tennis",
     ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(
@@ -436,7 +467,9 @@ def test_json_page_locator_slash_fig_abbreviation_is_accepted(
     assert report.blocks[0].has_page_level_locator is True
 
 
-@pytest.mark.parametrize("locator", ["Table-2, p. 4", "Table-2a, p. 4"])
+@pytest.mark.parametrize(
+    "locator", ["Table-2, p. 4", "Table-2a, p. 4", "Table -2, p. 4", "Table - 2, p. 4"]
+)
 def test_json_page_locator_digit_identifier_anchor_is_accepted(
     tmp_path: Path, locator: str
 ) -> None:

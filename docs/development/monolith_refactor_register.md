@@ -65,6 +65,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1146 | `src/engines/physics_engines/myosuite/python/myohand_bilateral_adapter.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/native_direct_model_replay.py` |
 | 1146 | `src/tools/model_explorer/model_loader_dialog.py` |
+| 1141 | `src/shared/python/spine/data_extraction_provenance.py` |
 | 1136 | `src/engines/feedback_native_execution.py` |
 | 1136 | `src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py` |
 | 1135 | `src/shared/python/force_overlay/glyphs.py` |
@@ -74,7 +75,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1128 | `src/tools/starting_pose_matcher/gui_main_widget.py` |
 | 1127 | `src/shared/python/swing_comparison/metrics.py` |
 | 1122 | `src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py` |
-| 1120 | `src/shared/python/spine/data_extraction_provenance.py` |
 | 1115 | `src/bunkershot3d/ball/qualification.py` |
 | 1113 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/functions/dataset_generator/PostProcessingModule.m` |
 | 1110 | `src/tools/shot_pattern_analysis/academic_plots.py` |

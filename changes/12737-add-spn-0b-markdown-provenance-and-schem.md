@@ -32,3 +32,9 @@ entry must be a non-empty object with non-empty keys. Tests now pin the
 `verified_from_primary` type guard and the `rows_in` escape and self-reference
 guards by matching their own refusals (previously covered only by later
 fallback checks).
+
+Spaced-compound slice: the shared compound-anchor tail now also rejects a
+dash or slash with whitespace before it (`table -tennis`, `table/ tennis`,
+`section / based hearsay`) on the JSON audit path, the page-locator path and
+the forged-record verifier, while spaced digit identifiers (`Table -2`,
+`Table - 2`) stay accepted. The monolith register row was regenerated.
