@@ -6,7 +6,7 @@ about a fixed axis; they never touch the KKT solver, the closure Jacobian or
 ``Jdot v``. A solver and a recorded fixture can share one error; this cannot.
 
 The mutation tests show the trap: a flipped closure drift, a dropped
-gyroscopic term and a world-frame closure each keep ``drift + control =
+gyroscopic term and grip-frame rows read as world-frame rows each keep ``drift + control =
 total`` to rounding and are caught only by the closed form.
 """
 
@@ -43,11 +43,11 @@ def case() -> TiltedClubOnHub:
     return TiltedClubOnHub()
 
 
-def _split(case, theta, omega, torque):
+def _split(case, theta, omega, torque, frame_at=None):
     q, v = case.state(theta, omega)
     return hand_wrench_split(
         case,
-        case.frame_at,
+        frame_at or case.frame_at,
         case.club_load,
         lambda _q: np.zeros(3),
         q,
@@ -97,15 +97,15 @@ def test_drift_is_centripetal_weight_and_gyroscopic(case) -> None:
     theta, omega = 0.0, 9.0
     ref = case.reference(theta, omega, 0.0)
     q, v = case.state(theta, omega)
-    force = hand_force_split(
-        case, case.frame_at, q, v, case.load(0.0)
-    ).drift_n[0]
+    force = hand_force_split(case, case.frame_at, q, v, case.load(0.0)).drift_n[0]
     np.testing.assert_allclose(force, ref.drift.force_n, atol=ATOL)
     radial = case.com_m(theta) * np.array([1.0, 0.0, 1.0])
     assert force @ radial < -0.5 * case.club_mass_kg * omega**2 * (radial @ radial)
     still = case.reference(np.pi / 2, 0.0, 0.0)  # club hangs straight down
     np.testing.assert_allclose(
-        still.drift.force_n, [0.0, 0.0, case.club_mass_kg * case.gravity_m_s2]
+        still.drift.force_n,
+        [0.0, 0.0, case.club_mass_kg * case.gravity_m_s2],
+        atol=1e-14,
     )
     # The off-axis weld moment grows with the square of the rate.
     slow, fast = (case.reference(0.3, w, 0.0).drift.torque_nm[[0, 2]] for w in (0, 9))
@@ -129,13 +129,21 @@ class _NoGyroscopicTerm(TiltedClubOnHub):
         return super().bias_forces(q, np.zeros_like(v))
 
 
-class _WorldFrameRows(TiltedClubOnHub):
-    def frame_at(self, q):
-        return np.eye(3), super().frame_at(q)[1]
+def _read_rows_as_world(q):
+    """A consumer that takes the grip-frame rows for world-frame rows."""
+    return np.eye(3), TiltedClubOnHub().frame_at(q)[1]
 
 
-@pytest.mark.parametrize("mutant", [_FlippedDrift, _NoGyroscopicTerm, _WorldFrameRows])
-def test_self_consistency_misses_what_the_closed_form_catches(mutant) -> None:
+@pytest.mark.parametrize(
+    ("mutant", "frame_at"),
+    [
+        (_FlippedDrift, None),
+        (_NoGyroscopicTerm, None),
+        (TiltedClubOnHub, _read_rows_as_world),
+    ],
+    ids=["flipped_drift", "no_gyroscopic_term", "rows_read_as_world"],
+)
+def test_self_consistency_misses_what_the_closed_form_catches(mutant, frame_at) -> None:
     """Each wrong model still sums exactly; only the reference sees the error."""
     wrong = mutant()
     theta, omega, torque = 0.7, -6.0, 4.0
@@ -144,7 +152,7 @@ def test_self_consistency_misses_what_the_closed_form_catches(mutant) -> None:
     _, lam = constrained_acceleration_at(wrong, q, v, wrong.load(torque))
     np.testing.assert_allclose(lam_d + lam_c, lam, atol=1e-11)
 
-    split = _split(wrong, theta, omega, torque)
+    split = _split(wrong, theta, omega, torque, frame_at)
     ref = TiltedClubOnHub().reference(theta, omega, torque)
     got = split.total("trail")
     miss = max(
