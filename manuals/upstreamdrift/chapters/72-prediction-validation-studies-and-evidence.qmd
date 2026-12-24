@@ -6,10 +6,10 @@ commands are in the runbook (see References).
 
 1. `seal_predictions` refuses an unsigned document. It seals nothing, and returns the
    reasons, while a finding on the plant's path is open or the ledger refuses the
-   plant, or when every quantity lacks the registered share of repeat blocks. It
-   checks the condition of every shaft against its bench record, calibrates each
-   golfer from the calibration shots and predicts every planned held-out target
-   before any held-out value is read.
+   plant, or when every quantity is blocked by the yield of its repeat blocks, by its
+   noise ceiling or by a feature that does not vary. It checks the condition of every
+   shaft against its bench record, calibrates each golfer from the calibration shots
+   and predicts every planned held-out target before any held-out value is read.
 2. `score_study` checks the seal and the unblinding log, writes an opening to the
    log, and only then calls the loader of the held-out data. It logs the reading and
    builds the scorecard.
@@ -43,7 +43,10 @@ same study's data was read before with other content. A seal made after a readin
 names the log, so scoring is refused if that log was removed or replaced. The
 software only adds entries to the log, by replacing the file; nothing protects the
 file against a person who edits or deletes it. A lock file beside the log lets one
-scoring change it at a time, for this log and the open-data one (`log_lock.py`). A
+scoring change it at a time, for this log and the open-data one (`log_lock.py`).
+Whoever replaces the log checks immediately before that the lock is still its own and
+otherwise leaves the log unchanged; a moment between check and replacement remains
+(`test_log_lock.py::test_a_writer_that_lost_its_lock_does_not_replace_the_log`). A
 lock left by a stopped command is not taken over: the error names the file, and a
 person deletes it.
 
@@ -68,6 +71,12 @@ of quantity $q$ and $a_r$, $b_r$ the shots of the two visits,
 $$\sigma_q^2 = \frac{1}{R} \sum_{r=1}^{R}
 \frac{D_{qr}^2}{1/a_r + 1/b_r}, \qquad \nu_q = R.$$
 
+**Noise ceiling.** With $R$ null changes the study's noise is
+$s_q = \sqrt{\sum_r D_{qr}^2 / R}$. If it is above `max_noise_sd` of the quantity,
+the quantity is blocked, with estimate and ceiling in the message, because every limit
+is a multiple of this noise. The draft holds no value
+(`test_noise_ceiling.py::test_a_quantity_above_its_ceiling_is_blocked_by_name`).
+
 What the shots of a block share cancels, as it does in a scored change, and drift
 inside a block counts as noise. The report also gives the ratio of a between-block
 estimate to this one, as a diagnostic that no gate uses.
@@ -77,7 +86,13 @@ written, so for each quantity at least `min_repeat_block_yield` (draft: 0.8) of 
 *planned* repeat blocks must give a null change. Below it the quantity is blocked,
 and if that holds for every quantity, nothing is sealed. The registered minimum of
 degrees of freedom applies as well. The report lists every planned repeat block that
-gave no null change, with its code and the recorded exclusion rule. Exclusions are
+gave no null change, with its code and the recorded exclusion rule. It also
+shows the null change of every repeat block with the shots excluded at each of its two
+visits; the null changes of a blocked quantity are not shown. It says in words how
+much of the measured changes the regression baseline explains: below 10 % it counts
+as nothing. That is information and not a gate
+(`test_noise_ceiling.py::test_the_report_counts_the_excluded_shots_of_each_visit`,
+`::test_the_strength_of_the_baseline_is_said_in_words`). Exclusions are
 meant to be decided from the status of the instrument alone; the software cannot
 check that they were.
 
@@ -178,6 +193,12 @@ Software verification only, in `tests/unit/prediction_validation/`:
 - `test_study_ranges.py`, `test_canonical.py` and `test_log_lock.py`: feature units
   and range, the yield of repeat blocks, the design-check limits, the ledger digest,
   rebuilt records and the lock on the logs.
+- `test_plausible_ranges.py`, `test_noise_ceiling.py` and `test_one_wrong_shot.py`:
+  the plausible ranges, the noise ceiling and one wrong shot.
+- Marked slow, `test_documented_noise_ceiling_evidence.py` (cost and effect of the
+  ceiling) and `test_misplaced_kinematics.py` (kinematics rows in the wrong place).
+- `tests/unit/sim_run/test_predict_study_noise.py`: the ranges and ceilings through
+  the study commands.
 - `test_sign_off.py` and `test_signer_names.py`: the signer check.
 - `tests/unit/sim_run/test_predict_study_authoring.py` and
   `test_predict_study_command.py`: the study commands, `verify` included.
@@ -215,7 +236,8 @@ has been scored.
 - The within-cluster correlation of the coverage band is registered or follows from
   shot counts; it is not estimated from the scored units.
 - The draft does not yet pin a split plan for the paired study. Paired scoring stays
-  blocked until the owner enters its digest and signs, and signs a study plan.
+  blocked until the owner enters its digest and seven noise ceilings and signs, and
+  signs a study plan.
 - The scorecard checks that records agree with each other and with the registered
   rules. It cannot detect the following:
   - records, kinematics as well as outcomes, that were invented consistently with
@@ -231,6 +253,9 @@ has been scored.
   - a seal built by hand, which skips the bench-record check;
   - code that was replaced in the process that computes the result;
   - a small error of scale in the kinematic features, such as 5 percent;
+  - a wrong value inside its plausible range that leaves the noise below the ceiling;
+  - kinematics or outcomes given to the wrong shot, visit, shaft or block;
+  - yards entered as metres, or a zero for an angle;
   - the true reason why a shot was excluded;
   - a scorecard or receipt file written by hand, which only `verify` answers.
 
@@ -279,6 +304,10 @@ python3 -m pytest \
   -m slow -q
 # Recompute the range limit of the kinematic features.
 python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py -m slow -q
+# Recompute the cost and effect of the noise ceiling and the misplaced kinematics.
+python3 -m pytest \
+  tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py \
+  tests/unit/prediction_validation/test_misplaced_kinematics.py -m slow -q
 # Recompute Coverage Evidence for the Calibration Rules.
 python3 -m pytest -m slow -n 4 --no-cov \
   tests/unit/prediction_validation/test_documented_calibration_evidence.py

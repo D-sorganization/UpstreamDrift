@@ -65,14 +65,16 @@
         "src/config/prediction_validation_preregistration.json",
         "schemas/prediction-preregistration-v1.json",
         "src/sim_run/predict_preregistration_command.py",
-        "src/shared/python/prediction_validation/signer_names.py"
+        "src/shared/python/prediction_validation/signer_names.py",
+        "src/shared/python/prediction_validation/plausible_values.py"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_preregistration.py",
         "tests/unit/prediction_validation/test_sign_off.py",
         "tests/unit/prediction_validation/test_split.py",
         "tests/unit/prediction_validation/test_repeatability.py",
-        "tests/unit/prediction_validation/test_signer_names.py"
+        "tests/unit/prediction_validation/test_signer_names.py",
+        "tests/unit/prediction_validation/test_plausible_ranges.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -345,7 +347,8 @@
         "src/shared/python/prediction_validation/study_noise.py",
         "src/shared/python/prediction_validation/bench_conditions.py",
         "src/shared/python/prediction_validation/canonical.py",
-        "src/shared/python/prediction_validation/log_lock.py"
+        "src/shared/python/prediction_validation/log_lock.py",
+        "src/shared/python/prediction_validation/noise_basis.py"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_paired_study.py",
@@ -358,7 +361,11 @@
         "tests/unit/prediction_validation/test_null_change_noise.py",
         "tests/unit/prediction_validation/test_canonical.py",
         "tests/unit/prediction_validation/test_log_lock.py",
-        "tests/unit/prediction_validation/test_study_ranges.py"
+        "tests/unit/prediction_validation/test_study_ranges.py",
+        "tests/unit/prediction_validation/test_noise_ceiling.py",
+        "tests/unit/prediction_validation/test_one_wrong_shot.py",
+        "tests/unit/prediction_validation/test_misplaced_kinematics.py",
+        "tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -387,7 +394,8 @@
         "tests/unit/sim_run/test_predict_command.py",
         "tests/unit/api/test_routes_prediction.py",
         "tests/unit/sim_run/test_predict_study_command.py",
-        "tests/unit/sim_run/test_predict_study_authoring.py"
+        "tests/unit/sim_run/test_predict_study_authoring.py",
+        "tests/unit/sim_run/test_predict_study_noise.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",

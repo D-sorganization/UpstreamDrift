@@ -21,7 +21,8 @@ All of these are required:
 2. A measured shaft bench record for every shaft (DV-17186; see the
    [bench record guide](shaft_bench_record.md)).
 3. A pre-registration signed by the repository owner, with the split digest of the
-   study plan entered before signing (`ud-sim predict study pin-split`). See
+   study plan and a noise ceiling for every quantity entered before signing
+   (`ud-sim predict study pin-split`). See
    [the user guide](README.md#what-only-the-owner-can-do).
 4. A study plan signed by the owner that carries the body digest of that signed
    pre-registration. It fixes the shafts and their bench record digests, the
@@ -47,6 +48,10 @@ The commands that check, sign, seal and score are in the
   pelvis-thorax separation in rad, downswing duration in s). Every value is typed in
   its registered unit.
 - **Exclusions from instrument status only.** See [Exclusions](#exclusions).
+- **The noise ceiling of every quantity**, from pilot repeat blocks, or from the
+  instrument's stated repeatability together with the golfer's own spread; see the
+  [runbook](paired_study_runbook.md#noise-ceilings). Pilot blocks are not reused.
+- **The plausible ranges**: wide enough for everything this golfer can do.
 - **All seven registered quantities must pass** under the draft's promotion rule.
   An instrument channel declared `derived` (often carry distance) is never scored.
   Promotion is then impossible unless the quantity is removed from the
@@ -112,7 +117,9 @@ both visits, measured by the same instrument in one epoch, gives one degree of
 freedom.
 
 - Plan spare repeat blocks. In a study with exactly the minimum, one lost visit
-  stops the seal.
+  stops the seal. `plan-draft` prints how many may be lost:
+  0 of 12, 3 of 15, 4 of 24
+  (`test_study_drafting.py::test_the_spare_repeat_blocks_respect_the_registered_yield`).
 - Space the two reference visits like the visits of a scored block.
 - Use the orders reference-reference-other, other-reference-reference and
   reference-other-reference equally often.
@@ -129,7 +136,7 @@ repeat blocks must give a null change (for example 12 of 15). Below that the qua
 and gets no number, and if that holds for every quantity, nothing is sealed. The 12
 degrees of freedom are needed as well. The limit exists because the calibration values
 are known when exclusions are written. It does not remove the effect of a choice made
-inside it (see the
+inside it; the noise ceiling limits that effect (see the
 [user guide](README.md#paired-study-rules)).
 
 ## Planning the Shot Count
@@ -221,8 +228,8 @@ that cannot be compared is published with one code: `status_not_usable`,
 **Decide every exclusion from the status of the instrument alone**, at collection
 time and before anyone looks at a value. The software cannot check that this was done:
 the values exist when the data manifest is written, and it cannot tell why a shot was
-excluded. The report lists the excluded pairs and the repeat blocks without a null
-change.
+excluded. The report lists the excluded pairs, the repeat blocks without a null
+change and the shots excluded at each visit of each repeat block.
 
 Exclusions come only from the signed plan, the receipts and the sealed data
 manifest. A visit that was not measured in its planned epoch (`relocated_visits`)
@@ -231,13 +238,17 @@ if the manifest states them. An undeclared one, or a duplicate record, is an err
 
 ## After Collection
 
-1. Write the data manifest from the completed `collection-log.csv` and the raw
+1. A second person compares every row of `collection-log.csv` with the notes of the
+   session, without opening an export of a scored block. Then write the data manifest
+   from the completed `collection-log.csv` and the raw
    exports (`data-manifest`).
-2. Fill `calibration-shots.csv`, and read no held-out value.
+2. Fill `calibration-shots.csv`, and read no held-out value. The second person
+   compares every filled row with the log and the export.
 3. Seal (`seal`): check each shaft's condition against its bench record, calibrate on
    calibration shots only and predict every planned held-out shaft. Send the manifest
    digest to someone else.
-4. Only now fill `held-out-shots.csv`.
+4. Only now fill `held-out-shots.csv`. The second person compares every filled row
+   with the log and the export.
 5. Score (`score`): the change of each held-out shaft against the reference shaft
    within each block. An opening is written to the unblinding log before the held-out
    data is loaded.
@@ -253,12 +264,16 @@ one seal directory per study and do not delete its unblinding log.
 
 A held-out visit whose mean kinematics lie more than 8 (draft) standard deviations of
 the golfer's calibration shots from their mean has no regression baseline, and the
-quantity is blocked.
+quantity is blocked. Mean and standard deviation leave out shots further than 5 robust
+standard deviations (1.4826 times the median absolute deviation) from the median of
+their shaft, so that one wild calibration value cannot widen the limit
+(`test_noise_ceiling.py::test_one_wild_calibration_shot_does_not_widen_the_spread`).
 
 The software refuses a held-out record in calibration. It cannot detect a shot that
-was relabelled before loading, records that were invented consistently, data opened
-outside the tool, a deleted log with a new seal, or a study sealed again in a new
-directory. So the role of every shot is fixed by the collection log.
+was relabelled before loading, values given to the wrong shot, visit, shaft or block,
+records that were invented consistently, data opened outside the tool, a deleted log
+with a new seal, or a study sealed again in a new directory. So the role of every
+shot is fixed by the collection log.
 
 ## What This Study Cannot Show
 

@@ -42,21 +42,22 @@ for every option.
 The `study` commands run on the command line only. In the order of a study, under
 `ud-sim predict study`:
 
-| Command         | Purpose                                                              |
-| --------------- | -------------------------------------------------------------------- |
-| `bench-sheet`   | Write an empty bench record sheet of one shaft                       |
-| `bench-record`  | Write a bench record from a filled sheet                             |
-| `plan-draft`    | Write an unsigned study plan from a short description                |
-| `pin-split`     | Write an unsigned pre-registration copy that pins the plan's split   |
-| `plan-sign`     | Write a signed copy of a study plan (repository owner only)          |
-| `plan-status`   | Show whether a study plan is well formed, signed and pinned          |
-| `shot-files`    | Write the empty collection log and shot files                        |
-| `conditions`    | Write the conditions of every shaft from its bench record            |
-| `fit-settings`  | Write the start values and bounds of the calibration fit             |
-| `data-manifest` | Write the data manifest from the collection log and the raw exports  |
-| `seal`          | Predict every held-out shaft and seal the predictions                |
-| `score`         | Verify the seal, then read the held-out data and score it            |
-| `verify`        | Compute a stored scorecard again from the study files; write nothing |
+| Command         | Purpose                                                                              |
+| --------------- | ------------------------------------------------------------------------------------ |
+| `bench-sheet`   | Write an empty bench record sheet of one shaft                                       |
+| `bench-record`  | Write a bench record from a filled sheet                                             |
+| `plan-draft`    | Write an unsigned study plan from a short description                                |
+| `noise-floor`   | Print the noise of the repeat blocks of a pilot calibration file; write nothing      |
+| `pin-split`     | Write an unsigned pre-registration copy with the plan's split and the noise ceilings |
+| `plan-sign`     | Write a signed copy of a study plan (repository owner only)                          |
+| `plan-status`   | Show whether a study plan is well formed, signed and pinned                          |
+| `shot-files`    | Write the empty collection log and shot files                                        |
+| `conditions`    | Write the conditions of every shaft from its bench record                            |
+| `fit-settings`  | Write the start values and bounds of the calibration fit                             |
+| `data-manifest` | Write the data manifest from the collection log and the raw exports                  |
+| `seal`          | Predict every held-out shaft and seal the predictions                                |
+| `score`         | Verify the seal, then read the held-out data and score it                            |
+| `verify`        | Compute a stored scorecard again from the study files; write nothing                 |
 
 The pre-registration itself is signed with `ud-sim predict preregistration sign`.
 The [paired study runbook](paired_study_runbook.md) gives the order, the inputs, the
@@ -244,22 +245,34 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   feature, and study records state it too. Records in another unit are refused by
   feature name. A fill-in shot file names the unit in its column names. The software
   cannot tell whether the numbers really are in that unit.
+- **Plausible ranges.** Every value of a shot must lie in the range registered for
+  its quantity or feature. One that does not is refused with file, shot, value and
+  range.
 - **Range limit.** A visit whose mean kinematics lie further than
-  `max_feature_distance` standard deviations of the golfer's calibration shots from
-  their mean has no regression baseline, and the quantity is blocked. This finds a
-  large slip, such as miles per hour read as metres per second or zeros, while the
-  feature varies little from shot to shot. A scale error of 5 percent is not found
+  `max_feature_distance` standard deviations of the golfer's calibration shots
+  (wild calibration shots do not count in it) from their mean has no regression
+  baseline, and the quantity is blocked. This finds a
+  large slip, such as miles per hour read as metres per second, while the feature
+  varies little from shot to shot; zeros and most such values are now refused by the
+  plausible range first. A scale error of 5 percent is not found
   (`tests/unit/prediction_validation/test_study_ranges.py`).
 - **Repeat-block yield.** For each quantity at least `min_repeat_block_yield` of the
   planned repeat blocks must give a null change. Below that the quantity is blocked,
   and if that holds for every quantity, `seal` stops. The report lists every lost
   repeat block with its code and recorded rule.
+- **Noise ceiling.** The noise of a quantity may not exceed `max_noise_sd`; above it
+  the quantity is blocked. The report shows the null change of every repeat block and
+  the shots each visit lost.
 - **Choice inside the yield.** Keeping only the noisiest 12 of 15 planned repeat
   blocks makes the noise 1.11 times too large, and a model that is off by 1.5
   standard deviations of a measured change then passes the accuracy and coverage
   gates in 56.3 percent of simulated studies instead of 36.3 percent
   (`test_what_leaving_out_calm_repeat_blocks_can_do` in
   `tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py`).
+  Leaving out the two spare shots of every visit by their values makes the noise 2.04
+  times too large and loses no block. A ceiling of 1.25 or 1.5 times the true noise
+  blocks every such study, one of 2 times 57.0 percent with 12 repeat blocks
+  (`test_documented_noise_ceiling_evidence.py`).
 - **Blocked quantities.** A blocked quantity has no number at all. The others are
   scored, the overall verdict is `failed`, and under `all_quantities` nothing is
   promoted. If every quantity is blocked, the scorecard is `blocked`.
@@ -273,13 +286,15 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   part of the digest.
 - **Lock on the logs.** One command at a time changes an unblinding log or an
   open-data reading log. A `*.lock` file left by a stopped command is deleted by a
-  person; the runbook says when.
+  person; the runbook says when. A command whose lock was deleted stops
+  without changing the log.
 
 ## What Only the Owner Can Do
 
 The pre-registration
 (`src/config/prediction_validation_preregistration.json`) is an unsigned draft.
-Its values are proposals. No agent may sign it.
+Its values are proposals. The noise ceilings are left open, and the document cannot
+be signed before you enter them. No agent may sign it.
 
 **Check before signing:**
 
@@ -293,30 +308,36 @@ Its values are proposals. No agent may sign it.
    `doubled_prediction`.
 4. The minimum units and clusters for each rung, and the paired study minimums
    (12 degrees of freedom of the noise from repeat blocks, 10 scored shots per shaft
-   visit). A repeat block is a calibration block with two visits to the reference
-   shaft.
+   visit), and the noise ceiling of every quantity (`null` in the draft; see
+   [Noise Ceilings](paired_study_runbook.md#noise-ceilings)). A repeat block is a
+   calibration block with two visits to the reference shaft.
 5. The split rules. The paired study holds out whole shafts, and its
    `split_digest` is empty. `ud-sim predict study pin-split` writes an unsigned copy
-   with the digest of the study plan's split; sign that copy.
+   with the digest of the study plan's split and your noise ceilings
+   (`--max-noise-sd`); sign that copy.
 6. The five exclusion rules.
+7. The plausible range of every quantity and feature.
 
 ### Decisions to Take at Signing
 
-Every value below is a proposal in an unsigned draft.
+Every value below is a proposal in an unsigned draft, except the noise ceilings, which
+have none.
 
-| Decision                             | Draft Value                                             | What to Weigh                                                             |
-| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Promotion rule and test family       | `all_quantities` with `bonferroni_across_quantities`    | Three combinations are accepted; see below                                |
-| Degrees of freedom of the noise      | At least 12                                             | 24 raises the highest pass rate, and needs twice the repeat blocks        |
-| Quantities to register               | The seven above                                         | A quantity whose true change is near zero cannot pass                     |
-| Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one |
-| No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                |
-| Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                  |
-| Units of the kinematic features      | m/s, m/s, rad, s (in the order of the features)         | Every study file must be in these units                                   |
-| Yield of the repeat blocks           | At least 0.8 of those planned                           | With 15 planned, three may be lost                                        |
-| Range limit of the features          | 8 standard deviations of the calibration shots          | Justified on generated data only                                          |
-| Probe distance of the design check   | At least 2 standard deviations                          | Looser fit settings are refused                                           |
-| Tolerance of the design check        | At most 0.25                                            | Derived on the manufactured plant only                                    |
+| Decision                             | Draft Value                                             | What to Weigh                                                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Promotion rule and test family       | `all_quantities` with `bonferroni_across_quantities`    | Three combinations are accepted; see below                                                                                                                                                       |
+| Degrees of freedom of the noise      | At least 12                                             | 24 raises the highest pass rate, and needs twice the repeat blocks                                                                                                                               |
+| Quantities to register               | The seven above                                         | A quantity whose true change is near zero cannot pass                                                                                                                                            |
+| Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one                                                                                                                        |
+| No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                                                                                                                                       |
+| Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                                                                                                                                         |
+| Units of the kinematic features      | m/s, m/s, rad, s (in the order of the features)         | Every study file must be in these units                                                                                                                                                          |
+| Yield of the repeat blocks           | At least 0.8 of those planned                           | With 15 planned, three may be lost; with 24, four                                                                                                                                                |
+| Range limit of the features          | 8 standard deviations of the calibration shots          | Justified on generated data only                                                                                                                                                                 |
+| Probe distance of the design check   | At least 2 standard deviations                          | Looser fit settings are refused                                                                                                                                                                  |
+| Tolerance of the design check        | At most 0.25                                            | Derived on the manufactured plant only                                                                                                                                                           |
+| Noise ceiling per quantity           | None; must be entered                                   | 1.25 times the true noise blocks an honest quantity in 9.5 % of studies with 12 repeat blocks, 1.5 times in 0.8 %; 2 times stops only gross errors (`test_documented_noise_ceiling_evidence.py`) |
+| Plausible ranges                     | See the draft                                           | Too narrow can end a study, because a held-out value cannot be excluded after sealing                                                                                                            |
 
 The features are, in order, `peak_lead_hand_speed`, `lead_hand_speed_at_impact`,
 `peak_pelvis_thorax_separation` and `downswing_duration`. You also decide that a
@@ -394,13 +415,13 @@ Sign with your full name in plain Latin letters (accents and letters such as ø,
 ß are fine): at least two words, without a title such as Dr, with full stops only
 after initials, Jr, Sr or St. Write a name from another script in its Latin
 transliteration. A name is refused if a word names software, a role or an AI vendor,
-product or model, contains "bot" as a word or hyphenated part, or is a placeholder.
-Some such words are also people's names (Claude, Devin, Gemma, Mistral and others);
-write an initial instead, or change the list in `signer_names.py` by reviewed pull
-request. A signing date in the future is refused. The check stops a program that
-signs under its own or a careless name; it cannot tell a person from a program that
-types a person's name. The control that matters is that the owner reviews the signed
-file in a pull request.
+product or model, contains "bot" as a word or hyphenated part, or is a placeholder,
+and some names of jobs, places and things are refused as a whole. Some such words are
+also people's names (Claude, Devin, Gemma, Mistral and others); write an initial
+instead, or change the list in `signer_names.py` by reviewed pull request. A signing
+date in the future is refused. The check stops a program that signs under its own or
+a careless name; it cannot tell a person from a program that types a person's name.
+The control that matters is that the owner reviews the signed file in a pull request.
 
 ## Getting the Open Dataset
 
@@ -461,6 +482,9 @@ The software cannot detect:
   each other;
 - code that was replaced in the process that computes the result;
 - a small error of scale in the kinematic features, such as 5 percent;
+- a wrong value inside its plausible range that leaves the noise below the ceiling;
+- kinematics or outcomes given to the wrong shot, visit, shaft or block;
+- yards entered as metres, or a zero for an angle;
 - the true reason why a shot was excluded;
 - a scorecard file written by hand, which only `verify` answers;
 - a deleted unblinding log with a new seal, a study sealed again in a new

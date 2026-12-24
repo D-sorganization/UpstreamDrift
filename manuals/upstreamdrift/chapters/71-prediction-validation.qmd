@@ -228,8 +228,14 @@ A model must beat two baselines and one comparison derived from its own predicti
 - **No change:** the predicted change is zero.
 - **Kinematic regression:** ridge regression from swing features to the outcome,
   fitted on calibration rows only. Features are standardised with the calibration
-  mean and population standard deviation, $z = (x - \bar x)/s_x$; a feature with
-  no spread is dropped. The intercept is $\bar y$ and is not penalised:
+  mean and population standard deviation, $z = (x - \bar x)/s_x$; a feature with no
+  spread is dropped; on the paired-study rung a registered feature without spread in
+  the calibration data, or with one single value in all held-out shots of a golfer,
+  blocks the quantity instead, by name; one value in the held-out shots blocks every
+  scored quantity
+  (`test_noise_ceiling.py::test_a_constant_calibration_column_leaves_no_baseline`,
+  `::test_a_constant_held_out_column_leaves_no_baseline`). The intercept is $\bar y$
+  and is not penalised:
 
 $$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
 + \lambda \lVert b \rVert^2,
@@ -260,12 +266,25 @@ the registered unit in its column names. The open-data rung refuses a registrati
 whose units differ from those of its feature extraction. A stated unit does not show
 that the numbers are in it.
 
+**Plausible ranges.** The pre-registration states the lowest and highest possible
+value of every scored quantity (`plausible_ranges`) and feature
+(`kinematic_regression.feature_ranges`). A calibration or held-out value outside is
+refused with file, shot, value and range; warm-up shots are not judged. The ranges
+find a zero, a value ten times too large and most values in another unit. They do not
+find a wrong value inside the range, a zero for one of the three angles, yards as
+metres, or miles per hour as metres per second below about 27 m/s of club speed,
+40 m/s of ball speed or 6.3 m/s of hand speed (`test_plausible_ranges.py`).
+
 **Range limit.** On the paired-study rung, the mean of each feature over each visit
 of a scored unit may lie at most `max_feature_distance` standard deviations (draft:
 8) from the mean of the golfer's calibration shots, both taken over all calibration
-shafts. Beyond that the regression was not fitted for such a swing, so the quantity
-is blocked, and the block, shaft and feature are named. Simulated studies with a
-feature that varies by about 1 % from shot to shot gave these results
+shafts. Mean and standard deviation leave out shots further than 5 robust standard
+deviations (1.4826 times the median absolute deviation) from the median of their
+shaft, so that one wild calibration value cannot widen the limit
+(`test_noise_ceiling.py::test_one_wild_calibration_shot_does_not_widen_the_spread`).
+Beyond that the regression was not fitted for such a swing, so the quantity is
+blocked, and the block, shaft and feature are named. Simulated studies with a feature
+that varies by about 1 % from shot to shot gave these results
 (`test_study_ranges.py::test_how_often_the_registered_distance_blocks_a_study`):
 
 - held-out values multiplied by 2.237 (miles per hour typed as metres per second),
@@ -275,6 +294,10 @@ feature that varies by about 1 % from shot to shot gave these results
   hand speed that follows the club speed;
 - values multiplied by 1.05 blocked none of 10 studies, so a small error of scale is
   not found.
+
+These results are for the distance rule alone. In a study file, zeros and most values
+in miles per hour are now refused by the plausible range before the distance is
+looked at.
 
 How large a slip must be to be found depends on how much the feature varies. Zeros
 are found at a shot-to-shot variation of 12 % and not at 13 %, and the factor 2.237
@@ -303,7 +326,10 @@ means with standard error $\mathrm{SE}_i = \sqrt{s_0^2/n_0 + s_1^2/n_1}$.
 The noise floor uses the repeatability $\sigma_q$ from the pre-registered
 threshold rule, never the variance of held-out shots. The scorecard computes
 $\sigma_q$ itself from calibration records that belong to the split plan's
-calibration set; only the synthetic rung may state a known noise. Sign agreement is reported
+calibration set; only the synthetic rung may state a known noise. On the
+paired-study rung the standard deviation of the null changes,
+$\sqrt{\sum_r D_{qr}^2/R}$, may not exceed the registered ceiling
+`paired_study.max_noise_sd`; above it the quantity is blocked. Sign agreement is reported
 but is not a gate; with no eligible unit it is not defined, and a predicted zero
 never agrees. Skill is not defined when the baseline error is zero.
 
@@ -390,16 +416,18 @@ of very wide intervals.
 
 **Blocked quantities.** On the paired-study rung a single quantity is blocked when
 fewer than the registered share of the planned repeat blocks gave a null change for
-it (see Paired-Study Scoring), or when a kinematic feature of a visit it needs is
-out of range (see Baselines). A blocked quantity has no number: no score, no
-interval and no noise. The other quantities are scored, the overall verdict is
-`failed`, and under `all_quantities` nothing is promoted. If every quantity is
-blocked, the scorecard is `blocked`.
+it, when its noise is above the registered ceiling (see Paired-Study Scoring), when a
+registered kinematic feature does not vary in the calibration or held-out data, or
+when a kinematic feature of a visit it needs is out of range (see Baselines). A
+blocked quantity has no number: no score, no interval and no noise. The other
+quantities are scored, the overall verdict is `failed`, and under `all_quantities`
+nothing is promoted. If every quantity is blocked, the scorecard is `blocked`.
 
 **Verdicts.** A quantity passes only if every gate passes. The scorecard is
 `blocked` (no quantities) if every quantity is blocked or anything forbids scoring:
 
-- an unsigned pre-registration outside the synthetic rung, or an open prerequisite;
+- an unsigned pre-registration outside the synthetic rung (a document with an
+  undecided noise ceiling cannot be signed), or an open prerequisite;
 - a split that is not the registered one, a split leak, a unit outside the held-out
   set, or a duplicate unit;
 - synthetic data on another rung, or measured data on the synthetic rung;
@@ -519,16 +547,47 @@ What the gates do not catch:
 - **Some overprediction.** At $\kappa = 1.5$ a model that predicts 1.25 times the
   true change passed more often (19.1 %) than a perfect one (12.9 %), with the
   divided confidence and 12 repeat blocks.
-- **A choice among repeat blocks.** The registered yield of repeat blocks (0.8)
-  limits, and does not stop, exclusions chosen with the calibration values in view.
-  Keeping only the noisiest 12 of 15 planned repeat blocks makes the noise 1.11 times
-  too large (root mean square). A model that is off by 1.5 standard deviations of a
-  measured change on both shafts then passes the accuracy and coverage gates in
-  56.3 % of simulated studies instead of 36.3 %; with 29 of 36 blocks it is 50.5 %
-  instead of 29.5 %
+- **A choice among shots or repeat blocks.** The registered yield (0.8) does not stop
+  exclusions chosen with the calibration values in view. Keeping only the noisiest 12
+  of 15 planned repeat blocks makes the noise 1.11 times too large (root mean
+  square), and a model that is off by 1.5 standard deviations of a measured change on
+  both shafts passes the accuracy and coverage gates in 56.3 % of simulated studies
+  instead of 36.3 %; with 29 of 36 blocks it is 50.5 % instead of 29.5 %
   (`test_documented_magnitude_and_noise_evidence.py::test_what_leaving_out_calm_repeat_blocks_can_do`).
+  Leaving out the two spare shots of every visit loses no block and does more: the
+  noise is 2.04 times too large, and models that are off by 1.5 and 2 pass in 100.0 %
+  and 99.8 % (12 blocks; 99.9 % at 2 with 24) if there is no ceiling
+  (`test_documented_noise_ceiling_evidence.py::test_what_two_chosen_spare_shots_per_visit_do`).
+  A ceiling of 1.25 or 1.5 times the true noise blocks every such study; one of 2
+  times blocks 57.0 % with 12 and 62.2 % with 24 repeat blocks, and the wrong models
+  pass in 42.9 and 42.8 % and in 37.8 and 37.8 %
+  (`test_documented_noise_ceiling_evidence.py::test_what_the_ceiling_does_to_that_choice`).
   The comparisons with the baselines and the doubled prediction do not use this
   noise.
+
+**What the noise ceiling costs and leaves.** The ceiling is given as a multiple of the
+true noise. All entries are percent of simulated studies, "any of seven" assumes
+independent quantities, and a wrong model is off by 1.5 or 2 standard deviations of a
+measured change on both shafts and is judged by the accuracy and coverage gates.
+
+| Repeat Blocks and Ceiling | One Honest Quantity Blocked | Any of Seven Blocked | Wrong by 1.5 Passes at Most | Wrong by 2 Passes at Most |
+| --- | --- | --- | --- | --- |
+| 12, 1.25 Times | 9.5 | 50.2 | 88.5 | 32.2 |
+| 12, 1.5 Times | 0.8 | 5.3 | 99.6 | 84.7 |
+| 12, 2 Times | 0.0 | 0.0 | 100.0 | 100.0 |
+| 24, 1.25 Times | 3.9 | 24.3 | 81.7 | 22.2 |
+| 24, 1.5 Times | 0.0 | 0.3 | 98.9 | 74.9 |
+| 24, 2 Times | 0.0 | 0.0 | 100.0 | 100.0 |
+
+: What the Noise Ceiling Costs and Leaves {#tbl-prediction-ceiling}
+
+The blocked shares come from
+`test_documented_noise_ceiling_evidence.py::test_how_often_the_ceiling_blocks_an_honest_quantity`.
+"At most" is the case in which the estimated noise is exactly at the ceiling
+(`::test_the_largest_pass_rate_of_a_wrong_model_under_the_ceiling`). With an honest
+noise estimate the models that are off by 1.5 and 2 pass in 38.8 and 9.3 % of studies
+with 12 repeat blocks and in 32.2 and 4.1 % with 24
+(`::test_the_pass_rate_of_a_wrong_model_with_honest_noise`).
 
 ## Evidence Rungs
 
@@ -549,23 +608,29 @@ derived comparison `doubled_prediction`, the test family
 `bonferroni_across_quantities`, noise from null changes inside repeat blocks with at
 least 12 degrees of freedom, and Student $t$ predictive intervals.
 
-**Pre-registration and pin.** The document fixes the scored quantities, interval
-level, baselines, split rule, threshold rule, gates, exclusions, per-rung sample
-sizes and the smallest accepted paired study. Its digest covers everything except
-the sign-off block. A signed document must pin that digest, so any later edit
-invalidates the signature. It is currently an unsigned draft whose values are
-proposals. Only the repository owner may sign it, with a full name in plain Latin
-letters, without a title. The signer check refuses a name that is not two or more
-words of letters, uses any letter other than a plain Latin one, contains a word
-naming software, a role or an AI vendor, product or model, or is a placeholder; it
-also refuses a signing date in the future. It is a guard against accidents, not proof
-of identity: it cannot tell a person from a program that types a person's name, so
-the signed file must be reviewed by the owner in a pull request.
+**Pre-registration and pin.** The document fixes the scored quantities, the
+plausible range of every value, the noise ceilings, the interval level, baselines,
+split rule, threshold rule, gates, exclusions, per-rung sample sizes and the
+smallest accepted paired study. Its digest covers everything except the sign-off
+block. A signed document must pin that digest, so any later edit invalidates the
+signature. It is currently an unsigned draft whose values are proposals. The seven
+noise ceilings are null, and signing is refused until the owner has entered all of
+them; that holds for every rung, because one document serves all. Only the
+repository owner may sign it, with a full name in plain Latin letters, without a
+title. The signer check refuses a name that is not two or more words of letters,
+uses any letter other than a plain Latin one, contains a word naming software, a
+role or an AI vendor, product or model, or is a placeholder or a known name of a
+job, place or thing (such as 'Study Operator' or 'Merge Queue';
+`test_signer_names.py`); it also refuses a signing date in the future. It is a guard
+against accidents, not proof of identity: it cannot tell a person from a program
+that types a person's name, so the signed file must be reviewed by the owner in a
+pull request.
 
 The owner decides at signing, among other values: the promotion rule together with
 the test family (three of the four combinations are accepted), 12 or 24 degrees of
-freedom, which quantities to register, whether the accepted range of about 0.67 to 2
-times the true change is good enough, whether it is acceptable that no shaft is
+freedom, which quantities to register, the plausible ranges and, without any proposed
+value, the noise ceiling of every quantity, whether the accepted range of about 0.67
+to 2 times the true change is good enough, whether it is acceptable that no shaft is
 judged alone, and whether the coverage gate is enough. See Power of the Paired-Study
 Gates. The owner also decides the unit of each kinematic feature, the yield of the
 repeat blocks (draft: 0.8), the range limit of the features (draft: 8), the two
@@ -583,7 +648,8 @@ accepts that one blocked quantity stops every claim under `all_quantities`.
 The paired study also needs at least 12 degrees of freedom of its noise, one from
 each usable repeat block, and 10 scored shots per shaft visit. A repeat block is a
 calibration block that visits the reference shaft twice. For each quantity at least
-0.8 of the planned repeat blocks must give a null change.
+0.8 of the planned repeat blocks must give a null change. The standard
+deviation of the null changes may not exceed the registered ceiling.
 
 **Splits.** `split.py` orders unit ids by the SHA-256 of seed and id, and holds
 out the first $\lceil f n \rceil$ within each subject (`within_subject`) or over
@@ -592,7 +658,7 @@ The synthetic and paired studies hold out whole conditions, so their membership 
 declared (`declared_by_design`). A declared split on a measured rung must match the
 split digest in the pre-registration. For the paired study that digest is
 `paired_split(golfers, shafts).split_digest`; it is null in the draft, and the owner
-enters it before signing.
+enters it, with the noise ceilings, before signing (`pin-split --max-noise-sd`).
 
 **Clusters and subjects.** The baseline test and the minimum-independence gate act
 on clusters, which the rung defines. With one golfer, twelve blocks are twelve

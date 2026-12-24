@@ -108,26 +108,31 @@ decisions and their reasons are:
 
 ### Baselines and Scorecard Gates
 
-The two baselines are `no_change`, which predicts zero, and
-`kinematic_regression`, a ridge regression on declared kinematic features fitted
-on calibration units only. Every declared feature carries a registered unit in
-the pre-registration, and the records must state the unit of every feature they
-carry; records in another unit are refused. On the paired-study rung a held-out
-visit further than the registered feature distance from the golfer's calibration
-mean has no regression baseline, and its quantity is blocked.
+The two baselines are `no_change`, which predicts zero, and `kinematic_regression`,
+a ridge regression on declared kinematic features fitted on calibration units only.
+Every declared feature carries a registered unit in the pre-registration, and every
+feature and quantity a registered plausible range; a value outside is refused at
+entry. The records must state the unit of every feature they carry; records in
+another unit are refused. On the paired-study rung a held-out visit further than the
+registered feature distance from the golfer's calibration mean has no regression
+baseline, and its quantity is blocked; so is a quantity with a registered feature
+that does not vary in the calibration or held-out data.
 
 For each quantity the scorecard records these gates: minimum units, minimum
 clusters, minimum yield of the planned targets, accuracy against a pre-registered
 multiple of measurement repeatability, improvement over each baseline, interval
-coverage and interval sharpness. On the paired-study rung the noise comes from
-the null changes of usable repeat blocks, so a registered minimum yield of those
-blocks gates each quantity as well: below the floor the quantity is blocked, and
-the report lists every lost block with its recorded reason. Selection inside the
-floor is limited, not closed, and the manual chapter states by how much. A cluster is the unit of independent observation:
-the subject in multi-subject data, and the randomised block in a single-golfer
-paired study. The verdict is `passed`, `failed`, `blocked` or `insufficient_data`.
-A blocked result carries reasons and no metrics. A failed result carries its
-metrics and is published.
+coverage and interval sharpness. On the paired-study rung the noise comes from the
+null changes of usable repeat blocks, so a registered minimum yield of those blocks
+gates each quantity as well: below the floor the quantity is blocked, and the report
+lists every lost block with its recorded reason. The yield does not bound what a
+wrong value or a chosen exclusion does to the noise, so the pre-registration also
+holds a ceiling of the noise of every quantity, which the owner must enter before
+signing; above it the quantity is blocked. Below both, selection is limited, not
+closed, and the manual chapter states by how much. A cluster is the unit of
+independent observation: the subject in multi-subject data, and the randomised block
+in a single-golfer paired study. The verdict is `passed`, `failed`, `blocked` or
+`insufficient_data`. A blocked result carries reasons and no metrics. A failed
+result carries its metrics and is published.
 
 Improvement means that the lower limit of a Student t interval on equal-weighted
 cluster means of the squared-error reduction is above zero, at a confidence that
@@ -151,14 +156,15 @@ checked by computing it again from the study files with `ud-sim predict study ve
 
 The paired study is scored against a study plan that the owner signs before
 collection, and runs in two phases. Predictions are sealed before held-out data is
-read, and the reading is logged. A second reading under another seal or with
-changed data is exploratory and cannot promote, because the first reading could
-have informed it. The seal, not the plan, pins the raw data digests, because the
-plan is signed before any data exists. The limit is that software cannot detect
-kinematics or outcomes invented consistently, a small error of scale in the
-kinematics, the true reason for an exclusion, code replaced in the process that
-computes a result, data opened outside the tool or a deleted log, and that a
-scorecard file written by hand is answered only by `verify`.
+read, and the reading is logged. A second reading under another seal or with changed
+data is exploratory and cannot promote, because the first reading could have
+informed it. The seal, not the plan, pins the raw data digests, because the plan is
+signed before any data exists. The limit is that software cannot detect kinematics
+or outcomes invented consistently, a small error of scale in the kinematics, values
+given to the wrong shot or visit, a wrong value inside its range that leaves the
+noise below the ceiling, the true reason for an exclusion, code replaced in the
+process that computes a result, data opened outside the tool or a deleted log, and
+that a scorecard file written by hand is answered only by `verify`.
 
 Entry points that can lead to a tier, a promotion or a rendered page accept the
 exact library types only and rebuild each record from its document form, so an
@@ -268,6 +274,47 @@ The decision stands. Chapter 71 gives the calculations.
   names that people also have is one constant and changes only by reviewed pull
   request. It is not a security boundary: the control is the owner's review of the
   signed file in a pull request.
+
+## Addendum of 2026-12-24: Changes After an Independent Review
+
+The decision stands. Chapter 71 gives the calculations.
+
+An independent review found that one wrong shot value enlarged the noise floor enough
+to loosen every limit, that mistakes in a kinematics file switched off the regression
+baseline, and that exclusions chosen inside the visits of repeat blocks enlarged the
+noise floor without losing a block.
+
+- **Plausible ranges.** The pre-registration registers one for every scored quantity
+  and kinematic feature, and a value outside is refused where it is read.
+- **Noise ceiling.** The pre-registration registers the largest admitted noise of
+  every quantity. The draft holds no value, and it cannot be signed until the owner
+  has entered all of them.
+- **Range check of kinematics.** Wild calibration values are left out of the mean and
+  spread of the distance limit.
+- **Features that do not vary.** A registered feature without spread in the
+  calibration data, or with one value in all held-out shots of a golfer, blocks the
+  quantity.
+- **Report.** It shows the null change of every repeat block with the shots each visit
+  lost, and says how much of the measured change the regression explains.
+
+A fixed distance rule on the shot values within a block was considered and rejected. A
+real mishit is a valid measurement, and a rule that refuses it pushes the operator to
+exclude it because of its value, which makes the noise wrong in the other direction.
+The limit of such a rule would also be an unregistered number that decides which data
+count. The ranges and ceilings are registered, signed by the owner and never compare a
+shot with its neighbours.
+
+Not solved, because software cannot detect it:
+
+- a wrong value inside its range that leaves the noise below the ceiling;
+- rows given to the wrong shot, visit, shaft or block;
+- yards entered as metres, a zero for one of the three angles, and miles per hour read
+  as metres per second below about 27 m/s of club speed, 40 m/s of ball speed or
+  6.3 m/s of hand speed;
+- false exclusion entries that stay below the ceiling: at a ceiling of 2 times the
+  true noise a wrong model still passes in about 40 % of simulated studies
+  (`test_documented_noise_ceiling_evidence.py::test_what_the_ceiling_does_to_that_choice`);
+- kinematics that carry little real information but still vary.
 
 ## Alternatives Considered
 
