@@ -9,9 +9,9 @@
 #                             Exception: PR title is exactly "chore: empty PR"
 #   2. Feature claim, no code — title matches /^feat[:\(]/ or contains
 #                             Implement/System/Engine/Framework, BUT
-#                             diff touches 0 files under src/, rust_core/, api/
+#                             diff touches 0 files under src/, rust_core/, api/, ui/
 #   3. Closes-issue mismatch — body has "Closes #N"/"Fixes #N"/"Resolves #N"
-#                             AND issue body lists src/tests/rust_core/api
+#                             AND issue body lists src/tests/rust_core/api/ui
 #                             paths AND PR touches none of them
 #   4. Bot-only commits     — last commit is github-actions[bot] "Merge branch 'main'"
 #                             with no author commits since branch point
@@ -199,9 +199,9 @@ jobs:
           # -------- Rule 2 — feature claim vs no implementation --------
           claim_re='^feat[:\(]|Implement|System|Engine|Framework'
           if echo "$PR_TITLE" | grep -E -q "$claim_re"; then
-            IMPL_FILES=$(echo "$CHANGED_FILES" | grep -E '^(src|rust_core|api)/' || true)
+            IMPL_FILES=$(echo "$CHANGED_FILES" | grep -E '^(src|rust_core|api|ui)/' || true)
             if [ -z "$IMPL_FILES" ] && [ "$NUM_CHANGED" -gt 0 ]; then
-              fail "2 (feature claim, no implementation)" "PR title \`$PR_TITLE\` claims a feature/system/engine/framework, but the diff touches **no files under \`src/\`, \`rust_core/\`, or \`api/\`**. Either retitle the PR to reflect the actual scope (e.g. \`docs:\`, \`chore:\`, \`test:\`) or add the implementation."
+              fail "2 (feature claim, no implementation)" "PR title \`$PR_TITLE\` claims a feature/system/engine/framework, but the diff touches **no files under \`src/\`, \`rust_core/\`, \`api/\`, or \`ui/\`**. Either retitle the PR to reflect the actual scope (e.g. \`docs:\`, \`chore:\`, \`test:\`) or add the implementation."
             fi
           fi
 

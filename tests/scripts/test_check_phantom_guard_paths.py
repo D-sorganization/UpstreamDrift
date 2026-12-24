@@ -119,6 +119,11 @@ def test_issue_referenced_paths_keeps_parenthetical_valid_paths() -> None:
     ]
 
 
+def test_issue_referenced_paths_extracts_ui_paths() -> None:
+    body = "Edit ui/src/App.tsx (see ui/src/Chart.tsx, not docs/ui/guide.md)"
+    assert mod._issue_referenced_paths(body) == ["ui/src/App.tsx", "ui/src/Chart.tsx"]
+
+
 def test_issue_referenced_paths_ignores_unprefixed_paths() -> None:
     assert mod._issue_referenced_paths("docs/other.py and random.txt") == []
 

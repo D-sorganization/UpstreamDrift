@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 ISSUE_REF_PATTERN = re.compile(r"(?:Closes|Fixes|Resolves)\s+#([0-9]+)", re.IGNORECASE)
 ISSUE_PATH_PATTERN = re.compile(
-    r"(?<![\w/.-])(?:src|tests|rust_core|api|scripts|\.github(?:/workflows)?)/[A-Za-z0-9_/.-]+"
+    r"(?<![\w/.-])(?:src|tests|rust_core|api|ui|scripts|\.github(?:/workflows)?)/[A-Za-z0-9_/.-]+"
 )
 ENV_CHANGED_FILES = "PR_CHANGED_FILES"
 ENV_CHANGED_FILES_PATH = "PR_CHANGED_FILES_PATH"
@@ -67,6 +67,7 @@ _PATH_EXTENSIONS = (
     ".html",
     ".js",
     ".ts",
+    ".tsx",
     ".css",
 )
 
