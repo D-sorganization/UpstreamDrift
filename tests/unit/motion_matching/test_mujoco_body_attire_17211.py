@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
-import xml.etree.ElementTree as ET  # nosec B405 - parses our own export
+import defusedxml.ElementTree as ET
 from typing import Any
 
 import numpy as np
@@ -48,7 +48,7 @@ def _xml(body_attire: str | None, custom: bool = False) -> str:
 
 
 def _materials(xml: str) -> dict[str, dict[str, str]]:
-    root = ET.fromstring(xml)  # noqa: S314 - our own export
+    root = ET.fromstring(xml)
     named = {m.get("name", ""): dict(m.attrib) for m in root.iter("material")}
     for skin in root.iter("skin"):
         named[skin.get("name", "")] = named[skin.get("material", "")]
