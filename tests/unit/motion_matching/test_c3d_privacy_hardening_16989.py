@@ -66,6 +66,80 @@ def test_segment_fractions_match_the_canonical_de_leva_table() -> None:
         raise AssertionError(f"de Leva partition sums to {raw_total}, not 1")
 
 
+@pytest.mark.parametrize("mass_kg", (35.0, 82.5, 180.0))
+def test_normalized_segment_masses_are_proportional_and_mirror_symmetric(
+    mass_kg: float,
+) -> None:
+    """#16989 item 1 residual: never pad the last slot.
+
+    The named partition is proportional (``fraction * mass`` for every
+    slot), so mirrored segments carry bit-identical masses and the
+    fractions -- not a residual dumped on ``right_foot`` -- decide every
+    slot. A factory that assigned the arithmetic residual to the last
+    slot breaks the exact left/right equality even when the error is
+    only float dust.
+    """
+    anthro = mod.normalize_anthropometry(1.82, mass_kg, "capture-A")
+    index = {name: i for i, name in enumerate(mod.SEGMENT_NAMES_16)}
+    for name, position in index.items():
+        if not name.startswith("left_"):
+            continue
+        mirror = "right_" + name.removeprefix("left_")
+        left = anthro.segment_masses_kg[position]
+        right = anthro.segment_masses_kg[index[mirror]]
+        if left != right:
+            raise AssertionError(
+                f"{name}/{mirror} masses differ: {left!r} != {right!r}"
+            )
+    for name, fraction, actual in zip(
+        mod.SEGMENT_NAMES_16,
+        mod.SEGMENT_MASS_FRACTIONS_16,
+        anthro.segment_masses_kg,
+        strict=True,
+    ):
+        expected = fraction * mass_kg
+        if actual != expected:
+            raise AssertionError(
+                f"{name}: {actual!r} is not its declared share {expected!r}"
+            )
+    if not math.isclose(
+        math.fsum(anthro.segment_masses_kg), mass_kg, rel_tol=1e-12, abs_tol=0.0
+    ):
+        raise AssertionError("proportional segment masses do not sum to mass_kg")
+
+
+def test_segment_partition_provenance_never_assigns_a_residual() -> None:
+    """#16989 item 1 residual: the provenance must not claim last-slot padding."""
+    provenance = mod.SEGMENT_PARTITION_PROVENANCE[mod.SEGMENT_PARTITION_ID]
+    text = " ".join((provenance.method, *provenance.caveats)).lower()
+    if "residual" in text or "last slot" in text:
+        raise AssertionError(f"provenance still assigns a residual: {text!r}")
+
+
+def test_partition_verifier_rejects_a_forged_last_slot_bump() -> None:
+    """Forged masses: a compensated last-slot bump must refuse at construction.
+
+    The bump (rel 1e-6, far above the 1e-9 rounding budget) is compensated
+    on the first slot so the total still closes; only recomputing every
+    declared share catches it.
+    """
+    anthro = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    forged = list(anthro.segment_masses_kg)
+    bump = forged[-1] * 1e-6
+    forged[-1] += bump
+    forged[0] -= bump
+    with pytest.raises(mod.C3DMetadataContractError, match="segment_masses_kg"):
+        mod.NormalizedAnthropometryV1(
+            baseline_id=anthro.baseline_id,
+            height_m=anthro.height_m,
+            mass_kg=anthro.mass_kg,
+            stature_scale=anthro.stature_scale,
+            mass_scale=anthro.mass_scale,
+            segment_masses_kg=tuple(forged),
+            segment_partition_id=anthro.segment_partition_id,
+        )
+
+
 def test_tour_baselines_declare_that_their_values_are_unsourced() -> None:
     for baseline in mod.TOUR_AVERAGE_BASELINES.values():
         if "no measured or published source" not in baseline.provenance:
