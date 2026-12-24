@@ -219,3 +219,33 @@ def test_public_tree_pins_legacy_and_rejects_new_heavy_files(tmp_path: Path) -> 
         with pytest.raises(ValueError, match="unregistered"):
             fetch.verify_public(tmp_path, pins)
         extra.unlink()
+
+
+@pytest.mark.parametrize(
+    "bad_pins",
+    [
+        {"a.hdr": (True, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (float("nan"), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (float("inf"), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (-1, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (0, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (str(len(PAYLOAD)), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (len(PAYLOAD), "not-a-digest")},
+        {"a.hdr": (len(PAYLOAD), 123)},
+        {"a.hdr": len(PAYLOAD)},
+        {"../a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"/a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a\\b.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {1: (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        "not-a-dict",
+        None,
+    ],
+)
+def test_public_tree_rejects_invalid_pin_specs(
+    tmp_path: Path, bad_pins: object
+) -> None:
+    fetch = _load()
+    (tmp_path / "a.hdr").write_bytes(PAYLOAD)
+    with pytest.raises(ValueError, match="invalid legacy pin"):
+        fetch.verify_public(tmp_path, bad_pins)  # type: ignore[arg-type]

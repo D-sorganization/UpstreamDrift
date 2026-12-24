@@ -247,11 +247,40 @@ def verify_tree(manifest: Path) -> int:
     return len(entries)
 
 
+def _validate_pins(pins: object) -> dict[str, tuple[int, str]]:
+    if not isinstance(pins, dict):
+        raise ValueError("invalid legacy pin: pins must be a dict")
+    validated: dict[str, tuple[int, str]] = {}
+    for name, pin in pins.items():
+        if (
+            not isinstance(name, str)
+            or not name
+            or "\\" in name
+            or ":" in name
+            or PureWindowsPath(name).drive
+            or PurePosixPath(name).is_absolute()
+            or PurePosixPath(name).as_posix() != name
+            or ".." in PurePosixPath(name).parts
+            or "." in PurePosixPath(name).parts
+        ):
+            raise ValueError(f"invalid legacy pin: bad path {name!r}")
+        if not isinstance(pin, tuple) or len(pin) != 2:
+            raise ValueError(f"invalid legacy pin: bad entry for {name!r}")
+        size, digest = pin
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise ValueError(f"invalid legacy pin: bad size for {name!r}")
+        if not isinstance(digest, str) or not _SHA256_RE.match(digest):
+            raise ValueError(f"invalid legacy pin: bad sha256 for {name!r}")
+        validated[name] = (size, digest)
+    return validated
+
+
 def verify_public(
     root: Path,
     pins: dict[str, tuple[int, str]] = LEGACY_PUBLIC_ASSETS,
 ) -> None:
     """Pin legacy served assets and reject any other heavy or oversize file."""
+    pins = _validate_pins(pins)
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"missing or symlinked public directory: {root}")
     missing = set(pins)
