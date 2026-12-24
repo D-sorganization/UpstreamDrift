@@ -18,16 +18,14 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 QT_IMPORT = "from PyQt6.QtWidgets import QWidget\n"
-API_PATH = "src/api/routes/demo.py"
-QT_PATH = "src/launchers/demo.py"
+API_PATH, QT_PATH = "src/api/routes/demo.py", "src/launchers/demo.py"
 
 
 def _tile(tile_id: str, mode: str | None = "unavailable", **extra: Any) -> dict:
     tile = {"id": tile_id, "name": tile_id.title(), "category": "tool"}
     tile |= {"type": "special_app", "path": ""}
-    if mode is not None:
-        tile["web"] = {"mode": mode}
-    return tile | extra
+    web = {} if mode is None else {"web": {"mode": mode}}
+    return tile | web | extra
 
 
 def _entry(tile_id: str, **paths: str) -> dict:
@@ -35,14 +33,9 @@ def _entry(tile_id: str, **paths: str) -> dict:
 
 
 def _repo(root: Path, tiles: list[dict], *entries: dict) -> Path:
-    config = root / "src" / "config"
-    config.mkdir(parents=True, exist_ok=True)
     features = {f"feature.{i}": entry for i, entry in enumerate(entries)}
-    for name, payload in (
-        ("launcher_manifest.json", {"tiles": tiles}),
-        ("feature_parity.json", {"features": features}),
-    ):
-        (config / name).write_text(json.dumps(payload), encoding="utf-8")
+    _source(root, "src/config/launcher_manifest.json", json.dumps({"tiles": tiles}))
+    _source(root, "src/config/feature_parity.json", json.dumps({"features": features}))
     return root
 
 
@@ -71,9 +64,8 @@ def _only_row(root: Path) -> ParityRow:
 def test_klass_derivation(tmp_path: Path, mode: str, paths: dict, klass: str) -> None:
     root = _repo(tmp_path, [_tile("demo", mode)], _entry("demo", **paths))
     row = _only_row(root)
-    assert row.klass == klass
-    assert row.web == mode
-    assert row.api == ("served" if "api" in paths else "none")
+    api = "served" if "api" in paths else "none"
+    assert (row.klass, row.web, row.api) == (klass, mode, api)
     assert row.api_evidence == ((API_PATH,) if "api" in paths else ())
     assert row.pyqt6_evidence == ((QT_PATH,) if "pyqt" in paths else ())
 
@@ -100,9 +92,8 @@ def test_static_scan_of_the_tile_package(tmp_path: Path, text: str, state: str) 
     _source(root, "src/tools/demo/ui/panel.py", text)
     _source(root, "src/tools/other/gui.py", QT_IMPORT)
     row = _only_row(root)
-    assert row.pyqt6 == state
     expected = ("src/tools/demo/ui/panel.py",) if state == "present" else ()
-    assert row.pyqt6_evidence == expected
+    assert (row.pyqt6, row.pyqt6_evidence) == (state, expected)
 
 
 @pytest.mark.parametrize(
@@ -163,7 +154,6 @@ def test_cli_output_is_deterministic_and_report_only(tmp_path: Path) -> None:
     assert [row.tile_id for row in matrix.rows] == ["alpha", "zeta"]
     assert matrix.to_json_dict() == build_parity_matrix(root).to_json_dict()
     assert str(tmp_path) not in json.dumps(matrix.to_json_dict())
-
     outputs = []
     for name in ("first", "second"):
         out_dir = tmp_path / name / "nested"
@@ -179,7 +169,6 @@ def test_real_tree_invariants() -> None:
     tiles = json.loads(manifest.read_text(encoding="utf-8"))["tiles"]
     matrix = build_parity_matrix()
     summary = matrix.to_json_dict()["summary"]
-
     assert [row.tile_id for row in matrix.rows] == sorted(t["id"] for t in tiles)
     assert set(summary["klass"]) == set(KLASSES)
     assert sum(summary["klass"].values()) == len(tiles)
