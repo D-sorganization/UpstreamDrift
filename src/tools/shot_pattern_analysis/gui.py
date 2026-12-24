@@ -397,6 +397,7 @@ class MainWidget(QtWidgets.QWidget):
         )
 
     def run_analysis(self) -> None:
+        """Start a worker with the current inputs and clear old results if it starts."""
         output_text = self.output_edit.text().strip()
         if not output_text:
             self.status_label.setText("Choose an output folder first.")
@@ -582,6 +583,7 @@ class MainWidget(QtWidgets.QWidget):
             self.deleteLater()
 
     def resizeEvent(self, event: QtGui.QResizeEvent | None) -> None:
+        """Rescale the preview images after Qt lays out the resized widget."""
         super().resizeEvent(event)
         self._scale_previews()
 
@@ -589,6 +591,7 @@ class MainWidget(QtWidgets.QWidget):
         scale_previews(self.figure_labels.values())
 
     def is_dirty(self) -> bool:
+        """Return False because the analysis writes its results directly to disk."""
         return False
 
 
