@@ -7,7 +7,7 @@ Generated from [`src/config/feature_parity.json`](../../src/config/feature_parit
 The PyQt6 desktop app is the canonical model; the web app must match
 (epic #7462, registry mechanism #7445).
 
-**Summary:** 52 parity · 17 gap · 23 exempt (12 pending decision in #7460).
+**Summary:** 52 parity · 17 gap · 24 exempt (12 pending decision in #7460).
 
 | Feature | Status | PyQt6 | API | Web | Tracking |
 | --- | --- | --- | --- | --- | --- |
@@ -55,6 +55,7 @@ The PyQt6 desktop app is the canonical model; the web app must match
 | `opencap.session_import`<br>OpenCap session import action and OpenSim engine handoff | ✅ parity | `src/engines/physics_engines/opensim/python/opencap_import_action.py` | `src/api/routes/opencap.py` | `ui/src/components/opencap/OpenCapImportModal.tsx` | — |
 | `optimization.swing_optimizer`<br>Swing Optimizer (trajectory optimization GUI) | ⚪ exempt | `src/shared/python/optimization/swing_optimizer.py` | — | — | Desktop optimization GUI; desktop-only candidate pending #7460. — **pending decision (#7460)** |
 | `platform.aip_protocol`<br>AI Protocol (AIP) structured method dispatch | ✅ parity | — | `src/api/routes/aip.py` | — | — |
+| `prediction_validation.headless_surface`<br>Measured Prediction Loop Headless Surface (Receipts and Sweeps) | ⚪ exempt | — | `src/sim_run/predict_command.py` | — | Headless core only: prediction receipts, sweeps, the synthetic self-check and pre-registration status run in prediction_validation and its ud-sim predict commands, and a PyQt6 view of them is frozen by the #16492 PyQt6 feature freeze. |
 | `render.body_appearance`<br>Golfer body appearance with a visible head, face and neck in every engine render | ✅ parity | `src/shared/python/model_appearance/head.py` | — | `ui/src/components/visualization/HeadModel.tsx` | — |
 | `render.club_head_and_ball`<br>Realistic Club Head And Ball Rendering | ✅ parity | `src/shared/python/model_appearance/club_head_mesh.py` | — | `ui/src/components/visualization/ClubHead.tsx` | — |
 | `reporting.swing_report_dialog`<br>Swing Report Full/Custom Plot Selection and Package Export | ✅ parity | `src/shared/python/ui/swing_report_dialog.py` | `src/api/routes/swing_report.py` | `ui/src/components/analysis/swingReport/SwingReportDialog.tsx` | — |

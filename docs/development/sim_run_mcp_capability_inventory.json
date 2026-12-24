@@ -41,6 +41,12 @@
       "id": "kinetic_match",
       "kind": "agent_capability",
       "runtime_status": "available"
+    },
+    {
+      "description": "Agent API capability `predict_intervention` via sim_run",
+      "id": "predict_intervention",
+      "kind": "agent_capability",
+      "runtime_status": "available"
     }
   ],
   "engines": [

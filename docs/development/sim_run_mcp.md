@@ -34,6 +34,16 @@ transport via `src.sim_run.mcp_fastmcp`) for local agents (Grok Bot, Claude Desk
    `/tools/agent-sim-run/kinetic-match` (Bearer token in remote mode).
    A failed allocation returns the run's receipt, with `failed_frames`, as `error.receipt`
    beside `error.message`; non-finite numbers in it are null (Refs #17121).
+9. `predict_intervention` (Refs #17189): an experimental prediction receipt for a declared
+   equipment change, `{plant, intervention, estimate?, noise_model?, samples?, seed?,
+population?, club?, flight_model?}`, run synchronously with at most 5000 `samples`.
+   `noise_model` is `{shots_baseline, shots_intervention, repeatability_sd}` and adds
+   predictive intervals. Only the `manufactured` plant is simulated in a request; another
+   plant returns its `blocked` receipt while a prerequisite is open and is otherwise
+   refused in favour of `ud-sim predict run`. A `blocked` receipt (reasons, no numbers) is
+   a succeeded run; invalid input or a broken server file is a failed run, the latter
+   without detail. REST `POST /api/prediction/receipts` takes the same document (invalid
+   input is 422, a broken server file 500).
 
 ## Host Configuration
 

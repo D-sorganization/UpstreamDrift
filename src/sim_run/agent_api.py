@@ -57,6 +57,7 @@ _AGENT_CAPABILITY_TOOLS = (
     "native_export_run",
     "native_export_status",
     "kinetic_match",
+    "predict_intervention",
 )
 
 
@@ -99,6 +100,7 @@ class CapabilityRow:
     unavailable_reason: str | None = None
 
     def to_json(self) -> dict[str, Any]:
+        """Return the inventory entry as a JSON-safe mapping."""
         payload: dict[str, Any] = {
             "id": self.id,
             "kind": self.kind,
