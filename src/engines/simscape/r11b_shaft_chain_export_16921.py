@@ -39,8 +39,6 @@ SPRING_RANGE_N_M_RAD = (1.0e-6, 1.0e12)
 MAX_MAGNITUDE = 1.0e150
 SYMMETRY_ATOL = 1.0e-12
 PARTITION_RTOL = 1.0e-9
-#: Artifact groups the verifier recomputes from the shared chain spec.
-GUARD_GROUPS = ("span_m", "clamp_frame", "clamp_solids", "links", "joints")
 
 
 class R11bExportContractError(ContractViolationError):
@@ -138,7 +136,10 @@ def _primitive(prim: dict[str, Any]) -> dict[str, Any]:
 
 def r11b_export_native_body_names(payload: dict[str, Any]) -> tuple[str, ...]:
     """Native frames the R2025b build creates: the clamp plus each chain link."""
-    frames = (str(link["frame"]) for link in payload.get("links", ()))
+    try:
+        frames = [str(link["frame"]) for link in payload.get("links", ())]
+    except (KeyError, TypeError) as exc:
+        raise R11bExportSchemaError("links need a frame each", str(exc)) from exc
     return (str(payload.get("clamp_frame", "")), *frames)
 
 
@@ -249,9 +250,15 @@ def _project(chain: ShaftChain) -> dict[str, Any]:
 
 
 def canonical_r11b_export_json(payload: dict[str, Any]) -> str:
-    """Return the sorted-key RFC-8259 body of ``payload`` with the seal blanked."""
+    """Return the sorted-key RFC-8259 body of ``payload`` with the seal blanked.
+
+    Raises :class:`R11bExportHygieneError` for NaN, ±Inf or non-JSON content.
+    """
     body = dict(payload, record_sha256="")
-    return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    try:
+        return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise R11bExportHygieneError("payload is not strict JSON", str(exc)) from exc
 
 
 def seal_r11b_export_sha256(payload: dict[str, Any]) -> str:
@@ -279,23 +286,26 @@ def export_r11b_simscape_chain_build(chain: ShaftChain) -> dict[str, Any]:
     return payload
 
 
-def _flatten(node: Any) -> list[Any]:
-    """Return the ordered leaves of ``node`` for an exact group comparison."""
-    if isinstance(node, dict):
-        return [leaf for key in sorted(node) for leaf in _flatten(node[key])]
-    if isinstance(node, (list, tuple)):
-        return [leaf for item in node for leaf in _flatten(item)]
-    if isinstance(node, float):
-        return [node + 0.0]
-    return [node]
+def _first_divergence(payload: dict[str, Any], expected: dict[str, Any]) -> str:
+    """Return the first top-level key whose canonical JSON differs, else ``""``."""
+    for key in sorted(expected.keys() | payload.keys()):
+        if key == "record_sha256":
+            continue
+        if key not in payload or key not in expected:
+            return str(key)
+        got = canonical_r11b_export_json({key: payload[key]})
+        if got != canonical_r11b_export_json({key: expected[key]}):
+            return str(key)
+    return ""
 
 
 def verify_r11b_export_record(payload: dict[str, Any], *, chain: ShaftChain) -> None:
     """Recompute ``payload`` from ``chain`` and raise on any divergence.
 
     The seal is checked against the artifact's own canonical JSON, then the
-    governance locks, then each guarded group is recomputed from the shared chain
-    spec — so a rewritten-and-resealed record still fails.
+    governance locks, then the whole record (keys and values) is compared with
+    its recomputation from the shared chain spec — so a rewritten-and-resealed
+    record still fails.
     """
     if not isinstance(payload, dict) or not payload:
         raise R11bExportContractError(
@@ -304,9 +314,8 @@ def verify_r11b_export_record(payload: dict[str, Any], *, chain: ShaftChain) -> 
     if payload.get("record_sha256") != seal_r11b_export_sha256(payload):
         raise R11bExportContractError("record_sha256 does not seal the canonical JSON")
     _require_locks(payload)
-    expected = _project(chain)
-    for group in GUARD_GROUPS:
-        if _flatten(payload.get(group)) != _flatten(expected.get(group)):
-            raise R11bExportPerEngineParameterError(
-                f"{group} was not recomputed from the shared chain spec", group
-            )
+    key = _first_divergence(payload, _project(chain))
+    if key:
+        raise R11bExportPerEngineParameterError(
+            f"{key} was not recomputed from the shared chain spec", key
+        )

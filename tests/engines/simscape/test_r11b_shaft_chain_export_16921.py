@@ -186,6 +186,40 @@ def test_forged_resealed_physics_are_recomputed_and_rejected() -> None:
 
 
 @pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("n_links", 3),
+        ("profile_status", "measured"),
+        ("flex", "X"),
+        ("club_name", "7iron"),
+        ("passed", True),
+    ],
+)
+def test_forged_resealed_metadata_is_rejected(key: str, value: Any) -> None:
+    chain = _chain()
+    forged = _rewrite(_export(chain), (key,), value)
+    with pytest.raises(ex.R11bExportPerEngineParameterError, match=key):
+        ex.verify_r11b_export_record(forged, chain=chain)
+
+
+def test_forged_resealed_renamed_nested_key_is_rejected() -> None:
+    chain = _chain()
+    forged = _export(chain)
+    solid = forged["links"][0]["solids"][0]
+    solid["mass_kgx"] = solid.pop("mass_kg")
+    forged["record_sha256"] = ex.seal_r11b_export_sha256(forged)
+    with pytest.raises(ex.R11bExportPerEngineParameterError, match="links"):
+        ex.verify_r11b_export_record(forged, chain=chain)
+
+
+@pytest.mark.parametrize("poison", [math.nan, math.inf, object()])
+def test_non_json_payload_is_a_contract_error(poison: object) -> None:
+    chain = _chain()
+    with pytest.raises(ex.R11bExportHygieneError):
+        ex.verify_r11b_export_record(dict(_export(chain), span_m=poison), chain=chain)
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("matlab_release", "R2026a"),
