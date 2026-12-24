@@ -24,6 +24,9 @@ fabricated or folded into healthy):
   row is ``unknown`` (point-in-time counts would masquerade as flow).
 - ``prs`` (optional): ``subject_id`` + ``last_activity_at``; S5 is omitted
   entirely when absent.
+- ``in_flight_issues`` (optional): ``subject_id`` + ``has_devlog_entry``
+  (exact ``bool``); S6 is omitted when absent. A claimed issue without an
+  active dev-log entry is the O6/I2 finding from the fleet audit digest.
 
 Threshold provenance: S1's 24 h is confirmed against the fleet lease rule
 in UpstreamDrift ``CLAUDE.md`` ("an open ``Fixes #N`` PR implicitly extends
@@ -81,6 +84,7 @@ S4_LOOKBACK_HOURS = 168
 S4_THRESHOLD_BASIS = "spec-proposal (7-day inflow/outflow window)"
 S5_THRESHOLD_HOURS = 72.0
 S5_THRESHOLD_BASIS = "spec-proposal"
+S6_THRESHOLD_BASIS = "audit-rule:O6/I2 claimed issue carries an active dev-log entry"
 
 
 class StagnationDigestError(ValueError):
@@ -496,6 +500,47 @@ def _s5_rows(snapshot: dict, clock: datetime | None, errors: list) -> list:
     return _elapsed_rows(spec, records, clock, errors)
 
 
+def _s6_rows(snapshot: dict, errors: list) -> list:
+    """O6/I2 signal: a claimed issue with no active dev-log entry."""
+    records = _records(snapshot.get("in_flight_issues"), "in_flight_issues", errors)
+    if records is None:
+        return []
+    clean, unknown_subjects = _validated_records(
+        records, "in_flight_issues", "subject_id", errors
+    )
+    unique, duplicates = _dedupe_ids(clean, "subject_id", "in_flight_issues", errors)
+    rows = [
+        _row("S6", subject, STATE_UNKNOWN, threshold_basis=S6_THRESHOLD_BASIS)
+        for subject in sorted(unknown_subjects | duplicates)
+    ]
+    for record in unique:
+        subject = record["subject_id"]
+        flag = record.get("has_devlog_entry")
+        if type(flag) is not bool:
+            _error(
+                errors,
+                "in_flight_issues",
+                "RecordValidationError",
+                f"{subject}: has_devlog_entry must be a bool "
+                f"(got {type(flag).__name__}; int/NaN/inf rejected)",
+            )
+            rows.append(
+                _row("S6", subject, STATE_UNKNOWN, threshold_basis=S6_THRESHOLD_BASIS)
+            )
+            continue
+        rows.append(
+            _row(
+                "S6",
+                subject,
+                STATE_HEALTHY if flag else STATE_STAGNANT,
+                threshold_basis=S6_THRESHOLD_BASIS,
+                substate=None if flag else "claimed-without-devlog-entry",
+                metrics={"has_devlog_entry": flag},
+            )
+        )
+    return rows
+
+
 def generate_digest(snapshot: Any) -> dict:
     """Classify a stagnation snapshot into a schema_version-1 digest dict.
 
@@ -525,6 +570,7 @@ def generate_digest(snapshot: Any) -> dict:
     rows.append(_s3_row(snapshot, errors))
     rows.append(_s4_row(snapshot, clock, errors))
     rows.extend(_s5_rows(snapshot, clock, errors))
+    rows.extend(_s6_rows(snapshot, errors))
     rows.sort(key=lambda row: (row["signal"], row["subject_id"]))
     summary = {
         STATE_STAGNANT: sum(1 for r in rows if r["state"] == STATE_STAGNANT),
@@ -557,7 +603,7 @@ def render_digest(digest: dict) -> str:
 
 
 _ELAPSED_SIGNALS = frozenset({"S1", "S2", "S5"})
-_SIGNALS = frozenset({"S1", "S2", "S3", "S4", "S5"})
+_SIGNALS = frozenset({"S1", "S2", "S3", "S4", "S5", "S6"})
 _FIXED_SUBJECTS = {"S3": "lane-capacity", "S4": "queue"}
 _FIXED_THRESHOLDS = {"S1": S1_THRESHOLD_HOURS, "S5": S5_THRESHOLD_HOURS}
 
@@ -618,6 +664,31 @@ def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> No
         )
 
 
+def _verify_s6_row(row: dict, problems: list) -> None:
+    label = f"{row.get('signal')}:{row.get('subject_id')}"
+    metrics = row.get("metrics")
+    if not isinstance(metrics, dict):
+        problems.append(f"{label}: metrics must be a dict")
+        return
+    state = row.get("state")
+    if state == STATE_UNKNOWN:
+        if "has_devlog_entry" in metrics:
+            problems.append(f"{label}: unknown row carries fabricated has_devlog_entry")
+        return
+    if state not in (STATE_STAGNANT, STATE_HEALTHY):
+        problems.append(f"{label}: state must be stagnant, healthy, or unknown")
+        return
+    flag = metrics.get("has_devlog_entry")
+    if type(flag) is not bool:
+        problems.append(f"{label}: metrics.has_devlog_entry must be a bool")
+        return
+    expected = STATE_HEALTHY if flag else STATE_STAGNANT
+    if state != expected:
+        problems.append(
+            f"{label}: state {state!r} does not recompute (expected {expected!r})"
+        )
+
+
 def verify_digest(digest: Any) -> list:
     """Recompute a digest's verdicts and counts; return named discrepancies.
 
@@ -632,6 +703,7 @@ def verify_digest(digest: Any) -> list:
     ``StagnationDigestError``); all other malformed content is reported,
     never raised. The digest is not mutated.
 
+    S6 verdicts recompute from ``metrics.has_devlog_entry`` (exact ``bool``).
     Limits: S3/S4 verdicts are not recomputed, and an S2 threshold is only
     checked to be positive and finite because the row does not carry the
     heartbeat interval it derives from.
@@ -690,6 +762,8 @@ def verify_digest(digest: Any) -> list:
             )
         elif signal_name in _ELAPSED_SIGNALS:
             _verify_elapsed_row(row, clock, problems)
+        elif signal_name == "S6":
+            _verify_s6_row(row, problems)
     if keys != sorted(keys):
         problems.append("signals are not sorted by (signal, subject_id)")
     summary = digest.get("summary")
