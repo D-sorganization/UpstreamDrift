@@ -151,6 +151,20 @@ Targets of a hand live in `skinned_targets.py`.
   against `max_thumb_channel_gap_m` 2.5 mm. It therefore names its own
   closing (`owner_trail_seats.covered_square.palm_closing`, #17112), built by
   `seat_settings`; the default seat and its pair are unchanged.
+- Left-handed mirror (#17112). The skin distance of a sampled skin
+  (`_SkinDistance`) is never smaller in size than the sideways offset from its
+  nearest vertex and takes its sign from the height above that vertex's
+  tangent plane, so it jumps by twice the offset across the plane. Skin that
+  `press_flat` has laid on the plane has a round-off height of either sign.
+  `press_and_relax` used to lift all skin once more after relaxing folds; with
+  the 2026-12-21 closing one trail palm vertex on the lead thumb (vertex 1632,
+  sideways offset 0.149 mm) read +1.04e-18 m in the right-handed build and
+  -1.90e-19 m in the left-handed one, so only the left was lifted 0.149 mm and
+  `yield_to_points` spread that to ten vertices. The second lift now applies
+  only to vertices the fold relaxation moved, as the function's contract
+  says. Measured after the change: left against mirrored right 0.0 m (lead)
+  and 2.3e-16 m (trail); right-handed skin moved at most 9.7e-17 m. The jump
+  itself remains for the other callers of the skin distance.
 - A tighter grip with the fingertips under the lead thumb's pad is open.
   `squeeze.finger_depth_m` is not the lever: 3 mm moves the ring fingertip
   away, 3.3 mm puts skin 4 mm inside the grip, 4 mm puts finger bone inside
