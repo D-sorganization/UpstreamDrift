@@ -6,6 +6,7 @@ No daemon, network connection, credentials or desktop session are needed.
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from importlib import import_module
 from ipaddress import ip_address, ip_network
 from types import ModuleType
@@ -16,6 +17,8 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.testclient import TestClient
 from starlette.types import Receive, Scope, Send
+
+from src.api.local_bind import resolve_local_bind_host
 
 pytestmark = pytest.mark.unit
 
@@ -28,10 +31,34 @@ FORWARD = "X-Forwarded-For"
 VALID = {IDENTITY: LOGIN, FORWARD: FORWARDED, "Origin": ORIGIN}
 
 
+@pytest.mark.parametrize("flag", [None, "0", "1"])
+def test_desktop_listener_stays_private(
+    monkeypatch: pytest.MonkeyPatch, flag: str | None
+) -> None:
+    """The new opt-in must never become the desktop remote-bind opt-in."""
+    monkeypatch.delenv("UPSTREAMDRIFT_TAILNET", raising=False)
+    if flag is not None:
+        monkeypatch.setenv("UPSTREAMDRIFT_TAILNET", flag)
+    host = resolve_local_bind_host(None, opt_in=False, token_configured=True)
+    assert ip_address(host).is_loopback
+    for wildcard in ("0.0.0.0", "::"):
+        with pytest.raises(RuntimeError):
+            resolve_local_bind_host(wildcard, opt_in=False, token_configured=True)
+
+
 @pytest.fixture
 def profile() -> ModuleType:
     """Load the boundary under test without starting either API server."""
-    return import_module("src.api.tailnet_access")
+    try:
+        return import_module("src.api.tailnet_access")
+    except ModuleNotFoundError as exc:
+        if exc.name != "src.api.tailnet_access":
+            raise
+        # Remove this narrow allowance in A2. Never mask an import failure
+        # inside the module, a handler error or a failed security assertion.
+        if datetime.now(UTC).date() < date(2027, 1, 7):
+            pytest.xfail("#17257 A1 precedes A2, expires: 2027-01-07")
+        raise
 
 
 class Probe:
