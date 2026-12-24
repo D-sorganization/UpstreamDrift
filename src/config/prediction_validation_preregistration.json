@@ -1,0 +1,161 @@
+{
+  "schema": "ud-prediction-preregistration/v1",
+  "protocol_id": "mpl-fixed-hand-equipment-change-v1",
+  "status_note": "The values here are proposals for the repository owner to accept or change before signing. The sign_off block alone records whether that has happened; until it is signed, only the synthetic rung may be scored.",
+  "scored_quantities": [
+    "club_speed",
+    "ball_speed",
+    "launch_angle",
+    "back_spin",
+    "carry_distance",
+    "face_angle",
+    "launch_direction"
+  ],
+  "interval_level": 0.9,
+  "metrics": [
+    "rmse",
+    "mae",
+    "bias",
+    "sign_agreement",
+    "interval_coverage",
+    "skill_vs_no_change",
+    "skill_vs_kinematic_regression"
+  ],
+  "baselines": ["no_change", "kinematic_regression"],
+  "kinematic_regression": {
+    "ridge_lambda": 1.0,
+    "fit_on": "calibration_only",
+    "features": [
+      "peak_lead_hand_speed",
+      "lead_hand_speed_at_impact",
+      "peak_pelvis_thorax_separation",
+      "downswing_duration"
+    ],
+    "peak_prominence_fraction": 0.1
+  },
+  "split": {
+    "held_out_fraction": 0.3,
+    "seed": 20261223
+  },
+  "exclusions": [
+    {
+      "id": "missing_quantity",
+      "rule": "A shot whose value for a scored quantity is missing or cannot be parsed is excluded for that quantity only."
+    },
+    {
+      "id": "unregistered_shot",
+      "rule": "A shot that the launch monitor did not register is excluded."
+    },
+    {
+      "id": "capture_not_admitted",
+      "rule": "A swing whose motion capture fails the existing capture admission gates is excluded; the gates are applied without reference to the outcome."
+    },
+    {
+      "id": "no_outcome_trimming",
+      "rule": "No shot is excluded because of its outcome value; there is no outlier trimming."
+    },
+    {
+      "id": "too_few_calibration_values",
+      "rule": "A participant with fewer than two calibration values for a quantity is excluded for that quantity, because neither a reference mean nor a spread can be computed."
+    }
+  ],
+  "thresholds": {
+    "club_speed": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "ball_speed": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "launch_angle": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "back_spin": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "carry_distance": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "face_angle": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "launch_direction": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    }
+  },
+  "gates": {
+    "baseline_test_confidence": 0.95,
+    "coverage_band_confidence": 0.95,
+    "coverage_band_draws": 200000,
+    "coverage_band_seed": 20261223,
+    "max_interval_width_ratio": 3.0,
+    "baseline_test_family": "bonferroni_across_quantities",
+    "min_yield": 0.8
+  },
+  "rungs": {
+    "synthetic": {
+      "scored_unit": "subject_by_held_out_condition",
+      "cluster": "subject",
+      "min_units": 12,
+      "min_clusters": 6,
+      "within_cluster_correlation": 0.5,
+      "split_mode": "declared_by_design",
+      "split_digest": null
+    },
+    "open_data": {
+      "scored_unit": "held_out_swing_against_participant_calibration_mean",
+      "cluster": "subject",
+      "min_units": 200,
+      "min_clusters": 12,
+      "within_cluster_correlation": "shared_calibration_mean",
+      "split_mode": "within_subject",
+      "split_digest": null
+    },
+    "paired_study": {
+      "scored_unit": "block_by_held_out_shaft",
+      "cluster": "block",
+      "min_units": 24,
+      "min_clusters": 12,
+      "within_cluster_correlation": 0.5,
+      "split_mode": "declared_by_design",
+      "split_digest": null
+    }
+  },
+  "paired_study": {
+    "noise_rule": "same_shaft_repeat_blocks",
+    "min_repeat_blocks": 12,
+    "min_scored_shots": 10
+  },
+  "rationale": {
+    "scored_quantities": "Only outcomes a launch monitor reports are scored, because internal loads cannot be checked against a measurement; side spin is left out because the physics plant does not predict it.",
+    "interval_level": "A 90 percent interval leaves enough expected misses for the coverage gate to detect intervals that are too narrow; at the registered minimum of units that gate cannot detect intervals that are too wide, so a separate gate limits their width.",
+    "metrics": "Error size, bias, direction, interval coverage and skill against both baselines are all reported so that no favourable metric can be picked afterwards.",
+    "baselines": "A physics prediction is useful only if it beats predicting no change and beats a regression on the golfer's kinematics.",
+    "kinematic_regression": "A unit ridge penalty on standardised features is a conventional mild shrinkage, fixed in advance so the baseline is not tuned on held-out data; the peak prominence fraction fixes which hand-speed peaks the features are read from.",
+    "split": "On the open-data rung a seeded hash holds out 30 percent of each subject's swings, which keeps every subject in both roles; the synthetic and paired studies hold out whole conditions by design, and the digest of the paired plan must be entered here before signing.",
+    "exclusions": "Every rule can be applied mechanically without looking at whether a shot agrees with the prediction.",
+    "thresholds": "The model's RMS error may be at most twice the noise floor of the measured changes, with that noise measured on calibration shots so that no number is invented here.",
+    "gates": "A two-sided 95 percent Student t interval on cluster means must exclude zero; it keeps its error rate with few clusters when cluster means are near normal, but not for a model that misses a few clusters grossly. The coverage bands of all scored quantities together have 95 percent confidence so that a calibrated model rarely fails by chance on one of them. Two hundred thousand simulated studies put several hundred in each tail of each band, and the seed makes the bands reproducible. The median interval may be at most three times as wide as shot noise alone requires, so that wide intervals cannot pass by covering everything.",
+    "rungs": "Units are counted where predictions are scored and clusters where observations are independent, with minimum counts proposed as floors below which no verdict is given. The paired study asks for 24 units in 12 blocks because with 6 blocks even a perfect model would rarely pass when true changes vary. A within-cluster correlation of 0.5 is what two changes measured from one equally large set of baseline shots share; on the open-data rung it follows from the smallest number of calibration swings behind a participant's mean.",
+    "paired_study": "Same-shaft repeat blocks show what a measured change looks like when the true change is zero, including drift that shot noise alone misses; twelve blocks give about eleven degrees of freedom, so the noise is known to about one fifth, and ten shots per visit keep one stray shot from dominating a block mean."
+  },
+  "sign_off": {
+    "status": "draft",
+    "signed_by": null,
+    "signed_on": null,
+    "pinned_digest": null
+  }
+}

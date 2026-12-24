@@ -215,6 +215,26 @@ while `bunkershot3d.vandv.shipped_register()` is empty or any assessed
 credibility factor sits below its threshold. Validation levels are derived by
 `credibility_assessment()`, never hand-entered here.
 
+## Prediction Validation Ledger (Epic #17175)
+
+`src/config/prediction_validation_readiness.json` is the readiness ledger for the
+Measured Prediction Loop, in the same fail-closed schema as the industrial
+readiness ledger. It tracks the sixteen work packages (#17176–#17191) as
+`M1`–`M16`, plus a `prerequisites` block naming the audit findings on the
+prediction path. **PRs that land or reopen a child, or resolve or reopen a
+prerequisite finding, must update the entry.** CI enforces it via
+`tests/config/prediction_validation_readiness/`: every work package must be
+tracked, every dependency must resolve to a tracked child or the epic, every
+required finding must be listed once, a `resolved` finding needs a merge SHA and
+a regression test, and `release_status` cannot read `ready` while a finding, a
+child or a criterion is outstanding. A plant whose path crosses an open finding
+returns `blocked` with no numbers. After editing the JSON, regenerate
+`docs/operations/prediction-validation-readiness-index.md` with the same
+`generate_industrial_readiness_index` command as the industrial ledger.
+
+A passing ledger records software correctness only; it is not scientific or
+physical validation of any prediction.
+
 ## Error handling (issue #5911 / ADR-0016)
 
 Three anti-patterns are blocked by `scripts/ci/check_error_handling_ratchet.py` from growing beyond the baseline in `scripts/config/error_handling_baseline.json`. Pre-existing instances are grandfathered with `# noqa: <code>`; **new code must use the helpers**.

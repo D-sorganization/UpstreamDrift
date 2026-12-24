@@ -1,0 +1,216 @@
+# ADR-0065: Measured Prediction Loop Contract for Held-Out Scoring of What-If Predictions
+
+- Status: Proposed
+- Date: 2026-12-23
+- Decision Makers: Repository owner; Board disposition on Repository_Management#3346 pending
+- Related Issues/PRs: epic #17175; work packages #17176 to #17191; strategy epic
+  #16492; provider epics #15824, #15808, #15493, #15794 and #15019
+
+## Context
+
+The platform computes counterfactual quantities: the drift and control
+decomposition (SPEC.md §4; ADR-0062) and shaft flex sweeps under a fixed hand
+motion. Nothing scores a predicted change against a measurement that the model
+did not see. The decomposition is exact at a fixed state and not additive over
+trajectories, so it does not predict a measured outcome change.
+
+The accepted product strategy (Repository_Management#3247, executed in #16492)
+defines a scoped claim record with the tiers `verified`, `validated` and
+`experimental`, and a headless-first core with a GUI feature freeze.
+
+The [2026-12-22 technical and scientific audit](../development/technical-scientific-audit/2026-12-22/README.md)
+found verdict and ledger integrity defects on the prediction path. A fail-closed
+contract is therefore needed before any prediction number is published.
+
+## Decision
+
+Adopt one Measured Prediction Loop: declare an intervention on a fitted swing,
+predict the change in measurable outcomes with an interval, emit a prediction
+receipt, and score the receipts against held-out measurements. The first release
+targets equipment changes, such as a shaft swap.
+
+### Contract Rules
+
+1. Only measurable outcomes are scored: club speed, delivery at impact, ball
+   speed, launch angle, spin and carry. Joint torques and other internal loads
+   are never scored.
+2. Thresholds, metrics, data split and exclusions are hash-pinned before held-out
+   data is read. Calibration and held-out data never mix.
+3. A prediction must beat two baselines on the same held-out units.
+4. Every receipt declares its adaptation assumption. Version 1 admits only
+   `fixed_hand_motion`; any other value yields `blocked`.
+5. Unmet prerequisites yield `blocked` and no numbers. A failed gate is published
+   with its numbers and the tier stays `experimental`.
+6. The loop is headless: no PyQt, no React, and no matplotlib import at module
+   import time.
+7. Cross-engine agreement is verification and can never promote a tier.
+8. Only the paired-study rung can make a claim eligible for `validated`, and
+   only with a signed pre-registration, resolved prerequisites and every gate
+   passed.
+
+Nothing in this work may invent a measurement, sign the pre-registration, or
+state that a physical validation happened.
+
+### Package Boundary
+
+One shared package, `src/shared/python/prediction_validation/`, owns the records,
+method and scorecard. Physics enters through a `PredictionPlant` protocol, and
+engines and data sources are injected by callers. The package imports nothing
+from `src.engines`, `src.api`, `src.launchers` or `src.robotics`, so `src/shared`
+keeps its dependency direction.
+
+### Records and Claims
+
+The four record types, each with a JSON schema, are the intervention spec,
+prediction receipt, outcome measurement and scorecard. A receipt is either
+`predicted`, with one claim per change, or `blocked`, with blockers only.
+
+Claims use the scoped claim record: tier, quantity, population, tolerance with
+unit, evidence reference and adaptation assumption. A `validated` claim needs a
+positive finite tolerance and an evidence reference. Receipts carry
+`experimental` claims unless the scorecard path explicitly promotes them. A
+`verified` record may describe a quantity that is not scored, such as an
+inverse-dynamics torque, but it cannot be attached to a scorecard. The scorecard
+never mutates an existing claim.
+
+### Prediction Method
+
+The plant maps subject parameters and an equipment condition to outcomes. The
+subject parameters carry an estimate with a covariance, fitted to calibration
+measurements or declared as a prior. Sampled parameter vectors evaluate the
+baseline and intervention conditions with common random numbers, so the sampled
+change reflects the intervention rather than independent sampling noise.
+
+Each predicted change reports two intervals. The expected interval covers
+parameter uncertainty in the expected change. The predictive interval also
+covers shot-to-shot noise in a measured mean difference, and is omitted when no
+noise model is supplied. A no-op intervention must return exactly zero change
+and zero-width intervals.
+
+### Baselines and Scorecard Gates
+
+The two baselines are `no_change`, which predicts zero, and
+`kinematic_regression`, a ridge regression on declared kinematic features fitted
+on calibration units only.
+
+For each quantity the scorecard records these gates: minimum units, minimum
+clusters, accuracy against a pre-registered multiple of measurement
+repeatability, improvement over each baseline, interval coverage and interval
+sharpness. A cluster is the unit of independent observation: the subject in
+multi-subject data, and the randomised block in a single-golfer paired study. The
+verdict is `passed`, `failed`, `blocked` or `insufficient_data`. A blocked result
+carries reasons and no metrics. A failed result carries its metrics and is
+published.
+
+Improvement means that the lower limit of a Student t interval on equal-weighted
+cluster means of the squared-error reduction is above zero. In simulation its
+false-pass rate is 2.65, 2.25 and 2.40 percent at 6, 12 and 30 clusters, against a
+nominal 2.5, when cluster means are near normal. It is 7.2, 6.6 and 6.0 percent for
+a model that misses some clusters much more than others. A model that is grossly
+wrong on 10 percent of clusters passes 34 percent of studies at 6 clusters and 9
+percent at 30. Clusters without a gross miss, `k` in number, cannot exclude a
+gross-miss rate below about `3/k`, so a validated claim holds only to that
+resolution.
+
+The coverage band allows for errors shared within a cluster and for the number of
+scored quantities. Below about 36 independent units (51 to 55 with the correction
+for several quantities) it cannot reject intervals that are too wide, so the
+sharpness gate limits the median interval width to a pre-registered multiple of
+the width shot noise requires. It does not detect a minority of very wide
+intervals.
+
+The scorecard trusts no assertion that could relax a gate. It verifies the
+pre-registration pin, derives repeatability from calibration records, checks every
+unit against the split plan and its receipt, and refuses synthetic data on a
+measured rung. Promotion rebuilds the scorecard from those records; a scorecard
+document read from disk never promotes a receipt.
+
+### Pre-Registration and Split Discipline
+
+The pre-registration states the scored quantities, metrics, baselines, split,
+exclusions, thresholds and gates. Signing pins the digest of the document body
+(excluding the sign-off) in an owner sign-off; a signed document whose pin does
+not match its body is rejected. Splits are seeded and hash-ordered, within
+subject or by subject, or declared by a design that holds out whole conditions, in
+which case the pre-registration pins the plan digest. A split leak, including duplicate content across roles,
+is refused, and calibration refuses held-out measurements.
+
+A non-synthetic rung is blocked without a signed, matching pin. The synthetic
+rung may be scored unsigned and is always labelled synthetic.
+
+### Prerequisites and Evidence Rungs
+
+The readiness ledger, `src/config/prediction_validation_readiness.json`, gains a
+`prerequisites` block listing audit findings as `open` or `resolved`, with their
+fix evidence. A plant declares the findings on its own path, and any open one
+blocks it.
+
+| Rung | Name           | What It Can Support                             |
+| ---- | -------------- | ----------------------------------------------- |
+| 1    | `synthetic`    | Internal consistency on a manufactured plant    |
+| 2    | `open_data`    | Outcome prediction on public data; no promotion |
+| 3    | `bench`        | Measured equipment properties; no promotion     |
+| 4    | `paired_study` | The only rung that can make a claim `validated` |
+
+### Work Package Numbering
+
+The Board proposal numbered the work packages MPL-0 to MPL-15. The repository
+numbers them MPL-1 to MPL-16, with ledger keys M1 to M16, because the
+readiness-ledger key grammar does not allow zero.
+
+## Alternatives Considered
+
+1. **Keep counterfactual tools as unscored features.** Rejected: their outputs
+   would have no route out of `experimental`, and what-if numbers would ship
+   with no measured error attached.
+2. **Validate by cross-engine agreement alone.** Rejected: engines can share the
+   same wrong assumption or input, so agreement verifies implementation and says
+   nothing about the physical golfer.
+3. **Validate absolute outcome prediction instead of predicted change.**
+   Rejected: reproducing the level of an observed swing does not test what an
+   intervention does, which is the quantity a what-if reports.
+4. **Score against a single baseline.** Rejected: `no_change` alone does not show
+   that physics adds anything beyond kinematics, and a regression alone does not
+   show that predicting any change beats predicting none.
+5. **Tune thresholds after seeing results.** Rejected: a threshold chosen with
+   the held-out data in view can always be met and is no longer a test.
+
+## Consequences
+
+- Positive:
+  - What-if outputs gain a defined route to `validated` for a scoped quantity and
+    population.
+  - Published numbers carry a tier, interval and stage provenance, and the
+    reporting path is exercised against external data.
+- Negative:
+  - The first published scorecard may be a null result, and the fixed hand motion
+    assumption may be the reason.
+  - Predictions on real-physics plants stay `blocked` while the audit
+    prerequisites on their path are open.
+  - The pre-registration cannot be signed by an agent, so non-synthetic scoring
+    waits for the owner.
+- Neutral:
+  - Rungs 3 and 4 need physical measurement and are deferred validation
+    (DV-17186 and DV-17187). Software does not substitute for them.
+  - New what-if or prediction features emit receipts through the shared package.
+- Follow-ups:
+  - Record the Board disposition and revise this status.
+
+## Validation
+
+Tests in `tests/unit/prediction_validation/` must prove:
+
+- schema round trips, and rejection of malformed records;
+- exact zero change and zero-width intervals for a no-op intervention;
+- synthetic recovery of a known effect with nominal interval coverage;
+- an adaptation negative control that must fail the scorecard;
+- refusal of split leaks and of pre-registration pin mismatches;
+- that a blocked receipt or scorecard carries no numbers; and
+- that a cross-engine comparison cannot promote a tier.
+
+Ledger tests in `tests/config/prediction_validation_readiness/` check the
+readiness entries and prerequisite block. The governed documentation gate is:
+
+```bash
+python3 -m scripts.check_design_manual_governance
+```

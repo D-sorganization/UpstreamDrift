@@ -26,9 +26,14 @@ sys.path.insert(0, str(REPO_ROOT))
 from src.config.industrial_readiness_loader import (  # noqa: E402
     IMPACT_ZONE_LEDGER_PATH,
     LEDGER_PATH,
+    PREDICTION_VALIDATION_LEDGER_PATH,
     AcceptanceCriterion,
     IndustrialReadinessLedger,
     ReadinessItem,
+)
+from src.shared.python.prediction_validation.prerequisites import (  # noqa: E402
+    Prerequisite,
+    load_prerequisites,
 )
 
 _DOCS_DIR = REPO_ROOT / "docs" / "operations"
@@ -43,12 +48,16 @@ class IndexSpec:
         index_path: Committed markdown document
         title: Top-level heading
         scope: Prose lines describing what the epic's queue covers
+        origin: What the intro names as the source of the epic
+        show_prerequisites: Also render the ledger's ``prerequisites`` block
     """
 
     ledger_path: Path
     index_path: Path
     title: str
     scope: tuple[str, ...]
+    origin: str = "the 2026-09-04"
+    show_prerequisites: bool = False
 
 
 INDUSTRIAL_INDEX = IndexSpec(
@@ -75,7 +84,25 @@ IMPACT_ZONE_INDEX = IndexSpec(
     ),
 )
 
-INDEX_SPECS: tuple[IndexSpec, ...] = (INDUSTRIAL_INDEX, IMPACT_ZONE_INDEX)
+PREDICTION_VALIDATION_INDEX = IndexSpec(
+    ledger_path=PREDICTION_VALIDATION_LEDGER_PATH,
+    index_path=_DOCS_DIR / "prediction-validation-readiness-index.md",
+    title="Prediction Validation Readiness Index",
+    scope=(
+        "epic that scores what-if predictions against held-out measurements. This",
+        "record says which work packages landed, what proves it, which remain open",
+        "and which audit findings still block a prediction. It is a",
+        "software-correctness record only — scientific and human",
+    ),
+    origin="the Measured Prediction Loop",
+    show_prerequisites=True,
+)
+
+INDEX_SPECS: tuple[IndexSpec, ...] = (
+    INDUSTRIAL_INDEX,
+    IMPACT_ZONE_INDEX,
+    PREDICTION_VALIDATION_INDEX,
+)
 
 #: Kept for callers that predate the second ledger.
 INDEX_PATH = INDUSTRIAL_INDEX.index_path
@@ -158,6 +185,26 @@ def _render_acceptance(criterion: AcceptanceCriterion) -> list[str]:
     ]
 
 
+def _render_prerequisites(prerequisites: tuple[Prerequisite, ...]) -> list[str]:
+    """Render the audit findings a prediction depends on."""
+    lines = ["## Prerequisite Audit Findings", ""]
+    for entry in prerequisites:
+        badge = _QUEUE_BADGES["open"] if entry.is_open else "✅ resolved"
+        sha = f"`{entry.merge_sha}`" if entry.merge_sha else "—"
+        lines += [
+            f"### {entry.finding} — {entry.title}",
+            "",
+            f"{badge} · {entry.fix_reference or 'no fix recorded'}",
+            "",
+            f"- **Merge SHA:** {sha}",
+            f"- **Tests:** {_paths(entry.tests)}",
+            "",
+            entry.note,
+            "",
+        ]
+    return lines
+
+
 def render_index(
     ledger: IndustrialReadinessLedger, spec: IndexSpec = INDUSTRIAL_INDEX
 ) -> str:
@@ -182,7 +229,7 @@ def render_index(
         f"Generated from [`{ledger_rel}`](../../{ledger_rel})"
         f" (ledger v{ledger.version}).",
         "",
-        f"Execution index for epic {_issue_link(ledger.epic)}, the 2026-09-04",
+        f"Execution index for epic {_issue_link(ledger.epic)}, {spec.origin}",
         *spec.scope,
         "qualification are recorded separately, through the design-manual",
         "governance pathway.",
@@ -221,6 +268,9 @@ def render_index(
     ]
     for criterion in ledger.acceptance:
         lines += _render_acceptance(criterion)
+
+    if spec.show_prerequisites:
+        lines += _render_prerequisites(load_prerequisites(spec.ledger_path))
 
     lines += [
         "## Keeping This Record Honest",
