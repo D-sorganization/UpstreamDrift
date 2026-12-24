@@ -21,6 +21,9 @@ from src.shared.python.model_appearance.hand_backends.joint_angles import (
     HandJointAngles,
 )
 from src.shared.python.model_appearance.hand_backends.skinning import SkinnedHandAsset
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+)
 from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
 
 T = TypeVar("T")
@@ -28,7 +31,13 @@ T = TypeVar("T")
 #: The only classes that are written and read back.
 _CLASSES = {
     cls.__name__: cls
-    for cls in (HandVisualResult, Mesh, HandJointAngles, SkinnedHandAsset)
+    for cls in (
+        HandVisualResult,
+        Mesh,
+        HandJointAngles,
+        SkinnedHandAsset,
+        TaperedGripProfile,
+    )
 }
 
 #: The run's own directory, set by this folder's ``conftest.py``.

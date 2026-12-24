@@ -6,8 +6,10 @@ butt cap, but the taper-cylinder contact measure cannot see the cap and stops
 counting that skin, which is what kept the cap off the shipped default.
 These tests pin the capped measure, its agreement with the cylinder below
 the cap edge, and the solve the cap ships with; the remaining blocker on
-flipping the default is the pair's pose ratchets (#15278), recorded in
-``scripts/config/skinned_human_hand.json``, not this measure.
+flipping the default is the pair's pose ratchets (#15278) — on the capped
+pair the little finger gap reads 1.040 mm against max_pair_little_finger_gap_m
+1.000 and the trail open space 8.331 mm against max_trail_open_space_median_m
+8.100 — not this measure.
 """
 
 from __future__ import annotations
@@ -194,7 +196,9 @@ def _capped_settings():
     """The shipped settings with the butt cap switched on, as #15185 asks.
 
     The default stays off for a pose reason — the pair ratchets of #15278
-    need a retune first (recorded in ``skinned_human_hand.json``); nothing
+    need a retune first (measured on origin/main ef319e473d: little finger
+    gap 1.040 mm against a 1.000 mm ceiling, trail open space 8.331 mm
+    against 8.100 mm); nothing
     here may depend on the flip, so the tests ask for the cap explicitly.
     """
     raw = dict(load_settings_mapping())
