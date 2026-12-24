@@ -1,0 +1,16 @@
+{
+  "default": "tipped_polo",
+  "attires": {
+    "tipped_polo": {
+      "shirt_rgba": [0.05, 0.09, 0.22, 1.0],
+      "trousers_rgba": null
+    }
+  },
+  "sources": {
+    "default": "Attire the skinned golfer wears when the spec's subject.body_attire is absent. subject.body_attire \"none\" keeps the appearance document's garment colours; either way the shirt and trouser skins are drawn in a plain colour without a texture (#17211).",
+    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. Later slices of #17211 add trim and belt colours here.",
+    "tipped_polo.shirt_rgba": "Owner directive 2026-12-23 (#17211): the best-fit golfer wears a deep navy polo, clearly darker than the library polo_navy (0.16, 0.27, 0.55).",
+    "tipped_polo.trousers_rgba": "null: trousers stay the library trousers_charcoal (owner ruling #12685).",
+    "texture": "A MuJoCo skin has no texture coordinates. The library garments carry a cube noise texture that MuJoCo 3.8 drew as blotches on the skins and newer MuJoCo as turf green, so garment skins wear their own plain material (#17211)."
+  }
+}
