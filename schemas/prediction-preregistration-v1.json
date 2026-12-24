@@ -249,6 +249,7 @@
         "min_scored_shots",
         "min_repeat_block_yield",
         "max_noise_sd",
+        "noise_ceiling_basis",
         "max_feature_distance",
         "min_linearity_probe_sds",
         "max_linearity_design_tolerance"
@@ -293,6 +294,58 @@
             ]
           },
           "description": "Largest admitted standard deviation of a null change by scored quantity, in SI units; above it the quantity is blocked. Null until the owner decides; a document with a null cannot be signed."
+        },
+        "noise_ceiling_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "factor", "pilot_noise_sd", "pilot_digest"],
+          "properties": {
+            "source": {
+              "enum": ["undecided", "entered_by_hand", "pilot_repeat_blocks"]
+            },
+            "factor": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 3
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pilot_noise_sd": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pilot_digest": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Where max_noise_sd comes from. With pilot_repeat_blocks every ceiling is factor times pilot_noise_sd, and pilot_digest names the pilot records; otherwise the last three are null."
         },
         "max_feature_distance": {
           "type": "number",

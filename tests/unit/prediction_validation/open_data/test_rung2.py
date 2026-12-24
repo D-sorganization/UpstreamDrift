@@ -83,6 +83,7 @@ from src.tools.launch_monitor_model.multisense_golf import (
     MULTISENSE_GOLF_COLUMN_MAP,
 )
 from tests.unit.prediction_validation.open_data import test_kinematic_features as kin
+from tests.unit.prediction_validation.scoring_fixtures import TYPED_BASIS
 
 pytestmark = pytest.mark.unit
 
@@ -90,6 +91,8 @@ QUANTITIES = ("club_speed", "carry_distance")
 PARTICIPANTS, SWINGS = 10, 20
 HELD_PER_PARTICIPANT = 6  # ceil(0.3 * 20)
 NOISE = 0.5
+#: Holds every generated outcome and feature, none of which is meant to be realistic.
+ANY_VALUE = {"lowest": -200.0, "highest": 200.0}
 Values = dict[tuple[int, int], dict[str, float]]
 
 
@@ -104,13 +107,16 @@ def document(*, min_units: int = 40, min_clusters: int = 8) -> dict[str, Any]:
         "accuracy_multiplier": 2.0,
     }
     result["thresholds"] = {name: dict(rule) for name in QUANTITIES}
-    ranges = result["plausible_ranges"]
-    result["plausible_ranges"] = {name: ranges[name] for name in QUANTITIES}
+    result["plausible_ranges"] = {name: dict(ANY_VALUE) for name in QUANTITIES}
     # The owner decides the ceilings; without them nothing can be signed.
     result["paired_study"]["max_noise_sd"] = dict.fromkeys(QUANTITIES, 1.0)
+    result["paired_study"]["noise_ceiling_basis"] = dict(TYPED_BASIS)
     result["kinematic_regression"]["ridge_lambda"] = 1.0
     result["kinematic_regression"]["features"] = list(FEATURE_NAMES)
     result["kinematic_regression"]["feature_units"] = dict(FEATURE_UNITS)
+    result["kinematic_regression"]["feature_ranges"] = {
+        name: dict(ANY_VALUE) for name in FEATURE_NAMES
+    }
     result["kinematic_regression"]["peak_prominence_fraction"] = (
         PEAK_PROMINENCE_FRACTION
     )

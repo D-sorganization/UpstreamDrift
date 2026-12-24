@@ -82,6 +82,7 @@ from src.shared.python.prediction_validation.study_evidence import (
     PairedStudyInputs,
     StudyEvidence,
     calibration_measurements,
+    calibration_spreads,
     derive_units,
     rebuilt_study,
 )
@@ -114,6 +115,7 @@ from src.shared.python.prediction_validation.study_report import (
 from src.shared.python.prediction_validation.vocabulary import (
     EvidenceRung,
     PredictionStatus,
+    SplitRole,
 )
 
 __all__ = [
@@ -142,7 +144,7 @@ class SealingResult:
             receipts, which lower the yield.
         blockers: Why nothing was sealed: open prerequisite findings, a reason for
             every quantity (too few usable repeat blocks, noise above its ceiling, a
-            kinematic feature that cannot be used), or that no golfer could be fitted.
+            kinematic feature that cannot be used or has no spread), or that no golfer could be fitted.
             The held-out data is then still unread.
         repeat_blocks: Null change and excluded shots of every repeat block, from
             calibration data alone. Empty if open findings stopped the sealing.
@@ -216,7 +218,7 @@ def seal_predictions(
             study.data_manifest,
             study.preregistration,
         ),
-        unusable_features(regressions),
+        unusable_features(regressions, calibration_spreads(study)),
     )
     if set(unscored) == set(study.preregistration.scored_quantities):
         return SealingResult(None, (), tuple(unscored.values()), basis)
@@ -356,7 +358,13 @@ def _read_held_out(
     # completed.
     rules = study.preregistration
     held_out.require_units(rules.kinematic_regression.feature_units)
-    require_plausible(study.plan, rules, held_out.measurements, held_out.kinematics)
+    require_plausible(
+        study.plan,
+        rules,
+        held_out.measurements,
+        held_out.kinematics,
+        SplitRole.HELD_OUT,
+    )
     digest = held_out.digest()
     if recompute:
         return held_out, completed_reading(directory, manifest, digest)

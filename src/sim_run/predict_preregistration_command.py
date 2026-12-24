@@ -19,9 +19,14 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.sim_run.predict_inputs import MAX_DOCUMENT_BYTES, load_document
+
+if TYPE_CHECKING:
+    from src.shared.python.prediction_validation.preregistration import (
+        PreRegistration,
+    )
 
 __all__ = [
     "add_preregistration_command",
@@ -102,6 +107,16 @@ def _document(path: Path) -> dict[str, Any]:
     return document
 
 
+def _ceiling_lines(record: PreRegistration) -> list[str]:
+    """Return every noise ceiling as the owner should read it before signing."""
+    from src.shared.python.prediction_validation.noise_ceilings import ceiling_lines
+
+    rules = record.paired_study
+    return ceiling_lines(
+        rules.max_noise_sd, record.plausible_ranges, rules.noise_ceiling_basis
+    )
+
+
 def _status(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.errors import PreRegistrationError
     from src.shared.python.prediction_validation.preregistration import (
@@ -122,6 +137,7 @@ def _status(args: argparse.Namespace) -> int:
     if record.open_noise_ceilings:
         names = ", ".join(record.open_noise_ceilings)
         lines.append(f"noise ceilings to decide before signing: {names}")
+    lines += _ceiling_lines(record)
     code = 0
     try:
         record.verify_pin()
@@ -220,6 +236,7 @@ def write_output(
 def _sign(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.errors import PreRegistrationError
     from src.shared.python.prediction_validation.preregistration import (
+        PreRegistration,
         signed_document,
     )
 
@@ -237,7 +254,8 @@ def _sign(args: argparse.Namespace) -> int:
     )
     text = json.dumps(signed, indent=2, ensure_ascii=False) + "\n"
     write_output(text, args.out, force=args.force, sign_in_place=args.in_place)
-    sys.stdout.write(f"wrote {args.out}\n")
+    lines = [f"wrote {args.out}", *_ceiling_lines(PreRegistration.from_dict(signed))]
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 

@@ -116,7 +116,8 @@ entry. The records must state the unit of every feature they carry; records in
 another unit are refused. On the paired-study rung a held-out visit further than the
 registered feature distance from the golfer's calibration mean has no regression
 baseline, and its quantity is blocked; so is a quantity with a registered feature
-that does not vary in the calibration or held-out data.
+that has no usable spread in the calibration data, or the same mean in both visits of
+every scored pair of a golfer.
 
 For each quantity the scorecard records these gates: minimum units, minimum
 clusters, minimum yield of the planned targets, accuracy against a pre-registered
@@ -293,7 +294,7 @@ noise floor without losing a block.
   spread of the distance limit.
 - **Features that do not vary.** A registered feature without spread in the
   calibration data, or with one value in all held-out shots of a golfer, blocks the
-  quantity.
+  quantity. The second rule was replaced, see below.
 - **Report.** It shows the null change of every repeat block with the shots each visit
   lost, and says how much of the measured change the regression explains.
 
@@ -315,6 +316,29 @@ Not solved, because software cannot detect it:
   true noise a wrong model still passes in about 40 % of simulated studies
   (`test_documented_noise_ceiling_evidence.py::test_what_the_ceiling_does_to_that_choice`);
 - kinematics that carry little real information but still vary.
+
+A second independent review on the same day found that the range check of kinematics
+blocked honest studies whose downswing time was recorded in steps of 10 ms, and that a
+ceiling typed in rpm instead of rad/s passed every check. It led to these changes:
+
+- **Coarse features.** If more than half of a golfer's shots equal the median, the
+  spread comes from the 90 % quantile of the distances. A feature without a usable
+  spread is reported at the seal and not after the held-out data are read.
+- **Copied kinematics.** The rule for held-out data compares the visit means that are
+  scored: a feature with the same mean in both visits of every scored pair of a golfer
+  blocks the quantity. It replaces the rule about one single value in all shots.
+- **Basis of the ceilings.** `noise_ceiling_basis` records whether the ceilings are a
+  factor between 1 and 3 times the noise of a pilot, with the digest of its records, or
+  were entered by hand. A ceiling as wide as the plausible range cannot be signed. Every
+  command that shows the document prints each ceiling with its unit and its share of
+  that width, and the seal prints it beside the noise of the study.
+- **No registered share of the range width.** A limit below the full width was
+  considered and rejected. Honest noise is a different share for every quantity, no
+  measured noise exists to choose a limit from, a slip of 2.2 times (mph as m/s) stays
+  inside any limit that admits an honest ceiling, and widening a range would loosen it.
+- **Open-data rung.** The plausible ranges are applied there too.
+
+A ceiling that is a few times too large is still not found; it is only shown.
 
 ## Alternatives Considered
 

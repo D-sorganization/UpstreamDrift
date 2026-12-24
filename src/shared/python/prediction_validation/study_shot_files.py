@@ -34,6 +34,7 @@ from src.shared.python.prediction_validation.measurement import OutcomeMeasureme
 from src.shared.python.prediction_validation.plausible_values import (
     PlausibleRange,
     range_problem,
+    remedy_for,
 )
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.study_plan import StudyPlan
@@ -73,13 +74,14 @@ class _Bound(NamedTuple):
     name: str
     unit: str
     allowed: PlausibleRange
+    remedy: str
 
 
-def _bounds(preregistration: PreRegistration) -> dict[str, _Bound]:
+def _bounds(preregistration: PreRegistration, role: SplitRole) -> dict[str, _Bound]:
     """Return the registered range of every value column."""
-    rule = preregistration.kinematic_regression
+    rule, remedy = preregistration.kinematic_regression, remedy_for(role)
     return {
-        f"{name} [{units[name]}]": _Bound(name, units[name], ranges[name])
+        f"{name} [{units[name]}]": _Bound(name, units[name], ranges[name], remedy)
         for units, ranges in (
             (SCORED_QUANTITIES, preregistration.plausible_ranges),
             (rule.feature_units, rule.feature_ranges),
@@ -93,8 +95,8 @@ def _plausible_number(
 ) -> float:
     """Return the number of one cell; refuse one outside its registered range."""
     value = parse_number(path, row, column)
-    name, unit, allowed = bounds[column]
-    problem = range_problem(name, value, unit, allowed)
+    name, unit, allowed, remedy = bounds[column]
+    problem = range_problem(name, value, unit, allowed, remedy)
     if problem is not None:
         raise cell_error(path, row.number, column, problem)
     return value
@@ -271,7 +273,7 @@ def read_shot_files(
         rules.setdefault(item.shot_id, set()).add(item.rule)
     measurements: list[OutcomeMeasurement] = []
     kinematics: dict[str, dict[str, float]] = {}
-    columns, bounds = shot_columns(preregistration), _bounds(preregistration)
+    columns, bounds = shot_columns(preregistration), _bounds(preregistration, role)
     for entry in _matched_rows(paths, plan, columns, manifest, role):
         path, row, shot = entry
         if shot.warm_up:

@@ -44,6 +44,7 @@ from src.shared.python.prediction_validation.synthetic_validation import (
     run_synthetic_validation,
     score_receipt,
 )
+from tests.unit.prediction_validation.scoring_fixtures import TYPED_BASIS
 
 pytestmark = pytest.mark.unit
 
@@ -249,8 +250,11 @@ def test_omitted_registered_quantities_are_recorded() -> None:
 def test_a_signed_document_gives_the_same_unsigned_view() -> None:
     body = load_preregistration().to_dict()
     # The owner decides the ceilings; without them nothing can be signed.
-    ceilings = dict.fromkeys(body["scored_quantities"], 1.0)
-    body["paired_study"] = {**body["paired_study"], "max_noise_sd": ceilings}
+    body["paired_study"] = {
+        **body["paired_study"],
+        "max_noise_sd": dict.fromkeys(body["scored_quantities"], 0.5),
+        "noise_ceiling_basis": dict(TYPED_BASIS),
+    }
     draft = PreRegistration.from_dict(body)
     signed = PreRegistration.from_dict(
         signed_document(

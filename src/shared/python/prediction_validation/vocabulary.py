@@ -48,6 +48,8 @@ __all__ = [
     "json_pointer",
     "non_finite_pointer",
     "record_digest",
+    "plain_count",
+    "plain_number",
     "require_count",
     "require_enum",
     "require_finite",
@@ -175,6 +177,11 @@ EnumT = TypeVar("EnumT", bound=StrEnum)
 RecordT = TypeVar("RecordT")
 
 
+#: ASCII digits only: ``\d`` alone also matches the digits of other scripts.
+_PLAIN_NUMBER: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+_PLAIN_COUNT: Final = re.compile(r"[+-]?\d+", re.ASCII)
+
+
 def is_scorable_quantity(name: object) -> bool:
     """Return whether ``name`` is a measurable outcome that may be scored."""
     return isinstance(name, str) and name in SCORED_QUANTITIES
@@ -234,6 +241,32 @@ def require_text_tuple(value: Iterable[str], name: str) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Iterable):
         raise ContractError(f"{name} must be a sequence of strings, got {value!r}")
     return tuple(require_text(item, f"{name}[{i}]") for i, item in enumerate(value))
+
+
+def plain_number(text: str) -> float:
+    """Return a number that a person typed, written with ASCII digits.
+
+    ``45``, ``45.0``, ``+45``, ``.5``, ``5.`` and ``4.5e1`` are taken. ``float`` would
+    also take "nan", "inf", "1_0" for ten, spaces around a number and the digits of
+    other scripts.
+
+    Raises:
+        ValueError: If ``text`` is anything else.
+    """
+    if not _PLAIN_NUMBER.fullmatch(text):
+        raise ValueError(f"{text[:40]!r} is not a plain number")
+    return float(text)
+
+
+def plain_count(text: str) -> int:
+    """Return a whole number typed with ASCII digits and at most a sign.
+
+    Raises:
+        ValueError: If ``text`` is anything else.
+    """
+    if not _PLAIN_COUNT.fullmatch(text):
+        raise ValueError(f"{text[:40]!r} is not a plain whole number")
+    return int(text)
 
 
 def require_finite(value: object, name: str) -> float:

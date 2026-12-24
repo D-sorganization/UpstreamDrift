@@ -21,6 +21,7 @@ cheap.
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -74,6 +75,8 @@ __all__ = [
     "read_seal",
     "check_samples",
     "setup_document",
+    "typed_count",
+    "typed_number",
 ]
 
 #: ``SealedPredictions`` document.
@@ -107,6 +110,26 @@ class SheetContext(NamedTuple):
     preregistration: PreRegistration
     manifest: StudyDataManifest
     role: SplitRole
+
+
+def typed_number(text: str) -> float:
+    """Return a number of the command line, an ``argparse`` type."""
+    from src.shared.python.prediction_validation.vocabulary import plain_number
+
+    try:
+        return plain_number(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def typed_count(text: str) -> int:
+    """Return a whole number of the command line, an ``argparse`` type."""
+    from src.shared.python.prediction_validation.vocabulary import plain_count
+
+    try:
+        return plain_count(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def check_target(out: Path, *, force: bool) -> None:
@@ -304,7 +327,9 @@ def _check_ranges(
     stated = document["kinematic_units"]
     if any(stated.get(name) != unit for name, unit in registered.items()):
         features = {}  # another unit is refused as such, see StudyRecords
-    require_plausible(sheets.plan, rules, measurements, features, str(path))
+    require_plausible(
+        sheets.plan, rules, measurements, features, sheets.role, str(path)
+    )
 
 
 def _records_document(path: Path) -> dict[str, Any]:

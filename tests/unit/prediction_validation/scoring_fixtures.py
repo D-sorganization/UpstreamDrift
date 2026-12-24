@@ -114,6 +114,13 @@ _GROUPS = (
 #: No generated value is outside, and no generated noise is above.
 _ANY_VALUE = {"lowest": -1e6, "highest": 1e6}
 _ANY_NOISE = 1e6
+#: What a document says about ceilings that no pilot stands behind.
+TYPED_BASIS = {
+    "source": "entered_by_hand",
+    "factor": None,
+    "pilot_noise_sd": None,
+    "pilot_digest": None,
+}
 
 
 def registration_document(
@@ -168,6 +175,7 @@ def registration_document(
             "min_scored_shots": SHOTS,
             "min_repeat_block_yield": 0.8,
             "max_noise_sd": dict.fromkeys(quantities, _ANY_NOISE),
+            "noise_ceiling_basis": dict(TYPED_BASIS),
             "max_feature_distance": 8.0,
             "min_linearity_probe_sds": 2.0,
             "max_linearity_design_tolerance": 0.25,

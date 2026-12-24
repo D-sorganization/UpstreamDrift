@@ -112,7 +112,9 @@ def test_an_implausible_held_out_value_leaves_an_incomplete_reading(
 ) -> None:
     _edit(sealed.held_out, _zero_shot)
     assert main(sealed.score_args()) == 2
-    assert "held-out.json: shot " in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "held-out.json: shot " in error and "under the same seal" in error
+    assert "mark the shot excluded" not in error
     log = json.loads((sealed.seal / UNBLINDING_LOG_NAME).read_text(encoding="utf-8"))
     assert len(log["openings"]) == 1 and log["records"] == []
     assert not sealed.out.exists()
@@ -180,7 +182,8 @@ def test_pin_split_enters_the_ceilings_the_owner_decided(
     first, second = files.root / "first.json", files.root / "second.json"
     assert main(_pin(files, draft, first, "club_speed=0.25")) == 0
     out = capsys.readouterr().out
-    assert "not ready to be signed" in out and "club_speed" not in out
+    missing = next(line for line in out.splitlines() if "not ready to be" in line)
+    assert "ball_speed" in missing and "club_speed" not in missing
     rest = ("ball_speed=0.4", "launch_angle=0.01", "back_spin=8")
     assert main(_pin(files, first, second, *rest)) == 0
     assert "not ready to be signed" not in capsys.readouterr().out

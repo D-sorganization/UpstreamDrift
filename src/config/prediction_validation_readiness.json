@@ -66,7 +66,8 @@
         "schemas/prediction-preregistration-v1.json",
         "src/sim_run/predict_preregistration_command.py",
         "src/shared/python/prediction_validation/signer_names.py",
-        "src/shared/python/prediction_validation/plausible_values.py"
+        "src/shared/python/prediction_validation/plausible_values.py",
+        "src/shared/python/prediction_validation/noise_ceilings.py"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_preregistration.py",
@@ -256,6 +257,7 @@
         "tests/unit/prediction_validation/test_gate_statistics.py",
         "tests/unit/prediction_validation/test_report.py",
         "tests/unit/prediction_validation/open_data/test_rung2.py",
+        "tests/unit/prediction_validation/open_data/test_rung2_ranges.py",
         "tests/unit/prediction_validation/test_documented_gate_evidence.py",
         "tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py",
         "tests/unit/prediction_validation/test_magnitude_comparison.py",
@@ -365,7 +367,9 @@
         "tests/unit/prediction_validation/test_noise_ceiling.py",
         "tests/unit/prediction_validation/test_one_wrong_shot.py",
         "tests/unit/prediction_validation/test_misplaced_kinematics.py",
-        "tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py"
+        "tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py",
+        "tests/unit/prediction_validation/test_noise_ceiling_basis.py",
+        "tests/unit/prediction_validation/test_kinematic_columns.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -395,7 +399,8 @@
         "tests/unit/api/test_routes_prediction.py",
         "tests/unit/sim_run/test_predict_study_command.py",
         "tests/unit/sim_run/test_predict_study_authoring.py",
-        "tests/unit/sim_run/test_predict_study_noise.py"
+        "tests/unit/sim_run/test_predict_study_noise.py",
+        "tests/unit/sim_run/test_predict_study_ceilings.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",

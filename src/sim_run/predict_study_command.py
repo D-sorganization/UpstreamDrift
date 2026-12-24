@@ -61,6 +61,7 @@ from src.sim_run.predict_study_inputs import (
     read_scorecard,
     read_seal,
     setup_document,
+    typed_count,
 )
 
 if TYPE_CHECKING:
@@ -69,6 +70,10 @@ if TYPE_CHECKING:
         SealingResult,
         StudyResult,
     )
+    from src.shared.python.prediction_validation.preregistration import (
+        PreRegistration,
+    )
+    from src.shared.python.prediction_validation.study_plan import StudyPlan
 
 __all__ = ["REPORT_FILE", "SCORECARD_FILE", "add_study_command", "study_command"]
 
@@ -99,7 +104,8 @@ _DETAILS: Final = {
     ),
     "seal": (
         "Takes no held-out data. Writes into --out, or nothing if blocked. Prints the "
-        "null change of every repeat block, which is calibration data. Exit codes: 0 "
+        "null change of every repeat block and every noise ceiling beside the noise, "
+        "from calibration data alone. Exit codes: 0 "
         "sealed; 1 blocked, nothing written; 2 refused."
     ),
     "score": (
@@ -168,7 +174,7 @@ def _add_seal(commands: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--samples",
-        type=int,
+        type=typed_count,
         default=None,
         help="parameter draws per prediction (default: the library's)",
     )
@@ -251,11 +257,11 @@ def _check_log(directory: Path) -> None:
         read_document(path)
 
 
-def _status_report(args: argparse.Namespace) -> dict[str, Any]:
+def _status_report(plan: StudyPlan, rules: PreRegistration) -> dict[str, Any]:
     from src.shared.python.prediction_validation.errors import PreRegistrationError
+    from src.shared.python.prediction_validation.noise_ceilings import ceiling_facts
 
-    plan = read_plan(args.plan)
-    rules = read_preregistration(args.preregistration)
+    study_rules = rules.paired_study
     try:
         plan.verify_against(rules)
         problem = None
@@ -280,17 +286,32 @@ def _status_report(args: argparse.Namespace) -> dict[str, Any]:
         "targets": len(plan.targets),
         "planned_units": plan.planned_units,
         "open_noise_ceilings": list(rules.open_noise_ceilings),
+        "noise_ceilings": ceiling_facts(
+            study_rules.max_noise_sd, rules.plausible_ranges
+        ),
+        "noise_ceiling_basis": study_rules.noise_ceiling_basis.to_dict(),
         "verified": problem is None,
         "problem": problem,
     }
 
 
 def _plan_status(args: argparse.Namespace) -> int:
-    report = _status_report(args)
+    from src.shared.python.prediction_validation.noise_ceilings import ceiling_lines
+
+    plan = read_plan(args.plan)
+    rules = read_preregistration(args.preregistration)
+    report = _status_report(plan, rules)
     if args.format == "json":
         sys.stdout.write(json_text(report))
     else:
-        lines = [f"{k}: {v}" for k, v in report.items() if v is not None]
+        shown = report.keys() - {"noise_ceilings", "noise_ceiling_basis"}
+        lines = [f"{k}: {v}" for k, v in report.items() if v is not None and k in shown]
+        study_rules = rules.paired_study
+        lines += ceiling_lines(
+            study_rules.max_noise_sd,
+            rules.plausible_ranges,
+            study_rules.noise_ceiling_basis,
+        )
         sys.stdout.write("\n".join(lines) + "\n")
     return 0 if report["verified"] else 1
 
@@ -335,16 +356,17 @@ def _study(
     )
 
 
-def _blocked(sealed: SealingResult) -> int:
+def _blocked(sealed: SealingResult, rules: PreRegistration) -> int:
     reasons = " ".join("; ".join(sealed.blockers).split())
-    _write_noise_basis(sealed)
+    _write_noise_basis(sealed, rules)
     sys.stderr.write(f"ud-sim predict study seal: blocked: {reasons}\n")
     return 1
 
 
-def _write_noise_basis(sealed: SealingResult) -> None:
-    """Show what the noise is made of; all of it is calibration data."""
+def _write_noise_basis(sealed: SealingResult, rules: PreRegistration) -> None:
+    """Show what the noise is made of and its ceiling; all of it is calibration data."""
     from src.shared.python.prediction_validation.noise_basis import (
+        ceiling_comparison,
         repeat_block_table,
     )
 
@@ -352,6 +374,8 @@ def _write_noise_basis(sealed: SealingResult) -> None:
         lines = [
             "null change of every repeat block, and excluded shots (first, second visit):",
             *repeat_block_table(sealed.repeat_blocks),
+            "",
+            *ceiling_comparison(sealed.repeat_blocks, rules.paired_study.max_noise_sd),
         ]
         sys.stdout.write("\n".join(lines) + "\n")
 
@@ -373,11 +397,12 @@ def _seal(args: argparse.Namespace) -> int:
     setup = StudySetup(
         read_conditions(args.conditions), read_fit_settings(args.fit_settings), samples
     )
+    study = _study(args, plant, setup)
     sealed = paired_study.seal_predictions(
-        _study(args, plant, setup), read_bench_records(args.bench), args.out
+        study, read_bench_records(args.bench), args.out
     )
     if sealed.manifest is None:
-        return _blocked(sealed)
+        return _blocked(sealed, study.preregistration)
     receipts = json_text([receipt.to_dict() for receipt in sealed.receipts])
     if len(receipts.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         raise ContractError("the receipts are too large to be read back by score")
@@ -389,7 +414,7 @@ def _seal(args: argparse.Namespace) -> int:
         (SEAL_FILE, json_text(sealed.manifest.to_dict())),
     ):
         write_output(text, args.out / name, force=args.force)
-    _write_noise_basis(sealed)
+    _write_noise_basis(sealed, study.preregistration)
     blocked = sum(bool(receipt.blockers) for receipt in sealed.receipts)
     sys.stdout.write(
         f"sealed {len(sealed.receipts)} receipts ({blocked} blocked) in {args.out}\n"

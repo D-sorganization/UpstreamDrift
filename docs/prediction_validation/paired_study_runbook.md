@@ -25,16 +25,16 @@ route and no MCP tool.
 You give command-line arguments, measured numbers and facts from the collection
 session. No JSON document is written by hand.
 
-| Document                        | Written by                    | From                                  |
-| ------------------------------- | ----------------------------- | ------------------------------------- |
-| Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file    |
-| Study plan draft                | `plan-draft`                  | Arguments and the bench records       |
-| Pre-registration with the split | `pin-split`                   | The draft plan and the noise ceilings |
-| Signatures                      | The owner only                | `preregistration sign`, `plan-sign`   |
-| Collection log and shot files   | `shot-files`                  | The signed plan                       |
-| Data manifest                   | `data-manifest`               | The filled log and the raw exports    |
-| Conditions                      | `conditions`                  | Bench records and the head properties |
-| Fit settings                    | `fit-settings`                | Arguments                             |
+| Document                        | Written by                    | From                                   |
+| ------------------------------- | ----------------------------- | -------------------------------------- |
+| Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file     |
+| Study plan draft                | `plan-draft`                  | Arguments and the bench records        |
+| Pre-registration with the split | `pin-split`                   | The draft plan and a pilot, or numbers |
+| Signatures                      | The owner only                | `preregistration sign`, `plan-sign`    |
+| Collection log and shot files   | `shot-files`                  | The signed plan                        |
+| Data manifest                   | `data-manifest`               | The filled log and the raw exports     |
+| Conditions                      | `conditions`                  | Bench records and the head properties  |
+| Fit settings                    | `fit-settings`                | Arguments                              |
 
 All are `ud-sim predict study` commands except `preregistration sign`. Each JSON
 file is at most 1,000,000 bytes and each CSV file at most 5,000,000 bytes.
@@ -54,7 +54,12 @@ of that instrument.
   pre-registration states. Convert before typing: degrees times
   `0.0174532925199` gives rad, rpm times `0.104719755120` gives rad/s, mph times
   `0.44704` gives m/s.
-- A spreadsheet writes a CSV with the digits it shows. Show enough of them.
+- A number is written in plain digits: `45`, `45.0`, `+45`, `.5`, `5.` or `4.5e1`.
+  Refused are a comma, a space, `1_000`, `nan`, `inf`, hexadecimal numbers and digits
+  that are not the ASCII digits 0 to 9. The same holds for numbers given as options.
+- A spreadsheet writes a CSV with the digits it shows. Show enough of them. A feature
+  in coarse steps, such as a downswing time with two decimals, blocks nothing as long
+  as at least one calibration shot in ten differs from the most frequent value.
 - Any refusal names the file, the row and the column. Nothing is guessed.
 
 ## Sequence
@@ -122,22 +127,45 @@ golfers needs a pre-registration with subjects as clusters.
 
 ### 3. Pin the Split and Decide the Noise Ceilings (Before Signing)
 
+With a pilot, which is the recommended way:
+
+```bash
+ud-sim predict study pin-split --plan first-draft.json \
+  --pilot-plan pilot-plan.json --pilot-data-manifest pilot-manifest.json \
+  --pilot-calibration pilot-calibration.csv --ceiling-factor FACTOR \
+  --out prereg.json
+```
+
+Or by hand, with one ceiling for **every** scored quantity:
+
 ```bash
 ud-sim predict study pin-split --plan first-draft.json \
   --max-noise-sd club_speed=SD --max-noise-sd ball_speed=SD --out prereg.json
 ```
 
-Replace each `SD` by your number, and give one ceiling for **every** scored
-quantity. [Noise Ceilings](#noise-ceilings) says how to get them. The committed
+[Noise Ceilings](#noise-ceilings) says how to choose the factor or each `SD`. One
+command takes one of the two ways. The committed
 draft holds none, and signing is refused until all are entered. That holds for the
 open-data rung too, because one document serves all rungs. `plan-status` and
 `preregistration status` list the open ones. To add ceilings later, run the command
 on its own output with `--preregistration`.
 
+The command prints every ceiling, and so do `plan-status`, `preregistration status` and
+`preregistration sign`:
+
+```text
+noise ceiling back_spin: 80 rad/s (763.9 rpm), 8.4 % of the width of its plausible range, 50 to 1000 rad/s
+```
+
+**Compare each line with your measurement before signing.** This line shows a mistake:
+a pilot with a noise of 64 rpm and a factor of 1.25 gives 80 rpm, which is 8.4 rad/s.
+
 Also read the ranges in `plausible_ranges` and `kinematic_regression.feature_ranges`.
 A value outside its range is refused wherever it is entered, and after sealing it
-cannot be excluded any more, so a range must hold everything this golfer can do. Make
-one wider or narrower before signing or not at all.
+cannot be excluded any more, so a range must hold everything this golfer can do. The
+draft is meant for an adult golfer with a driver or an iron. It does not cover a
+long-drive competitor or a high-spin wedge shot (back spin above 1000 rad/s, which is
+9549 rpm). Make a range wider or narrower before signing or not at all.
 
 The command writes an unsigned copy of the pre-registration with the split digest of
 the plan. The split depends only on the golfer ids, shaft ids and shaft roles. The
@@ -310,6 +338,18 @@ The command also prints the null change of every repeat block with the shots
 each visit lost, also when it is blocked by a noise ceiling. **Read that table before
 you go on.** One null change far above the others is most often a typing slip.
 
+Beside each ceiling it prints the noise of this study's repeat blocks, for example
+`back_spin: noise 6.7 rad/s (64 rpm), ceiling 80 rad/s (763.9 rpm), 11.9 times the noise`.
+`CHECK THIS CEILING` marks one of more than 3 times the noise. This is a warning and
+stops nothing. If the ceiling is a mistake, do not read any held-out value: repeat steps
+3 to 5 with the right ceiling, write the data manifest again (step 9) and seal again
+with `--force`.
+
+A quantity is blocked here, by name, if a registered feature does not vary in the
+calibration data, or has no usable spread for one golfer because one value fills most
+of the golfer's calibration shots. Look for a copied cell, or for an export with too
+few digits.
+
 Send `manifest_digest` to someone else before any held-out value is read. The
 seal proves an order only to someone who had the digest beforehand.
 
@@ -342,11 +382,14 @@ them. It writes `paired-study-scorecard.json` and `paired-study-report.md` into
 `--out`, and records the reading in `prediction-unblinding-log.json` **in the seal
 directory**. No flag overwrites or deletes that log.
 
-A refused cell in the held-out file counts as a failed opening. Correct the cell
-and score again under the same seal; the report counts the failure. This includes a
-value outside its plausible range. If the entry agrees with the export, the value was
-really measured, and the data manifest is sealed, so it can neither be entered nor
-excluded: the study ends there. Do not change the value.
+A refused cell in the held-out file counts as a failed opening. What to do depends on
+the raw export:
+
+- **The entry differs from the export.** Correct the cell and score again under the
+  same seal. The result stays confirmatory, and the report counts the failure.
+- **The entry agrees with the export and is outside its plausible range.** The value
+  was really measured. The data manifest is sealed, so it can be neither entered nor
+  excluded, and the study gives no confirmatory result. Do not change the value.
 
 Publish the report whether the study passes or fails.
 
@@ -357,7 +400,8 @@ lies further from the golfer's calibration mean than `max_feature_distance` stan
 deviations of the golfer's calibration shots, for either visit, the pair has no
 regression baseline. The standard deviation and mean leave out wild calibration shots,
 those more than 5 robust standard deviations from the median of their shaft, so one
-of them cannot widen the limit. The quantity is then
+of them cannot widen the limit. That also holds for a feature in coarse steps, as long
+as the wild shots are fewer than one in ten. The quantity is then
 **blocked**: the report names the block, the shaft and the feature and gives no number.
 Check the unit and the export of the visit it names first; a corrected file is a new
 reading, and `exploratory`.
@@ -366,8 +410,11 @@ The report judges the regression in words, by a fixed rule. One minus its square
 error over that of no change, on the scored pairs, is the share it explains. Below 10 %
 it counts as nothing, and beating it means no more than beating no change. This is
 information and not a gate. It can be true of the golfer, or show misplaced rows. A
-registered feature that has the same value in every calibration shot, or in every
-held-out shot of a golfer, blocks the quantity instead, by name.
+registered feature that has the same mean in both visits of every scored pair of a
+golfer blocks the quantity instead, by name. That finds one value copied down the
+column, also if a shot that is not scored differs, and a block mean copied into every
+row of its block. It does not find a mean copied per shaft, or a copy that spares one
+pair.
 
 ### 12. Verify a Scorecard
 
@@ -403,26 +450,39 @@ the quantity is blocked, and the message names the estimate and the ceiling.
 
 Decide before signing, from data that are not part of the study:
 
-- **Pilot repeat blocks (better).** Collect repeat blocks with the same golfer,
-  instrument and number of shots. For each, take the difference between the means of
-  the two reference visits; the noise is the root of the mean squared difference. If
-  the pilot has a plan, a data manifest and a calibration file like a study, drafts
-  suffice, and this prints it with the table of null changes and writes nothing. A
-  plan needs the registered minimum of repeat blocks; do a smaller pilot by hand.
+- **Pilot repeat blocks (recommended).** Collect repeat blocks with the same golfers,
+  instruments and number of scored shots, under another study id. Give the pilot a plan,
+  a data manifest and a calibration file like a study; drafts suffice. `pin-split` with
+  the four pilot options (step 3) computes the noise of every quantity, multiplies it by
+  your factor and writes the ceilings, so that nobody types a number or converts a unit.
+  The factor must lie between 1 and 3; the table below shows what it costs. The document
+  records the factor, the noise and the digest of the pilot records, and it is refused
+  if a ceiling is not their product. A pilot that has the study id of the study, or
+  other golfers, instruments or shot counts, is refused. `seal` refuses the pilot
+  records as calibration data; it knows them only if they are unchanged.
+
+  This prints the noise with the table of null changes and the same digest, and writes
+  nothing. Look at that table first, because a slip in the pilot raises every ceiling
+  that is computed from it:
 
   ```bash
   ud-sim predict study noise-floor --plan pilot-plan.json \
-    --preregistration prereg.json --data-manifest pilot-manifest.json \
-    --calibration pilot-calibration.csv
+    --data-manifest pilot-manifest.json --calibration pilot-calibration.csv
   ```
 
-- **Stated repeatability.** With a shot-to-shot standard deviation `s` and `n` scored
-  shots per visit the noise is `s * sqrt(2 / n)`, 0.447 `s` for 10 shots. `s` holds
-  the golfer's own spread too, which is often the larger part. A ceiling from the
+  A plan needs the registered minimum of repeat blocks. For a smaller pilot, take the
+  difference between the means of the two reference visits of each block; the noise is
+  the root of the mean squared difference. Enter the ceilings by hand.
+
+- **Stated repeatability, by hand.** With a shot-to-shot standard deviation `s` and `n`
+  scored shots per visit the noise is `s * sqrt(2 / n)`, 0.447 `s` for 10 shots. `s`
+  holds the golfer's own spread too, which is often the larger part. A ceiling from the
   instrument alone is too low and blocks an honest study.
 
 Multiply the noise by a margin. Pilot data know the noise only roughly: with 12
-repeat blocks to about one fifth. Do not reuse pilot blocks in the study.
+repeat blocks to about one fifth. Do not reuse pilot blocks in the study. The document
+says which ceilings were entered by hand. Entering one by hand after a pilot turns all
+of them into ceilings entered by hand.
 
 ### What the Choice Costs
 
@@ -444,6 +504,22 @@ a measured change on both shafts, and passes the accuracy and coverage gates:
 "At most" is the case in which something inflates the noise right up to the ceiling.
 More repeat blocks allow a lower ceiling. A ceiling far above the true noise is none.
 
+### What the Checks of a Ceiling Find
+
+| Mistake                                          | What Happens                                                      |
+| ------------------------------------------------ | ----------------------------------------------------------------- |
+| At least as wide as the plausible range          | Refused by `pin-split` and at signing; it could never be exceeded |
+| rpm typed as rad/s, or degrees typed as rad      | Refused only if as wide as the range; else shown in both units    |
+| More than 3 times the noise of the study         | Warning by `seal`, which goes on                                  |
+| mph typed as m/s (2.2 times), or a high margin   | **Not found.** Only the printed lines show it                     |
+| A ceiling computed from a pilot, in any quantity | No unit to mistake; a slip in the pilot data still counts         |
+
+A ceiling for back spin of 1.5 times the noise, typed in rpm, is 10 % of the width of
+the range. It is shown at every step and refused at none, and a study with one wrong
+back spin value inside its range then validates a model that is off by 2 standard
+deviations. The ceiling computed from a pilot blocks the same study
+(`test_noise_ceiling_basis.py::test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated`).
+
 False reasons for exclusions can inflate the noise as well. Leaving out the two spare
 shots of every visit by their values loses no block and makes the noise 2.04 times too
 large. A ceiling of 1.25 or 1.5 times the true noise blocks every such study, one of 2
@@ -452,6 +528,12 @@ times blocks 57.0 % with 12 repeat blocks and 62.2 % with 24.
 ### What Remains Undetected
 
 - A wrong value inside its range that leaves the noise below the ceiling.
+- A ceiling that is a few times too large; see above.
+- One wrong kinematic value inside its range in the calibration file. It can flatten the
+  regression, which is then easier to beat. The sentence on the regression in the report
+  is the only sign.
+- A held-out feature mean copied per shaft, or block means copied into the calibration
+  file.
 - A zero for a launch angle, face angle or launch direction, because zero is a real
   angle. An angle in degrees near zero is not found either.
 - Yards entered as metres. Miles per hour entered as metres per second below about
@@ -526,9 +608,15 @@ cannot be parsed counts as opened.
 | `is a placeholder or no person`                | Write your own full name.                                           |
 | `does not pin the declared split plan`         | Do step 3.                                                          |
 | `decide every noise ceiling before signing`    | A ceiling is `null`. Do step 3.                                     |
-| `outside the registered plausible range`       | Correct the entry, or exclude the shot for a recorded reason.       |
+| `can never be exceeded`                        | A ceiling as wide as the plausible range. Check its unit.           |
+| `not part of the study`                        | The pilot has the study id of the study. Use its own.               |
+| `a study needs data of its own`                | The pilot records were given as the study's calibration data.       |
+| `not a mixture`                                | Give the four pilot options, or `--max-noise-sd`.                   |
+| `outside the registered plausible range`       | See step 10 for a calibration value, step 11 for a held-out value.  |
 | `is above the registered ceiling`              | The noise is too large; look for a slip in the table `seal` prints. |
-| `does not vary from shot to shot`              | A kinematic column holds one value. Check the export.               |
+| `does not vary from shot to shot`              | A calibration column holds one value. Check the export.             |
+| `has one value in most calibration shots`      | A copied cell, or a column with too few digits.                     |
+| `the same mean in both visits`                 | A copied value or block mean in the held-out file.                  |
 | `which no golf shaft does`                     | A bench value in another unit. Convert it.                          |
 | `unknown column`                               | A renamed column, or another file. The name is not repeated.        |
 | `was removed or replaced`                      | Someone deleted the lock of a running command; see below.           |

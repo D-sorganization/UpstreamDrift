@@ -27,6 +27,11 @@ from src.shared.python.prediction_validation.gate_statistics import (
 from src.shared.python.prediction_validation.measurement import (
     MIN_SHOTS_PER_CONDITION,
 )
+from src.shared.python.prediction_validation.noise_ceilings import (
+    NoiseCeilingBasis,
+    missing_ceilings,
+    unbinding_ceilings,
+)
 from src.shared.python.prediction_validation.plausible_values import (
     PlausibleRange,
     require_ceilings,
@@ -317,6 +322,7 @@ class PairedStudyRules(ContractRecord):
             deviation of a null change, in SI units. Every limit is a multiple of the
             noise the calibration files show, so above this the quantity is blocked.
             Null until the owner decides, and no document with a null is signed.
+        noise_ceiling_basis: Whether those were computed from a pilot or typed.
         max_feature_distance: How far the mean of a kinematic feature over one
             held-out visit may lie from the golfer's calibration mean, in standard
             deviations of the golfer's calibration shots, robustly estimated. Beyond it
@@ -332,6 +338,7 @@ class PairedStudyRules(ContractRecord):
     min_scored_shots: int
     min_repeat_block_yield: float
     max_noise_sd: Mapping[str, float | None] = field(hash=False)
+    noise_ceiling_basis: NoiseCeilingBasis
     max_feature_distance: float
     min_linearity_probe_sds: float
     max_linearity_design_tolerance: float
@@ -359,6 +366,7 @@ class PairedStudyRules(ContractRecord):
                 self.min_repeat_block_yield, "min_repeat_block_yield"
             ),
             max_noise_sd=require_ceilings(self.max_noise_sd, "max_noise_sd"),
+            noise_ceiling_basis=NoiseCeilingBasis.of(self.noise_ceiling_basis),
             **{
                 name: require_positive(getattr(self, name), name)
                 for name in (
@@ -368,6 +376,7 @@ class PairedStudyRules(ContractRecord):
                 )
             },
         )
+        self.noise_ceiling_basis.check(self.max_noise_sd)
 
 
 @dataclass(frozen=True)
@@ -610,21 +619,17 @@ class PreRegistration(SignedRecord):
         return tuple(name for name, value in ceilings.items() if value is None)
 
     def _sign_off_problem(self) -> str | None:
-        """Also refuse a signature over an open noise ceiling."""
+        """Also refuse a signature over a noise ceiling that is open or bounds nothing."""
         problem = super()._sign_off_problem()
         if problem is None and self.sign_off.status is SignOffStatus.SIGNED:
             return self.ceiling_problem()
         return problem
 
     def ceiling_problem(self) -> str | None:
-        """Return which noise ceilings are missing before signing, or ``None``."""
-        if not self.open_noise_ceilings:
-            return None
-        return (
-            "paired_study.max_noise_sd is null for "
-            f"{', '.join(self.open_noise_ceilings)}; decide every noise ceiling "
-            "before signing (step 3 of the paired study runbook)"
-        )
+        """Return why the noise ceilings cannot be signed, or ``None``."""
+        ceilings = self.paired_study.max_noise_sd
+        unbinding = unbinding_ceilings(ceilings, self.plausible_ranges)
+        return unbinding or missing_ceilings(ceilings)
 
     def resolve(
         self,

@@ -229,12 +229,13 @@ A model must beat two baselines and one comparison derived from its own predicti
 - **Kinematic regression:** ridge regression from swing features to the outcome,
   fitted on calibration rows only. Features are standardised with the calibration
   mean and population standard deviation, $z = (x - \bar x)/s_x$; a feature with no
-  spread is dropped; on the paired-study rung a registered feature without spread in
-  the calibration data, or with one single value in all held-out shots of a golfer,
-  blocks the quantity instead, by name; one value in the held-out shots blocks every
-  scored quantity
+  spread is dropped. On the paired-study rung a registered feature blocks the quantity
+  instead, by name, if it has no usable spread in a golfer's calibration shots, or the
+  same mean in both visits of every scored pair of a golfer
   (`test_noise_ceiling.py::test_a_constant_calibration_column_leaves_no_baseline`,
-  `::test_a_constant_held_out_column_leaves_no_baseline`). The intercept is $\bar y$
+  `test_kinematic_columns.py::test_a_copied_held_out_column_blocks_every_quantity`).
+  The first is found before the seal. A mean copied per shaft, or a copy that spares one
+  pair, is not found. The intercept is $\bar y$
   and is not penalised:
 
 $$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
@@ -269,7 +270,10 @@ that the numbers are in it.
 **Plausible ranges.** The pre-registration states the lowest and highest possible
 value of every scored quantity (`plausible_ranges`) and feature
 (`kinematic_regression.feature_ranges`). A calibration or held-out value outside is
-refused with file, shot, value and range; warm-up shots are not judged. The ranges
+refused with file, shot, value and range; warm-up shots are not judged. On the
+open-data rung such a value stops the run, which then gives no number
+(`test_rung2_ranges.py`). The draft ranges are meant for an adult golfer with a driver
+or an iron, not for a long-drive competitor or a high-spin wedge shot. The ranges
 find a zero, a value ten times too large and most values in another unit. They do not
 find a wrong value inside the range, a zero for one of the three angles, yards as
 metres, or miles per hour as metres per second below about 27 m/s of club speed,
@@ -282,7 +286,17 @@ shafts. Mean and standard deviation leave out shots further than 5 robust standa
 deviations (1.4826 times the median absolute deviation) from the median of their
 shaft, so that one wild calibration value cannot widen the limit
 (`test_noise_ceiling.py::test_one_wild_calibration_shot_does_not_widen_the_spread`).
-Beyond that the regression was not fitted for such a swing, so the quantity is
+If more than half of the shots equal the median, the median absolute deviation is zero
+although the feature varies: it was recorded in steps of more than about one standard
+deviation. The robust standard deviation is then the 90 % quantile of the distances
+over 1.645, and wild shots cannot widen it while they are fewer than one in ten. If
+that quantile is zero, or more than 1.5 times the smallest distances (their 10 %
+quantile), no recording step explains the repeated value, and the quantity is blocked
+before the seal. Downswing times with 5 to 10 ms standard deviation were simulated in
+steps of 10 and 16.7 ms, with the mean on and off a step, and once without steps: 0 of
+140 honest studies were blocked
+(`test_kinematic_columns.py::test_no_honest_study_of_the_grid_is_blocked`).
+Beyond that limit the regression was not fitted for such a swing, so the quantity is
 blocked, and the block, shaft and feature are named. Simulated studies with a feature
 that varies by about 1 % from shot to shot gave these results
 (`test_study_ranges.py::test_how_often_the_registered_distance_blocks_a_study`):
@@ -329,7 +343,9 @@ $\sigma_q$ itself from calibration records that belong to the split plan's
 calibration set; only the synthetic rung may state a known noise. On the
 paired-study rung the standard deviation of the null changes,
 $\sqrt{\sum_r D_{qr}^2/R}$, may not exceed the registered ceiling
-`paired_study.max_noise_sd`; above it the quantity is blocked. Sign agreement is reported
+`paired_study.max_noise_sd`; above it the quantity is blocked. A null change can be as
+large as the width $W_q$ of the plausible range and no larger, so a ceiling of $W_q$ or
+more can never be exceeded and cannot be signed. Sign agreement is reported
 but is not a gate; with no eligible unit it is not defined, and a predicted zero
 never agrees. Skill is not defined when the baseline error is zero.
 
@@ -417,8 +433,8 @@ of very wide intervals.
 **Blocked quantities.** On the paired-study rung a single quantity is blocked when
 fewer than the registered share of the planned repeat blocks gave a null change for
 it, when its noise is above the registered ceiling (see Paired-Study Scoring), when a
-registered kinematic feature does not vary in the calibration or held-out data, or
-when a kinematic feature of a visit it needs is out of range (see Baselines). A
+registered kinematic feature has no usable spread in the calibration data or does not
+change between the visits of any scored pair, or when a kinematic feature of a visit it needs is out of range (see Baselines). A
 blocked quantity has no number: no score, no interval and no noise. The other
 quantities are scored, the overall verdict is `failed`, and under `all_quantities`
 nothing is promoted. If every quantity is blocked, the scorecard is `blocked`.
@@ -589,6 +605,14 @@ noise estimate the models that are off by 1.5 and 2 pass in 38.8 and 9.3 % of st
 with 12 repeat blocks and in 32.2 and 4.1 % with 24
 (`::test_the_pass_rate_of_a_wrong_model_with_honest_noise`).
 
+**Where a ceiling comes from.** `paired_study.noise_ceiling_basis` records either a
+factor $f$ with $1 \le f \le 3$, the pilot noise $s_q^{\text{pilot}}$ and the digest of
+the pilot records, in which case every ceiling must equal $f\,s_q^{\text{pilot}}$, or
+that the ceilings were entered by hand. The pilot route removes slips of unit. A typed
+ceiling that is a few times too large is not refused, only shown with its unit and its
+share of $W_q$, and beside the noise of the study at the seal
+(`test_noise_ceiling_basis.py::test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated`).
+
 ## Evidence Rungs
 
 | Rung | What It Can Show | What It Cannot Show |
@@ -658,7 +682,7 @@ The synthetic and paired studies hold out whole conditions, so their membership 
 declared (`declared_by_design`). A declared split on a measured rung must match the
 split digest in the pre-registration. For the paired study that digest is
 `paired_split(golfers, shafts).split_digest`; it is null in the draft, and the owner
-enters it, with the noise ceilings, before signing (`pin-split --max-noise-sd`).
+enters it, with the noise ceilings, before signing (`pin-split`).
 
 **Clusters and subjects.** The baseline test and the minimum-independence gate act
 on clusters, which the rung defines. With one golfer, twelve blocks are twelve

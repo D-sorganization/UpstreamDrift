@@ -29,7 +29,6 @@ from src.shared.python.prediction_validation.preregistration import (
     signed_document,
 )
 from src.shared.python.prediction_validation.study_baseline import (
-    constant_features,
     feature_spreads,
 )
 from src.shared.python.prediction_validation.study_noise import (
@@ -332,14 +331,18 @@ def test_a_constant_held_out_column_leaves_no_baseline(tmp_path: Path) -> None:
     # A record of a warm-up shot, which needs no kinematics, changes nothing.
     extra = replace(first, measurement_id=f"{dropped}#{first.quantity}")
     study.held_out = replace(records, measurements=(*records.measurements, extra))
-    result = study.score(study.seal())
+    sealed = study.seal()
+    result = study.score(sealed)
     assert result.scorecard.verdict is ScorecardVerdict.BLOCKED
-    assert f"feature {OTHER} does not vary from shot to shot in the held-out" in (
-        result.report
-    )
-    varying = _with_other(records, constant=False)
-    names = (FEATURE, OTHER)
-    assert constant_features(varying.measurements, varying.kinematics, names) == ()
+    assert "the same mean in both visits of every scored pair" in result.report
+    assert f"{OTHER} of golfer G1" in result.report
+    assert f"{FEATURE} of golfer G1" not in result.report
+    varying = _study(tmp_path / "varying", _two_features())
+    (tmp_path / "varying").mkdir()
+    varying.change(calibration=study.inputs.calibration)
+    varying.held_out = _with_other(varying.held_out, constant=False)
+    card = varying.score(varying.seal()).scorecard
+    assert card.quantities and not card.quantity_blockers
 
 
 def test_one_wild_calibration_shot_does_not_widen_the_spread(tmp_path: Path) -> None:

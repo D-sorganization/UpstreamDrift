@@ -276,6 +276,7 @@ def restrict_preregistration(
         features=tuple(f for f in known_features if f in features),
         omitted_features=tuple(f for f in known_features if f not in features),
     )
+    basis = preregistration.paired_study.noise_ceiling_basis
     view = replace(
         preregistration,
         protocol_id=f"{preregistration.protocol_id}{_VIEW_SUFFIX}",
@@ -287,6 +288,7 @@ def restrict_preregistration(
             max_noise_sd={
                 name: preregistration.paired_study.max_noise_sd[name] for name in scored
             },
+            noise_ceiling_basis=basis.restricted(scored),
         ),
         thresholds={name: preregistration.thresholds[name] for name in scored},
         sign_off=SignOff(SignOffStatus.DRAFT, None, None, None),

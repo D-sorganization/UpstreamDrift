@@ -196,9 +196,10 @@ class Files:
         ]
 
 
-def _files(root: Path) -> Files:
+def _files(root: Path, study: ForgedStudy | None = None) -> Files:
+    """Write the input files of ``study``, or of one forged study, into ``root``."""
     root.mkdir(parents=True, exist_ok=True)
-    study = forged_study(root / "unused")
+    study = forged_study(root / "unused") if study is None else study
     inputs = study.inputs
     exports = root / "exports"
     exports.mkdir()

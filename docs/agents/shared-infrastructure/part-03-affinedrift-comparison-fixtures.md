@@ -29,6 +29,8 @@ Further modules of the paired study:
 - `signer_names.py`: what a name in a sign-off block must look like.
 - `canonical.py`: rebuilds a record from its own document before anything is decided.
 - `log_lock.py`: lets one process at a time change a log of held-out readings.
+- `noise_ceilings.py`: where the registered noise ceilings come from (pilot or by hand),
+  which of them can never bind, and how they are shown.
 - `noise_basis.py`: what the noise of a paired study is made of, and when it is above
   the registered ceiling.
 - `plausible_values.py`: registered bounds of what a study file may hold and how noisy

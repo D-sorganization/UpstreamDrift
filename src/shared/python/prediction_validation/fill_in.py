@@ -14,7 +14,6 @@ from __future__ import annotations
 import csv
 import io
 import math
-import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Final, NamedTuple
@@ -24,6 +23,7 @@ from src.shared.python.prediction_validation.study_plan import BlockPlan, StudyP
 from src.shared.python.prediction_validation.vocabulary import (
     MAX_MAGNITUDE,
     SplitRole,
+    plain_number,
 )
 
 __all__ = [
@@ -52,8 +52,6 @@ IDENTITY_COLUMNS: Final = (
     "warm_up",
 )
 _HEADER_ROW: Final = 1
-#: ``float`` also takes "nan", "inf" and "1_000", which are refused here.
-_NUMBER: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 _UNIT_SEPARATOR: Final = " ["
 
 
@@ -127,10 +125,11 @@ def parse_number(path: Path, row: FillInRow, column: str) -> float:
         ContractError: If the cell is anything else.
     """
     text = row.cells[column]
-    if not _NUMBER.fullmatch(text):
+    try:
+        value = plain_number(text)
+    except ValueError as exc:
         problem = "blank" if not text else f"{text[:40]!r} is not a number"
-        raise cell_error(path, row.number, column, problem)
-    value = float(text)
+        raise cell_error(path, row.number, column, problem) from exc
     if not math.isfinite(value) or abs(value) > MAX_MAGNITUDE:
         problem = f"{text[:40]!r} is not finite, or larger than any value can be"
         raise cell_error(path, row.number, column, problem)

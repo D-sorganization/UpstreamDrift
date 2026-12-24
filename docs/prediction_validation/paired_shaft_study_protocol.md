@@ -48,10 +48,14 @@ The commands that check, sign, seal and score are in the
   pelvis-thorax separation in rad, downswing duration in s). Every value is typed in
   its registered unit.
 - **Exclusions from instrument status only.** See [Exclusions](#exclusions).
-- **The noise ceiling of every quantity**, from pilot repeat blocks, or from the
-  instrument's stated repeatability together with the golfer's own spread; see the
+- **The noise ceiling of every quantity**, computed by the software from pilot repeat
+  blocks (recommended), or entered by hand from the instrument's stated repeatability
+  together with the golfer's own spread; see the
   [runbook](paired_study_runbook.md#noise-ceilings). Pilot blocks are not reused.
-- **The plausible ranges**: wide enough for everything this golfer can do.
+- **The plausible ranges**: wide enough for everything this golfer can do. The draft is
+  meant for an adult golfer with a driver or an iron, not for a long-drive competitor
+  or a high-spin wedge shot. A true held-out value outside its range ends the study as
+  a confirmatory one.
 - **All seven registered quantities must pass** under the draft's promotion rule.
   An instrument channel declared `derived` (often carry distance) is never scored.
   Promotion is then impossible unless the quantity is removed from the
@@ -268,6 +272,10 @@ quantity is blocked. Mean and standard deviation leave out shots further than 5 
 standard deviations (1.4826 times the median absolute deviation) from the median of
 their shaft, so that one wild calibration value cannot widen the limit
 (`test_noise_ceiling.py::test_one_wild_calibration_shot_does_not_widen_the_spread`).
+If more than half of the shots equal the median, because the feature is recorded in
+coarse steps, the 90 % quantile of the distances over 1.645 replaces that estimate. A
+quantity is also blocked if a registered feature has the same mean in both visits of
+every scored pair of a golfer.
 
 The software refuses a held-out record in calibration. It cannot detect a shot that
 was relabelled before loading, values given to the wrong shot, visit, shaft or block,

@@ -7,7 +7,7 @@ commands are in the runbook (see References).
 1. `seal_predictions` refuses an unsigned document. It seals nothing, and returns the
    reasons, while a finding on the plant's path is open or the ledger refuses the
    plant, or when every quantity is blocked by the yield of its repeat blocks, by its
-   noise ceiling or by a feature that does not vary. It checks the condition of every
+   noise ceiling or by a feature without a usable spread. It checks the condition of every
    shaft against its bench record, calibrates each golfer from the calibration shots
    and predicts every planned held-out target before any held-out value is read.
 2. `score_study` checks the seal and the unblinding log, writes an opening to the
@@ -76,6 +76,10 @@ $s_q = \sqrt{\sum_r D_{qr}^2 / R}$. If it is above `max_noise_sd` of the quantit
 the quantity is blocked, with estimate and ceiling in the message, because every limit
 is a multiple of this noise. The draft holds no value
 (`test_noise_ceiling.py::test_a_quantity_above_its_ceiling_is_blocked_by_name`).
+Ceilings are computed from a pilot (`noise_basis.pilot_basis`) or entered by hand, and
+the document records which. The seal prints every ceiling beside $s_q$ and marks one
+above $3 s_q$, without stopping. Records with the digest of the pilot are refused as
+calibration data of the study (`test_noise_ceiling_basis.py`).
 
 What the shots of a block share cancels, as it does in a scored change, and drift
 inside a block counts as noise. The report also gives the ratio of a between-block
@@ -195,10 +199,13 @@ Software verification only, in `tests/unit/prediction_validation/`:
   rebuilt records and the lock on the logs.
 - `test_plausible_ranges.py`, `test_noise_ceiling.py` and `test_one_wrong_shot.py`:
   the plausible ranges, the noise ceiling and one wrong shot.
+- `test_noise_ceiling_basis.py`, `test_kinematic_columns.py` (partly slow) and
+  `open_data/test_rung2_ranges.py`: where the ceilings come from, coarse and copied
+  kinematic columns, and the ranges on the open-data rung.
 - Marked slow, `test_documented_noise_ceiling_evidence.py` (cost and effect of the
   ceiling) and `test_misplaced_kinematics.py` (kinematics rows in the wrong place).
-- `tests/unit/sim_run/test_predict_study_noise.py`: the ranges and ceilings through
-  the study commands.
+- `tests/unit/sim_run/test_predict_study_noise.py` and `test_predict_study_ceilings.py`:
+  the ranges and ceilings through the study commands.
 - `test_sign_off.py` and `test_signer_names.py`: the signer check.
 - `tests/unit/sim_run/test_predict_study_authoring.py` and
   `test_predict_study_command.py`: the study commands, `verify` included.
@@ -254,6 +261,10 @@ has been scored.
   - code that was replaced in the process that computes the result;
   - a small error of scale in the kinematic features, such as 5 percent;
   - a wrong value inside its plausible range that leaves the noise below the ceiling;
+  - a noise ceiling that is a few times too large, such as mph typed as m/s;
+  - kinematics copied per shaft, or block means copied into the calibration file;
+  - one wrong kinematic value inside its range in the calibration file, which can
+    flatten the regression baseline;
   - kinematics or outcomes given to the wrong shot, visit, shaft or block;
   - yards entered as metres, or a zero for an angle;
   - the true reason why a shot was excluded;
@@ -302,8 +313,9 @@ python3 -m pytest tests/unit/prediction_validation/test_documented_gate_evidence
 python3 -m pytest \
   tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py \
   -m slow -q
-# Recompute the range limit of the kinematic features.
-python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py -m slow -q
+# Recompute the range limit of the kinematic features, also for coarse features.
+python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py \
+  tests/unit/prediction_validation/test_kinematic_columns.py -m slow -q
 # Recompute the cost and effect of the noise ceiling and the misplaced kinematics.
 python3 -m pytest \
   tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py \

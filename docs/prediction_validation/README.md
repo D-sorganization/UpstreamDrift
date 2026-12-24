@@ -247,7 +247,7 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   cannot tell whether the numbers really are in that unit.
 - **Plausible ranges.** Every value of a shot must lie in the range registered for
   its quantity or feature. One that does not is refused with file, shot, value and
-  range.
+  range. The same ranges hold on the open-data rung, where the run gives no number.
 - **Range limit.** A visit whose mean kinematics lie further than
   `max_feature_distance` standard deviations of the golfer's calibration shots
   (wild calibration shots do not count in it) from their mean has no regression
@@ -255,13 +255,20 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   large slip, such as miles per hour read as metres per second, while the feature
   varies little from shot to shot; zeros and most such values are now refused by the
   plausible range first. A scale error of 5 percent is not found
-  (`tests/unit/prediction_validation/test_study_ranges.py`).
+  (`tests/unit/prediction_validation/test_study_ranges.py`). A feature recorded in
+  coarse steps blocks no honest study
+  (`tests/unit/prediction_validation/test_kinematic_columns.py`).
+- **Copied kinematics.** A quantity is blocked at the seal if a registered feature has
+  no usable spread in a golfer's calibration shots, and at scoring if it has the same
+  mean in both visits of every scored pair of a golfer.
 - **Repeat-block yield.** For each quantity at least `min_repeat_block_yield` of the
   planned repeat blocks must give a null change. Below that the quantity is blocked,
   and if that holds for every quantity, `seal` stops. The report lists every lost
   repeat block with its code and recorded rule.
 - **Noise ceiling.** The noise of a quantity may not exceed `max_noise_sd`; above it
-  the quantity is blocked. The report shows the null change of every repeat block and
+  the quantity is blocked. `pin-split` computes the ceilings from a pilot and a factor,
+  or takes your numbers, and the document records which. A ceiling as wide as the
+  plausible range is refused; one that is a few times too large is only shown. The report shows the null change of every repeat block and
   the shots each visit lost.
 - **Choice inside the yield.** Keeping only the noisiest 12 of 15 planned repeat
   blocks makes the noise 1.11 times too large, and a model that is off by 1.5
@@ -313,10 +320,13 @@ be signed before you enter them. No agent may sign it.
    calibration block with two visits to the reference shaft.
 5. The split rules. The paired study holds out whole shafts, and its
    `split_digest` is empty. `ud-sim predict study pin-split` writes an unsigned copy
-   with the digest of the study plan's split and your noise ceilings
-   (`--max-noise-sd`); sign that copy.
+   with the digest of the study plan's split and the noise ceilings, from a pilot
+   (recommended) or typed (`--max-noise-sd`). Compare the lines it prints with your
+   measurement, then sign that copy.
 6. The five exclusion rules.
-7. The plausible range of every quantity and feature.
+7. The plausible range of every quantity and feature. The draft is meant for an adult
+   golfer with a driver or an iron, not for a long-drive competitor or a high-spin
+   wedge shot. Widen what does not hold everything your golfer can do.
 
 ### Decisions to Take at Signing
 
@@ -483,6 +493,8 @@ The software cannot detect:
 - code that was replaced in the process that computes the result;
 - a small error of scale in the kinematic features, such as 5 percent;
 - a wrong value inside its plausible range that leaves the noise below the ceiling;
+- a noise ceiling that is a few times too large, such as mph typed as m/s;
+- kinematics copied per shaft, or block means copied into the calibration file;
 - kinematics or outcomes given to the wrong shot, visit, shaft or block;
 - yards entered as metres, or a zero for an angle;
 - the true reason why a shot was excluded;

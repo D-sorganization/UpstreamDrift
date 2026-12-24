@@ -91,6 +91,11 @@ from src.shared.python.prediction_validation.open_data.rung2_records import (
     Rung2Inputs,
     Rung2Result,
 )
+from src.shared.python.prediction_validation.plausible_values import (
+    REMEDY_OPEN_DATA,
+    require_admitted,
+)
+from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.prerequisites import blockers_for
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import StageProvenance
@@ -306,8 +311,8 @@ def _admit(
         SplitLeakError: If a record has the other role, by its own label or by
             the split plan.
         ContractError: If a record is repeated, contradicts a declared exclusion
-            or is not covered by the dataset manifest, or an admitted swing has
-            no record at all.
+            or is not covered by the dataset manifest, a value lies outside its
+            registered plausible range, or an admitted swing has no record at all.
     """
     plan = inputs.split
     calibration = role is SplitRole.CALIBRATION
@@ -346,6 +351,12 @@ def _admit(
             f"{role.value} swings without any record or declared exclusion: "
             f"{_listed(silent)}"
         )
+    require_admitted(
+        inputs.preregistration,
+        ((f"swing {_swing_of(r)}", r.quantity, r.value) for r in kept),
+        (),
+        REMEDY_OPEN_DATA,
+    )
     digest = measurement_set_digest(kept)
     quantities = inputs.preregistration.scored_quantities
     scored = tuple(record for record in kept if record.quantity in quantities)
@@ -419,13 +430,19 @@ def _unreferenced(calibration: _Admitted, inputs: Rung2Inputs) -> list[tuple[str
     return pairs
 
 
-def _require_features(swings: Iterable[str], features: FeatureTable) -> None:
-    absent = set(swings) - set(features)
+def _require_features(
+    swings: Iterable[str], features: FeatureTable, rules: PreRegistration
+) -> None:
+    """Refuse an absent feature and a value outside its registered range."""
+    admitted = sorted(swings)
+    absent = set(admitted) - set(features)
     if absent:
         raise ContractError(
             "swings without kinematic features must be declared under "
             f"{CAPTURE_NOT_ADMITTED!r}: {_listed(absent)}"
         )
+    named = ((f"swing {swing}", features[swing]) for swing in admitted)
+    require_admitted(rules, (), named, REMEDY_OPEN_DATA)
 
 
 def _fit_all(
@@ -433,7 +450,9 @@ def _fit_all(
 ) -> dict[str, _QuantityFit]:
     """Fit every quantity on the calibration records."""
     _require_features(
-        _admitted_swings(inputs, SplitRole.CALIBRATION), inputs.calibration_features
+        _admitted_swings(inputs, SplitRole.CALIBRATION),
+        inputs.calibration_features,
+        inputs.preregistration,
     )
     return {
         quantity: _fit_quantity(calibration.of(quantity), inputs)
@@ -451,7 +470,7 @@ def _predict_all(
     """
     swings = _admitted_swings(inputs, SplitRole.HELD_OUT)
     table = inputs.load_held_out_features()
-    _require_features(swings, table)
+    _require_features(swings, table, inputs.preregistration)
     predictions: dict[tuple[str, str], HeldOutPrediction] = {}
     for swing, participant in swings.items():
         features = feature_matrix(table, [swing])

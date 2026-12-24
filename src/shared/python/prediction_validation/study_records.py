@@ -473,7 +473,9 @@ def check_study_records(
     """
     records.require_role(role)
     records.require_units(preregistration.kinematic_regression.feature_units)
-    require_plausible(plan, preregistration, records.measurements, records.kinematics)
+    require_plausible(
+        plan, preregistration, records.measurements, records.kinematics, role
+    )
     check_data_manifest(plan, preregistration, manifest)
     planned = {
         shot: (block, shaft)

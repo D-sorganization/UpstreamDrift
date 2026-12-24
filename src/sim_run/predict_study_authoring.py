@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from src.sim_run.predict_inputs import (
     CLUB_CHOICES,
@@ -39,7 +39,18 @@ from src.sim_run.predict_study_inputs import (
     read_records,
     setup_document,
     StudySetup,
+    typed_count,
+    typed_number,
 )
+
+if TYPE_CHECKING:
+    from src.shared.python.prediction_validation.noise_ceilings import (
+        NoiseCeilingBasis,
+    )
+    from src.shared.python.prediction_validation.preregistration import (
+        PreRegistration,
+    )
+    from src.shared.python.prediction_validation.study_plan import StudyPlan
 
 __all__ = ["AUTHORING_COMMANDS", "add_authoring_commands"]
 
@@ -49,6 +60,13 @@ _CALIBRATION_FILE: Final = "calibration-shots.csv"
 _HELD_OUT_FILE: Final = "held-out-shots.csv"
 _NONE: Final = "none"
 _HEAD_OPTIONS: Final = ("head_mass_kg", "static_loft_rad")
+#: Given together, they compute the noise ceilings.
+_PILOT_OPTIONS: Final = (
+    "pilot_plan",
+    "pilot_data_manifest",
+    "pilot_calibration",
+    "ceiling_factor",
+)
 
 _Option = tuple[str, dict[str, Any]]
 #: A sub-command: parsed arguments in, exit code out.
@@ -86,7 +104,7 @@ _CLUB: Final = _optional(
 
 
 def _count(flag: str, text: str) -> _Option:
-    return _required(flag, text, type=int)
+    return _required(flag, text, type=typed_count)
 
 
 _PLAN_DRAFT: Final[tuple[_Option, ...]] = (
@@ -180,8 +198,8 @@ def _plan_draft(args: argparse.Namespace) -> int:
 def _ceiling(text: str) -> tuple[str, float]:
     name, _, number = text.partition("=")
     try:
-        return name, float(number)
-    except ValueError as exc:
+        return name, typed_number(number)
+    except argparse.ArgumentTypeError as exc:
         raise argparse.ArgumentTypeError(f"{text!r} is not QUANTITY=SD") from exc
 
 
@@ -199,8 +217,71 @@ def _noise_floor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _decided_ceilings(
+    args: argparse.Namespace, rules: PreRegistration, plan: StudyPlan
+) -> tuple[dict[str, Any], list[str]]:
+    """Return what the options change in ``paired_study``, and what to tell.
+
+    The ceilings are computed from a pilot or typed. The document says which.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.noise_basis import pilot_basis
+    from src.shared.python.prediction_validation.noise_ceilings import (
+        NoiseCeilingBasis,
+    )
+
+    typed = dict(args.max_noise_sd or ())
+    if len(typed) != len(args.max_noise_sd or ()):
+        raise ContractError("--max-noise-sd names one quantity twice")
+    stated = [getattr(args, name) is not None for name in _PILOT_OPTIONS]
+    if any(stated) and (typed or not all(stated)):
+        flags = ", ".join(f"--{name.replace('_', '-')}" for name in _PILOT_OPTIONS)
+        raise ContractError(f"give all of {flags}, or --max-noise-sd, not a mixture")
+    before = rules.paired_study.max_noise_sd
+    if all(stated):
+        sheets = calibration_sheets(
+            args.pilot_plan, args.preregistration, args.pilot_data_manifest
+        )
+        basis, freedom = pilot_basis(
+            sheets.plan,
+            rules,
+            sheets.manifest,
+            read_records(args.pilot_calibration, sheets),
+            study=plan,
+            factor=args.ceiling_factor,
+        )
+        fewest = min(freedom.values())
+        told = [
+            f"computed from at least {fewest} null changes of the pilot, which know "
+            f"the noise to about {100.0 / (2.0 * fewest) ** 0.5:.0f} %"
+        ]
+        if any(value is not None for value in before.values()):
+            told.append("the ceilings that were in the document are replaced")
+        return _basis_fields(basis.ceilings(), basis), told
+    if not typed:
+        return {}, []
+    basis = NoiseCeilingBasis.without_pilot(decided=True)
+    earlier = rules.paired_study.noise_ceiling_basis
+    told = (
+        ["the document no longer refers to its pilot, because a ceiling was typed"]
+        if earlier.pilot_digest is not None
+        else []
+    )
+    return _basis_fields({**before, **typed}, basis), told
+
+
+def _basis_fields(
+    ceilings: Mapping[str, float | None], basis: NoiseCeilingBasis
+) -> dict[str, Any]:
+    return {"max_noise_sd": dict(ceilings), "noise_ceiling_basis": basis.to_dict()}
+
+
 def _pin_split(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.noise_ceilings import (
+        ceiling_lines,
+        unbinding_ceilings,
+    )
     from src.shared.python.prediction_validation.preregistration import (
         PreRegistration,
     )
@@ -215,17 +296,22 @@ def _pin_split(args: argparse.Namespace) -> int:
         )
     document = rules.to_dict()
     document["rungs"]["paired_study"]["split_digest"] = plan.split.split_digest
-    ceilings = dict(args.max_noise_sd or ())
-    if len(ceilings) != len(args.max_noise_sd or ()):
-        raise ContractError("--max-noise-sd names one quantity twice")
-    document["paired_study"]["max_noise_sd"] |= ceilings
+    decided, told = _decided_ceilings(args, rules, plan)
+    document["paired_study"] |= decided
     pinned = PreRegistration.from_dict(document)
+    ceilings, ranges = pinned.paired_study.max_noise_sd, pinned.plausible_ranges
+    unbinding = unbinding_ceilings(ceilings, ranges)
+    if unbinding is not None:
+        raise ContractError(unbinding)
+    lines = ceiling_lines(ceilings, ranges, pinned.paired_study.noise_ceiling_basis)
     write_output(json_text(pinned.to_dict()), args.out, force=args.force)
     missing = pinned.ceiling_problem()
     sys.stdout.write(
         f"wrote the unsigned {args.out}\n"
         f"preregistration_digest: {pinned.body_digest()}\n"
+        + "".join(f"{line}\n" for line in (*lines, *told))
         + (f"not ready to be signed: {missing}\n" if missing else "")
+        + "Compare every ceiling with your measurement, unit by unit, before signing.\n"
         + "The owner signs it; then run plan-draft again against the signed copy.\n"
     )
     return 0
@@ -325,8 +411,8 @@ def _conditions(args: argparse.Namespace) -> int:
 def _parameter(text: str) -> tuple[str, tuple[float, float, float]]:
     name, separator, numbers = text.partition("=")
     try:
-        start, low, high = (float(part) for part in numbers.split(","))
-    except ValueError:
+        start, low, high = (typed_number(part) for part in numbers.split(","))
+    except (ValueError, argparse.ArgumentTypeError):
         separator = ""
     if not name or not separator:
         raise argparse.ArgumentTypeError(f"{text!r} is not NAME=START,LOW,HIGH")
@@ -388,7 +474,7 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
             _optional(
                 "--torsion-stations",
                 "torsion stations (default 0: one value over a gauge length)",
-                type=int,
+                type=typed_count,
                 default=0,
             ),
             _OUT,
@@ -417,16 +503,32 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
     "pin-split": (
         "Write an unsigned pre-registration copy that pins the plan's split",
         "Refuses a signed source and never writes the committed document. The noise "
-        "ceilings are the owner's decision and can be entered here.",
+        "ceilings are the owner's decision: they are computed here as a factor times "
+        "the noise of a pilot, or entered by hand. The document records which.",
         (
             _PLAN,
             _PREREGISTRATION,
             _optional(
                 "--max-noise-sd",
-                "QUANTITY=SD: noise ceiling, the largest admitted standard deviation "
-                "of a null change in SI units",
+                "QUANTITY=SD: noise ceiling typed by hand, the largest admitted "
+                "standard deviation of a null change in SI units",
                 action="append",
                 type=_ceiling,
+            ),
+            _optional("--pilot-plan", "study plan JSON of the pilot", type=Path),
+            _optional(
+                "--pilot-data-manifest", "data manifest JSON of the pilot", type=Path
+            ),
+            _optional(
+                "--pilot-calibration",
+                "filled calibration files of the pilot",
+                type=Path,
+                nargs="+",
+            ),
+            _optional(
+                "--ceiling-factor",
+                "every ceiling is this times the noise of the pilot, from 1 to 3",
+                type=typed_number,
             ),
             _OUT,
             _FORCE,

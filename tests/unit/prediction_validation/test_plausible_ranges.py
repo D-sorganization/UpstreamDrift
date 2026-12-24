@@ -116,8 +116,14 @@ def test_a_held_out_value_outside_its_range_is_an_incomplete_reading(
     study.held_out, shot = (
         _with_feature(right, 0.0) if name == FEATURE else _with_shot(right, name, 0.0)
     )
-    with pytest.raises(ContractError, match=f"{re.escape(shot)}.*{name} 0 m/s"):
+    with pytest.raises(ContractError, match=f"{re.escape(shot)}.*{name} 0 m/s") as why:
         study.score(sealed)
+    # The manifest is sealed, so the remedy of the calibration file is none here.
+    message = str(why.value)
+    assert "mark the shot excluded" not in message
+    assert "score again under the same seal" in message
+    assert "no shot can be excluded after sealing" in message
+    assert "gives no confirmatory result" in message
     log = read_unblinding_log(study.directory)
     assert log is not None and len(log.openings) == 1 and log.records == ()
     study.held_out = right
@@ -197,5 +203,6 @@ def test_a_range_needs_two_ordered_finite_ends(bad: Any) -> None:
 def test_the_ends_of_a_range_are_inside() -> None:
     allowed = PlausibleRange(**HAND_SPEED_RANGE)
     for value in HAND_SPEED_RANGE.values():
-        assert range_problem(FEATURE, value, "m/s", allowed) is None
-    assert range_problem(FEATURE, 14.001, "m/s", allowed) is not None
+        assert range_problem(FEATURE, value, "m/s", allowed, "Remedy.") is None
+    problem = range_problem(FEATURE, 14.001, "m/s", allowed, "Remedy.")
+    assert problem is not None and problem.endswith("; Remedy.")

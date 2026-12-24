@@ -5,7 +5,10 @@ own repeat blocks show, so whatever makes that noise larger loosens every gate. 
 registered ceiling bounds it (:func:`noise_blockers`). Below the ceiling a reader has
 to judge, and :func:`repeat_block_table` shows what there is to judge: the null change
 of every repeat block, where one outlying block is visible, and how many shots each of
-its visits lost, where a pattern of exclusions is.
+its visits lost, where a pattern of exclusions is. :func:`ceiling_comparison` puts every
+ceiling beside the noise of the study, where one entered in another unit stands out.
+
+:func:`pilot_basis` computes the ceilings from repeat blocks of a pilot.
 
 All of it comes from calibration data, which is known before the seal. Nothing here
 looks at a held-out value.
@@ -20,6 +23,12 @@ from typing import Final
 
 from src.shared.python.prediction_validation.errors import ContractError
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
+from src.shared.python.prediction_validation.noise_ceilings import (
+    MAX_CEILING_FACTOR,
+    NoiseCeilingBasis,
+    familiar,
+    require_ceiling_factor,
+)
 from src.shared.python.prediction_validation.preregistration import (
     MIN_FREEDOM_FLOOR,
     PreRegistration,
@@ -42,10 +51,12 @@ from src.shared.python.prediction_validation.vocabulary import (
 
 __all__ = [
     "RepeatBlockBasis",
+    "ceiling_comparison",
     "joined_reasons",
     "noise_blockers",
     "noise_floor_lines",
     "null_change_sd",
+    "pilot_basis",
     "repeat_block_basis",
     "repeat_block_table",
 ]
@@ -162,6 +173,33 @@ def noise_blockers(
     )
 
 
+def _pilot_shots(
+    plan: StudyPlan,
+    preregistration: PreRegistration,
+    manifest: StudyDataManifest,
+    records: StudyRecords,
+) -> tuple[OutcomeMeasurement, ...]:
+    """Return the valid calibration records of a file that needs no signed plan."""
+    records.require_measured()
+    visits = check_study_records(
+        plan, preregistration, manifest, records, SplitRole.CALIBRATION
+    )
+    return tuple(m for visit in visits.values() for m in visit.values)
+
+
+def _pilot_noise(
+    plan: StudyPlan, shots: Sequence[OutcomeMeasurement], quantities: Sequence[str]
+) -> dict[str, tuple[float, int]]:
+    """Return the noise of every quantity with its degrees of freedom."""
+    noise = {}
+    for quantity in quantities:
+        changes = null_changes(plan, shots, quantity)
+        if len(changes) < MIN_FREEDOM_FLOOR:
+            raise ContractError(f"{quantity}: fewer than two null changes")
+        noise[quantity] = null_change_sd(changes), len(changes)
+    return noise
+
+
 def noise_floor_lines(
     plan: StudyPlan,
     preregistration: PreRegistration,
@@ -174,26 +212,116 @@ def noise_floor_lines(
         PredictionValidationError: If a record is held out, generated, missing,
             unplanned or implausible, or a quantity has too few null changes.
     """
-    records.require_measured()
-    visits = check_study_records(
-        plan, preregistration, manifest, records, SplitRole.CALIBRATION
-    )
-    shots = tuple(m for visit in visits.values() for m in visit.values)
+    shots = _pilot_shots(plan, preregistration, manifest, records)
     quantities = preregistration.scored_quantities
     ceilings = preregistration.paired_study.max_noise_sd
     lines = ["standard deviation of a null change, from the repeat blocks:"]
-    for quantity in quantities:
-        changes = null_changes(plan, shots, quantity)
-        if len(changes) < MIN_FREEDOM_FLOOR:
-            raise ContractError(f"{quantity}: fewer than two null changes")
+    for quantity, (noise, freedom) in _pilot_noise(plan, shots, quantities).items():
         unit, ceiling = SCORED_QUANTITIES[quantity], ceilings[quantity]
         lines.append(
-            f"{quantity}: {null_change_sd(changes):.4g} {unit}, {len(changes)} degrees "
-            "of freedom, ceiling "
-            + ("not decided" if ceiling is None else f"{ceiling:g} {unit}")
+            f"{quantity}: {familiar(noise, unit)}, {freedom} degrees of freedom, "
+            "ceiling " + ("not decided" if ceiling is None else familiar(ceiling, unit))
         )
     basis = repeat_block_basis(plan, shots, manifest, quantities)
-    return [*lines, "", *repeat_block_table(basis)]
+    return [
+        *lines,
+        f"records digest: {records.digest()}",
+        "",
+        *repeat_block_table(basis),
+    ]
+
+
+def _design(plan: StudyPlan) -> dict[str, object]:
+    """Return what of a plan the noise of a measured change depends on."""
+    return {
+        "golfers": tuple(sorted(plan.golfers)),
+        "instruments": tuple(sorted(i.instrument_id for i in plan.instruments)),
+        "scored shots per visit": plan.scored_shots_per_shaft,
+    }
+
+
+def pilot_basis(
+    pilot: StudyPlan,
+    preregistration: PreRegistration,
+    manifest: StudyDataManifest,
+    records: StudyRecords,
+    *,
+    study: StudyPlan,
+    factor: float,
+) -> tuple[NoiseCeilingBasis, dict[str, int]]:
+    """Return ceilings of ``factor`` times the noise of a pilot, with its freedom.
+
+    Args:
+        pilot: Plan of the pilot; a draft suffices.
+        preregistration: Rules with the ranges the pilot is read against.
+        manifest: Data manifest of the pilot.
+        records: Calibration records of the pilot.
+        study: Plan of the study that the ceilings are for.
+        factor: The owner's ratio of a ceiling to the noise.
+
+    Raises:
+        PredictionValidationError: If the pilot is the study itself, has another
+            golfer, instrument or number of shots, or as :func:`noise_floor_lines`.
+    """
+    factor = require_ceiling_factor(factor)
+    if pilot.study_id == study.study_id:
+        raise ContractError(
+            "the pilot has the study id of the study itself; the noise ceilings must "
+            "come from data that are not part of the study"
+        )
+    planned, own = _design(study), _design(pilot)
+    other = [name for name, value in planned.items() if own[name] != value]
+    if other:
+        stated = "; ".join(f"{n}: {own[n]}, study {planned[n]}" for n in other)
+        raise ContractError(
+            f"the pilot differs from the study in {stated}. Its noise says nothing "
+            "about this study"
+        )
+    shots = _pilot_shots(pilot, preregistration, manifest, records)
+    noise = _pilot_noise(pilot, shots, preregistration.scored_quantities)
+    return (
+        NoiseCeilingBasis.from_pilot(
+            {name: sd for name, (sd, _) in noise.items()}, factor, records.digest()
+        ),
+        {name: freedom for name, (_, freedom) in noise.items()},
+    )
+
+
+def ceiling_comparison(
+    basis: Sequence[RepeatBlockBasis], ceilings: Mapping[str, float | None]
+) -> list[str]:
+    """Return every ceiling beside the noise of this study's repeat blocks.
+
+    It uses calibration data alone, so it can be read before the seal is sent.
+
+    Args:
+        basis: Result of :func:`repeat_block_basis`.
+        ceilings: Registered ceilings.
+    """
+    lines = ["noise of this study beside the registered ceiling:"]
+    for name in dict.fromkeys(item.quantity for item in basis):
+        changes = [
+            item.change
+            for item in basis
+            if item.quantity == name and item.change is not None
+        ]
+        ceiling, unit = ceilings[name], SCORED_QUANTITIES[name]
+        if not changes or ceiling is None:
+            lines.append(f"{name}: no noise or no ceiling")
+            continue
+        noise = math.sqrt(math.fsum(change**2 for change in changes) / len(changes))
+        ratio = ceiling / noise if noise else math.inf
+        line = (
+            f"{name}: noise {familiar(noise, unit)}, ceiling "
+            f"{familiar(ceiling, unit)}, {ratio:.3g} times the noise"
+        )
+        if ratio > MAX_CEILING_FACTOR:
+            line += (
+                f". CHECK THIS CEILING: above {MAX_CEILING_FACTOR:g} times the noise "
+                "it stops nothing; was it entered in another unit?"
+            )
+        lines.append(line)
+    return lines
 
 
 def _cell(item: RepeatBlockBasis, *, hidden: bool) -> str:

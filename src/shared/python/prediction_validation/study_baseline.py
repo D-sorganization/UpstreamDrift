@@ -21,7 +21,11 @@ calibration shots, so that one of them cannot widen the limit
 
 A registered feature that does not vary leaves the regression without it. If that were
 accepted, a constant column would turn the baseline into "no change" and "beat the
-regression" into nothing, so the quantity is blocked (:func:`unusable_features`).
+regression" into nothing, so the quantity is blocked (:func:`unusable_features`). The
+same holds if one golfer of several has a constant column. Both are known from
+calibration data alone, so they are reported before the seal. A feature with the same
+mean in both visits of every scored pair has the same effect and is found when the pairs
+are formed (:func:`unchanged_features`).
 """
 
 from __future__ import annotations
@@ -50,23 +54,38 @@ from src.shared.python.prediction_validation.vocabulary import SplitRole
 
 __all__ = [
     "REFIT_TOLERANCE",
-    "constant_features",
     "far_features",
     "feature_spreads",
     "fit_study_regressions",
     "regressions_agree",
+    "unchanged_features",
     "unusable_features",
     "within_block_change",
 ]
 
 Kinematics = Mapping[str, Mapping[str, float]]
+#: Mean and standard deviation of every feature over one golfer's calibration shots.
+Spread = tuple[NDArray[np.float64], NDArray[np.float64]]
 
 #: Median absolute deviation to standard deviation of a normal distribution.
 _MAD_TO_SD: Final = 1.482602218505602
 #: Distance from the median of its shaft, in such standard deviations, beyond which a
 #: calibration shot does not count in the spread. Of normal shots it leaves out fewer
-#: than one in a million.
+#: than one in a million, and of normal shots recorded in steps of two standard
+#: deviations or less about as few.
 _WILD: Final = 5.0
+#: If most shots lie exactly on the median of their shaft, their median distance is
+#: zero although the feature varies: it was recorded in steps of more than about one
+#: standard deviation. Then this quantile of the distances gives the scale. It is zero
+#: if fewer than one shot in ten lies off the median.
+_COARSE_QUANTILE: Final = 0.9
+#: With such steps that quantile is one step. A cell copied into most rows leaves the
+#: others where they were, at any distance, so the quantile is then many times the
+#: smallest distances. Halfway between one step and two, relative to a step.
+_ONE_STEP: Final = 1.5
+#: Distance from the median that a normal value exceeds with one minus that quantile, in
+#: standard deviations.
+_COARSE_TO_SD: Final = 1.6448536269514722
 #: Deviation from the mean, relative to the largest value, that is only rounding.
 _CONSTANT: Final = 1e-12
 
@@ -143,57 +162,91 @@ def fit_study_regressions(
 
 
 def unusable_features(
-    regressions: Mapping[str, KinematicRegression],
+    regressions: Mapping[str, KinematicRegression], spreads: Mapping[str, Spread]
 ) -> dict[str, str]:
     """Return which quantities have no regression baseline, naming the feature.
 
+    Either the regression dropped a feature, because it varies for no golfer, or it has
+    no spread for one golfer, so that every visit of that golfer would be too far. Both
+    follow from calibration data.
+
     Args:
         regressions: Regressions by quantity.
+        spreads: Result of :func:`feature_spreads` for the same features.
     """
-    return {
-        quantity: (
-            f"{quantity}: the registered kinematic feature "
-            f"{', '.join(model.dropped_features)} does not vary from shot to shot in "
-            "the calibration data, so there is no regression baseline"
-        )
-        for quantity, model in regressions.items()
-        if model.dropped_features
-    }
+    reasons = {}
+    for quantity, model in regressions.items():
+        found = [
+            f"the registered kinematic feature {name} does not vary from shot to shot "
+            "in the calibration data"
+            for name in model.dropped_features
+        ]
+        for golfer, (_, deviation) in spreads.items():
+            found += [
+                f"the registered kinematic feature {name} has one value in most "
+                f"calibration shots of golfer {golfer}, more than its recording step "
+                "explains, so it has no spread"
+                for name, size in zip(
+                    model.feature_names, deviation.tolist(), strict=True
+                )
+                if not size and name not in model.dropped_features
+            ]
+        if found:
+            reasons[quantity] = (
+                f"{quantity}: {'; '.join(found)}, so there is no regression baseline"
+            )
+    return reasons
 
 
-def constant_features(
-    held_out: Sequence[OutcomeMeasurement],
+def unchanged_features(
+    pairs: Sequence[tuple[Sequence[OutcomeMeasurement], Sequence[OutcomeMeasurement]]],
     kinematics: Kinematics,
     names: Sequence[str],
-) -> tuple[str, ...]:
-    """Return the features that have one value in all held-out shots of a golfer.
+) -> dict[str, tuple[str, ...]]:
+    """Return, by golfer, the features whose visit means differ in no scored pair.
 
-    No swing repeats that exactly; one cell was copied down the column. The regression
-    would then predict no change for every pair, and beating it would mean nothing.
+    No golfer repeats a mean exactly in every block; one cell was copied down the
+    column, or one value was entered for the whole of each block. The regression would
+    then predict no change for every pair, and beating it would mean nothing. Only the
+    scored shots count, because no other shot reaches the baseline.
 
     Args:
-        held_out: Held-out records of all golfers.
+        pairs: Scored shots of the reference and of the held-out visit of every pair of
+            one quantity.
         kinematics: Features of these shots.
         names: Registered features.
     """
-    shots: dict[str, set[str]] = defaultdict(set)
-    for item in held_out:
-        shots[item.subject_id].add(item.shot_id)
-    return tuple(
-        name
-        for name in names
-        if any(
-            len(own) > 1 and len({kinematics[shot][name] for shot in own}) == 1
-            for own in shots.values()
+    still: dict[str, NDArray[np.bool_]] = {}
+    for reference, held_out in pairs:
+        before, after = (
+            _rows(visit, kinematics, names).mean(axis=0)
+            for visit in (reference, held_out)
         )
-    )
+        rounding = _CONSTANT * np.maximum(np.abs(before), np.abs(after))
+        same = np.abs(after - before) <= rounding
+        golfer = reference[0].subject_id
+        still[golfer] = still.get(golfer, np.ones_like(same)) & same
+    return {
+        golfer: tuple(n for n, same in zip(names, flags.tolist(), strict=True) if same)
+        for golfer, flags in still.items()
+        if flags.any()
+    }
+
+
+def _coarse_scale(distance: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return the scale of features recorded in coarse steps, or zero."""
+    far = np.quantile(distance, _COARSE_QUANTILE, axis=0)
+    moved = np.where(distance > 0.0, distance, np.nan)
+    moved[:, ~(distance > 0.0).any(axis=0)] = 0.0
+    step = np.nanquantile(moved, 1.0 - _COARSE_QUANTILE, axis=0)
+    return np.where(far <= _ONE_STEP * step, far / _COARSE_TO_SD, 0.0)
 
 
 def feature_spreads(
     calibration: Sequence[OutcomeMeasurement],
     kinematics: Kinematics,
     names: Sequence[str],
-) -> dict[str, tuple[NDArray[np.float64], NDArray[np.float64]]]:
+) -> dict[str, Spread]:
     """Return mean and spread of every feature over each golfer's calibration shots.
 
     The spread is the standard deviation over all shafts, without wild shots: those
@@ -202,8 +255,16 @@ def feature_spreads(
     is the plain standard deviation, but no single shot can widen it by much. The median
     absolute deviation itself is not used as the spread, because it varies more from
     study to study, and because over all shafts at once it would ignore how far the
-    golfer's swing follows the shaft. A feature that has one value in more than half of
-    the shots keeps no spread, and then any other value is far.
+    golfer's swing follows the shaft.
+
+    A feature recorded in coarse steps can lie on the median in more than half of the
+    shots. The median deviation is then zero, and the 90th percentile of the distances
+    gives the scale instead. That is less robust: wild shots cannot widen the spread
+    while they are fewer than one in ten, against one in two otherwise. If fewer than
+    one shot in ten lies off the median, nothing tells variation from wild shots. If the
+    others do not lie one step away, no step explains the repeated value, and one cell
+    was probably copied into most rows. In both cases the spread is exactly zero, and
+    :func:`unusable_features` blocks before the seal.
 
     Args:
         calibration: Valid calibration records of all golfers.
@@ -222,11 +283,14 @@ def feature_spreads(
             chosen = shafts == shaft
             centres[chosen] = np.median(values[chosen], axis=0)
         distance = np.abs(values - centres)
-        limit = _WILD * _MAD_TO_SD * np.median(distance, axis=0)
-        kept = distance <= limit
+        distance[distance <= _CONSTANT * np.abs(values).max(axis=0)] = 0.0
+        scale = _MAD_TO_SD * np.median(distance, axis=0)
+        scale = np.where(scale > 0.0, scale, _coarse_scale(distance))
+        kept = distance <= _WILD * scale
+        deviation = values.std(axis=0, where=kept)
         spreads[golfer] = (
             values.mean(axis=0, where=kept),
-            values.std(axis=0, where=kept),
+            np.where(scale > 0.0, deviation, 0.0),
         )
     return spreads
 
@@ -235,7 +299,7 @@ def far_features(
     model: KinematicRegression,
     visit: Sequence[OutcomeMeasurement],
     kinematics: Kinematics,
-    spread: tuple[NDArray[np.float64], NDArray[np.float64]],
+    spread: Spread,
     max_distance: float,
 ) -> tuple[str, ...]:
     """Return the features of one visit that the regression was not fitted for.

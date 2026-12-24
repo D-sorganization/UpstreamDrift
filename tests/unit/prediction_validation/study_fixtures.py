@@ -134,3 +134,10 @@ def sign_plan(document: Mapping[str, Any]) -> dict[str, Any]:
     return signed_study_plan(
         document, signed_by="Rowan Achterberg", signed_on="2026-12-24"
     )
+
+
+def pilot_edit(draft: dict[str, Any]) -> None:
+    """Make a plan document that of a pilot: another study and other blocks."""
+    draft["study_id"] = f"{draft['study_id']}-pilot"
+    for block in draft["blocks"]:
+        block["block_id"] = f"pilot-{block['block_id']}"

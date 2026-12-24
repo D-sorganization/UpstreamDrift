@@ -42,6 +42,7 @@ from src.shared.python.prediction_validation.schema_validation import (
 )
 from src.sim_run import predict_command, predict_inputs
 from src.sim_run.cli import main
+from tests.unit.prediction_validation.scoring_fixtures import TYPED_BASIS
 
 pytestmark = pytest.mark.unit
 
@@ -371,7 +372,8 @@ def committed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }
     # The owner decides the noise ceilings; without them nothing can be signed.
     ceilings = document["paired_study"]["max_noise_sd"]
-    document["paired_study"]["max_noise_sd"] = dict.fromkeys(ceilings, 1.0)
+    document["paired_study"]["max_noise_sd"] = dict.fromkeys(ceilings, 0.5)
+    document["paired_study"]["noise_ceiling_basis"] = dict(TYPED_BASIS)
     _write(path, document)
     monkeypatch.setattr(prereg_module, "DEFAULT_PREREGISTRATION_PATH", path)
     return path

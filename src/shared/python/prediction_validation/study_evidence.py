@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import os
 from collections import defaultdict
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
@@ -46,6 +46,7 @@ from src.shared.python.prediction_validation.errors import (
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
 from src.shared.python.prediction_validation.paired_units import (
+    ComparablePair,
     comparable_pairs,
     scored_unit,
 )
@@ -66,8 +67,10 @@ from src.shared.python.prediction_validation.sealing import (
     require_logged,
 )
 from src.shared.python.prediction_validation.study_baseline import (
+    Spread,
     far_features,
     feature_spreads,
+    unchanged_features,
 )
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.study_records import (
@@ -95,6 +98,7 @@ __all__ = [
     "PairedStudyInputs",
     "StudyEvidence",
     "calibration_measurements",
+    "calibration_spreads",
     "derive_units",
     "evidence_problems",
     "ledger_digest",
@@ -206,17 +210,25 @@ class PairedStudyInputs:
         }
 
     def require_signed(self) -> None:
-        """Refuse unsigned documents, a plan of other rules and a looser fit check.
+        """Refuse unsigned documents, other rules, a looser fit check and pilot data.
 
         Raises:
             PreRegistrationError: If a document is not signed and pinned, the
                 plan does not follow the pre-registration, or the design check of
                 the golfer fits is looser than registered.
+            ContractError: If the calibration records are those of the pilot that the
+                noise ceilings were computed from.
         """
         self.preregistration.require_signed()
         self.plan.require_signed()
         self.plan.verify_against(self.preregistration)
         rules, settings = self.preregistration.paired_study, self.settings
+        pilot = rules.noise_ceiling_basis.pilot_digest
+        if pilot is not None and pilot == self.calibration.digest():
+            raise ContractError(
+                "the calibration records are those of the pilot that the noise "
+                "ceilings were computed from; a study needs data of its own"
+            )
         if (
             settings.linearity_probe_sds < rules.min_linearity_probe_sds
             or settings.linearity_design_tolerance
@@ -362,6 +374,17 @@ def calibration_measurements(
     return tuple(m for visit in visits.values() for m in visit.values)
 
 
+def calibration_spreads(study: PairedStudyInputs) -> dict[str, Spread]:
+    """Return mean and spread of every registered feature by golfer.
+
+    Raises:
+        PredictionValidationError: As :func:`calibration_measurements`.
+    """
+    rule = study.preregistration.kinematic_regression
+    records = calibration_measurements(study)
+    return feature_spreads(records, study.calibration.kinematics, rule.features)
+
+
 class DerivedUnits(NamedTuple):
     """What the held-out records of a study give.
 
@@ -371,11 +394,15 @@ class DerivedUnits(NamedTuple):
         out_of_range: By quantity, every visit with a kinematic feature further from
             the golfer's calibration swings than registered. Its units have no
             regression baseline, so the quantity cannot be scored.
+        unchanged: By quantity, the kinematic features whose visit means differ in no
+            scored pair of a golfer, see
+            :func:`~.study_baseline.unchanged_features`.
     """
 
     units: tuple[ScoredUnit, ...]
     excluded: tuple[ExcludedPair, ...]
     out_of_range: Mapping[str, tuple[str, ...]]
+    unchanged: Mapping[str, tuple[str, ...]]
 
 
 def derive_units(
@@ -407,10 +434,8 @@ def derive_units(
     absent = set(protocol.scored_quantities) - set(regressions)
     if absent:
         raise ScoringRefusedError(f"the seal has no regression for {listed(absent)}")
-    features = rules.kinematic_regression.features
     limit = rules.paired_study.max_feature_distance
-    shots = calibration_measurements(study)
-    spreads = feature_spreads(shots, study.calibration.kinematics, features)
+    spreads = calibration_spreads(study)
     far: dict[str, dict[str, None]] = defaultdict(dict)
     units = []
     for pair in pairs:
@@ -438,8 +463,33 @@ def derive_units(
             )
         )
     return DerivedUnits(
-        tuple(units), excluded, {name: tuple(found) for name, found in far.items()}
+        tuple(units),
+        excluded,
+        {name: tuple(found) for name, found in far.items()},
+        _unchanged(pairs, held_out, rules.kinematic_regression.features),
     )
+
+
+def _unchanged(
+    pairs: Sequence[ComparablePair], held_out: StudyRecords, names: Sequence[str]
+) -> dict[str, tuple[str, ...]]:
+    """Return the features that differ in no scored pair of a golfer, by quantity."""
+    visits = defaultdict(list)
+    for pair in pairs:
+        visits[pair.held_out[0].quantity].append((pair.reference, pair.held_out))
+    found = {
+        quantity: unchanged_features(own, held_out.kinematics, names)
+        for quantity, own in visits.items()
+    }
+    return {
+        quantity: tuple(
+            f"{name} of golfer {golfer}"
+            for golfer, features in still.items()
+            for name in features
+        )
+        for quantity, still in found.items()
+        if still
+    }
 
 
 def evidence_problems(

@@ -70,6 +70,7 @@ from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
 from src.shared.python.prediction_validation.study_evidence import (
     StudyEvidence,
     calibration_measurements,
+    calibration_spreads,
     derive_units,
     evidence_problems,
     ledger_digest,
@@ -77,7 +78,6 @@ from src.shared.python.prediction_validation.study_evidence import (
     stage_models,
 )
 from src.shared.python.prediction_validation.study_baseline import (
-    constant_features,
     unusable_features,
 )
 from src.shared.python.prediction_validation.study_noise import study_noise
@@ -492,7 +492,8 @@ def quantity_blockers(
     study = evidence.study
     limits = rules.paired_study
     try:
-        far = derive_units(evidence, protocol).out_of_range
+        derived = derive_units(evidence, protocol)
+        spreads = calibration_spreads(study)
     except PredictionValidationError:
         return {}  # the whole study is refused, see scoring_problems
     distant = {
@@ -502,25 +503,21 @@ def quantity_blockers(
             "golfer's calibration swings, where the regression baseline says "
             f"nothing: {listed(visits)}"
         )
-        for quantity, visits in far.items()
+        for quantity, visits in derived.out_of_range.items()
     }
-    names = rules.kinematic_regression.features
-    records = evidence.held_out
-    scored = [m for m in records.measurements if m.shot_id not in plan.warm_up_ids]
-    copied = constant_features(scored, records.kinematics, names)
-    constant = {
+    unchanged = {
         quantity: (
-            f"{quantity}: the registered kinematic feature {', '.join(copied)} does not "
-            "vary from shot to shot in the held-out data, so there is no regression "
-            "baseline"
+            f"{quantity}: a registered kinematic feature has the same mean in both "
+            f"visits of every scored pair, {', '.join(names)}, so the held-out data "
+            "give no regression baseline"
         )
-        for quantity in (rules.scored_quantities if copied else ())
+        for quantity, names in derived.unchanged.items()
     }
     regressions = evidence.manifest.baseline_regressions
     return joined_reasons(
         noise_blockers(plan, _noise_records(inputs), study.data_manifest, rules),
-        unusable_features(regressions),
-        constant,
+        unusable_features(regressions, spreads),
+        unchanged,
         distant,
     )
 
