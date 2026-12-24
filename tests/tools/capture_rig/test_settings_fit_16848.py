@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -69,6 +69,14 @@ def _pages(rig: CaptureRigWidget, qtbot: QtBot) -> Iterator[tuple[QScrollArea, s
         tabs.setCurrentIndex(index)
         qtbot.wait(30)
         yield area, tabs.tabText(index)
+
+
+def _passes(check: Callable[[], None]) -> bool:
+    try:
+        check()
+    except AssertionError:
+        return False
+    return True
 
 
 def test_no_settings_tab_scrolls_sideways(rig: CaptureRigWidget, qtbot: QtBot) -> None:
@@ -182,3 +190,35 @@ def test_a_browse_button_has_room_for_its_dots(rig: CaptureRigWidget) -> None:
         QStyle.SubElement.SE_PushButtonContents, option, button
     ).width()
     assert room >= button.fontMetrics().horizontalAdvance(button.text())
+
+
+def test_wrapped_labels_stay_whole_inside_a_tab(qtbot: QtBot) -> None:
+    """A tab widget ignores how much taller its page gets when labels wrap."""
+    long_text = "a label that is much too long for one line of a narrow pane"
+    page = QWidget()
+    form = QFormLayout(page)
+    for _ in range(12):
+        form.addRow(long_text, QComboBox())
+    status = QLabel("short")
+    form.addRow("Status", status)
+    narrow_form(form)
+    tabs, area = QTabWidget(), QScrollArea()
+    qtbot.addWidget(area)
+    tabs.addTab(page, "Page")
+    area.setWidgetResizable(True)
+    area.setWidget(tabs)
+    area.resize(228, 300)
+    area.show()
+
+    def whole() -> None:
+        for label in page.findChildren(QLabel):
+            needed = label.heightForWidth(label.width())
+            assert label.height() >= needed, label.text()
+
+    qtbot.waitUntil(lambda: _passes(whole), timeout=2000)
+    one_line = status.minimumHeight()
+    status.setText(long_text)
+    qtbot.waitUntil(lambda: status.minimumHeight() > one_line, timeout=2000)
+    whole()
+    area.resize(600, 300)
+    qtbot.waitUntil(lambda: status.minimumHeight() == one_line, timeout=2000)
