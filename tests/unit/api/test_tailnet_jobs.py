@@ -1,0 +1,97 @@
+"""A3 job ownership, download and progress contracts with synthetic clients."""
+
+from __future__ import annotations
+
+from unittest.mock import Mock
+
+import pytest
+from starlette.testclient import TestClient
+
+from src.api.routes.bunker_workbench_jobs import JOB_POOL
+from src.api.tailnet_access import build_ingress
+from src.api.tailnet_jobs import create_job_backend
+
+pytestmark = pytest.mark.unit
+ORIGIN = "https://192.0.2.1"
+ROOT = "/api/v1/jobs"
+REQUEST = {"handedness": "right", "design": {"name": "A", "grind_preset": "sm9_58_m"}}
+
+
+def _client(whois: Mock) -> TestClient:
+    app = build_ingress(
+        create_job_backend(whois=whois),
+        origin=ORIGIN,
+        logins=frozenset({"alice", "bob"}),
+        whois=whois,
+    )
+    return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 45210))
+
+
+def _headers(login: str) -> dict[str, str]:
+    return {
+        "Tailscale-User-Login": login,
+        "X-Forwarded-For": "100.64.0.1",
+        "Origin": ORIGIN,
+    }
+
+
+def test_no_identity_from_direct_backend_headers() -> None:
+    """Even an allowlisted header cannot substitute for verified state."""
+    client = TestClient(create_job_backend(whois=Mock(return_value="alice")))
+    response = client.post(ROOT + "/evaluate", json=REQUEST, headers=_headers("alice"))
+    assert response.status_code == 403
+
+
+def test_owner_can_reconnect_and_collect_only_their_result() -> None:
+    """A real bounded job must remain invisible to a second confirmed login."""
+    whois = Mock(return_value="alice")
+    with _client(whois) as client:
+        alice = _headers("alice")
+        accepted = client.post(ROOT + "/evaluate", headers=alice, json=REQUEST)
+        assert accepted.status_code == 202, accepted.text
+        job_id = accepted.json()["job_id"]
+        path = f"{ROOT}/{job_id}"
+        assert JOB_POOL.drain(60)
+        whois.return_value = "bob"
+        for suffix in ("", "/artifact", "/events"):
+            response = client.get(path + suffix, headers=_headers("bob"))
+            assert response.status_code == 404
+            assert job_id not in response.text
+        assert client.post(path + "/cancel", headers=_headers("bob")).status_code == 404
+        whois.return_value = "alice"
+        status = client.get(path, headers=alice)
+        assert status.json()["status"] == "completed", status.text
+        assert "result" not in status.json()
+        for _ in range(2):
+            stream = client.get(path + "/events", headers=alice)
+            assert stream.headers["content-type"].startswith("text/event-stream")
+            assert "completed" in stream.text and "record" not in stream.text
+        artifact = client.get(path + "/artifact", headers=alice)
+        assert artifact.headers["cache-control"] == "no-store"
+        assert "attachment" in artifact.headers["content-disposition"]
+        assert artifact.json()["job_id"] == job_id
+        assert artifact.json()["input_digest"] == accepted.json()["input_digest"]
+        assert artifact.json()["record"]
+
+
+def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Do not emit another frame once the daemon withdraws the identity."""
+    monkeypatch.setattr(
+        JOB_POOL, "start", lambda job_id, work: JOB_POOL.release(job_id)
+    )
+    whois = Mock(return_value="alice")
+    with _client(whois) as client:
+        headers = _headers("alice")
+        job = client.post(ROOT + "/evaluate", headers=headers, json=REQUEST).json()
+        path = f"{ROOT}/{job['job_id']}"
+        assert client.get(path + "/artifact", headers=headers).status_code == 404
+        whois.side_effect = ["alice", "alice", None]
+        stream = client.get(path + "/events", headers=headers)
+        assert stream.text.count("data:") == 1
+        assert "pending" in stream.text
+        whois.side_effect = None
+        cancel = client.post(path + "/cancel", headers=headers)
+        assert cancel.json()["status"] == "cancelled"
+        assert client.get(path + "/artifact", headers=headers).status_code == 404
