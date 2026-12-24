@@ -13,6 +13,7 @@ import os
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -20,7 +21,13 @@ from starlette.responses import JSONResponse, StreamingResponse
 
 from src.api.routes import bunker_workbench_jobs as jobs
 from src.api.routes.bunker_workbench import BunkerWorkbenchRequestV1
-from src.api.tailnet_access import WhoIs, create_backend, run_profile, whois_login
+from src.api.tailnet_access import (
+    WhoIs,
+    create_backend,
+    run_profile,
+    verified_login_matches,
+    whois_login,
+)
 from src.api.task_manager import TaskManager
 
 _PRIVATE = {"Cache-Control": "no-store"}
@@ -40,10 +47,10 @@ async def _events(
     while True:
         try:
             verified = await run_in_threadpool(whois, *peer)
-            if not isinstance(verified, str) or verified.casefold() != owner:
+            if not verified_login_matches(verified, owner):
                 return
             view = _progress(jobs.get_job(job_id, manager))
-        except (OSError, HTTPException):
+        except (OSError, httpx.HTTPError, HTTPException):
             # The stream is already open. Revocation, lookup failure or job
             # expiry ends it without sending error details or another frame.
             return
