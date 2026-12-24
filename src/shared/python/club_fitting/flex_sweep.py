@@ -5,6 +5,19 @@ rows show what the bend does to the head for that fixed motion. The golfer does
 not adapt (no re-timed release, no speed-potential change), so this is a
 groundwork answer to "same hands, softer or stiffer shaft", not a model of how
 fast a given player would swing each shaft.
+
+START STATE (#17197): each run starts at the quasi-static bend of its own grip
+motion, ``lead_in_s`` before impact, together with that bend's own rate. Before
+#17197 it started at rest, so the moving bend excited a free vibration whose
+phase at impact depended on ``lead_in_s``; on the reference arc the club-speed
+change for a stiffness scale of 1.0 to 0.8 read -0.127 to +0.025 m/s across
+lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
+removes that excitation but not all of it: the static bend also accelerates, so
+a residual of about 0.03 m/s and one sign remains over the same sweep. A
+stiffness comparison from this study therefore carries a lead-in allowance of
+that size, and a longer lead-in from a quiet pose is the way to shrink it. The
+calculation-level reference is
+`docs/research/grip_driven_shaft_start_state/grip_driven_shaft_start_state.md`.
 """
 
 from __future__ import annotations
@@ -74,6 +87,14 @@ DISCLOSURES: dict[str, str] = {
         "re-driving a flexible chain with those kinematics can double-count or "
         "phase-shift the transient deflection until the bend is fitted to the "
         "shaft markers (C9)."
+    ),
+    "start_state_lead_in_sensitivity": (
+        "Each run starts at the quasi-static bend of its own grip motion and "
+        "at that bend's own rate (#17197). The bend also accelerates, so the "
+        "start transient is reduced rather than removed: on the reference arc "
+        "a stiffness comparison keeps a residual lead-in dependence of about "
+        "0.03 m/s, one sign, for lead-in times from 0.20 s to 0.45 s. Read a "
+        "club-speed difference between shafts as carrying that allowance."
     ),
 }
 _EI_DISCLOSURE = (
