@@ -48,7 +48,9 @@ def _dbc_rel_py(field: str, value: object) -> str:
     path = _dbc_str(field, value)
     if (
         not path.endswith(".py")
-        or path.startswith(("/", "\\"))
+        or path.startswith("/")
+        or "\\" in path
+        or ":" in path
         or ".." in Path(path).parts
     ):
         raise ValueError(f"{field} must be a repo-relative .py path: {path!r}")
@@ -115,7 +117,11 @@ def _scan_file(path: Path) -> list[_Occurrence]:
                 c.strip() for c in (match.group(1) or "").split(",") if c.strip()
             )
             anchor = _anchor_for(line[: match.start()], _enclosing_def(tree, lineno))
-            occurrences.append(_Occurrence(lineno, codes, anchor))
+            # One occurrence per code, so each code must be claimed on its own.
+            occurrences.extend(
+                _Occurrence(lineno, per_code, anchor)
+                for per_code in [codes[i : i + 1] for i in range(max(len(codes), 1))]
+            )
     return occurrences
 
 
@@ -308,10 +314,9 @@ def test_no_unused_ignores_in_lineage_parity_tests() -> None:
         rel, _, lineno_s = line.split(":", 2)[0], None, line.split(":")[1]
         rel = rel.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
         full = next(t for t in TARGETS if Path(t).name == rel)
-        occ = {o.line: o for o in _scan_file(REPO_ROOT / full)}
-        found = occ.get(int(lineno_s))
-        if found is None or not any(
-            (full, code, found.anchor_text) in pinned for code in found.codes
+        found = [o for o in _scan_file(REPO_ROOT / full) if o.line == int(lineno_s)]
+        if not found or not all(
+            o.codes and (full, o.codes[0], o.anchor_text) in pinned for o in found
         ):
             unexpected.append(line)
     assert not unexpected, "\n".join(unexpected)
@@ -426,6 +431,25 @@ def test_new_same_code_ignore_reported(tmp_path: Path) -> None:  # T-F6/G4
     problems = validate_targets(tmp_path, list(_ENTRIES))
     assert any("unclaimed" in p and "mod_a.py" in p for p in problems), problems
     assert not any("0 ignores" in p for p in problems), problems
+
+
+def test_extra_code_on_pinned_ignore_reds(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        _FIXTURE.replace(
+            "call(None, sub)  # type: ignore[arg-type]",
+            "call(None, sub)  # type: ignore[arg-type, assignment]",
+        ),
+    )
+    problems = validate_targets(tmp_path, list(_ENTRIES))
+    assert len(problems) == 1, problems
+    assert "unclaimed" in problems[0] and "codes=assignment" in problems[0]
+
+
+@pytest.mark.parametrize("rel", ["..\\m.py", "a\\..\\m.py", "C:/m.py"])
+def test_entry_dbc_rejects_windows_style_paths(rel: str) -> None:
+    with pytest.raises(ValueError, match="repo-relative"):
+        AllowlistEntry(rel, "arg-type", "x::y")
 
 
 def test_target_without_entries_is_scanned(tmp_path: Path) -> None:
