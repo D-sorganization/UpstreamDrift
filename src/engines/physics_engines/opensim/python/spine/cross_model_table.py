@@ -103,6 +103,20 @@ def _finite(raw: Any, name: str) -> float:
     return value
 
 
+def _require_quotable(table: ComparisonTable) -> None:
+    """Refuse a table whose status fields claim more than the run supports.
+
+    ``build_comparison_table`` always emits ``unqualified``/``False``; a
+    record carrying anything else was not built that way and must not be
+    rendered or written as if it were.
+    """
+    if table.scientific_status != "unqualified" or table.is_acceptance is not False:
+        raise ComparisonTableIntegrityError(
+            "scientific status must be 'unqualified' and is_acceptance False; "
+            f"got {table.scientific_status!r}/{table.is_acceptance!r}"
+        )
+
+
 def _close(left: float, right: float) -> bool:
     return math.isclose(left, right, rel_tol=_REL_TOL, abs_tol=_REL_TOL)
 
@@ -305,6 +319,7 @@ def render_markdown(table: ComparisonTable) -> str:
     """
     if not isinstance(table, ComparisonTable):
         raise TypeError(f"table must be a ComparisonTable, got {type(table).__name__}")
+    _require_quotable(table)
     lines = [
         "# Cross-model lumbar comparison (SPN-14b)",
         "",
@@ -364,6 +379,7 @@ def write_table_csv(table: ComparisonTable, path: str | Path) -> Path:
     """
     if not isinstance(table, ComparisonTable):
         raise TypeError(f"table must be a ComparisonTable, got {type(table).__name__}")
+    _require_quotable(table)
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="") as handle:
@@ -427,6 +443,8 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
         raise ComparisonTableIntegrityError("unmatched keys do not recompute")
     if table.arms != expected.arms:
         raise ComparisonTableIntegrityError("arm statuses do not recompute")
+    if table.note != expected.note:
+        raise ComparisonTableIntegrityError("note does not recompute")
     if (table.scientific_status, table.is_acceptance) != (
         expected.scientific_status,
         expected.is_acceptance,
