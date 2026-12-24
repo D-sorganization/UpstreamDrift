@@ -140,7 +140,7 @@
       }
     },
     "plant_rules_digest": {
-      "description": "Digest of what the readiness ledger said about plants; null on the synthetic rung.",
+      "description": "Digest of what the readiness ledger said about the plant and the findings on its path, with their status and the evidence of resolved ones; null on the synthetic rung.",
       "anyOf": [
         {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"

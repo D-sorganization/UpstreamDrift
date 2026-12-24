@@ -451,10 +451,13 @@ checked with `ud-sim predict study verify`, which computes the scorecard again f
 the study files.
 
 **Ledger.** The seal and the scorecard of a physical study name a digest of the
-readiness ledger's plant rules: which findings lie on which plant and stage model,
-and which plants are refused. Scoring a seal under other rules is refused, and the
-report prints the digest. The digest does not cover whether a finding is open or
-resolved, so it does not show that an edited ledger marked one resolved.
+readiness ledger's rules for the sealed plant: whether the ledger knows or refuses
+it, which findings lie on its path by plant id, stage model or its own declaration,
+their status, and the fix reference, merge commit and regression tests of each
+resolved one. Scoring or verifying a seal is refused if any of these changed, and the
+report prints the digest. An edited ledger that marks a finding on the path resolved
+therefore gives another digest. A finding on no path of the plant is not covered, so
+resolving one between sealing and scoring does not invalidate the seal.
 
 ### Power of the Paired-Study Gates
 

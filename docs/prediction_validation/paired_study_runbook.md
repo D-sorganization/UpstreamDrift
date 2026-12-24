@@ -307,15 +307,22 @@ and score again under the same seal; the report counts the failure.
 
 Publish the report whether the study passes or fails.
 
-A held-out visit whose mean kinematics lie further from the golfer's calibration swings
-than the registered `max_feature_distance` has no regression baseline. The quantity is
-then **blocked**: the report names the visit and the feature and gives no number. Check
-the unit and the export first; a corrected file is a new reading, and `exploratory`.
+The command checks **both visits of every scored pair** in the held-out file: the visit
+with the held-out shaft and the reference visit of the same block. Take the mean of
+each kinematic feature that the regression uses, over the scored shots of a visit. If it
+lies further from the golfer's calibration mean than `max_feature_distance` standard
+deviations of the golfer's calibration shots, for either visit, the pair has no
+regression baseline. The quantity is then
+**blocked**: the report names the block, the shaft and the feature and gives no number.
+Check the unit and the export of the visit it names first; a corrected file is a new
+reading, and `exploratory`.
 
 ### 12. Verify a Scorecard
 
-A scorecard or report file proves nothing by itself, because anyone can write one. To
-check it, compute it again from the study files:
+Neither output file proves anything by itself, because anyone can write one. `verify`
+computes the scorecard again from the study files and compares it with
+`paired-study-scorecard.json`. It never reads `paired-study-report.md`: the report is a
+rendering, so a report is only as good as the verified scorecard whose numbers it shows.
 
 ```bash
 ud-sim predict study verify --plan signed-plan.json \

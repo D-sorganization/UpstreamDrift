@@ -265,9 +265,10 @@ must pass: under `all_quantities`, every gate of every scored quantity; under
   again from its own JSON text, so an object altered in the running process changes
   nothing. Replaced code still can.
 - **Ledger digest.** The seal and the scorecard name a digest of the readiness
-  ledger's plant rules (findings by plant and stage, and refused plants), and a seal
-  is not scored under other rules. Whether a finding is open or resolved is not part
-  of the digest.
+  ledger's rules for the sealed plant: whether it is refused, the findings on its
+  path, their status, and the fix reference, merge commit and regression tests of each
+  resolved one. A seal is not scored if any of these changed. Other findings are not
+  part of the digest.
 - **Lock on the logs.** One command at a time changes an unblinding log or an
   open-data reading log. A `*.lock` file left by a stopped command is deleted by a
   person; the runbook says when.

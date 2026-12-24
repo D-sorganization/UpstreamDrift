@@ -25,6 +25,7 @@ from src.shared.python.prediction_validation.prerequisites import (
     open_findings,
     path_blockers,
     plant_blockers,
+    plant_rules_digest,
     validate_release_gate,
 )
 
@@ -301,3 +302,67 @@ def test_a_plant_the_ledger_does_not_know_is_blocked() -> None:
     assert "not in the prerequisite ledger" in plant_blockers("renamed", ())[0]
     with pytest.raises(PrerequisiteError, match="sequence"):
         plant_blockers("manufactured-test-plant", "UD-A-02")
+
+
+# --- the digest that a seal and a scorecard name ------------------------------------
+
+
+def _digest(tmp_path: Path, document: object, *declared: str) -> str:
+    path = _write(tmp_path, document)
+    return plant_rules_digest("plant-1", declared, ("model-1",), path)
+
+
+@pytest.mark.parametrize("finding", ["UD-Q-02", "UD-A-10", "UD-C-23"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": "open"},
+        {"merge_sha": "b" * 40},
+        {"tests": ["tests/unit/other.py"]},
+        {"fix_reference": "PR #2"},
+    ],
+)
+def test_the_digest_covers_the_state_of_every_finding_on_the_path(
+    tmp_path: Path, finding: str, change: dict[str, Any]
+) -> None:
+    # On the path by plant id, by stage model and by the plant's own declaration.
+    document = _document()
+    before = _digest(tmp_path, document, "UD-C-23")
+    for entry in document["prerequisites"]:
+        if entry["finding"] == finding:
+            entry.update(change)
+    assert _digest(tmp_path, document, "UD-C-23") != before
+
+
+def test_the_digest_covers_what_the_ledger_says_about_the_plant(tmp_path: Path) -> None:
+    refused = _document()
+    del refused["plant_findings"]["plant-1"]
+    refused["plant_findings"]["plant-3"] = ["UD-Q-02"]
+    unknown = copy.deepcopy(refused)
+    refused["refused_plants"]["plant-1"] = "Fixture reason."
+    mapped = _document()
+    mapped["plant_findings"]["plant-1"].append("UD-G-01")
+    found = [_digest(tmp_path, d) for d in (_document(), refused, unknown, mapped)]
+    assert len(set(found)) == 4
+
+
+def test_the_digest_ignores_what_does_not_concern_the_plant(tmp_path: Path) -> None:
+    document = _document()
+    before = _digest(tmp_path, document)
+    for entry in document["prerequisites"]:
+        entry["note"] = "Reworded."
+        if entry["finding"] == "UD-L-19":
+            entry.update(status="open", merge_sha=None)
+    document["plant_findings"]["plant-3"] = ["UD-L-19"]
+    document["stage_findings"]["model-3"] = ["UD-L-19"]
+    document["refused_plants"]["plant-4"] = "Fixture reason."
+    assert _digest(tmp_path, document) == before
+
+
+def test_the_digest_names_a_declared_finding_the_ledger_does_not_track(
+    tmp_path: Path,
+) -> None:
+    document = _document()
+    assert _digest(tmp_path, document, "UD-Z-99") != _digest(tmp_path, document)
+    with pytest.raises(PrerequisiteError, match="sequence"):
+        plant_rules_digest("plant-1", "UD-A-02", ())

@@ -97,12 +97,25 @@ __all__ = [
     "calibration_measurements",
     "derive_units",
     "evidence_problems",
+    "ledger_digest",
     "rebuilt_evidence",
     "rebuilt_study",
+    "stage_models",
 ]
 
 #: Rounding allowed in a baseline change, relative to it and to one shot's noise.
 _BASELINE_TOLERANCE: Final = 1e-9
+
+
+def stage_models(plant: PredictionPlant) -> tuple[str, ...]:
+    """Return the model id of every stage that ``plant`` runs."""
+    return tuple(stage.model_id for stage in plant.stage_provenance())
+
+
+def ledger_digest(plant: PredictionPlant) -> str:
+    """Return the digest of what the readiness ledger says about ``plant`` now."""
+    declared = tuple(plant.required_prerequisites)
+    return plant_rules_digest(plant.plant_id, declared, stage_models(plant))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -189,7 +202,7 @@ class PairedStudyInputs:
             "settings_digest": record_digest(
                 {"fit": settings, "n_samples": self.n_samples}
             ),
-            "plant_rules_digest": plant_rules_digest(),
+            "plant_rules_digest": ledger_digest(self.plant),
         }
 
     def require_signed(self) -> None:

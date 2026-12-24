@@ -240,8 +240,9 @@ class Scorecard(ContractRecord):
         quantity_blockers: Why single quantities were not scored. They have no
             result, no number and no claim, and the overall verdict is not
             ``passed``. If it concerns all of them, the reasons are ``blockers``.
-        plant_rules_digest: Digest of what the readiness ledger said about plants;
-            ``None`` on the synthetic rung, which does not ask it.
+        plant_rules_digest: Digest of what the readiness ledger said about the plant
+            and the findings on its path, status and evidence included; ``None`` on
+            the synthetic rung, which does not ask it.
         quantities: One result per scored quantity; empty when blocked.
         verdict: Overall verdict.
         tier_decision: Tier the evidence supports.

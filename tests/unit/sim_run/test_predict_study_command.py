@@ -714,6 +714,22 @@ def test_verify_finds_a_scorecard_that_the_files_do_not_give(
     )
 
 
+def test_verify_refuses_a_seal_made_under_another_ledger(
+    sealed: Files, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(sealed.score_args()) == 0
+    capsys.readouterr()
+    ledger = _load(prerequisites.DEFAULT_LEDGER_PATH)
+    (on_path,) = ledger["plant_findings"]["manufactured-test-plant"]
+    for entry in ledger["prerequisites"]:
+        if entry["finding"] == on_path:
+            entry["merge_sha"] = "ab" * 20
+    other = _write(sealed.root / "other-ledger.json", ledger)
+    monkeypatch.setattr(prerequisites, "DEFAULT_LEDGER_PATH", other)
+    assert main(_verify_args(sealed)) == 2
+    assert "plant_rules_digest" in _one_line(capsys)
+
+
 def test_verify_is_never_a_first_reading(
     sealed: Files, opened: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:

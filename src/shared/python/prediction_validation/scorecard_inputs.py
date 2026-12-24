@@ -45,7 +45,6 @@ from src.shared.python.prediction_validation.prerequisites import (
     blockers_for,
     path_blockers,
     plant_blockers,
-    plant_rules_digest,
 )
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import PredictionReceipt
@@ -68,7 +67,9 @@ from src.shared.python.prediction_validation.study_evidence import (
     StudyEvidence,
     derive_units,
     evidence_problems,
+    ledger_digest,
     rebuilt_evidence,
+    stage_models,
 )
 from src.shared.python.prediction_validation.study_noise import (
     repeat_block_shortfalls,
@@ -264,8 +265,8 @@ def rebuilt_inputs(inputs: ScorecardInputs) -> ScorecardInputs:
 
 
 def judged_by(inputs: ScorecardInputs) -> str | None:
-    """Return the digest of the ledger's plant rules, which synthetic runs ignore."""
-    return None if inputs.is_synthetic else plant_rules_digest()
+    """Return the digest of what the ledger says, which synthetic runs ignore."""
+    return None if inputs.is_synthetic else ledger_digest(inputs.plant)
 
 
 def _listed(identifiers: Iterable[str]) -> str:
@@ -380,14 +381,10 @@ def data_digest(inputs: ScorecardInputs) -> str:
     )
 
 
-def _stage_models(plant: PredictionPlant) -> tuple[str, ...]:
-    return tuple(stage.model_id for stage in plant.stage_provenance())
-
-
 def physical_blockers(plant: PredictionPlant) -> tuple[str, ...]:
     """Return why the committed ledger forbids a physical claim from ``plant``."""
     declared = tuple(plant.required_prerequisites)
-    return plant_blockers(plant.plant_id, declared, _stage_models(plant))
+    return plant_blockers(plant.plant_id, declared, stage_models(plant))
 
 
 def open_prerequisites(inputs: ScorecardInputs) -> tuple[str, ...]:
@@ -403,7 +400,7 @@ def open_prerequisites(inputs: ScorecardInputs) -> tuple[str, ...]:
     if inputs.is_paired:
         found = (*found, *physical_blockers(plant))
     elif not inputs.is_synthetic:
-        models = _stage_models(plant)
+        models = stage_models(plant)
         found = (*found, *path_blockers(plant.plant_id, declared, models))
     return tuple(dict.fromkeys(found))
 

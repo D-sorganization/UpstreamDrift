@@ -233,7 +233,9 @@ The decision stands. Chapter 71 gives the calculations.
 - **Design check limits.** The pre-registration bounds the probe distance and the
   tolerance of the design check.
 - **Ledger.** The seal and the scorecard name a digest of the ledger's plant rules.
-  The status of a finding is not part of it.
+  It covers what concerns the sealed plant: whether the ledger knows or refuses it,
+  the findings on its path, their status, and the evidence of each resolved one. A
+  change to a finding on no path of that plant does not invalidate a seal.
 - **Log.** A lock file lets one command at a time change a log of held-out readings.
   The software only adds entries to a log; nothing protects the file from a person.
 - **Verification.** `ud-sim predict study verify` computes a logged scorecard again. A

@@ -149,7 +149,9 @@ class SealedPredictions(_SealingRecord):
         software_versions: Versions of Python, NumPy and SciPy that predicted.
         baseline_regressions: Fitted kinematic regression of each quantity, from
             which the scorecard computes the baseline of every scored unit.
-        plant_rules_digest: Digest of what the readiness ledger says about plants.
+        plant_rules_digest: Digest of what the readiness ledger says about the plant
+            and the findings on its path, see
+            :func:`~.prerequisites.plant_rules_digest`.
         receipt_digests: One digest per golfer and held-out shaft, in plan order.
         prior_unblinding_digest: Digest of the unblinding log as it was at
             sealing, or ``None`` if there was none.

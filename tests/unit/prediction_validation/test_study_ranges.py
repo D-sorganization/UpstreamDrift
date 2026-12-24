@@ -32,9 +32,9 @@ from src.shared.python.prediction_validation.preregistration import (
     load_preregistration,
     signed_document,
 )
-from src.shared.python.prediction_validation.prerequisites import plant_rules_digest
 from src.shared.python.prediction_validation.sealing import read_unblinding_log
 from src.shared.python.prediction_validation.study_baseline import far_features
+from src.shared.python.prediction_validation.study_predictions import check_seal
 from src.shared.python.prediction_validation.study_records import (
     ShotExclusion,
     StudyRecords,
@@ -410,20 +410,99 @@ def test_the_draft_states_the_units_that_the_features_are_extracted_in() -> None
 # --- Finding 7: the ledger that judged a plant ---------------------------------------
 
 
-def test_another_ledger_than_the_sealed_one_is_refused(
+LedgerEdit = Callable[[dict[str, Any]], None]
+
+
+def _finding(ledger: Mapping[str, Any], name: str) -> dict[str, Any]:
+    (entry,) = (item for item in ledger["prerequisites"] if item["finding"] == name)
+    return entry
+
+
+def _resolve(name: str) -> LedgerEdit:
+    """Return an edit that marks a finding resolved with made-up evidence."""
+
+    def edit(ledger: dict[str, Any]) -> None:
+        _finding(ledger, name).update(
+            status="resolved",
+            fix_reference="PR #1",
+            merge_sha="ab" * 20,
+            tests=["tests/unit/made_up.py"],
+        )
+
+    return edit
+
+
+def _use_ledger(path: Path, patch: pytest.MonkeyPatch, *edits: LedgerEdit) -> None:
+    """Make an edited copy of the ledger in use the one that judges plants."""
+    ledger = json.loads(prerequisites.DEFAULT_LEDGER_PATH.read_text("utf-8"))
+    for edit in edits:
+        edit(ledger)
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    patch.setattr(prerequisites, "DEFAULT_LEDGER_PATH", path)
+
+
+def _put_open_finding_on_the_path(ledger: dict[str, Any]) -> None:
+    ledger["plant_findings"]["manufactured-test-plant"].append("UD-L-19")
+
+
+def _ledger_digest(study: ForgedStudy) -> str:
+    return study.inputs.sealed_digests()["plant_rules_digest"]
+
+
+def test_a_seal_made_while_a_finding_was_marked_resolved_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    study = _study(tmp_path)
+    _use_ledger(tmp_path / "honest.json", monkeypatch, _put_open_finding_on_the_path)
+    honest = _ledger_digest(study)
+    with monkeypatch.context() as patch:
+        _use_ledger(tmp_path / "edited.json", patch, _resolve("UD-L-19"))
+        sealed = study.seal()
+        assert sealed.manifest is not None
+        assert sealed.manifest.plant_rules_digest == _ledger_digest(study) != honest
+        scored = study.score(sealed)
+        assert scored.scorecard.tier_decision.tier is ClaimTier.VALIDATED
+    # The seal alone shows it, before anybody asks which findings are open now.
+    with pytest.raises(ScoringRefusedError, match="plant_rules_digest"):
+        check_seal(study.inputs, sealed.manifest, sealed.receipts)
+    for recompute in (False, True):
+        with pytest.raises(ScoringRefusedError, match="UD-L-19 is open"):
+            study.score(sealed, recompute=recompute)
+
+
+@pytest.mark.parametrize(
+    "evidence", [{"merge_sha": "ab" * 20}, {"tests": ["tests/unit/made_up.py"]}]
+)
+def test_other_evidence_for_a_resolved_finding_is_another_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence: Mapping[str, Any]
+) -> None:
+    study = _study(tmp_path)
+    with monkeypatch.context() as patch:
+        _use_ledger(
+            tmp_path / "edited.json",
+            patch,
+            lambda ledger: _finding(ledger, "UD-A-02").update(evidence),
+        )
+        sealed = study.seal()
+        study.score(sealed)
+    for recompute in (False, True):
+        with pytest.raises(ScoringRefusedError, match="plant_rules_digest"):
+            study.score(sealed, recompute=recompute)
+
+
+def test_a_change_that_does_not_concern_the_plant_leaves_the_seal_valid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     study = _study(tmp_path)
     sealed = study.seal()
     assert sealed.manifest is not None
-    assert sealed.manifest.plant_rules_digest == plant_rules_digest()
+    digest = sealed.manifest.plant_rules_digest
+    _use_ledger(
+        tmp_path / "later.json",
+        monkeypatch,
+        _resolve("UD-C-01"),
+        lambda ledger: ledger["refused_plants"].update({"one-more": "Fixture."}),
+    )
     result = study.score(sealed)
-    assert result.scorecard.plant_rules_digest == plant_rules_digest()
-    assert plant_rules_digest() in result.report
-    ledger = json.loads(prerequisites.DEFAULT_LEDGER_PATH.read_text("utf-8"))
-    ledger["refused_plants"]["one-more-plant"] = "Fixture reason."
-    path = tmp_path / "other-ledger.json"
-    path.write_text(json.dumps(ledger), encoding="utf-8")
-    monkeypatch.setattr(prerequisites, "DEFAULT_LEDGER_PATH", path)
-    with pytest.raises(ScoringRefusedError, match="plant_rules_digest"):
-        study.score(sealed)
+    assert result.scorecard.plant_rules_digest == digest == _ledger_digest(study)
+    assert digest in result.report

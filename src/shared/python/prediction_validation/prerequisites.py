@@ -116,21 +116,72 @@ class PlantRules:
         return known
 
 
-def plant_rules_digest(path: Path | None = None) -> str:
-    """Return the digest of the ledger's plant rules, committed ones by default.
-
-    A seal and a scorecard name it, so that a result judged by an edited ledger can
-    be told from one judged by the committed ledger.
+def _path_findings(
+    rules: PlantRules, plant_id: str, declared: Sequence[str], models: Iterable[str]
+) -> tuple[str, ...]:
+    """Return every finding on the path of a plant once.
 
     Raises:
-        PrerequisiteError: If the ledger cannot be read.
+        PrerequisiteError: If ``declared`` or ``models`` is a bare string.
     """
-    rules = load_plant_rules(path)
+    if isinstance(declared, str) or isinstance(models, str):
+        raise PrerequisiteError("findings and stage models must be sequences of ids")
+    return tuple(dict.fromkeys((*rules.findings_of(plant_id, models), *declared)))
+
+
+def _finding_state(entry: Prerequisite | None) -> dict[str, object]:
+    """Return the status of a finding, with the evidence if it is resolved."""
+    if entry is None:
+        return {"status": "untracked"}
+    if entry.is_open:
+        return {"status": entry.status}
+    return {
+        "status": entry.status,
+        "fix_reference": entry.fix_reference,
+        "merge_sha": entry.merge_sha,
+        "tests": list(entry.tests),
+    }
+
+
+def plant_rules_digest(
+    plant_id: str,
+    declared: Sequence[str],
+    stage_models: Iterable[str],
+    path: Path | None = None,
+) -> str:
+    """Return the digest of what the ledger says about one plant.
+
+    A seal and a scorecard name it, so that a result judged by an edited ledger can
+    be told from one judged by the committed ledger. It covers whether the ledger
+    knows or refuses the plant id, which findings lie on the plant's path, and for
+    each of them the status and, if resolved, the evidence: fix reference, merge
+    commit and regression tests.
+
+    It leaves out everything else in the ledger. Months pass between sealing and
+    scoring, and a digest of the whole ledger would refuse the score because a
+    finding on another plant's path was resolved meanwhile. The evidence of an open
+    finding, titles and notes are left out too, because they decide nothing.
+
+    Args:
+        plant_id: Identifier of the plant.
+        declared: The plant's own ``required_prerequisites``.
+        stage_models: ``model_id`` of every stage in the plant's provenance.
+        path: Ledger location; defaults to :data:`DEFAULT_LEDGER_PATH`.
+
+    Raises:
+        PrerequisiteError: If ``declared`` or ``stage_models`` is a bare string, or
+            the ledger cannot be loaded.
+    """
+    document = _read_ledger(path)
+    rules = _parse_plant_rules(document)
+    tracked = {entry.finding: entry for entry in _parse_block(document)}
+    on_path = _path_findings(rules, plant_id, declared, stage_models)
     return record_digest(
         {
-            "plant_findings": {k: list(v) for k, v in rules.plant_findings.items()},
-            "stage_findings": {k: list(v) for k, v in rules.stage_findings.items()},
-            "refused_plants": dict(rules.refused_plants),
+            "plant_id": plant_id,
+            "known": plant_id in rules.plant_findings,
+            "refused": rules.refused_plants.get(plant_id),
+            "findings": {name: _finding_state(tracked.get(name)) for name in on_path},
         }
     )
 
@@ -338,10 +389,8 @@ def path_blockers(
         PrerequisiteError: If ``declared`` or ``stage_models`` is a bare string, or
             the committed ledger cannot be loaded.
     """
-    if isinstance(declared, str) or isinstance(stage_models, str):
-        raise PrerequisiteError("findings and stage models must be sequences of ids")
-    known = load_plant_rules().findings_of(plant_id, stage_models)
-    return blockers_for(tuple(dict.fromkeys((*known, *declared))), prerequisites)
+    on_path = _path_findings(load_plant_rules(), plant_id, declared, stage_models)
+    return blockers_for(on_path, prerequisites)
 
 
 def plant_blockers(
