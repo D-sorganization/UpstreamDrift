@@ -18,34 +18,49 @@ holds is part of what the measurement tests.
 All of these are required:
 
 1. Owner approval, participant consent and a named operator.
-2. A shaft bench record for every shaft (DV-17186; see the
+2. A measured shaft bench record for every shaft (DV-17186; see the
    [bench record guide](shaft_bench_record.md)).
-3. A pre-registration signed by the repository owner. See
+3. A pre-registration signed by the repository owner, with the split digest
+   `paired_split(golfers, shafts).split_digest` entered before signing. See
    [the user guide](README.md#what-only-the-owner-can-do).
-4. The split plan and the block-order digest, recorded and dated.
-5. A written decision on the three open points below.
-6. Resolution of the audit findings on the prediction path. While `UD-L-19` is
+4. A study plan signed by the owner that carries the body digest of that signed
+   pre-registration. It fixes the shafts and their bench record digests, the
+   instruments, the instrument epochs, the blocks, the shot and warm-up counts and
+   the seed of the block order.
+5. Resolution of the audit findings on the prediction path. While `UD-L-19` is
    open, the physics plant returns no numbers.
 
-**Open points in the registration.** The owner has to settle these before signing:
+The commands that check, sign, seal and score are in the
+[runbook](paired_study_runbook.md).
 
-- `side_spin` is a registered quantity, but the physics plant does not produce it.
-  As written, the study could not pass.
-- The registered split orders unit ids by hash. This study holds out whole shafts.
-- The registration has no field for shot counts, block order or held-out shafts.
-  This protocol proposes recording them with the block-order digest.
+## Decide Before Signing
+
+- **All seven registered quantities must pass.** An instrument channel declared
+  `derived` (often carry distance) is never scored. Promotion is then impossible
+  unless the quantity is removed from the pre-registration before it is signed.
+- **Plan spare blocks.** At the minimum of 24 units, losing one pair leaves a
+  quantity `insufficient_data`.
+- **Plan calibration at two well-separated conditions** (the reference shaft and a
+  second calibration shaft). On the manufactured plant, one golfer on one
+  calibration shaft often cannot be identified well enough to pass the linearity
+  check. This has not been checked on the physics plant. It departs from
+  acceptance criterion 3 of DV-17187 (the fit uses one shaft only), so the owner
+  has to decide it.
 
 ## Equipment and Instruments
 
 These are requirements, not product recommendations.
 
 - One clubhead and at least three shafts, fitted so the head can be moved between
-  them without changing its setup. One is the calibration shaft and the others are
-  held out.
+  them without changing its setup: exactly one reference shaft and at least two
+  held-out shafts. Further shafts may be used for calibration only.
 - A club and grip pose capture system that records the grip position and club
   orientation through impact, with a stated sample rate and accuracy.
 - A launch monitor that reports the registered quantities, with a stated accuracy
-  for each.
+  for each. For each quantity, record in the plan whether it is observed directly
+  or derived.
+- A record of every event that can move an instrument's zero (set-up, alignment,
+  relocation, power cycle). Each starts a new epoch, and a block lies in one epoch.
 - One ball model for the whole study, and a fixed target line.
 - Head geometry (loft, lie, centre of mass, face) and each shaft's mass and
   length, measured and recorded.
@@ -53,14 +68,15 @@ These are requirements, not product recommendations.
 
 ## Design
 
-**Randomised blocks.** Each block visits every shaft once. The order of shafts in
-each block is fixed by a seed before collection:
+**Blocks.** A scored block visits the reference shaft and every held-out shaft, and
+all its shots are held out. A calibration block visits no held-out shaft. Scored
+blocks use the same shots per shaft. The shaft order of the scored blocks is fixed
+by a seed before collection:
 
 ```python
 from src.shared.python.prediction_validation.study_design import (
     PairedStudyDesign,
     block_order,
-    block_order_digest,
     meets_preregistered_minimums,
 )
 from src.shared.python.prediction_validation.preregistration import (
@@ -68,66 +84,82 @@ from src.shared.python.prediction_validation.preregistration import (
 )
 
 design = PairedStudyDesign(
-    shaft_ids=("shaft_a", "shaft_b", "shaft_c"),
+    shaft_ids=("reference", "held_out_a", "held_out_b"),
     blocks=blocks,
     shots_per_shaft_per_block=shots,
     seed=seed,
-    calibration_shaft="shaft_a",
+    calibration_shaft="reference",
 )
 check = meets_preregistered_minimums(design, load_preregistration())
 order = block_order(design)
-digest = block_order_digest(design)
 ```
 
-`blocks`, `shots` and `seed` are chosen from the calculation below and recorded.
-`check.ok` must be true. Record `order` and `digest`; do not change the order
-after collection starts. The scored unit is one block by one held-out shaft and
-the cluster is the block. The registered minimums are 12 units and 6 clusters, so
-two held-out shafts need at least six blocks. Excluded shots can leave a planned
-study short, so plan a margin.
+`blocks`, `shots` and `seed` come from the planning below. `order` goes into the
+signed study plan, which is refused if its scored blocks differ. Do not change it
+after collection starts. `check` looks only at units and clusters; verifying the
+plan against the pre-registration checks every minimum.
 
-## Shots per Shaft and Block
+**Registered minimums (draft).**
 
-1. In a separate calibration session on the calibration shaft, measure the
-   shot-to-shot standard deviation `sd` of every registered quantity. Use
-   `calibration_repeatability` (`repeatability.py`). Never use held-out shots.
-2. A measured change between two shafts, with `n` shots on each, has standard
-   error `sd * sqrt(2 / n)` (`change_noise_floor`).
-3. Choose a target standard error for each quantity, and take
-   `n = shots_for_noise_floor(sd, target)`, which is the smallest
-   `n` with `sd * sqrt(2 / n) <= target`. Use the largest `n` over quantities,
-   and at least 2.
-4. Check what the whole study can detect with
-   `detectable_change(sd, shots, blocks, confidence=..., power=...)`:
-   `(z((1 + confidence) / 2) + z(power)) * sd * sqrt(2 / (shots * blocks))`.
-   It assumes independent shots, equal variance and no carry-over between shafts.
+| Requirement                                 | Minimum |
+| ------------------------------------------- | ------- |
+| Scored units (block by held-out shaft)      | 24      |
+| Clusters (scored blocks, one golfer)        | 12      |
+| Same-shaft repeat blocks                    | 12      |
+| Scored shots per shaft visit, after warm-up | 10      |
 
-The accuracy gate allows an error of the registered multiple of the noise floor,
-so more shots make the gate stricter.
+The draft registers blocks as clusters, which fits one golfer. A study of several
+golfers needs a pre-registration with subjects as clusters.
 
-Calibration also needs enough shots: to estimate the fit weights from the data,
-each quantity needs at least 30 pooled degrees of freedom (31 shots at a single
-condition). Otherwise the noise standard deviations must be declared.
+**Repeat blocks** are calibration blocks on the reference shaft that share a golfer
+and an epoch with at least one other such block. They give the noise floor, so
+spread them over the session.
+
+## Planning the Shot Count
+
+1. Take the per-shot standard deviation `sd` of each quantity from an earlier
+   pilot session. Never use held-out shots.
+2. A change between two shafts with `n` scored shots on each has standard error
+   `sd * sqrt(2 / n)` (`change_noise_floor`). `shots_for_noise_floor(sd, target)`
+   gives the smallest `n` that reaches a target.
+3. `detectable_change(sd, shots, blocks, confidence=..., power=...)` estimates
+   what the whole study can detect. It assumes independent shots, equal variance
+   and no carry-over between shafts, so it is optimistic.
+4. In scoring, the noise comes from the repeat blocks, not from the pilot.
+
+The accuracy gate allows a multiple of the noise floor, so more shots make it
+stricter.
+
+Calibration shots must leave at least 30 pooled degrees of freedom for each
+quantity (31 shots at a single condition): the study estimates its fit weights
+from the data.
 
 ## Session Procedure
 
 1. Record the environment and check the capture and launch monitor calibration.
 2. Warm up with a shaft-neutral routine of fixed length.
-3. Collect the calibration shots on the calibration shaft. They are kept separate
-   from the shots used in scored blocks.
-4. Run the blocks in the recorded order, with fixed rest between shaft changes.
+3. Collect the calibration blocks, including the repeat blocks on the reference
+   shaft. Their shots are never used as held-out shots.
+4. Run the blocks in the planned order, with fixed rest between shaft changes.
 5. Do not tell the golfer a predicted result. Blind the shaft identity where the
    equipment allows it, and record whether it did.
 6. Record every swing, including mis-hits and capture failures.
 
 ## What Is Recorded per Shot
 
-- Shot number, time, block, position in the block and shaft id.
-- Each registered quantity as an `OutcomeMeasurement`: measurement id,
-  pseudonymous subject id, condition id, quantity, value in SI units, split role,
-  source-file SHA-256, dataset id and rights status.
-- The grip and club pose track, the impact time and the capture admission result.
-- Any exclusion, with its rule id.
+- Shot id `<block>/<shaft>/<index:03d>`, counting from 000 and including warm-up
+  shots, with the time.
+- Each registered quantity as an `OutcomeMeasurement`: measurement id
+  `<shot id>#<quantity>`, pseudonymous golfer id, condition (shaft) id, quantity,
+  value in SI units, split role, source-file SHA-256, dataset id, rights status,
+  block, epoch and instrument.
+- The registered kinematic features, the grip and club pose track, the impact time
+  and the capture admission result. A shot without kinematics must carry the
+  `capture_not_admitted` exclusion.
+- Any exclusion, with its rule id, written down at collection time.
+
+Keep every raw export. Its digest goes into the study data manifest, which the seal
+pins.
 
 ## Exclusions
 
@@ -140,19 +172,30 @@ Quoted from the committed pre-registration. No other exclusion is allowed.
 | `capture_not_admitted` | A swing whose motion capture fails the existing capture admission gates is excluded; the gates are applied without reference to the outcome. |
 | `no_outcome_trimming`  | No shot is excluded because of its outcome value; there is no outlier trimming.                                                              |
 
+Only the first three can exclude a shot in this study. (The registration's fifth
+rule, `too_few_calibration_values`, applies to the open-data rung.) Every planned
+shot is either present for every scored quantity or carries an exclusion;
+otherwise the data are refused. A planned pair of a held-out and a reference visit
+that cannot be compared is published with one code: `status_not_usable`,
+`missing_bench_record`, `derived_quantity`, `ambiguous_shot_match`,
+`epoch_crossing` or `too_few_valid_shots`.
+
 ## After Collection
 
-1. Verify file digests against the collection log.
-2. Calibrate on calibration data only (`calibrate_subject`).
-3. Write prediction receipts for each held-out shaft, with a noise model that
-   states the planned shot counts.
-4. Form the measured change of each held-out shaft against the calibration shaft
-   within each block, and score it.
-5. Apply the tier decision. Publish the scorecard whether it passes or fails.
+1. Verify the raw export digests against the collection log.
+2. Seal (`seal_predictions`): calibrate on calibration shots only and predict every
+   planned held-out shaft, before any held-out value is read.
+3. Score (`score_study`): the change of each held-out shaft against the reference
+   shaft within each block.
+4. Publish the scorecard whether it passes or fails.
 
-The record types refuse a held-out record in calibration and a calibration unit in
-scoring. They cannot detect a shot that was relabelled before loading, so the role
-of every shot is fixed by the collection log.
+The first reading of the held-out data is the confirmatory one. A later reading
+under another seal or with changed data is exploratory and cannot promote a claim.
+Keep one seal directory per study and do not delete its unblinding log.
+
+The software refuses a held-out record in calibration. It cannot detect a shot that
+was relabelled before loading, records that were invented consistently, or data
+opened outside the tool, so the role of every shot is fixed by the collection log.
 
 ## What This Study Cannot Show
 

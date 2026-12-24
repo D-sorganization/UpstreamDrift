@@ -157,6 +157,11 @@ A relative difference above 5 percent is flagged. That tolerance is an assumptio
 
 One frequency fixes one number: the overall bending stiffness. The shape of the measured `EI(s)`, the torsional stiffness, the balance point and the damping are not transferred.
 
+The paired study needs a measured record for every shaft of its study plan. The
+signed plan pins the digest of each record, and a synthetic example is refused.
+Every receipt of the `grip_driven_shaft` plant is currently `blocked` while audit
+finding `UD-L-19` is open.
+
 ## What Is Still Missing
 
 1. **The measurements.** Shafts, bench, calibrated instruments, an operator and owner approval are all outstanding in DV-17186.

@@ -61,9 +61,10 @@ keeps its dependency direction.
 
 ### Records and Claims
 
-The four record types, each with a JSON schema, are the intervention spec,
-prediction receipt, outcome measurement and scorecard. A receipt is either
-`predicted`, with one claim per change, or `blocked`, with blockers only.
+Every record has a JSON schema: the intervention spec, prediction receipt, outcome
+measurement, scorecard, claim record, pre-registration, study plan, study data
+manifest, seal and shaft bench record. A receipt is either `predicted`, with one
+claim per change, or `blocked`, with blockers only.
 
 Claims use the scoped claim record: tier, quantity, population, tolerance with
 unit, evidence reference and adaptation assumption. A `validated` claim needs a
@@ -87,6 +88,22 @@ covers shot-to-shot noise in a measured mean difference, and is omitted when no
 noise model is supplied. A no-op intervention must return exactly zero change
 and zero-width intervals.
 
+### Calibration
+
+The equations, tolerances and evidence are in design-manual chapter 71. The
+decisions and their reasons are:
+
+- **Declared noise is not rescaled by the fit residuals.** A known scale would be
+  replaced by chance. A fit that contradicts the declared noise is refused.
+- **A weak design is refused.** The covariance is linearised. Where the linearity
+  check fails, intervals were too narrow in simulation, so no numbers are issued.
+- **The first linearity check does not look at the measured values.** A rule that
+  saw the noise would accept a selected part of the studies, and intervals do not
+  keep their coverage in a selected part.
+- **Numerical allowances are nuisance parameters.** A study cannot fit or narrow
+  them.
+- **A fitted estimate names its plant.** It is not used with another one.
+
 ### Baselines and Scorecard Gates
 
 The two baselines are `no_change`, which predicts zero, and
@@ -94,36 +111,40 @@ The two baselines are `no_change`, which predicts zero, and
 on calibration units only.
 
 For each quantity the scorecard records these gates: minimum units, minimum
-clusters, accuracy against a pre-registered multiple of measurement
-repeatability, improvement over each baseline, interval coverage and interval
-sharpness. A cluster is the unit of independent observation: the subject in
-multi-subject data, and the randomised block in a single-golfer paired study. The
-verdict is `passed`, `failed`, `blocked` or `insufficient_data`. A blocked result
-carries reasons and no metrics. A failed result carries its metrics and is
-published.
+clusters, minimum yield of the planned targets, accuracy against a pre-registered
+multiple of measurement repeatability, improvement over each baseline, interval
+coverage and interval sharpness. A cluster is the unit of independent observation:
+the subject in multi-subject data, and the randomised block in a single-golfer
+paired study. The verdict is `passed`, `failed`, `blocked` or `insufficient_data`.
+A blocked result carries reasons and no metrics. A failed result carries its
+metrics and is published.
 
 Improvement means that the lower limit of a Student t interval on equal-weighted
-cluster means of the squared-error reduction is above zero. In simulation its
-false-pass rate is 2.65, 2.25 and 2.40 percent at 6, 12 and 30 clusters, against a
-nominal 2.5, when cluster means are near normal. It is 7.2, 6.6 and 6.0 percent for
-a model that misses some clusters much more than others. A model that is grossly
-wrong on 10 percent of clusters passes 34 percent of studies at 6 clusters and 9
-percent at 30. Clusters without a gross miss, `k` in number, cannot exclude a
-gross-miss rate below about `3/k`, so a validated claim holds only to that
-resolution.
+cluster means of the squared-error reduction is above zero, at a confidence that
+holds over all scored quantities. It replaced a percentile bootstrap, whose
+false-pass rate with few clusters was well above nominal. The interval holds its
+rate only when cluster means are near normal, and no number of clean clusters
+excludes rare gross misses, so a validated claim holds only to that resolution.
+The coverage band allows for errors shared within a cluster. It cannot reject
+intervals that are too wide while units are few, so sharpness is gated directly.
+Chapter 71 gives the simulated error rates.
 
-The coverage band allows for errors shared within a cluster and for the number of
-scored quantities. Below about 36 independent units (51 to 55 with the correction
-for several quantities) it cannot reject intervals that are too wide, so the
-sharpness gate limits the median interval width to a pre-registered multiple of
-the width shot noise requires. It does not detect a minority of very wide
-intervals.
+The scorecard trusts no assertion that could relax a gate or unlock promotion. It
+derives each such value from records it can verify, or checks it against a digest
+that the pre-registration pins. It verifies the pin, derives repeatability from
+calibration records, checks every unit against the split plan and its receipt, and
+refuses synthetic data on a measured rung. Promotion rebuilds the scorecard from
+those records; a scorecard document read from disk never promotes a receipt.
 
-The scorecard trusts no assertion that could relax a gate. It verifies the
-pre-registration pin, derives repeatability from calibration records, checks every
-unit against the split plan and its receipt, and refuses synthetic data on a
-measured rung. Promotion rebuilds the scorecard from those records; a scorecard
-document read from disk never promotes a receipt.
+### Paired Study: Plan, Seal and Unblinding
+
+The paired study is scored against a study plan that the owner signs before
+collection, and runs in two phases. Predictions are sealed before held-out data is
+read, and the reading is logged. A second reading under another seal or with
+changed data is exploratory and cannot promote, because the first reading could
+have informed it. The seal, not the plan, pins the raw data digests, because the
+plan is signed before any data exists. The limit is that software cannot detect
+consistently invented records, data opened outside the tool or a deleted log.
 
 ### Pre-Registration and Split Discipline
 
@@ -132,8 +153,9 @@ exclusions, thresholds and gates. Signing pins the digest of the document body
 (excluding the sign-off) in an owner sign-off; a signed document whose pin does
 not match its body is rejected. Splits are seeded and hash-ordered, within
 subject or by subject, or declared by a design that holds out whole conditions, in
-which case the pre-registration pins the plan digest. A split leak, including duplicate content across roles,
-is refused, and calibration refuses held-out measurements.
+which case the pre-registration pins the split digest. A split leak, including
+duplicate content across roles, is refused, and calibration refuses held-out
+measurements. A signer named as an agent or a bot is refused.
 
 A non-synthetic rung is blocked without a signed, matching pin. The synthetic
 rung may be scored unsigned and is always labelled synthetic.
@@ -204,6 +226,8 @@ Tests in `tests/unit/prediction_validation/` must prove:
 - exact zero change and zero-width intervals for a no-op intervention;
 - synthetic recovery of a known effect with nominal interval coverage;
 - an adaptation negative control that must fail the scorecard;
+- refusal of calibration designs whose intervals would be too narrow;
+- that the paired-study driver seals before it reads held-out data;
 - refusal of split leaks and of pre-registration pin mismatches;
 - that a blocked receipt or scorecard carries no numbers; and
 - that a cross-engine comparison cannot promote a tier.

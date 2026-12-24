@@ -35,6 +35,11 @@ for every option.
 | `ud-sim predict sweep`                  | Write receipts for a list of interventions from one parameter estimate   |
 | `ud-sim predict preregistration status` | Show whether the rules are signed                                        |
 | `ud-sim predict preregistration sign`   | Write a signed copy (repository owner only)                              |
+| `ud-sim predict study`                  | Run the paired shaft study from files; see the runbook                   |
+
+The `study` commands (`plan-status`, `plan-sign`, `seal`, `score`) run on the
+command line only; the [paired study runbook](paired_study_runbook.md) gives
+their order and inputs.
 
 Save this as `intervention.json`:
 
@@ -95,8 +100,8 @@ ud-sim predict run --plant manufactured \
 - `sweep` takes `--interventions`, a JSON list of specs.
 - `self-check` takes `--format markdown` (default) or `json`.
 - `--noise-model` adds predictive intervals; see below.
-- `--out` refuses to overwrite an existing file unless `--force` is given. No
-  command except `preregistration sign --in-place` can write the committed
+- `--out` refuses to overwrite an existing file unless `--force` is given. Of the
+  commands above, only `preregistration sign --in-place` can write the committed
   pre-registration.
 
 Exit codes for `run` and `sweep`: 0 predicted, 1 blocked (the receipt is still
@@ -144,9 +149,9 @@ three fields above.
 - Invalid input is HTTP 422, or a failed run over MCP. A broken file on the
   server is HTTP 500, or a failed run, without any detail; see the server log.
 
-There is no command that calibrates a golfer, scores a measured study, plans a
-study or runs the open-data rung. Those are Python functions in
-`src/shared/python/prediction_validation/`.
+The paired study commands have no REST route and no MCP tool. There is no command
+that calibrates a golfer on its own or runs the open-data rung; those are Python
+functions in `src/shared/python/prediction_validation/`.
 
 ## Reading a Receipt
 
@@ -159,6 +164,9 @@ study or runs the open-data rung. Those are Python functions in
 | `changes[].predictive_interval` | Range for a measured difference of shot means, including shot noise |
 | `claims[].tier`                 | `experimental` unless a passing paired study promoted it            |
 | `parameter_source`              | `declared_prior` (assumed) or `least_squares_fit` (calibrated)      |
+| `n_calibration_units`           | Distinct shots behind a fit                                         |
+| `reduced_chi_square`            | Agreement of a fit with its noise; near one is good                 |
+| `scale_degrees_of_freedom`      | Present when the noise scale was estimated from the shots           |
 | `stages`                        | Model and input digest of each stage                                |
 
 A receipt has no predictive interval unless a noise model is given. Do not
@@ -175,9 +183,11 @@ Read it in this order.
 1. **Evidence rung and the synthetic notice.** A synthetic scorecard supports no
    claim, whatever its verdict.
 2. **Verdict.** `passed`, `failed`, `insufficient_data` or `blocked`.
-3. **Gates per quantity.** Enough units and clusters; error no larger than the
-   registered multiple of the noise floor; better than both baselines with the
-   lower bootstrap limit above zero; interval coverage inside the binomial band.
+3. **Gates per quantity.** Enough units and clusters, and enough of the planned
+   targets scored; error no larger than the registered multiple of the noise
+   floor; better than both baselines with the lower Student-t limit above zero;
+   interval coverage inside its band; intervals not much wider than shot noise
+   requires. The chapter defines each gate.
 4. **Metrics.** Error, bias, sign agreement (reported, not a gate) and skill.
 5. **Tier decision.** The reasons a claim stays `experimental`.
 
@@ -204,15 +214,22 @@ Its values are proposals. No agent may sign it.
 
 **Check before signing:**
 
-1. The scored quantities. `side_spin` is registered but the physics plant does
-   not produce it, so a paired study could not pass as written.
+1. The scored quantities: club speed, ball speed, launch angle, back spin, carry
+   distance, face angle and launch direction. All seven must pass. A quantity that
+   your instrument derives instead of observing (often carry) is never scored, so
+   promotion is impossible unless you remove it before signing.
 2. The interval level, baselines, ridge penalty and regression features.
-3. The threshold rule (multiple of within-subject repeatability) and the gates.
-4. The minimum units and clusters for each rung.
-5. The split rule. It is a hash split of unit ids; the paired study holds out
-   whole shafts, and there is no field for shot counts, block order or held-out
-   shafts.
-6. The four exclusion rules.
+3. The threshold rule and the gates.
+4. The minimum units and clusters for each rung, and the paired study minimums
+   (12 same-shaft repeat blocks, 10 scored shots per shaft visit).
+5. The split rules. The paired study holds out whole shafts, and its
+   `split_digest` is empty: compute it with `paired_split(golfers,
+shafts).split_digest` and enter it before signing.
+6. The five exclusion rules.
+
+For a paired study you also sign a study plan, which fixes the shafts, blocks,
+shot counts, instruments and bench records and must carry the body digest of the
+signed pre-registration. The protocol lists what to decide before you do.
 
 **Commands:**
 
@@ -228,8 +245,9 @@ source must then be the committed document too. `--path` reads another
 document, for a copy only.
 
 **After signing:** the document pins its own digest. Any edit other than to the
-sign-off block makes loading fail until it is signed again. Scoring of
-non-synthetic data becomes possible; signing alone promotes nothing.
+sign-off block makes loading fail until it is signed again. A signer named as an
+agent or a bot is refused. Scoring of non-synthetic data becomes possible;
+signing alone promotes nothing.
 
 ## Getting the Open Dataset
 
@@ -257,21 +275,21 @@ render the result with `render_rung2_markdown` (`open_data/rung2_report.py`).
   the swings from `unregistered_swings`, and those that fail capture admission, as
   exclusions, each under one rule.
 - Supply the dataset manifest and a `stream_content_digest` for every swing.
-- Supply held-out features and held-out outcomes as functions. Neither is called
-  unless the pre-registration is signed, its pin matches and no prerequisite is
-  open. The predictions are sealed under one digest before outcomes are read.
+- Supply held-out features and held-out outcomes as functions. They are called
+  only for a run that is allowed to read held-out data.
 
-The model
-scorecard is always `blocked`: the dataset has no club tracking and no equipment
-change. What remains is a comparison of the two baselines, which supports no
-claim.
+The model scorecard is always `blocked`: the dataset has no club tracking and no
+equipment change. What remains is a comparison of the two baselines, which
+supports no claim. Nothing has been run on real data. The chapter lists what a
+run refuses.
 
 ## The Shaft Bench Record and the Paired Study
 
 - [Shaft bench record guide](shaft_bench_record.md) and the deferred record
   [DV-17186](../development/planning/DV-17186.md).
-- [Paired shaft study protocol](paired_shaft_study_protocol.md) and the deferred
-  record [DV-17187](../development/planning/DV-17187.md).
+- [Paired shaft study protocol](paired_shaft_study_protocol.md), the
+  [runbook](paired_study_runbook.md) and the deferred record
+  [DV-17187](../development/planning/DV-17187.md).
 
 ## Outstanding Work
 
@@ -281,9 +299,10 @@ claim.
 | Fetch the MultiSenseGolf streams on a fleet host and confirm the layout | Fleet host operator                 | #17183           |
 | Shaft bench measurements                                                | Named operator                      | #17186, DV-17186 |
 | Paired shaft study                                                      | Owner approval and a named operator | #17187, DV-17187 |
-| Resolve audit findings `UD-C-01`, `UD-Q-02`, `UD-C-23` and `UD-L-19`    | Engineering                         | #17178           |
+| Resolve findings `UD-C-01`, `UD-Q-02`, `UD-C-23`, `UD-L-19`, `UD-A-10`  | Engineering                         | #17178           |
 | Full-body MuJoCo against Pinocchio comparison                           | Engineering                         | #15794           |
 
 The club-speed change the physics plant predicts for a 20 % stiffness change is
 within its numerical sensitivity: its sign changes with the simulation lead-in
-time. Do not quote it as a result.
+time. The intervals sample that lead-in, the central change does not. Do not quote
+it as a result.
