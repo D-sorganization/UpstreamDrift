@@ -102,3 +102,31 @@ def test_entry_point_installs_only_the_authenticated_surface() -> None:
             ).status_code
             == 403
         )
+
+
+@pytest.mark.parametrize("origin", ["https://*", ORIGIN + ":", "https://-bad"])
+def test_origin_must_identify_one_canonical_authority(origin: str) -> None:
+    """Do not accept a wildcard, empty port or invalid label."""
+    with pytest.raises(ValueError):
+        ingress.build_ingress(
+            ingress.create_backend(),
+            origin=origin,
+            logins=frozenset({"reader"}),
+            whois=ingress.whois_login,
+        )
+
+
+def test_websocket_is_closed_before_backend_dispatch() -> None:
+    """HTTP access does not implicitly authorize an upgrade."""
+    from starlette.websockets import WebSocketDisconnect
+
+    app = ingress.build_ingress(
+        ingress.create_backend(),
+        origin=ORIGIN,
+        logins=frozenset({"reader"}),
+        whois=ingress.whois_login,
+    )
+    with pytest.raises(WebSocketDisconnect) as error:
+        with TestClient(app, base_url=ORIGIN).websocket_connect("/api/v1/session"):
+            pytest.fail("unexpected WebSocket acceptance")
+    assert error.value.code == 1008
