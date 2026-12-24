@@ -147,6 +147,23 @@ def test_tv06_forged_matlab_evidence_rejected() -> None:
     forged_sha["model_sha256"] = "0" * 64
     with pytest.raises(NativeShaftProbeError):
         verify_native_shaft_evidence(forged_sha, _MODELS / forged_sha["model_file"])
+    for field, value in [
+        ("matlab_release", "R2026a"),
+        ("matlab_release", True),
+        ("claim", float("nan")),
+        ("model_sha256", float("inf")),
+        ("flexible_reference_active", 0),
+    ]:
+        forged = {**records[0], field: value}
+        with pytest.raises(NativeShaftProbeError):
+            verify_native_shaft_evidence(forged, _MODELS / forged["model_file"])
+    bad_records: list[object] = [True, None, "x", [], float("nan")]
+    for bad_record in bad_records:
+        with pytest.raises(NativeShaftProbeError):
+            verify_native_shaft_evidence(
+                bad_record,
+                _MODELS / "GS3DX_Human.slx",  # type: ignore[arg-type]
+            )
 
 
 @pytest.mark.parametrize("bad", [True, 3.5, None, "GS3DX_Human.slx", ["x"]])
