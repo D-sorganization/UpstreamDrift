@@ -32,7 +32,7 @@ ceiling in the family that still reflects the designed axial offset. Moving the
 Shadow thumb ~22 mm down the shaft to satisfy 0.038 is an appearance change that
 needs owner visual QC, not a lane fix.
 
-## Guards added
+## Guards Added
 
 - `pad_divergence_components_m()` in `shadow_capsule_compare`, sharing one
   `_pad_divergence_vector` with `per_finger_capsule_divergence_m` (DRY).
