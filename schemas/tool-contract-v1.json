@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "FieldHint": {
+      "additionalProperties": false,
+      "description": "How to render one input; ``order`` is unique within its group.",
+      "properties": {
+        "control": {
+          "enum": ["number", "slider", "select", "toggle", "text", "file", "vector3"],
+          "title": "Control",
+          "type": "string"
+        },
+        "group": {"anyOf": [{"pattern": "\\S", "type": "string"}, {"type": "null"}], "default": null, "title": "Group"},
+        "help": {"anyOf": [{"pattern": "\\S", "type": "string"}, {"type": "null"}], "default": null, "title": "Help"},
+        "order": {"minimum": 0, "title": "Order", "type": "integer"},
+        "unit": {"anyOf": [{"pattern": "\\S", "type": "string"}, {"type": "null"}], "default": null, "title": "Unit"}
+      },
+      "required": ["control", "order"],
+      "title": "FieldHint",
+      "type": "object"
+    },
+    "GroupHint": {
+      "additionalProperties": false,
+      "description": "A titled section of the tool page.",
+      "properties": {
+        "id": {"pattern": "\\S", "title": "Id", "type": "string"},
+        "title": {"pattern": "\\S", "title": "Title", "type": "string"}
+      },
+      "required": ["id", "title"],
+      "title": "GroupHint",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "ResultHint": {
+      "additionalProperties": false,
+      "description": "One result the tool produces and the shared viewer that shows it.",
+      "properties": {
+        "kind": {"pattern": "\\S", "title": "Kind", "type": "string"},
+        "media_type": {"pattern": "\\S", "title": "Media Type", "type": "string"},
+        "title": {"pattern": "\\S", "title": "Title", "type": "string"},
+        "viewer": {
+          "enum": ["dispersion_chart", "kinematics_3d", "report_preview", "download"],
+          "title": "Viewer",
+          "type": "string"
+        }
+      },
+      "required": ["kind", "media_type", "viewer", "title"],
+      "title": "ResultHint",
+      "type": "object"
+    },
+    "UiHints": {
+      "additionalProperties": false,
+      "description": "Groups in page order, and field hints keyed by input property name.",
+      "properties": {
+        "fields": {"additionalProperties": {"$ref": "#/$defs/FieldHint"}, "title": "Fields", "type": "object"},
+        "groups": {"default": [], "items": {"$ref": "#/$defs/GroupHint"}, "title": "Groups", "type": "array"}
+      },
+      "title": "UiHints",
+      "type": "object"
+    }
+  },
+  "$id": "https://upstreamdrift.dev/schemas/tool-contract-v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned description of one tool: inputs, UI hints and results.",
+  "properties": {
+    "input_schema": {
+      "additionalProperties": {"$ref": "#/$defs/JsonValue"},
+      "properties": {"properties": {"type": "object"}, "type": {"const": "object"}},
+      "required": ["type", "properties"],
+      "title": "Input Schema",
+      "type": "object"
+    },
+    "results": {"items": {"$ref": "#/$defs/ResultHint"}, "title": "Results", "type": "array"},
+    "schema_version": {"const": 1, "title": "Schema Version", "type": "integer"},
+    "title": {"pattern": "\\S", "title": "Title", "type": "string"},
+    "tool_id": {"description": "Launcher-manifest tile id", "pattern": "\\S", "title": "Tool Id", "type": "string"},
+    "ui_hints": {"$ref": "#/$defs/UiHints"}
+  },
+  "required": ["schema_version", "tool_id", "title", "input_schema", "ui_hints", "results"],
+  "title": "ToolContract",
+  "type": "object"
+}
