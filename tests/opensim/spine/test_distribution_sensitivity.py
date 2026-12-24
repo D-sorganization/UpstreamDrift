@@ -19,6 +19,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts.research.spn14a_os9_kinematic_sensitivity import (
+    load_os9_targets,
+    perturbed_bruno_law,
+    series_angles,
+)
 from src.engines.physics_engines.opensim.python.spine.distribution_sensitivity import (
     KINEMATICS,
     LOADS,
@@ -284,79 +289,9 @@ def test_report_model_path_resolves_the_asset_environment(tmp_path) -> None:
 
 def _load_os9_extrema_targets() -> tuple[np.ndarray, np.ndarray]:
     """Load the 6 deterministic extrema frames from the tracked OS-9 IK file."""
-    from src.engines.physics_engines.opensim.python.spine.golf_input import (
-        back_joint_rotation,
-    )
-
-    sto = (
-        Path(__file__).resolve().parents[3]
-        / "docs/development/opensim_tour_matching/evidence"
-        / "os9_address_registration/ik_states_continuous.sto"
-    )
-    lines = sto.read_text(encoding="utf-8").splitlines()
-    end_idx = next(i for i, line in enumerate(lines) if line.strip() == "endheader")
-    cols = lines[end_idx + 1].split("\t")
-    data = np.loadtxt(lines[end_idx + 2 :], delimiter="\t")
-    time_s = data[:, cols.index("time")]
-    ext = data[:, cols.index("/jointset/back/lumbar_extension/value")]
-    bend = data[:, cols.index("/jointset/back/lumbar_bending/value")]
-    rot = data[:, cols.index("/jointset/back/lumbar_rotation/value")]
-    idx = sorted(
-        {
-            0,
-            int(np.argmin(ext)),
-            int(np.argmax(ext)),
-            int(np.argmin(bend)),
-            int(np.argmax(bend)),
-            int(np.argmin(rot)),
-            int(np.argmax(rot)),
-            len(time_s) - 1,
-        }
-    )
-    targets = np.array([back_joint_rotation(ext[i], bend[i], rot[i]) for i in idx])
-    return time_s[idx], targets
-
-
-def _perturbed_bruno_law(delta_pp: float):
-    """Shift bruno2015_regional lumbar share by delta_pp on all three axes."""
-    from src.shared.python.spine.coupling import LinearCouplingLaw
-    from src.shared.python.spine.coupling_data import load_coupling_laws
-    from src.shared.python.spine.levels import SpinalRegion
-
-    entry = load_coupling_laws()["bruno2015_regional"]
-    splits = entry["distribution"]["regional_percent"]
-    axes = ("flexion_extension", "lateral_bending", "axial_rotation")
-    n_lum = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.LUMBAR)
-    n_tho = sum(1 for lv in SpinalLevel if lv.region is SpinalRegion.THORACIC)
-    mats = {}
-    for lv in SpinalLevel:
-        is_lum = lv.region is SpinalRegion.LUMBAR
-        denom = n_lum if is_lum else n_tho
-        gains = [
-            (
-                (splits[ax]["lumbar"] + delta_pp)
-                if is_lum
-                else (100.0 - splits[ax]["lumbar"] - delta_pp)
-            )
-            / 100.0
-            / denom
-            for ax in axes
-        ]
-        mats[lv] = np.diag(gains)
-    return LinearCouplingLaw(
-        law_id=f"bruno_delta_{delta_pp:+.0f}pp",
-        version="1",
-        matrices=mats,
-        independent=axes,
-        citation="Perturbation around bruno2015_regional for SPN-14a regression test",
-    )
-
-
-def _series_angles(series) -> np.ndarray:
-    return np.asarray(
-        [[item.isb_angles() for item in pose.transforms] for pose in series.poses],
-        dtype=float,
-    )
+    time_s, trunk, targets = load_os9_targets()
+    idx = sorted({0, len(time_s) - 1, *trunk.argmin(axis=0), *trunk.argmax(axis=0)})
+    return time_s[idx], targets[idx]
 
 
 @pytest.mark.unit
@@ -382,8 +317,8 @@ def test_os9_thoracolumbar_kinematic_sensitivity_and_thresholds() -> None:
     assert float(res_unif.residual_rad.max()) < 1e-11
 
     levels_17 = res_bruno.series.poses[0].levels
-    bruno_ang = _series_angles(res_bruno.series)
-    unif_ang = _series_angles(res_unif.series)
+    bruno_ang = series_angles(res_bruno.series)
+    unif_ang = series_angles(res_unif.series)
     shipped = kinematic_spreads(
         levels_17,
         {"bruno2015_regional": bruno_ang, "uniform_reference": unif_ang},
@@ -411,12 +346,12 @@ def test_os9_thoracolumbar_kinematic_sensitivity_and_thresholds() -> None:
     expected_robust = {-1.0: 51, -2.0: 46, -3.0: 41, 2.0: 46, 5.0: 29, 10.0: 0}
     for delta_pp, n_expected in expected_robust.items():
         res_pert = distribute_series_detailed(
-            targets, time_s, _perturbed_bruno_law(delta_pp)
+            targets, time_s, perturbed_bruno_law(delta_pp)
         )
         assert float(res_pert.residual_rad.max()) < 1e-11
         spreads = kinematic_spreads(
             levels_17,
-            {"base": bruno_ang, "pert": _series_angles(res_pert.series)},
+            {"base": bruno_ang, "pert": series_angles(res_pert.series)},
             DEFAULT_ROBUST_THRESHOLD,
         )
         n_robust = sum(1 for s in spreads if s.classification == "robust")

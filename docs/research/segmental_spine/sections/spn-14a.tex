@@ -195,6 +195,7 @@ trust-region reflective solver with analytic Jacobian; 65.17\,s across 4 CPUs;
 \end{itemize}
 
 \begin{center}
+\footnotesize\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lrrrrrrrrr}
 \hline
 Perturbation & Max Res [rad] & Robust/51 & $r_{L,\mathrm{FE}}$ & $r_{T,\mathrm{FE}}$ & $r_{L,\mathrm{LB}}$ & $r_{T,\mathrm{LB}}$ & $r_{L,\mathrm{AR}}$ & $r_{T,\mathrm{AR}}$ & Max RMS [rad] \\
@@ -289,3 +290,24 @@ UD_SPINE_BRUNO_SOURCE=<local MaleFullBody.osim> \
 with \texttt{base\_p3.json} / \texttt{base\_p2.json} holding the request fields
 listed above (\texttt{cost\_exponent} 3 or 2, \texttt{coupling\_law\_id}
 \texttt{bruno2015\_regional}).
+
+The OS-9 values (shipped 17-level and 6-level comparisons, coordinate shifts
+and the sweep table) come from the driver below, run from the repository root
+with the project dependencies and matplotlib installed; OpenSim is not needed:
+\begin{verbatim}
+git submodule update --init vendor/ud-tools
+python3 -m scripts.research.spn14a_os9_kinematic_sensitivity --jobs 4
+# Input: all 530 frames of ik_states_continuous.sto in
+#   docs/development/opensim_tour_matching/evidence/
+#   os9_address_registration/
+\end{verbatim}
+It makes the 15 runs: \texttt{bruno2015\_regional} and
+\texttt{uniform\_reference} on 17 levels; the same two laws and
+\texttt{fujii2007\_lumbar} restricted to the 6 levels L5--S1 to T12--L1 by
+\texttt{restrict\_to\_levels}; and, on 17 levels, the shifted laws for
+$\Delta\alpha_L\in\{\pm1,\pm2,\pm3,\pm5,\pm10\}$\,pp built by
+\texttt{perturbed\_bruno\_law}. Residuals near $10^{-13}$\,rad are solver
+round-off and can differ in the printed digits between platforms. The OS-9
+test in the pytest command above imports the same loader and perturbation, but
+CI solves only a 6-frame subset (the first, last and trunk-angle extrema
+frames) and checks counts and bounds; it does not reproduce the table.
