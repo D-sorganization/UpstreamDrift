@@ -104,6 +104,11 @@ def load_settings(path: Path | None = None) -> FittingSettings:
 
 
 def unit_vector(name: str, vector: Any) -> np.ndarray:
+    """Normalise ``vector``.
+
+    Raises:
+        ValueError: ``vector`` is not a finite non-zero 3-vector.
+    """
     v = np.asarray(vector, dtype=float)
     if v.shape != (3,) or not np.all(np.isfinite(v)) or np.linalg.norm(v) < 1e-9:
         raise ValueError(f"{name} must be a finite non-zero 3-vector")
