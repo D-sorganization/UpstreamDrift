@@ -767,6 +767,8 @@ def _register_spa_catch_all(app: FastAPI, ui_path: Path) -> None:
                     status_code=404,
                     content={"detail": "API route not found", "path": full_path},
                 )
+            if page := local_capability.ui_cannot_authenticate_page(request):
+                return page
             if full_path:
                 static_file = _safe_join(ui_path, full_path)
                 if (
@@ -1170,8 +1172,6 @@ def main() -> None:
     )
 
     app = create_local_app()
-
-    from src.shared.python.config.environment import get_golf_port
 
     port = get_golf_port(default=8000)
 

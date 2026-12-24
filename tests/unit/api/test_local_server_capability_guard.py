@@ -2,11 +2,11 @@
 
 The launcher UI reads the capability from ``GET /api/launcher/manifest`` and
 sends it back in the ``X-Launcher-CSRF-Token`` header. Health probes, tile
-logos and the API docs pages stay readable without it.
+logos and the API docs pages do not need that capability.
 
 Configuring the agent token (``UPSTREAMDRIFT_AGENT_API_TOKEN``) additionally
 requires every ``/api/`` caller except the health probes to present it as a
-bearer token, so the capability cannot be collected anonymously from the
+bearer token (logos and docs pages included), so the capability cannot be collected anonymously from the
 manifest route.
 """
 
@@ -230,7 +230,6 @@ class TestAgentToken:
             "Bearer",
             "Bearer  ",
             f"Bearer {FAKE_AGENT_TOKEN}suffix",
-            "Bearer",
             "Basic wrong",
             "Bearer not-the-token",
         ],
@@ -317,6 +316,53 @@ class TestAgentToken:
         }
         with TestClient(token_app, base_url=BASE_URL) as client:
             assert client.get("/api/engines", headers=headers).status_code == 400
+
+    @pytest.mark.parametrize("credential", ["Bearer", "Bearer  "])
+    def test_blank_credential_never_matches_a_blank_token(
+        self, credential: str
+    ) -> None:
+        scope = {"type": "http", "headers": [(b"authorization", credential.encode())]}
+        assert not local_server.local_capability.presents_agent_token(scope, "")
+
+
+class TestUiCannotAuthenticate:
+    """The bundled UI sends no bearer token, so it is replaced by a page."""
+
+    @pytest.fixture
+    def ui_dist(self, tmp_path) -> None:
+        dist = tmp_path / "ui" / "dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").write_text("<p>bundled ui</p>", encoding="utf-8")
+
+    @pytest.mark.usefixtures("ui_dist")
+    def test_token_mode_explains_that_the_ui_cannot_authenticate(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            app = _make_app(monkeypatch, tmp_path, agent_token=FAKE_AGENT_TOKEN)
+        with TestClient(app, base_url=BASE_URL) as client:
+            page = client.get("/")
+            proxied = client.get(
+                "/", headers={AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}"}
+            )
+        assert page.status_code == 401
+        assert "Web UI Cannot Authenticate" in page.text
+        assert AGENT_TOKEN_ENV in page.text
+        assert FAKE_AGENT_TOKEN not in page.text
+        assert "bundled ui" in proxied.text
+        assert any("UI cannot authenticate" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.usefixtures("ui_dist")
+    def test_ui_is_served_without_a_token(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        with TestClient(_make_app(monkeypatch, tmp_path), base_url=BASE_URL) as client:
+            response = client.get("/")
+        assert response.status_code == 200
+        assert "bundled ui" in response.text
 
 
 class TestLegacyTokenAlias:
@@ -409,3 +455,56 @@ class TestBindPolicy:
                 opt_in=True,
                 token_configured=True,  # type: ignore[arg-type]
             )
+
+
+class TestMainAppliesBindPolicy:
+    """``main()`` is the only place the bind policy runs, so drive it."""
+
+    @pytest.fixture
+    def calls(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
+        """Record app builds, banners and binds instead of performing them."""
+        recorded: list[tuple[str, object]] = []
+        for name in (
+            "GOLF_API_HOST",
+            REMOTE_BIND_ENV,
+            AGENT_TOKEN_ENV,
+            LEGACY_AGENT_TOKEN_ENV,
+        ):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(
+            local_server,
+            "create_local_app",
+            lambda: recorded.append(("build", None)),
+        )
+        monkeypatch.setattr(local_server, "_schedule_browser_open", lambda *_: None)
+        monkeypatch.setattr(
+            local_server,
+            "print_server_info",
+            lambda *_, agent_token_required: recorded.append(
+                ("token_required", agent_token_required)
+            ),
+        )
+        monkeypatch.setattr(
+            "uvicorn.run", lambda _app, **kwargs: recorded.append(("run", kwargs))
+        )
+        return recorded
+
+    def test_main_enforces_the_bind_policy(
+        self, monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, object]]
+    ) -> None:
+        local_server.main()
+        assert [name for name, _ in calls] == ["build", "token_required", "run"]
+        assert dict(calls)["token_required"] is False
+        assert dict(calls)["run"]["host"] == "127.0.0.1"  # type: ignore[index]
+
+        calls.clear()
+        monkeypatch.setenv("GOLF_API_HOST", "0.0.0.0")
+        with pytest.raises(RuntimeError, match=REMOTE_BIND_ENV):
+            local_server.main()
+        assert calls == [], "a refused bind must not build the app or serve"
+
+        monkeypatch.setenv(REMOTE_BIND_ENV, "1")
+        monkeypatch.setenv(AGENT_TOKEN_ENV, FAKE_AGENT_TOKEN)
+        local_server.main()
+        assert dict(calls)["token_required"] is True
+        assert dict(calls)["run"]["host"] == "0.0.0.0"  # type: ignore[index]
