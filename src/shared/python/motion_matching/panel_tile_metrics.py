@@ -76,7 +76,7 @@ def _parse_utc(value: Any, *, field: str) -> datetime:
 
 def _coerce_now(now: Any) -> datetime:
     if isinstance(now, datetime):
-        if isinstance(now, bool) or now.tzinfo is None:
+        if now.tzinfo is None:
             raise PanelPayloadError("now must be timezone-aware UTC")
         try:
             return now.astimezone(timezone.utc)
@@ -125,6 +125,8 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
     tiles = payload.get("tiles")
     if not isinstance(tiles, (list, tuple)):
         raise PanelPayloadError("tiles must be a sequence")
+    if not tiles:
+        raise PanelPayloadError("schema v2 requires at least one tile")
     previous: datetime | None = None
     for index, tile in enumerate(tiles):
         if isinstance(tile, bool) or not isinstance(tile, Mapping):
@@ -218,23 +220,42 @@ def _payload_digest(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _with_utc_instant(record: Mapping[str, Any]) -> dict[Any, Any]:
+    """Copy *record* with a parseable ``generated_at_utc`` spelled canonically."""
+    normalized = dict(record)
+    try:
+        stamp = _parse_utc(record.get("generated_at_utc"), field="generated_at_utc")
+    except PanelPayloadError:
+        return normalized  # schema v1 does not constrain the stamp
+    normalized["generated_at_utc"] = stamp.isoformat()
+    return normalized
+
+
+def _replay_key(payload: Mapping[str, Any]) -> str:
+    """Digest *payload* so that respelling an instant does not hide a replay."""
+    canonical = _with_utc_instant(payload)
+    if "tiles" in canonical:
+        canonical["tiles"] = [_with_utc_instant(tile) for tile in canonical["tiles"]]
+    return _payload_digest(canonical)
+
+
 def load_panel_batch(
     payloads: Sequence[Any], *, now: Any, require_unique: bool = False
 ) -> tuple[PanelPayload, ...]:
     """Load a batch; when *require_unique*, replayed payloads are rejected.
 
-    Replay means same ``generated_at_utc`` and same recomputed payload
-    digest seen twice in one batch. Single-payload load never rejects
+    Replay means the same recomputed payload digest, with timestamps
+    compared as UTC instants, seen twice in one batch. Single-payload load never rejects
     a replayed-but-valid timestamp (no cross-process replay store).
     """
     if isinstance(payloads, (str, Mapping)) or not isinstance(payloads, Sequence):
         raise PanelPayloadError("payloads must be a sequence")
     loaded: list[PanelPayload] = []
-    seen: set[tuple[Any, str]] = set()
+    seen: set[str] = set()
     for payload in payloads:
         result = load_panel_payload(payload, now=now)
         if require_unique:
-            key = (payload.get("generated_at_utc"), _payload_digest(payload))
+            key = _replay_key(payload)
             if key in seen:
                 raise PanelPayloadError(
                     "duplicate/replay payload in batch: generated_at_utc+digest"

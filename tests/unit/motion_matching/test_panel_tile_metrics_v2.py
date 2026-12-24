@@ -191,3 +191,26 @@ def test_missing_tiles_rejected_v2():
     del p["tiles"]
     with pytest.raises(PanelPayloadError):
         load_panel_payload(p, now=NOW)
+
+
+def test_v2_empty_tiles_rejected() -> None:
+    payload = {
+        "schema_version": 2,
+        "generated_at_utc": "2026-01-01T00:00:00Z",
+        "tiles": [],
+    }
+    with pytest.raises(PanelPayloadError, match="at least one tile"):
+        load_panel_payload(payload, now="2026-01-01T00:00:00Z")
+
+
+def test_replay_detected_across_utc_spellings() -> None:
+    def payload(stamp: str) -> dict[str, object]:
+        return {
+            "schema_version": 2,
+            "generated_at_utc": stamp,
+            "tiles": [{"id": "a", "metric": 1.0, "generated_at_utc": stamp}],
+        }
+
+    batch = [payload("2026-01-01T00:00:00Z"), payload("2026-01-01T00:00:00+00:00")]
+    with pytest.raises(PanelPayloadError, match="replay"):
+        load_panel_batch(batch, now="2026-01-01T00:00:00Z", require_unique=True)
