@@ -96,13 +96,13 @@ _TOKEN_TAIL_RE = re.compile(r"[\W_]+")
 _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|figure|supplemental\s+table|supplement)"
-    r"(?![\w]|[^\w\s][^\W\d_])"
-    r"|\bfigs?\.(?![^\W\d_])|\bfig(?![\w.]|[^\w\s][^\W\d_])"
+    r"(?![\w]|[^\w\s]+[^\W\d_])"
+    r"|\bfigs?\.(?![^\W\d_])|\bfig(?![\w.]|[^\w\s]+[^\W\d_])"
 )
 _UNVERIFIED_RE = re.compile(r"(?i)\b(?:unverified|tbd|pending|unknown)\b")
 _SECTION_ANCHOR_RE = re.compile(
     r"(?i)(?:\b(?:main\s+texts?|sections?|results?|abstracts?|tables?|figures?|supplements?)"
-    r"(?![\w]|[^\w\s][^\W\d_])|\bfigs?\.(?![^\W\d_]))"
+    r"(?![\w]|[^\w\s]+[^\W\d_])|\bfigs?\.(?![^\W\d_]))"
 )
 _PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
     {"primary_html_full_text", "primary_abstract"}

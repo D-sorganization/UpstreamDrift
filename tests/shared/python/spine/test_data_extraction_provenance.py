@@ -288,6 +288,11 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "results/notes hearsay",
         "abstract/notes hearsay",
         "section/notes hearsay",
+        "table--tennis notes",
+        "table//tennis notes",
+        "table:.tennis notes",
+        "results--based hearsay",
+        "section//notes hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -325,6 +330,11 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "results/notes hearsay",
         "abstract/notes hearsay",
         "section/notes hearsay",
+        "table--tennis notes",
+        "table//tennis notes",
+        "table:.tennis notes",
+        "results--based hearsay",
+        "section//notes hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -375,6 +385,10 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
         "p. 4 table.tennis",
         "p. 4 table:tennis",
         "fig/ment, p. 4",
+        "p. 4 table--tennis",
+        "p. 4 table:.tennis",
+        "p. 4 fig--x",
+        "p. 4 supplement//notes",
     ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(
