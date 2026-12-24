@@ -3,7 +3,7 @@
 F2 compares the canonical Stiff chain against an explicit, logged
 ``ballpark_rigid`` fallback (signed SI deltas ``chain - rigid``, ``z_up_rh``).
 F5 passes an open-loop flex sweep only with exactly 0.0 m grip deviation,
-``default_not_measured`` EI and all three modeling-limit disclosures. Checks
+``default_not_measured`` EI and every required modeling-limit disclosure. Checks
 raise ``ValueError`` directly: ``contracts.require`` is off under ``python -O``.
 
 The club-fitting CLI runs F5 on every sweep before it writes a result
@@ -41,6 +41,7 @@ EI_FLAG = "default_not_measured_ei"
 FLAG_DISCLOSURE_KEYS: dict[str, str] = {
     "prescribed_hands_no_adaptation": "open_loop_same_motion_assumption",
     "rigid_fit_absorbed_bend": "capture_absorbed_bend_caveat",
+    "start_rate_from_static_bend": "start_state_lead_in_sensitivity",
 }
 REQUIRED_DISCLOSURE_FLAGS: frozenset[str] = frozenset({*FLAG_DISCLOSURE_KEYS, EI_FLAG})
 
@@ -230,7 +231,7 @@ def _check_disclosures(flags: frozenset[str], texts: Mapping[str, str]) -> None:
 def verify_flex_sweep_disclosure_envelope(
     envelope: SweepDisclosureEnvelope,
 ) -> DisclosureGateVerdict:
-    """F5 gate: all three disclosures and exactly zero grip deviation.
+    """F5 gate: every required disclosure and exactly zero grip deviation.
 
     Preconditions: non-empty ``club_id``; ``z_up_rh``; integer
     ``point_count >= 1``; ``default_not_measured`` EI; finite

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +160,60 @@ def test_export_detects_a_record_tampered_after_sealing() -> None:
     object.__setattr__(record, "height_m", 1.9)
     with pytest.raises(mod.C3DMetadataContractError, match="digest mismatch"):
         record.to_canonical_json()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("metadata_sha256", b"0" * 64),
+        ("metadata_sha256", 123),
+        ("metadata_sha256", None),
+        ("height_m", float("nan")),
+        ("height_m", float("inf")),
+        ("height_m", object()),
+        ("marker_labels", (["LASI"],)),
+    ),
+)
+def test_export_fails_closed_on_forged_wrong_typed_fields(
+    field: str, value: object
+) -> None:
+    """Forged records recompute the seal; wrong types stay contract errors."""
+    record = _sanitize()
+    object.__setattr__(record, field, value)
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("height_m", "1.80"),
+        ("height_m", True),
+        ("height_m", None),
+        ("height_m", 99.0),
+        ("frame_id", None),
+        ("subject_hash", "John Smith"),
+        ("trial_tag", "John Smith"),
+        ("marker_labels", (["LASI"],)),
+    ),
+)
+def test_export_revalidates_a_resealed_forged_record(field: str, value: object) -> None:
+    """The seal is unkeyed, so export must not trust a recomputed digest."""
+    record = _sanitize()
+    object.__setattr__(record, field, value)
+    object.__setattr__(record, "metadata_sha256", record._compute_digest())
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+
+
+@pytest.mark.parametrize("claim", ("\u00e9" * 64, "0" * 63, "A" * 64))
+def test_malformed_digest_claim_is_a_contract_error(claim: str) -> None:
+    record = _sanitize()
+    object.__setattr__(record, "metadata_sha256", claim)
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+    with pytest.raises(mod.C3DMetadataContractError):
+        replace(record)
 
 
 def test_privacy_test_modules_carry_no_bare_asserts() -> None:

@@ -17,6 +17,31 @@ one model lacks are listed as unmatched. The planned arms run each model with
 its own couplers, under a common law on the shared levels, and with passive
 stiffness removed.
 
+\paragraph{Comparison Table.}
+\texttt{spine/cross\_model\_table.py} projects a report into the table the
+research reference quotes, without re-deriving any peak.
+\texttt{build\_comparison\_table} emits one row per (pair, observable,
+level, quantity) carrying the baseline and variant peaks (N for
+\texttt{joint\_reaction} forces, N$\cdot$m for moments;
+ADR-0055 frames, Section~\ref{sec:spn-13c}), the signed difference
+$\Delta q = p_b - p_a$, the ratio $p_b/p_a$, and the pair's attribution and
+differing factors. A ratio is reported as \texttt{None}/\texttt{n/a} when the
+baseline peak is exactly zero, never as an infinity. Rows are ordered by
+pair, observable, caudal-to-cranial level (\texttt{SpinalLevel} order) and
+quantity, so the text is byte-identical across runs.
+\texttt{render\_markdown} and \texttt{write\_table\_csv} carry a
+\texttt{scientific\_status: unqualified} banner, list every arm with its
+status (including \texttt{unavailable} and non-\texttt{pass} arms, which never
+produce rows) and list unmatched levels one row per quantity rather than
+pooling them.
+\texttt{verify\_comparison\_table} recomputes the whole table from the report
+and refuses any row whose peaks, difference, ratio, attribution or
+differing factors differ by more than a relative $10^{-12}$; a forged table is
+therefore not quotable. Peaks must be finite real numbers: \texttt{bool},
+NaN and infinite values raise
+\texttt{ComparisonTableContractError}. The table is empty, not guessed,
+until a run carries a \texttt{pass} receipt (\#12769, \#13427).
+
 \paragraph{Attribution.}
 Let $F(a,b)$ be the set of factors that differ, from distribution, geometry,
 muscles and passive stiffness. The pair is attributed to $f$ only if
@@ -54,10 +79,16 @@ with first-entry indexes and per-level lists, and
 \texttt{verify\_senteler\_regime\_summary} recomputes a recorded summary
 from its raw samples, refusing a forged record. Thresholds are inputs,
 not published values, so verdicts stay \texttt{unqualified} until the
-Senteler limits are extracted with citations. Reproduction:
+Senteler limits are extracted with citations. The owner-gated remainder
+(licensed table, redacted receipts, published onsets) is recorded as deferred
+validation DV-12770 in \texttt{docs/development/planning/}; \#12770 stays open
+and every verdict here stays \texttt{unqualified} until it reactivates.
+Reproduction:
 \texttt{python -m pytest tests/opensim/spine/test\_spn14b\_senteler\_regime\_12770.py -q -n 0}.
 
 \paragraph{Reproduction.}
 \begin{verbatim}
 python3 -m pytest tests/opensim/spine/test_cross_model_comparison.py -q -n 0
+python3 -m pytest tests/opensim/spine/test_cross_model_table_12770.py -q -n 0
+python3 -m pytest tests/opensim/spine/test_spn14b_senteler_regime_12770.py -q -n 0
 \end{verbatim}
