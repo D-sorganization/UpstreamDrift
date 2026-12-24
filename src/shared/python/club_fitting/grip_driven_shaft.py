@@ -42,8 +42,9 @@ _UP = np.array([0.0, 0.0, 1.0])
 _QUASI_STATIC_ITERATIONS = 200
 _QUASI_STATIC_TOL = 1e-12  # rad, fixed-point convergence of the initial bend
 #: Half-step of the central difference that rates the static bend at the start
-#: (#17197). The bend drifts at 1e-2 rad/s or less in a swing, so 1 ms resolves
-#: it while keeping the second-order error far below the residual transient.
+#: (#17197). Chosen, not measured: it agrees with a four-times finer step to
+#: about 2e-5 relative on a 1 rad/s bend, and a coarser step starts to matter at
+#: 5 ms (4e-4). See docs/research/grip_driven_shaft_start_state/.
 _STATIC_RATE_STEP_S = 1e-3
 _HORIZONTAL_TOL = 1e-6
 

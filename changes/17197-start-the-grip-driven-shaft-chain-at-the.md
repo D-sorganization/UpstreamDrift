@@ -30,3 +30,11 @@ Tests: `tests/unit/club_fitting/test_grip_driven_shaft.py` pins that the fixture
 static bend is moving, that the run starts at its rate, and that the start state
 keeps the chain on the quasi-static bend; `test_grip_motion.py` pins the smooth
 arc reporting nothing; the disclosure and gate tests follow the new requirement.
+
+The calculation-level reference for the start state, the 1 ms step, the outlier
+floor and the remaining allowance is
+`docs/research/grip_driven_shaft_start_state/grip_driven_shaft_start_state.md`.
+It records the fixture provenance, the reproduction commands and the failed
+experiments, and it states that the 0.20-0.45 s sweep table stays on `#17197`:
+the reference arc it is measured on is not on `main`, so this change carries a
+`Refs #17197`, not a close.

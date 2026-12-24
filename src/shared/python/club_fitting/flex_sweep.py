@@ -15,7 +15,9 @@ lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
 removes that excitation but not all of it: the static bend also accelerates, so
 a residual of about 0.03 m/s and one sign remains over the same sweep. A
 stiffness comparison from this study therefore carries a lead-in allowance of
-that size, and a longer lead-in from a quiet pose is the way to shrink it.
+that size, and a longer lead-in from a quiet pose is the way to shrink it. The
+calculation-level reference is
+`docs/research/grip_driven_shaft_start_state/grip_driven_shaft_start_state.md`.
 """
 
 from __future__ import annotations
