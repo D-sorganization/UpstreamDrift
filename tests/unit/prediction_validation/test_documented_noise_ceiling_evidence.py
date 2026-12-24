@@ -20,7 +20,7 @@ from typing import Final
 
 import numpy as np
 import pytest
-from scipy.stats import chi2
+from scipy.stats import chi2, f
 
 from tests.unit.prediction_validation.gate_simulation_fixtures import (
     QUANTITIES,
@@ -150,6 +150,25 @@ def test_how_often_the_ceiling_blocks_an_honest_quantity(
     squares = _rng(1, degrees).normal(size=(STUDIES, degrees)) ** 2
     found = float((np.sqrt(squares.mean(axis=1)) > multiple).mean())
     check_rate(found, 100 * one, (degrees, multiple))
+
+
+@pytest.mark.parametrize(
+    ("degrees", "factor", "documented"),
+    [
+        (12, 1.25, 22.5),
+        (12, 1.5, 8.7),
+        (12, 2.0, 1.2),
+        (24, 1.25, 14.1),
+        (24, 1.5, 2.6),
+        (24, 2.0, 0.1),
+    ],
+)
+def test_how_often_a_pilot_ceiling_blocks_an_honest_quantity(
+    degrees: int, factor: float, documented: float
+) -> None:
+    # Study over pilot mean square is F(degrees, degrees) for the same true noise.
+    exact = float(f.sf(factor**2, degrees, degrees))
+    assert 100 * exact == pytest.approx(documented, abs=0.051)
 
 
 @pytest.mark.parametrize("offset", OFFSETS)

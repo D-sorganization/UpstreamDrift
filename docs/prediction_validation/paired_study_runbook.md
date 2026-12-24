@@ -461,7 +461,7 @@ Decide before signing, from data that are not part of the study:
   a data manifest and a calibration file like a study; drafts suffice. `pin-split` with
   the four pilot options (step 3) computes the noise of every quantity, multiplies it by
   your factor and writes the ceilings, so that nobody types a number or converts a unit.
-  The factor must lie between 1 and 3; the table below shows what it costs. The document
+  The factor must lie between 1 and 3; the tables below show what it costs. The document
   records the factor, the noise and the digest of the pilot records, and it is refused
   if a ceiling is not their product. A pilot that has the study id of the study, or
   other golfers, instruments or shot counts, is refused. `seal` refuses the pilot
@@ -509,6 +509,18 @@ a measured change on both shafts, and passes the accuracy and coverage gates:
 
 "At most" is the case in which something inflates the noise right up to the ceiling.
 More repeat blocks allow a lower ceiling. A ceiling far above the true noise is none.
+
+**The blocked columns above do not apply to a factor computed from a pilot.** There
+the ceiling is the factor times the pilot's _estimated_ noise, which is itself
+uncertain, so an honest quantity is blocked more often. For normal noise, a pilot and a
+study with the same number of repeat blocks, one honest quantity is blocked in this
+percentage of studies
+(`test_documented_noise_ceiling_evidence.py::test_how_often_a_pilot_ceiling_blocks_an_honest_quantity`):
+
+| Repeat Blocks in Pilot and Study | Factor 1.25 | Factor 1.5 | Factor 2 |
+| -------------------------------- | ----------- | ---------- | -------- |
+| 12                               | 22.5        | 8.7        | 1.2      |
+| 24                               | 14.1        | 2.6        | 0.1      |
 
 ### What the Checks of a Ceiling Find
 
