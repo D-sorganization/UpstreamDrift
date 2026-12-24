@@ -82,6 +82,30 @@ def test_negative_extent_rejected() -> None:
 
 
 @pytest.mark.unit
+def test_negative_extent_refused_by_precondition_not_mismatch() -> None:
+    # The exception type alone does not pin the guard: without the
+    # non-negative check a negative max(left, right) makes the tolerance
+    # negative, so equal negatives still raise -- as a bogus "parity
+    # mismatch". Assert on the refusal reason.
+    with pytest.raises(ExtentParityError, match="non-negative"):
+        extents_match(-1.0, 1.0)
+    with pytest.raises(ExtentParityError, match="non-negative"):
+        extents_match(1.0, -1.0)
+    with pytest.raises(ExtentParityError, match="non-negative"):
+        extents_match(-2.0, -2.0)
+
+
+@pytest.mark.unit
+def test_int_beyond_float_range_is_typed_refusal() -> None:
+    # float() on such an int raises OverflowError; the contract is the
+    # typed refusal, never a bare OverflowError escaping the gate.
+    with pytest.raises(ExtentParityError):
+        extents_match(10**400, 1.0)
+    with pytest.raises(ExtentParityError):
+        extents_match(1.0, 10**400)
+
+
+@pytest.mark.unit
 def test_genuine_unit_slip_still_refused_at_large_scale() -> None:
     # Diameter-vs-half-extent slip (factor 2) must fail at every scale.
     with pytest.raises(ExtentParityError):
