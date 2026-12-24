@@ -6,7 +6,7 @@ import { bladeFinishes } from './materials';
 import { Surface } from './Surface';
 
 const urls = import.meta.glob('../../../assets/club_heads/candidates/blade_putter/meshes/*.stl',
-  { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+  { eager: true, query: '?url&no-inline', import: 'default' }) as Record<string, string>;
 type Part = keyof typeof bladeFinishes;
 
 async function loadPart(name: Part) {
