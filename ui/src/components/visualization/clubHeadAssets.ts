@@ -22,12 +22,17 @@ interface ProvenanceEntry {
 }
 
 const STL_URLS = import.meta.glob(
-  [
-    '../../../../assets/club_heads/*.stl',
-    '../../../../src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/models/gs3dx_driver_head.stl',
-  ],
+  '../../../../assets/club_heads/*.stl',
   { query: '?url', import: 'default' },
 ) as Record<string, () => Promise<string>>;
+
+// Outside assets/, Vite can serve the binary directly for a dynamic ?url
+// import. Resolve the same pinned file as a URL instead of a script module.
+const driver = new URL(
+  '../../../../src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/models/gs3dx_driver_head.stl',
+  import.meta.url,
+);
+STL_URLS[provenance.heads['Driver 10.5°'].path] = async () => driver.href;
 
 const cache = new Map<string, Promise<ClubHeadData>>();
 

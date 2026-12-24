@@ -105,7 +105,13 @@ class _LeadObstacle:
         )
         #: The lead hand as it is shown, in the club frame.
         self.lead_result = _result(
-            self.lead, spec, "lead", grip_radius_m, settings, 0.0
+            self.lead,
+            spec,
+            "lead",
+            grip_radius_m,
+            settings,
+            0.0,
+            below_butt_m=self.below_butt_m,
         )
         shown = self.lead_result.mesh
         #: The lead hand's skin vertices, in the club frame.
@@ -435,7 +441,15 @@ def _solved_pair(
 
     def shown(trail: _SolvedHand, spacing_m: float) -> HandVisualResult:
         radius_m = scene.radius_at_m(spacing_m)
-        return _result(trail, grip_spec, "trail", radius_m, settings, spacing_m)
+        return _result(
+            trail,
+            grip_spec,
+            "trail",
+            radius_m,
+            settings,
+            spacing_m,
+            below_butt_m=scene.below_butt_m + spacing_m,
+        )
 
     spacing = grip_spec.hand_spacing_m
     trail = posed(spacing)
