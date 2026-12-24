@@ -66,6 +66,15 @@ async def _events(
         await asyncio.sleep(1)
 
 
+def _require_current_login(request: Request, whois: WhoIs) -> None:
+    """Recheck the connection before a mutation or result delivery."""
+    peer = request.client
+    if peer is None or not _still_authorized(
+        whois, (peer.host, peer.port), request.state.tailnet_login
+    ):
+        raise HTTPException(403)
+
+
 def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
     """Create an isolated API that trusts only the A2 in-process channel."""
     app = create_backend()
@@ -84,14 +93,6 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
             stores[owner] = TaskManager()
         return stores[owner]
 
-    def require_current_login(request: Request) -> None:
-        """Recheck the connection before a mutation or result delivery."""
-        peer = request.client
-        if peer is None or not _still_authorized(
-            whois, (peer.host, peer.port), request.state.tailnet_login
-        ):
-            raise HTTPException(403)
-
     @api.post("/evaluate")
     def submit(
         request: Request,
@@ -99,7 +100,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         store: TaskManager = Depends(owned_tasks),
     ) -> JSONResponse:
         """Start a solve only if the login survived request body delivery."""
-        require_current_login(request)
+        _require_current_login(request, whois)
         view = jobs.submit_evaluate_job(payload, store)
         return JSONResponse(_progress(view), status_code=202)
 
@@ -109,7 +110,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
     ) -> JSONResponse:
         """Release progress only to the still-authorized submitting login."""
         snapshot = JSONResponse(_progress(jobs.get_job(job_id, store)))
-        require_current_login(request)
+        _require_current_login(request, whois)
         return snapshot
 
     @api.post("/{job_id}/cancel")
@@ -117,7 +118,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         request: Request, job_id: str, store: TaskManager = Depends(owned_tasks)
     ) -> JSONResponse:
         """Cancel only if the login is still current when the worker runs."""
-        require_current_login(request)
+        _require_current_login(request, whois)
         return JSONResponse(_progress(jobs.cancel_job(job_id, store)))
 
     @api.get("/{job_id}/artifact")
@@ -135,7 +136,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
                 "X-Content-Type-Options": "nosniff",
             },
         )
-        require_current_login(request)
+        _require_current_login(request, whois)
         return download
 
     @api.get("/{job_id}/events")
