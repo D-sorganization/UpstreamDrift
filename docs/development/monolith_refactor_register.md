@@ -36,6 +36,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1195 | `src/launchers/upstream_drift_launcher.py` |
 | 1195 | `src/tools/capture_rig/gui.py` |
 | 1195 | `src/tools/shot_pattern_analysis/matched_supplement_figures.py` |
+| 1192 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
 | 1191 | `src/config/launcher_manifest_loader.py` |
 | 1190 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py` |
 | 1189 | `src/tools/native_viewer_export/core.py` |
@@ -46,11 +47,11 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1182 | `src/motion_capture/rig/__main__.py` |
 | 1182 | `src/tools/bunker_shot_gui/gui.py` |
 | 1181 | `src/shared/python/grip_contact/parity.py` |
-| 1177 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
 | 1176 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1175 | `src/tools/native_viewer_export/cli.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
+| 1172 | `src/shared/python/motion_matching/c3d_privacy_metadata_schema.py` |
 | 1172 | `src/tools/capture_rig/simple_steps.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
 | 1168 | `src/shared/python/shadow_tracker/ingestion.py` |
@@ -62,7 +63,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1164 | `src/shared/python/physics/terrain_representation.py` |
 | 1156 | `src/tools/bunker_shot_gui/model.py` |
 | 1154 | `src/shared/python/motion_pipeline/contracts.py` |
-| 1153 | `src/shared/python/motion_matching/c3d_privacy_metadata_schema.py` |
 | 1147 | `src/api/routes/launch_monitor_analytics.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/myohand_bilateral_adapter.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/native_direct_model_replay.py` |
@@ -150,7 +150,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 958 | `src/tools/matched_swing_browser/gui.py` |
 | 957 | `src/bunkershot3d/solvers/mpm/solver.py` |
 | 956 | `src/shared/python/pendulum_simulator/gui/simulation_panel.py` |
-| 954 | `src/tools/shot_pattern_analysis/matched_gui.py` |
 | 952 | `src/shared/python/pendulum_simulator/gui/panel_builders.py` |
 | 951 | `src/motion_capture/rig/wrist_imu/session_run.py` |
 | 950 | `src/deployment/safety/monitor.py` |

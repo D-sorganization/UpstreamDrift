@@ -36,7 +36,7 @@ This directory tracks architecture-impacting decisions for UpstreamDrift.
 | [0025](0025-jaxsim-backend-home.md)                                     | JaxSim Backend Home                                                               | Accepted                                 | 2026-05-30 |
 | [0026](0026-canonical-dynamic-state-v2.md)                              | Canonical Dynamic State v2                                                        | Accepted                                 | 2026-05-31 |
 | [0027](0027-canonical-viewport-backend.md)                              | Canonical 3D Viewport Backend (Rerun export follow-up executed 2026-08-08, #8405) | Accepted                                 | 2026-05-31 |
-| [0028](0028-react-tauri-launcher-parity.md)                             | React/Tauri launcher parity model                                                 | Accepted                                 | 2026-06-10 |
+| [0028](0028-react-tauri-launcher-parity.md)                             | React/Tauri launcher parity model                                                 | Superseded in part by 0066               | 2026-06-10 |
 | [0030](0030-c3d-viewer-renderer-backend.md)                             | C3D Viewer Renderer Backend                                                       | Accepted                                 | 2026-06-10 |
 | [0031](0031-launch-monitor-canonical-shot-schema.md)                    | Canonical Launch Monitor Shot Schema                                              | Accepted                                 | 2026-08-04 |
 | [0032](0032-bunkershot3d-club-design-architecture.md)                   | BunkerShot3D as a Multi-Fidelity Club-Design Tool                                 | Accepted                                 | 2026-08-13 |
@@ -74,6 +74,7 @@ This directory tracks architecture-impacting decisions for UpstreamDrift.
 
 | [0064](0064-de-leva-inertia-migration.md) | de Leva Inertia Migration and Legacy Simscape Quarantine | Accepted Plan; Numerical Migration Pending | 2026-12-12 |
 | [0065](0065-measured-prediction-loop-contract.md) | Measured Prediction Loop Contract for Held-Out Scoring of What-If Predictions | Proposed | 2026-12-23 |
+| [0066](0066-api-first-parity-reference.md) | The Headless API Is the Parity Reference | Accepted | 2026-12-24 |
 
 Note: ADR 0013 was amended on 2026-05-31 to document the CC-32
 canonical-core app-shell registry reuse of the embeddable-tool contract.
@@ -94,3 +95,4 @@ canonical-core app-shell registry reuse of the embeddable-tool contract.
 - **2026-12-09:** [ADR-0048](0048-launch-monitor-port-plan.md) notes `multisense_golf.py` as `app-local` (#16344): it imports the CC0 MultiSenseGolf shot-outcome table into canonical SI shots and has no Tools twin. The decision and acceptance status are unchanged.
 - **2026-12-22:** ADR-0062 `drake` row records that `_passive_acceleration` applies gravity, joint damping and springs, verified by test; the static `compute_zvcf` path delegates to `compute_zvbl`, which also applies force elements (#17071).
 - **2026-12-22:** [ADR-0052](0052-force-torque-overlay-contract.md) records the Drake support height and moment origin: CoP resolves on the actual horizontal support plane, and `contact:support_plane` is unavailable where no level plane exists (#15776). The decision and acceptance status are unchanged.
+- **2026-12-24:** [ADR-0028](0028-react-tauri-launcher-parity.md) is superseded in part by [ADR-0066](0066-api-first-parity-reference.md): the versioned headless API is the parity reference, not the PyQt6 application. The multi-window launch path stays in force for `native-window` tiles. The freeze amendment is in [GUI Feature Freeze Amendment (2026-12-24)](../governance/gui-freeze-amendment-2026-12-24.md) (#17265, epic #17252).

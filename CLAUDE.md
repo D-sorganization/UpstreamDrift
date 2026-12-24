@@ -171,6 +171,12 @@ regenerate the human-readable matrix:
 python3 -m scripts.generate_feature_parity_matrix
 ```
 
+[ADR-0066](docs/adr/0066-api-first-parity-reference.md) (2026-12-24, epic
+#17252) makes the versioned headless API the parity reference instead of
+PyQt6. This registry still gates CI as written until slice B1 of #17252
+replaces it. No new PyQt6 widgets; see the
+[freeze amendment](docs/governance/gui-freeze-amendment-2026-12-24.md).
+
 ## Industrial Readiness Ledger (Epic #9539)
 
 `src/config/industrial_readiness.json` is the machine-readable execution index

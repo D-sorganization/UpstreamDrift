@@ -52,6 +52,13 @@ from src.shared.python.spine.golf_terms import (
     segmental_contribution_breakdown,
     segmental_contributions,
 )
+from src.shared.python.spine.locator_grammar import (
+    MAX_LOCATOR_LENGTH,
+    LocatorError,
+    LocatorParse,
+    is_valid_locator,
+    parse_locator,
+)
 from src.shared.python.spine.levels import (
     SpinalLevel,
     SpinalRegion,
@@ -112,6 +119,9 @@ __all__ = [
     "SegmentalKinematicsSeries",
     "SegmentalPose",
     "SpinalAxialLoadProvider",
+    "MAX_LOCATOR_LENGTH",
+    "LocatorError",
+    "LocatorParse",
     "SpinalLevel",
     "SpinalLoadSeries",
     "SpinalRegion",
@@ -142,7 +152,9 @@ __all__ = [
     "load_coupling_laws",
     "load_heatmap",
     "load_movement_variants",
+    "is_valid_locator",
     "parse_level",
+    "parse_locator",
     "regional_fraction",
     "registered_terms",
     "restrict_to_levels",

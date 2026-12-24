@@ -78,7 +78,7 @@ docs/
 |-- README.md   <- you are here (task-oriented hub)
 |-- index.md    <- catalog: owner, stability, and full map
 |-- adapters/                 # 1 page
-|-- adr/                      # 68 pages
+|-- adr/                      # 69 pages
 |-- agent_context/            # 8 pages
 |-- agents/                   # 19 pages
 |-- ai_implementation/        # 5 pages
@@ -106,7 +106,7 @@ docs/
 |-- evidence/                 # 1 page
 |-- examples/                 # no Markdown pages
 |-- golf-model/               # 1 page
-|-- governance/               # 6 pages
+|-- governance/               # 7 pages
 |-- help/                     # 69 pages
 |-- historical/               # 4 pages
 |-- installation/             # 3 pages
@@ -117,7 +117,7 @@ docs/
 |-- motion_matching/          # 2 pages
 |-- motion_pipeline/          # 7 pages
 |-- motion_training/          # 1 page
-|-- operations/               # 33 pages
+|-- operations/               # 34 pages
 |-- physics/                  # 8 pages
 |-- plans/                    # 80 pages
 |-- portfolio/                # 1 page

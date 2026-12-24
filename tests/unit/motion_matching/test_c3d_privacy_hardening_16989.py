@@ -216,6 +216,58 @@ def test_malformed_digest_claim_is_a_contract_error(claim: str) -> None:
         replace(record)
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("trial_id", 123),
+        ("trial_id", True),
+        ("trial_id", b"64_07"),
+        ("trial_id", ["64_07"]),
+        ("trial_id", float("nan")),
+        ("trial_id", float("inf")),
+        ("trial_tag", 123),
+        ("trial_tag", False),
+        ("trial_tag", b"trial_12345678"),
+        ("trial_tag", ["trial_12345678"]),
+        ("trial_tag", object()),
+    ),
+)
+def test_non_string_trial_identifiers_are_type_errors(
+    field: str, value: object
+) -> None:
+    """#16989 item 6 residual: the CMU cohort rejects wrong trial types by
+    membership, but the tour/private cohorts silently ``str()``-coerced them
+    (``123``, ``True``, ``b"64_07"``, NaN all minted opaque tags). The
+    conflict check also compared ``str()`` forms, so ``123`` vs ``"123"``
+    counted as agreeing. Both identifiers are strings or ``None``."""
+    overrides: dict[str, object] = {
+        "capture_cohort": "tour_baseline_capture_a_driver",
+        "trial_id": "swing-1",
+    }
+    overrides[field] = value
+    with pytest.raises(mod.C3DMetadataTypeError, match=field):
+        _sanitize(**overrides)
+
+
+def test_trial_conflict_is_not_masked_by_str_coercion() -> None:
+    with pytest.raises(mod.C3DMetadataTypeError, match="trial_id"):
+        _sanitize(
+            capture_cohort="tour_baseline_capture_a_driver",
+            trial_id=123,
+            trial_tag="123",
+        )
+
+
+def test_agreeing_string_trial_identifiers_still_agree_after_stripping() -> None:
+    record = _sanitize(
+        capture_cohort="tour_baseline_capture_a_driver",
+        trial_id=" swing-1 ",
+        trial_tag="swing-1",
+    )
+    if not record.trial_tag.startswith("trial_"):
+        raise AssertionError(f"tour trial was not made opaque: {record.trial_tag!r}")
+
+
 def test_privacy_test_modules_carry_no_bare_asserts() -> None:
     """#16989 item 9 residual: bare asserts vanish under ``python -O``.
 

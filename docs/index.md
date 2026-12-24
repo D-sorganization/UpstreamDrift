@@ -28,7 +28,7 @@ separated from current guidance.
 ### Stable
 
 - [`adapters/`](adapters/authoring_guide.md) - 1 page
-- [`adr/`](adr/README.md) - 68 pages
+- [`adr/`](adr/README.md) - 69 pages
 - [`agent_context/`](agent_context/) - 8 pages
 - [`agents/`](agents/) - 19 pages
 - [`api/`](api/README.md) - 7 pages
@@ -48,13 +48,13 @@ separated from current guidance.
 - [`estimation/`](estimation/) - 2 pages
 - [`evidence/`](evidence/necromatcher_qc/README.md) - 1 page
 - [`examples/`](examples/) - no Markdown pages
-- [`governance/`](governance/) - 6 pages
+- [`governance/`](governance/) - 7 pages
 - [`help/`](help/) - 69 pages
 - [`installation/`](installation/) - 3 pages
 - [`legal/`](legal/) - 2 pages
 - [`motion_matching/`](motion_matching/README.md) - 2 pages
 - [`motion_pipeline/`](motion_pipeline/README.md) - 7 pages
-- [`operations/`](operations/) - 33 pages
+- [`operations/`](operations/) - 34 pages
 - [`physics/`](physics/) - 8 pages
 - [`portfolio/`](portfolio/golf_modeling_demo.md) - 1 page
 - [`references/`](references/README.md) - 1 page

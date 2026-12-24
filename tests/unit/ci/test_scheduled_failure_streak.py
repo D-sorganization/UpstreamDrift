@@ -193,6 +193,7 @@ def test_non_verdict_conclusions_neither_extend_nor_reset_a_streak() -> None:
         _run("Weekly Lane", "failure", run_id=4),
         _run("Weekly Lane", "cancelled", run_id=3),
         _run("Weekly Lane", "skipped", run_id=2),
+        _run("Weekly Lane", "stale", run_id=5),
         _run("Weekly Lane", "failure", run_id=1),
     )
     streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
@@ -658,3 +659,71 @@ def test_workflow_denies_the_close_path_on_an_incomplete_sweep() -> None:
     issue_script = issue_step["with"]["script"]
     assert "CLOSE_ALLOWED" in issue_script
     assert issue_script.index("CLOSE_ALLOWED") < issue_script.index("state: 'closed'")
+
+
+# --- fail-closed classification (issue #16701 remainder) ----------------------
+# An unknown conclusion used to *break* a streak silently, so a lane whose
+# newest run the watcher could not classify read as an all clear. The module
+# contract says such a record raises instead of being guessed at.
+
+
+@pytest.mark.parametrize("conclusion", ["bogus", "Success", "FAILURE"])
+def test_unknown_conclusion_fails_closed(conclusion: str) -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", conclusion, run_id=5),
+        _run("Weekly Lane", "failure", run_id=4),
+        _run("Weekly Lane", "failure", run_id=3),
+    )
+    with pytest.raises(ValueError, match="unrecognised conclusion"):
+        mod.scheduled_failure_streaks(runs, min_streak=2)
+
+
+@pytest.mark.parametrize("run_id", [0, -1, -999])
+def test_non_positive_run_id_is_rejected(run_id: int) -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError, match="positive"):
+        mod.scheduled_failure_streaks(
+            [_run("Weekly Lane", "failure", run_id=run_id)], min_streak=2
+        )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.update(name="   "),
+        lambda r: r.update(created_at=""),
+        lambda r: r.update(created_at="   "),
+        lambda r: r.update(html_url=""),
+        lambda r: r.update(html_url="  "),
+    ],
+)
+def test_blank_run_metadata_is_rejected(mutate: Any) -> None:
+    mod = _load_module()
+    record = _run("Weekly Lane", "failure", run_id=1)
+    mutate(record)
+    with pytest.raises(ValueError):
+        mod.scheduled_failure_streaks([record], min_streak=2)
+
+
+@pytest.mark.parametrize(
+    "bad_threshold", [True, False, 2.0, float("nan"), float("inf"), "2", None, 0, -3]
+)
+def test_render_report_rejects_bad_thresholds(bad_threshold: Any) -> None:
+    mod = _load_module()
+    with pytest.raises((TypeError, ValueError)):
+        mod.render_report([], min_streak=bad_threshold)
+
+
+def test_forged_streak_record_is_rejected_by_the_report() -> None:
+    """A hand-built streak must not render as a recomputed verdict."""
+    mod = _load_module()
+    forged = mod.FailureStreak(
+        workflow="Weekly Lane",
+        consecutive_failures=True,  # type: ignore[arg-type]
+        latest_run_id=5,
+        latest_html_url="https://github.com/o/r/actions/runs/5",
+        earliest_created_at="2026-12-05T02:00:00Z",
+    )
+    with pytest.raises((TypeError, ValueError)):
+        mod.render_report([forged], min_streak=2)
