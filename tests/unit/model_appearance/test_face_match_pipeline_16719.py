@@ -164,6 +164,13 @@ def test_held_out_photos_never_enter_the_fit(alone) -> None:
         _match(held=[HELD[0], FIT[1]])
 
 
+def test_an_occluded_fitted_photo_is_still_refused_as_held_out() -> None:
+    occluded = FIT[1].copy()
+    occluded[0] = np.nan
+    with pytest.raises(HeldOutSplitError, match="also a fitted photo"):
+        _match(fit=[FIT[0], occluded, FIT[2]], held=[HELD[0], occluded])
+
+
 def test_held_out_pose_must_be_near_a_fitted_pose(alone) -> None:
     assert alone.held_out_pose_gaps_deg == pytest.approx((8.0, 8.0), abs=1e-3)
     with pytest.raises(HeldOutSplitError, match=r"held-out view 1 .*30\.0"):

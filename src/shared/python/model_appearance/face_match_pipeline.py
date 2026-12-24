@@ -256,7 +256,9 @@ def _bind_pose_gaps(fitted: tuple, held: tuple, max_gap: float) -> tuple[float, 
 def _refuse_fitted_held_out(fitted: tuple, held: tuple) -> None:
     """Refuse any held-out view that is one of the fitted photos, pose included."""
     for slot, view in enumerate(held):
-        if any(np.array_equal(view.points, seen.points) for seen in fitted):
+        if any(
+            np.array_equal(view.points, seen.points, equal_nan=True) for seen in fitted
+        ):
             raise HeldOutSplitError(
                 f"held-out view {slot} is also a fitted photo: a held-out view "
                 "must be an unseen photo, or the likeness gate grades its own "
