@@ -20,6 +20,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1200 | `src/launchers/cross_engine_dashboard.py` |
 | 1200 | `src/shared/python/motion_matching/execution/spec_builder.py` |
 | 1200 | `src/tools/shot_pattern_analysis/matched_lean_control.py` |
+| 1199 | `src/api/local_server.py` |
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
@@ -49,7 +50,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1176 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1175 | `src/tools/native_viewer_export/cli.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
-| 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
 | 1172 | `src/tools/capture_rig/simple_steps.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
@@ -108,6 +108,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1037 | `src/tools/bunker_shot_gui/shot3d.py` |
 | 1036 | `src/tools/bunker_shot_gui/report.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
+| 1034 | `src/tools/capture_rig/simple_panel.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
 | 1027 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
@@ -125,9 +126,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
-| 995 | `src/tools/capture_rig/simple_panel.py` |
-| 995 | `src/tools/capture_rig/simple_panel.py` |
-| 995 | `src/tools/capture_rig/simple_panel.py` |
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |

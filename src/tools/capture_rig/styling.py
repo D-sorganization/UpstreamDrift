@@ -209,6 +209,11 @@ def rail_action_style(primary: bool) -> str:
     return Styles.BTN_PRIMARY if primary else Styles.BTN_SECONDARY
 
 
+def next_button_style(ready: bool) -> str:
+    """Simple mode's way on: bold when open, the theme's greyed look when not."""
+    return Styles.BTN_PRIMARY if ready else ""
+
+
 def readout_style(recording: bool, countdown: bool) -> str:
     """The transport strip's REC readout: red while recording, amber counting down."""
     if recording:

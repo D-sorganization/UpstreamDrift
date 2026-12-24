@@ -58,6 +58,7 @@ from .plan_resolver import (
     SimpleStep,
     TakeVerdict,
 )
+from .next_bar import NextBar
 from .preview import CameraState, PreviewPanel
 from .session import SessionMedia
 from .simple_steps import (
@@ -103,6 +104,14 @@ STEP_TITLES = (
     "4. Record",
     "5. Review",
 )
+CONNECT_WAITS_TEXT = "Needs a live picture from at least one camera"
+
+
+def _next_bar(step: Step, tip: str) -> NextBar:
+    """The way on to ``step``, named by the stepper's own title."""
+    return NextBar(f"Next: {STEP_TITLES[step].partition('. ')[2]}", tip)
+
+
 _CHIP_KIND = dict(zip(CameraState, ("ok", "warning", "neutral"), strict=True))
 #: The chips and the plan resolver name the same three camera states.
 _CAMERA_HEALTH = {state: CameraHealth[state.name] for state in CameraState}
@@ -123,8 +132,10 @@ def _button_row(
     return row, buttons
 
 
-def _page(*widgets: QWidget, fill: QWidget | None = None) -> QWidget:
-    """A step page: ``widgets`` from the top, then ``fill`` in the room left."""
+def _page(
+    *widgets: QWidget, fill: QWidget | None = None, foot: QWidget | None = None
+) -> QWidget:
+    """A step page: ``widgets``, ``fill`` in the room left, ``foot`` at the bottom."""
     page = QWidget()
     layout = QVBoxLayout(page)
     for widget in widgets:
@@ -136,6 +147,8 @@ def _page(*widgets: QWidget, fill: QWidget | None = None) -> QWidget:
         layout.addStretch(1)
     else:
         layout.addWidget(fill, 1)
+    if foot is not None:
+        layout.addWidget(foot)
     return page
 
 
@@ -294,8 +307,11 @@ class AssignStep(QWidget):
         self.warning.setStyleSheet(styling.chip_style("warning"))
         self.warning.hide()
         layout = QVBoxLayout(self)
+        self.next_bar = _next_bar(Step.CALIBRATE, control_tips.NEXT_CALIBRATE_TIP)
         layout.addWidget(self.warning)
         layout.addWidget(self._scroll, 1)
+        layout.addWidget(self.next_bar)
+        self._refresh_next()
 
     def set_cameras(self, views: Sequence[str]) -> None:
         """Show one row per ``views`` entry, preserving choices already made."""
@@ -410,6 +426,15 @@ class AssignStep(QWidget):
         """The duplicate-angle warning, or ``""`` when no angle is shared."""
         return self.warning.text()
 
+    def _refresh_next(self) -> None:
+        """Open the way on once every camera has an angle, or name those without."""
+        rows = self.assignments()
+        missing = ", ".join(row.camera_id for row in rows if row.role is None)
+        if not rows:
+            self.next_bar.wait_for("There are no cameras in the plan")
+        else:
+            self.next_bar.wait_for(f"Choose an angle for {missing}" if missing else "")
+
     def _refresh_warning(self) -> None:
         """Recompute the duplicate-role warning from the current choices."""
         shared = duplicate_roles(self.assignments())
@@ -419,6 +444,7 @@ class AssignStep(QWidget):
         )
         self.warning.setText(text)
         self.warning.setVisible(bool(text))
+        self._refresh_next()
         self.assignment_changed.emit()
 
 
@@ -536,6 +562,11 @@ class SimplePanel(QWidget):
             control_tips.explain(button, tip)
         self.chips = CameraChips(rig.preview)
         self.chips.rescan.clicked.connect(self._connect_cameras)
+        self.connect_next = _next_bar(Step.ASSIGN, control_tips.NEXT_ASSIGN_TIP)
+        self.connect_next.requested.connect(lambda: self.go_to(Step.ASSIGN))
+        rig.preview.cameras_changed.connect(self._refresh_connect_next)
+        rig.preview.state_changed.connect(lambda _active: self._refresh_connect_next())
+        self._refresh_connect_next()
         for page in self._pages():
             self.steps.addWidget(page)
         if self.assign_step is not None:
@@ -560,6 +591,9 @@ class SimplePanel(QWidget):
             self.calibrate_step = None
         else:
             self.assign_step = AssignStep(self._steps_settings, self._rig.preview)
+            self.assign_step.next_bar.requested.connect(
+                lambda: self.go_to(Step.CALIBRATE)
+            )
             self.calibrate_step = CalibrateStep(self._steps_settings)
             self.calibrate_step.continue_requested.connect(self._on_continue_preview)
             assign, calibrate = self.assign_step, self.calibrate_step
@@ -575,12 +609,17 @@ class SimplePanel(QWidget):
         )
         record.show_pictures(self.record_pictures)
         return [
-            _page(self.connect_button, fill=self.chips),
+            _page(self.connect_button, fill=self.chips, foot=self.connect_next),
             assign,
             calibrate,
             record,
             review,
         ]
+
+    def _refresh_connect_next(self) -> None:
+        """Open Step 1's way on while at least one camera delivers pictures."""
+        live = CameraState.LIVE in self.chips.states().values()
+        self.connect_next.wait_for("" if live else CONNECT_WAITS_TEXT)
 
     # -- P0b interface --------------------------------------------------------
     def set_step_widget(self, step: Step, widget: QWidget) -> None:
