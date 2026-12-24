@@ -297,6 +297,11 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "table-2tennis notes",
         "results-_based hearsay",
         "abstract-2something hearsay",
+        "table- tennis notes",
+        "figure- of-speech notes",
+        "results- based hearsay",
+        "abstract- something hearsay",
+        "section- based hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -343,6 +348,11 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "table-2tennis notes",
         "results-_based hearsay",
         "abstract-2something hearsay",
+        "table- tennis notes",
+        "figure- of-speech notes",
+        "results- based hearsay",
+        "abstract- something hearsay",
+        "section- based hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -401,6 +411,9 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
         "p. 4 table-2tennis",
         "p. 4 table-_/tennis",
         "p. 4 fig-_ment",
+        "p. 4 table- tennis",
+        "p. 4 table-- tennis",
+        "p. 4 fig- ment",
     ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(

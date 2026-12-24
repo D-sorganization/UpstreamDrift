@@ -98,7 +98,15 @@ _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 # letter follows it, even with digits, underscores or further punctuation
 # intervening ("table-_tennis", "table-2tennis"); a digit identifier with at
 # most a single-letter panel suffix ("Table-2", "Table-2a") stays an anchor.
-_COMPOUND_TAIL_RE = r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+# A dash run followed by whitespace and then a letter is the same compound
+# with the space inserted ("table- tennis", "results- based hearsay"); the
+# whitespace form is limited to dash runs so ordinary separators such as
+# "Table, pp. 4" stay accepted.
+_COMPOUND_TAIL_RE = (
+    r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+    r"|[^\w\s]*[-‐-―][^\w\s]*\s+"
+    r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
+)
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|figure|supplemental\s+table|supplement)"
     r"(?![\w]|" + _COMPOUND_TAIL_RE + r")"
