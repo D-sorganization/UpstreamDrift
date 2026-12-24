@@ -16,7 +16,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from src.shared.python.core.process_safety import managed_popen
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.tools.async_action import AsyncActionBar, WorkerContext
-from .summary_display import summary_display
+from .summary_display import SummaryDisplay, summary_display
 from .preview import scale_previews
 from src.tools.shot_pattern_analysis.presets import CLUB_PRESETS, get_club_preset
 
@@ -235,19 +235,9 @@ class MainWidget(QtWidgets.QWidget):
         self.action_bar.set_trigger_buttons(self.run_button)
         self.action_bar.cancelled.connect(self._cancelled)
 
-        self.summary_table = QtWidgets.QTableWidget(0, 7)
+        self.summary_table = QtWidgets.QTableWidget(0, len(SummaryDisplay.headers))
         self.summary_table.setObjectName("summaryTable")
-        self.summary_table.setHorizontalHeaderLabels(
-            [
-                "Pattern",
-                "Nominal Delivered Loft (°)",
-                "Lateral SD",
-                "Aimed Hit Rate",
-                "Aimed RMSE",
-                "Mean Carry",
-                "Model SG",
-            ]
-        )
+        self.summary_table.setHorizontalHeaderLabels(SummaryDisplay.headers)
         horizontal_header = self.summary_table.horizontalHeader()
         if horizontal_header is not None:
             horizontal_header.setSectionResizeMode(

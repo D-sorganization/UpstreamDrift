@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from .core import PATTERN_NAMES
 
@@ -21,6 +21,15 @@ _COLUMNS = (
 class SummaryDisplay:
     """One immutable snapshot suitable for table and text clients."""
 
+    headers: ClassVar[tuple[str, ...]] = (
+        "Pattern",
+        "Nominal Delivered Loft (°)",
+        "Lateral SD",
+        "Aimed Hit Rate",
+        "Aimed RMSE",
+        "Mean Carry",
+        "Model SG",
+    )
     rows: tuple[tuple[str, ...], ...]
     scoring: str
 
