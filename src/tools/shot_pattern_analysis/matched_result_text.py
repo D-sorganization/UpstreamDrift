@@ -5,6 +5,7 @@ Moved out of ``matched_gui`` (#17254) so the strings are testable without PyQt6.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from .core import PATTERN_NAMES
@@ -15,18 +16,96 @@ from .matched_formatting import (
 )
 
 
+def _optional_distance(value: Any, field: str) -> float | None:
+    """Return a distance in metres, or None when no real number was supplied.
+
+    Preconditions:
+      - field names a saved or requested distance in metres
+    Postconditions:
+      - Returns None for an absent, null or non-numeric value, so a saved summary
+        carrying a placeholder never fabricates a figure
+      - Raises TypeError for a bool and ValueError for a non-finite, negative or
+        float-overflowing value: none of them can come from a real summary
+    """
+    if isinstance(value, bool):
+        raise TypeError(f"{field} must be a real number, not bool")
+    if value is None or not isinstance(value, (int, float)):
+        return None
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        raise ValueError(
+            f"{field} must be finite and float-representable, got an oversized integer"
+        ) from None
+    if not finite:
+        raise ValueError(f"{field} must be finite, got {value!r}")
+    if value < 0:
+        raise ValueError(f"{field} must be non-negative, got {value!r}")
+    return float(value)
+
+
+def _saved_distance(scoring: Mapping[str, Any], field: str) -> float | None:
+    """Validate one saved distance field; see ``_optional_distance``."""
+    return _optional_distance(scoring.get(field), field)
+
+
+def _pair_counts(scoring: Mapping[str, Any]) -> tuple[int, int] | None:
+    """Return the saved pair counts when both are usable, else None.
+
+    Preconditions:
+      - scoring is a Mapping of saved course_scoring
+    Postconditions:
+      - Returns None when either count is absent or not a real integer, so the
+        caller renders an unspecified population instead of inventing a ratio
+      - Raises TypeError for a bool count and ValueError for a negative or
+        inverted pair: no real summary can carry either
+    """
+    paired_n = scoring.get("paired_n")
+    total_n = scoring.get("total_n")
+    for field, value in (("paired_n", paired_n), ("total_n", total_n)):
+        if isinstance(value, bool):
+            raise TypeError(f"{field} must be an integer count, not bool")
+    if not (isinstance(paired_n, int) and isinstance(total_n, int)):
+        return None
+    if paired_n < 0 or total_n < 0:
+        raise ValueError(f"pair counts must be non-negative, got {paired_n}/{total_n}")
+    if paired_n > total_n:
+        raise ValueError(f"paired_n must not exceed total_n, got {paired_n}/{total_n}")
+    return paired_n, total_n
+
+
 def format_scenario_context(
     scoring: Mapping[str, Any], effective_club: str | None, target_x_m: float | None
 ) -> str:
-    """Describe the saved course context without inventing missing distances."""
+    """Describe the saved course context without inventing missing distances.
+
+    Preconditions:
+      - scoring is a Mapping of saved course_scoring
+      - effective_club is None or the club identifier string
+      - target_x_m is None or a non-negative finite real downrange distance
+    Postconditions:
+      - Returns "Scenario: ..." text built only from distances that are
+        non-negative finite reals; bools, non-finite values, negative geometry
+        and a doubled corridor width that overflows are refused instead of
+        rendered
+    """
+    if not isinstance(scoring, Mapping):
+        raise TypeError(f"scoring must be a Mapping, got {type(scoring).__name__}")
+
     driver = effective_club == "driver"
-    hole_distance = scoring.get("hole_distance_m")
-    fairway_width = scoring.get("fairway_half_width_m")
-    green_radius = scoring.get("green_radius_m")
+    hole_distance = _saved_distance(scoring, "hole_distance_m")
+    fairway_width = _saved_distance(scoring, "fairway_half_width_m")
+    green_radius = _saved_distance(scoring, "green_radius_m")
+    corridor_width = None if fairway_width is None else 2 * fairway_width
+    if corridor_width is not None and not math.isfinite(corridor_width):
+        raise ValueError(
+            f"fairway_half_width_m doubles to a non-finite corridor width, got {fairway_width!r}"
+        )
+    saved_target = scoring.get("target_x_m")
     target_distance = (
-        scoring.get("target_x_m")
-        if scoring.get("target_x_m") is not None
-        else target_x_m
+        _optional_distance(saved_target, "target_x_m")
+        if saved_target is not None
+        else _optional_distance(target_x_m, "target_x_m")
     )
 
     scenario = scoring.get("scenario")
@@ -38,17 +117,14 @@ def format_scenario_context(
 
     context_details: list[str] = []
     if driver or hole_distance is not None:
-        if is_finite_real(hole_distance) and f"{hole_distance:g} m" not in scenario:
+        if hole_distance is not None and f"{hole_distance:g} m" not in scenario:
             context_details.append(f"{hole_distance:g} m hole")
-        if is_finite_real(fairway_width) and f"{2 * fairway_width:g} m" not in scenario:
-            context_details.append(f"{2 * fairway_width:g} m fairway corridor")
+        if corridor_width is not None and f"{corridor_width:g} m" not in scenario:
+            context_details.append(f"{corridor_width:g} m fairway corridor")
     else:
-        if (
-            is_finite_real(target_distance)
-            and f"{target_distance:.1f} m" not in scenario
-        ):
+        if target_distance is not None and f"{target_distance:.1f} m" not in scenario:
             context_details.append(f"{target_distance:.1f} m fairway start")
-        if is_finite_real(green_radius) and f"{green_radius:g} m" not in scenario:
+        if green_radius is not None and f"{green_radius:g} m" not in scenario:
             context_details.append(f"{green_radius:g} m green radius")
 
     detail_str = f" ({', '.join(context_details)})" if context_details else ""
@@ -56,26 +132,29 @@ def format_scenario_context(
 
 
 def format_supported_population(scoring: Mapping[str, Any]) -> str:
-    """Retain the saved pairing denominator and conditioning statement."""
+    """Retain the saved pairing denominator and conditioning statement.
+
+    Preconditions:
+      - scoring is a Mapping of saved course_scoring
+      - paired_n and total_n, when both present, are non-negative integers with
+        paired_n <= total_n
+    Postconditions:
+      - Returns the saved ratio, or "unspecified population" when a count is
+        absent, without inventing a denominator
+    """
+    if not isinstance(scoring, Mapping):
+        raise TypeError(f"scoring must be a Mapping, got {type(scoring).__name__}")
     status = scoring.get("status")
-    paired_n = scoring.get("paired_n")
-    total_n = scoring.get("total_n")
-    if (
-        isinstance(paired_n, int)
-        and not isinstance(paired_n, bool)
-        and isinstance(total_n, int)
-        and not isinstance(total_n, bool)
-    ):
-        if status == "conditional_only" or paired_n < total_n:
-            pop_line = (
-                f"Common supported pairs: {paired_n}/{total_n} "
-                "(conditional on common supported indices only; full population unavailable due to unsupported terminal lies)."
-            )
-        else:
-            pop_line = f"Common supported pairs: {paired_n}/{total_n} (all samples)."
-    else:
-        pop_line = "Common supported pairs: unspecified population."
-    return pop_line
+    counts = _pair_counts(scoring)
+    if counts is None:
+        return "Common supported pairs: unspecified population."
+    paired_n, total_n = counts
+    if status == "conditional_only" or paired_n < total_n:
+        return (
+            f"Common supported pairs: {paired_n}/{total_n} "
+            "(conditional on common supported indices only; full population unavailable due to unsupported terminal lies)."
+        )
+    return f"Common supported pairs: {paired_n}/{total_n} (all samples)."
 
 
 def format_matched_course_scoring(
@@ -89,10 +168,12 @@ def format_matched_course_scoring(
     Preconditions:
       - scoring is None or a Mapping representing saved course_scoring
       - club_id is None or a string indicating the club identifier
-      - target_x_m is None or a finite float indicating target downrange distance
-    Postcondition:
+      - target_x_m is None or a non-negative finite float indicating target downrange distance
+    Postconditions:
       - Returns a non-empty human-readable string without fabricating empirical claims
-        or converting missing/null values to zeros.
+        or converting missing/null values to zeros
+      - A saved distance that is a bool, non-finite or negative, or a pair count
+        that is a bool, negative or inverted, is refused rather than rendered
     """
     if scoring is None:
         return "Model-conditional strokes gained: Not available in saved results."
@@ -106,8 +187,13 @@ def format_matched_course_scoring(
     if status not in ("available", "conditional_only"):
         reason = str(scoring.get("reason", "unspecified"))
         if reason == "fewer_than_two_common_supported_shots":
-            paired_n = scoring.get("paired_n", 0)
-            total_n = scoring.get("total_n", 0)
+            counts = _pair_counts(scoring)
+            if counts is None:
+                return (
+                    "Model-conditional strokes gained is unavailable: "
+                    "Insufficient common supported shots (minimum 2 required)."
+                )
+            paired_n, total_n = counts
             return (
                 "Model-conditional strokes gained is unavailable: "
                 f"Insufficient common supported shots ({paired_n}/{total_n} common pairs; minimum 2 required)."
