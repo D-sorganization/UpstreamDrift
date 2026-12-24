@@ -155,8 +155,8 @@ def test_step2_repeated_visits_do_not_leak_or_overlap_labels(
     step2.set_auto_exposure("cam_a", True)
     _process_pending_deletes()
     expected = _label_count(step2)
-    # +1 is the duplicate-angle warning label; one view label per camera.
-    assert expected == 3
+    # One name and one live picture per camera, +1 for the duplicate-angle warning.
+    assert expected == 5
 
     # go_to(Step.ASSIGN) rebuilds via set_cameras(chips.states()) on
     # every visit; the rig here has no live cameras, so rebuild directly.

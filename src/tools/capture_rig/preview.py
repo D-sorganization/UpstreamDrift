@@ -773,12 +773,12 @@ class PreviewPanel(QWidget):
             self.state_changed.emit(False)
 
     def _on_failed(self, view: str, message: str) -> None:
+        worker = self._workers.pop(view, None)  # before anyone reads the states
         if view in self._views:
             self._notes[view] = message
             self._show_notes()
             self.cameras_changed.emit()
         self.status.setText(f"{view} failed: {message}")
-        worker = self._workers.pop(view, None)
         if worker is not None:
             self._disconnect_worker(worker)
             worker.stop()  # a reader still running would never be stopped again

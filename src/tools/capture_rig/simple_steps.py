@@ -775,8 +775,13 @@ class RecordStep(QWidget):
         column.addWidget(self.plan_label)
         column.addWidget(self.reason_label)
         column.addWidget(self.plan_picker)
-        column.addStretch(1)
+        self._pictures = QVBoxLayout()
+        column.addLayout(self._pictures, 1)
         column.addLayout(buttons)
+
+    def show_pictures(self, pictures: QWidget) -> None:
+        """Fill the room between the plan and the buttons with ``pictures``."""
+        self._pictures.addWidget(pictures, 1)
 
     # -- state --------------------------------------------------------------------
     @property
