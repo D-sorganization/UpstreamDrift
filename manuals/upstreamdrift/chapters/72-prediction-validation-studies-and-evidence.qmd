@@ -57,11 +57,12 @@ same study, or of one that shares a raw export, records every difference from al
 earlier entries: a ceiling raised or lowered, a quantity or feature added or removed.
 Scoring computes the differences again and refuses a log that states others or has no
 entry of the seal. The scorecard holds them as `rule_changes`, and the report says them
-in sentences. A scorecard built with a refused log is blocked, its `rule_changes` is
-null, and its report says that the record of them could not be read. They stop no claim and the study stays confirmatory, because no held-out
-value was read, but a ceiling that was raised must be taken to have bounded nothing
-(`test_sealed_rules.py`). An attempt in another directory, or a look at the noise with
-`noise-floor` before the first seal, leaves no trace.
+in sentences. Rule changes stop no claim and the study stays confirmatory, because no
+held-out value was read, but a ceiling that was raised must be taken to have bounded
+nothing (`test_sealed_rules.py`). A scorecard built with a refused log is blocked, its
+`rule_changes` is null, and its report says that the record of rule changes could not be
+read. An attempt in another directory, or a look at the noise with `noise-floor` before
+the first seal, leaves no trace.
 
 **Units and exclusions.** A scored unit is, for one golfer, held-out shaft and block,
 the mean on the held-out shaft minus the mean on the reference shaft, each over the
