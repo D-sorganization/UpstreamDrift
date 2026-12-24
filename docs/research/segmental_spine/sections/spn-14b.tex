@@ -79,7 +79,11 @@ with first-entry indexes and per-level lists, and
 \texttt{verify\_senteler\_regime\_summary} recomputes a recorded summary
 from its raw samples, refusing a forged record. Thresholds are inputs,
 not published values, so verdicts stay \texttt{unqualified} until the
-Senteler limits are extracted with citations. Reproduction:
+Senteler limits are extracted with citations. The owner-gated remainder
+(licensed table, redacted receipts, published onsets) is recorded as deferred
+validation DV-12770 in \texttt{docs/development/planning/}; #12770 stays open
+and every verdict here stays \texttt{unqualified} until it reactivates.
+Reproduction:
 \texttt{python -m pytest tests/opensim/spine/test\_spn14b\_senteler\_regime\_12770.py -q -n 0}.
 
 \paragraph{Reproduction.}

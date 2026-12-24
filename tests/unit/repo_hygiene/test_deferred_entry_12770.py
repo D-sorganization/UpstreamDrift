@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -34,11 +35,13 @@ def test_dv_12770_catalog_entry_defers_owner_gated_acceptance() -> None:
     entry = _entry()
     assert entry["status"] == "deferred"
     assert entry["disposition"] == "split"
-    assert entry["source_issue"].endswith("/issues/12770")
-    assert entry["prerequisites"], "deferral must name what is unavailable"
-    assert all(p["evidence"] is None for p in entry["prerequisites"])
+    assert str(entry["source_issue"]).endswith("/issues/12770")
+    prerequisites = cast(list[dict[str, object]], entry["prerequisites"])
+    assert prerequisites, "deferral must name what is unavailable"
+    assert all(p["evidence"] is None for p in prerequisites)
     assert entry["acceptance"], "original acceptance criteria must survive"
-    assert entry["board"]["decision"] == "pending"
+    board = cast(dict[str, object], entry["board"])
+    assert board["decision"] == "pending"
 
 
 def test_dv_12770_record_and_snapshot_exist() -> None:
