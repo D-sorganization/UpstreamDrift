@@ -8,6 +8,7 @@ turf green (newer MuJoCo). Each garment skin wears its own plain material.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import functools
 import json
 import defusedxml.ElementTree as ET
@@ -20,11 +21,16 @@ from src.engines.physics_engines.mujoco.python import body_skin_layer as layer
 from src.engines.physics_engines.mujoco.python import full_body_mjcf as exporter
 from src.shared.python.model_appearance import body_skin_attire as attire
 from src.shared.python.model_appearance import body_skin_export as export
+from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import document_from_dict, library
+from src.shared.python.model_appearance.body_skin_dress import Layer
 from tests.unit.motion_matching.test_mujoco_body_skin import (
+    ADDRESS,
     SPEC,
+    SWING,
     _cached_xml,
     _plain_xml,
+    _surface,
 )
 
 mujoco = pytest.importorskip("mujoco")
@@ -32,6 +38,7 @@ pytestmark = pytest.mark.unit
 
 GARMENTS = {"shirt": "polo_white", "trousers": "trousers_charcoal"}
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
+BELT = ("belt", "buckle")
 RED = (0.6, 0.1, 0.1, 1.0)
 CUSTOM = {"materials": {"polo_white": {"base_color": list(RED), "roughness": 0.85}}}
 
@@ -106,7 +113,7 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
     xml = _xml(None)
     model = mujoco.MjModel.from_xml_string(xml)
     names = [model.skin(i).name for i in range(model.nskin)]
-    assert names[3:] == [f"body_skin_{name}" for name in TRIMS]
+    assert names[3:] == [f"body_skin_{name}" for name in TRIMS + BELT]
     shirt = _skin_weights(model, "body_skin_shirt")
     sources = _export(None)[1]["visual_layer"]["body_skin"]["trim_sources"]
     for name in TRIMS:
@@ -118,6 +125,51 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
     assert _rgba(_xml(None, custom=True), "collar") == pytest.approx(RED, abs=1e-6)
     for name in TRIMS[1:]:
         assert min(_rgba(xml, name)[:3]) > 0.85, name
+
+
+def test_the_belt_is_plain_black_with_a_grey_buckle_on_the_trousers_bones() -> None:
+    xml = _xml(None)
+    model = mujoco.MjModel.from_xml_string(xml)
+    trousers = _skin_weights(model, "body_skin_trousers")
+    sources = _export(None)[1]["visual_layer"]["body_skin"]["trim_sources"]
+    for name in BELT:
+        material = _materials(xml)[f"body_skin_{name}"]
+        assert not {"texture", "texrepeat", "texuniform"} & set(material), name
+        apart = _skin_weights(model, f"body_skin_{name}") - trousers[sources[name]]
+        assert np.abs(apart.mean(axis=0)).max() < 1e-4, name
+    assert not apart.any()  # the buckle moves as one piece; the belt is evened
+    shine = [float(_materials(xml)[f"body_skin_{n}"]["specular"]) for n in BELT]
+    assert shine[1] > 0.5 > shine[0]  # metal, not cloth
+    assert max(_rgba(xml, "belt")[:3]) < 0.05 < 0.5 < min(_rgba(xml, "buckle")[:3])
+
+
+@pytest.mark.parametrize("name", sorted(SWING))
+def test_no_garment_comes_through_the_belt_in_a_swing(name: str) -> None:
+    """The belt's inner face may sink a third of its 3 mm into the cloth."""
+    pose = dict(ADDRESS)
+    for joint, change in SWING[name].items():
+        pose[joint] = pose.get(joint, 0.0) + change
+    posed = _surface(mujoco.MjModel.from_xml_string(_xml(None)), pose)
+    points = posed["body_skin_belt"][0]
+    for garment in GARMENTS:
+        vertices, faces = posed[f"body_skin_{garment}"]
+        solid = trim.closed_solid(Layer(vertices, np.empty((len(vertices), 0)), faces))
+        assert trim.signed_mesh_distances(points, solid).min() >= -0.001, garment
+
+
+def test_the_belt_alone_changes_no_physics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bit-identical mass, inertia and rollout with the belt taken off; a skin is
+    not a geom, so none of it can touch anything."""
+    settings = attire.load_attire_settings()
+    beltless = dataclasses.replace(settings.attire(settings.default), belt=None)
+    settings = dataclasses.replace(settings, attires={settings.default: beltless})
+    monkeypatch.setattr(layer.attire, "load_attire_settings", lambda: settings)
+    without = mujoco.MjModel.from_xml_string(_export.__wrapped__(None)[0])
+    belted = mujoco.MjModel.from_xml_string(_xml(None))
+    assert (belted.nskin - without.nskin, belted.ngeom) == (len(BELT), without.ngeom)
+    for name in ("body_mass", "body_inertia", "geom_contype", "geom_conaffinity"):
+        assert np.array_equal(getattr(belted, name), getattr(without, name)), name
+    assert layer.seeded_rollout_digest(belted) == layer.seeded_rollout_digest(without)
 
 
 def test_no_attire_has_no_trim_skins() -> None:
@@ -143,7 +195,7 @@ def test_the_attire_changes_no_physics_and_adds_no_colliding_geom() -> None:
     for name in ("body_mass", "body_inertia"):
         for model in (loft, dressed, bare):
             assert np.array_equal(getattr(model, name), getattr(plain, name)), name
-    assert (dressed.nskin, bare.nskin) == (3 + len(TRIMS), 3)
+    assert (dressed.nskin, bare.nskin) == (3 + len(TRIMS + BELT), 3)
     digests = {layer.seeded_rollout_digest(m) for m in (plain, loft, dressed, bare)}
     assert len(digests) == 1, digests
     baseline = {plain.geom(i).name for i in range(plain.ngeom)} - {""}
