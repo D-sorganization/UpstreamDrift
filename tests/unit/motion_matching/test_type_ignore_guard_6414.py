@@ -72,6 +72,10 @@ def test_no_unused_ignores_in_lineage_parity_tests() -> None:
         "--no-error-summary",
         *TARGETS,
     )
+    if result.returncode not in (0, 1):
+        raise AssertionError(
+            f"mypy exited with code {result.returncode}:\n{result.stdout}\n{result.stderr}"
+        )
     unexpected = []
     for line in result.stdout.splitlines():
         if "Unused" not in line or "type: ignore" not in line:
@@ -81,6 +85,22 @@ def test_no_unused_ignores_in_lineage_parity_tests() -> None:
         if (location, lineno) not in USED_IGNORES:
             unexpected.append(line)
     assert not unexpected, "\n".join(unexpected)
+
+
+def test_mypy_crash_fails_the_unused_ignore_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mypy crash (exit code outside 0/1) must fail the guard, not pass vacuously."""
+    monkeypatch.setattr(sys.modules[__name__], "_mypy_available", lambda: True)
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_run_mypy",
+        lambda *args: subprocess.CompletedProcess(
+            args, 2, stdout="", stderr="mypy: error: invalid config"
+        ),
+    )
+    with pytest.raises(AssertionError, match="exited with code 2"):
+        test_no_unused_ignores_in_lineage_parity_tests()
 
 
 def test_reintroduced_unused_ignore_is_caught(tmp_path: Path) -> None:
