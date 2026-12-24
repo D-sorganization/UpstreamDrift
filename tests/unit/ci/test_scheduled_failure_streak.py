@@ -727,3 +727,80 @@ def test_forged_streak_record_is_rejected_by_the_report() -> None:
     )
     with pytest.raises((TypeError, ValueError)):
         mod.render_report([forged], min_streak=2)
+
+
+# --- forged sweep verdicts and lane-detection shapes (issue #16701) ---------
+# ``_status_document`` recomputes streak verdicts but trusted the sweep
+# record verbatim: ``completeness_recorded=1`` read as a complete sweep and
+# authorised closing the tracker, and a bare string lane list was shredded
+# into single characters. The verdict must fail closed like the streaks.
+# The lane scanner likewise missed valid YAML shapes (flow mappings, quoted
+# keys), so a lane written in one of those shapes would drop out of the
+# watch silently — the exact invisibility that let #16701 fester.
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"completeness_recorded": 1},
+        {"completeness_recorded": 0},
+        {"completeness_recorded": "yes"},
+        {"completeness_recorded": None},
+        {"missing_lanes": "heavy.yml"},
+        {"missing_lanes": ["heavy.yml"]},
+        {"missing_lanes": (" ",)},
+        {"missing_lanes": (True,)},
+        {"missing_lanes": (123,)},
+        {"missing_lanes": ("lane.txt",)},
+        {"missing_lanes": ("nested/dir.yml",)},
+        {"missing_lanes": ("a.yml", "a.yml")},
+    ],
+)
+def test_forged_sweep_verdict_is_rejected(kwargs: dict[str, Any]) -> None:
+    mod = _load_module()
+    with pytest.raises((TypeError, ValueError)):
+        mod.SweepVerdict(**kwargs)
+
+
+def test_forged_sweep_verdict_is_rejected_by_the_status_document() -> None:
+    """Even a verdict assembled bypassing the constructor must not close."""
+    mod = _load_module()
+    forged = object.__new__(mod.SweepVerdict)
+    object.__setattr__(forged, "missing_lanes", ())
+    object.__setattr__(forged, "completeness_recorded", 1)
+    with pytest.raises((TypeError, ValueError)):
+        mod._status_document([], min_streak=2, sweep=forged)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'on:\n  schedule: [{cron: "0 0 * * *"}]\njobs: {}\n',
+        'on: {schedule: [{cron: "0 0 * * *"}]}\njobs: {}\n',
+        'on:\n  "schedule":\n    - cron: "0 0 * * *"\njobs: {}\n',
+        "on:\n  'schedule':\n    - \"cron\": '0 0 * * *'\njobs: {}\n",
+        'on:\n  schedule:\n  - cron: "0 0 * * *"\njobs: {}\n',
+    ],
+)
+def test_scheduled_workflow_names_detect_valid_yaml_shapes(
+    tmp_path: Path, text: str
+) -> None:
+    mod = _load_module()
+    (tmp_path / "lane.yml").write_text(text, encoding="utf-8")
+    assert mod.scheduled_workflow_names(tmp_path) == ["lane.yml"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on:\n  schedule:\njobs: {}\n",
+        'on:\n  workflow_dispatch:\n    - cron: "0 0 * * *"\njobs: {}\n',
+        '# schedule:\n#   - cron: "0 0 * * *"\non:\n  push:\njobs: {}\n',
+    ],
+)
+def test_scheduled_workflow_names_need_a_real_schedule_and_cron(
+    tmp_path: Path, text: str
+) -> None:
+    mod = _load_module()
+    (tmp_path / "lane.yml").write_text(text, encoding="utf-8")
+    assert mod.scheduled_workflow_names(tmp_path) == []
