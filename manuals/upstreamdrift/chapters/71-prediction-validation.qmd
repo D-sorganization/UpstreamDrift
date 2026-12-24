@@ -84,22 +84,29 @@ the 0.999 quantile of the chi-square null at $m - n$ degrees of freedom (divided
 by $m - n$) is refused. With pooled weights there is no independent noise to test
 against, so a misfit widens the covariance instead.
 
-**Linearity checks.** The covariance describes the parameters only if the fit is
-close to linear over the range it claims. Each principal axis of the scaled
-covariance is probed at $\pm 2$ standard deviations, and the increase of the
-chi-square is compared with its quadratic approximation:
+**Design check.** The covariance describes the parameters only if the fit is close
+to linear over the range it claims. This is checked once, before the fit, and there
+is no second check at the fit. The check points are the centre and the corners of
+the middle half of the declared bounds, $2^n + 1$ points for $n$ fitted parameters.
+At each point the outcomes are simulated, the covariance that the design would give
+a subject there is computed, and each of its principal axes is probed at $\pm 2$
+standard deviations. The design is refused if the chi-square at any probe differs
+from the linear prediction by more than 0.25 of it, or if the plant refuses a probe.
+A check point that the plant cannot simulate is passed over; a design whose every
+point is refused is refused.
 
-- before the fit, at the start point, with the simulated start point as data; a
-  relative deviation above 0.25 refuses the study;
-- at the fit, with the measured data; a relative deviation above 0.5 refuses it.
+The verdict does not depend on the start point. With declared noise it does not
+depend on the measured values either, so it accepts or refuses every study of one
+design alike. A rule that saw the noise would accept a selected part of the studies,
+and intervals do not keep their coverage in a selected part. The bounds are part of
+the design statement: bounds much wider than the plausible parameter range can get
+an adequate design refused. The quantile of the misfit test, the probe distance, the
+tolerance and the check points are part of the calibration digest.
 
-A probe that leaves the bounds, or that the plant refuses, is also a refusal. The
-first check does not see the measured values. With declared noise it therefore
-accepts or refuses every study of one design alike. A rule that saw the noise
-would accept a selected part of the studies, and intervals do not keep their
-coverage in a selected part. The quantile, the probe distance and both tolerances
-are part of the calibration digest. The checks cost $6n + 1$ further plant
-evaluations per calibration condition.
+Each check point costs $4n + 1$ plant evaluations per calibration condition, at most
+$(2^n + 1)(4n + 1)$ in all, which is 117 for three parameters. A plant may bound the
+cost with `max_design_simulations`; only the leading points, the centre first, are
+then checked.
 
 **Other refusals.** The calibration is also refused when the fit does not converge,
 the Jacobian is not finite or is rank deficient (singular values below $10^{-7}$ of
@@ -113,28 +120,48 @@ and settings.
 
 ### Coverage Evidence for the Calibration Rules
 
-Simulated studies of the manufactured plant, nominal 90 % intervals, 6000 studies
-per regime (3000 with pooled noise). These are software results, not measurements.
+Simulated studies of the manufactured plant, nominal 90 % intervals, 4000 studies per
+row unless stated. Coverage is the range over the five quantities. "Weakest subject"
+sits at the check point that fails first. These are software results, not
+measurements.
 
 | Calibration Design | Studies Refused | Expected Interval Coverage | Predictive Interval Coverage |
 | --- | --- | --- | --- |
-| 1 to 5 shots, one condition | All, by the design check | None issued | None issued |
-| 6 shots, one condition | 0.12 % | 89.1 to 90.6 % | 89.6 to 90.5 % |
-| 8 shots, one condition | 0.13 % | 89.1 to 90.3 % | 89.8 to 90.8 % |
-| 31 shots, pooled noise | 0 % | 88.9 to 90.2 % | 89.6 to 90.5 % |
+| 12 shots, start (9, 4, 0) | 0.05 % | 89.8 to 91.1 % | 89.5 to 90.6 % |
+| 12 shots, start (6.5, 5.2, -0.08) | 0.03 % | 89.9 to 90.9 % | 89.5 to 90.7 % |
+| 12 shots, start (12.5, 2.7, 0.1) | 0.2 % | 88.9 to 90.3 % | 89.2 to 90.6 % |
+| 12 shots, weakest subject | 0.05 % | 89.6 to 90.4 % | 89.4 to 90.8 % |
+| 3 + 3 shots, two conditions | 0.1 % | 89.3 to 90.3 % | 89.1 to 90.6 % |
+| 28 shots, wide bounds, weakest subject | 0.03 % | 89.5 to 90.0 % | 89.0 to 91.0 % |
+| 31 shots, pooled noise | 0.12 % | 89.8 to 90.5 % | 89.5 to 90.3 % |
+| 2, 6 or 8 shots, one condition (200 studies each) | All, by the design check | None issued | None issued |
+| 2 shots, check switched off | 0.33 % | 86.5 to 89.9 % | 89.4 to 90.5 % |
+| 6 shots, check switched off | 0.07 % | 89.4 to 90.4 % | 88.7 to 90.3 % |
+| 8 shots, check switched off | 0.07 % | 87.9 to 89.2 % | 89.1 to 90.1 % |
 
 : Interval Coverage by Calibration Design {#tbl-prediction-calibration-coverage}
 
-The exact 99.9 % acceptance band of 6000 studies is 88.7 to 91.3 %. Three shots at
-each of two well-separated conditions can pass where six shots at one condition are
-refused. Limits of this evidence:
+The exact 99.9 % range of 4000 studies is 88.4 to 91.5 %. Every accepted design in the
+table is inside it. The shortfall of six shots with the check switched off is not
+resolved from noise at this size. Limits of this evidence:
 
+- Outside the middle half of the bounds nothing is checked. With 28 shots and wide
+  bounds, a subject a tenth of the width from the lower speed and gain bounds had
+  expected-interval coverage of 83.4 to 90.4 %.
+- With pooled noise the verdict uses the estimated noise, so a design close to the
+  tolerance is accepted for some studies only. 31 shots with wide bounds were refused
+  in 40.2 % of studies, and the accepted ones had expected-interval coverage of 87.1
+  to 89.8 %. A pooled-noise design needs a margin to the tolerance.
+- Declared noise that is too small narrows the intervals. With 12 shots and true
+  noise 1.15, 1.25, 1.35 and 2 times the declared value, 7.9, 32.8, 63.9 and 100 % of
+  fits were refused, and the accepted fits had expected-interval coverage of 84.5 to
+  85.5, 80.6 to 82.4 and 75.9 to 81.5 % for the first three (2000 studies each). A
+  correct declaration gave 89.0 to 91.1 %.
+- By the linearised chi-square, the misfit test refuses half of the studies when the
+  true noise is 1.30 times the declared one with 12 shots (1.19 with 28), and 95 % of
+  them at 1.53 times (1.32).
 - The tolerance of 0.25 was derived on the manufactured plant only. It has not been
   checked on the grip-driven plant.
-- The design verdict depends on the start point.
-- Expected-interval coverage of club speed was 89.1 to 89.3 % in every accepted
-  regime. That is inside the band, but it is probably a real shortfall of just
-  under one point.
 
 ## Prediction
 
@@ -157,7 +184,11 @@ $$\tilde\delta_i = \delta_i + \sigma_q \sqrt{\frac{1}{n_0} + \frac{1}{n_1}}\; z_
 
 with $\sigma_q$ the shot-to-shot repeatability and $n_0$, $n_1$ the shot counts per
 condition, taken from a declared noise model. It is absent when no noise model
-covers the quantity. $N$ must be at least $\lceil 2/(1-L) \rceil$.
+covers the quantity. $N$ must be at least $\lceil 2/(1-L) \rceil$. Where the noise
+model states degrees of freedom $\nu_q$, because $\sigma_q$ was estimated from that
+many changes, $z_i$ is a Student $t$ variate with $\nu_q$ degrees of freedom. A
+normal quantile with an estimated $\sigma_q$ makes a stated 90 % interval of
+$\sigma_q$ alone cover 87.4 % at 12 degrees of freedom and 88.7 % at 24.
 
 **No-op identity.** If $c_1 = c_0$, the change and both intervals are exactly
 zero, through the same code path, and no shot noise is added.
@@ -165,7 +196,12 @@ zero, through the same code path, and no shot noise is added.
 A receipt records, where they exist, the number of calibration units, the reduced
 chi-square of the fit and the degrees of freedom of the noise scale. It is
 `blocked`, with reasons and no numbers, when a prerequisite audit finding on the
-plant's path is open or untracked; the estimate does not name the plant's
+plant's path is open or untracked. The path is what the plant declares together with
+what the readiness ledger lists for its plant id and for the model id of each of its
+stages, so a declaration can add findings and never remove one. A plant id that the
+ledger does not know or refuses (the manufactured plant is refused) blocks a
+physical study. Software cannot see that a plant runs other models than its stages
+name. A receipt is also blocked when the estimate does not name the plant's
 parameters or was fitted on another plant; the estimate shifts, narrows or
 correlates a nuisance parameter; the assumption is not admitted; the conditions do
 not match the plant; the plant refuses a case; or an outcome is not finite. Every
@@ -173,7 +209,8 @@ claim on a new receipt is `experimental`.
 
 ## Baselines
 
-A model must beat two baselines (`baselines.py`).
+A model must beat two baselines and one comparison derived from its own prediction
+(`baselines.py`, `study_baseline.py`).
 
 - **No change:** the predicted change is zero.
 - **Kinematic regression:** ridge regression from swing features to the outcome,
@@ -185,10 +222,20 @@ $$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
 + \lambda \lVert b \rVert^2,
 \qquad (Z^\top Z + \lambda I)\,\hat b = Z^\top (y - \bar y).$$
 
-The squared error is summed, not averaged, so $\lambda$ is not divided by the
-number of rows. A rank-deficient system and a fit on fewer than two rows are
-refused. The predicted change is the mean prediction over the held-out shots minus
-the baseline-condition mean.
+- **Doubled prediction:** the predicted change is $2 p_i$. It is computed from the
+  model's own prediction, and a unit that carries a value under this name is refused.
+
+The squared error of the regression is summed, not averaged, so $\lambda$ is not
+divided by the number of rows. A rank-deficient system and a fit on fewer than two
+rows are refused. Outside the paired study, the change that the regression predicts
+is its mean prediction over the held-out shots minus the baseline-condition mean.
+
+On the paired-study rung, outcomes and features are centred per golfer and shaft
+before the fit, so the slope describes how a shot follows its own kinematics on one
+club. The predicted change of a scored unit is the mean prediction over the held-out
+shots minus the mean prediction over the reference-shaft shots of the same block. The
+fit is sealed before the held-out data is read, and it is computed again from the
+calibration shots when the seal is checked.
 
 ## Scoring
 
@@ -228,8 +275,14 @@ where $\bar d$ and $s$ are the mean and standard deviation of the $\bar d_j$, ea
 cluster has equal weight, and $1 - \alpha$ is the two-sided confidence used. The
 draft registers 95 % over all scored quantities together
 (`bonferroni_across_quantities`): with $Q$ quantities each test uses
-$\alpha = 0.05 / Q$. There is no correction for the two baselines, because both
-gates must pass.
+$\alpha = 0.05 / Q$. There is no correction for the three comparisons (the two
+baselines and the doubled prediction), because every one of their gates must pass.
+
+For a true change $t$ and a predicted change $f t$, beating `no_change` requires
+$0 < f < 2$ and beating `doubled_prediction` requires $f > 2/3$. The two together
+accept a predicted change of about 0.67 to 2 times the true one. A model at either
+end of that range is exactly as good as a reference, and passes that gate at the
+level of the test.
 
 **Gates, per quantity.** `min_units`, `min_clusters` and, where a study plan states
 the planned targets, `min_yield` (draft: 0.8 of the targets scored) must be met
@@ -240,6 +293,7 @@ first. Otherwise the verdict is `insufficient_data` and no metric is computed. T
 | `accuracy` | $\mathrm{RMSE} \le k \times$ noise floor, $k$ the registered multiplier |
 | `beats_no_change` | Lower limit of the reduction interval is strictly above zero |
 | `beats_kinematic_regression` | Lower limit of the reduction interval is strictly above zero |
+| `beats_doubled_prediction` | Lower limit of the reduction interval is strictly above zero |
 | `interval_coverage` | Covered count lies in the coverage band |
 | `interval_sharpness` | Interval sharpness is at most the registered ratio (draft: 3) |
 
@@ -302,26 +356,74 @@ of very wide intervals.
 - missing or extra baselines, quantities outside the protocol, or no units;
 - a receipt whose noise model does not match the registered repeatability and the
   measured shot counts;
-- on the paired-study rung, no verified study plan and unblinding log, or units
-  that do not match them.
+- on the paired-study rung, no study evidence, or evidence that does not reproduce.
+  The scorecard takes the sealed inputs, the seal, the receipts, the held-out
+  records and the study directory, and derives the predictions, the calibration
+  shots, the exclusions, the reading and the units from them. Registered open-data
+  identifiers are refused on this rung.
 
 Otherwise it is `passed` if every quantity passes, `insufficient_data`
 if every quantity lacks data, and `failed` in all other cases.
 
-**Tier decision.** A claim becomes `validated` only if the evidence rung is
-`paired_study`, the pre-registration is signed and pinned, no prerequisite is open,
-every gate passed and nothing limits the evidence. A limit is held-out data that
-was read before under another seal (the reading is then exploratory), or a planned
-golfer and shaft pair that was not scored. The tolerance of a validated claim is
-the accuracy gate threshold. Otherwise the claim stays `experimental` and the
-scorecard lists the reasons.
+**Tier decision.** A claim can become `validated` only if the evidence rung is
+`paired_study`, the pre-registration is signed and pinned, no prerequisite is open
+and nothing limits the evidence. A limit on every claim is held-out data that was
+read before, under another seal or with other content (the reading is then
+exploratory). A limit on one
+quantity is a planned golfer and shaft pair without a scored unit for it. The
+registered promotion rule says what one failure costs:
+
+- `all_quantities` (the draft): every scored quantity passed and none has a limit.
+- `each_quantity`: each quantity that passed without a limit is promoted, and the
+  others stay `experimental`. It is accepted only with the confidence divided over
+  the quantities. Without that division, at least one of seven quantities that are
+  each no better than `no_change` passes in 16.1 % of simulated studies; with it, in
+  2.4 %.
+
+The tolerance of a validated claim is the accuracy gate threshold. Otherwise the
+claim stays `experimental` and the scorecard lists the reasons.
 
 **Trust rule.** Nothing that can relax a gate or unlock promotion is taken as a
 bare caller assertion. The scorecard derives it from records it can verify, or
-checks it against a digest that the pre-registration pins. Promotion builds the
-scorecard from those inputs; a scorecard read from a file cannot promote. A receipt
-is promoted only if it is not blocked, its intervention was scored, and its plant,
-population and quantities match.
+checks it against a digest that the pre-registration pins. `promote_receipt` builds
+the scorecard again from those inputs; a scorecard read from a file cannot promote.
+A receipt is promoted only if it is one of the receipts that were scored, it is not
+blocked, and its plant, population and quantities match.
+
+### Power of the Paired-Study Gates
+
+A correct model does not always pass. The table gives the share of simulated studies
+in which a perfect model passes every gate of one quantity. $\kappa$ is the true
+change in standard deviations of one measured change, the same on both held-out
+shafts. The regression baseline is given no information, so real studies can only
+pass less often. "Divided" is the draft's confidence, divided over seven quantities.
+
+| Confidence | Repeat Blocks | $\kappa = 2$ | $\kappa = 2.5$ | $\kappa = 3$ | $\kappa = 4$ | $\kappa$ for 80 % | $\kappa$ for 95 % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Divided | 12 | 51.4 % | 84.4 % | 95.6 % | 97.8 % | 2.45 | 2.95 |
+| Divided | 24 | 51.7 % | 85.2 % | 96.9 % | 99.1 % | 2.45 | 2.9 |
+| Not Divided | 12 | 89.0 % | 96.9 % | 97.7 % | 97.8 % | 1.85 | 2.3 |
+| Not Divided | 24 | 90.0 % | 98.2 % | 99.1 % | 99.1 % | 1.8 | 2.2 |
+
+: Pass Rates of a Perfect Model on One Quantity {#tbl-prediction-power}
+
+The noise estimate, not the change, limits the pass rate: at $\kappa = 8$ it is 97.8 %
+with 12 repeat blocks, 99.1 % with 24, 99.4 % with 30 and 99.5 % with 36. If seven
+independent quantities must all pass, 80 % needs $\kappa$ of 3.2 (divided) or 2.55
+(not divided) with 12 blocks, and 3.05 or 2.35 with 24. No change reaches 95 % with
+12 or 24 blocks; with 30 it needs 3.65 or 2.9. A quantity whose true change is near
+zero cannot pass, and under `all_quantities` it stops every claim.
+
+What the gates do not catch:
+
+- **Each shaft is not judged alone.** With true changes of 4 and 1 noise standard
+  deviations on the two shafts, a model that predicts 4 and -1 passed 50.9 % of
+  studies.
+- **Narrow intervals.** Predictive intervals at 0.5, 0.7 and 0.8 of the right width
+  passed the coverage gate in 41.5, 81.6 and 90.9 % of studies.
+- **Some overprediction.** At $\kappa = 1.5$ a model that predicts 1.25 times the
+  true change passed more often (19.1 %) than a perfect one (12.9 %), with the
+  divided confidence and 12 repeat blocks.
 
 ## Evidence Rungs
 
@@ -336,15 +438,27 @@ population and quantities match.
 
 Only the paired study can promote a claim. The committed pre-registration
 (`src/config/prediction_validation_preregistration.json`) registers rules for the
-synthetic, open-data and paired-study rungs, and none for the bench rung.
+synthetic, open-data and paired-study rungs, and none for the bench rung. Besides the
+sample sizes it registers, as proposals, the promotion rule `all_quantities`, the
+derived comparison `doubled_prediction`, the test family
+`bonferroni_across_quantities`, noise from null changes inside repeat blocks with at
+least 12 degrees of freedom, and Student $t$ predictive intervals.
 
 **Pre-registration and pin.** The document fixes the scored quantities, interval
 level, baselines, split rule, threshold rule, gates, exclusions, per-rung sample
 sizes and the smallest accepted paired study. Its digest covers everything except
 the sign-off block. A signed document must pin that digest, so any later edit
 invalidates the signature. It is currently an unsigned draft whose values are
-proposals. Only the repository owner may sign it, and a signer named as an agent or
-a bot is refused. A name in a file cannot prove who typed it.
+proposals. Only the repository owner may sign it. The signer check refuses names of
+agents, bots, vendors, products and models, names that mix alphabets, and a signing
+date in the future. A name in a file cannot prove who typed it.
+
+The owner decides at signing, among other values: the promotion rule together with
+the test family (three of the four combinations are accepted), 12 or 24 degrees of
+freedom, which quantities to register, whether the accepted range of about 0.67 to 2
+times the true change is good enough, whether it is acceptable that no shaft is
+judged alone, and whether the coverage gate is enough. See Power of the Paired-Study
+Gates.
 
 | Rung | Minimum Units | Minimum Clusters | Cluster |
 | --- | --- | --- | --- |
@@ -354,8 +468,9 @@ a bot is refused. A name in a file cannot prove who typed it.
 
 : Registered Sample Sizes (Draft) {#tbl-prediction-minimums}
 
-The paired study also needs at least 12 same-shaft repeat blocks and 10 scored
-shots per shaft visit.
+The paired study also needs at least 12 degrees of freedom of its noise, one from
+each usable repeat block, and 10 scored shots per shaft visit. A repeat block is a
+calibration block that visits the reference shaft twice.
 
 **Splits.** `split.py` orders unit ids by the SHA-256 of seed and id, and holds
 out the first $\lceil f n \rceil$ within each subject (`within_subject`) or over
@@ -379,32 +494,67 @@ needs subjects as clusters, which the draft paired rung does not register.
 signed pre-registration. The physical procedure is in the protocol, and the
 commands are in the runbook (see References).
 
-1. `seal_predictions` calibrates each golfer from the calibration shots, predicts
-   every planned held-out target and writes a seal before any held-out value is
-   read.
-2. `score_study` verifies the seal, reads the held-out data, writes the unblinding
-   log and builds the scorecard. A second reading under another seal, or with
-   changed data, is exploratory and cannot promote.
+1. `seal_predictions` refuses an unsigned document. It seals nothing, and returns the
+   reasons, while a finding on the plant's path is open or the ledger refuses the
+   plant. It checks the condition of every shaft against its bench record, calibrates
+   each golfer from the calibration shots and predicts every planned held-out target
+   before any held-out value is read.
+2. `score_study` checks the seal and the unblinding log, writes an opening to the
+   log, and only then calls the loader of the held-out data. It logs the reading and
+   builds the scorecard.
 
-A scored unit is, for one golfer, held-out shaft and block, the mean on the
-held-out shaft minus the mean on the reference shaft, each over the first valid
-shots up to the planned count. Only quantities the instrument observes directly are
-fitted or scored. The repeatability $\sigma_q$ comes from the calibration blocks on
-the reference shaft: the spread of block means within a golfer and epoch, expressed
-per shot, and pooled with the within-block spread when that is larger. Calibration
-weights are pooled from the residual shots, so each quantity needs 30 pooled degrees
-of freedom. A failed fit gives blocked receipts, which lowers the yield; if every
-fit fails nothing is sealed, and if every pair is excluded the verdict is
-`blocked`. Excluded pairs are published with their reason codes.
+**Seal.** The seal pins the study, the digests of the plan, the pre-registration, the
+software-rung self-check, the data manifest, the calibration shots, the conditions,
+the settings and every receipt, the plant identity, the software versions, the
+regression baselines and the unblinding log as it stood at sealing, if there was one.
+The data manifest lists
+the digests of the raw exports, because the study plan is signed before any shot is
+taken. When the seal is checked, the predictions are computed again: computed numbers
+must agree within $10^{-4}$ of the width of the sealed predictive interval, and
+everything else exactly. The scored numbers are the sealed ones.
 
-The seal pins the digest of a data manifest that lists the digests of the raw
-exports, because the study plan is signed before any shot is taken.
+**Bench checks.** Club length and shaft mass must agree with the bench record within
+its matching tolerances, and the stiffness within $1.05^2 - 1$, the frequency
+tolerance squared. For a plant without a catalogue club only the stiffness ratio to
+the reference shaft is checked. Head mass and loft are not checked, and a condition
+parameter without a rule stops the seal.
 
-This driver has been run only on forged provenance drawn from the manufactured
-plant. In 300 simulated studies, a correct plant passed 293 and a golfer who adapts
-failed all 300. It cannot detect records that were invented consistently, data
-opened outside the tool, or a deleted unblinding log when no earlier reading is
-named.
+**Unblinding log.** The log holds openings and readings. A retry after a failed load,
+under the same seal, stays confirmatory, and the report counts the loads that failed.
+A reading is exploratory, and cannot promote, if it shares the study identifier, the
+data manifest or a raw export with an earlier opening under another seal, or if the
+same study's data was read before with other content. A seal made after a reading
+names the log, so scoring is refused if that log was removed or replaced.
+
+**Units and exclusions.** A scored unit is, for one golfer, held-out shaft and block,
+the mean on the held-out shaft minus the mean on the reference shaft, each over the
+first valid shots up to the planned count. Only quantities the instrument observes
+directly are fitted or scored. Exclusions come only from the signed plan, the receipts
+and the sealed data manifest, which may name relocated visits and ambiguous shots. A
+held-out record with an undeclared epoch or instrument, or a duplicate, is an error
+and not an exclusion. A failed fit gives blocked receipts, which lowers the yield; if
+every fit fails nothing is sealed, and if every pair is excluded the verdict is
+`blocked`. Excluded pairs are published with their reason codes. Calibration weights
+are pooled from the residual shots, so each quantity needs 30 pooled degrees of
+freedom.
+
+**Noise.** A repeat block gives one null change per quantity: the mean of the second
+visit to the reference shaft minus the mean of the first, formed like a scored change
+and subject to the same comparability rules. Its true value is zero, so its mean is
+not estimated. Over the $R$ usable blocks of all golfers, with $D_{qr}$ the null change
+of quantity $q$ and $a_r$, $b_r$ the shots of the two visits,
+
+$$\sigma_q^2 = \frac{1}{R} \sum_{r=1}^{R}
+\frac{D_{qr}^2}{1/a_r + 1/b_r}, \qquad \nu_q = R.$$
+
+What the shots of a block share cancels, as it does in a scored change, and drift
+inside a block counts as noise. The report also gives the ratio of a between-block
+estimate to this one, as a diagnostic that no gate uses.
+
+This driver has been run only on forged provenance drawn from the manufactured plant,
+with a test ledger. No plant can be sealed for a physical study today: the
+manufactured plant is refused on the paired-study rung for good, and the grip-driven
+shaft chain is blocked by the open finding `UD-L-19`.
 
 ## Open-Data Rung
 
@@ -414,7 +564,12 @@ benchmarks the two baselines and never promotes a claim; the model scorecard is
 swing, a held-out swing whose content digest equals that of a calibration swing,
 and a record whose rights status or source file is not in the manifest. Neither
 held-out loader runs for an unsigned, wrongly pinned or prerequisite-blocked run,
-and the outcome loader is given the prediction seal. The published noise floor
+and the outcome loader is given the prediction seal. A run names an existing run
+directory, and each reading of held-out outcomes is logged there in
+`open-data-reading-log.json` before the outcome source is called. The result carries
+the digest of its exclusions and the earlier readings of other data, exclusions or
+seals, and is then exploratory. Deleting the log, or using another directory, hides
+them. The published noise floor
 includes real swing-to-swing variation, so a regression can fall below it, and the
 report says so. Nothing has been run on real data, and the HDF5 layout used by the
 test fixtures is an assumption.
@@ -476,12 +631,19 @@ Software verification only, in `tests/unit/prediction_validation/`:
   difference a number of times inside the exact 99.9 % binomial range for a 90 %
   interval (339 to 378). The negative control, a plant whose golfer adapts,
   must fail: fewer than 60 % of club-speed results fall inside the interval.
-  Calibrations with 1 to 5 shots at one condition are all refused.
+  Calibrations with 1, 2, 3, 5, 6, 8 and 11 shots at one condition are all refused by
+  the design check; 12 shots are accepted.
 - `test_synthetic_validation.py`: a fixed-hand truth passes every gate and still
   supports no claim; an adapting truth fails; a study without a real effect fails
   `beats_no_change`.
-- `test_paired_study.py` and the sealing and study-plan tests: the two-phase driver
-  on forged provenance.
+- `test_paired_study.py`, `test_study_wiring.py`, `test_study_inputs.py`,
+  `test_study_integrity.py` and the sealing and study-plan tests: the two-phase driver
+  and its evidence checks on forged provenance.
+- `test_calibration_design.py` and, marked slow,
+  `test_documented_calibration_evidence.py`: the design check and the calibration
+  numbers above.
+- `test_documented_magnitude_and_noise_evidence.py` (slow): the error rates and power
+  of the magnitude and noise gates.
 - `test_gate_statistics.py`: error rates of the baseline test and coverage band.
 - `test_scoring.py`, `test_scorecard.py`, `test_baselines.py`,
   `test_calibration.py`, `test_prediction.py`, `test_preregistration.py`,
@@ -510,13 +672,26 @@ has been scored.
 - The open-data rung has no club tracking, so no physics plant can be driven
   there.
 - The linearity tolerance has been derived on the manufactured plant only.
+- With pooled noise the calibration design check can accept a design near its
+  tolerance for some studies only (see Coverage Evidence).
+- No plant can be sealed for a physical study today (see Paired-Study Scoring).
 - The gates have the limits stated under Error rates of the gates in Scoring.
 - The within-cluster correlation of the coverage band is registered or follows from
   shot counts; it is not estimated from the scored units.
 - The draft does not yet pin a split plan for the paired study. Paired scoring stays
   blocked until the owner enters its digest and signs, and signs a study plan.
 - The scorecard checks that records agree with each other and with the registered
-  rules. It cannot detect records that were invented consistently.
+  rules. It cannot detect the following:
+  - records that were invented consistently with each other;
+  - a deleted unblinding log with a new seal, a study sealed again in a new
+    directory, or held-out files opened outside the software;
+  - a plant that misstates its own stages;
+  - wrong head mass or loft in the conditions;
+  - for a plant other than the shaft chain, a wrong absolute stiffness, because only
+    the ratio to the reference shaft is checked;
+  - the spacing of the two reference visits of a repeat block, which the runbook asks
+    for and the software does not check;
+  - a seal built by hand, which skips the bench-record check.
 
 ## Units and Symbols
 
@@ -534,6 +709,9 @@ has been scored.
 | $L$ | Interval level | Dimensionless |
 | $N$ | Parameter draws | Count |
 | $d_i$ | Squared-error reduction | Squared unit of $q$ |
+| $D_{qr}$ | Null change of repeat block $r$ | Unit of $q$ |
+| $R$ | Usable repeat blocks | Count |
+| $\kappa$ | True change over the standard deviation of a measured change | Dimensionless |
 | $k$ | Clusters; also the accuracy multiplier in the `accuracy` gate | Count; dimensionless |
 | $\rho$ | Within-cluster correlation | Dimensionless |
 | $\lambda$ | Ridge penalty | Dimensionless |
@@ -553,6 +731,14 @@ ud-sim predict preregistration status
 # Recompute the gate error rates quoted under Scoring.
 python3 -m pytest tests/unit/prediction_validation/test_documented_gate_evidence.py \
   -m slow -q
+# Recompute Power of the Paired-Study Gates and the interval coverage at 12 and 24
+# degrees of freedom.
+python3 -m pytest \
+  tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py \
+  -m slow -q
+# Recompute Coverage Evidence for the Calibration Rules.
+python3 -m pytest -m slow -n 4 --no-cov \
+  tests/unit/prediction_validation/test_documented_calibration_evidence.py
 ```
 
 ## References

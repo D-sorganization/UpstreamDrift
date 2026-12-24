@@ -36,7 +36,8 @@ targets equipment changes, such as a shaft swap.
    are never scored.
 2. Thresholds, metrics, data split and exclusions are hash-pinned before held-out
    data is read. Calibration and held-out data never mix.
-3. A prediction must beat two baselines on the same held-out units.
+3. A prediction must beat two baselines, and twice its own predicted change, on
+   the same held-out units.
 4. Every receipt declares its adaptation assumption. Version 1 admits only
    `fixed_hand_motion`; any other value yields `blocked`.
 5. Unmet prerequisites yield `blocked` and no numbers. A failed gate is published
@@ -45,8 +46,9 @@ targets equipment changes, such as a shaft swap.
    import time.
 7. Cross-engine agreement is verification and can never promote a tier.
 8. Only the paired-study rung can make a claim eligible for `validated`, and
-   only with a signed pre-registration, resolved prerequisites and every gate
-   passed.
+   only with a signed pre-registration, resolved prerequisites, evidence that was
+   not read before, and every gate passed that the registered promotion rule asks
+   for: those of all scored quantities, or those of the promoted quantity.
 
 Nothing in this work may invent a measurement, sign the pre-registration, or
 state that a physical validation happened.
@@ -179,6 +181,35 @@ blocks it.
 The Board proposal numbered the work packages MPL-0 to MPL-15. The repository
 numbers them MPL-1 to MPL-16, with ledger keys M1 to M16, because the
 readiness-ledger key grammar does not allow zero.
+
+## Addendum of 2026-12-24: Changes After the Third Review
+
+The decision stands. The third review changed how it is carried out; chapter 71
+gives the calculations.
+
+- **Sealed regression baseline.** On the paired-study rung, the kinematic
+  regression is centred per golfer and shaft, sealed before unblinding and computed
+  again when the seal is checked. No caller states its change.
+- **Noise from null changes.** Noise comes from repeat blocks with two visits to
+  the reference shaft, and predictive intervals use Student t with the degrees of
+  freedom of that estimate.
+- **Doubled-prediction comparison.** Beating no change alone accepted a model that
+  predicts a small part of the true change.
+- **Promotion rule.** The pre-registration states whether all quantities must pass
+  or each is promoted alone. The second is refused without the confidence divided
+  over the quantities.
+- **Evidence behind a score.** The scorecard derives predictions, exclusions, the
+  reading and the units from the study evidence. An opening is logged before the
+  held-out loader runs.
+- **Tolerance.** A repeated prediction may differ from the sealed one by $10^{-4}$
+  of the width of its predictive interval.
+- **Findings by stage.** The ledger lists findings by plant id and stage model id,
+  so a plant's own declaration can add findings and never remove one.
+- **Design check.** It now runs once, at the centre and corners of the middle half
+  of the bounds, and there is no check at the fit. This replaces the wording about
+  the first linearity check under Calibration.
+- **Signer.** Vendor, product and model names, mixed alphabets and future dates are
+  refused as well.
 
 ## Alternatives Considered
 

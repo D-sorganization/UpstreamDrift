@@ -90,7 +90,8 @@
       ],
       "tests": [
         "tests/unit/prediction_validation/test_prerequisites.py",
-        "tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py"
+        "tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py",
+        "tests/unit/prediction_validation/test_prediction_rules.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -150,7 +151,9 @@
         "tests/unit/prediction_validation/test_synthetic_study.py",
         "tests/unit/prediction_validation/test_calibration.py",
         "tests/unit/prediction_validation/test_prediction_coverage.py",
-        "tests/unit/prediction_validation/test_synthetic_validation.py"
+        "tests/unit/prediction_validation/test_synthetic_validation.py",
+        "tests/unit/prediction_validation/test_calibration_design.py",
+        "tests/unit/prediction_validation/test_documented_calibration_evidence.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -238,14 +241,21 @@
         "src/shared/python/prediction_validation/report.py",
         "src/shared/python/prediction_validation/open_data/rung2.py",
         "src/shared/python/prediction_validation/open_data/rung2_report.py",
-        "schemas/prediction-scorecard-v1.json"
+        "schemas/prediction-scorecard-v1.json",
+        "src/shared/python/prediction_validation/scorecard_gates.py",
+        "src/shared/python/prediction_validation/scoring_records.py",
+        "src/shared/python/prediction_validation/open_data/reading_log.py"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_scoring.py",
         "tests/unit/prediction_validation/test_scorecard.py",
         "tests/unit/prediction_validation/test_gate_statistics.py",
         "tests/unit/prediction_validation/test_report.py",
-        "tests/unit/prediction_validation/open_data/test_rung2.py"
+        "tests/unit/prediction_validation/open_data/test_rung2.py",
+        "tests/unit/prediction_validation/test_documented_gate_evidence.py",
+        "tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py",
+        "tests/unit/prediction_validation/test_magnitude_comparison.py",
+        "tests/unit/prediction_validation/open_data/test_reading_log.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -289,7 +299,8 @@
         "schemas/prediction-study-plan-v1.json",
         "docs/prediction_validation/paired_shaft_study_protocol.md",
         "docs/development/planning/DV-17187.md",
-        "docs/development/planning/source-17187.json"
+        "docs/development/planning/source-17187.json",
+        "docs/prediction_validation/paired_study_runbook.md"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_study_design.py",
@@ -315,13 +326,22 @@
         "src/shared/python/prediction_validation/sealing.py",
         "src/shared/python/prediction_validation/comparability.py",
         "src/shared/python/prediction_validation/repeat_blocks.py",
-        "src/shared/python/prediction_validation/study_report.py"
+        "src/shared/python/prediction_validation/study_report.py",
+        "src/shared/python/prediction_validation/study_evidence.py",
+        "src/shared/python/prediction_validation/study_predictions.py",
+        "src/shared/python/prediction_validation/study_baseline.py",
+        "src/shared/python/prediction_validation/study_noise.py",
+        "src/shared/python/prediction_validation/bench_conditions.py"
       ],
       "tests": [
         "tests/unit/prediction_validation/test_paired_study.py",
         "tests/unit/prediction_validation/test_sealing.py",
         "tests/unit/prediction_validation/test_comparability.py",
-        "tests/unit/prediction_validation/test_repeat_blocks.py"
+        "tests/unit/prediction_validation/test_repeat_blocks.py",
+        "tests/unit/prediction_validation/test_study_integrity.py",
+        "tests/unit/prediction_validation/test_study_wiring.py",
+        "tests/unit/prediction_validation/test_study_inputs.py",
+        "tests/unit/prediction_validation/test_null_change_noise.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
@@ -341,11 +361,14 @@
         "src/api/routes/prediction.py",
         "src/sim_run/agent_capabilities.py",
         "src/sim_run/agent_capability_tools.py",
-        "src/sim_run/cli.py"
+        "src/sim_run/cli.py",
+        "src/sim_run/predict_study_command.py",
+        "src/sim_run/predict_study_inputs.py"
       ],
       "tests": [
         "tests/unit/sim_run/test_predict_command.py",
-        "tests/unit/api/test_routes_prediction.py"
+        "tests/unit/api/test_routes_prediction.py",
+        "tests/unit/sim_run/test_predict_study_command.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",

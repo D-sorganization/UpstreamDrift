@@ -9,8 +9,8 @@ progress is tracked in the
 ## What It Is
 
 A way to write down a prediction about an equipment change before the outcome is
-measured, and to score it afterwards against held-out measurements and two simple
-baselines. It has three records: an intervention spec (what changes), a
+measured, and to score it afterwards against held-out measurements, two simple
+baselines and twice the model's own prediction. It has three records: an intervention spec (what changes), a
 prediction receipt (what is predicted) and a scorecard (how it compared).
 
 ## What It Is Not
@@ -37,9 +37,9 @@ for every option.
 | `ud-sim predict preregistration sign`   | Write a signed copy (repository owner only)                              |
 | `ud-sim predict study`                  | Run the paired shaft study from files; see the runbook                   |
 
-The `study` commands (`plan-status`, `plan-sign`, `seal`, `score`) run on the
-command line only; the [paired study runbook](paired_study_runbook.md) gives
-their order and inputs.
+The `study` commands run on the command line only; the
+[paired study runbook](paired_study_runbook.md) lists them with their order and
+inputs.
 
 Save this as `intervention.json`:
 
@@ -185,9 +185,10 @@ Read it in this order.
 2. **Verdict.** `passed`, `failed`, `insufficient_data` or `blocked`.
 3. **Gates per quantity.** Enough units and clusters, and enough of the planned
    targets scored; error no larger than the registered multiple of the noise
-   floor; better than both baselines with the lower Student-t limit above zero;
-   interval coverage inside its band; intervals not much wider than shot noise
-   requires. The chapter defines each gate.
+   floor; better than both baselines and better than the doubled prediction, each
+   with the lower Student-t limit above zero; interval coverage inside its band;
+   intervals not much wider than shot noise requires. The chapter defines each
+   gate.
 4. **Metrics.** Error, bias, sign agreement (reported, not a gate) and skill.
 5. **Tier decision.** The reasons a claim stays `experimental`.
 
@@ -203,8 +204,10 @@ quantities and regression features the synthetic study does not exercise.
 | Bench        | Shaft properties, not golfer outcomes                                          |
 | Paired Study | The only rung that can promote a claim to `validated`, for the golfer studied  |
 
-Promotion also needs a signed pre-registration, resolved prerequisites and every
-gate passed.
+Promotion also needs a signed pre-registration, resolved prerequisites and
+evidence that was not read before. The registered promotion rule says which gates
+must pass: under `all_quantities`, every gate of every scored quantity; under
+`each_quantity`, every gate of the quantity that is promoted.
 
 ## What Only the Owner Can Do
 
@@ -215,17 +218,74 @@ Its values are proposals. No agent may sign it.
 **Check before signing:**
 
 1. The scored quantities: club speed, ball speed, launch angle, back spin, carry
-   distance, face angle and launch direction. All seven must pass. A quantity that
-   your instrument derives instead of observing (often carry) is never scored, so
-   promotion is impossible unless you remove it before signing.
+   distance, face angle and launch direction. Under the draft's promotion rule all
+   seven must pass. A quantity that your instrument derives instead of observing
+   (often carry) is never scored, so promotion is then impossible unless you remove
+   it before signing.
 2. The interval level, baselines, ridge penalty and regression features.
-3. The threshold rule and the gates.
+3. The threshold rule and the gates, with the derived comparison
+   `doubled_prediction`.
 4. The minimum units and clusters for each rung, and the paired study minimums
-   (12 same-shaft repeat blocks, 10 scored shots per shaft visit).
+   (12 degrees of freedom of the noise from repeat blocks, 10 scored shots per shaft
+   visit). A repeat block is a calibration block with two visits to the reference
+   shaft.
 5. The split rules. The paired study holds out whole shafts, and its
    `split_digest` is empty: compute it with `paired_split(golfers,
 shafts).split_digest` and enter it before signing.
 6. The five exclusion rules.
+
+### Decisions to Take at Signing
+
+Every value below is a proposal in an unsigned draft.
+
+| Decision                             | Draft Value                                             | What to Weigh                                                             |
+| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Promotion rule and test family       | `all_quantities` with `bonferroni_across_quantities`    | Three combinations are accepted; see below                                |
+| Degrees of freedom of the noise      | At least 12                                             | 24 raises the highest pass rate, and needs twice the repeat blocks        |
+| Quantities to register               | The seven above                                         | A quantity whose true change is near zero cannot pass                     |
+| Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one |
+| No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                |
+| Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                  |
+
+**Promotion rule and test family.** `all_quantities` with
+`bonferroni_across_quantities` (the draft) divides the confidence over the seven
+quantities and needs all of them. `all_quantities` with `per_quantity` does not
+divide, and is more powerful. `each_quantity` with `bonferroni_across_quantities`
+promotes single quantities, so a claim can stand although other quantities failed.
+`each_quantity` with `per_quantity` is refused: at least one of seven quantities
+that are each no better than no change would then pass in 16.1 % of simulated
+studies, against 2.4 % with the division.
+
+**A correct model does not always pass.** κ is the true change in standard
+deviations of one measured change. These are simulated studies of a perfect model
+on one quantity, against a regression baseline that knows nothing, so real studies
+can only pass less often.
+
+| Test Family and Repeat Blocks | κ = 2  | κ = 2.5 | κ = 3  | κ = 4  |
+| ----------------------------- | ------ | ------- | ------ | ------ |
+| Divided, 12                   | 51.4 % | 84.4 %  | 95.6 % | 97.8 % |
+| Divided, 24                   | 51.7 % | 85.2 %  | 96.9 % | 99.1 % |
+| Not Divided, 12               | 89.0 % | 96.9 %  | 97.7 % | 97.8 % |
+| Not Divided, 24               | 90.0 % | 98.2 %  | 99.1 % | 99.1 % |
+
+If seven independent quantities must all pass, 80 % of studies pass only from κ of
+3.2 (divided) or 2.55 (not divided) with 12 repeat blocks, and 3.05 or 2.35 with 24. No change reaches 95 % with 12 or 24.
+
+**Range and shafts.** At κ = 1.5, with the draft's test and 12 repeat blocks, a
+model that predicts 1.25 times the true change passed 19.1 % of studies and a
+perfect one 12.9 %. With true changes of 4 and 1 on the two held-out shafts, a
+model that predicts 4 and -1 passed 50.9 %.
+
+**Coverage gate.** Predictive intervals at 0.5, 0.7 and 0.8 of the right width
+passed it in 41.5, 81.6 and 90.9 % of studies.
+
+The chapter gives the full tables. Recompute these numbers with:
+
+```bash
+python3 -m pytest \
+  tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py \
+  -m slow
+```
 
 For a paired study you also sign a study plan, which fixes the shafts, blocks,
 shot counts, instruments and bench records and must carry the body digest of the
@@ -245,9 +305,13 @@ source must then be the committed document too. `--path` reads another
 document, for a copy only.
 
 **After signing:** the document pins its own digest. Any edit other than to the
-sign-off block makes loading fail until it is signed again. A signer named as an
-agent or a bot is refused. Scoring of non-synthetic data becomes possible;
-signing alone promotes nothing.
+sign-off block makes loading fail until it is signed again. Scoring of
+non-synthetic data becomes possible; signing alone promotes nothing.
+
+The signer check refuses names of agents, bots, vendors, products and models, also
+with digits, run together, spaced out or with zero-width characters, and names that
+mix alphabets. It refuses a signing date in the future. "Claude" and "Jules" are
+refused even as given names, so such a person signs with an initial or a login.
 
 ## Getting the Open Dataset
 
@@ -277,6 +341,11 @@ render the result with `render_rung2_markdown` (`open_data/rung2_report.py`).
 - Supply the dataset manifest and a `stream_content_digest` for every swing.
 - Supply held-out features and held-out outcomes as functions. They are called
   only for a run that is allowed to read held-out data.
+- Name an existing `run_directory`. Each reading of held-out outcomes is logged
+  there in `open-data-reading-log.json` before the outcome function is called. A
+  result whose log holds an earlier reading of another dataset manifest, exclusion
+  list or seal is exploratory. Keep one run directory: deleting the log or using
+  another directory hides the earlier readings.
 
 The model scorecard is always `blocked`: the dataset has no club tracking and no
 equipment change. What remains is a comparison of the two baselines, which
@@ -290,6 +359,30 @@ run refuses.
 - [Paired shaft study protocol](paired_shaft_study_protocol.md), the
   [runbook](paired_study_runbook.md) and the deferred record
   [DV-17187](../development/planning/DV-17187.md).
+
+## Limits Today
+
+**No plant can be sealed for a physical study.** The manufactured plant is test
+equipment and the readiness ledger refuses it on the paired-study rung for good.
+The grip-driven shaft chain is blocked while finding `UD-L-19` is open.
+
+The software cannot detect:
+
+- records that were invented consistently with each other;
+- a deleted unblinding log with a new seal, a study sealed again in a new
+  directory, or held-out files opened outside the software;
+- a plant that misstates its own stages;
+- wrong head mass or loft in the conditions;
+- for a plant other than the shaft chain, a wrong absolute stiffness, because only
+  the ratio to the reference shaft is checked;
+- the spacing of the two reference visits of a repeat block, which the runbook asks
+  for;
+- a seal built by hand, which skips the bench-record check.
+
+With pooled noise, the calibration design check can accept a design near its
+tolerance for some studies only, and nothing outside the middle half of the declared
+bounds is checked. The chapter gives the measured coverage under
+"Coverage Evidence for the Calibration Rules".
 
 ## Outstanding Work
 
