@@ -29,16 +29,23 @@ def test_desktop_parity_without_gui_or_solver() -> None:
     expected = json.loads(
         (HERE / "fixtures/summary_display.json").read_text(encoding="utf-8")
     )
-    assert {DRIVER, "unavailable"} <= expected.keys()
+    assert {DRIVER, "unavailable", "approach_scoring_defaults"} <= expected.keys()
     for name, golden in expected.items():
-        report = _report(DRIVER if name == "unavailable" else name)
+        synthetic = name in {"unavailable", "approach_scoring_defaults"}
+        report = _report(DRIVER if synthetic else name)
         if name == "unavailable":
             report["course_scoring"] = {
                 "status": "unavailable",
                 "reason": "unsupported target geometry",
             }
+        elif name == "approach_scoring_defaults":
+            scoring = report.pop("course_scoring")
+            for key in ("status", "scenario"):
+                scoring.pop(key, None)
+            report["approach_scoring"] = scoring
         original = deepcopy(report)
         result = summary_display(report)
+        assert list(result.headers) == golden["headers"]
         assert [list(row) for row in result.rows] == golden["rows"]
         assert result.scoring == golden["scoring"]
         assert report == original
