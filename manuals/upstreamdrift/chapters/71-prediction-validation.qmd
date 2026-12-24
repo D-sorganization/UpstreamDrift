@@ -108,6 +108,13 @@ $(2^n + 1)(4n + 1)$ in all, which is 117 for three parameters. A plant may bound
 cost with `max_design_simulations`; only the leading points, the centre first, are
 then checked.
 
+A paired study registers limits on these two settings: the probes are at 2 standard
+deviations or more, and the tolerance is 0.25 or less. These are proposals of the
+draft and the defaults of the library
+(`test_study_ranges.py::test_the_documented_design_check_is_the_default_of_the_library`).
+Looser settings are refused when sealing and when scoring, and the study report states
+the values that were used.
+
 **Other refusals.** The calibration is also refused when the fit does not converge,
 the Jacobian is not finite or is rank deficient (singular values below $10^{-7}$ of
 the largest), a parameter lies on a bound, or there are not more residuals than
@@ -237,6 +244,37 @@ shots minus the mean prediction over the reference-shaft shots of the same block
 fit is sealed before the held-out data is read, and it is computed again from the
 calibration shots when the seal is checked.
 
+**Units of the kinematic features.** The pre-registration states the unit of every
+feature (`kinematic_regression.feature_units`; draft: the two lead-hand speeds in
+m/s, the pelvis-thorax separation in rad and the downswing duration in s). Study
+records state the unit of each feature, and the unit is part of their data digest.
+Records in another unit are refused by feature name; a held-out file refused for
+this counts as an opening and not as a completed reading. A fill-in shot file names
+the registered unit in its column names. The open-data rung refuses a registration
+whose units differ from those of its feature extraction. A stated unit does not show
+that the numbers are in it.
+
+**Range limit.** On the paired-study rung, the mean of each feature over each visit
+of a scored unit may lie at most `max_feature_distance` standard deviations (draft:
+8) from the mean of the golfer's calibration shots, both taken over all calibration
+shafts. Beyond that the regression was not fitted for such a swing, so the quantity
+is blocked, and the block, shaft and feature are named. Simulated studies with a
+feature that varies by about 1 % from shot to shot gave these results
+(`test_study_ranges.py::test_how_often_the_registered_distance_blocks_a_study`):
+
+- held-out values multiplied by 2.237 (miles per hour typed as metres per second),
+  or set to zero, blocked 10 of 10 studies;
+- none of 10 honest studies was blocked, whether as drawn, with shafts and blocks
+  that shift the swing at random (3 and 1 standard deviations of a shot), or with a
+  hand speed that follows the club speed;
+- values multiplied by 1.05 blocked none of 10 studies, so a small error of scale is
+  not found.
+
+How large a slip must be to be found depends on how much the feature varies. Zeros
+are found at a shot-to-shot variation of 12 % and not at 13 %, and the factor 2.237
+at 15 % and not at 16 %
+(`test_study_ranges.py::test_how_variable_a_feature_may_be_for_a_slip_to_be_found`).
+
 ## Scoring
 
 `scoring.py` and `scorecard.py` compare the model change $p_i$ with the measured
@@ -344,8 +382,16 @@ follow exactly from the binomial distribution and use no simulation. The sharpne
 gate exists for that case. It uses the median width, so it does not detect a minority
 of very wide intervals.
 
+**Blocked quantities.** On the paired-study rung a single quantity is blocked when
+fewer than the registered share of the planned repeat blocks gave a null change for
+it (see Paired-Study Scoring), or when a kinematic feature of a visit it needs is
+out of range (see Baselines). A blocked quantity has no number: no score, no
+interval and no noise. The other quantities are scored, the overall verdict is
+`failed`, and under `all_quantities` nothing is promoted. If every quantity is
+blocked, the scorecard is `blocked`.
+
 **Verdicts.** A quantity passes only if every gate passes. The scorecard is
-`blocked` (no quantities) if anything forbids scoring:
+`blocked` (no quantities) if every quantity is blocked or anything forbids scoring:
 
 - an unsigned pre-registration outside the synthetic rung, or an open prerequisite;
 - a split that is not the registered one, a split leak, a unit outside the held-out
@@ -362,8 +408,9 @@ of very wide intervals.
   shots, the exclusions, the reading and the units from them. Registered open-data
   identifiers are refused on this rung.
 
-Otherwise it is `passed` if every quantity passes, `insufficient_data`
-if every quantity lacks data, and `failed` in all other cases.
+Otherwise it is `failed` if a quantity is blocked, `passed` if every quantity
+passes, `insufficient_data` if every quantity lacks data, and `failed` in all other
+cases.
 
 **Tier decision.** A claim can become `validated` only if the evidence rung is
 `paired_study`, the pre-registration is signed and pinned, no prerequisite is open
@@ -390,6 +437,25 @@ the scorecard again from those inputs; a scorecard read from a file cannot promo
 A receipt is promoted only if it is one of the receipts that were scored, it is not
 blocked, and its plant, population and quantities match.
 
+**Records are rebuilt before they are used.** `seal_predictions`, `score_study`,
+`predict_targets`, `build_scorecard`, `promote_receipt` and the renderers accept only
+the library's own record types, write each record as JSON text and read that text
+back (`canonical.py`). An object altered in the running process therefore does not
+change a result. Altered code still can: whoever runs code in the process can replace
+the check, so a tier is only as good as the process that computed it.
+
+**A document proves nothing.** A scorecard or receipt file that was edited by hand and
+is consistent in itself still loads, and renders as `validated`. Every rendered
+scorecard says under Tier Decision that it restates a file. A paired-study claim is
+checked with `ud-sim predict study verify`, which computes the scorecard again from
+the study files.
+
+**Ledger.** The seal and the scorecard of a physical study name a digest of the
+readiness ledger's plant rules: which findings lie on which plant and stage model,
+and which plants are refused. Scoring a seal under other rules is refused, and the
+report prints the digest. The digest does not cover whether a finding is open or
+resolved, so it does not show that an edited ledger marked one resolved.
+
 ### Power of the Paired-Study Gates
 
 A correct model does not always pass. The table gives the share of simulated studies
@@ -397,6 +463,8 @@ in which a perfect model passes every gate of one quantity. $\kappa$ is the true
 change in standard deviations of one measured change, the same on both held-out
 shafts. The regression baseline is given no information, so real studies can only
 pass less often. "Divided" is the draft's confidence, divided over seven quantities.
+The figures of this section hold for seven registered quantities: the coverage band
+depends on their number, because together they share one confidence.
 
 | Confidence | Repeat Blocks | $\kappa = 2$ | $\kappa = 2.5$ | $\kappa = 3$ | $\kappa = 4$ | $\kappa$ for 80 % | $\kappa$ for 95 % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -414,6 +482,24 @@ independent quantities must all pass, 80 % needs $\kappa$ of 3.2 (divided) or 2.
 12 or 24 blocks; with 30 it needs 3.65 or 2.9. A quantity whose true change is near
 zero cannot pass, and under `all_quantities` it stops every claim.
 
+All seven quantities pass, if they are independent, in the following shares of
+simulated studies with 12 repeat blocks
+(`test_documented_magnitude_and_noise_evidence.py::test_the_chance_that_all_seven_quantities_pass`):
+
+| Confidence | $\kappa = 1$ | $\kappa = 1.5$ | $\kappa = 2$ | $\kappa = 2.5$ | $\kappa = 3$ | $\kappa = 4$ |
+| --- | --- | --- | --- | --- | --- | --- |
+| Divided | 0 % | 0 % | 0.9 % | 30.4 % | 73.2 % | 85.3 % |
+| Not Divided | 0 % | 1.7 % | 44.2 % | 80.1 % | 85.1 % | 85.4 % |
+
+: Pass Rates of a Perfect Model on All Seven Quantities {#tbl-prediction-power-all}
+
+However large the change, the same test gives at most 85.4 % with 12 repeat blocks
+and 94.1 % with 24.
+
+The most that one quantity of a perfect model can pass with 12 repeat blocks is
+97.8 % if seven quantities are registered, 96.3 % if four are and 93.8 % if one is
+(`test_documented_magnitude_and_noise_evidence.py::test_fewer_registered_quantities_lower_the_ceiling_of_each`).
+
 What the gates do not catch:
 
 - **Each shaft is not judged alone.** With true changes of 4 and 1 noise standard
@@ -424,6 +510,16 @@ What the gates do not catch:
 - **Some overprediction.** At $\kappa = 1.5$ a model that predicts 1.25 times the
   true change passed more often (19.1 %) than a perfect one (12.9 %), with the
   divided confidence and 12 repeat blocks.
+- **A choice among repeat blocks.** The registered yield of repeat blocks (0.8)
+  limits, and does not stop, exclusions chosen with the calibration values in view.
+  Keeping only the noisiest 12 of 15 planned repeat blocks makes the noise 1.11 times
+  too large (root mean square). A model that is off by 1.5 standard deviations of a
+  measured change on both shafts then passes the accuracy and coverage gates in
+  56.3 % of simulated studies instead of 36.3 %; with 29 of 36 blocks it is 50.5 %
+  instead of 29.5 %
+  (`test_documented_magnitude_and_noise_evidence.py::test_what_leaving_out_calm_repeat_blocks_can_do`).
+  The comparisons with the baselines and the doubled prediction do not use this
+  noise.
 
 ## Evidence Rungs
 
@@ -449,16 +545,23 @@ level, baselines, split rule, threshold rule, gates, exclusions, per-rung sample
 sizes and the smallest accepted paired study. Its digest covers everything except
 the sign-off block. A signed document must pin that digest, so any later edit
 invalidates the signature. It is currently an unsigned draft whose values are
-proposals. Only the repository owner may sign it. The signer check refuses names of
-agents, bots, vendors, products and models, names that mix alphabets, and a signing
-date in the future. A name in a file cannot prove who typed it.
+proposals. Only the repository owner may sign it, with a full name in plain Latin
+letters, without a title. The signer check refuses a name that is not two or more
+words of letters, uses any letter other than a plain Latin one, contains a word
+naming software, a role or an AI vendor, product or model, or is a placeholder; it
+also refuses a signing date in the future. It is a guard against accidents, not proof
+of identity: it cannot tell a person from a program that types a person's name, so
+the signed file must be reviewed by the owner in a pull request.
 
 The owner decides at signing, among other values: the promotion rule together with
 the test family (three of the four combinations are accepted), 12 or 24 degrees of
 freedom, which quantities to register, whether the accepted range of about 0.67 to 2
 times the true change is good enough, whether it is acceptable that no shaft is
 judged alone, and whether the coverage gate is enough. See Power of the Paired-Study
-Gates.
+Gates. The owner also decides the unit of each kinematic feature, the yield of the
+repeat blocks (draft: 0.8), the range limit of the features (draft: 8), the two
+limits on the design check (draft: probes at 2 or more, tolerance 0.25 or less), and
+accepts that one blocked quantity stops every claim under `all_quantities`.
 
 | Rung | Minimum Units | Minimum Clusters | Cluster |
 | --- | --- | --- | --- |
@@ -470,7 +573,8 @@ Gates.
 
 The paired study also needs at least 12 degrees of freedom of its noise, one from
 each usable repeat block, and 10 scored shots per shaft visit. A repeat block is a
-calibration block that visits the reference shaft twice.
+calibration block that visits the reference shaft twice. For each quantity at least
+0.8 of the planned repeat blocks must give a null change.
 
 **Splits.** `split.py` orders unit ids by the SHA-256 of seed and id, and holds
 out the first $\lceil f n \rceil$ within each subject (`within_subject`) or over
@@ -496,17 +600,23 @@ commands are in the runbook (see References).
 
 1. `seal_predictions` refuses an unsigned document. It seals nothing, and returns the
    reasons, while a finding on the plant's path is open or the ledger refuses the
-   plant. It checks the condition of every shaft against its bench record, calibrates
-   each golfer from the calibration shots and predicts every planned held-out target
+   plant, or when every quantity lacks the registered share of repeat blocks. It
+   checks the condition of every shaft against its bench record, calibrates each
+   golfer from the calibration shots and predicts every planned held-out target
    before any held-out value is read.
 2. `score_study` checks the seal and the unblinding log, writes an opening to the
    log, and only then calls the loader of the held-out data. It logs the reading and
    builds the scorecard.
+3. `ud-sim predict study verify` (`score_study` with `recompute=True`) computes a
+   logged result again and compares it with a stored scorecard file. It writes
+   nothing, is no new reading, and refuses a seal or held-out data without a
+   completed reading in the log. It compares the scorecard, not the Markdown report.
 
 **Seal.** The seal pins the study, the digests of the plan, the pre-registration, the
 software-rung self-check, the data manifest, the calibration shots, the conditions,
-the settings and every receipt, the plant identity, the software versions, the
-regression baselines and the unblinding log as it stood at sealing, if there was one.
+the settings and every receipt, the plant identity, the ledger's plant rules, the
+software versions, the regression baselines and the unblinding log as it stood at
+sealing, if there was one.
 The data manifest lists
 the digests of the raw exports, because the study plan is signed before any shot is
 taken. When the seal is checked, the predictions are computed again: computed numbers
@@ -524,7 +634,12 @@ under the same seal, stays confirmatory, and the report counts the loads that fa
 A reading is exploratory, and cannot promote, if it shares the study identifier, the
 data manifest or a raw export with an earlier opening under another seal, or if the
 same study's data was read before with other content. A seal made after a reading
-names the log, so scoring is refused if that log was removed or replaced.
+names the log, so scoring is refused if that log was removed or replaced. The
+software only adds entries to the log, by replacing the file; nothing protects the
+file against a person who edits or deletes it. A lock file beside the log lets one
+scoring change it at a time, for this log and the open-data one (`log_lock.py`). A
+lock left by a stopped command is not taken over: the error names the file, and a
+person deletes it.
 
 **Units and exclusions.** A scored unit is, for one golfer, held-out shaft and block,
 the mean on the held-out shaft minus the mean on the reference shaft, each over the
@@ -550,6 +665,15 @@ $$\sigma_q^2 = \frac{1}{R} \sum_{r=1}^{R}
 What the shots of a block share cancels, as it does in a scored change, and drift
 inside a block counts as noise. The report also gives the ratio of a between-block
 estimate to this one, as a diagnostic that no gate uses.
+
+**Yield of repeat blocks.** The calibration values are known when exclusions are
+written, so for each quantity at least `min_repeat_block_yield` (draft: 0.8) of the
+*planned* repeat blocks must give a null change. Below it the quantity is blocked,
+and if that holds for every quantity, nothing is sealed. The registered minimum of
+degrees of freedom applies as well. The report lists every planned repeat block that
+gave no null change, with its code and the recorded exclusion rule. Exclusions are
+meant to be decided from the status of the instrument alone; the software cannot
+check that they were.
 
 This driver has been run only on forged provenance drawn from the manufactured plant,
 with a test ledger. No plant can be sealed for a physical study today: the
@@ -645,6 +769,12 @@ Software verification only, in `tests/unit/prediction_validation/`:
 - `test_documented_magnitude_and_noise_evidence.py` (slow): the error rates and power
   of the magnitude and noise gates.
 - `test_gate_statistics.py`: error rates of the baseline test and coverage band.
+- `test_study_ranges.py`, `test_canonical.py` and `test_log_lock.py`: feature units
+  and range, the yield of repeat blocks, the design-check limits, the ledger digest,
+  rebuilt records and the lock on the logs.
+- `test_sign_off.py` and `test_signer_names.py`: the signer check.
+- `tests/unit/sim_run/test_predict_study_authoring.py` and
+  `test_predict_study_command.py`: the study commands, `verify` included.
 - `test_scoring.py`, `test_scorecard.py`, `test_baselines.py`,
   `test_calibration.py`, `test_prediction.py`, `test_preregistration.py`,
   `test_split.py`, `test_outcome_chain.py` and the other modules in that directory
@@ -682,16 +812,21 @@ has been scored.
   blocked until the owner enters its digest and signs, and signs a study plan.
 - The scorecard checks that records agree with each other and with the registered
   rules. It cannot detect the following:
-  - records that were invented consistently with each other;
+  - records, kinematics as well as outcomes, that were invented consistently with
+    each other;
   - a deleted unblinding log with a new seal, a study sealed again in a new
     directory, or held-out files opened outside the software;
   - a plant that misstates its own stages;
   - wrong head mass or loft in the conditions;
   - for a plant other than the shaft chain, a wrong absolute stiffness, because only
     the ratio to the reference shaft is checked;
-  - the spacing of the two reference visits of a repeat block, which the runbook asks
+  - the spacing of the two reference visits of a repeat block, which the protocol asks
     for and the software does not check;
-  - a seal built by hand, which skips the bench-record check.
+  - a seal built by hand, which skips the bench-record check;
+  - code that was replaced in the process that computes the result;
+  - a small error of scale in the kinematic features, such as 5 percent;
+  - the true reason why a shot was excluded;
+  - a scorecard or receipt file written by hand, which only `verify` answers.
 
 ## Units and Symbols
 
@@ -736,6 +871,8 @@ python3 -m pytest tests/unit/prediction_validation/test_documented_gate_evidence
 python3 -m pytest \
   tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py \
   -m slow -q
+# Recompute the range limit of the kinematic features.
+python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py -m slow -q
 # Recompute Coverage Evidence for the Calibration Rules.
 python3 -m pytest -m slow -n 4 --no-cov \
   tests/unit/prediction_validation/test_documented_calibration_evidence.py

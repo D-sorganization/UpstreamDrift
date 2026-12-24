@@ -54,8 +54,8 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
-- **Source:** `src/shared/python/prediction_validation/preregistration.py` · `src/shared/python/prediction_validation/protocol.py` · `src/shared/python/prediction_validation/sign_off.py` · `src/shared/python/prediction_validation/split.py` · `src/shared/python/prediction_validation/repeatability.py` · `src/config/prediction_validation_preregistration.json` · `schemas/prediction-preregistration-v1.json` · `src/sim_run/predict_preregistration_command.py`
-- **Existing tests:** `tests/unit/prediction_validation/test_preregistration.py` · `tests/unit/prediction_validation/test_sign_off.py` · `tests/unit/prediction_validation/test_split.py` · `tests/unit/prediction_validation/test_repeatability.py`
+- **Source:** `src/shared/python/prediction_validation/preregistration.py` · `src/shared/python/prediction_validation/protocol.py` · `src/shared/python/prediction_validation/sign_off.py` · `src/shared/python/prediction_validation/split.py` · `src/shared/python/prediction_validation/repeatability.py` · `src/config/prediction_validation_preregistration.json` · `schemas/prediction-preregistration-v1.json` · `src/sim_run/predict_preregistration_command.py` · `src/shared/python/prediction_validation/signer_names.py`
+- **Existing tests:** `tests/unit/prediction_validation/test_preregistration.py` · `tests/unit/prediction_validation/test_sign_off.py` · `tests/unit/prediction_validation/test_split.py` · `tests/unit/prediction_validation/test_repeatability.py` · `tests/unit/prediction_validation/test_signer_names.py`
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused.
 
@@ -153,8 +153,8 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177)
-- **Source:** `src/shared/python/prediction_validation/bench_record.py` · `schemas/shaft-bench-record-v1.json` · `docs/prediction_validation/shaft_bench_record.md` · `docs/development/planning/DV-17186.md` · `docs/development/planning/source-17186.json`
-- **Existing tests:** `tests/unit/prediction_validation/test_bench_record.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py`
+- **Source:** `src/shared/python/prediction_validation/bench_record.py` · `schemas/shaft-bench-record-v1.json` · `docs/prediction_validation/shaft_bench_record.md` · `docs/development/planning/DV-17186.md` · `docs/development/planning/source-17186.json` · `src/shared/python/prediction_validation/bench_sheet.py`
+- **Existing tests:** `tests/unit/prediction_validation/test_bench_record.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py` · `tests/unit/prediction_validation/test_bench_sheet.py`
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists.
 
@@ -164,8 +164,8 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177), [#17186](https://github.com/D-sorganization/UpstreamDrift/issues/17186)
-- **Source:** `src/shared/python/prediction_validation/study_design.py` · `src/shared/python/prediction_validation/study_plan.py` · `src/shared/python/prediction_validation/study_records.py` · `schemas/prediction-study-plan-v1.json` · `docs/prediction_validation/paired_shaft_study_protocol.md` · `docs/development/planning/DV-17187.md` · `docs/development/planning/source-17187.json` · `docs/prediction_validation/paired_study_runbook.md`
-- **Existing tests:** `tests/unit/prediction_validation/test_study_design.py` · `tests/unit/prediction_validation/test_study_plan.py` · `tests/unit/prediction_validation/test_study_records.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py`
+- **Source:** `src/shared/python/prediction_validation/study_design.py` · `src/shared/python/prediction_validation/study_plan.py` · `src/shared/python/prediction_validation/study_records.py` · `schemas/prediction-study-plan-v1.json` · `docs/prediction_validation/paired_shaft_study_protocol.md` · `docs/development/planning/DV-17187.md` · `docs/development/planning/source-17187.json` · `docs/prediction_validation/paired_study_runbook.md` · `src/shared/python/prediction_validation/fill_in.py` · `src/shared/python/prediction_validation/study_shot_files.py` · `src/shared/python/prediction_validation/study_collection.py` · `src/shared/python/prediction_validation/study_drafting.py` · `src/shared/python/prediction_validation/study_seal_inputs.py`
+- **Existing tests:** `tests/unit/prediction_validation/test_study_design.py` · `tests/unit/prediction_validation/test_study_plan.py` · `tests/unit/prediction_validation/test_study_records.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py` · `tests/unit/prediction_validation/test_study_drafting.py` · `tests/unit/prediction_validation/test_study_fill_in.py` · `tests/unit/prediction_validation/test_study_seal_inputs.py`
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected.
 
@@ -175,8 +175,8 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185), [#17187](https://github.com/D-sorganization/UpstreamDrift/issues/17187)
-- **Source:** `src/shared/python/prediction_validation/paired_study.py` · `src/shared/python/prediction_validation/paired_units.py` · `src/shared/python/prediction_validation/sealing.py` · `src/shared/python/prediction_validation/comparability.py` · `src/shared/python/prediction_validation/repeat_blocks.py` · `src/shared/python/prediction_validation/study_report.py` · `src/shared/python/prediction_validation/study_evidence.py` · `src/shared/python/prediction_validation/study_predictions.py` · `src/shared/python/prediction_validation/study_baseline.py` · `src/shared/python/prediction_validation/study_noise.py` · `src/shared/python/prediction_validation/bench_conditions.py`
-- **Existing tests:** `tests/unit/prediction_validation/test_paired_study.py` · `tests/unit/prediction_validation/test_sealing.py` · `tests/unit/prediction_validation/test_comparability.py` · `tests/unit/prediction_validation/test_repeat_blocks.py` · `tests/unit/prediction_validation/test_study_integrity.py` · `tests/unit/prediction_validation/test_study_wiring.py` · `tests/unit/prediction_validation/test_study_inputs.py` · `tests/unit/prediction_validation/test_null_change_noise.py`
+- **Source:** `src/shared/python/prediction_validation/paired_study.py` · `src/shared/python/prediction_validation/paired_units.py` · `src/shared/python/prediction_validation/sealing.py` · `src/shared/python/prediction_validation/comparability.py` · `src/shared/python/prediction_validation/repeat_blocks.py` · `src/shared/python/prediction_validation/study_report.py` · `src/shared/python/prediction_validation/study_evidence.py` · `src/shared/python/prediction_validation/study_predictions.py` · `src/shared/python/prediction_validation/study_baseline.py` · `src/shared/python/prediction_validation/study_noise.py` · `src/shared/python/prediction_validation/bench_conditions.py` · `src/shared/python/prediction_validation/canonical.py` · `src/shared/python/prediction_validation/log_lock.py`
+- **Existing tests:** `tests/unit/prediction_validation/test_paired_study.py` · `tests/unit/prediction_validation/test_sealing.py` · `tests/unit/prediction_validation/test_comparability.py` · `tests/unit/prediction_validation/test_repeat_blocks.py` · `tests/unit/prediction_validation/test_study_integrity.py` · `tests/unit/prediction_validation/test_study_wiring.py` · `tests/unit/prediction_validation/test_study_inputs.py` · `tests/unit/prediction_validation/test_null_change_noise.py` · `tests/unit/prediction_validation/test_canonical.py` · `tests/unit/prediction_validation/test_log_lock.py` · `tests/unit/prediction_validation/test_study_ranges.py`
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated.
 
@@ -186,8 +186,8 @@ governance pathway.
 
 - **Owner:** claude-interactive-session
 - **Depends on:** [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185)
-- **Source:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py`
-- **Existing tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py`
+- **Source:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py` · `src/sim_run/predict_study_authoring.py`
+- **Existing tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py` · `tests/unit/sim_run/test_predict_study_authoring.py`
 
 **Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the CLI, REST and MCP adapters over the shared package. Remaining: merge, and integration with the external issue #15019.
 

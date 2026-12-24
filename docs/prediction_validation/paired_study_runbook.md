@@ -139,7 +139,7 @@ copy:
 
 ```bash
 ud-sim predict preregistration sign --path prereg.json \
-  --signed-by "<your name>" --signed-on YYYY-MM-DD --out signed-prereg.json
+  --signed-by "<your full name>" --signed-on YYYY-MM-DD --out signed-prereg.json
 ```
 
 ### 5. Draft Again and Sign the Plan (Owner Only)
@@ -151,7 +151,7 @@ the signed document and the command exits with 0. Then:
 ```bash
 ud-sim predict study plan-sign --plan plan.json \
   --preregistration signed-prereg.json \
-  --signed-by "<your name>" --signed-on YYYY-MM-DD --out signed-plan.json
+  --signed-by "<your full name>" --signed-on YYYY-MM-DD --out signed-plan.json
 ```
 
 `plan-status` shows the state and the digests of a plan at any time and writes
@@ -382,7 +382,12 @@ cannot be parsed counts as opened.
 | ---------------------------------------------- | ----------------------------------------------------------------- |
 | `is not signed and pinned`                     | A draft. The owner signs it.                                      |
 | `the body changed after signing`               | Edited after signing. Sign again.                                 |
-| `is an agent` or `is a bot`                    | Only the repository owner signs.                                  |
+| `is not a full name`                           | Write at least two words of letters; drop digits and symbols.     |
+| `holds the title`                              | Drop the title.                                                   |
+| `not plain Latin`                              | Write the name in plain Latin letters.                            |
+| `names software or a role`                     | Only the repository owner signs, under their own name.            |
+| `name of an AI product`                        | Only the owner signs; use an initial for a listed given name.     |
+| `is a placeholder`                             | Write your own full name.                                         |
 | `does not pin the declared split plan`         | Do step 1.                                                        |
 | `cites another pre-registration`               | Copy the current `preregistration_digest` into the plan.          |
 | `is smaller than registered`                   | Too few units, clusters, repeat blocks or shots.                  |

@@ -37,9 +37,28 @@ for every option.
 | `ud-sim predict preregistration sign`   | Write a signed copy (repository owner only)                              |
 | `ud-sim predict study`                  | Run the paired shaft study from files; see the runbook                   |
 
-The `study` commands run on the command line only; the
-[paired study runbook](paired_study_runbook.md) lists them with their order and
-inputs.
+The `study` commands run on the command line only. In the order of a study, under
+`ud-sim predict study`:
+
+| Command         | Purpose                                                              |
+| --------------- | -------------------------------------------------------------------- |
+| `bench-sheet`   | Write an empty bench record sheet of one shaft                       |
+| `bench-record`  | Write a bench record from a filled sheet                             |
+| `plan-draft`    | Write an unsigned study plan from a short description                |
+| `pin-split`     | Write an unsigned pre-registration copy that pins the plan's split   |
+| `plan-sign`     | Write a signed copy of a study plan (repository owner only)          |
+| `plan-status`   | Show whether a study plan is well formed, signed and pinned          |
+| `shot-files`    | Write the empty collection log and shot files                        |
+| `conditions`    | Write the conditions of every shaft from its bench record            |
+| `fit-settings`  | Write the start values and bounds of the calibration fit             |
+| `data-manifest` | Write the data manifest from the collection log and the raw exports  |
+| `seal`          | Predict every held-out shaft and seal the predictions                |
+| `score`         | Verify the seal, then read the held-out data and score it            |
+| `verify`        | Compute a stored scorecard again from the study files; write nothing |
+
+The pre-registration itself is signed with `ud-sim predict preregistration sign`.
+The [paired study runbook](paired_study_runbook.md) gives the order, the inputs, the
+files and the refusal messages.
 
 Save this as `intervention.json`:
 
@@ -109,7 +128,8 @@ written in full), 2 invalid input. For `self-check`: 0 passed, 1 not passed,
 2 error.
 
 Every input document is limited to 1,000,000 bytes and 32 levels of nesting.
-One command takes at most 100,000 samples.
+One command takes at most 100,000 samples. A repeated key in a JSON document and a
+number larger than 1e50 in size are refused.
 
 ### Predictive Intervals
 
@@ -180,9 +200,16 @@ plant, shaft stiffness does not change club speed).
 `self-check` prints a scorecard; `report.py` renders one as Markdown or JSON.
 Read it in this order.
 
+A scorecard or report file proves nothing by itself: one edited by hand and
+consistent in itself still loads and renders as `validated`. To check a paired-study
+claim, run `ud-sim predict study verify` with the study files. It compares the
+scorecard file, not the Markdown report, and exits with 0 if the files give the same
+scorecard, 1 if not and 2 if it refuses.
+
 1. **Evidence rung and the synthetic notice.** A synthetic scorecard supports no
    claim, whatever its verdict.
-2. **Verdict.** `passed`, `failed`, `insufficient_data` or `blocked`.
+2. **Verdict.** `passed`, `failed`, `insufficient_data` or `blocked`. A single
+   quantity can be blocked; see [Paired-Study Rules](#paired-study-rules).
 3. **Gates per quantity.** Enough units and clusters, and enough of the planned
    targets scored; error no larger than the registered multiple of the noise
    floor; better than both baselines and better than the doubled prediction, each
@@ -209,6 +236,42 @@ evidence that was not read before. The registered promotion rule says which gate
 must pass: under `all_quantities`, every gate of every scored quantity; under
 `each_quantity`, every gate of the quantity that is promoted.
 
+## Paired-Study Rules
+
+- **Units of the kinematic features.** The pre-registration states the unit of each
+  feature, and study records state it too. Records in another unit are refused by
+  feature name. A fill-in shot file names the unit in its column names. The software
+  cannot tell whether the numbers really are in that unit.
+- **Range limit.** A visit whose mean kinematics lie further than
+  `max_feature_distance` standard deviations of the golfer's calibration shots from
+  their mean has no regression baseline, and the quantity is blocked. This finds a
+  large slip, such as miles per hour read as metres per second or zeros, while the
+  feature varies little from shot to shot. A scale error of 5 percent is not found
+  (`tests/unit/prediction_validation/test_study_ranges.py`).
+- **Repeat-block yield.** For each quantity at least `min_repeat_block_yield` of the
+  planned repeat blocks must give a null change. Below that the quantity is blocked,
+  and if that holds for every quantity, `seal` stops. The report lists every lost
+  repeat block with its code and recorded rule.
+- **Choice inside the yield.** Keeping only the noisiest 12 of 15 planned repeat
+  blocks makes the noise 1.11 times too large, and a model that is off by 1.5
+  standard deviations of a measured change then passes the accuracy and coverage
+  gates in 56.3 percent of simulated studies instead of 36.3 percent
+  (`test_what_leaving_out_calm_repeat_blocks_can_do` in
+  `tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py`).
+- **Blocked quantities.** A blocked quantity has no number at all. The others are
+  scored, the overall verdict is `failed`, and under `all_quantities` nothing is
+  promoted. If every quantity is blocked, the scorecard is `blocked`.
+- **Rebuilt records.** Sealing, scoring, promotion and rendering read every record
+  again from its own JSON text, so an object altered in the running process changes
+  nothing. Replaced code still can.
+- **Ledger digest.** The seal and the scorecard name a digest of the readiness
+  ledger's plant rules (findings by plant and stage, and refused plants), and a seal
+  is not scored under other rules. Whether a finding is open or resolved is not part
+  of the digest.
+- **Lock on the logs.** One command at a time changes an unblinding log or an
+  open-data reading log. A `*.lock` file left by a stopped command is deleted by a
+  person; the runbook says when.
+
 ## What Only the Owner Can Do
 
 The pre-registration
@@ -230,8 +293,8 @@ Its values are proposals. No agent may sign it.
    visit). A repeat block is a calibration block with two visits to the reference
    shaft.
 5. The split rules. The paired study holds out whole shafts, and its
-   `split_digest` is empty: compute it with `paired_split(golfers,
-shafts).split_digest` and enter it before signing.
+   `split_digest` is empty. `ud-sim predict study pin-split` writes an unsigned copy
+   with the digest of the study plan's split; sign that copy.
 6. The five exclusion rules.
 
 ### Decisions to Take at Signing
@@ -246,6 +309,15 @@ Every value below is a proposal in an unsigned draft.
 | Accepted range of a predicted change | About 0.67 to 2 times the true change                   | A model that overpredicts somewhat can pass more often than a perfect one |
 | No shaft is judged alone             | The gates pool the held-out shafts                      | A wrong sign on the shaft with the smaller change can pass                |
 | Coverage gate                        | Coverage band at 95 %, width at most 3 times shot noise | Intervals that are too narrow often pass                                  |
+| Units of the kinematic features      | m/s, m/s, rad, s (in the order of the features)         | Every study file must be in these units                                   |
+| Yield of the repeat blocks           | At least 0.8 of those planned                           | With 15 planned, three may be lost                                        |
+| Range limit of the features          | 8 standard deviations of the calibration shots          | Justified on generated data only                                          |
+| Probe distance of the design check   | At least 2 standard deviations                          | Looser fit settings are refused                                           |
+| Tolerance of the design check        | At most 0.25                                            | Derived on the manufactured plant only                                    |
+
+The features are, in order, `peak_lead_hand_speed`, `lead_hand_speed_at_impact`,
+`peak_pelvis_thorax_separation` and `downswing_duration`. You also decide that a
+blocked quantity stops every claim under `all_quantities`.
 
 **Promotion rule and test family.** `all_quantities` with
 `bonferroni_across_quantities` (the draft) divides the confidence over the seven
@@ -269,7 +341,13 @@ can only pass less often.
 | Not Divided, 24               | 90.0 % | 98.2 %  | 99.1 % | 99.1 % |
 
 If seven independent quantities must all pass, 80 % of studies pass only from κ of
-3.2 (divided) or 2.55 (not divided) with 12 repeat blocks, and 3.05 or 2.35 with 24. No change reaches 95 % with 12 or 24.
+3.2 (divided) or 2.55 (not divided) with 12 repeat blocks, and 3.05 or 2.35 with 24.
+No change reaches 95 % with 12 or 24.
+
+All of these figures are for seven registered quantities, which share one coverage
+band. However large the change, one quantity of a perfect model passes in at most
+97.8 percent of studies if seven are registered, 96.3 percent if four are and 93.8
+percent if one is (12 repeat blocks).
 
 **Range and shafts.** At κ = 1.5, with the draft's test and 12 repeat blocks, a
 model that predicts 1.25 times the true change passed 19.1 % of studies and a
@@ -295,10 +373,11 @@ signed pre-registration. The protocol lists what to decide before you do.
 
 ```bash
 ud-sim predict preregistration status
-ud-sim predict preregistration sign --signed-by "<your name>" \
-  --signed-on YYYY-MM-DD --out signed-preregistration.json
+ud-sim predict preregistration sign --signed-by "<your full name>" \
+  --signed-on YYYY-MM-DD --out signed-prereg.json
 ```
 
+For a paired study, add `--path prereg.json`, the copy that `pin-split` wrote.
 `sign` writes a copy, and needs `--force` to replace an existing file. To sign
 the committed document itself, set `--out` to it and add `--in-place`; the
 source must then be the committed document too. `--path` reads another
@@ -308,10 +387,17 @@ document, for a copy only.
 sign-off block makes loading fail until it is signed again. Scoring of
 non-synthetic data becomes possible; signing alone promotes nothing.
 
-The signer check refuses names of agents, bots, vendors, products and models, also
-with digits, run together, spaced out or with zero-width characters, and names that
-mix alphabets. It refuses a signing date in the future. "Claude" and "Jules" are
-refused even as given names, so such a person signs with an initial or a login.
+Sign with your full name in plain Latin letters (accents and letters such as ø, ł or
+ß are fine): at least two words, without a title such as Dr, with full stops only
+after initials, Jr, Sr or St. Write a name from another script in its Latin
+transliteration. A name is refused if a word names software, a role or an AI vendor,
+product or model, contains "bot" as a word or hyphenated part, or is a placeholder.
+Some such words are also people's names (Claude, Devin, Gemma, Mistral and others);
+write an initial instead, or change the list in `signer_names.py` by reviewed pull
+request. A signing date in the future is refused. The check stops a program that
+signs under its own or a careless name; it cannot tell a person from a program that
+types a person's name. The control that matters is that the owner reviews the signed
+file in a pull request.
 
 ## Getting the Open Dataset
 
@@ -368,14 +454,19 @@ The grip-driven shaft chain is blocked while finding `UD-L-19` is open.
 
 The software cannot detect:
 
-- records that were invented consistently with each other;
+- records, kinematics as well as outcomes, that were invented consistently with
+  each other;
+- code that was replaced in the process that computes the result;
+- a small error of scale in the kinematic features, such as 5 percent;
+- the true reason why a shot was excluded;
+- a scorecard file written by hand, which only `verify` answers;
 - a deleted unblinding log with a new seal, a study sealed again in a new
   directory, or held-out files opened outside the software;
 - a plant that misstates its own stages;
 - wrong head mass or loft in the conditions;
 - for a plant other than the shaft chain, a wrong absolute stiffness, because only
   the ratio to the reference shaft is checked;
-- the spacing of the two reference visits of a repeat block, which the runbook asks
+- the spacing of the two reference visits of a repeat block, which the protocol asks
   for;
 - a seal built by hand, which skips the bench-record check.
 

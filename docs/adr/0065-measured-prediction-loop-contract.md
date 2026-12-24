@@ -136,7 +136,8 @@ derives each such value from records it can verify, or checks it against a diges
 that the pre-registration pins. It verifies the pin, derives repeatability from
 calibration records, checks every unit against the split plan and its receipt, and
 refuses synthetic data on a measured rung. Promotion rebuilds the scorecard from
-those records; a scorecard document read from disk never promotes a receipt.
+those records; a scorecard document read from disk never promotes a receipt. It is
+checked by computing it again from the study files with `ud-sim predict study verify`.
 
 ### Paired Study: Plan, Seal and Unblinding
 
@@ -146,7 +147,10 @@ read, and the reading is logged. A second reading under another seal or with
 changed data is exploratory and cannot promote, because the first reading could
 have informed it. The seal, not the plan, pins the raw data digests, because the
 plan is signed before any data exists. The limit is that software cannot detect
-consistently invented records, data opened outside the tool or a deleted log.
+kinematics or outcomes invented consistently, a small error of scale in the
+kinematics, the true reason for an exclusion, code replaced in the process that
+computes a result, data opened outside the tool or a deleted log, and that a
+scorecard file written by hand is answered only by `verify`.
 
 ### Pre-Registration and Split Discipline
 
@@ -208,8 +212,40 @@ gives the calculations.
 - **Design check.** It now runs once, at the centre and corners of the middle half
   of the bounds, and there is no check at the fit. This replaces the wording about
   the first linearity check under Calibration.
-- **Signer.** Vendor, product and model names, mixed alphabets and future dates are
-  refused as well.
+- **Signer.** Vendor, product and model names and future dates are refused as well.
+  The second addendum states the name rules in force.
+
+## Addendum of 2026-12-24: Changes After the Fourth Review
+
+The decision stands. Chapter 71 gives the calculations.
+
+- **Units and range of kinematic features.** The pre-registration states the unit of
+  every feature, and records in another unit are refused. A held-out visit further
+  from the golfer's calibration swings than the registered limit blocks the quantity.
+- **Rebuilt records.** Records are read again from their own JSON text before anything
+  is decided. This stops altered objects, not altered code.
+- **Yield of repeat blocks.** A quantity needs a null change from at least the
+  registered share of the planned repeat blocks. This limits, and does not remove,
+  what a choice among exclusions can do.
+- **Blocked quantities.** A blocked quantity has no number. The overall verdict is
+  then `failed`, or `blocked` if every quantity is, and under `all_quantities` nothing
+  is promoted.
+- **Design check limits.** The pre-registration bounds the probe distance and the
+  tolerance of the design check.
+- **Ledger.** The seal and the scorecard name a digest of the ledger's plant rules.
+  The status of a finding is not part of it.
+- **Log.** A lock file lets one command at a time change a log of held-out readings.
+  The software only adds entries to a log; nothing protects the file from a person.
+- **Verification.** `ud-sim predict study verify` computes a logged scorecard again. A
+  scorecard read from disk is checked with it.
+- **Signer.** A signature is a full name in plain Latin letters, without a title;
+  letters from other scripts and from the IPA and extended Latin blocks are refused,
+  as are software, role, vendor, product, model and placeholder words and future dates
+  (rules in `signer_names.py`), at signing and at loading. There is no override. This
+  replaces the mixed-alphabet rule. It costs some real names; the list of product
+  names that people also have is one constant and changes only by reviewed pull
+  request. It is not a security boundary: the control is the owner's review of the
+  signed file in a pull request.
 
 ## Alternatives Considered
 

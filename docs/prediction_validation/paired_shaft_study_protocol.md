@@ -20,14 +20,17 @@ All of these are required:
 1. Owner approval, participant consent and a named operator.
 2. A measured shaft bench record for every shaft (DV-17186; see the
    [bench record guide](shaft_bench_record.md)).
-3. A pre-registration signed by the repository owner, with the split digest
-   `paired_split(golfers, shafts).split_digest` entered before signing. See
+3. A pre-registration signed by the repository owner, with the split digest of the
+   study plan entered before signing (`ud-sim predict study pin-split`). See
    [the user guide](README.md#what-only-the-owner-can-do).
 4. A study plan signed by the owner that carries the body digest of that signed
    pre-registration. It fixes the shafts and their bench record digests, the
    instruments, the instrument epochs, the blocks, the shot and warm-up counts and
    the seed of the block order.
-5. Resolution of the audit findings on the prediction path. While `UD-L-19` is
+5. The conditions of every shaft (`conditions`, from the bench records) and the fit
+   settings (`fit-settings`), written before any data exists because both are choices
+   about the model.
+6. Resolution of the audit findings on the prediction path. While `UD-L-19` is
    open, the physics plant returns no numbers.
 
 **Today no plant can be sealed for a study.** The physics plant is blocked by
@@ -39,6 +42,11 @@ The commands that check, sign, seal and score are in the
 
 ## Decide Before Signing
 
+- **The units of the kinematic features** are registered in the pre-registration
+  (draft: peak lead-hand speed and lead-hand speed at impact in m/s,
+  pelvis-thorax separation in rad, downswing duration in s). Every value is typed in
+  its registered unit.
+- **Exclusions from instrument status only.** See [Exclusions](#exclusions).
 - **All seven registered quantities must pass** under the draft's promotion rule.
   An instrument channel declared `derived` (often carry distance) is never scored.
   Promotion is then impossible unless the quantity is removed from the
@@ -80,33 +88,10 @@ These are requirements, not product recommendations.
 **Blocks.** A scored block visits the reference shaft and every held-out shaft, and
 all its shots are held out. A calibration block visits no held-out shaft. Scored
 blocks use the same shots per shaft. The shaft order of the scored blocks is fixed
-by a seed before collection:
-
-```python
-from src.shared.python.prediction_validation.study_design import (
-    PairedStudyDesign,
-    block_order,
-    meets_preregistered_minimums,
-)
-from src.shared.python.prediction_validation.preregistration import (
-    load_preregistration,
-)
-
-design = PairedStudyDesign(
-    shaft_ids=("reference", "held_out_a", "held_out_b"),
-    blocks=blocks,
-    shots_per_shaft_per_block=shots,
-    seed=seed,
-    calibration_shaft="reference",
-)
-check = meets_preregistered_minimums(design, load_preregistration())
-order = block_order(design)
-```
-
-`blocks`, `shots` and `seed` come from the planning below. `order` goes into the
-signed study plan, which is refused if its scored blocks differ. Do not change it
-after collection starts. `check` looks only at units and clusters; verifying the
-plan against the pre-registration checks every minimum.
+by a seed before collection. `ud-sim predict study plan-draft` writes the plan and the
+run order from the planning below (`--seed`, `--scored-blocks`, `--scored-shots`);
+see the [runbook](paired_study_runbook.md). A plan whose scored blocks differ from the
+seeded order is refused. Do not change the order after collection starts.
 
 **Registered minimums (draft).**
 
@@ -133,7 +118,19 @@ freedom.
   reference-other-reference equally often.
 - Spread the repeat blocks over the session.
 
-The software does not check the spacing or the order of the two visits.
+`plan-draft` uses the three orders equally often, so with a calibration shaft the
+study's repeat blocks are a multiple of 3, and it spreads them among the scored blocks
+unless `--repeat-placement first` is given. The plan check does not look at the
+spacing or the order of the two visits, and the software cannot check what was done on
+the day.
+
+**Yield of the repeat blocks (draft).** For each quantity at least 0.8 of the planned
+repeat blocks must give a null change (for example 12 of 15). Below that the quantity is blocked
+and gets no number, and if that holds for every quantity, nothing is sealed. The 12
+degrees of freedom are needed as well. The limit exists because the calibration values
+are known when exclusions are written. It does not remove the effect of a choice made
+inside it (see the
+[user guide](README.md#paired-study-rules)).
 
 ## Planning the Shot Count
 
@@ -148,7 +145,8 @@ The software does not check the spacing or the order of the two visits.
 4. In scoring, the noise comes from the null changes of the repeat blocks, not
    from the pilot.
 5. Compare the true change that you expect with the standard error of a measured
-   change (κ, their ratio). For a perfect model on one quantity, with the draft's
+   change (κ, their ratio). With seven registered quantities, for a perfect model on
+   one quantity, with the draft's
    test and 12 repeat blocks, 80 % of simulated studies pass from κ = 2.45 and 95 %
    from κ = 2.95. If all seven quantities must pass, and they are independent, 80 %
    needs κ = 3.2, and no change reaches 95 %. The
@@ -169,14 +167,16 @@ the design check is accepted for some studies only, so leave a margin.
 2. Warm up with a shaft-neutral routine of fixed length.
 3. Collect the calibration blocks, including the repeat blocks with their two
    visits to the reference shaft. Their shots are never used as held-out shots.
-4. Run the blocks in the planned order, with fixed rest between shaft changes.
+4. Run the blocks in the planned order, with fixed rest between shaft changes. With
+   the default placement the repeat blocks are among the scored blocks.
 5. Do not tell the golfer a predicted result. Blind the shaft identity where the
    equipment allows it, and record whether it did.
 6. Record every swing, including mis-hits and capture failures.
 
 Step 3 puts the repeat blocks with the calibration blocks, while the Design section
 asks to spread them over the session, which puts them among the scored blocks. The
-software accepts both. The owner chooses before signing.
+software accepts both (`--repeat-placement first` or `spread`). The owner chooses
+before signing.
 
 ## What Is Recorded per Shot
 
@@ -187,13 +187,17 @@ software accepts both. The owner chooses before signing.
   `<shot id>#<quantity>`, pseudonymous golfer id, condition (shaft) id, quantity,
   value in SI units, split role, source-file SHA-256, dataset id, rights status,
   block, epoch and instrument.
-- The registered kinematic features, the grip and club pose track, the impact time
-  and the capture admission result. A shot without kinematics must carry the
-  `capture_not_admitted` exclusion.
+- The registered kinematic features, each in its registered unit, the grip and club
+  pose track, the impact time and the capture admission result. A shot without
+  kinematics must carry the `capture_not_admitted` exclusion, unless it has no value
+  for any quantity (for example an `unregistered_shot`).
 - Any exclusion, with its rule id, written down at collection time.
 
-Keep every raw export. Its digest goes into the study data manifest, which the seal
-pins.
+The values are typed into the files that `shot-files` writes: `collection-log.csv`
+during collection (epoch, instrument and exclusions, no measured value),
+`calibration-shots.csv` after collection and `held-out-shots.csv` only after sealing.
+Keep every raw export. Its digest goes into the study data manifest
+(`data-manifest`), which the seal pins.
 
 ## Exclusions
 
@@ -214,6 +218,12 @@ that cannot be compared is published with one code: `status_not_usable`,
 `missing_bench_record`, `derived_quantity`, `ambiguous_shot_match`,
 `epoch_crossing` or `too_few_valid_shots`.
 
+**Decide every exclusion from the status of the instrument alone**, at collection
+time and before anyone looks at a value. The software cannot check that this was done:
+the values exist when the data manifest is written, and it cannot tell why a shot was
+excluded. The report lists the excluded pairs and the repeat blocks without a null
+change.
+
 Exclusions come only from the signed plan, the receipts and the sealed data
 manifest. A visit that was not measured in its planned epoch (`relocated_visits`)
 and a shot that more than one record claims (`ambiguous_shots`) take a pair out only
@@ -221,20 +231,29 @@ if the manifest states them. An undeclared one, or a duplicate record, is an err
 
 ## After Collection
 
-1. Verify the raw export digests against the collection log.
-2. Seal (`seal_predictions`): check each shaft's condition against its bench
-   record, calibrate on calibration shots only and predict every planned held-out
-   shaft, before any held-out value is read.
-3. Score (`score_study`): the change of each held-out shaft against the reference
-   shaft within each block. An opening is written to the unblinding log before the
-   held-out data is loaded.
-4. Publish the scorecard whether it passes or fails.
+1. Write the data manifest from the completed `collection-log.csv` and the raw
+   exports (`data-manifest`).
+2. Fill `calibration-shots.csv`, and read no held-out value.
+3. Seal (`seal`): check each shaft's condition against its bench record, calibrate on
+   calibration shots only and predict every planned held-out shaft. Send the manifest
+   digest to someone else.
+4. Only now fill `held-out-shots.csv`.
+5. Score (`score`): the change of each held-out shaft against the reference shaft
+   within each block. An opening is written to the unblinding log before the held-out
+   data is loaded.
+6. Check the stored scorecard with `verify`, which computes it again and writes
+   nothing.
+7. Publish the report whether the study passes or fails.
 
 The first reading of the held-out data is the confirmatory one. A retry after a
 failed load, under the same seal, stays confirmatory, and the report counts the loads
 that failed. A reading under another seal that shares the study, the data manifest or
 a raw export, or with changed data, is exploratory and cannot promote a claim. Keep
 one seal directory per study and do not delete its unblinding log.
+
+A held-out visit whose mean kinematics lie more than 8 (draft) standard deviations of
+the golfer's calibration shots from their mean has no regression baseline, and the
+quantity is blocked.
 
 The software refuses a held-out record in calibration. It cannot detect a shot that
 was relabelled before loading, records that were invented consistently, data opened
