@@ -497,9 +497,7 @@ def convert_kinematics_y_up_to_z_up(
     orig_norm = nrm(arr, axis=-1)
     rot_norm = nrm(out, axis=-1)
     _ens(
-        not bool(
-            np.any(np.abs(rot_norm - orig_norm) > 1e-13 * np.maximum(1.0, orig_norm))
-        ),
+        not bool(np.any(np.abs(rot_norm - orig_norm) > 1e-13 * orig_norm)),
         "SO(3) rotation violated Euclidean norm preservation",
     )
     return out

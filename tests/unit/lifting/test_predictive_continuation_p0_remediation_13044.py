@@ -805,11 +805,33 @@ def test_forged_resealed_bundle_refuses_mesh_intervals_over_max() -> None:
         _resealed(mesh_intervals=10001)
 
 
-def test_forged_resealed_bundle_refuses_zero_muscles() -> None:
+def test_forged_resealed_bundle_refuses_zero_joints() -> None:
     honest = _honest_bundle_kwargs()[1]
     empty_q = np.zeros((honest.mesh_intervals + 1, 0), dtype=np.float64)
     with pytest.raises(ContinuationContractError, match="bad q_seed_rad"):
         _resealed(q_seed_rad=empty_q)
+
+
+def test_forged_resealed_bundle_refuses_zero_muscles() -> None:
+    honest = _honest_bundle_kwargs()[1]
+    empty_seeds = np.zeros((honest.mesh_intervals + 1, 0), dtype=np.float64)
+    with pytest.raises(ContinuationContractError, match="act"):
+        _resealed(excitation_seed=empty_seeds, activation_seed=empty_seeds)
+
+
+def test_converter_norm_check_is_fully_relative_at_small_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #17212: a scaled rotation errs by ~1e-9 relative. At 1e-9 vector scale
+    # the absolute diff is ~1e-18, so only a purely relative tolerance
+    # (1e-13 * orig_norm) rejects it; the old max(1, norm) floor admits it.
+    from src.shared.python.lifting import predictive_continuation_contract as mod
+
+    monkeypatch.setattr(
+        mod, "ISB_Y_UP_TO_Z_UP_SO3", mod.ISB_Y_UP_TO_Z_UP_SO3 * (1.0 + 1e-9)
+    )
+    with pytest.raises(ContinuationContractError, match="norm preservation"):
+        convert_kinematics_y_up_to_z_up(np.array([[1.0e-9, 0.0, 0.0]]))
 
 
 def test_forged_resealed_bundle_refuses_negative_cumulative_iterations() -> None:
