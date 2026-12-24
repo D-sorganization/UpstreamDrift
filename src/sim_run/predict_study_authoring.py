@@ -47,6 +47,8 @@ _NONE: Final = "none"
 _HEAD_OPTIONS: Final = ("head_mass_kg", "static_loft_rad")
 
 _Option = tuple[str, dict[str, Any]]
+#: A sub-command: parsed arguments in, exit code out.
+_Handler = Callable[[argparse.Namespace], int]
 
 
 def _required(flag: str, text: str, **more: Any) -> _Option:
@@ -344,7 +346,7 @@ def _bench_record(args: argparse.Namespace) -> int:
 
 
 #: Name: summary, description, options, handler.
-_COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], Callable]]] = {
+_COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
     "bench-sheet": (
         "Write an empty bench record sheet of one shaft",
         "Writes a CSV to fill in. It is never overwritten.",
@@ -445,7 +447,9 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], Callable]]] = {
     ),
 }
 
-AUTHORING_COMMANDS: Final = {name: spec[3] for name, spec in _COMMANDS.items()}
+AUTHORING_COMMANDS: Final[dict[str, _Handler]] = {
+    name: spec[3] for name, spec in _COMMANDS.items()
+}
 
 
 def add_authoring_commands(commands: argparse._SubParsersAction, scope: str) -> None:
