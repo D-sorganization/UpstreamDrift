@@ -159,3 +159,25 @@ def test_artifact_requires_current_login_after_rendering(lost: object) -> None:
         assert "private result" not in response.text
         assert "content-disposition" not in response.headers
         assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("lost", [None, "bob", httpx.ReadTimeout("unavailable")])
+def test_cancel_requires_current_login_before_mutation(lost: object) -> None:
+    """A cancellation dispatched after revocation must leave the job pending."""
+    whois = Mock(return_value="alice")
+    headers = _headers("alice")
+    with (
+        _client(whois) as client,
+        patch.object(JOB_POOL, "start", lambda job_id, work: JOB_POOL.release(job_id)),
+    ):
+        job = client.post(ROOT + "/evaluate", headers=headers, json=REQUEST).json()
+        path = f"{ROOT}/{job['job_id']}"
+        whois.side_effect = ["alice", lost]
+        denied = client.post(path + "/cancel", headers=headers)
+        whois.side_effect = None
+        assert denied.status_code == 403
+        assert client.get(path, headers=headers).json()["status"] == "pending"
+        assert (
+            client.post(path + "/cancel", headers=headers).json()["status"]
+            == "cancelled"
+        )
