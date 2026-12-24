@@ -61,6 +61,25 @@ def _capsule_pad_centroid(
     return baked.fingertip_position(finger)
 
 
+def _pad_divergence_vector(
+    hand: Hand,
+    pose: ShadowHandPose,
+    *,
+    grip_radius_m: float,
+    grip_pose: GripPose,
+    finger: FingerKey,
+) -> Array:
+    """Shadow pad centroid minus capsule pad centroid, in the hand-grip frame."""
+    shadow = shadow_distal_pad_centroid(hand, pose, finger)
+    capsule = _capsule_pad_centroid(
+        hand,
+        grip_radius_m=grip_radius_m,
+        pose=grip_pose,
+        finger=finger,
+    )
+    return shadow - capsule
+
+
 def per_finger_capsule_divergence_m(
     hand: Hand,
     pose: ShadowHandPose,
@@ -73,15 +92,42 @@ def per_finger_capsule_divergence_m(
     out: dict[str, float] = {}
     fingers: tuple[FingerKey, ...] = ("index", "middle", "ring", "little", "thumb")
     for finger in fingers:
-        shadow = shadow_distal_pad_centroid(hand, pose, finger)
-        capsule = _capsule_pad_centroid(
-            hand,
-            grip_radius_m=grip_radius_m,
-            pose=grip_pose,
-            finger=finger,
+        out[finger] = float(
+            np.linalg.norm(
+                _pad_divergence_vector(
+                    hand,
+                    pose,
+                    grip_radius_m=grip_radius_m,
+                    grip_pose=grip_pose,
+                    finger=finger,
+                )
+            )
         )
-        out[finger] = float(np.linalg.norm(shadow - capsule))
     return out
+
+
+def pad_divergence_components_m(
+    hand: Hand,
+    pose: ShadowHandPose,
+    *,
+    grip_radius_m: float,
+    grip_pose: GripPose,
+    finger: FingerKey,
+) -> tuple[float, float]:
+    """Split one pad divergence into ``(axial, radial)`` metres.
+
+    ``axial`` is the offset along the shaft (the grip frame's z axis) and
+    ``radial`` the offset across it, so ``hypot(axial, radial)`` reproduces
+    :func:`per_finger_capsule_divergence_m` for the same pad.
+    """
+    delta = _pad_divergence_vector(
+        hand,
+        pose,
+        grip_radius_m=grip_radius_m,
+        grip_pose=grip_pose,
+        finger=finger,
+    )
+    return float(abs(delta[2])), float(np.hypot(delta[0], delta[1]))
 
 
 def solve_and_compare(
@@ -108,6 +154,7 @@ def solve_and_compare(
 
 __all__ = [
     "PadDivergenceSettings",
+    "pad_divergence_components_m",
     "pad_divergence_settings",
     "per_finger_capsule_divergence_m",
     "solve_and_compare",

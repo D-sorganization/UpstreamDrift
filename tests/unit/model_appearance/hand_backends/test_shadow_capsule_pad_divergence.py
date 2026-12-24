@@ -14,6 +14,7 @@ from src.shared.python.model_appearance.hand_backends.shadow import (
     visual_settings,
 )
 from src.shared.python.model_appearance.hand_backends.shadow_capsule_compare import (
+    pad_divergence_components_m,
     pad_divergence_settings,
     solve_and_compare,
 )
@@ -24,6 +25,9 @@ mujoco = pytest.importorskip("mujoco")
 
 _ROLLS_DEG = (0.0, 20.0, -20.0)
 _GRIP_R_M = 0.0118
+#: Share of the thumb gap that must lie along the shaft axis (measured 0.99),
+#: so a radial/azimuthal drift cannot hide beneath the axial ceiling.
+_THUMB_AXIAL_SHARE = 0.9
 
 
 def _spec(roll_deg: float) -> GripSpec:
@@ -88,8 +92,16 @@ def test_shadow_thumb_pad_divergence_documented_gap(roll_deg: float) -> None:
     pose = spec.to_grip_pose()
     settings = pad_divergence_settings()
     for hand in (Hand.LEAD, Hand.TRAIL):
-        _solved, gaps = solve_and_compare(
+        solved, gaps = solve_and_compare(
             hand, grip_spec=spec, grip_radius_m=_GRIP_R_M, grip_pose=pose
         )
         thumb = gaps["thumb"]
         assert thumb <= settings.thumb_documented_max_m, (hand, roll_deg, thumb)
+        axial, _radial = pad_divergence_components_m(
+            hand,
+            solved,
+            grip_radius_m=_GRIP_R_M,
+            grip_pose=pose,
+            finger="thumb",
+        )
+        assert axial >= _THUMB_AXIAL_SHARE * thumb, (hand, roll_deg, axial, thumb)
