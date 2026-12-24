@@ -245,9 +245,9 @@ def sample_random_theta(
 def _default_fit_swing() -> FitSwingFn:
     """Lazily import the canonical ``fit_swing_pinocchio`` driver.
 
-    Raises ``NotImplementedError`` until ``PIN-FIT-DRIVER`` lands; this
-    keeps the harness usable as soon as the optimiser appears, with no
-    further wiring on the test side.
+    Raises ``ImportError`` when the optimiser or its Pinocchio bindings
+    are unavailable; this keeps the harness usable as soon as the
+    optimiser appears, with no further wiring on the test side.
     """
     try:
         from .fit_swing import (
@@ -274,8 +274,8 @@ def run_recovery_sweep(
         options: Harness options. ``None`` -> defaults (K=5, seed=0,
             10% of canonical bounds, 1e-3 tolerance).
         fit_swing: Optimiser callable. ``None`` -> lazy import of
-            ``fit_swing_pinocchio`` (raises ``NotImplementedError``
-            until PIN-FIT-DRIVER lands).
+            ``fit_swing_pinocchio`` (raises ``ImportError`` when the
+            optimiser or its Pinocchio bindings are unavailable).
 
     Returns:
         :class:`RecoverySummary` with success rate, residual statistics,
