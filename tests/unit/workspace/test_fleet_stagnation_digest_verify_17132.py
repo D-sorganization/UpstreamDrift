@@ -362,3 +362,47 @@ def test_invalid_threshold_on_unknown_row_is_detected(threshold):
     assert verify_digest(forged) == [
         "S1:issue:#3: threshold_hours must be positive and finite"
     ]
+
+
+def _s6_digest() -> dict:
+    return generate_digest(
+        {
+            "snapshot_clock": iso(CLOCK),
+            "in_flight_issues": [
+                {"subject_id": "issue:#17211", "has_devlog_entry": False},
+                {"subject_id": "issue:#17132", "has_devlog_entry": True},
+                {"subject_id": "issue:#9", "has_devlog_entry": 1},
+            ],
+        }
+    )
+
+
+def test_s6_genuine_digest_verifies_clean():
+    assert verify_digest(_s6_digest()) == []
+
+
+def test_s6_forged_state_flip_is_detected():
+    forged = _s6_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#17211")
+    assert row["state"] == "stagnant"
+    row["state"] = "healthy"
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    assert any("issue:#17211" in p and "state" in p for p in verify_digest(forged))
+
+
+def test_s6_forged_non_bool_flag_is_detected():
+    forged = _s6_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#17132")
+    row["metrics"]["has_devlog_entry"] = 1
+    assert any(
+        "issue:#17132" in p and "has_devlog_entry" in p for p in verify_digest(forged)
+    )
+
+
+def test_s6_forged_unknown_with_flag_is_detected():
+    forged = _s6_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#9")
+    assert row["state"] == "unknown"
+    row["metrics"]["has_devlog_entry"] = True
+    assert any("issue:#9" in p for p in verify_digest(forged))
