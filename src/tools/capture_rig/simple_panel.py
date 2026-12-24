@@ -24,7 +24,7 @@ from contextlib import suppress
 from enum import Enum, IntEnum
 from typing import Any
 
-from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSettings, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -43,9 +44,8 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import control_tips, styling
 from .flow_layout import FlowLayout
-from .layout_model import SourceRef
 from .layout_presets import LayoutStore
-from .multiview import bgr_to_pixmap
+from .live_pictures import LiveGrid, LivePicture
 from .plan_resolver import (
     ANGLES,
     DEFAULT_CATALOG,
@@ -100,7 +100,7 @@ STEP_TITLES = ("Connect", "Assign views and exposure", "Calibrate", "Record", "R
 _CHIP_KIND = dict(zip(CameraState, ("ok", "warning", "neutral"), strict=True))
 #: The chips and the plan resolver name the same three camera states.
 _CAMERA_HEALTH = {state: CameraHealth[state.name] for state in CameraState}
-_THUMB_WIDTH = 160
+_ROW_PICTURE = QSize(240, 135)  # beside each camera in Step 2
 
 
 def _button_row(
@@ -117,12 +117,16 @@ def _button_row(
     return row, buttons
 
 
-def _page(*widgets: QWidget) -> QWidget:
+def _page(*widgets: QWidget, fill: QWidget | None = None) -> QWidget:
+    """A step page: ``widgets`` from the top, then ``fill`` in the room left."""
     page = QWidget()
     layout = QVBoxLayout(page)
     for widget in widgets:
         layout.addWidget(widget)
-    layout.addStretch(1)
+    if fill is None:
+        layout.addStretch(1)
+    else:
+        layout.addWidget(fill, 1)
     return page
 
 
@@ -183,31 +187,28 @@ class ErrorBanner(QFrame):
 
 
 class CameraChips(QWidget):
-    """Thumbnails with Live / Stalled / Missing chips from the stall detector.
+    """Live pictures with Live / Stalled / Missing chips from the stall detector.
 
-    No polling of its own: it redraws on the preview's ``state_changed`` and
-    ``cameras_changed`` signals; one single-shot timer bounds the bind wait.
+    The chips do no polling of their own: they redraw on the preview's
+    ``state_changed`` and ``cameras_changed`` signals; one single-shot timer bounds the bind wait.
     """
 
     def __init__(self, preview: PreviewPanel) -> None:
         super().__init__()
         self._preview = preview
-        self._chips: dict[str, QLabel] = {}
-        self._thumbs: dict[str, QLabel] = {}
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(int(BIND_TIMEOUT_S * 1000))
         self._timer.timeout.connect(self._bind_timed_out)
-        self._cells = QWidget()
-        self._flow = FlowLayout(self._cells, spacing=LayoutMetrics.SPACING_SM)
+        self.pictures = LiveGrid(preview)
         self.rescan = QPushButton(NO_CAMERAS_TEXT)
         self.rescan.hide()
         control_tips.apply_tips(self, control_tips.CHIP_TIPS)
         self.hud = preview.new_hud()  # live frame rate, drops, sync, verdict
         layout = QVBoxLayout(self)
         layout.addWidget(self.hud)
-        layout.addWidget(self._cells)
         layout.addWidget(self.rescan)
+        layout.addWidget(self.pictures, 1)
         preview.state_changed.connect(lambda _active: self.refresh())
         preview.cameras_changed.connect(self.refresh)
 
@@ -231,32 +232,19 @@ class CameraChips(QWidget):
 
     def chip_text(self, view: str) -> str:
         """The text on ``view``'s chip."""
-        return self._chips[view].text()
+        return self.pictures.caption(view).text()
 
     def refresh(self) -> None:
-        """Add a chip for any new view and update every chip from its state."""
+        """Show every planned camera and update every chip from its state."""
         states = self.states()
+        self.pictures.sync()
         for view, state in states.items():
-            if view not in self._chips:
-                self._add(view)
-            self._chips[view].setText(f"{view}: {state.value}")
-            self._chips[view].setStyleSheet(styling.chip_style(_CHIP_KIND[state]))
-            frame = self._preview.frame_for(SourceRef(kind="live", view=view))
-            if frame is not None:
-                thumb = bgr_to_pixmap(frame).scaledToWidth(_THUMB_WIDTH)
-                self._thumbs[view].setPixmap(thumb)
+            chip = self.pictures.caption(view)
+            chip.setText(f"{view}: {state.value}")
+            chip.setStyleSheet(styling.chip_style(_CHIP_KIND[state]))
         if CameraState.LIVE in states.values():
             self._timer.stop()
             self.rescan.hide()
-
-    def _add(self, view: str) -> None:
-        cell = QWidget()
-        column = QVBoxLayout(cell)
-        self._thumbs[view], self._chips[view] = QLabel(), QLabel()
-        self._chips[view].setTextFormat(Qt.TextFormat.PlainText)
-        column.addWidget(self._thumbs[view])
-        column.addWidget(self._chips[view])
-        self._flow.addWidget(cell)
 
 
 class AssignStep(QWidget):
@@ -269,24 +257,36 @@ class AssignStep(QWidget):
 
     assignment_changed = pyqtSignal()
 
-    def __init__(self, settings: SimpleStepsSettings) -> None:
+    def __init__(
+        self, settings: SimpleStepsSettings, preview: PreviewPanel | None = None
+    ) -> None:
+        """``preview`` adds each camera's live picture to its row."""
         super().__init__()
+        self._preview = preview
         require(settings is not None, "AssignStep needs validated step settings")
         self._settings = settings
         self._order: list[str] = []
         self._roles: dict[str, QComboBox] = {}
         self._auto: dict[str, QCheckBox] = {}
         self._row_widgets: list[QWidget] = []
+        rows = QWidget()
+        rows_column = QVBoxLayout(rows)
+        rows_column.setContentsMargins(0, 0, 0, 0)
         self._rows_box = QVBoxLayout()
+        rows_column.addLayout(self._rows_box)
+        rows_column.addStretch(1)
+        self._scroll = QScrollArea()  # many cameras scroll, not grow the window
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidget(rows)
         self.warning = QLabel()
         self.warning.setWordWrap(True)
         self.warning.setTextFormat(Qt.TextFormat.PlainText)
         self.warning.setStyleSheet(styling.chip_style("warning"))
         self.warning.hide()
         layout = QVBoxLayout(self)
-        layout.addLayout(self._rows_box)
         layout.addWidget(self.warning)
-        layout.addStretch(1)
+        layout.addWidget(self._scroll, 1)
 
     def set_cameras(self, views: Sequence[str]) -> None:
         """Show one row per ``views`` entry, preserving choices already made."""
@@ -332,9 +332,14 @@ class AssignStep(QWidget):
                 check.setChecked(auto)
                 combo.blockSignals(False)
                 check.blockSignals(False)
+            if self._preview is not None:
+                picture = LivePicture(self._preview, view)
+                picture.pin(_ROW_PICTURE)
+                row.addWidget(picture)
             row.addWidget(QLabel(view))
             row.addWidget(combo)
             row.addWidget(check)
+            row.addStretch(1)
             self._rows_box.addWidget(cell)
             self._row_widgets.append(cell)
         self._refresh_warning()
@@ -545,7 +550,7 @@ class SimplePanel(QWidget):
             self.assign_step = None
             self.calibrate_step = None
         else:
-            self.assign_step = AssignStep(self._steps_settings)
+            self.assign_step = AssignStep(self._steps_settings, self._rig.preview)
             self.calibrate_step = CalibrateStep(self._steps_settings)
             self.calibrate_step.continue_requested.connect(self._on_continue_preview)
             assign, calibrate = self.assign_step, self.calibrate_step
@@ -554,8 +559,14 @@ class SimplePanel(QWidget):
         review = ReviewStep(layout_store=self._layout_store)
         review.bind_host(self)
         self.record_step, self.review_step = record, review
+        self.record_pictures = LiveGrid(self._rig.preview)
+        self._rig.preview.cameras_changed.connect(self.record_pictures.sync)
+        self._rig.preview.state_changed.connect(
+            lambda _active: self.record_pictures.sync()
+        )
+        record.show_pictures(self.record_pictures)
         return [
-            _page(self.connect_button, self.chips),
+            _page(self.connect_button, fill=self.chips),
             assign,
             calibrate,
             record,
