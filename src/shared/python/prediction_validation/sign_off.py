@@ -1,19 +1,20 @@
 """Sign-off block shared by the pre-registration and the study plan (#17175).
 
 A signed document pins the digest of everything but its sign-off block, so an
-edit after signing is detected. Only the repository owner signs. A signer that
-is one of the fleet's agent identities or a common vendor, product or model
-name is refused, as are a name that mixes alphabets and a date after today. A
-signature is still a name in a file: nothing here can prove who typed it, so
-this is a guard rail against accidents and not a security boundary.
+edit after signing is detected. Only the repository owner signs. Signing and
+loading apply :func:`agent_signer_problem` (see ``signer_names``) and refuse a
+date after today.
+
+That check stops a program that signs under its own or a careless name. It
+cannot tell a person from a program that types a person's name, so this is a
+guard rail against accidents and not a security boundary. The control that
+matters is that the owner reviews the signed file in a pull request.
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import re
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +23,10 @@ from pathlib import Path
 from typing import Any, ClassVar, Final
 
 from src.shared.python.prediction_validation.errors import PreRegistrationError
+from src.shared.python.prediction_validation.signer_names import (
+    AGENT_IDENTITIES,
+    agent_signer_problem,
+)
 from src.shared.python.prediction_validation.vocabulary import (
     ContractRecord,
     record_digest,
@@ -41,69 +46,6 @@ __all__ = [
     "with_signature",
 ]
 
-#: Agents of the fleet roster (``shared_scripts/agent_identity.py`` in
-#: Repository_Management, not importable here), and vendor, product and model
-#: family names. Each is refused wherever it stands as a whole word.
-AGENT_IDENTITIES: Final[frozenset[str]] = frozenset(
-    {
-        "agent",
-        "anthropic",
-        "antigravity",
-        "assistant",
-        "bean-counter",
-        "cartographer",
-        "chatbot",
-        "chatgpt",
-        "claude",
-        "codex",
-        "cohere",
-        "conductor",
-        "copilot",
-        "cursor",
-        "deepmind",
-        "deepseek",
-        "fable",
-        "gaai",
-        "gemini",
-        "github-actions",
-        "gpt",
-        "grok",
-        "haiku",
-        "issue-remediator",
-        "jules",
-        "llama",
-        "llm",
-        "local",
-        "maxwell-daemon",
-        "mistralai",
-        "mixtral",
-        "night-watch",
-        "openai",
-        "openbot",
-        "opus",
-        "orchestrator",
-        "perplexity",
-        "pr-remediator",
-        "qwen",
-        "sanitation",
-        "sonnet",
-        "test-hygiene",
-        "tooling-scout",
-        "windsurf",
-    }
-)
-#: Also names of people, so refused only when they are the whole signature.
-_WHOLE_SIGNATURE_ONLY: Final = frozenset(
-    {"ai", "bard", "bot", "mistral", "root", "xai"}
-)
-#: Words that only count when run together with an identity ("claudebot").
-_JOINERS: Final = ("ai", "bot", "code")
-_SINGLE_WORDS: Final = tuple(sorted(a for a in AGENT_IDENTITIES if "-" not in a))
-#: An identity followed by a version number, such as "claude2" or "gpt4o".
-_VERSIONED: Final = re.compile(rf"(?:{'|'.join(_SINGLE_WORDS)})[0-9][^\W_]*")
-_BOT_SUFFIX: Final = "[bot]"
-_WORDS: Final = re.compile(r"[^\W_]+")
-_LOOKALIKE_SCRIPTS: Final = ("LATIN", "CYRILLIC", "GREEK")
 #: The easternmost time zone is UTC+14.
 _EASTMOST_OFFSET: Final = timedelta(hours=14)
 
@@ -153,94 +95,6 @@ def latest_signature_date() -> date:
     return (datetime.now(UTC) + _EASTMOST_OFFSET).date()
 
 
-def _words_of(name: str) -> list[str]:
-    """Split a folded name into words without accents.
-
-    Runs of single letters are joined, so a spaced-out "c l a u d e" is read as
-    the word it spells.
-    """
-    plain = "".join(
-        character
-        for character in unicodedata.normalize("NFKD", name)
-        if unicodedata.category(character) != "Mn"
-    )
-    words: list[str] = []
-    spelled = ""
-    for word in _WORDS.findall(plain):
-        if len(word) == 1:
-            spelled += word
-            continue
-        words += [spelled, word] if spelled else [word]
-        spelled = ""
-    return [*words, spelled] if spelled else words
-
-
-def _is_run_together(word: str) -> bool:
-    """Whether ``word`` is identities run together, such as "claudeopus"."""
-    parts = (*_SINGLE_WORDS, *_JOINERS)
-    # For each end position: can the prefix be split, and with an identity?
-    reached: dict[int, bool] = {0: False}
-    for start in range(len(word)):
-        if start not in reached:
-            continue
-        for part in parts:
-            if word.startswith(part, start):
-                end = start + len(part)
-                named = reached[start] or part not in _JOINERS
-                reached[end] = reached.get(end, False) or named
-    return reached.get(len(word), False)
-
-
-def _names_an_agent(words: list[str]) -> bool:
-    phrase = f"-{'-'.join(words)}-"
-    if any(f"-{agent}-" in phrase for agent in AGENT_IDENTITIES):
-        return True
-    if len(words) == 1 and words[0] in _WHOLE_SIGNATURE_ONLY:
-        return True
-    return any(_VERSIONED.fullmatch(w) or _is_run_together(w) for w in words)
-
-
-def _mixes_alphabets(name: str) -> bool:
-    """Whether letters of two look-alike alphabets appear in one name."""
-    found = {
-        unicodedata.name(character, "").split(" ")[0]
-        for character in name
-        if character.isalpha()
-    }
-    return len(found.intersection(_LOOKALIKE_SCRIPTS)) > 1
-
-
-def agent_signer_problem(signed_by: str) -> str | None:
-    """Return why ``signed_by`` is not a person who may sign, or ``None``.
-
-    An agent name counts wherever it stands as a whole word, so ``Claude Opus``
-    and ``codex-bot`` are refused, and so is a person's name that contains one,
-    such as a given name Claude or Jules. That is deliberate: a wrong refusal
-    costs one new signature with an initial or a login, while a wrong acceptance
-    would let an agent's signature count.
-    """
-    visible = "".join(
-        character
-        for character in unicodedata.normalize("NFKC", signed_by)
-        if unicodedata.category(character) != "Cf"
-    )
-    name = visible.casefold().strip()
-    if name.endswith(_BOT_SUFFIX):
-        return f"signed_by {signed_by!r} is a bot; only the repository owner signs"
-    if _mixes_alphabets(name):
-        return (
-            f"signed_by {signed_by!r} mixes alphabets, which hides look-alike "
-            "letters; only the repository owner signs, in one alphabet"
-        )
-    if _names_an_agent(_words_of(name)):
-        return (
-            f"signed_by {signed_by!r} is an agent; only the repository owner signs. "
-            "A person whose name contains such a word signs with an initial or a "
-            "login instead"
-        )
-    return None
-
-
 @dataclass(frozen=True)
 class SignedRecord(ContractRecord):
     """A document whose ``sign_off`` block pins the digest of all the rest."""
@@ -279,7 +133,7 @@ class SignedRecord(ContractRecord):
 
         Raises:
             PreRegistrationError: If a signed document lacks its signer, date or
-                pin, was signed by an agent, or its body changed after signing;
+                pin, has a refused signer, or its body changed after signing;
                 or if a draft carries any sign-off value.
         """
         problem = self._sign_off_problem()
@@ -347,7 +201,17 @@ def read_signed_document(path: Path, kind: str) -> Any:
 def with_signature(
     document: Mapping[str, Any], body_digest: str, *, signed_by: str, signed_on: str
 ) -> dict[str, Any]:
-    """Return a copy of ``document`` with a signed block; nothing is verified."""
+    """Return a copy of ``document`` with a signed block.
+
+    Only the signer's name is checked here; the date and the pin are verified by
+    :meth:`SignedRecord.verify_pin`.
+
+    Raises:
+        PreRegistrationError: If ``signed_by`` may not sign.
+    """
+    problem = agent_signer_problem(signed_by)
+    if problem is not None:
+        raise PreRegistrationError(problem)
     signed = copy.deepcopy(dict(document))
     signed["sign_off"] = {
         "status": SignOffStatus.SIGNED.value,

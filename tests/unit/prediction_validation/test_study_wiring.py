@@ -209,7 +209,9 @@ def promoting(rule: str) -> PreRegistration:
     """Return the fixture document with another promotion rule, signed again."""
     document = rules().to_dict()
     document["gates"]["promotion_rule"] = rule
-    signed = signed_document(document, signed_by="Test Fixture", signed_on="2026-12-24")
+    signed = signed_document(
+        document, signed_by="Rowan Achterberg", signed_on="2026-12-24"
+    )
     return PreRegistration.from_dict(signed)
 
 

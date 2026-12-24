@@ -177,7 +177,9 @@ class Files:
             *extra,
         ]
 
-    def sign_args(self, out: Path, *extra: str, by: str = "Ada Example") -> list[str]:
+    def sign_args(
+        self, out: Path, *extra: str, by: str = "Rowan Achterberg"
+    ) -> list[str]:
         """Return the argument list of ``study plan-sign``."""
         return [
             "predict",
@@ -346,7 +348,7 @@ def test_plan_sign_writes_a_verified_copy_and_keeps_the_source(
     assert main(files.sign_args(out)) == 0
     assert files.plan.read_bytes() == source
     signed = _load(out)["sign_off"]
-    assert signed["signed_by"] == "Ada Example" and signed["status"] == "signed"
+    assert signed["signed_by"] == "Rowan Achterberg" and signed["status"] == "signed"
     files.plan = out
     capsys.readouterr()
     assert main(files.status_args()) == 0
@@ -403,7 +405,7 @@ def test_plan_sign_never_replaces_a_log_or_the_committed_rules(
 def test_no_other_study_command_can_sign() -> None:
     for command in ("seal", "score", "plan-status"):
         with pytest.raises(SystemExit):
-            main(["predict", "study", command, "--signed-by=Ada Example"])
+            main(["predict", "study", command, "--signed-by=Rowan Achterberg"])
 
 
 @pytest.mark.parametrize("command", ["", "plan-status", "plan-sign", "seal", "score"])

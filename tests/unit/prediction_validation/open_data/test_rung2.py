@@ -128,7 +128,7 @@ def registration(
     content = body or document()
     if signed:
         content = signed_document(
-            content, signed_by="Test Fixture", signed_on="2026-12-24"
+            content, signed_by="Rowan Achterberg", signed_on="2026-12-24"
         )
     path = tmp_path / "preregistration.json"
     path.write_text(json.dumps(content), encoding="utf-8")

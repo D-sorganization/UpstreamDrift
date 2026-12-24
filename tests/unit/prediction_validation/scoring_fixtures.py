@@ -189,7 +189,7 @@ def registration(
     document = registration_document(quantities, **edits)
     if signed:
         document = signed_document(
-            document, signed_by="Test Fixture", signed_on="2026-12-24"
+            document, signed_by="Rowan Achterberg", signed_on="2026-12-24"
         )
     return PreRegistration.from_dict(document)
 

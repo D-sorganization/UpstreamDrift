@@ -349,7 +349,7 @@ def _yield_study(tmp_path: Path, excluded: int) -> Any:
     document = rules().to_dict()
     document["rungs"]["paired_study"]["min_units"] = 12
     signed = PreRegistration.from_dict(
-        signed_document(document, signed_by="Test Fixture", signed_on="2026-12-24")
+        signed_document(document, signed_by="Rowan Achterberg", signed_on="2026-12-24")
     )
     plan = plan_for(signed)
     lost = {(block.block_id, "long") for block in plan.scored_blocks[:excluded]}

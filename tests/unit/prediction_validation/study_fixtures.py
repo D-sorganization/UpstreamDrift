@@ -131,4 +131,6 @@ def plan_document(
 
 def sign_plan(document: Mapping[str, Any]) -> dict[str, Any]:
     """Return a copy signed by a fictitious person, for this test process only."""
-    return signed_study_plan(document, signed_by="Test Fixture", signed_on="2026-12-24")
+    return signed_study_plan(
+        document, signed_by="Rowan Achterberg", signed_on="2026-12-24"
+    )

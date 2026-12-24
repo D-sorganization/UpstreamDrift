@@ -281,7 +281,9 @@ def _resigned(document: dict[str, Any]) -> dict[str, Any]:
         signed_document,
     )
 
-    return signed_document(document, signed_by="Test Fixture", signed_on="2026-12-24")
+    return signed_document(
+        document, signed_by="Rowan Achterberg", signed_on="2026-12-24"
+    )
 
 
 # --- Exclusions -------------------------------------------------------------------

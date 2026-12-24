@@ -46,7 +46,7 @@ pytestmark = pytest.mark.unit
 
 #: Bytes no reader of records can parse.
 UNREADABLE = b"\xff\xfe\x00 held-out values that nobody may parse \x00"
-SIGNER = "Ada Example"
+SIGNER = "Rowan Achterberg"
 STUDY = ["predict", "study"]
 
 

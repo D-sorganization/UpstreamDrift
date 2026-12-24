@@ -249,7 +249,9 @@ def test_omitted_registered_quantities_are_recorded() -> None:
 def test_a_signed_document_gives_the_same_unsigned_view() -> None:
     draft = load_preregistration()
     signed = PreRegistration.from_dict(
-        signed_document(draft.to_dict(), signed_by="Test", signed_on="2026-01-02")
+        signed_document(
+            draft.to_dict(), signed_by="Rowan Achterberg", signed_on="2026-01-02"
+        )
     )
     features = ("lead_hand_speed_at_impact",)
     view, record = restrict_preregistration(signed, MANUFACTURED_OUTCOMES, features)

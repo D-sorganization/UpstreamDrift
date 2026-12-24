@@ -7,7 +7,8 @@ package is headless and loads no physics engine, plotting or GUI library.
 This facade exports the record contracts only. The pipeline is imported by
 module, so that a caller loads no more than it uses:
 
-- ``preregistration``, ``protocol``, ``sign_off``, ``split``: the pinned rules.
+- ``preregistration``, ``protocol``, ``sign_off``, ``signer_names``,
+  ``split``: the pinned rules.
 - ``prerequisites``: the audit findings that block a plant.
 - ``calibration``, ``prediction``: fit on calibration data, then predict.
 - ``manufactured_plant``, ``synthetic_study``, ``synthetic_validation``: the

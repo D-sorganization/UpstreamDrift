@@ -248,4 +248,4 @@ def test_an_edit_after_signing_is_refused() -> None:
     with pytest.raises(PreRegistrationError, match="not signed"):
         StudyPlan.from_dict(draft()).require_signed()
     with pytest.raises(PredictionValidationError):
-        signed_study_plan(draft(), signed_by="Test Fixture", signed_on="soon")
+        signed_study_plan(draft(), signed_by="Rowan Achterberg", signed_on="soon")

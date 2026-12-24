@@ -375,7 +375,7 @@ def committed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _sign_args(out: Path, *extra: str) -> list[str]:
-    args = ["predict", "preregistration", "sign", "--signed-by", "Test Fixture"]
+    args = ["predict", "preregistration", "sign", "--signed-by", "Rowan Achterberg"]
     return [*args, "--signed-on", "2026-01-02", "--out", str(out), *extra]
 
 
@@ -398,7 +398,7 @@ def test_sign_writes_a_verified_copy_and_leaves_the_source(
     assert main(["predict", "preregistration", "status", "--path", str(out)]) == 0
     text = capsys.readouterr().out
     assert "state: signed\n" in text and "pin: verified\n" in text
-    assert "signed_by: Test Fixture\n" in text
+    assert "signed_by: Rowan Achterberg\n" in text
     assert "signed_on: 2026-01-02\n" in text
 
 

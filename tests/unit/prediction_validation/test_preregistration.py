@@ -65,7 +65,9 @@ def draft() -> dict[str, Any]:
 
 
 def signed() -> dict[str, Any]:
-    return signed_document(draft(), signed_by="Test Fixture", signed_on="2026-12-24")
+    return signed_document(
+        draft(), signed_by="Rowan Achterberg", signed_on="2026-12-24"
+    )
 
 
 def repeatability(document: dict[str, Any], value: float = 0.5) -> dict[str, float]:
@@ -255,7 +257,9 @@ def test_body_digest_ignores_number_spelling() -> None:
 
 def test_signed_copy_verifies_and_resolves_as_signed() -> None:
     source = draft()
-    document = signed_document(source, signed_by="Test", signed_on="2026-12-24")
+    document = signed_document(
+        source, signed_by="Rowan Achterberg", signed_on="2026-12-24"
+    )
     assert source == draft(), "the input must not be mutated"
     record = PreRegistration.from_dict(document)
     assert record.is_signed
@@ -301,8 +305,8 @@ def test_draft_with_a_stray_sign_off_value_is_refused(name: str) -> None:
     [
         ("", "2026-12-24"),
         ("  ", "2026-12-24"),
-        ("T", "24/12/2026"),
-        ("T", "2026-02-30"),
+        ("Rowan Achterberg", "24/12/2026"),
+        ("Rowan Achterberg", "2026-02-30"),
     ],
 )
 def test_invalid_signature_is_refused(signed_by: str, signed_on: str) -> None:
