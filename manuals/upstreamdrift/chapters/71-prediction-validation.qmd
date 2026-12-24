@@ -2,7 +2,7 @@
 
 ## Status
 
-Evidence class: derived, provisional. Not reviewed and not approved. Implementation:
+Evidence class: derived, provisional; neither reviewed nor approved. Implementation:
 `src/shared/python/prediction_validation/` (epic #17175, work package MPL-16,
 issue #17191). The registry blocker `UP-MPL-prediction-validation-inventory`
 stays open until UP-D1 inventories the pathway. No physical validation exists:
@@ -27,7 +27,7 @@ Not claimed:
 - Golfer adaptation is not modelled. The only admitted assumption is
   `fixed_hand_motion`; `fixed_joint_torques` and `reoptimized` exist in the
   vocabulary and are refused.
-- A passing software check is not scientific or physical validation.
+- A passing software check is no scientific or physical validation.
 
 ## Plant Abstraction and Assumptions
 
@@ -41,11 +41,9 @@ properties) and is estimated or declared. $c$ describes the equipment and is set
 by the intervention, which names a baseline condition $c_0$ and an intervention
 condition $c_1$ with the same parameter names.
 
-**Fixed-hand-motion assumption.** The motion of the hands on the grip is the same
-under $c_0$ and $c_1$. Consequence: the golfer does not re-time the release,
-change speed or otherwise respond to the new equipment. If a golfer does adapt,
-the predicted change omits the adaptation, and only a comparison with measured
-outcomes can show the size of that error.
+**Fixed-hand-motion assumption.** The hands move the grip identically under $c_0$
+and $c_1$: the golfer does not respond to the new equipment. Any real adaptation is
+missing from the predicted change, and only measured outcomes can size that error.
 
 ## Calibration
 
@@ -127,10 +125,9 @@ and settings.
 
 ### Coverage Evidence for the Calibration Rules
 
-Simulated studies of the manufactured plant, nominal 90 % intervals, 4000 studies per
-row unless stated. Coverage is the range over the five quantities. "Weakest subject"
-sits at the check point that fails first. These are software results, not
-measurements.
+Manufactured-plant simulations, nominal 90 % intervals, 4000 studies per row unless
+stated. Coverage is the range over five quantities; "Weakest subject" sits at the
+check point that fails first. These are software results, not measurements.
 
 | Calibration Design | Studies Refused | Expected Interval Coverage | Predictive Interval Coverage |
 | --- | --- | --- | --- |
@@ -148,15 +145,15 @@ measurements.
 
 : Interval Coverage by Calibration Design {#tbl-prediction-calibration-coverage}
 
-The exact 99.9 % range of 4000 studies is 88.4 to 91.5 %. Every accepted design in the
-table is inside it. The shortfall of six shots with the check switched off is not
-resolved from noise at this size. Limits of this evidence:
+Every accepted design lies inside the exact 99.9 % range for 4000 studies, 88.4 to
+91.5 %. At this size, noise does not resolve the shortfall of six shots with the check
+off. Limits of this evidence:
 
-- Outside the middle half of the bounds nothing is checked. With 28 shots and wide
+- Nothing is checked outside the middle half of the bounds. With 28 shots and wide
   bounds, a subject a tenth of the width from the lower speed and gain bounds had
   expected-interval coverage of 83.4 to 90.4 %.
-- With pooled noise the verdict uses the estimated noise, so a design close to the
-  tolerance is accepted for some studies only. 31 shots with wide bounds were refused
+- Pooled noise is estimated, so a design near the tolerance is accepted for only
+  some studies. 31 shots with wide bounds were refused
   in 40.2 % of studies, and the accepted ones had expected-interval coverage of 87.1
   to 89.8 %. A pooled-noise design needs a margin to the tolerance.
 - Declared noise that is too small narrows the intervals. With 12 shots and true
@@ -167,16 +164,16 @@ resolved from noise at this size. Limits of this evidence:
 - By the linearised chi-square, the misfit test refuses half of the studies when the
   true noise is 1.30 times the declared one with 12 shots (1.19 with 28), and 95 % of
   them at 1.53 times (1.32).
-- The tolerance of 0.25 was derived on the manufactured plant only. It has not been
-  checked on the grip-driven plant.
+- The 0.25 tolerance was derived on the manufactured plant and never checked on the
+  grip-driven one.
 
 ## Prediction
 
 `prediction.py` draws $\theta_i$, $i = 1 \dots N$, from the fitted covariance:
 $\mathcal N(\hat\theta, \Sigma_\theta)$, or a multivariate Student $t$ with $\nu$
 degrees of freedom when the noise scale was estimated. Each draw evaluates both
-conditions (common random numbers). The central change is taken at the mean, not as
-an average of draws:
+conditions (common random numbers). The central change is taken at the mean, not averaged
+over draws:
 
 $$\Delta = h(\hat\theta, c_1) - h(\hat\theta, c_0), \qquad
 \delta_i = h(\theta_i, c_1) - h(\theta_i, c_0).$$
@@ -193,16 +190,15 @@ with $\sigma_q$ the shot-to-shot repeatability and $n_0$, $n_1$ the shot counts 
 condition, taken from a declared noise model. It is absent when no noise model
 covers the quantity. $N$ must be at least $\lceil 2/(1-L) \rceil$. Where the noise
 model states degrees of freedom $\nu_q$, because $\sigma_q$ was estimated from that
-many changes, $z_i$ is a Student $t$ variate with $\nu_q$ degrees of freedom. A
-normal quantile with an estimated $\sigma_q$ makes a stated 90 % interval of
-$\sigma_q$ alone cover 87.4 % at 12 degrees of freedom and 88.7 % at 24.
+many changes, $z_i$ is a Student $t$ variate with $\nu_q$ degrees of freedom. With
+a normal quantile instead, a stated 90 % interval of estimated $\sigma_q$ alone
+covers 87.4 % at 12 degrees of freedom and 88.7 % at 24.
 
 **No-op identity.** If $c_1 = c_0$, the change and both intervals are exactly
 zero, through the same code path, and no shot noise is added.
 
-A receipt records, where they exist, the number of calibration units, the reduced
-chi-square of the fit and the degrees of freedom of the noise scale. It is
-`blocked`, with reasons and no numbers, when a prerequisite audit finding on the
+A receipt records any calibration unit count, reduced chi-square and noise-scale
+degrees of freedom. It is `blocked`, with reasons and no numbers, when a prerequisite audit finding on the
 plant's path is open or untracked. The path is what the plant declares together with
 what the readiness ledger lists for its plant id and for the model id of each of its
 stages, so a declaration can add findings and never remove one. A plant id that the
@@ -216,7 +212,7 @@ claim on a new receipt is `experimental`.
 
 ## Baselines
 
-A model must beat two baselines and one comparison derived from its own prediction
+A model must beat two baselines and one comparison with its own prediction
 (`baselines.py`, `study_baseline.py`).
 
 - **No change:** the predicted change is zero.
@@ -232,9 +228,8 @@ $$\hat b = \arg\min_b \sum_i \left(y_i - \bar y - z_i^\top b\right)^2
 - **Doubled prediction:** the predicted change is $2 p_i$. It is computed from the
   model's own prediction, and a unit that carries a value under this name is refused.
 
-The squared error of the regression is summed, not averaged, so $\lambda$ is not
-divided by the number of rows. A rank-deficient system and a fit on fewer than two
-rows are refused. Outside the paired study, the change that the regression predicts
+The squared error is summed, not averaged, so $\lambda$ is not divided by the row
+count. Rank-deficient systems and fits on fewer than two rows are refused. Outside the paired study, the change that the regression predicts
 is its mean prediction over the held-out shots minus the baseline-condition mean.
 
 On the paired-study rung, outcomes and features are centred per golfer and shaft
@@ -685,9 +680,9 @@ shaft chain is blocked by the open finding `UD-L-19`.
 
 ## Open-Data Rung
 
-The open dataset has no club tracking and no equipment change, so the rung only
-benchmarks the two baselines and never promotes a claim; the model scorecard is
-`blocked`. A run refuses an exclusion that names an unknown or doubly assigned
+The open dataset has no club tracking or equipment change, so this rung only
+benchmarks the two baselines; its model scorecard is `blocked` and no claim is
+promoted. A run refuses an exclusion that names an unknown or doubly assigned
 swing, a held-out swing whose content digest equals that of a calibration swing,
 and a record whose rights status or source file is not in the manifest. Neither
 held-out loader runs for an unsigned, wrongly pinned or prerequisite-blocked run,
@@ -696,9 +691,9 @@ directory, and each reading of held-out outcomes is logged there in
 `open-data-reading-log.json` before the outcome source is called. The result carries
 the digest of its exclusions and the earlier readings of other data, exclusions or
 seals, and is then exploratory. Deleting the log, or using another directory, hides
-them. The published noise floor
-includes real swing-to-swing variation, so a regression can fall below it, and the
-report says so. Nothing has been run on real data, and the HDF5 layout used by the
+them. The report states that the published
+noise floor includes real swing-to-swing variation, so a regression can fall below
+it. Nothing has been run on real data, and the HDF5 layout used by the
 test fixtures is an assumption.
 
 ## Grip-Driven Shaft Outcome Chain
@@ -716,8 +711,8 @@ The physics plant `grip_driven_shaft_outcome_chain` (`outcome_chain.py`,
 
 : Outcome Chain Stages {#tbl-prediction-chain}
 
-The flight model has no default and no fallback in the Python record. The plant
-does not produce side spin. It refuses a starting bend error above 0.1 rad, a
+The Python record has no default or fallback flight model. The plant produces no
+side spin. It refuses a starting bend error above 0.1 rad, a
 club face that is not approaching the ball, a launch angle outside $[0, \pi/2)$,
 and flight or spin outside the model envelope. Back spin is the spin component
 about the horizontal axis square to the launch heading (top spin is negative);
@@ -736,11 +731,10 @@ record of DV-17186 exists.
 
 : Declared Prior (Assumed) {#tbl-prediction-prior}
 
-`lead_in_score` is a numerical allowance, not a golfer property: it is never fitted,
-and an estimate may not shift, narrow or correlate it. It maps a standard normal
-value to a lead-in that is uniform within 0.10 s of the nominal one, so that
-intervals carry the sensitivity described under Limitations. The central change
-still uses the nominal lead-in.
+`lead_in_score` is a numerical allowance, not a golfer property: never fitted, and
+no estimate may shift, narrow or correlate it. It maps a standard normal value to a
+lead-in uniform within 0.10 s of nominal, so intervals carry the sensitivity under
+Limitations; the central change uses the nominal lead-in.
 
 Condition parameters are `shaft_stiffness_scale` and `shaft_mass_kg`. Changing
 shaft mass keeps the same flex frequency rating, so the modulus is recalibrated.
@@ -753,38 +747,32 @@ plant version is `2`.
 
 Software verification only, in `tests/unit/prediction_validation/`:
 
-- `test_prediction_coverage.py`: over 400 synthetic replications of the
-  manufactured plant, both interval types hold the truth or the measured mean
-  difference a number of times inside the exact 99.9 % binomial range for a 90 %
-  interval (339 to 378). The negative control, a plant whose golfer adapts,
-  must fail: fewer than 60 % of club-speed results fall inside the interval.
-  Calibrations with 1, 2, 3, 5, 6, 8 and 11 shots at one condition are all refused by
-  the design check; 12 shots are accepted.
-- `test_synthetic_validation.py`: a fixed-hand truth passes every gate and still
-  supports no claim; an adapting truth fails; a study without a real effect fails
+- `test_prediction_coverage.py`: in 400 synthetic replications both 90 % intervals
+  hold the truth or measured mean difference within the exact 99.9 % binomial range
+  (339 to 378). The negative control, an adapting golfer, must fail: under 60 % of
+  club-speed results fall inside. Designs of 1, 2, 3, 5, 6, 8 and 11 shots at one
+  condition are refused; 12 are accepted.
+- `test_synthetic_validation.py`: a fixed-hand truth passes every gate yet supports no
+  claim; an adapting truth fails; a study without a real effect fails
   `beats_no_change`.
 - `test_paired_study.py`, `test_study_wiring.py`, `test_study_inputs.py`,
-  `test_study_integrity.py` and the sealing and study-plan tests: the two-phase driver
-  and its evidence checks on forged provenance.
+  `test_study_integrity.py`, sealing and study-plan tests: the two-phase driver and
+  its refusal of forged provenance.
 - `test_calibration_design.py` and, marked slow,
-  `test_documented_calibration_evidence.py`: the design check and the calibration
-  numbers above.
-- `test_documented_magnitude_and_noise_evidence.py` (slow): the error rates and power
-  of the magnitude and noise gates.
-- `test_gate_statistics.py`: error rates of the baseline test and coverage band.
-- `test_study_ranges.py`, `test_canonical.py` and `test_log_lock.py`: feature units
-  and range, the yield of repeat blocks, the design-check limits, the ledger digest,
-  rebuilt records and the lock on the logs.
-- `test_sign_off.py` and `test_signer_names.py`: the signer check.
-- `tests/unit/sim_run/test_predict_study_authoring.py` and
-  `test_predict_study_command.py`: the study commands, `verify` included.
-- `test_scoring.py`, `test_scorecard.py`, `test_baselines.py`,
-  `test_calibration.py`, `test_prediction.py`, `test_preregistration.py`,
-  `test_split.py`, `test_outcome_chain.py` and the other modules in that directory
-  cover the formulas and refusals above.
-- `cross_engine.py` can compare predicted changes between engines. Agreement is
-  verification, never validation, and the full-body MuJoCo against Pinocchio
-  comparison is outstanding (#15794).
+  `test_documented_calibration_evidence.py`: the design check and calibration numbers.
+- `test_documented_magnitude_and_noise_evidence.py` (slow): error rates and power of
+  the magnitude and noise gates; `test_gate_statistics.py`: those of the baseline
+  test and coverage band.
+- `test_study_ranges.py`, `test_canonical.py`, `test_log_lock.py`: feature units and
+  range, repeat-block yield, design-check limits, ledger digest, rebuilt records and
+  log locks.
+- `test_sign_off.py`, `test_signer_names.py` (signer check) and, under
+  `tests/unit/sim_run/`, `test_predict_study_authoring.py` and
+  `test_predict_study_command.py` (study commands, `verify` included).
+- The other modules there cover the remaining formulas and refusals.
+- `cross_engine.py` compares engines' predicted changes. Agreement is verification,
+  not validation; the full-body MuJoCo against Pinocchio comparison
+  is outstanding (#15794).
 
 **No physical validation exists.** No measured swing, bench measurement or study
 has been scored.
@@ -792,27 +780,25 @@ has been scored.
 ## Limitations and Known Sensitivities
 
 - **Stiffness change and lead-in.** On the synthetic reference arc (driver,
-  stiffness scale 1.0 to 0.8), the club-speed change is +0.008, -0.063 and
-  -0.035 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s, while halving the
-  time step leaves it unchanged. The sign depends on a numerical choice. The
-  intervals include a sampled lead-in of 0.10 s either way; the central change does
-  not.
+  stiffness scale 1.0 to 0.8), lead-ins of 0.25, 0.35 and 0.45 s change club speed
+  by +0.008, -0.063 and -0.035 m/s; halving the time step changes nothing. The sign
+  depends on a numerical choice. Intervals sample the lead-in by 0.10 s either way;
+  the central change does not.
 - Strikes are at face centre, so off-centre effects are absent.
 - Sign conventions assume a right-handed golfer.
-- Bending stiffness is calibrated from a flex frequency rating, not from a bench
-  measurement; the shaft-chain builder takes no measured stiffness profile.
+- Bending stiffness comes from a flex frequency rating, not a bench measurement;
+  the shaft-chain builder takes no measured profile.
 - The reference grip track is a synthetic arc, not a measured swing.
-- The open-data rung has no club tracking, so no physics plant can be driven
-  there.
+- Without club tracking, no physics plant can be driven on the open-data rung.
 - The linearity tolerance has been derived on the manufactured plant only.
 - With pooled noise the calibration design check can accept a design near its
   tolerance for some studies only (see Coverage Evidence).
 - No plant can be sealed for a physical study today (see Paired-Study Scoring).
 - The gates have the limits stated under Error rates of the gates in Scoring.
-- The within-cluster correlation of the coverage band is registered or follows from
-  shot counts; it is not estimated from the scored units.
-- The draft does not yet pin a split plan for the paired study. Paired scoring stays
-  blocked until the owner enters its digest and signs, and signs a study plan.
+- The coverage band's within-cluster correlation is registered or follows from shot
+  counts, never estimated from the scored units.
+- The draft pins no paired-study split plan yet. Paired scoring stays blocked until
+  the owner enters its digest, signs, and signs a study plan.
 - The scorecard checks that records agree with each other and with the registered
   rules. It cannot detect the following:
   - records, kinematics as well as outcomes, that were invented consistently with
@@ -866,17 +852,16 @@ python3 -m pytest tests/unit/prediction_validation \
   tests/config/prediction_validation_readiness -q
 ud-sim predict self-check
 ud-sim predict preregistration status
-# Recompute the gate error rates quoted under Scoring.
+# Gate error rates (Scoring).
 python3 -m pytest tests/unit/prediction_validation/test_documented_gate_evidence.py \
   -m slow -q
-# Recompute Power of the Paired-Study Gates and the interval coverage at 12 and 24
-# degrees of freedom.
+# Paired-study gate power; interval coverage at 12 and 24 degrees of freedom.
 python3 -m pytest \
   tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py \
   -m slow -q
-# Recompute the range limit of the kinematic features.
+# Kinematic feature range limit.
 python3 -m pytest tests/unit/prediction_validation/test_study_ranges.py -m slow -q
-# Recompute Coverage Evidence for the Calibration Rules.
+# Calibration coverage evidence.
 python3 -m pytest -m slow -n 4 --no-cov \
   tests/unit/prediction_validation/test_documented_calibration_evidence.py
 ```
