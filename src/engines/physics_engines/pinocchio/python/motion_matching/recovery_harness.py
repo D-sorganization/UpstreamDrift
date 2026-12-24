@@ -20,6 +20,7 @@ touch energy at all.
 from __future__ import annotations
 
 import logging
+import math
 import statistics
 import time
 from collections.abc import Callable
@@ -66,6 +67,43 @@ FitSwingFn = Callable[
 ]
 
 
+def _require_positive_int(name: str, value: Any) -> int:
+    """Return ``value`` as a positive ``int`` or raise ``TypeError``/``ValueError``.
+
+    ``bool`` is an ``int`` subclass and ``float('nan')`` slips past ``<= 0``
+    comparisons, so both need explicit rejection at the boundary (#16701).
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    if value <= 0:
+        raise ValueError(f"{name} must be > 0, got {value!r}")
+    return value
+
+
+def _require_positive_finite(name: str, value: Any) -> float:
+    """Return ``value`` as a positive finite float or raise.
+
+    Accepts plain ``int`` (not ``bool``) and ``float``; rejects NaN/inf,
+    which otherwise pass ``> 0`` / ``<= 0`` guards silently.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    result = float(value)
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
+    return result
+
+
+def _require_non_negative_finite(name: str, value: Any) -> float:
+    """Return ``value`` as a non-negative finite float or raise."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    result = float(value)
+    if not math.isfinite(result) or result < 0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return result
+
+
 @dataclass(frozen=True)
 class RecoveryHarnessOptions:
     """Knobs for the recovery sweep.
@@ -96,21 +134,32 @@ class RecoveryHarnessOptions:
     fit_swing_kwargs: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.num_samples <= 0:
-            msg = f"num_samples must be > 0, got {self.num_samples!r}"
-            raise ValueError(msg)
-        if self.tolerance <= 0:
-            msg = f"tolerance must be > 0, got {self.tolerance!r}"
-            raise ValueError(msg)
+        _require_positive_int("num_samples", self.num_samples)
+        _require_positive_finite("tolerance", self.tolerance)
+        if isinstance(self.bounds, (str, bytes)) or not isinstance(
+            self.bounds, (tuple, list)
+        ):
+            raise TypeError(
+                f"bounds must be a tuple or list, got {type(self.bounds).__name__}"
+            )
         if len(self.bounds) != COEFFS_PER_JOINT:
             msg = (
                 f"bounds must have length {COEFFS_PER_JOINT}; got "
                 f"{len(self.bounds)} entries"
             )
             raise ValueError(msg)
-        if not (self.bounds_scale > 0):
-            msg = f"bounds_scale must be > 0, got {self.bounds_scale!r}"
-            raise ValueError(msg)
+        for index, entry in enumerate(self.bounds):
+            _require_non_negative_finite(f"bounds[{index}]", entry)
+        _require_positive_finite("bounds_scale", self.bounds_scale)
+        if self.n_joints is not None:
+            _require_positive_int("n_joints", self.n_joints)
+        if self.seed is not None:
+            if isinstance(self.seed, bool) or not isinstance(self.seed, int):
+                raise TypeError(
+                    f"seed must be an int or None, got {type(self.seed).__name__}"
+                )
+            if self.seed < 0:
+                raise ValueError(f"seed must be >= 0, got {self.seed!r}")
 
 
 @dataclass(frozen=True)
@@ -142,12 +191,15 @@ class RecoverySummary:
     trials: tuple[RecoveryTrial, ...]
 
 
-def _resolve_n_joints(opts: RecoveryHarnessOptions) -> int:
-    """Resolve ``n_joints`` from explicit override or by loading the URDF."""
+def resolve_n_joints(opts: RecoveryHarnessOptions) -> int:
+    """Resolve ``n_joints`` from explicit override or by loading the URDF.
+
+    Public so callers sizing a ``theta`` vector (e.g. the heavy recovery
+    tests) use the model's actual ``nv`` instead of a nominal joint count
+    that silently disagrees with the URDF (#16701).
+    """
     if opts.n_joints is not None:
-        if opts.n_joints <= 0:
-            raise ValueError(f"n_joints must be > 0, got {opts.n_joints!r}")
-        return int(opts.n_joints)
+        return _require_positive_int("n_joints", opts.n_joints)
     # Defer to the simulator's lazy URDF cache so callers without
     # pinocchio fail at the simulate call rather than at import.
     from .simulate import (
@@ -161,6 +213,9 @@ def _resolve_n_joints(opts: RecoveryHarnessOptions) -> int:
     return int(model.nv)
 
 
+_resolve_n_joints = resolve_n_joints
+
+
 def sample_random_theta(
     n_joints: int,
     rng: np.random.Generator,
@@ -172,14 +227,16 @@ def sample_random_theta(
     Returns a flat ``float64`` array of shape ``(n_joints * 7,)`` with
     layout ``theta.reshape(n_joints, 7)[j, k] == a_{j, k}``.
     """
-    if n_joints <= 0:
-        raise ValueError(f"n_joints must be > 0, got {n_joints!r}")
+    n_joints = _require_positive_int("n_joints", n_joints)
+    if isinstance(bounds, (str, bytes)) or not isinstance(bounds, (tuple, list)):
+        raise TypeError(f"bounds must be a tuple or list, got {type(bounds).__name__}")
     if len(bounds) != COEFFS_PER_JOINT:
         msg = f"bounds must have length {COEFFS_PER_JOINT}; got {len(bounds)}"
         raise ValueError(msg)
-    if scale <= 0:
-        raise ValueError(f"scale must be > 0, got {scale!r}")
-    bounds_arr = np.asarray(bounds, dtype=np.float64) * float(scale)
+    for index, entry in enumerate(bounds):
+        _require_non_negative_finite(f"bounds[{index}]", entry)
+    scale_value = _require_positive_finite("scale", scale)
+    bounds_arr = np.asarray(bounds, dtype=np.float64) * scale_value
     # Uniform in [-b, b] per coefficient, broadcast across joints.
     raw = rng.uniform(-1.0, 1.0, size=(n_joints, COEFFS_PER_JOINT))
     return (raw * bounds_arr[None, :]).reshape(-1)
@@ -188,9 +245,9 @@ def sample_random_theta(
 def _default_fit_swing() -> FitSwingFn:
     """Lazily import the canonical ``fit_swing_pinocchio`` driver.
 
-    Raises ``NotImplementedError`` until ``PIN-FIT-DRIVER`` lands; this
-    keeps the harness usable as soon as the optimiser appears, with no
-    further wiring on the test side.
+    Raises ``ImportError`` when the optimiser or its Pinocchio bindings
+    are unavailable; this keeps the harness usable as soon as the
+    optimiser appears, with no further wiring on the test side.
     """
     try:
         from .fit_swing import (
@@ -217,8 +274,8 @@ def run_recovery_sweep(
         options: Harness options. ``None`` -> defaults (K=5, seed=0,
             10% of canonical bounds, 1e-3 tolerance).
         fit_swing: Optimiser callable. ``None`` -> lazy import of
-            ``fit_swing_pinocchio`` (raises ``NotImplementedError``
-            until PIN-FIT-DRIVER lands).
+            ``fit_swing_pinocchio`` (raises ``ImportError`` when the
+            optimiser or its Pinocchio bindings are unavailable).
 
     Returns:
         :class:`RecoverySummary` with success rate, residual statistics,
@@ -299,6 +356,7 @@ __all__ = [
     "RecoveryHarnessOptions",
     "RecoverySummary",
     "RecoveryTrial",
+    "resolve_n_joints",
     "run_recovery_sweep",
     "sample_random_theta",
 ]

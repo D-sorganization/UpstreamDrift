@@ -179,6 +179,38 @@ def test_unsettled_starting_bend_is_refused() -> None:
         stages.run_shaft(case, stages.build_chain(case, shaft), 0.0, settings)
 
 
+def _settle_gate(times: Any, chain_q: Any) -> None:
+    case = make_case()
+    shaft = stages.ShaftSettings(1.0, 1.0, DRIVER.shaft_mass_kg)
+    run = SimpleNamespace(
+        times_s=np.asarray(times, dtype=float),
+        chain_q=np.asarray(chain_q, dtype=float),
+    )
+    stages._require_settled_start(run, stages.build_chain(case, shaft))
+
+
+def test_settle_gate_accepts_a_moving_bend_at_its_rate() -> None:
+    """Since #17199 the chain starts at the static bend's rate, not at rest.
+
+    A bend translating at a constant rate has no starting acceleration, so
+    the first-step displacement mostly says the bend moves; the gate must
+    look at the change of the step, not the step itself.
+    """
+    times = np.arange(4) * 5e-4
+    _settle_gate(times, (2.0 * times)[:, None] * np.ones(4))
+
+
+def test_settle_gate_refuses_an_accelerating_start() -> None:
+    times = np.arange(4) * 5e-4
+    with pytest.raises(PredictionValidationError, match="not settled"):
+        _settle_gate(times, (100.0 * times**2)[:, None] * np.ones(4))
+
+
+def test_settle_gate_refuses_too_few_records() -> None:
+    with pytest.raises(PredictionValidationError, match="not settled"):
+        _settle_gate([0.0, 5e-4], [[0.0], [1e-3]])
+
+
 def _strike(loft_deg: float, speed_mps: float = 45.0, open_deg: float = 0.0) -> Any:
     from src.shared.python.physics.swing_ball_flight_pipeline import SwingState
 

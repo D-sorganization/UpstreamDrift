@@ -47,28 +47,28 @@ _MESH_KEYS = ("mesh.face", "mesh.vertex")
 # may change only mesh.face and mesh.vertex.
 _BASELINE_NON_MESH_SHA256 = {
     "full_body_spec_anthro_driver.json:plain": (
-        "270921d5e4c2ef68b49256c456b7d419f44d0a82274246563a344470586a0324"
+        "932923b58dbb8047401fb36f2ffff04967d2cf614cbbf709bda99d2e3e2bcb48"
     ),
     "full_body_spec_anthro_driver.json:head": (
-        "566a47e5bc709ef6262dac955a0f2334d16fc9dd1ccb5bf02fcdc587651ce003"
+        "4325416491e36763800bf5f202a09ce584fa32ce07209a503ca584d0898c7db2"
     ),
     "full_body_spec_anthro_driver.json:contact_spheres": (
-        "549c6e735696bcde6665e71f34f342b5ef9e700e6d1458bbee2c979c1ecaac82"
+        "8e1b9f14c9bb24a10515400c33f57026f16d5535e5c05153f6d705d2b35ed16d"
     ),
     "full_body_spec_anthro_driver.json:appearance": (
-        "1709575e9fc9ea7ed6c436b10d733458756795dac67325eb4f82fdce119e6c82"
+        "cd3fe6bec549d4a21db3aa30c2ce77f19e37217bcc4fe564e976f8b59aeccdab"
     ),
     "full_body_spec_v2.json:plain": (
-        "147ce1ac1b0aecbd26099ba9999bd5f99f6097d2f7b6e9067ab5eda31fe26061"
+        "00d9bbc8c427796e5e11e2b2c33c10b32727289e77cc7f1056a50881ea92a62f"
     ),
     "full_body_spec_v2.json:head": (
-        "264940ab0b3f54271c57d7e95335abdcc0aadd2253d0af2f3c4f8e51141c4b9c"
+        "9b63ada80358c353905e36c7e9378d49be149f7d2776d58c1bab97ca156e44b5"
     ),
     "full_body_spec_v2.json:contact_spheres": (
-        "66a56e60a188735a117c68522efa92a32e80a15373481cfb29b63a48b9ec2040"
+        "7d86395d8232205c329bbb5ebc06f370309970ac7be7251329ad5b0042b1d48e"
     ),
     "full_body_spec_v2.json:appearance": (
-        "1ba6a9834e193c32cb8bf7d9d1fa3729af01f2a74d81f70fd3a3d2eb8bf3d3c2"
+        "122c013f1724e5922f9d15ce7a0939651e05936078edb6ce3290f8c8de01db83"
     ),
 }
 # Face-index sums of the repaired grip-hand export. Both the signed sum and

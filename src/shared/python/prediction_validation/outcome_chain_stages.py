@@ -63,8 +63,11 @@ RAD_PER_DEG: Final = math.pi / 180.0
 RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 
 #: Largest accepted error of the quasi-static starting bend, rad. Measured on the
-#: reference arc (driver, 2 and 4 links, scales 0.4 and 1.0, lead-in 0.06 to
-#: 0.35 s): settled starts give at most 0.006, unsettled ones at least 7.
+#: reference arc (driver, scale 1.0, lead-in 0.06 to 0.35 s) with the
+#: second-difference estimator below: settled starts (lead-in at least 0.15 s)
+#: give at most 0.02, the unsettled 0.06 s start gives 11. A scale of 0.4 at a
+#: 0.25 s lead-in gives about 60 with the same estimator and is refused too:
+#: that bend is accelerating too fast for its own frequency to be quasi-static.
 _MAX_START_ERROR_RAD: Final = 0.1
 
 _FRAME_ID: Final = "prediction_validation:z_up,explicit_target_direction"
@@ -163,9 +166,27 @@ def _require_settled_start(run: ShaftRun, chain: ShaftChain) -> None:
     the start of a short lead-in. A settled chain starts with almost no
     acceleration; dividing the starting acceleration by the square of the club's
     clamped angular frequency gives the bend error in radians.
+
+    The acceleration is the second difference of the first three records, not
+    twice the first step over dt squared. Since the start-state fix (#17199)
+    the chain starts at the static bend's rate rather than at rest, so the
+    first step mostly measures that rate: a bend translating steadily would
+    be refused even though it starts settled. The second difference cancels
+    any constant starting rate and keeps only the acceleration.
     """
+    records = run.chain_q
+    if len(records) < 3 or len(run.times_s) < 3:
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled (fewer than three records "
+            "recorded); use a longer lead_in_s or a stiffer shaft"
+        )
     step = float(run.times_s[1] - run.times_s[0])
-    acceleration = 2.0 * np.abs(run.chain_q[1] - run.chain_q[0]).max() / step**2
+    if not math.isfinite(step) or step <= 0.0:
+        raise PredictionValidationError(
+            "the starting shaft bend is not settled (record times do not "
+            "advance); use a longer lead_in_s or a stiffer shaft"
+        )
+    acceleration = np.abs(records[2] - 2.0 * records[1] + records[0]).max() / step**2
     frequency = 2.0 * math.pi * float(chain.record["flex_cpm"]) / 60.0
     error = float(acceleration) / (frequency**2 * chain.stiffness_scale)
     if not error <= _MAX_START_ERROR_RAD:

@@ -21,6 +21,9 @@ from src.engines.physics_engines.mujoco.python import (
     render_rig_settings,
     scene_lighting,
 )
+from src.engines.physics_engines.mujoco.python.body_skin_layer import (
+    polish_skin_normals,
+)
 from src.shared.python.model_appearance import library
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M, resolve_ball_visual
 from src.shared.python.model_appearance.club_assembly import (
@@ -558,6 +561,7 @@ def render_playback(
         data.qpos[addresses] = q[k]
         mujoco.mj_forward(model, data)
         renderer.update_scene(data, camera=cam)
+        polish_skin_normals(model, renderer.scene)
         if show_com:
             add_com_markers(renderer.scene, model, data, ground_height)
         frames_out.append(renderer.render().copy())

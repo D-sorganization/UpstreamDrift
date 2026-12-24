@@ -86,17 +86,27 @@ def driver_ctx() -> dict[str, Any]:
     return {"model": model, "data": data, "bundle": bundle, "coord_order": co, "q0": q0}
 
 
+_RENDER_EVENTS: list[str] = []
+
+
 class _DummyRenderer:
     """Headless stand-in for ``mujoco.Renderer`` (the GL layer only)."""
 
     def __init__(self, model: Any, height: int, width: int) -> None:
         self.model = model
-        self.scene = SimpleNamespace(ngeom=0, maxgeom=1000, geoms=[])
+        self.scene = SimpleNamespace(
+            ngeom=0,
+            maxgeom=1000,
+            geoms=[],
+            skinvertadr=[0] * model.nskin,
+            skinvertnum=[0] * model.nskin,
+        )
 
     def update_scene(self, data: Any, camera: Any = None) -> None:
-        pass
+        _RENDER_EVENTS.append("update")
 
     def render(self) -> np.ndarray:
+        _RENDER_EVENTS.append("render")
         return np.zeros((32, 32, 3), dtype=np.uint8)
 
     def close(self) -> None:
@@ -145,6 +155,12 @@ def _run_worker(
         mujoco_worker,
         "make_camera",
         lambda mj, view, j: SimpleNamespace(lookat=np.zeros(3)),
+    )
+    _RENDER_EVENTS.clear()
+    monkeypatch.setattr(
+        mujoco_worker,
+        "polish_skin_normals",
+        lambda model, scene: _RENDER_EVENTS.append("polish"),
     )
     mujoco_worker.main(str(job_path))
     if telemetry_path is None:
@@ -198,6 +214,8 @@ def test_non_strict_export_writes_no_telemetry_sidecar(
     )
     assert out is None
     assert not list(tmp_path.glob("*telemetry*.json"))
+    # WP-2 (#15829): every frame is polished after update_scene, before render.
+    assert _RENDER_EVENTS == ["update", "polish", "render"] * 3
 
 
 @pytest.mark.timeout(180)  # same live fixture; see the acceptance test note

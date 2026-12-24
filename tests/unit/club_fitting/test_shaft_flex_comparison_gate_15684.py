@@ -2,7 +2,7 @@
 
 F2: the canonical Stiff chain delivery is compared against an explicit, logged
 ``ballpark_rigid`` fallback, never a silent one. F5: an open-loop flex sweep
-passes only with zero grip deviation and all three modeling-limit disclosures.
+passes only with zero grip deviation and every required modeling-limit disclosure.
 Offline, no mocks.
 """
 
@@ -75,6 +75,7 @@ def _envelope(**changes: object) -> SweepDisclosureEnvelope:
         disclosure_texts={
             "prescribed_hands_no_adaptation": "Hands replay one track; no adaptation.",
             "rigid_fit_absorbed_bend": "Capture bend was absorbed by the rigid fit.",
+            "start_rate_from_static_bend": "The start state keeps a lead-in allowance.",
             "default_not_measured_ei": "EI is a default profile, not bench data.",
         },
         point_count=9,
