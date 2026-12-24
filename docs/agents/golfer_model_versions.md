@@ -51,6 +51,8 @@ mirrored is refused.
    For a whole swing use `refit_arms_over_swing` (`skinned_swing_refit.py`);
    `evidence/hands_on_club/render_swing_refit.py` under
    `docs/development/full_body_models/` draws the driver swing that way (#15251).
+   It solves each frame from a bent trail elbow as well and keeps the lower-cost
+   solution, because a nearly straight one can flip to overextended.
    The revision keeps the old grip's wrist turn, so wrist zero is 46 to 73 deg
    from the skinned forearm cuff on the driver spec.
    `align_wrist_zero_to_forearm_cuffs(spec)` turns it onto the cuff; it is not

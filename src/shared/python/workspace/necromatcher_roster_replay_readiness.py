@@ -202,12 +202,7 @@ class RosterReplayReadinessReceiptV1:
 
     def __post_init__(self) -> None:
         """Freeze ``wave_counts``, then reject anything not issued by mint."""
-        try:
-            counts = dict(self.wave_counts)  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ReceiptVerificationError(
-                "wave_counts must be a mapping of wave id to count"
-            ) from exc
+        counts = _coerce_wave_counts(self.wave_counts)
         object.__setattr__(self, "wave_counts", MappingProxyType(counts))
         roster, verdicts, _ = _check_integrity(self)
         object.__setattr__(self, "roster", roster)
@@ -741,6 +736,17 @@ def _fail(field_name: str, detail: str) -> ReceiptVerificationError:
     return ReceiptVerificationError(f"{field_name}: {detail}")
 
 
+def _coerce_wave_counts(wave_counts: object) -> dict[str, int]:
+    """Copy ``wave_counts``; reject a non-mapping before anything reads it.
+
+    ``dict()`` alone would accept a sequence of pairs, which then raises a raw
+    ``AttributeError`` from ``.items()``/``.values()`` further down.
+    """
+    if not isinstance(wave_counts, Mapping):
+        raise _fail("wave_counts", "must be a mapping of wave id to count")
+    return dict(wave_counts)
+
+
 def _is_sha(value: object) -> bool:
     return isinstance(value, str) and _SHA_RE.match(value) is not None
 
@@ -970,9 +976,8 @@ def _check_integrity(
     if receipt.golfer_count != len(roster):
         raise _fail("golfer_count", "does not match roster length")
     census = _wave_census(roster)
-    if dict(receipt.wave_counts) != census or any(
-        type(count) is not int for count in receipt.wave_counts.values()
-    ):
+    counts = _coerce_wave_counts(receipt.wave_counts)
+    if counts != census or any(type(count) is not int for count in counts.values()):
         raise _fail("wave_counts", "does not match the roster census")
     generated = _require_str_instant(receipt.generated_at)
     if not _is_sha(receipt.roster_digest):

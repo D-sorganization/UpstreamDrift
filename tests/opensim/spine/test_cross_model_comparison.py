@@ -183,3 +183,38 @@ def test_arm_and_request_preconditions(tmp_path: Path) -> None:
         build_cross_model_comparison([arm, arm])
     with pytest.raises(ValueError, match="at least two"):
         build_cross_model_comparison([arm])
+
+
+def _stamp_own_coupler_law(arm: ComparisonArm, version: str | None = None) -> None:
+    """Write the law and source strings the drive produces for model couplers."""
+    path = arm.receipt_path
+    assert path is not None
+    receipt = load_receipt(path)
+    (model,) = [r for r in receipt.inputs if r.role == "segmental_model"]
+    law = f"model-a:model_couplers@{version or f'sha256:{model.sha256[:12]}'}"
+    write_receipt(
+        replace(receipt, law=law, distribution_source=f"coupling:{law}"), path
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "factors"),
+    [
+        (None, ("passive_stiffness",)),
+        # a hash that is not the arm's own model is a real law difference
+        ("sha256:000000000000", ("distribution", "passive_stiffness")),
+    ],
+)
+def test_own_couplers_of_a_passive_variant_are_the_same_distribution(
+    tmp_path: Path, version: str | None, factors: tuple[str, ...]
+) -> None:
+    """The model hash in the law version is not a distribution change (#17112)."""
+    arms = [
+        _arm(tmp_path, "a", own_couplers=True),
+        _arm(tmp_path, "b", passive=False, own_couplers=True),
+    ]
+    _stamp_own_coupler_law(arms[0])
+    _stamp_own_coupler_law(arms[1], version)
+    (pair,) = build_cross_model_comparison(arms).pairs
+    assert pair.differing_factors == factors
+    assert pair.attribution == (factors[0] if len(factors) == 1 else "confounded")

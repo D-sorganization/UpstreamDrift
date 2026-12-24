@@ -1218,8 +1218,9 @@ def _required_renderer_nodes() -> list[str]:
 def _renderer_junit(tmp_path: Path) -> Path:
     """A JUnit report shaped exactly like the GL worker's real output.
 
-    Mirrors run 50777975578's ``coverage_junit_glrender.xml``: the nine pinned
-    ``requires_gl`` renderer cases are passing rows, and the optional-engine modules
+    Mirrors run 50777975578's ``coverage_junit_glrender.xml``: its nine pinned
+    ``requires_gl`` renderer cases, plus the five #17077 moved to the worker, are
+    passing rows, and the optional-engine modules
     appear as ``<skipped>`` rows whose ``classname`` is empty. Ids are
     ``dotted.module::test_name`` — never a ``.py`` path — which is why a ``.py``
     suffixed pattern can never match.
@@ -1262,6 +1263,26 @@ def _renderer_junit(tmp_path: Path) -> Path:
             "tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf."
             "test_renderer_lifecycle_12884",
             "test_sim_widget_viewport_survives_a_second_model_load",
+        ),
+        (
+            "tests.unit.engines.mujoco.test_ke_globe_overlay",
+            "test_ke_globe_overlay_renders_on_synthetic_swing",
+        ),
+        (
+            "tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export",
+            "test_recorded_swing_exports_a_decodable_mp4",
+        ),
+        (
+            "tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export",
+            "test_export_video_action_writes_the_chosen_file",
+        ),
+        (
+            "tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export",
+            "test_export_renders_from_the_given_camera",
+        ),
+        (
+            "tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export",
+            "test_export_without_a_camera_keeps_the_default_view",
         ),
     )
     rows = "".join(

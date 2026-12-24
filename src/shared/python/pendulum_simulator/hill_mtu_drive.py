@@ -130,18 +130,36 @@ class EquilibriumNotConverged(RuntimeError):
     """MTU fiber-length equilibrium did not converge at the sampled pose."""
 
 
+def _rigid_fiber_length(muscle: HillMuscleModel, l_mt: float) -> float:
+    """Fiber length behind a rigid tendon: (l_MT - l_slack) / cos(pennation)."""
+    p = muscle.params
+    l_m = (l_mt - p.l_slack) / math.cos(p.pennation_angle)
+    if l_m <= 0.0:
+        raise EquilibriumNotConverged(
+            f"rigid tendon needs l_MT > l_slack: {l_mt:.6f} m <= {p.l_slack:.6f} m"
+        )
+    return l_m
+
+
 def _equilibrium_state(
     actuator: MTUJointActuator, q: float, a_ag: float, a_ant: float
 ) -> MTUJointState:
     floor = actuator._activation.min_activation
     a_ag = float(np.clip(a_ag, floor, 1.0))
     a_ant = float(np.clip(a_ant, floor, 1.0))
+    l_ag = actuator.geometry.l_mt(True, q)
+    l_ant = actuator.geometry.l_mt(False, q)
+    if actuator.tendon_mode is TendonMode.RIGID:
+        return MTUJointState(
+            a_ag,
+            a_ant,
+            _rigid_fiber_length(actuator.agonist, l_ag),
+            _rigid_fiber_length(actuator.antagonist, l_ant),
+        )
     sag, sant = (
         EquilibriumSolver(actuator.agonist),
         EquilibriumSolver(actuator.antagonist),
     )
-    l_ag = actuator.geometry.l_mt(True, q)
-    l_ant = actuator.geometry.l_mt(False, q)
     try:
         l_m_ag = sag.solve_fiber_length(l_ag, a_ag)
         l_m_ant = sant.solve_fiber_length(l_ant, a_ant)

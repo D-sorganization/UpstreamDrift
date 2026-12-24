@@ -8,18 +8,18 @@
     "stride": 10,
     "count": 166
   },
-  "worst_club_carry_m": 3.1174336332337665e-08,
-  "worst_anchor_error_m": 2.702010753020501e-08,
-  "least_anchor_error_before_m": 0.047650464447322384,
+  "worst_club_carry_m": 3.513470363667373e-08,
+  "worst_anchor_error_m": 1.0002854516661407e-07,
+  "least_anchor_error_before_m": 0.04765041736147307,
   "largest_step_source": {
     "coordinate": "RWInputY",
     "from_frame": 1320,
     "step_deg": 16.0
   },
   "largest_step_refit": {
-    "coordinate": "REInput",
-    "from_frame": 1410,
-    "step_deg": 34.0
+    "coordinate": "LFInput",
+    "from_frame": 1280,
+    "step_deg": 24.5
   },
   "events": {
     "address": {
@@ -100,7 +100,7 @@
     }
   },
   "images_sha256": {
-    "swing_refit.png": "80d34d1b3af78e902a1f1583e083f74e71f498934f0723c3593e536b23e70823",
-    "swing_refit.gif": "f05e1eaaed6c4be2138a9381280a054ed912d5218fb2f264575f040fad34b44f"
+    "swing_refit.png": "11dc25b595742cda1ad79dba3973c107c0a8b9eff87cb8f58d9864b5d0d0b039",
+    "swing_refit.gif": "17fcbebf29ce28f49499169626a23188e68fad7ba31d105cdf78fb88e65ccbff"
   }
 }
