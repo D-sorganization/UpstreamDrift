@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_network
 from unittest.mock import Mock, patch
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -21,7 +23,7 @@ def _client(whois: Mock) -> TestClient:
     app = build_ingress(
         create_job_backend(whois=whois),
         origin=ORIGIN,
-        logins=frozenset({"alice", "bob"}),
+        logins=frozenset({"alice", "bob", "gross"}),
         whois=whois,
     )
     return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 45210))
@@ -30,7 +32,7 @@ def _client(whois: Mock) -> TestClient:
 def _headers(login: str) -> dict[str, str]:
     return {
         "Tailscale-User-Login": login,
-        "X-Forwarded-For": "100.64.0.1",
+        "X-Forwarded-For": str(ip_network("100.64.0.0/10")[1]),
         "Origin": ORIGIN,
     }
 
@@ -78,7 +80,9 @@ def test_owner_can_reconnect_and_collect_only_their_result() -> None:
                 assert expired.status_code == 404
 
 
-@pytest.mark.parametrize("lost", [None, "bob", OSError()])
+@pytest.mark.parametrize(
+    "lost", [None, "bob", OSError(), "groß", httpx.ReadTimeout("unavailable")]
+)
 def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
     monkeypatch: pytest.MonkeyPatch,
     lost: object,
@@ -87,13 +91,13 @@ def test_stream_stops_on_revocation_and_unfinished_job_has_no_artifact(
     monkeypatch.setattr(
         JOB_POOL, "start", lambda job_id, work: JOB_POOL.release(job_id)
     )
-    whois = Mock(return_value="alice")
+    whois = Mock(return_value="gross")
     with _client(whois) as client:
-        headers = _headers("alice")
+        headers = _headers("gross")
         job = client.post(ROOT + "/evaluate", headers=headers, json=REQUEST).json()
         path = f"{ROOT}/{job['job_id']}"
         assert client.get(path + "/artifact", headers=headers).status_code == 404
-        whois.side_effect = ["alice", "alice", lost]
+        whois.side_effect = ["gross", "GROSS", lost, None]
         stream = client.get(path + "/events", headers=headers)
         assert stream.text.count("data:") == 1
         assert "pending" in stream.text
