@@ -460,9 +460,11 @@ class _ReducedPlant:
     target_vec: np.ndarray
 
     def rollout(self, th: np.ndarray) -> np.ndarray:
+        """Return the impact delivery vector for torque parameters ``th``."""
         return self.drift + self.matrix @ th
 
     def objective(self, th: np.ndarray) -> float:
+        """Return half the squared delivery residual at ``th``."""
         resid = self.rollout(th) - self.target_vec
         return 0.5 * float(resid @ resid)
 
