@@ -32,7 +32,7 @@ vi.mock('@react-three/drei', () => ({
     <button data-testid="transform-controls" onClick={onObjectChange} />
   ),
 }));
-vi.mock('./SceneEnvironment', () => ({ SceneEnvironment: () => null }));
+vi.mock('@/scene/Lighting', () => ({ Lighting: () => null }));
 vi.mock('./ForceOverlay', () => ({ ForceOverlay: () => <div data-testid="force-overlay" /> }));
 // R3F events carry the hit object; jsdom's do not, so attach one as the click bubbles.
 const hit = vi.hoisted(() => ({ attach: (event: object) => void event }));
