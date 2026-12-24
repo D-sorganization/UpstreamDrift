@@ -225,7 +225,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 846 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_render.m` |
 | 845 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |
 | 845 | `src/shared/python/motion_capture/markerless_publication_projection.py` |
-| 844 | `src/shared/python/prediction_validation/scoring.py` |
 | 842 | `src/engines/physics_engines/opensim/python/msk_lift_model.py` |
 | 842 | `src/engines/physics_engines/pinocchio/python/motion_matching/simulate.py` |
 | 842 | `src/shared/python/gui_pkg/help_content.py` |

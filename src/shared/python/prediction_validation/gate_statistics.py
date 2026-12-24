@@ -12,7 +12,9 @@ simulation:
   (:func:`family_wise_confidence`);
 - a coverage band cannot reject intervals that are far too wide while the
   number of units is small, so their width is measured directly
-  (:func:`interval_sharpness`).
+  (:func:`interval_sharpness`);
+- an interval built from an estimated noise needs a Student t quantile
+  (:func:`student_t_width_factor`, :func:`student_t_variates`).
 
 Nothing here chooses a threshold; every level is an argument.
 """
@@ -48,6 +50,8 @@ __all__ = [
     "interval_sharpness",
     "minimum_draws",
     "shared_baseline_correlation",
+    "student_t_variates",
+    "student_t_width_factor",
 ]
 
 #: ``CoverageBand.method`` for independent units.
@@ -110,6 +114,57 @@ def _tail(confidence: float) -> float:
 def _normal_quantile(level: float) -> float:
     """Return ``z`` such that a standard normal lies in ``(-z, z)`` at ``level``."""
     return -statistics.NormalDist().inv_cdf(_tail(level))
+
+
+def student_t_width_factor(level: float, degrees_of_freedom: int) -> float:
+    """Return the factor that widens a normal interval for an estimated noise.
+
+    ``z * sd`` covers a normal error at ``level`` only if ``sd`` is known. With an
+    independent estimate of ``sd`` on ``degrees_of_freedom``, the half width
+    ``factor * z * sd`` does so exactly; the factor is the Student t quantile over
+    the normal one.
+
+    It applies to an interval that is measurement noise alone. Where parameter
+    uncertainty adds to the noise, use :func:`student_t_variates` for the noise
+    draws instead.
+
+    Raises:
+        ContractError: On a level outside ``(0, 1)`` or fewer than one degree of
+            freedom.
+    """
+    quantile = _normal_quantile(_open_unit(level, "level"))
+    return float(student_t_variates(np.array([quantile]), degrees_of_freedom)[0]) / (
+        quantile
+    )
+
+
+def student_t_variates(
+    normal_variates: NDArray[np.float64], degrees_of_freedom: int
+) -> NDArray[np.float64]:
+    """Return Student t variates at the same quantiles as standard normal ones.
+
+    Multiplied by a noise estimated on ``degrees_of_freedom``, they describe the
+    error of a new measured change. The map is monotone and needs no further
+    random numbers, so the normal draws and their seed can stay as they are.
+
+    Args:
+        normal_variates: Standard normal draws of any shape; not changed.
+        degrees_of_freedom: Degrees of freedom behind the noise estimate.
+
+    Raises:
+        ContractError: On a non-finite draw, a draw too far out to have a finite
+            counterpart, or fewer than one degree of freedom.
+    """
+    freedom = require_count(degrees_of_freedom, "degrees_of_freedom", 1)
+    # Imported on use: importing this package must not load SciPy.
+    from scipy.stats import norm, t
+
+    draws = np.asarray(normal_variates, dtype=np.float64)
+    # The upper tail on both sides: a lower one close to 1 would lose digits.
+    variates = np.copysign(t.isf(norm.sf(np.abs(draws)), freedom), draws)
+    if not np.isfinite(variates).all():
+        raise ContractError("normal variates and their Student t must be finite")
+    return np.asarray(variates, dtype=np.float64)
 
 
 def cluster_mean_interval(

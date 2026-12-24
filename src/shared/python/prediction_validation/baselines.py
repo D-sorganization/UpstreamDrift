@@ -3,6 +3,11 @@
 ``no_change`` predicts that the intervention does nothing.
 ``kinematic_regression`` predicts the outcome from measured kinematics without
 any physics. It is fitted on calibration records only.
+
+``doubled_prediction`` is twice the model's own predicted change. It is derived
+from the prediction while scoring and never supplied with a unit. A model beats
+it when the measured change is shown to be below one and a half times the
+prediction, which a prediction shrunk towards zero cannot do.
 """
 
 from __future__ import annotations
@@ -29,12 +34,15 @@ from src.shared.python.prediction_validation.vocabulary import (
 )
 
 __all__ = [
+    "DERIVED_BASELINES",
+    "DOUBLED_PREDICTION",
     "KINEMATIC_REGRESSION",
     "MIN_CALIBRATION_ROWS",
     "NO_CHANGE",
     "REQUIRED_BASELINES",
     "KinematicRecord",
     "KinematicRegression",
+    "doubled_prediction_change",
     "fit_kinematic_regression",
     "kinematic_regression_change",
     "no_change_prediction",
@@ -44,6 +52,11 @@ NO_CHANGE: Final = "no_change"
 KINEMATIC_REGRESSION: Final = "kinematic_regression"
 #: Every scorecard compares the model with both of these.
 REQUIRED_BASELINES: Final[tuple[str, ...]] = (NO_CHANGE, KINEMATIC_REGRESSION)
+
+DOUBLED_PREDICTION: Final = "doubled_prediction"
+#: Comparisons computed from the model's own prediction. A unit that carries a
+#: value under one of these names is refused.
+DERIVED_BASELINES: Final[tuple[str, ...]] = (DOUBLED_PREDICTION,)
 
 #: One row has no spread, so nothing can be standardised or fitted.
 MIN_CALIBRATION_ROWS: Final = 2
@@ -55,6 +68,11 @@ _RELATIVE_ZERO_SPREAD: Final = 1e-12
 def no_change_prediction() -> float:
     """Return the change predicted by the ``no_change`` baseline: zero."""
     return 0.0
+
+
+def doubled_prediction_change(model_change: float) -> float:
+    """Return the change predicted by the ``doubled_prediction`` comparison."""
+    return 2.0 * require_finite(model_change, "model_change")
 
 
 def _finite_array(value: ArrayLike, name: str, *ndims: int) -> NDArray[np.float64]:
