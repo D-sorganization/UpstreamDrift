@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { screen, waitFor } from '@testing-library/dom';
+import { ACESFilmicToneMapping } from 'three';
 
 // Mock react-three/fiber before importing Scene3D
 vi.mock('@react-three/fiber', () => ({
-  Canvas: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) => (
-    <div data-testid="canvas-mock" {...props}>{children}</div>
+  Canvas: ({ children, shadows, gl, ...props }: {
+    children: React.ReactNode; shadows?: string; gl?: { toneMapping?: number }; [key: string]: unknown;
+  }) => (
+    <div data-testid="canvas-mock" data-shadows={shadows} data-tone-mapping={gl?.toneMapping} {...props}>
+      {children}
+    </div>
   ),
   useFrame: vi.fn((callback) => {
     // Simulate a single frame call for testing
@@ -41,6 +46,12 @@ import type { SimulationFrame } from '@/api/client';
 import type { GlyphSetV1 } from '@/types/glyphs';
 
 describe('Scene3D', () => {
+  it('enables shadow maps and ACES Filmic tone mapping', () => {
+    render(<Scene3D engine="mujoco" frame={null} />);
+    const canvas = screen.getByTestId('canvas-mock');
+    expect(canvas).toHaveAttribute('data-shadows', 'percentage');
+    expect(canvas).toHaveAttribute('data-tone-mapping', String(ACESFilmicToneMapping));
+  });
   it('changes the sun without resetting the camera or model', () => {
     const { container } = render(<Scene3D engine="mujoco" frame={null} />);
     const camera = screen.getByTestId('orbit-controls-mock');
