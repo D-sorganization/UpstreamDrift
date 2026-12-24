@@ -43,6 +43,22 @@ it('rejects missing, unknown and ambiguous bindings', () => {
   expect(() => bindRig(scene, rec, { club: 'Hip' })).toThrow(/Hip/);
 });
 
+it('rejects non-numeric, non-finite and out-of-range budget inputs', () => {
+  const bad = (fn: () => unknown, name: string) =>
+    expect(fn, name).toThrow(new RegExp(name));
+  for (const v of [true, '1280', null, undefined, NaN, Infinity, -Infinity]) {
+    bad(() => renderBudget(v as unknown as number, 60, 100), 'width');
+    bad(() => renderBudget(1280, v as unknown as number, 100), 'fps');
+    bad(() => renderBudget(1280, 60, v as unknown as number), 'calls');
+  }
+  bad(() => renderBudget(-1, 60, 100), 'width');
+  bad(() => renderBudget(1280, -1, 100), 'fps');
+  bad(() => renderBudget(1280, 60, -1), 'calls');
+  bad(() => renderBudget(1280, 60, 1.5), 'calls');
+  // Valid zero boundaries stay meaningful: a zero-size viewport is low, zero fps/calls miss budget.
+  expect(renderBudget(0, 0, 0)).toMatchObject({ low: true, targetFps: 30, withinBudget: false });
+});
+
 it('keeps the low preset effect-free and flags a missed frame or call budget', () => {
   expect(renderBudget(390, 30, 300)).toMatchObject({ low: true, targetFps: 30, withinBudget: true });
   expect(renderBudget(390, 29, 290).withinBudget).toBe(false);

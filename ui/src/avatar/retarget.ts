@@ -57,7 +57,18 @@ export function poseRig(root: THREE.Object3D, rec: ReplayRecording, seconds: num
   });
 }
 
+function budgetInput(v: number, name: string, integer = false) {
+  // typeof rejects bool/string/null; isFinite rejects NaN and infinities.
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (integer && !Number.isInteger(v))) {
+    throw new Error(`${name} must be a ${integer ? 'non-negative integer' : 'non-negative finite number'}, got ${String(v)}`);
+  }
+  return v;
+}
+
 export function renderBudget(width: number, fps: number, calls: number) {
+  budgetInput(width, 'width');
+  budgetInput(fps, 'fps');
+  budgetInput(calls, 'calls', true);
   const low = width < 640;
   const targetFps = low ? 30 : 60;
   return { low, targetFps, withinBudget: fps >= targetFps && calls <= 300 };
