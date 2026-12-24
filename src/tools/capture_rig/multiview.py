@@ -285,7 +285,9 @@ class LayoutChooser(QWidget):
         self.refresh()
         self.combo.currentIndexChanged.connect(self._on_combo)
         self.combo.activated.connect(self._on_picked)
-        self._fit()
+        if self._automatic:
+            self._fit()
+            self._load_current()
 
     # -- queries -----------------------------------------------------------
     def spec(self) -> LayoutSpec:
@@ -300,8 +302,10 @@ class LayoutChooser(QWidget):
         While the layout follows the sources this is the default's name, so a
         restart carries on following them.
         """
-        if self._automatic:
-            return self._options.default
+        return self._options.default if self._automatic else self.shown_name()
+
+    def shown_name(self) -> str:
+        """The name of the layout on screen, whoever chose it."""
         data = self.combo.currentData()
         if isinstance(data, tuple):
             return str(data[0])

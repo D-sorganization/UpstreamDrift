@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
+from PyQt6.QtCore import QSettings  # noqa: E402
 from PyQt6.QtWidgets import QComboBox  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
+from src.tools.capture_rig import preview  # noqa: E402
+from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.layout_model import preset  # noqa: E402
 from src.tools.capture_rig.layout_presets import LayoutStore  # noqa: E402
 from src.tools.capture_rig.multiview import (  # noqa: E402
@@ -21,6 +27,7 @@ from src.tools.capture_rig.multiview import (  # noqa: E402
     LayoutChooser,
     fitting_preset,
     live_sources,
+    theme_palette,
 )
 from src.tools.capture_rig.preview import PreviewPanel  # noqa: E402
 
@@ -111,3 +118,80 @@ def test_the_live_view_shows_all_three_cameras(qtbot: QtBot) -> None:
     qtbot.addWidget(panel)
     panel._set_views(VIEWS[:3])
     assert {t.source.view for t in panel.layout_spec().tiles} == set(VIEWS[:3])
+
+
+def test_a_picker_made_with_its_cameras_draws_what_it_names(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    sources = live_sources(VIEWS[:3])
+    options = ChooserOptions(store=LayoutStore(tmp_path), fit=True)
+    widget = LayoutChooser(options=options, sources=sources)
+    qtbot.addWidget(widget)
+    assert widget.spec().name == widget.combo.currentText() == "three_across"
+    assert _shown(widget) == set(VIEWS[:3])
+
+
+def test_export_uses_the_layout_on_screen(qtbot: QtBot, tmp_path: Path) -> None:
+    ini = QSettings(str(tmp_path / "rig.ini"), QSettings.Format.IniFormat)
+    rig = CaptureRigWidget(settings=ini)
+    qtbot.addWidget(rig)
+    rig.preview._set_views(VIEWS[:3])
+    assert rig.export_layout_name() == "three_across"
+    assert rig.preview.layout_name() == "side_by_side"  # saved: nothing was picked
+    rig.preview.set_layout_name("single")
+    assert rig.export_layout_name() == "single"
+    rig.shutdown()
+
+
+@pytest.fixture
+def live(qtbot: QtBot) -> PreviewPanel:
+    """Two cameras, each having delivered one bright frame."""
+    panel = PreviewPanel()
+    qtbot.addWidget(panel)
+    panel.resize(600, 400)
+    panel.show()
+    panel._set_views(VIEWS[:2])
+    for view in VIEWS[:2]:
+        panel._on_frame(view, np.full((24, 32, 3), 255, dtype=np.uint8))
+    return panel
+
+
+def _brightness(panel: PreviewPanel) -> tuple[int, int]:
+    """The middle of the left tile and of the right tile."""
+    canvas = panel.canvas_frame()
+    assert canvas is not None
+    height, width = canvas.shape[:2]
+    row = canvas[height // 2]
+    return int(row[width // 4].min()), int(row[3 * width // 4].min())
+
+
+def test_a_failed_camera_leaves_no_frozen_picture(live: PreviewPanel) -> None:
+    placeholder = theme_palette().placeholder
+    live._on_failed("cam_b", "unplugged")
+    left, right = _brightness(live)
+    assert left == 255
+    assert right == min(placeholder)
+    assert live.frame_for(live_sources(["cam_b"])[0]) is None
+
+
+def test_a_stalled_camera_leaves_no_frozen_picture(
+    live: PreviewPanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet, busy = SimpleNamespace(last_frame_ns=0), SimpleNamespace(last_frame_ns=0)
+    for worker in (quiet, busy):
+        worker.stop = lambda: None
+    busy.last_frame_ns = time.monotonic_ns() + 10**12
+    monkeypatch.setattr(live, "_workers", {"cam_a": busy, "cam_b": quiet})
+    monkeypatch.setattr(live, "_disconnect_worker", lambda _worker: None)
+    monkeypatch.setattr(preview, "_retire_thread", lambda *_args: None)
+    live._check_stalls()
+    assert _brightness(live) == (255, min(theme_palette().placeholder))
+    live._workers.clear()
+
+
+def test_the_last_camera_to_fail_leaves_its_reason(live: PreviewPanel) -> None:
+    live._on_failed("cam_a", "unplugged")
+    live._on_failed("cam_b", "driver error")
+    assert "cam_a: unplugged" in live.canvas.text()
+    assert "cam_b: driver error" in live.canvas.text()
+    assert live.canvas_frame() is None

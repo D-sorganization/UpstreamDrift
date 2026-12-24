@@ -165,7 +165,7 @@ is a playback-rate change (every frame kept, fps scaled: 0.5 halves the fps).
 `X.json` beside the video records the layout, sources (file, fps, offset),
 frame range, speed and the standard provenance block. `compare-takes` stitches
 through the same compositor. The tile's _Export multiview_ button exports
-through the live pane's chosen layout (#9813).
+through the layout the live pane shows (#9813).
 
 Measured on the lab's three-camera rig, with both composite figures and the
 recorder's frame counts:
