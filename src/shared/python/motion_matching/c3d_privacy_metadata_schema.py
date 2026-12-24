@@ -457,6 +457,10 @@ def _check_trusted_marker_vocabulary(labels: object, boundary: str) -> tuple[str
             f"{boundary} refuses a record without capture-profile markers"
         )
     for label in labels:
+        if not isinstance(label, str):
+            raise C3DMetadataTypeError(
+                f"{boundary} needs cleaned marker labels as strings", label
+            )
         if label not in TRUSTED_CAPTURE_MARKERS:
             raise MarkerSchemaError(
                 f"{boundary} refused a marker outside the trusted capture-profile "
@@ -919,7 +923,13 @@ class SanitizedC3DMetadataV1:
 
     def to_canonical_json(self) -> str:
         """Recompute and verify the digest seal before serializing (POST-01)."""
-        if not hmac.compare_digest(self.metadata_sha256 or "", self._compute_digest()):
+        claim = _text_field(self.metadata_sha256, "metadata_sha256")
+        digest: str | None = None
+        try:
+            digest = self._compute_digest()
+        except (TypeError, ValueError, OverflowError):
+            digest = None
+        if digest is None or not hmac.compare_digest(claim, digest):
             raise C3DMetadataContractError(
                 "metadata_sha256 digest mismatch (forged record?)"
             )
