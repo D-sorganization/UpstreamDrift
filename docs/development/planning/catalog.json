@@ -527,6 +527,45 @@
         "evidence": null
       },
       "activation_issue": null
+    },
+    {
+      "id": "DV-12770",
+      "title": "SPN-14b: Licensed Cross-Model Comparison and Senteler Regime Limits (Bruno 2015 vs Senteler 2016 3-DOF and 30-DOF)",
+      "source_issue": "https://github.com/D-sorganization/UpstreamDrift/issues/12770",
+      "source_snapshot": "source-12770.json",
+      "record": "DV-12770.md",
+      "disposition": "split",
+      "kind": "external-review",
+      "status": "deferred",
+      "rationale": "The SPN-14b software pathway merged (#17049, #16891, #17168, #17228, #17238), but the remaining acceptance needs the licensed Senteler 2016 models pinned (#12755), a Bruno pass receipt (#12769) and Senteler validity limits extracted with page citations (#12737); none can be produced by a CI lane, and invented receipts would breach provenance.",
+      "prerequisites": [
+        {
+          "name": "Owner-provided Senteler 2016 3-DOF and 30-DOF models from SimTK intervertebr_jr, with licence acceptance and SHA-256 pinning (#12755, #12749)",
+          "evidence": null
+        },
+        {
+          "name": "Qualified Bruno pass receipt on the same swing input (#12769, behind #13427)",
+          "evidence": null
+        },
+        {
+          "name": "Senteler 2016 extension and heavy-load validity limits extracted from the primary source with page citations (#12737)",
+          "evidence": null
+        },
+        {
+          "name": "Owner workstation with OpenSim 4.6 to run the three arms and paste redacted receipts",
+          "evidence": null
+        }
+      ],
+      "acceptance": [
+        "The deterministic comparison table is produced from the three licensed arms and quoted in sections/spn-14b.tex, with one-factor attribution and cross-model pairs confounded.",
+        "Senteler validity onsets are recorded from the cited paper and the regime classifier names where the swing enters extension and heavy-load degradation.",
+        "Redacted owner-workstation receipts are pasted in the issue or PR; until then verdicts stay unqualified and skips are never acceptance."
+      ],
+      "board": {
+        "decision": "pending",
+        "evidence": null
+      },
+      "activation_issue": null
     }
   ]
 }
