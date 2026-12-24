@@ -41,6 +41,10 @@ _GRAVITY_VECTOR_M_S2 = (0.0, 0.0, -float(GRAVITY_M_S2))
 _UP = np.array([0.0, 0.0, 1.0])
 _QUASI_STATIC_ITERATIONS = 200
 _QUASI_STATIC_TOL = 1e-12  # rad, fixed-point convergence of the initial bend
+#: Half-step of the central difference that rates the static bend at the start
+#: (#17197). The bend drifts at 1e-2 rad/s or less in a swing, so 1 ms resolves
+#: it while keeping the second-order error far below the residual transient.
+_STATIC_RATE_STEP_S = 1e-3
 _HORIZONTAL_TOL = 1e-6
 
 
@@ -206,9 +210,27 @@ class _ChainSim:
                 break
         return qc
 
+    def static_bend_rate(self, t: float) -> np.ndarray:
+        """Rate of the quasi-static bend at ``t``, by central difference (#17197).
+
+        The prescribed hand motion moves the static bend, so a run that starts
+        with zero chain velocity starts at rest inside a moving solution and
+        rings instead of tracking it.
+        """
+        h = _STATIC_RATE_STEP_S
+        return (self.quasi_static(t + h) - self.quasi_static(t - h)) / (2.0 * h)
+
     def run(self, t0: float, t1: float, dt: float, every: int):
-        """RK4 integration; returns recorded ``times, qc, vc``."""
-        qc, vc = self.quasi_static(t0), np.zeros(self.nc)
+        """RK4 integration; returns recorded ``times, qc, vc``.
+
+        The chain starts at the quasi-static bend at ``t0`` and its own rate
+        there (#17197). The rate alone does not cancel the start transient: the
+        bend also accelerates, so the first tens of milliseconds still carry a
+        residual of the order of that acceleration and a club-speed difference
+        across a lead-in sweep keeps a small dependence on ``lead_in_s``. The
+        flex sweep discloses that residual.
+        """
+        qc, vc = self.quasi_static(t0), self.static_bend_rate(t0)
         rec = [(t0, qc, vc)]
         for k in range(int(round((t1 - t0) / dt))):
             t = t0 + k * dt

@@ -22,6 +22,11 @@ from src.shared.python.motion_matching import club_models as cm
 
 SETTINGS_PATH = Path(__file__).resolve().parents[3] / "config" / "club_fitting.json"
 
+#: Smallest residual an outlier must exceed (m in the position block, unit
+#: quaternion in the quaternion block, #17197): a smooth track's median
+#: residual is its own float noise, so ``k`` times it reports non-outliers.
+_OUTLIER_RESIDUAL_FLOOR = 1e-6
+
 _FLOAT_FIELDS = (
     "integration_dt_s",
     "lead_in_s",
@@ -143,7 +148,10 @@ def repair_outliers(
 
     A sample is an outlier when its residual from the quadratic through its
     +-``half`` neighbours (itself excluded) exceeds ``k`` times the median
-    residual in the position block (first 3 columns) or quaternion block.
+    residual in the position block (first 3 columns) or quaternion block, and
+    exceeds :data:`_OUTLIER_RESIDUAL_FLOOR`. On a smooth track the median
+    residual sits at the signal's own float noise, so ``k`` times it is smaller
+    than that noise and alone would report samples that are not outlying.
     Returns ``(repaired signal, times of repaired samples)``.
     """
     n = len(t)
@@ -159,7 +167,8 @@ def repair_outliers(
         fit[i] = coef[0]
         d = sig[i] - coef[0]
         res[i] = np.linalg.norm(d[:3]), np.linalg.norm(d[3:])
-    bad = np.any(res > k * np.median(res, axis=0), axis=1)
+    threshold = np.maximum(k * np.median(res, axis=0), _OUTLIER_RESIDUAL_FLOOR)
+    bad = np.any(res > threshold, axis=1)
     bad[:2] = bad[-2:] = False  # keep the window ends
     out = sig.copy()
     out[bad] = fit[bad]
