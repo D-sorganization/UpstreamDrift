@@ -58,7 +58,11 @@ async function mount(initial: THREE.Group | null, model?: (ref: SubjectRef) => R
   )!;
   const planes = () => (scene.children.find(child => child instanceof THREE.Group)!
     .children as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[]);
-  return { subject, gl, show, frame, light, planes };
+  const turf = () => scene.children.find(
+    (child): child is THREE.Mesh => child instanceof THREE.Mesh
+      && child.geometry instanceof THREE.CircleGeometry,
+  )!;
+  return { subject, gl, show, frame, light, planes, turf };
 }
 
 function rig(...names: string[]) {
@@ -86,9 +90,20 @@ describe('Lighting rendering', () => {
 
   it('grounds a named rig and fades the ball contact as it lifts', async () => {
     const subject = rig('left_leg', 'golf_ball');
-    const { frame, planes } = await mount(subject);
+    const { frame, planes, turf } = await mount(subject);
     await frame();
     const [left, right, ball] = planes();
+    // Decals sit clearly above the turf, or they z-fight or vanish beneath it.
+    for (const decal of [left, ball]) {
+      expect(decal.position.y - turf().position.y).toBeGreaterThan(1e-3);
+    }
+    // Soft radial alpha: without it each contact is an opaque rectangle.
+    const { data, width, height } = (ball.material.map as THREE.DataTexture).image;
+    const alpha = (x: number, y: number) => data![(y * width + x) * 4 + 3];
+    expect(alpha(width / 2, height / 2)).toBeGreaterThan(200);
+    expect(alpha(0, 0)).toBeLessThan(10);
+    expect(ball.material.transparent).toBe(true);
+    expect(ball.material.depthWrite).toBe(false);
     for (const mesh of subject.children) {
       expect(mesh.castShadow).toBe(true);
       expect(mesh.receiveShadow).toBe(true);
