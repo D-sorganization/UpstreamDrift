@@ -58,6 +58,11 @@ def whois_login(host: str, port: int) -> str | None:
     return login.strip() if isinstance(login, str) and login.strip() else None
 
 
+def verified_login_matches(verified: str | None, login: str) -> bool:
+    """Match Runner Dashboard's lowercase login rule at every delivery."""
+    return bool(login) and isinstance(verified, str) and verified.lower() == login
+
+
 def _authority(origin: str) -> str:
     parsed = urlsplit(origin)
     host = parsed.hostname or ""
@@ -96,7 +101,7 @@ def _candidate(scope: Scope, origin: str, authority: str) -> str | None:
         return None
     if not any(device in network for network in _NETWORKS):
         return None
-    return logins[0].strip().casefold()
+    return logins[0].strip().lower()
 
 
 def build_ingress(
@@ -104,7 +109,7 @@ def build_ingress(
 ) -> ASGIApp:
     """Require one allowlisted, daemon-confirmed principal per HTTP request."""
     authority = _authority(origin)
-    allowed = frozenset(s.strip().casefold() for s in logins if s.strip())
+    allowed = frozenset(s.strip().lower() for s in logins if s.strip())
     if not allowed:
         raise ValueError("At least one tailnet login is required")
 
@@ -123,7 +128,7 @@ def build_ingress(
                 verified = await run_in_threadpool(whois, *scope["client"])
             except (OSError, httpx.HTTPError):
                 verified = None
-            if isinstance(verified, str) and verified.casefold() == login:
+            if verified_login_matches(verified, login):
                 await backend(_authenticated(scope, login), receive, send)
                 return
         await Response(status_code=403)(scope, receive, send)
