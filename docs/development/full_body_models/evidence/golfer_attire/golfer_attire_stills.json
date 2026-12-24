@@ -1,0 +1,1 @@
+{"issue": 17211, "keyframes": {"address": ["address", 1.0], "finish": ["finish", 1.0], "impact": ["impact", 1.0], "mid_backswing": ["top", 0.5], "top": ["top", 1.0]}, "mujoco": "3.8.0", "rows": ["before", "after"], "stills": ["golfer_attire_face_on_before_after.png"], "views": {"face_on": [0.0, 5.0]}}

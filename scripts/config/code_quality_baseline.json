@@ -1601,7 +1601,6 @@
     "src/tools/shot_pattern_analysis/core.py|Function <id> missing docstring|1",
     "src/tools/shot_pattern_analysis/gui.py|Function <id> missing docstring|3",
     "src/tools/shot_pattern_analysis/headline_dataset.py|Function <id> missing docstring|1",
-    "src/tools/shot_pattern_analysis/matched_gui.py|Function <id> missing docstring|11",
     "src/tools/shot_pattern_analysis/matched_matrix.py|Function <id> missing docstring|1",
     "src/tools/shot_pattern_analysis/matched_runner.py|Function <id> missing docstring|2",
     "src/tools/shot_pattern_analysis/matched_supplement.py|Function <id> missing docstring|1",
