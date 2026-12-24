@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { expect, it } from 'vitest';
 import raw from '../replay/__fixtures__/golden_swing_recording.json';
 import { parseReplayRecording, replayTransformToThree } from '../replay/pose';
-import { bindRig, poseRig, renderBudget } from './retarget';
+import { bindRig, poseRig, renderBudget, replayFollowPosition } from './retarget';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const rec = parseReplayRecording(raw);
@@ -29,6 +29,28 @@ it('retargets nested glTF nodes in parent order, preserving the source and world
   }
   expect(scene.children[0].position.length()).toBe(0);
   expect(JSON.stringify(rec)).toBe(before);
+});
+
+it('composes a non-identity bind rotation in the track frame', () => {
+  const copy = structuredClone(raw);
+  copy.bind_pose_offsets['body.pelvis'].quaternion_wxyz = [Math.SQRT1_2, Math.SQRT1_2, 0, 0];
+  const turned = parseReplayRecording(copy);
+  const scene = new THREE.Group();
+  const hip = new THREE.Bone();
+  hip.name = 'Hip';
+  scene.add(hip);
+  const rig = bindRig(scene, turned, { 'body.pelvis': 'Hip' });
+  poseRig(rig, turned, 0);
+  const track = replayTransformToThree(turned.frames[0].transforms['body.pelvis']).quaternion.normalize();
+  const bind = replayTransformToThree(turned.bind_pose_offsets['body.pelvis']).quaternion.normalize();
+  const got = rig.getObjectByName('Hip')!.getWorldQuaternion(new THREE.Quaternion());
+  expect(Math.abs(got.dot(track.multiply(bind)))).toBeCloseTo(1, 12);
+});
+
+it('follows the requested track and falls back to the pelvis', () => {
+  const frame = rec.frames[0].transforms;
+  expect(replayFollowPosition(rec, 0, 'ball')).toEqual(replayTransformToThree(frame.ball).position);
+  expect(replayFollowPosition(rec, 0, 'absent')).toEqual(replayTransformToThree(frame['body.pelvis']).position);
 });
 
 it('rejects missing, unknown and ambiguous bindings', () => {

@@ -57,6 +57,12 @@ export function poseRig(root: THREE.Object3D, rec: ReplayRecording, seconds: num
   });
 }
 
+/** World position (Y-up) the follow camera tracks; falls back to the pelvis. */
+export function replayFollowPosition(rec: ReplayRecording, seconds: number, track: string) {
+  const pose = sampleReplayPose(rec, seconds);
+  return replayTransformToThree(pose[track] ?? pose['body.pelvis'] ?? pose.club).position;
+}
+
 function budgetInput(v: number, name: string, integer = false) {
   // typeof rejects bool/string/null; isFinite rejects NaN and infinities.
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (integer && !Number.isInteger(v))) {

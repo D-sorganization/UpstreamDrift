@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -89,15 +89,28 @@ function Markers({ recording, seconds, avatar }: ReplayView) {
   );
 }
 
+/** A failed avatar load or binding throws; Suspense cannot catch it. */
+class AvatarBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
 /** Presentation only. The caller owns the clock, including the exact impact sample. */
 export function Golfer(view: ReplayView) {
   return (
     <>
       {view.onMetrics && <Telemetry {...view} />}
-      <Suspense fallback={<Markers recording={view.recording} seconds={view.seconds} />}>
-        {view.avatar && <LoadedRig {...view} avatar={view.avatar} />}
-        <Markers {...view} />
-      </Suspense>
+      <AvatarBoundary key={view.avatar?.url} fallback={<Markers recording={view.recording} seconds={view.seconds} />}>
+        <Suspense fallback={<Markers recording={view.recording} seconds={view.seconds} />}>
+          {view.avatar && <LoadedRig {...view} avatar={view.avatar} />}
+          <Markers {...view} />
+        </Suspense>
+      </AvatarBoundary>
     </>
   );
 }

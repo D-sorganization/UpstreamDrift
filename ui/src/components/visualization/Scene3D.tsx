@@ -28,6 +28,7 @@ import { segmentForcesAtTime } from './segmentForceFrame';
 import type { SegmentForceFrame } from './segmentForceFrame';
 
 import type { ReplayView } from '@/avatar/Golfer';
+import { replayFollowPosition } from '@/avatar/retarget';
 
 const ReplayGolfer = lazy(() => import('@/avatar/Golfer').then(m => ({ default: m.Golfer })));
 
@@ -68,20 +69,26 @@ function CameraController({
   followMode,
   rootRef,
   orbitRef,
+  replay,
+  replayTrack,
 }: {
+  replay?: ReplayView;
+  replayTrack: string;
   followMode: boolean;
   rootRef: React.RefObject<THREE.Group | null>;
   orbitRef: React.RefObject<OrbitControlsImpl | null>;
 }) {
   useFrame(() => {
-    if (!followMode || !rootRef.current || !orbitRef.current) return;
+    if (!followMode || !orbitRef.current) return;
+    // Replay poses nodes below a static root, so follow the recorded track.
     // Guard partially-initialized (or test-mocked) refs (#7452)
-    if (typeof rootRef.current.getWorldPosition !== 'function') return;
+    if (!replay && typeof rootRef.current?.getWorldPosition !== 'function') return;
 
     const controls = orbitRef.current;
     if (!controls.object || !controls.target) return;
-    const worldPosition = new THREE.Vector3();
-    rootRef.current.getWorldPosition(worldPosition);
+    const worldPosition = replay
+      ? replayFollowPosition(replay.recording, replay.seconds, replayTrack)
+      : rootRef.current!.getWorldPosition(new THREE.Vector3());
 
     // Shift camera by the target translation delta to track target smoothly
     const targetDelta = worldPosition.clone().sub(controls.target);
@@ -119,6 +126,7 @@ export function Scene3D({
   const [selectedObject, setSelectedObject] = useState<THREE.Object3D | null>(null);
   const [transformMode, setTransformMode] = useState<'translate' | 'rotate'>('translate');
   const [followMode, setFollowMode] = useState<boolean>(false);
+  const [followTrack, setFollowTrack] = useState('body.pelvis');
 
   // Handle camera presets
   const handleCameraPreset = useCallback((preset: 'front' | 'side' | 'top') => {
@@ -162,6 +170,7 @@ export function Scene3D({
       if (preset === 'front' || preset === 'side' || preset === 'top') {
         handleCameraPreset(preset);
       } else if (preset.startsWith('follow')) {
+        setFollowTrack(preset.replace('follow_', ''));
         setFollowMode(true);
       }
     });
@@ -220,6 +229,8 @@ export function Scene3D({
           followMode={followMode}
           rootRef={rootRef}
           orbitRef={orbitRef}
+          replay={replay}
+          replayTrack={followTrack}
         />
 
         <Grid
@@ -257,7 +268,7 @@ export function Scene3D({
           }}
         >
           {replay ? (
-            <group ref={rootRef}>
+            <group>
               <Suspense fallback={null}>
                 <ReplayGolfer {...replay} />
               </Suspense>
@@ -331,7 +342,10 @@ export function Scene3D({
             Top
           </button>
           <button
-            onClick={() => setFollowMode(!followMode)}
+            onClick={() => {
+              setFollowTrack('body.pelvis');
+              setFollowMode(!followMode);
+            }}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               followMode ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
             }`}
