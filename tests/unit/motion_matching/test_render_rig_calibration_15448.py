@@ -216,6 +216,8 @@ def test_reference_fixture_carries_provenance_metadata() -> None:
         assert str(meta.get(key, "")).strip()
     mask_path = fixture_path.with_name(str(meta["skin_mask_file"]))
     assert mask_path.is_file()
+    lights = lighting.SETTINGS_PATH.read_bytes().replace(b"\r\n", b"\n")
+    assert meta["scene_lighting_sha256"] == hashlib.sha256(lights).hexdigest()
 
 
 def test_reference_anchors_match_measured_still_within_tolerance() -> None:

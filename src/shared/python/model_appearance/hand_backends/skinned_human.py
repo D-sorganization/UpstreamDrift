@@ -1037,7 +1037,15 @@ def build_hand_visual(
         settings = replace(settings, skin_rgb=skin_rgb)
     given = None if joint_angles is None else joint_angles.as_mapping()
     solved = _solve_right_hand(grip_spec, side, grip_radius_m, settings, given)
-    return _result(solved, grip_spec, side, grip_radius_m, settings, 0.0)
+    return _result(
+        solved,
+        grip_spec,
+        side,
+        grip_radius_m,
+        settings,
+        0.0,
+        below_butt_m=_station_below_butt(grip_spec, side),
+    )
 
 
 def _club_from_build(
@@ -1123,6 +1131,8 @@ def _result(
     grip_radius_m: float,
     settings: SkinnedHumanSettings,
     z_m: float,
+    *,
+    below_butt_m: float,
 ) -> HandVisualResult:
     hand = solved.hand
     transforms = hand.transforms(solved.angles)
@@ -1140,6 +1150,7 @@ def _result(
         raise ValueError(f"framing.excluded_bones names no bone: {sorted(unknown)}")
     focus = np.ones(len(vertices), dtype=bool)
     focus[asset.dominant_vertex_ids(settings.frame_excluded_bones)] = False
+    capped = settings.grip_profile
     result = HandVisualResult(
         backend=BACKEND_NAME,
         side=side,
@@ -1154,6 +1165,10 @@ def _result(
         frame_from_rest=club_from_grip @ hand.placement,
         rest_asset=asset,
         frame_focus=focus,
+        grip_profile=capped,
+        # The butt sits this far below the origin in the frame the mesh ships
+        # in: the station shift is the same one the grip radius above takes.
+        grip_below_butt_m=None if capped is None else below_butt_m - z_m,
     )
     unrolled = _club_from_build(spec, side, solved.targets.mirrored, z_m, rolled=False)
     gate_hand_visual(result, spec, _placed(skin, unrolled))

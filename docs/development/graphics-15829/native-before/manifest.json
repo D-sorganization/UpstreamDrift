@@ -1,0 +1,65 @@
+{
+  "command": "MUJOCO_GL=egl PYTHONPATH=. python3 scripts/capture_coaching_view_15829.py <out>",
+  "renderer": "mujoco.Renderer 3.8.0",
+  "backend": "egl",
+  "exposure": "none: fixed-function GL; lights are in scene_lighting.json",
+  "source_commit": "18cd3c3717f485e696523ecf917079d52b26428f",
+  "source_sha256": {
+    "src/engines/physics_engines/mujoco/python/body_skin_layer.py": "f938110d83ea5d06002310d383c9ab0c1daa746665494b7d67ed9338615ce569",
+    "src/engines/physics_engines/mujoco/python/body_skin_pieces.py": "4542e6f4acdf63178e04a3cf89da9e0ec30c5960a389e595e145944cbe01d701",
+    "src/engines/physics_engines/mujoco/python/scene_lighting.json": "d262253fd8a058b016b80ee1962165dec918013c43cd486c98b50fecec2e95d2"
+  },
+  "bundle_sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
+  "capture_script_sha256": "150ba8940bfbb371965f86e252fe6e91b540cc483617848f646025dd9f6aeba3",
+  "frames": [
+    0,
+    1103,
+    1240,
+    1325,
+    1650
+  ],
+  "cameras": [
+    {
+      "size_px": [
+        1280,
+        720
+      ],
+      "lookat_m": [
+        1.036976,
+        0.036795,
+        0.935988
+      ],
+      "distance_m": 3.2,
+      "azimuth_deg": 135.0,
+      "elevation_deg": -12.0,
+      "fovy_deg": 45.0
+    },
+    {
+      "size_px": [
+        390,
+        844
+      ],
+      "lookat_m": [
+        1.036976,
+        0.036795,
+        0.935988
+      ],
+      "distance_m": 4.6,
+      "azimuth_deg": 135.0,
+      "elevation_deg": -12.0,
+      "fovy_deg": 45.0
+    }
+  ],
+  "image_sha256": {
+    "1280-0.png": "8e0f72070add21d62e9da331e6b5202ae2c3d0fd77cf004b06aa69df3ba9ebca",
+    "1280-1.png": "d71ee2260fe87f2887969571ec6550fc207f41338a14020f1552aefbc3e42987",
+    "1280-2.png": "45d3785a6222efab36fb50bcdc21e35030cae912eec0f1aa49e4da4c1de43fc5",
+    "1280-3.png": "453a7189ffa534712aa892e63119970f7c9f6f2ef7f4bb2f838c108e702538a3",
+    "1280-4.png": "605882fa133e029d4639a6acf902c4ffa96850e6870416da6b87ce0bfa420c70",
+    "390-0.png": "7466e6a16248635a1f004506d180c6230aa9a5c38e7b8228bacf950782dbd1d2",
+    "390-1.png": "e12484dcbe7eb4fdfff4d3402fd99411a1b9bc8e172af0e5cc08d8d820fafcb0",
+    "390-2.png": "0fd789eb9bc9f5808c273e53a61815ee7382dec8ec76f07ea327d2fad70423a3",
+    "390-3.png": "ae30758c80521e787ecd0780eb98bcedc5705f05d1d77057a73a041cb968c063",
+    "390-4.png": "2539e66619a02c63ec98c4fb0b5ad380aa6fee09d668379255a8da3359a2b8c9"
+  }
+}

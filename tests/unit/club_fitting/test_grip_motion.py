@@ -34,6 +34,17 @@ def test_outlier_repair_fixes_a_single_bad_sample() -> None:
     assert abs(fixed[20, 0] - sig[20, 0]) < 1e-6
 
 
+def test_outlier_repair_reports_nothing_on_a_smooth_arc() -> None:
+    """A median residual at the noise floor means there is no outlier (#17197)."""
+    t = np.arange(300) * SAMPLE_DT
+    sig = np.stack(
+        [0.5 * 200.0 * t**2, 0 * t, 1 + 0 * t, 1 + 0 * t, 0 * t, 0 * t, 0 * t], axis=1
+    )
+    fixed, times = repair_outliers(t, sig, 4, 6.0)
+    assert len(times) == 0
+    assert np.array_equal(fixed, sig)
+
+
 def test_settings_load_and_validate(tmp_path) -> None:
     cfg = load_settings()
     assert cfg.record_every >= 1 and cfg.lowpass_cutoff_hz is not None
