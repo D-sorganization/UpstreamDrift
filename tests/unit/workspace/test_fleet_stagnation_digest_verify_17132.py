@@ -271,3 +271,30 @@ def test_genuine_future_event_unknown_row_verifies_clean():
     row = next(r for r in digest["signals"] if r["subject_id"] == "issue:#4")
     assert row["state"] == "unknown" and row["last_progress_at"] is not None
     assert verify_digest(digest) == []
+
+
+def test_elapsed_row_relabelled_onto_s3_row_is_reported_as_duplicate():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    assert row["state"] == "stagnant"
+    row["signal"] = "S3"
+    row["subject_id"] = "lane-capacity"  # passes the fixed-subject guard
+    row["state"] = "healthy"
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    forged["signals"].sort(key=lambda r: (r["signal"], r["subject_id"]))
+    problems = verify_digest(forged)
+    assert any("lane-capacity" in p and "duplicate" in p for p in problems)
+
+
+def test_verdict_row_with_nulled_timestamp_is_detected():
+    forged = genuine_digest()
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#1")
+    assert row["state"] == "stagnant"
+    row["state"] = "healthy"
+    row["age_hours"] = None
+    row["last_progress_at"] = None  # generated_at stays valid
+    forged["summary"]["stagnant"] -= 1
+    forged["summary"]["healthy"] += 1
+    problems = verify_digest(forged)
+    assert any("issue:#1" in p and "timestamp" in p for p in problems)
