@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -25,7 +27,7 @@ from src.tools.capture_rig.live_pictures import (  # noqa: E402
     LiveGrid,
     LivePicture,
 )
-from src.tools.capture_rig.preview import CameraState  # noqa: E402
+from src.tools.capture_rig.preview import CameraState, PreviewPanel  # noqa: E402
 from src.tools.capture_rig.simple_panel import Mode, Step  # noqa: E402
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
@@ -46,6 +48,13 @@ class FakePreview:
 
     def frame_for(self, _source: SourceRef) -> np.ndarray:
         return np.full((90, 160, 3), self.shade, dtype=np.uint8)
+
+
+def _worker() -> Any:
+    """A camera thread that has already finished."""
+    worker = MagicMock()
+    worker.wait.return_value = True
+    return worker
 
 
 def _shade(picture: LivePicture) -> int:
@@ -192,3 +201,20 @@ def test_many_cameras_do_not_make_the_window_taller_than_a_laptop(
     rig.mode_shell.simple.steps.setCurrentIndex(Step.ASSIGN)
     qtbot.wait(50)
     assert rig.minimumSizeHint().height() <= max(before, 720)
+
+
+def test_a_failed_camera_is_not_live_by_the_time_the_screens_hear_of_it(
+    qtbot: QtBot,
+) -> None:
+    """The count and chips redraw on this signal, so it must come last."""
+    panel = PreviewPanel()
+    qtbot.addWidget(panel)
+    panel._set_views(("cam_a", "cam_b"))
+    for view in ("cam_a", "cam_b"):
+        panel._workers[view] = _worker()
+        panel._frames[view] = 5
+    heard: list[dict[str, CameraState]] = []
+    panel.cameras_changed.connect(lambda: heard.append(panel.camera_states()))
+    panel._on_failed("cam_a", "unplugged")
+    panel._workers.clear()
+    assert heard[-1] == {"cam_a": CameraState.MISSING, "cam_b": CameraState.LIVE}
