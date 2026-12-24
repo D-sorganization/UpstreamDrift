@@ -3,7 +3,7 @@ issue: 17197
 summary: "start the grip-driven shaft chain at the static bend's own rate; floor the outlier residual"
 ---
 
-# Grip-driven shaft run no longer starts at rest inside a moving bend
+# Grip-Driven Shaft Run No Longer Starts at Rest Inside a Moving Bend
 
 `_ChainSim.run` started the shaft chain at the quasi-static bend with zero
 chain velocity, although the prescribed hand motion moves that bend. The
