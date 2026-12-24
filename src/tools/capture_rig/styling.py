@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from PyQt6.QtGui import QColor
-from PyQt6.QtCore import QObject
+from PyQt6.QtCore import QObject, Qt
 from PyQt6.QtWidgets import QWidget
 
 from src.shared.python.core.contracts import require
@@ -233,7 +233,10 @@ def apply_theme(root: QWidget) -> None:
     """Put the generated stylesheet on ``root`` and keep it updated on theme change."""
     require(root is not None, "root widget is required")
     theme_manager().apply_theme_to_window(root)
-    (root.findChild(_ArrowStyler) or _ArrowStyler(root)).apply()
+    # Direct children only: a themed widget inside this window has its own.
+    direct = Qt.FindChildOption.FindDirectChildrenOnly
+    styler = root.findChild(_ArrowStyler, options=direct) or _ArrowStyler(root)
+    styler.apply()
 
 
 class _ArrowStyler(QObject):

@@ -30,7 +30,6 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QSlider,
@@ -42,7 +41,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.video_timing.frame_schedule import DEFAULT_FPS
 
 from .control_tips import PLAYBACK_TIPS, apply_tips, describe
-from .flow_layout import FlowLayout
+from .flow_layout import FlowLayout, labelled
 from .layout_model import LayoutSpec, SourceRef
 from .layout_presets import LayoutStore
 from .mosaic import offsets_from_timing
@@ -82,17 +81,6 @@ HELP: dict[str, str] = {
 def _hint(text: str, enabled: bool, why: str) -> str:
     """``text``, plus a ``Disabled:`` line when the control is greyed out."""
     return text if enabled else f"{text}\n\nDisabled: {why}."
-
-
-def _labelled(text: str, control: QWidget) -> QWidget:
-    """``control`` with its label, kept together when the row wraps."""
-    pair = QWidget()
-    row = QHBoxLayout(pair)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(LayoutMetrics.SPACING_SM)
-    row.addWidget(QLabel(text))
-    row.addWidget(control, 1)
-    return pair
 
 
 class PlaybackPanel(QWidget):
@@ -190,7 +178,7 @@ class PlaybackPanel(QWidget):
             self.play_button,
             self.step_back_button,
             self.step_forward_button,
-            _labelled("speed", self.speed_spin),
+            labelled("speed", self.speed_spin),
             self.export_button,
         ):
             row.add_widget(control)
@@ -204,7 +192,7 @@ class PlaybackPanel(QWidget):
             ("", self.overlay_check),
             ("min conf", self.confidence_spin),
         ):
-            top.add_widget(_labelled(label, control) if label else control)
+            top.add_widget(labelled(label, control) if label else control)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(LayoutMetrics.SPACING_SM)

@@ -15,9 +15,21 @@ of somebody else's row, away from the buttons it names.
 from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QSize, Qt
-from PyQt6.QtWidgets import QLayout, QLayoutItem, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLayout, QLayoutItem, QWidget
 
 from src.shared.python.core.contracts import require
+from src.shared.python.theme.layout_metrics import LayoutMetrics
+
+
+def labelled(text: str, control: QWidget) -> QWidget:
+    """``control`` with its label, kept together when the row wraps."""
+    pair = QWidget()
+    row = QHBoxLayout(pair)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(LayoutMetrics.SPACING_SM)
+    row.addWidget(QLabel(text))
+    row.addWidget(control, 1)
+    return pair
 
 
 class FlowLayout(QLayout):

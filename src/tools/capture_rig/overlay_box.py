@@ -17,7 +17,7 @@ from src.shared.python.core.process_safety import narrow_catch
 from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from .control_tips import OVERLAY_TIPS, VARIANT_TIP, apply_tips, explain
-from .flow_layout import FlowLayout
+from .flow_layout import FlowLayout, labelled
 from .overlay_render import OverlaySpec
 from .session import SessionMedia
 
@@ -65,8 +65,7 @@ class VariantOverlayBox(QWidget):
         self._layout.addWidget(self.forces)
         self._layout.addWidget(self.torques)
         self._layout.addWidget(self.legend)
-        self._layout.addWidget(QLabel("Scale"))
-        self._layout.addWidget(self.scale_slider)
+        self._layout.addWidget(labelled("Scale", self.scale_slider))
 
     @property
     def force_scale(self) -> float:

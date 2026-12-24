@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.shared.python.theme.colors import BUILTIN_THEMES  # noqa: E402
-from src.shared.python.theme.typography import Sizes, Weights, get_qfont  # noqa: E402
+from src.shared.python.theme.typography import get_qfont  # noqa: E402
 from src.shared.python.theme.palette import get_current_colors  # noqa: E402
 from src.tools.capture_rig import labels, simple_panel, step_rail, styling, workflow  # noqa: E402
 from src.tools.capture_rig.flow_layout import FlowLayout  # noqa: E402
@@ -333,6 +333,54 @@ def test_model_overlay_options_wrap_with_the_variants_first(qtbot: QtBot) -> Non
     qtbot.wait(20)
     assert len({c.y() for c in checks}) > 1
     assert max(c.geometry().right() for c in checks) <= 260
+    box.load(None)
+    qtbot.wait(20)  # the old boxes are deleted by the event loop
+    left = [c.text() for c in box.findChildren(QCheckBox) if not c.isHidden()]
+    assert left == ["Joint torques", "Forces", "Torques", "Legend"]
+
+
+@pytest.mark.parametrize("width", [120, 260, 600, 1200])
+def test_the_scale_label_stays_beside_its_slider(qtbot: QtBot, width: int) -> None:
+    box = VariantOverlayBox()
+    qtbot.addWidget(box)
+    box.resize(width, 240)
+    box.show()
+    qtbot.wait(20)
+    pair = box.scale_slider.parentWidget()
+    assert pair is not None and pair is not box
+    label = pair.findChild(QLabel)
+    assert label is not None and label.text() == "Scale"
+    assert label.geometry().right() < box.scale_slider.x()
+
+
+def test_theming_a_child_first_does_not_stop_its_window(themed: QWidget) -> None:
+    """A host window can theme the rig before it themes itself."""
+    host = QWidget()
+    child = QWidget(host)
+    styling.apply_theme(child)
+    styling.apply_theme(host)
+    arrows = styling.control_arrows_style()
+    assert host.styleSheet().count(arrows) == child.styleSheet().count(arrows) == 1
+    styling.theme_manager().change_theme("Dark")
+    assert host.styleSheet().count(styling.control_arrows_style()) == 1
+    host.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("tip", "hover"),
+    [("", "Record"), ("Record a take.", "Record a take."), ("R.", "Record\nR.")],
+)
+def test_a_buttons_hover_text_says_its_name_once(
+    qtbot: QtBot, tip: str, hover: str
+) -> None:
+    button = ElidedButton("Record")
+    qtbot.addWidget(button)
+    button.setToolTip(tip)
+    button.show()
+    assert button.hover_text() == tip  # nothing is hidden at full width
+    button.resize(30, 30)
+    assert button.text() != "Record"
+    assert button.hover_text() == hover
 
 
 def test_playbacks_labels_stay_beside_their_controls_when_narrow(
