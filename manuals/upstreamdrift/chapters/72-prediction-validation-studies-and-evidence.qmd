@@ -162,7 +162,14 @@ acceleration of the bend, from the second difference of the first three records,
 divided by the square of the club's clamped angular frequency, with a limit of
 0.1 rad. That estimator refuses some converged soft shafts, whose settled bend
 itself moves fast, which is why the reported residual decides when it is present
-(`test_shaft_start_state.py`). It also refuses a
+(`test_shaft_start_state.py`). The limit was checked against outcomes on the
+reference arc (Ladies flex, stiffness scale 0.56 to 0.64, 0.25 s and 0.30 s
+lead-in) by cutting the iteration short: near a residual of 1e-6 rad the
+delivery angles differ from the converged start by less than 0.001 degrees and
+club speed by less than 0.0001 m/s, while near 1e-3 rad the angles differ by up
+to 0.5 degrees. The start check does not judge the integration step: a step too
+coarse for the shaft can pass it and give a wrong carry. The default settings do
+not reach that case, and it has no check yet. The plant also refuses a
 club face that is not approaching the ball, a launch angle outside $[0, \pi/2)$,
 and flight or spin outside the model envelope. Back spin is the spin component
 about the horizontal axis square to the launch heading (top spin is negative);

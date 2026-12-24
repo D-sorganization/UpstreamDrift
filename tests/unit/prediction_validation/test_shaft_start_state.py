@@ -174,6 +174,71 @@ def test_invalid_residual_is_refused(residual: Any) -> None:
         stages._require_settled_start(*_synthetic(_path(0.0, 0.0), residual=residual))
 
 
+# --- the soft-shaft study ---------------------------------------------------
+
+
+def _ladies_run(
+    scale: float, lead_in_s: float, links: int
+) -> tuple[Any, Any, GripDrivenCase]:
+    """Return a checked run of a Ladies-flex driver, its chain and its case."""
+    pytest.importorskip("mujoco")
+    settings = dataclasses.replace(FAST, lead_in_s=lead_in_s, chain_links=links)
+    case = dataclasses.replace(
+        CASE, flex="Ladies", settings=dataclasses.replace(settings, lead_in_s=0.25)
+    )
+    shaft = stages.ShaftSettings(scale, 1.0, DRIVER.shaft_mass_kg)
+    chain = stages.build_chain(case, shaft)
+    return stages.run_shaft(case, chain, 0.0, settings), chain, case
+
+
+@pytest.mark.parametrize("links", [2, 4])
+@pytest.mark.parametrize("lead_in_s", [0.25, 0.35, 0.45])
+def test_twenty_percent_softer_ladies_study_shaft_is_accepted(
+    lead_in_s: float, links: int
+) -> None:
+    """The study shaft over the sampled lead-in range of the default 0.35 s."""
+    run, _, _ = _ladies_run(0.8, lead_in_s, links)
+    assert run.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
+
+
+@pytest.mark.parametrize(("scale", "lead_in_s"), [(0.56, 0.28), (0.6, 0.25)])
+def test_converged_soft_draw_the_estimator_refuses_is_accepted(
+    scale: float, lead_in_s: float
+) -> None:
+    """Draws of the softer study shaft that a 0.1 rad estimator limit stopped."""
+    run, chain, _ = _ladies_run(scale, lead_in_s, 2)
+    assert stages._start_error_rad(run, chain) > stages._MAX_START_ERROR_RAD
+    assert run.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
+
+
+def test_residual_limit_is_below_any_measurable_outcome_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start just above the limit is within 0.001 deg of the converged one.
+
+    At 200 iterations this start stops at a residual of 1.1e-6 rad and is
+    refused. Angles move about 500 deg per radian of residual, so starts that
+    the limit accepts differ from converged ones by less than that.
+    """
+    deliveries = []
+    with monkeypatch.context() as patch:
+        patch.setattr(stages, "_require_settled_start", lambda run, chain: None)
+        for iterations in (200, 4000):
+            patch.setattr(simulation, "_QUASI_STATIC_ITERATIONS", iterations)
+            run, chain, case = _ladies_run(0.56, 0.25, 4)
+            delivery = stages.delivery_at_impact(case, run, 0.0)
+            deliveries.append((run, chain, delivery.parameters))
+    (cut, chain, near), (full, _, settled) = deliveries
+    with pytest.raises(PredictionValidationError, match="residual"):
+        stages._require_settled_start(cut, chain)
+    stages._require_settled_start(full, chain)
+    assert near.clubhead_speed_mps == pytest.approx(
+        settled.clubhead_speed_mps, abs=1e-4
+    )
+    for angle in ("attack_angle_deg", "club_path_deg", "face_angle_deg"):
+        assert getattr(near, angle) == pytest.approx(getattr(settled, angle), abs=1e-3)
+
+
 # --- the disclosure ---------------------------------------------------------
 
 
