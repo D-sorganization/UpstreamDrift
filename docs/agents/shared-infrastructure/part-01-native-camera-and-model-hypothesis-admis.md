@@ -445,6 +445,14 @@ forward-dynamics matching. Design reference:
 - `face_embedding` (#16719) — `open_sface_embedder` (hash-pinned OpenCV Zoo SFace
   on the CPU); its `embed` feeds `face_qc.score_likeness` and its `pin` feeds
   `face_determinism`.
+- `face_match_pipeline` (#16719) — the Phase 1 AC1 composition: `match_face_photos`
+  poses the fit and held-out photos into the canonical frame, fits one shared dense
+  identity (`face_fit.fit_face_identity` over `FaceBasis.dense_identity`), then
+  returns a `FaceMatchReceipt` carrying the matched mesh, the `face_rig_qc` probe and
+  one fail-closed verdict per name in `GATE_NAMES` (boundary zeroing, face-box
+  normalised held-out landmark RMS, rig, SFace cosine, cross-host determinism via
+  `face_determinism.compare_host_runs`). A held-out photo that is also a fitted photo,
+  or whose yaw is past the pose-match bound, is refused rather than scored.
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,

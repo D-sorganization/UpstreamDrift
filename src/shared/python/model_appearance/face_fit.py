@@ -34,6 +34,7 @@ from src.shared.python.model_appearance.head_identity import (
     IdentityBoundary,
     face_weights,
     landmark_rms,
+    largest_safe_scale,
 )
 from src.shared.python.model_appearance.head_morph import HeadMorph, warp_vertices
 
@@ -83,6 +84,13 @@ class FaceBasis:
     produces. Preconditions: finite (V, 3) ``bind``; unique in-range non-empty
     ``vertex_indices``; finite (L, 3, K) bases with K >= 1 for identity; sealed
     landmark rows exactly zero; no full column past ``max_shift`` head lengths.
+
+    ``dense_identity`` optionally carries the same identity columns over every
+    one of the ``V`` bind vertices, so one fit can move the whole face rather
+    than the landmark rows alone; it is the only form a rigged deformation
+    survives. Preconditions when present: shape (V, 3, K), finite, rows at
+    ``vertex_indices`` bitwise equal to ``identity``, sealed rows exactly zero,
+    no column past ``max_shift``.
     """
 
     bind: Array
@@ -91,6 +99,7 @@ class FaceBasis:
     expression: Array
     boundary: IdentityBoundary = IdentityBoundary()
     max_shift: float = DEFAULT_MAX_SHIFT_HEAD_LENGTHS
+    dense_identity: Array | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.max_shift) or self.max_shift <= 0.0:
@@ -119,6 +128,38 @@ class FaceBasis:
                     f"head-length bound (worst {reach:.4f})"
                 )
             object.__setattr__(self, name, basis)
+        if self.dense_identity is not None:
+            _set_dense_identity(self, bind)
+
+
+def _set_dense_identity(basis: FaceBasis, bind: Array) -> None:
+    """Validate the whole-mesh identity columns and store them as an array."""
+    columns = basis.identity.shape[2]
+    want = (len(bind), 3, columns)
+    dense = np.asarray(basis.dense_identity, dtype=float)
+    if dense.shape != want or not np.isfinite(dense).all():
+        raise ValueError(
+            f"the dense identity basis must have shape {want} and be finite, "
+            f"got {dense.shape}"
+        )
+    if not np.array_equal(dense[basis.vertex_indices], basis.identity):
+        raise ValueError(
+            "the dense identity basis disagrees with the landmark rows: row i "
+            "of both must carry the same delta"
+        )
+    sealed = face_weights(bind, basis.boundary) == 0.0
+    if np.any(dense[sealed]):
+        raise ValueError(
+            f"the dense identity basis moves {int(sealed.sum())} sealed vertices; "
+            "the hairline, ear and neck mask must zero them"
+        )
+    reach = float(np.linalg.norm(dense, axis=1).max(initial=0.0))
+    if reach > basis.max_shift:
+        raise ValueError(
+            f"the dense identity basis has a column past the {basis.max_shift} "
+            f"head-length bound (worst {reach:.4f})"
+        )
+    object.__setattr__(basis, "dense_identity", dense)
 
 
 def _control_columns(
@@ -147,17 +188,20 @@ def morph_basis(
 
     Columns are full-deflection single-control warps scaled by the boundary
     authority, so the fit sees exactly what :class:`HeadIdentity` may carry.
+    The same columns are also carried over every bind vertex as
+    ``dense_identity``, so ``fit_face_identity`` moves the whole face.
     The ears control is in neither default list: photos never show cartilage
     squarely there and the mesh seals the region anyway.
     """
     points = _matrix("head bind positions", bind, (-1, 3))
     index = _landmark_index(len(points), vertex_indices)
-    weights = face_weights(points, boundary)[index]
+    weights = face_weights(points, boundary)
     return FaceBasis(
         points, index,
-        _control_columns(points, index, weights, identity_controls),  # fmt: skip
-        _control_columns(points, index, weights, expression_controls),
+        _control_columns(points, index, weights[index], identity_controls),
+        _control_columns(points, index, weights[index], expression_controls),
         boundary, max_shift,
+        _control_columns(points, np.arange(len(points)), weights, identity_controls),
     )  # fmt: skip
 
 
@@ -230,6 +274,37 @@ def _solve_expression(
     return lsq_linear(design, target, bounds=(-1.0, 1.0)).x
 
 
+def _reach(deltas: Array) -> float:
+    """The furthest any single vertex moves, in head lengths."""
+    return float(np.linalg.norm(deltas, axis=1).max(initial=0.0))
+
+
+def _safe_shrink(basis: FaceBasis, deltas: Array) -> float:
+    """The largest scale in [0, 1] that keeps ``deltas`` inside both bounds.
+
+    One bound is the artistic-slider shift limit, the other the neck plane the
+    exported head base is held on; a fit that would cross either degrades into a
+    reported residual instead of a spiked or seal-swallowed mesh.
+    """
+    reach = _reach(deltas)
+    bound = basis.max_shift / reach if reach > basis.max_shift else 1.0
+    return min(bound, largest_safe_scale(basis.bind, deltas, basis.boundary))
+
+
+def _identity_deltas(basis: FaceBasis, coefficients: Array) -> Array:
+    """Per-vertex bind deltas one coefficient vector produces on the whole mesh.
+
+    The dense basis already spans every vertex; a sparse one leaves the
+    non-landmark vertices on their bind position, which is exactly why a sparse
+    fit tears under rig load rather than deforming.
+    """
+    if basis.dense_identity is not None:
+        return basis.dense_identity @ coefficients
+    deltas = np.zeros_like(basis.bind)
+    deltas[basis.vertex_indices] = basis.identity @ coefficients
+    return deltas
+
+
 def fit_face_identity(
     basis: FaceBasis, views: Sequence[object], *, ridge: float = 0.0
 ) -> FaceFit:
@@ -271,34 +346,35 @@ def fit_face_identity(
     ).x
     coefficients = solution[:columns]
     view_expression = solution[columns:].reshape(len(prepared), expression)
-    deltas = basis.identity @ coefficients
-    clamped = float(np.linalg.norm(deltas, axis=1).max(initial=0.0)) > basis.max_shift
+    deltas = _identity_deltas(basis, coefficients)
+    shrink = _safe_shrink(basis, deltas)
+    clamped = shrink < 1.0
     if clamped:
-        shrink = basis.max_shift / float(np.linalg.norm(deltas, axis=1).max())
         bounded = coefficients * shrink
-        bounded_deltas = basis.identity @ bounded
-        while float(np.linalg.norm(bounded_deltas, axis=1).max(initial=0.0)) > (
-            basis.max_shift
-        ):
+        bounded_deltas = _identity_deltas(basis, bounded)
+        while _safe_shrink(basis, bounded_deltas) < 1.0:
             shrink = math.nextafter(shrink, 0.0)
             bounded = coefficients * shrink
-            bounded_deltas = basis.identity @ bounded
+            bounded_deltas = _identity_deltas(basis, bounded)
         coefficients = bounded
         deltas = bounded_deltas
+        landmark_deltas = deltas[basis.vertex_indices]
         view_expression = np.vstack(
-            [_solve_expression(basis, p, deltas, v, ridge) for p, v in prepared]
+            [
+                _solve_expression(basis, p, landmark_deltas, v, ridge)
+                for p, v in prepared
+            ]
         ).reshape(len(prepared), expression)
-    full = np.zeros_like(basis.bind)
-    full[basis.vertex_indices] = deltas
+    landmark_deltas = deltas[basis.vertex_indices]
     rms = []
     for slot, (points, visible) in enumerate(prepared):
-        predicted = basis.bind[basis.vertex_indices] + deltas
+        predicted = basis.bind[basis.vertex_indices] + landmark_deltas
         if expression:
             predicted = predicted + basis.expression @ view_expression[slot]
         residual = points[visible] - predicted[visible]
         rms.append(float(np.sqrt(np.mean(np.sum(residual * residual, axis=1)))))
     return FaceFit(
-        HeadIdentity(basis.bind, full, basis.boundary, basis.max_shift),
+        HeadIdentity(basis.bind, deltas, basis.boundary, basis.max_shift),
         coefficients,
         view_expression,
         np.asarray(rms),
@@ -307,22 +383,15 @@ def fit_face_identity(
     )
 
 
-def score_view(
-    fit: FaceFit, basis: FaceBasis, view: object, *, norm: float = 1.0
-) -> float:
-    """Landmark RMS of one held-out pose-matched view against the fitted face.
+def _same_dense(left: object, right: object) -> bool:
+    """Whether two optional dense bases hold the same columns (absent == absent)."""
+    if left is None or right is None:
+        return left is None and right is None
+    return bool(np.array_equal(left, right))
 
-    Only the new view's expression re-solves, so a different expression still
-    scores the identity while a different face does not; non-finite rows are
-    skipped by ``landmark_rms``. That re-solve is unregularised even when the
-    fit used a ``ridge``: the held-out view's expression is scored on its own
-    terms rather than shrinking toward the fitted views' penalty.
-    """
-    points = np.asarray(view, dtype=float)
-    shape = (basis.vertex_indices.shape[0], 3)
-    if points.shape != shape:
-        raise ValueError(f"a view must have shape {shape}, got {points.shape}")
-    index = basis.vertex_indices
+
+def _require_fitted(fit: FaceFit, basis: FaceBasis) -> NDArray[np.int64]:
+    """Refuse to predict on a basis this fit was not fitted with; return its rows."""
     fitted = fit.basis
     if (
         not np.array_equal(fitted.bind, basis.bind)
@@ -331,8 +400,27 @@ def score_view(
         or not np.array_equal(fitted.expression, basis.expression)
         or fitted.boundary != basis.boundary
         or fitted.max_shift != basis.max_shift
+        or not _same_dense(fitted.dense_identity, basis.dense_identity)
     ):
         raise ValueError("fit was not fitted on this basis")
+    return basis.vertex_indices
+
+
+def predict_view(fit: FaceFit, basis: FaceBasis, view: object) -> Array:
+    """Where the fitted face puts one pose-matched view's landmark rows.
+
+    Only the new view's expression re-solves, so a different expression still
+    predicts the same face while a different face does not; non-finite rows are
+    carried through as NaN so ``landmark_rms`` skips them. That re-solve is
+    unregularised even when the fit used a ``ridge``: a held-out view's
+    expression is scored on its own terms rather than shrinking toward the
+    fitted views' penalty.
+    """
+    points = np.asarray(view, dtype=float)
+    shape = (basis.vertex_indices.shape[0], 3)
+    if points.shape != shape:
+        raise ValueError(f"a view must have shape {shape}, got {points.shape}")
+    index = _require_fitted(fit, basis)
     delta = fit.identity.deltas[index]
     if basis.expression.shape[2]:
         visible = np.isfinite(points).all(axis=1)
@@ -341,4 +429,15 @@ def score_view(
         delta = delta + basis.expression @ _solve_expression(
             basis, points, delta, visible
         )
-    return landmark_rms(basis.bind[index] + delta, points, norm)
+    return basis.bind[index] + delta
+
+
+def score_view(
+    fit: FaceFit, basis: FaceBasis, view: object, *, norm: float = 1.0
+) -> float:
+    """Landmark RMS of one held-out pose-matched view against the fitted face.
+
+    The residual is :func:`predict_view`'s prediction against the observation,
+    so the two report the same number rather than two nearby ones.
+    """
+    return landmark_rms(predict_view(fit, basis, view), view, norm)
