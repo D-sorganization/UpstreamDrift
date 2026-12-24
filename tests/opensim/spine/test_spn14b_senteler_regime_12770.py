@@ -81,6 +81,13 @@ def test_forged_summary_is_rejected_by_recomputation() -> None:
         verify_senteler_regime_summary(forged, _samples(), _THRESHOLDS)
 
 
+def test_forged_scientific_status_is_rejected() -> None:
+    summary = summarize_senteler_regimes(_samples(), _THRESHOLDS)
+    forged = replace(summary, scientific_status="qualified")
+    with pytest.raises(SentelerRegimeIntegrityError, match="scientific_status"):
+        verify_senteler_regime_summary(forged, _samples(), _THRESHOLDS)
+
+
 @pytest.mark.parametrize(
     "bad",
     [True, math.nan, math.inf, -math.inf, "10", 1 + 2j, None],

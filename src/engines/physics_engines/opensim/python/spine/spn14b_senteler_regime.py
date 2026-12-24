@@ -212,8 +212,8 @@ def verify_senteler_regime_summary(
     """Recompute the summary from raw samples; refuse a forged record.
 
     Raises ``SentelerRegimeIntegrityError`` when counts, fraction,
-    first-entry indexes, or level lists do not recompute exactly
-    (fraction within a relative 1e-12 tolerance).
+    first-entry indexes, level lists, or ``scientific_status`` do not
+    recompute exactly (fraction within a relative 1e-12 tolerance).
     """
     _check(
         isinstance(summary, SentelerRegimeSummary),
@@ -233,6 +233,7 @@ def verify_senteler_regime_summary(
         "first_heavy_load_index",
         "levels_in_extension_regime",
         "levels_in_heavy_load_regime",
+        "scientific_status",
     ):
         if getattr(summary, field) != getattr(expected, field):
             raise SentelerRegimeIntegrityError(f"{field} does not recompute")
