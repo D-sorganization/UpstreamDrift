@@ -197,9 +197,7 @@ def test_export_fails_closed_on_forged_wrong_typed_fields(
         ("marker_labels", (["LASI"],)),
     ),
 )
-def test_export_revalidates_a_resealed_forged_record(
-    field: str, value: object
-) -> None:
+def test_export_revalidates_a_resealed_forged_record(field: str, value: object) -> None:
     """The seal is unkeyed, so export must not trust a recomputed digest."""
     record = _sanitize()
     object.__setattr__(record, field, value)
