@@ -274,6 +274,14 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "Sectional hearsay",
         "resultsless recollection",
         "abstraction by a colleague",
+        "fig.ment of memory",
+        "table-tennis notes",
+        "results-based hearsay",
+        "figure-of-speech notes",
+        "abstract-something hearsay",
+        "section-based hearsay",
+        "supplement-diet notes",
+        "main-text hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -297,6 +305,14 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "Sectional hearsay",
         "resultsless recollection",
         "abstraction by a colleague",
+        "fig.ment of memory",
+        "table-tennis notes",
+        "results-based hearsay",
+        "figure-of-speech notes",
+        "abstract-something hearsay",
+        "section-based hearsay",
+        "supplement-diet notes",
+        "main-text hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -335,6 +351,20 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
     block = _json_block(locator=locator, access_channel="primary_html_full_text")
     report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
     assert report.blocks[0].verified_from_primary is True
+
+
+@pytest.mark.parametrize(
+    "locator",
+    ["p. 4 table-tennis", "fig.ment, p. 4", "p. 4 figure-of-speech"],
+)
+def test_json_page_locator_compound_anchor_does_not_pass(
+    tmp_path: Path, locator: str
+) -> None:
+    # A hyphenated compound or dotted prefix after the anchor word is not a
+    # Table/Fig anchor for page-level evidence either.
+    block = _json_block(locator=locator, access_channel="primary_pdf_text")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
 
 
 @pytest.mark.parametrize(
