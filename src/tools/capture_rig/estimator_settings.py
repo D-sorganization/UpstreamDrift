@@ -1,7 +1,7 @@
 """Per-estimator settings forms for the Capture Rig Process panel.
 
 Moved out of :mod:`.gui` (which re-exports :class:`EstimatorSettings`) to keep
-that module inside the file-size budget; behaviour is unchanged.
+that module inside the file-size budget.
 """
 
 from __future__ import annotations
@@ -17,6 +17,13 @@ from PyQt6.QtWidgets import (
 )
 
 from .commands import ESTIMATOR_OPTIONS, OptionSpec
+from .control_tips import explain
+from .narrow_form import narrow_form
+
+
+def option_title(spec: OptionSpec) -> str:
+    """``min_peak`` as an operator reads it: ``Min peak``."""
+    return spec.name.replace("_", " ").capitalize()
 
 
 class EstimatorSettings(QWidget):
@@ -35,9 +42,20 @@ class EstimatorSettings(QWidget):
             self._fields[name] = {}
             for spec in specs:
                 field = self._field(spec)
-                field.setToolTip(spec.help)
+                tip = f"{spec.help} ({spec.name})"  # the name the detector knows
                 self._fields[name][spec.name] = field
-                form.addRow(f"{spec.name} ({spec.help})", field)
+                title = option_title(spec)
+                if isinstance(field, QCheckBox):
+                    field.setText(title)
+                    form.addRow(field)
+                else:
+                    form.addRow(title, field)
+                    label = form.labelForField(field)
+                    if label is not None:
+                        explain(label, tip)
+                explain(field, tip)
+            if specs:
+                narrow_form(form)
             form_widget.hide()
             self._forms[name] = form_widget
             self._layout.addWidget(form_widget)
