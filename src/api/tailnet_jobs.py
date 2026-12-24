@@ -85,7 +85,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         return stores[owner]
 
     def require_current_login(request: Request) -> None:
-        """Recheck the connection after reading inputs or preparing a result."""
+        """Recheck the connection before a mutation or result delivery."""
         peer = request.client
         if peer is None or not _still_authorized(
             whois, (peer.host, peer.port), request.state.tailnet_login
@@ -109,8 +109,11 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         return JSONResponse(_progress(jobs.get_job(job_id, store)))
 
     @api.post("/{job_id}/cancel")
-    def cancel(job_id: str, store: TaskManager = Depends(owned_tasks)) -> JSONResponse:
-        """Cancel only an owned and unsettled task."""
+    def cancel(
+        request: Request, job_id: str, store: TaskManager = Depends(owned_tasks)
+    ) -> JSONResponse:
+        """Cancel only if the login is still current when the worker runs."""
+        require_current_login(request)
         return JSONResponse(_progress(jobs.cancel_job(job_id, store)))
 
     @api.get("/{job_id}/artifact")
