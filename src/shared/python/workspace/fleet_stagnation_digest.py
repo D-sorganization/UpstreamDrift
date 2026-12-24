@@ -546,3 +546,111 @@ def render_digest(digest: dict) -> str:
             f"digest must be a dict, got {type(digest).__name__}"
         )
     return json.dumps(digest, sort_keys=True, separators=(",", ":"))
+
+
+_ELAPSED_SIGNALS = frozenset({"S1", "S2", "S5"})
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> None:
+    label = f"{row.get('signal')}:{row.get('subject_id')}"
+    state = row.get("state")
+    age = row.get("age_hours")
+    threshold = row.get("threshold_hours")
+    if state == STATE_UNKNOWN:
+        if age is not None:
+            problems.append(f"{label}: unknown row carries fabricated age_hours")
+        return
+    if state not in (STATE_STAGNANT, STATE_HEALTHY):
+        problems.append(f"{label}: state must be stagnant, healthy, or unknown")
+        return
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        problems.append(f"{label}: threshold_hours must be a finite number")
+        return
+    if not math.isfinite(float(threshold)) or float(threshold) <= 0.0:
+        problems.append(f"{label}: threshold_hours must be positive and finite")
+        return
+    stamp = _parse_instant(row.get("last_progress_at"))
+    if stamp is None or clock is None:
+        problems.append(f"{label}: verdict row lacks a recomputable timestamp")
+        return
+    recomputed = _age_hours(clock, stamp)
+    if isinstance(age, bool) or not isinstance(age, (int, float)):
+        problems.append(f"{label}: age_hours must be a finite number")
+        return
+    if not math.isfinite(float(age)) or not math.isclose(
+        float(age), recomputed, rel_tol=1e-9, abs_tol=1e-9
+    ):
+        problems.append(
+            f"{label}: age_hours {age!r} does not recompute from timestamps"
+        )
+        return
+    expected = STATE_STAGNANT if recomputed > float(threshold) else STATE_HEALTHY
+    if state != expected:
+        problems.append(
+            f"{label}: state {state!r} does not recompute (expected {expected!r})"
+        )
+
+
+def verify_digest(digest: Any) -> list:
+    """Recompute a digest's verdicts and counts; return named discrepancies.
+
+    An empty list means the digest is internally consistent: every
+    elapsed-signal (S1/S2/S5) verdict recomputes from ``generated_at``,
+    ``last_progress_at``, and ``threshold_hours`` (relative tolerance
+    1e-9), unknown rows carry no fabricated age, rows are sorted and
+    unique, and the summary counts re-derive from the rows. A forged
+    record — flipped state, invented age, NaN threshold, inflated
+    summary — yields discrepancy strings naming the subject instead of
+    being trusted. Preconditions: ``digest`` is a dict (else
+    ``StagnationDigestError``); all other malformed content is reported,
+    never raised. The digest is not mutated.
+    """
+    if not isinstance(digest, dict):
+        raise StagnationDigestError(
+            f"digest must be a dict, got {type(digest).__name__}"
+        )
+    problems: list = []
+    if digest.get("schema_version") != SCHEMA_VERSION:
+        problems.append(
+            f"schema_version must be {SCHEMA_VERSION}, got {digest.get('schema_version')!r}"
+        )
+    clock = _parse_instant(digest.get("generated_at"))
+    rows = digest.get("signals")
+    if not isinstance(rows, list):
+        return [*problems, "signals must be a list of rows"]
+    keys: list = []
+    seen: set = set()
+    counts = {STATE_STAGNANT: 0, STATE_HEALTHY: 0, STATE_UNKNOWN: 0}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            problems.append(f"row {index}: must be a dict")
+            continue
+        if set(row) != ROW_FIELDS:
+            problems.append(f"row {index}: fields do not match ROW_FIELDS")
+            continue
+        key = (row.get("signal"), row.get("subject_id"))
+        keys.append(key)
+        if key in seen:
+            problems.append(f"{key[0]}:{key[1]}: duplicate row")
+        seen.add(key)
+        if row.get("state") in counts:
+            counts[row["state"]] += 1
+        else:
+            problems.append(f"{key[0]}:{key[1]}: unknown state {row.get('state')!r}")
+        if row.get("signal") in _ELAPSED_SIGNALS:
+            _verify_elapsed_row(row, clock, problems)
+    if keys != sorted(keys, key=lambda item: (str(item[0]), str(item[1]))):
+        problems.append("signals are not sorted by (signal, subject_id)")
+    summary = digest.get("summary")
+    if not isinstance(summary, dict) or any(
+        not _is_count(summary.get(name)) or summary.get(name) != counts[name]
+        for name in counts
+    ):
+        problems.append(
+            f"summary counts {summary!r} do not recompute from rows {counts!r}"
+        )
+    return problems

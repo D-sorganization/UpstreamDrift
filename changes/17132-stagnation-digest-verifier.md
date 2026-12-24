@@ -1,0 +1,5 @@
+# Fleet Stagnation Digest Verifier (#17132)
+
+Adds `verify_digest` to the read-only stagnation digest: it recomputes S1/S2/S5 elapsed verdicts from `generated_at`/`last_progress_at`/`threshold_hours` (relative tolerance 1e-9), rejects fabricated ages on unknown rows, NaN/bool/non-finite thresholds and counts, and re-derives summary counts, reporting named discrepancies for forged records without mutating the digest. Failing-first forged-record tests cover flipped state, invented age, fabricated unknown age, inflated summary, and NaN threshold.
+
+Model: muse/muse-ember-1.1
