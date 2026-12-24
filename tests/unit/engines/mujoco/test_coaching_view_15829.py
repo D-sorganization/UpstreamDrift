@@ -2,7 +2,8 @@
 
 import hashlib
 import json
-import re
+import shutil
+import subprocess  # nosec B404 - fixed git argv, no shell
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,12 @@ from src.shared.python.model_appearance import document_from_dict
 mj = pytest.importorskip("mujoco")
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[4]
+CAPTURES = ROOT / "docs/development/graphics-15829"
+# Pinned here because CI clones are shallow and cannot resolve these commits.
+SOURCE_COMMITS = {
+    "native-before": "18cd3c3717f485e696523ecf917079d52b26428f",
+    "native-after": "886ca5f9071f9c956731b9f989fe2d4dd5a5015f",
+}
 
 
 def test_one_shadow_caster_per_rig() -> None:
@@ -82,13 +89,73 @@ def test_cut_copies_share_a_normal_but_opposite_faces_do_not() -> None:
     assert normals[2, 1] == 1 and normals[3, 1] == -1
 
 
-@pytest.mark.parametrize("side", ["native-before", "native-after"])
-def test_capture_manifest_binds_committed_images_and_source_commit(side: str) -> None:
-    folder = ROOT / "docs/development/graphics-15829" / side
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    assert re.fullmatch(r"[0-9a-f]{40}", manifest.get("source_commit", ""))
+def _check_capture(folder: Path, source_commit: str) -> None:
+    """Recompute every image digest; refuse unlisted files and another commit."""
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["source_commit"] == source_commit
     actual = {
-        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in folder.glob("*.png")
+        item.relative_to(folder).as_posix(): hashlib.sha256(
+            item.read_bytes()
+        ).hexdigest()
+        for item in folder.rglob("*")
+        if item.is_file() and item != path
     }
     assert actual and manifest["image_sha256"] == actual
+
+
+@pytest.mark.parametrize("side", SOURCE_COMMITS)
+def test_capture_manifest_binds_committed_images_and_source_commit(side: str) -> None:
+    _check_capture(CAPTURES / side, SOURCE_COMMITS[side])
+
+
+@pytest.mark.parametrize("side", SOURCE_COMMITS)
+def test_altered_capture_manifest_or_folder_is_refused(
+    side: str, tmp_path: Path
+) -> None:
+    folder = tmp_path / side
+    shutil.copytree(CAPTURES / side, folder)
+    path = folder / "manifest.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    images = original["image_sha256"]
+    altered = [{**original, "source_commit": "0" * 40}]
+    for name in images:
+        rest = {key: value for key, value in images.items() if key != name}
+        altered += [
+            {**original, "image_sha256": {**images, name: "0" * 64}},
+            {**original, "image_sha256": rest},
+        ]
+    for manifest in altered:
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with pytest.raises(AssertionError):
+            _check_capture(folder, SOURCE_COMMITS[side])
+    path.write_text(json.dumps(original), encoding="utf-8")
+    _check_capture(folder, SOURCE_COMMITS[side])
+    for name in ("extra.png", "extra.jpg", "nested/extra.png"):
+        extra = folder / name
+        extra.parent.mkdir(exist_ok=True)
+        extra.write_bytes(b"unlisted")
+        with pytest.raises(AssertionError):
+            _check_capture(folder, SOURCE_COMMITS[side])
+        extra.unlink()
+
+
+@pytest.mark.parametrize("side", SOURCE_COMMITS)
+def test_capture_source_commit_contains_the_recorded_sources(side: str) -> None:
+    """Compare blobs in git; a shallow clone lacks the commit and must skip."""
+    run = [shutil.which("git") or "git", "-C", str(ROOT)]
+    manifest = json.loads((CAPTURES / side / "manifest.json").read_bytes())
+    commit, sources = manifest["source_commit"], manifest["source_sha256"]
+    known = subprocess.run(  # noqa: S603 - fixed argv, read-only
+        [*run, "cat-file", "-e", f"{commit}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    if known.returncode:
+        pytest.skip(f"commit {commit} is not in this clone")
+    assert sources
+    for name, digest in sources.items():
+        blob = subprocess.check_output(  # noqa: S603 - fixed argv, read-only
+            [*run, "show", f"{commit}:{name}"]
+        )
+        assert hashlib.sha256(blob).hexdigest() == digest, name
