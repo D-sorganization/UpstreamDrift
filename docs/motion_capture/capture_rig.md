@@ -267,6 +267,16 @@ video, which is what it used to do with a layout stretch of `1`.
 Measured before/after metrics and visual layout captures:
 [`evidence/capture_rig_responsive_evidence.md`](evidence/capture_rig_responsive_evidence.md).
 
+### Live Pictures in Simple Mode
+
+**Connect**, **Assign views and exposure** and **Record** each show every
+planned camera live (#16848), so you can tell which camera is which while you
+name its angle, and frame the golfer before you press Record. During a take the
+Record step shows the recorder's own snapshots, because the recorder holds the
+cameras then. A camera that is not delivering reads `No live picture`; its last
+frame is never left on screen. Pictures refresh about ten times a second and
+only on the step you are looking at.
+
 ### Live Camera HUD
 
 While the cameras preview, a row of chips sits over the live view and over the

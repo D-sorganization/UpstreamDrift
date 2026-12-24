@@ -51,11 +51,11 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1174 | `src/shared/python/lifting/bundles.py` |
 | 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
+| 1172 | `src/tools/capture_rig/simple_steps.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
 | 1168 | `src/shared/python/shadow_tracker/ingestion.py` |
 | 1168 | `src/tools/motion_matching/gui.py` |
 | 1167 | `src/launchers/settings_dialog.py` |
-| 1167 | `src/tools/capture_rig/simple_steps.py` |
 | 1166 | `src/shared/python/motion_matching/full_body_ik.py` |
 | 1165 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/python/src/apps/ui/tabs/viewer_3d_tab.py` |
 | 1164 | `src/engines/physics_engines/pinocchio/python/full_body_fit.py` |
@@ -125,10 +125,12 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
+| 995 | `src/tools/capture_rig/simple_panel.py` |
+| 995 | `src/tools/capture_rig/simple_panel.py` |
+| 995 | `src/tools/capture_rig/simple_panel.py` |
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
-| 984 | `src/tools/capture_rig/simple_panel.py` |
 | 980 | `src/engines/physics_engines/mujoco/python/humanoid_grip_adapter.py` |
 | 975 | `src/api/routes/simulation_ws.py` |
 | 974 | `src/launchers/embedded_host.py` |
