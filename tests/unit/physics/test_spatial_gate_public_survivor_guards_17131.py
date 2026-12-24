@@ -27,7 +27,22 @@ import pytest
 
 _GATE_MODULE = "src.shared.python.physics.spatial_inertia_extent_gate"
 
-if importlib.util.find_spec(_GATE_MODULE) is None:
+
+def _gate_module_present() -> bool:
+    """True only when the gate runtime is importable from this tree.
+
+    ``find_spec`` imports parent packages, and ``src`` raises
+    ``ImportError`` in a fresh worktree whose vendored Tools submodule
+    is not initialized; that must read as "absent" (skip), not as a
+    collection error.
+    """
+    try:
+        return importlib.util.find_spec(_GATE_MODULE) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+if not _gate_module_present():
     pytest.skip(
         "spatial inertia gate runtime not on this base (#16900)",
         allow_module_level=True,
