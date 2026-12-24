@@ -20,7 +20,9 @@ browser origin. Only the verified login that submitted the job can operate on it
 
 On reconnect, read the current status. An event stream sends the current
 snapshot and ends at a terminal state or when verification fails. It does
-not replay past events. Downloads are unavailable until completion.
+not replay past events. Downloads are unavailable until completion. The server
+checks the submitting login again after preparing the download and withholds
+the result if it can no longer confirm that login.
 
 Records live in memory and follow the task manager's expiry policy. A restart
 clears them. The service offers no filesystem browsing or desktop job lookup.

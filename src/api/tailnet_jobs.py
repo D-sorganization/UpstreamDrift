@@ -84,6 +84,14 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
             stores[owner] = TaskManager()
         return stores[owner]
 
+    def require_current_login(request: Request) -> None:
+        """Recheck the connection after reading inputs or preparing a result."""
+        peer = request.client
+        if peer is None or not _still_authorized(
+            whois, (peer.host, peer.port), request.state.tailnet_login
+        ):
+            raise HTTPException(403)
+
     @api.post("/evaluate")
     def submit(
         request: Request,
@@ -91,11 +99,7 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
         store: TaskManager = Depends(owned_tasks),
     ) -> JSONResponse:
         """Start a solve only if the login survived request body delivery."""
-        peer = request.client
-        if peer is None or not _still_authorized(
-            whois, (peer.host, peer.port), request.state.tailnet_login
-        ):
-            raise HTTPException(403)
+        require_current_login(request)
         view = jobs.submit_evaluate_job(payload, store)
         return JSONResponse(_progress(view), status_code=202)
 
@@ -111,19 +115,21 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
 
     @api.get("/{job_id}/artifact")
     def artifact(
-        job_id: str, store: TaskManager = Depends(owned_tasks)
+        request: Request, job_id: str, store: TaskManager = Depends(owned_tasks)
     ) -> JSONResponse:
         """Return exactly the completed record for this owner's job."""
         result = jobs.get_job(job_id, store)["result"]
         if result is None:
             raise HTTPException(404)
-        return JSONResponse(
+        download = JSONResponse(
             result,
             headers={
                 "Content-Disposition": 'attachment; filename="result.json"',
                 "X-Content-Type-Options": "nosniff",
             },
         )
+        require_current_login(request)
+        return download
 
     @api.get("/{job_id}/events")
     async def events(
