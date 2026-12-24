@@ -282,6 +282,12 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "section-based hearsay",
         "supplement-diet notes",
         "main-text hearsay",
+        "table/tennis notes",
+        "table.tennis notes",
+        "table:tennis notes",
+        "results/notes hearsay",
+        "abstract/notes hearsay",
+        "section/notes hearsay",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -313,6 +319,12 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "section-based hearsay",
         "supplement-diet notes",
         "main-text hearsay",
+        "table/tennis notes",
+        "table.tennis notes",
+        "table:tennis notes",
+        "results/notes hearsay",
+        "abstract/notes hearsay",
+        "section/notes hearsay",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -355,7 +367,15 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
 
 @pytest.mark.parametrize(
     "locator",
-    ["p. 4 table-tennis", "fig.ment, p. 4", "p. 4 figure-of-speech"],
+    [
+        "p. 4 table-tennis",
+        "fig.ment, p. 4",
+        "p. 4 figure-of-speech",
+        "p. 4 table/tennis",
+        "p. 4 table.tennis",
+        "p. 4 table:tennis",
+        "fig/ment, p. 4",
+    ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(
     tmp_path: Path, locator: str
@@ -365,6 +385,16 @@ def test_json_page_locator_compound_anchor_does_not_pass(
     block = _json_block(locator=locator, access_channel="primary_pdf_text")
     with pytest.raises(SilentPromotionError, match="lim2012"):
         audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
+def test_json_page_locator_slash_fig_abbreviation_is_accepted(
+    tmp_path: Path,
+) -> None:
+    # "Table/Fig. 2" stays concrete page evidence via the Fig. anchor even
+    # though the bare Table word is followed by a slash.
+    block = _json_block(locator="Table/Fig. 2, p. 4", access_channel="primary_pdf_text")
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+    assert report.blocks[0].has_page_level_locator is True
 
 
 @pytest.mark.parametrize(
