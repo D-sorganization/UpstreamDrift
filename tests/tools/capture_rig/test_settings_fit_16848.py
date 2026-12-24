@@ -15,7 +15,9 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtCore import QSettings  # noqa: E402
+from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
@@ -25,6 +27,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QStyle,
     QStyleOptionButton,
     QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 from pytestqt.qtbot import QtBot  # noqa: E402
@@ -40,17 +43,50 @@ from src.tools.capture_rig.gui import CaptureRigWidget  # noqa: E402
 from src.tools.capture_rig.match_panel import MatchPanel  # noqa: E402
 from src.tools.capture_rig.narrow_form import narrow_form  # noqa: E402
 from src.tools.capture_rig.simple_panel import Mode  # noqa: E402
+from src.tools.capture_rig.wrap_button import (  # noqa: E402
+    WrapCheckBox,
+    WrapRadioButton,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.ui, pytest.mark.headless_safe]
 
 
+@pytest.fixture(params=["Light", "Dark"])
+def theme(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A built-in theme, putting the operator's own back afterwards."""
+    manager = styling.theme_manager()
+    # Windows of earlier tests are deleted, which the shared manager cannot tell.
+    monkeypatch.setattr(manager, "_registered_windows", [])
+    before = manager.get_current_theme_name()
+    manager.change_theme(request.param)
+    yield request.param
+    monkeypatch.setattr(manager, "_registered_windows", [])
+    manager.change_theme(before)
+
+
+@pytest.fixture(params=[100, 130], ids=["font", "wide-font"])
+def font(qapp: QApplication, request: pytest.FixtureRequest) -> Iterator[QFont]:
+    """Each machine has its own fonts; the pane must not depend on them."""
+    before = qapp.font()
+    font = QFont(before)
+    font.setStretch(request.param)
+    qapp.setFont(font)
+    yield font
+    qapp.setFont(before)
+
+
 @pytest.fixture(params=[(1600, 900), (1280, 720)], ids=["desktop", "laptop"])
 def rig(
-    qtbot: QtBot, tmp_path: Path, request: pytest.FixtureRequest
+    qtbot: QtBot,
+    tmp_path: Path,
+    theme: str,
+    font: QFont,
+    request: pytest.FixtureRequest,
 ) -> Iterator[CaptureRigWidget]:
     ini = QSettings(str(tmp_path / "rig.ini"), QSettings.Format.IniFormat)
     widget = CaptureRigWidget(settings=ini)
     qtbot.addWidget(widget)
+    styling.apply_theme(widget)
     widget.resize(*request.param)
     widget.show()
     widget.mode_shell.set_mode(Mode.ADVANCED)
@@ -84,6 +120,8 @@ def test_no_settings_tab_scrolls_sideways(rig: CaptureRigWidget, qtbot: QtBot) -
         content, view = area.widget(), area.viewport()
         assert content is not None and view is not None
         assert content.width() <= view.width(), name
+        bar = area.horizontalScrollBar()
+        assert bar is not None and not bar.isVisible(), name
 
 
 def test_every_detector_fits_with_its_labels_whole(
@@ -176,8 +214,6 @@ def test_a_form_without_rows_is_refused(qtbot: QtBot) -> None:
 
 
 def test_a_browse_button_has_room_for_its_dots(rig: CaptureRigWidget) -> None:
-    # The theme's padding is what took the room.
-    rig.setStyleSheet(styling.theme_manager().get_current_stylesheet())
     row = rig.capture.plan_edit.parentWidget()
     assert row is not None
     button = row.findChild(QPushButton)
@@ -222,3 +258,42 @@ def test_wrapped_labels_stay_whole_inside_a_tab(qtbot: QtBot) -> None:
     whole()
     area.resize(600, 300)
     qtbot.waitUntil(lambda: status.minimumHeight() == one_line, timeout=2000)
+
+
+@pytest.mark.parametrize("kind", [WrapCheckBox, WrapRadioButton])
+def test_a_button_wraps_only_when_it_must(
+    qtbot: QtBot, theme: str, font: QFont, kind: type[WrapCheckBox | WrapRadioButton]
+) -> None:
+    host = QWidget()
+    qtbot.addWidget(host)
+    styling.apply_theme(host)
+    button = kind("keep each estimator's joints")
+    layout = QVBoxLayout(host)
+    layout.addWidget(button)
+    layout.addStretch()
+    host.show()
+    qtbot.waitExposed(host)
+    longest = button.minimumSizeHint().width()
+    assert longest < button.sizeHint().width()
+
+    def drawn(width: int) -> list[str]:
+        button.setFixedWidth(width)
+        qtbot.wait(20)
+        option = QStyleOptionButton()
+        button.initStyleOption(option)
+        return option.text.split("\n")
+
+    assert drawn(button.sizeHint().width()) == [button.text()]
+    one_line = button.minimumHeight()
+    lines = drawn(longest)
+    assert " ".join(lines) == button.text() == "keep each estimator's joints"
+    metrics = button.fontMetrics()
+    assert button.height() >= len(lines) * metrics.height() > one_line
+    option = QStyleOptionButton()
+    button.initStyleOption(option)
+    style = button.style()
+    assert style is not None
+    room = style.subElementRect(kind._CONTENTS, option, button).width()
+    assert max(metrics.horizontalAdvance(line) for line in lines) <= room
+    drawn(button.sizeHint().width())
+    assert button.minimumHeight() == one_line

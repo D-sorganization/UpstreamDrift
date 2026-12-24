@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
-    QRadioButton,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +33,7 @@ from .control_tips import MATCH_TIPS, SOURCE_TIP, VIEW_TIP, apply_tips, explain
 from .flow_layout import FlowLayout
 from .narrow_form import narrow_form
 from .session import SessionMedia
+from .wrap_button import WrapRadioButton
 
 TRIANGULATE = "triangulate"
 IMAGE_SPACE = "image_space"
@@ -123,8 +123,8 @@ class MatchPanel(QGroupBox):
         self.views_layout.setContentsMargins(0, 0, 0, 0)
         self.view_checks: dict[str, QCheckBox] = {}
         self.set_combo = QComboBox()
-        self.triangulate_radio = QRadioButton("triangulate (2+ views)")
-        self.image_radio = QRadioButton("image space (1+ views)")
+        self.triangulate_radio = WrapRadioButton("triangulate (2+ views)")
+        self.image_radio = WrapRadioButton("image space (1+ views)")
         self.triangulate_radio.setChecked(True)
         self.cameras_combo = QComboBox()
         self.cameras_combo.setEnabled(False)

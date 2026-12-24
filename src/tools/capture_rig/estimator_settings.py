@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 from .commands import ESTIMATOR_OPTIONS, OptionSpec
 from .control_tips import explain
 from .narrow_form import narrow_form
+from .wrap_button import WrapCheckBox
 
 
 def option_title(spec: OptionSpec) -> str:
@@ -63,7 +64,7 @@ class EstimatorSettings(QWidget):
     @staticmethod
     def _field(spec: OptionSpec) -> QWidget:
         if spec.kind == "bool":
-            box = QCheckBox()
+            box = WrapCheckBox()
             box.setChecked(bool(spec.default))
             return box
         if spec.kind == "int":

@@ -41,7 +41,6 @@ from typing import Any
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QResizeEvent, QShowEvent
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -93,6 +92,7 @@ from .match_panel import MatchPanel, fit_model_args, reconstruct_args
 from .playback import PlaybackPanel as PlaybackPanel  # re-export (moved, #9816)
 from .preview import CameraState, PreviewPanel
 from .narrow_form import narrow_form
+from .wrap_button import WrapCheckBox
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
@@ -159,7 +159,7 @@ class CapturePanel(QGroupBox):
         self.gain_edit.setPlaceholderText("camera default")
         self.auto_exposure_combo = QComboBox()
         self.auto_exposure_combo.addItems(AUTO_EXPOSURE_CHOICES)
-        self.dry_run_check = QCheckBox("dry run (record nothing)")
+        self.dry_run_check = WrapCheckBox("dry run (record nothing)")
         self.pending_import: list[tuple[str, Path]] = []
         form = QFormLayout(self)
         form.addRow(
@@ -244,7 +244,7 @@ class ProcessPanel(QGroupBox):
                 )
         self.settings = EstimatorSettings()
         self.estimator_combo.currentIndexChanged.connect(self._on_estimator)
-        self.separate_set_check = QCheckBox("keep each estimator's joints")
+        self.separate_set_check = WrapCheckBox("keep each estimator's joints")
         self.max_frames_spin = QSpinBox()
         self.max_frames_spin.setRange(0, 1_000_000)
         self.max_frames_spin.setSpecialValueText("all")
@@ -292,7 +292,7 @@ class ProcessPanel(QGroupBox):
             self.model_combo.setItemData(
                 self.model_combo.count() - 1, description, Qt.ItemDataRole.ToolTipRole
             )
-        self.fit_lengths_check = QCheckBox("learn segment lengths")
+        self.fit_lengths_check = WrapCheckBox("learn segment lengths")
         self.body_mass_spin = QDoubleSpinBox()
         self.body_mass_spin.setRange(20.0, 250.0)
         self.body_mass_spin.setValue(80.0)
