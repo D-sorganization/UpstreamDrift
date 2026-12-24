@@ -20,13 +20,17 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QComboBox,
     QFormLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
+    QStyle,
+    QStyleOptionButton,
     QTabWidget,
     QWidget,
 )
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.shared.python.core.contracts import PreconditionError  # noqa: E402
+from src.tools.capture_rig import styling  # noqa: E402
 from src.tools.capture_rig.commands import ESTIMATOR_OPTIONS  # noqa: E402
 from src.tools.capture_rig.estimator_settings import (  # noqa: E402
     EstimatorSettings,
@@ -161,3 +165,20 @@ def test_a_form_without_rows_is_refused(qtbot: QtBot) -> None:
     qtbot.addWidget(host)
     with pytest.raises(PreconditionError):
         narrow_form(QFormLayout(host))
+
+
+def test_a_browse_button_has_room_for_its_dots(rig: CaptureRigWidget) -> None:
+    # The theme's padding is what took the room.
+    rig.setStyleSheet(styling.theme_manager().get_current_stylesheet())
+    row = rig.capture.plan_edit.parentWidget()
+    assert row is not None
+    button = row.findChild(QPushButton)
+    assert button is not None
+    option = QStyleOptionButton()
+    button.initStyleOption(option)
+    style = button.style()
+    assert style is not None
+    room = style.subElementRect(
+        QStyle.SubElement.SE_PushButtonContents, option, button
+    ).width()
+    assert room >= button.fontMetrics().horizontalAdvance(button.text())
