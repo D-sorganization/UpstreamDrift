@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
 from src.api.routes import prediction
 from src.shared.python.prediction_validation import preregistration as prereg_module
 from src.shared.python.prediction_validation import (
@@ -32,6 +31,7 @@ from src.shared.python.prediction_validation.prerequisites import (
 from src.shared.python.prediction_validation.schema_validation import (
     validate_document,
 )
+from src.sim_run.predict_inputs import MAX_DOCUMENT_BYTES
 
 pytestmark = pytest.mark.unit
 
@@ -159,18 +159,25 @@ def test_noise_model_gives_predictive_intervals(client: TestClient) -> None:
         "[" * 100_000,
         '{"seed": ' + "9" * 5000 + "}",
         '{"seed": ' + "9" * 400 + "}",
-        '{"a": "' + "x" * 2_000_000 + '"}',
         '{"a": "\\ud800"}',
     ],
     ids=[
         "text", "array", "empty", "nest", "unclosed", "bigint", "overflow",
-        "oversized", "surrogate",
+        "surrogate",
     ],
 )  # fmt: skip
 def test_hostile_body_is_422(client: TestClient, content: str) -> None:
     headers = {"content-type": "application/json"}
     reply = client.post(_ROUTE, content=content, headers=headers)
     assert reply.status_code == 422, reply.text
+
+
+def test_an_oversized_body_is_413_and_names_the_limit(client: TestClient) -> None:
+    content = '{"a": "' + "x" * 2_000_000 + '"}'
+    headers = {"content-type": "application/json"}
+    reply = client.post(_ROUTE, content=content, headers=headers)
+    assert reply.status_code == 413, reply.text
+    assert str(MAX_DOCUMENT_BYTES) in reply.json()["detail"]
 
 
 def test_body_must_be_declared_json(client: TestClient) -> None:

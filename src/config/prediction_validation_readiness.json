@@ -456,6 +456,10 @@
       "blockers": [17191]
     }
   ],
+  "plant_findings": {
+    "grip_driven_shaft_outcome_chain": ["UD-A-02", "UD-L-19"],
+    "manufactured-test-plant": []
+  },
   "prerequisites": [
     {
       "finding": "UD-A-02",

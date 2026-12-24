@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
+from dataclasses import replace
 from typing import Any
 
 import pytest
-
+from src.shared.python.prediction_validation import receipt as receipt_module
 from src.shared.python.prediction_validation.errors import ContractError
 from src.shared.python.prediction_validation.receipt import (
     HistoricalError,
@@ -17,7 +19,9 @@ from src.shared.python.prediction_validation.receipt import (
     PromotionEvidence,
     StageProvenance,
 )
+from src.shared.python.prediction_validation.schema_validation import load_schema
 from src.shared.python.prediction_validation.vocabulary import EvidenceRung
+
 from tests.unit.prediction_validation.test_claim_record import VALIDATED, claim
 from tests.unit.prediction_validation.test_intervention import spec
 
@@ -84,12 +88,18 @@ def blocked_receipt() -> PredictionReceipt:
 
 def promoted_receipt() -> PredictionReceipt:
     """Return a receipt with a validated claim and its promotion evidence."""
-    return PredictionReceipt.with_promoted_claims(
-        predicted(),
-        claims=[claim(**VALIDATED)],
-        scorecard_digest=DIGEST,
-        evidence_rung=EvidenceRung.PAIRED_STUDY,
-    )
+    return promoted(predicted())
+
+
+def promoted(receipt: PredictionReceipt, **changes: Any) -> PredictionReceipt:
+    """Write a promotion by hand, which any caller can do."""
+    fields: dict[str, Any] = {
+        "claims": (claim(**VALIDATED),),
+        "scorecard_digest": DIGEST,
+        "evidence_rung": EvidenceRung.PAIRED_STUDY,
+    } | changes
+    evidence = PromotionEvidence(fields["scorecard_digest"], fields["evidence_rung"])
+    return replace(receipt, claims=tuple(fields["claims"]), promotion=evidence)
 
 
 @pytest.mark.parametrize("build", [predicted, blocked_receipt, promoted_receipt])
@@ -228,14 +238,21 @@ def test_promotion_keeps_the_original_receipt_unchanged() -> None:
     ],
 )
 def test_promotion_refuses(extra: dict[str, Any]) -> None:
-    arguments: dict[str, Any] = {
-        "receipt": predicted(),
-        "claims": [claim(**VALIDATED)],
-        "scorecard_digest": DIGEST,
-        "evidence_rung": EvidenceRung.PAIRED_STUDY,
-    } | extra
+    arguments = dict(extra)
     with pytest.raises(ContractError):
-        PredictionReceipt.with_promoted_claims(arguments.pop("receipt"), **arguments)
+        promoted(arguments.pop("receipt", predicted()), **arguments)
+
+
+def test_no_public_route_promotes_and_the_documents_say_what_a_tier_is_worth() -> None:
+    # Review R3, finding 15: a public method took claims and a scorecard digest.
+    assert not hasattr(PredictionReceipt, "with_promoted_claims")
+    for text in (
+        inspect.getdoc(receipt_module),
+        load_schema("prediction-receipt-v1")["description"],
+        load_schema("prediction-scorecard-v1")["description"],
+    ):
+        assert text is not None
+        assert "proves nothing about its" in text and "promote_receipt" in text
 
 
 @pytest.mark.parametrize(

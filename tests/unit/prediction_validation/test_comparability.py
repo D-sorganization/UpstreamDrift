@@ -7,7 +7,6 @@ from dataclasses import fields, replace
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation.comparability import (
     ExcludedPair,
     ExclusionCode,
@@ -22,7 +21,7 @@ from src.shared.python.prediction_validation.vocabulary import PredictionStatus
 
 pytestmark = pytest.mark.unit
 
-VISIT = VisitMetadata(10, False, frozenset({"e1"}), frozenset({"monitor"}))
+VISIT = VisitMetadata(10, False, "e1", "monitor")
 PAIR = PairMetadata(
     receipt_status=PredictionStatus.PREDICTED,
     has_bench_record=True,
@@ -40,8 +39,8 @@ CASES: list[tuple[dict[str, Any], ExclusionCode]] = [
 ]
 VISIT_CASES: list[tuple[dict[str, Any], ExclusionCode]] = [
     ({"is_ambiguous": True}, ExclusionCode.AMBIGUOUS_SHOT_MATCH),
-    ({"epoch_ids": frozenset({"e1", "e2"})}, ExclusionCode.EPOCH_CROSSING),
-    ({"instrument_ids": frozenset({"radar"})}, ExclusionCode.EPOCH_CROSSING),
+    ({"epoch_id": "e2"}, ExclusionCode.EPOCH_CROSSING),
+    ({"instrument_id": "radar"}, ExclusionCode.EPOCH_CROSSING),
     ({"n_valid": 9}, ExclusionCode.TOO_FEW_VALID_SHOTS),
 ]
 

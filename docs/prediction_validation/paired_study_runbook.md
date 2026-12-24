@@ -84,7 +84,12 @@ signed again.
 Follow the protocol's session procedure for **all** blocks, the scored ones
 included. For each raw export write its name and SHA-256 into the data manifest,
 and write every exclusion there, deciding it from instrument status and capture
-gates only. Make bench records and the calibration records.
+gates only. Two more facts can take a scored pair out of the study, and only if
+the manifest states them: a visit that was not measured in its planned epoch
+(`relocated_visits`: `block_id`, `shaft_id`, `epoch_id`, `instrument_id`) and a
+shot that more than one record claims (`ambiguous_shots`: shot ids). A held-out
+record that shows either without being declared is refused at scoring. Make bench
+records and the calibration records.
 
 Hash the exports of the scored blocks without opening them. **Do not read any
 held-out value before step 5 is done.** The data manifest has to be complete at
@@ -107,6 +112,7 @@ optional. The command takes no held-out file. It writes into `--out`:
 | `prediction-seal.json`     | Seal manifest with `manifest_digest`              |
 | `prediction-receipts.json` | One receipt per golfer and held-out shaft         |
 | `study-plant.json`         | Plant, club and flight model, which `score` reads |
+| `study-setup.json`         | Conditions, fit settings and samples, for `score` |
 
 Send `manifest_digest` to someone else before any held-out value is read. The
 seal proves an order only to someone who had the digest beforehand.
@@ -128,9 +134,11 @@ ud-sim predict study score --plan signed-plan.json \
   --exports raw-exports
 ```
 
-The command checks the signatures, the seal and the receipts, and with
-`--exports` hashes the raw files again. Only then does it open the held-out
-files. It writes `paired-study-scorecard.json` and `paired-study-report.md` into
+The command checks the signatures, the seal and the receipts, makes the
+predictions again and compares them bit for bit, and with `--exports` hashes the
+raw files again. Run it with the same software on the same kind of machine as
+`seal`. Only then does it log that the held-out files are being opened, and open
+them. It writes `paired-study-scorecard.json` and `paired-study-report.md` into
 `--out`, and records the reading in `prediction-unblinding-log.json` **in the seal
 directory**. No flag overwrites or deletes that log.
 
@@ -144,32 +152,39 @@ Publish the report whether the study passes or fails.
 | Changed held-out data                               | `exploratory`, cannot promote           |
 | New seal (`seal --force`) after a reading           | `exploratory`, cannot promote           |
 | Planned values missing, then a completed set scored | `exploratory`, cannot promote           |
+| Unreadable held-out file, then a new seal           | `exploratory`, cannot promote           |
+| Unreadable held-out file, repaired, same seal       | Scored; the report counts the failure   |
 
-A held-out file that cannot be parsed is refused before anything is logged.
-Software cannot know that you saw it: treat it as read.
+The log says that the files are being opened before they are, so a file that
+cannot be parsed counts as opened.
 
 ## What the Refusals Mean
 
-| Message                                        | Meaning                                                          |
-| ---------------------------------------------- | ---------------------------------------------------------------- |
-| `is not signed and pinned`                     | A draft. The owner signs it.                                     |
-| `the body changed after signing`               | Edited after signing. Sign again.                                |
-| `is an agent` or `is a bot`                    | Only the repository owner signs.                                 |
-| `does not pin the declared split plan`         | Do step 1.                                                       |
-| `cites another pre-registration`               | Copy the current `preregistration_digest` into the plan.         |
-| `is smaller than registered`                   | Too few units, clusters, repeat blocks or shots.                 |
-| `is larger than 1000000 bytes`                 | Split the records over several files.                            |
-| `records that are not calibration data`        | A held-out record was offered to the fit.                        |
-| `missing without a registered exclusion`       | A planned value is neither present nor excluded.                 |
-| `not bench evidence` or `bench records`        | A synthetic, missing or changed bench record.                    |
-| `has the condition of`                         | A held-out shaft looks like a calibrated one to the model.       |
-| `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                 |
-| `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                  |
-| `the manifest was sealed for another`          | Plan, rules, data manifest or calibration changed after sealing. |
-| `the receipts are not exactly the sealed ones` | The receipts file was changed.                                   |
-| `names an earlier unblinding`                  | The log was removed or replaced.                                 |
-| `raw exports changed` or `cannot read export`  | An export differs from the data manifest or is missing.          |
-| `exists; pass --force`                         | An output is already there.                                      |
+| Message                                        | Meaning                                                           |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `is not signed and pinned`                     | A draft. The owner signs it.                                      |
+| `the body changed after signing`               | Edited after signing. Sign again.                                 |
+| `is an agent` or `is a bot`                    | Only the repository owner signs.                                  |
+| `does not pin the declared split plan`         | Do step 1.                                                        |
+| `cites another pre-registration`               | Copy the current `preregistration_digest` into the plan.          |
+| `is smaller than registered`                   | Too few units, clusters, repeat blocks or shots.                  |
+| `is larger than 1000000 bytes`                 | Split the records over several files.                             |
+| `records that are not calibration data`        | A held-out record was offered to the fit.                         |
+| `missing without a registered exclusion`       | A planned value is neither present nor excluded.                  |
+| `not bench evidence` or `bench records`        | A synthetic, missing or changed bench record.                     |
+| `has the condition of`                         | A held-out shaft looks like a calibrated one to the model.        |
+| `synthetic data is not evidence`               | Generated records cannot be scored on this rung.                  |
+| `blocked: the calibration failed`              | No golfer could be fitted. Nothing was written.                   |
+| `the manifest was sealed for another`          | An input of the seal changed after sealing; the message names it. |
+| `not what the plant predicts`                  | Receipts edited and sealed again, or another machine or software. |
+| `not in the prerequisite ledger`               | The plant id has no entry in the readiness ledger.                |
+| `not measured in epoch`                        | A visit was relocated and the data manifest does not say so.      |
+| `does not name as ambiguous`                   | Two records of one shot, not stated in the data manifest.         |
+| `open data is not evidence`                    | An open data set contains no equipment change.                    |
+| `the receipts are not exactly the sealed ones` | The receipts file was changed.                                    |
+| `names an earlier unblinding`                  | The log was removed or replaced.                                  |
+| `raw exports changed` or `cannot read export`  | An export differs from the data manifest or is missing.           |
+| `exists; pass --force`                         | An output is already there.                                       |
 
 ## What the Owner Must Not Do
 

@@ -8,7 +8,6 @@ import json
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation import cross_engine
 from src.shared.python.prediction_validation.cross_engine import (
     AgreementTolerance,
@@ -22,6 +21,7 @@ from src.shared.python.prediction_validation.receipt import (
     PredictionReceipt,
 )
 from src.shared.python.prediction_validation.vocabulary import SCORED_QUANTITIES
+
 from tests.unit.prediction_validation.test_claim_record import claim
 from tests.unit.prediction_validation.test_intervention import spec
 
@@ -289,7 +289,7 @@ def test_from_dict_refuses_tampered_documents(tamper: Any) -> None:
 def test_module_has_no_route_to_a_claim() -> None:
     source = inspect.getsource(cross_engine)
     assert "ClaimRecord" not in source
-    assert "with_promoted_claims" not in source
+    assert "PromotionEvidence" not in source
 
 
 @pytest.mark.parametrize("relative", [1.0, 2.0, 5.0])

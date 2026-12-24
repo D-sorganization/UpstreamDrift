@@ -3,9 +3,10 @@
 A thin adapter over ``src.shared.python.prediction_validation``, taking the same
 documents as ``ud-sim predict run``. The response is the receipt as the package
 produced it: a ``blocked`` receipt is a complete answer (HTTP 200, reasons and
-no numbers). Invalid input is HTTP 422; a broken server file is HTTP 500 without
-detail. The body is read here, not by FastAPI, so that its size and nesting are
-limited before it is parsed. Every claim is experimental.
+no numbers). Invalid input is HTTP 422 and an oversized body HTTP 413; a broken
+server file is HTTP 500 without detail. The body is read here, not by FastAPI, so
+that its size and nesting are limited before it is parsed. Every claim is
+experimental.
 """
 
 from __future__ import annotations
@@ -44,7 +45,10 @@ async def _body_bytes(request: Request) -> bytes:
     async for chunk in request.stream():
         data += chunk
         if len(data) > MAX_DOCUMENT_BYTES:
-            break
+            raise HTTPException(
+                status_code=413,
+                detail=f"the request body is larger than {MAX_DOCUMENT_BYTES} bytes",
+            )
     return bytes(data)
 
 

@@ -4,7 +4,11 @@ The two receipt states exclude each other. A ``blocked`` receipt has blockers
 and no number that a run would have produced. A ``predicted`` receipt has
 changes, exactly one claim per change, and no blocker. A ``validated`` claim is
 refused unless the receipt also names the promoting scorecard, so an ordinary
-prediction path cannot publish one.
+prediction path cannot publish one by accident.
+
+A receipt object or document proves nothing about its tier: both can be written by
+hand. Only :func:`~.scorecard.promote_receipt` decides a tier, and whoever doubts a
+validated receipt runs it again on the study's records.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, Final, Self
 
 from src.shared.python.prediction_validation.claim_record import ClaimRecord
@@ -255,8 +259,8 @@ class PredictionReceipt(ContractRecord):
         n_samples: Number of parameter draws; ``None`` when blocked.
         interval_level: Coverage level of all intervals; ``None`` when blocked.
         noise_model: Shot-noise model behind predictive intervals, if any.
-        promotion: Scorecard behind ``validated`` claims. Set it through
-            :meth:`with_promoted_claims`.
+        promotion: Scorecard behind ``validated`` claims, set by
+            :func:`~.scorecard.promote_receipt`.
         n_calibration_units: Distinct shots behind a fit. This field and the next
             two are ``None`` for a prior, when blocked and in older documents.
         reduced_chi_square: Agreement of the fit with its noise; near one is good.
@@ -355,30 +359,6 @@ class PredictionReceipt(ContractRecord):
             n_samples=None,
             interval_level=None,
             noise_model=None,
-        )
-
-    @classmethod
-    def with_promoted_claims(
-        cls,
-        receipt: PredictionReceipt,
-        *,
-        claims: Sequence[ClaimRecord],
-        scorecard_digest: str,
-        evidence_rung: EvidenceRung,
-    ) -> PredictionReceipt:
-        """Return a copy of ``receipt`` carrying claims a scorecard supports.
-
-        This is the only intended route to a ``validated`` claim. It checks the
-        rung, not the scorecard's verdict; the caller owns the tier decision.
-
-        Raises:
-            ContractError: If the receipt is blocked, no claim is ``validated``,
-                or the rung cannot promote.
-        """
-        return replace(
-            receipt,
-            claims=tuple(claims),
-            promotion=PromotionEvidence(scorecard_digest, evidence_rung),
         )
 
     @classmethod

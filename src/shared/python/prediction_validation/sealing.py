@@ -1,14 +1,20 @@
 """Predict, seal, then unblind (epic #17175, MPL-12).
 
 A seal is one digest over the plan, the rules, the calibration data, the raw
-export digests and every receipt. It is made before held-out data is read. Each
-reading of held-out data is appended to one log per study directory. Data that
-was read before under another seal can only be scored as exploratory.
+export digests, the plant with its configuration, its conditions and fit settings,
+and every receipt. It is made before held-out data is read. One log per study
+directory holds two append-only lists. An opening is written before held-out data
+is loaded, so a load that fails still leaves its trace; a reading is written once
+the content is known. Data that was opened before under another seal can only be
+scored as exploratory, and the log refuses a stated evidence use that its own
+entries contradict.
 
-What this cannot detect: a deleted log together with a new seal, held-out files
-opened outside this software, or a consistently invented set of records. The
-seal and the log prove an order only to someone who received the manifest digest
-before the unblinding.
+What this cannot detect: a deleted log together with a new seal, a second attempt
+in a new directory, held-out files opened outside this software, or a consistently
+invented set of records. A load that failed may also be repeated under the same
+seal and stays confirmatory: the predictions were fixed before either, and the log
+and the report count the failed one. The seal and the log prove an order only to
+someone who received the manifest digest before the unblinding.
 """
 
 from __future__ import annotations
@@ -44,11 +50,14 @@ __all__ = [
     "EvidenceUse",
     "SealedPredictions",
     "UnblindingLog",
+    "UnblindingOpening",
     "UnblindingRecord",
     "current_log_digest",
+    "open_unblinding",
     "read_unblinding_log",
     "record_unblinding",
     "require_consistent_log",
+    "require_logged",
 ]
 
 SEALING_SCHEMA_NAME: Final = "prediction-sealing-v1"
@@ -95,6 +104,9 @@ class SealedPredictions(_SealingRecord):
         software_rung_digest: Scorecard digest of the synthetic self-check.
         data_manifest_digest: Digest of the raw exports and the exclusions.
         calibration_digest: Digest of the calibration records and kinematics.
+        plant_identity: :func:`~.plant.plant_identity` of the plant that predicted.
+        conditions_digest: Digest of the condition parameters of every shaft.
+        settings_digest: Digest of the fit settings and the number of draws.
         receipt_digests: One digest per golfer and held-out shaft, in plan order.
         prior_unblinding_digest: Digest of the unblinding log as it was at
             sealing, or ``None`` if there was none.
@@ -112,6 +124,9 @@ class SealedPredictions(_SealingRecord):
     software_rung_digest: str
     data_manifest_digest: str
     calibration_digest: str
+    plant_identity: str
+    conditions_digest: str
+    settings_digest: str
     receipt_digests: tuple[str, ...]
     prior_unblinding_digest: str | None
     manifest_digest: str
@@ -125,6 +140,9 @@ class SealedPredictions(_SealingRecord):
             "software_rung_digest",
             "data_manifest_digest",
             "calibration_digest",
+            "plant_identity",
+            "conditions_digest",
+            "settings_digest",
             "manifest_digest",
         ):
             require_sha256(getattr(self, name), name)
@@ -144,6 +162,41 @@ class SealedPredictions(_SealingRecord):
         body = {"schema": cls.schema, **fields}
         body["receipt_digests"] = list(fields["receipt_digests"])
         return cls(**fields, manifest_digest=record_digest(body))
+
+
+@dataclass(frozen=True)
+class UnblindingOpening(ContractRecord):
+    """Held-out data is about to be loaded under one seal.
+
+    Attributes:
+        study_id: Study the data belongs to.
+        manifest_digest: Seal the predictions were made under.
+        data_manifest_digest: Digest of the study's data manifest.
+        export_digests: Digest of every raw export in that manifest, sorted. Which
+            of them hold held-out data is not known before they are read, so two
+            studies that share any export count as sharing data.
+    """
+
+    study_id: str
+    manifest_digest: str
+    data_manifest_digest: str
+    export_digests: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Validate and normalise the fields."""
+        require_text(self.study_id, "study_id")
+        require_sha256(self.manifest_digest, "manifest_digest")
+        require_sha256(self.data_manifest_digest, "data_manifest_digest")
+        exports = _digests(self.export_digests, "export_digests", minimum=1)
+        self._normalise(export_digests=tuple(sorted(set(exports))))
+
+    def shares_data_with(self, other: UnblindingOpening) -> bool:
+        """Whether both may load data of one study or of one raw export."""
+        return (
+            self.study_id == other.study_id
+            or self.data_manifest_digest == other.data_manifest_digest
+            or not set(self.export_digests).isdisjoint(other.export_digests)
+        )
 
 
 @dataclass(frozen=True)
@@ -204,23 +257,87 @@ class UnblindingRecord(_SealingRecord):
 
 @dataclass(frozen=True)
 class UnblindingLog(_SealingRecord):
-    """Every reading of held-out data in one directory, oldest first."""
+    """Every opening and reading of held-out data in one directory.
+
+    Attributes:
+        openings: Announced loads, oldest first.
+        records: Completed readings, oldest first.
+
+    Raises:
+        ContractError: If a reading was never opened, or states another evidence
+            use than the entries before it give.
+    """
 
     schema: ClassVar[str] = "ud-unblinding-log/v1"
 
+    openings: tuple[UnblindingOpening, ...]
     records: tuple[UnblindingRecord, ...]
 
     def __post_init__(self) -> None:
-        """Validate the fields."""
+        """Validate the fields and derive every evidence use again."""
+        openings = require_records(self.openings, UnblindingOpening, "openings")
         records = require_records(self.records, UnblindingRecord, "records")
-        if not records:
-            raise ContractError("an unblinding log needs at least one record")
-        self._normalise(records=records)
+        if not openings:
+            raise ContractError("an unblinding log needs at least one opening")
+        self._normalise(openings=openings, records=records)
+        for index, record in enumerate(records):
+            if record.evidence_use is not self._use_of(record, records[:index]):
+                raise ContractError(
+                    f"reading {index} of the log is not {record.evidence_use.value} "
+                    "by the entries before it"
+                )
 
     @classmethod
     def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:
-        records = UnblindingRecord._decode_many(values["records"], "records")
-        return {"records": records}
+        return {
+            "openings": UnblindingOpening._decode_many(values["openings"], "openings"),
+            "records": UnblindingRecord._decode_many(values["records"], "records"),
+        }
+
+    def evidence_use(self, reading: UnblindingRecord) -> EvidenceUse:
+        """Return what a reading appended to this log may be used for.
+
+        It is exploratory if data it shares was opened earlier under another seal,
+        or read earlier with any other content.
+
+        Raises:
+            ContractError: If the log has no opening under the reading's seal.
+        """
+        return self._use_of(reading, self.records)
+
+    def _use_of(
+        self, reading: UnblindingRecord, earlier: tuple[UnblindingRecord, ...]
+    ) -> EvidenceUse:
+        seals = [item.manifest_digest for item in self.openings]
+        if reading.manifest_digest not in seals:
+            raise ContractError("a reading of the log was never opened")
+        first = seals.index(reading.manifest_digest)
+        seen = any(
+            item.shares_data_with(self.openings[first])
+            for item in self.openings[:first]
+        ) or any(item.shares_data_with(reading) for item in earlier)
+        return EvidenceUse.EXPLORATORY if seen else EvidenceUse.CONFIRMATORY
+
+    def failed_openings(self, manifest_digest: str) -> int:
+        """Return how many loads under this seal ended without a reading."""
+        opened = sum(o.manifest_digest == manifest_digest for o in self.openings)
+        completed = any(r.manifest_digest == manifest_digest for r in self.records)
+        return opened - int(completed)
+
+    def holds(self, digest: str) -> bool:
+        """Whether ``digest`` is that of this log now or at an earlier time."""
+        return any(
+            UnblindingLog(self.openings[:opened], self.records[:read]).digest()
+            == digest
+            for opened in range(1, len(self.openings) + 1)
+            for read in range(len(self.records) + 1)
+            if self._is_state(opened, read)
+        )
+
+    def _is_state(self, opened: int, read: int) -> bool:
+        """Whether the first readings were all opened by the first openings."""
+        seals = {item.manifest_digest for item in self.openings[:opened]}
+        return all(item.manifest_digest in seals for item in self.records[:read])
 
 
 def read_unblinding_log(directory: Path) -> UnblindingLog | None:
@@ -234,7 +351,7 @@ def read_unblinding_log(directory: Path) -> UnblindingLog | None:
         return UnblindingLog.from_dict(json.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ScoringRefusedError(
             f"cannot read the unblinding log {path}: {exc}"
         ) from exc
@@ -262,14 +379,49 @@ def require_consistent_log(directory: Path, manifest: SealedPredictions) -> None
             "the manifest names an earlier unblinding, but there is no "
             f"{UNBLINDING_LOG_NAME} beside it"
         )
-    prefixes = (
-        UnblindingLog(log.records[: count + 1]).digest()
-        for count in range(len(log.records))
-    )
-    if claimed not in prefixes:
+    if not log.holds(claimed):
         raise ScoringRefusedError(
             "the unblinding log does not contain the readings that the manifest names"
         )
+
+
+def open_unblinding(
+    directory: Path, manifest: SealedPredictions, export_digests: tuple[str, ...]
+) -> None:
+    """Log that held-out data is about to be loaded under ``manifest``.
+
+    Call it before the first byte is read. Another load after a completed reading
+    under the same seal adds nothing, because the data is known to be seen.
+
+    Args:
+        directory: Directory of the log.
+        manifest: Seal of the predictions.
+        export_digests: Digest of every raw export of the study.
+
+    Raises:
+        ScoringRefusedError: If the log cannot be read, or lacks an entry the
+            manifest names.
+        OSError: If the log cannot be written; nothing may be loaded then.
+    """
+    require_consistent_log(directory, manifest)
+    log = read_unblinding_log(directory)
+    openings = () if log is None else log.openings
+    records = () if log is None else log.records
+    if any(item.manifest_digest == manifest.manifest_digest for item in records):
+        return
+    opening = _opening(manifest, export_digests)
+    _write_log(directory, UnblindingLog((*openings, opening), records))
+
+
+def _opening(
+    manifest: SealedPredictions, export_digests: tuple[str, ...]
+) -> UnblindingOpening:
+    return UnblindingOpening(
+        study_id=manifest.study_id,
+        manifest_digest=manifest.manifest_digest,
+        data_manifest_digest=manifest.data_manifest_digest,
+        export_digests=export_digests,
+    )
 
 
 def record_unblinding(
@@ -278,20 +430,20 @@ def record_unblinding(
     held_out_digest: str,
     held_out_sources: tuple[str, ...],
 ) -> UnblindingRecord:
-    """Append one reading to the log and return it with its evidence use.
+    """Complete an opening: log what was read, with its evidence use.
 
     Reading the same data again under the same seal changes nothing and returns
-    the first record. A reading is exploratory if any earlier one was of the same
-    study, the same content or one of the same raw exports.
+    the first record.
 
     Raises:
-        ScoringRefusedError: If the log cannot be read, or lacks a reading the
-            manifest names.
+        ScoringRefusedError: If the log cannot be read, lacks an entry the manifest
+            names, or has no opening under this seal.
         OSError: If the log cannot be written; the old one is then intact.
     """
     require_consistent_log(directory, manifest)
     log = read_unblinding_log(directory)
-    earlier = () if log is None else log.records
+    if log is None:
+        raise ScoringRefusedError("held-out data was read without opening the log")
     reading = UnblindingRecord(
         study_id=manifest.study_id,
         manifest_digest=manifest.manifest_digest,
@@ -301,13 +453,49 @@ def record_unblinding(
         held_out_sources=held_out_sources,
         evidence_use=EvidenceUse.CONFIRMATORY,
     )
-    for record in earlier:
+    for record in log.records:
         if record.is_same_reading(reading):
             return record
-    if any(record.shares_data_with(reading) for record in earlier):
-        reading = replace(reading, evidence_use=EvidenceUse.EXPLORATORY)
-    _write_log(directory, UnblindingLog((*earlier, reading)))
+    reading = replace(reading, evidence_use=log.evidence_use(reading))
+    _write_log(directory, UnblindingLog(log.openings, (*log.records, reading)))
     return reading
+
+
+def require_logged(
+    directory: Path,
+    manifest: SealedPredictions,
+    record: UnblindingRecord,
+    export_digests: tuple[str, ...],
+) -> None:
+    """Refuse a record of a reading that the log on disk does not hold.
+
+    Args:
+        directory: Directory of the log.
+        manifest: Seal the reading is said to be made under.
+        record: Statement about the reading, evidence use included.
+        export_digests: Digest of every raw export of the study.
+
+    Raises:
+        ScoringRefusedError: If the record names another seal, study, plan or
+            document than ``manifest``, or is not in the log exactly as given, or
+            the opening behind it names other raw exports.
+    """
+    for name in (
+        "manifest_digest",
+        "study_id",
+        "plan_digest",
+        "preregistration_digest",
+    ):
+        if getattr(record, name) != getattr(manifest, name):
+            raise ScoringRefusedError(f"the unblinding record has another {name}")
+    require_consistent_log(directory, manifest)
+    log = read_unblinding_log(directory)
+    if log is None or record not in log.records:
+        raise ScoringRefusedError(
+            f"the unblinding record is not in {UNBLINDING_LOG_NAME} of the study"
+        )
+    if _opening(manifest, export_digests) not in log.openings:
+        raise ScoringRefusedError("the log has no opening of the study's raw exports")
 
 
 def _write_log(directory: Path, log: UnblindingLog) -> None:

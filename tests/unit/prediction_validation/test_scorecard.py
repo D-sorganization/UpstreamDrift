@@ -8,12 +8,11 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PreRegistrationError,
@@ -22,7 +21,10 @@ from src.shared.python.prediction_validation.errors import (
 )
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.prerequisites import Prerequisite
-from src.shared.python.prediction_validation.receipt import NoiseModel
+from src.shared.python.prediction_validation.receipt import (
+    NoiseModel,
+    PredictionReceipt,
+)
 from src.shared.python.prediction_validation.schema_validation import (
     load_schema,
     validate_document,
@@ -35,32 +37,35 @@ from src.shared.python.prediction_validation.scorecard import (
 )
 from src.shared.python.prediction_validation.scoring import ScoredUnit
 from src.shared.python.prediction_validation.split import build_split, declared_split
+from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.vocabulary import (
     SYNTHETIC_DATASET_ID,
     ClaimTier,
     EvidenceRung,
     ScorecardVerdict,
 )
+
+from tests.unit.prediction_validation.paired_study_fixtures import (
+    forged_and_scored,
+    paired_card,
+    paired_inputs,
+)
 from tests.unit.prediction_validation.scoring_fixtures import (
     NOISE,
-    POPULATION,
     SPLIT,
     Z90,
     FixturePlant,
     calibration,
     card,
     inputs,
-    receipt,
     registration,
     registration_document,
-    study_plan,
     synthetic,
-    unblinding,
     units,
 )
-from tests.unit.prediction_validation.test_claim_record import claim
+from tests.unit.prediction_validation.study_fixtures import sign_plan
 from tests.unit.prediction_validation.test_intervention import spec
-from tests.unit.prediction_validation.test_receipt import blocked_receipt, predicted
+from tests.unit.prediction_validation.test_receipt import blocked_receipt
 
 pytestmark = pytest.mark.unit
 
@@ -85,8 +90,9 @@ def numbers(node: object) -> Iterator[object]:
 
 
 def test_right_model_passes_every_gate() -> None:
-    scorecard = card()
-    assert failed_gates(scorecard) == set()
+    # Real seal and real log of a study with a forged measured provenance.
+    scorecard = paired_card()
+    assert not [g for q in scorecard.quantities for g in q.gates if not g.passed]
     assert {gate.name for gate in scorecard.quantities[0].gates} == {
         "min_units",
         "min_clusters",
@@ -98,19 +104,33 @@ def test_right_model_passes_every_gate() -> None:
         "interval_sharpness",
     }
     assert scorecard.verdict is ScorecardVerdict.PASSED
-    (supported,) = scorecard.supported_claims
-    assert supported.tier is ClaimTier.VALIDATED
-    assert supported.tolerance == pytest.approx(1.5 * NOISE)
-    assert supported.tolerance_unit == "m/s"
-    assert supported.population == POPULATION
-    assert supported.evidence_reference is not None
-    for part in (
-        scorecard.data_digest,
-        scorecard.protocol_digest,
-        "manufactured:1",
+    assert len(scorecard.supported_claims) == 4
+    plan = paired_inputs().plan
+    assert plan is not None
+    for supported, result in zip(
+        scorecard.supported_claims, scorecard.quantities, strict=True
     ):
-        assert part in supported.evidence_reference
-    assert scorecard.digest() not in supported.evidence_reference
+        assert supported.tier is ClaimTier.VALIDATED
+        assert supported.tolerance == result.gate("accuracy").threshold
+        assert supported.population == plan.population
+        assert supported.evidence_reference is not None
+        for part in (
+            scorecard.data_digest,
+            scorecard.protocol_digest,
+            "manufactured-test-plant:four-quantities",
+        ):
+            assert part in supported.evidence_reference
+        assert scorecard.digest() not in supported.evidence_reference
+
+
+def test_units_made_by_hand_pass_every_gate_and_promote_nothing() -> None:
+    scorecard = card()
+    assert failed_gates(scorecard) == set()
+    assert scorecard.verdict is ScorecardVerdict.PASSED
+    assert scorecard.quantities[0].gate("accuracy").threshold == pytest.approx(
+        1.5 * NOISE
+    )
+    assert scorecard.supported_claims[0].tier is ClaimTier.EXPERIMENTAL
 
 
 def test_biased_model_fails_and_keeps_its_numbers() -> None:
@@ -159,7 +179,6 @@ def test_insufficient_data_reports_counts_only(
     assert {gate.name for gate in result.gates} == {
         "min_units",
         "min_clusters",
-        "min_yield",
     }
     assert failed_gates(scorecard) == failed
     assert result.metrics is None
@@ -194,12 +213,8 @@ def first_measured(**changes: Any) -> tuple[ScoredUnit, ...]:
 
 
 BLOCKED: dict[str, tuple[dict[str, Any], str]] = {
-    "unsigned paired study": (
+    "unsigned": (
         {"preregistration": registration(signed=False)},
-        "not signed",
-    ),
-    "unsigned open data": (
-        {"preregistration": registration(signed=False), "evidence_rung": "open_data"},
         "not signed",
     ),
     "untracked prerequisite": ({"plant": FixturePlant("GF-01")}, "GF-01"),
@@ -226,16 +241,16 @@ BLOCKED: dict[str, tuple[dict[str, Any], str]] = {
         "not the one the pre-registration pins",
     ),
     "split without a pin": (
-        {"preregistration": registration(rungs__paired_study__split_digest=None)},
+        {"preregistration": registration(rungs__open_data__split_digest=None)},
         "does not pin",
     ),
     "synthetic units": (
         {"units": units(dataset_id=SYNTHETIC_DATASET_ID)},
-        "synthetic data on the paired_study rung",
+        "synthetic data on the open_data rung",
     ),
     "synthetic calibration": (
         {"calibration": calibration(SYNTHETIC_DATASET_ID)},
-        "synthetic data on the paired_study rung",
+        "synthetic data on the open_data rung",
     ),
     "measured units on the synthetic rung": (
         synthetic(units=BASE),
@@ -387,14 +402,14 @@ def _forge(scorecard: Scorecard, *path: Any, value: Any) -> dict[str, Any]:
         (1.0, ("verdict",), "passed"),
         (1.0, ("quantities", 0, "verdict"), "passed"),
         (1.0, ("quantities", 0, "metrics"), None),
-        (1.0, ("quantities", 0, "gates", 3, "passed"), True),
+        (1.0, ("quantities", 0, "gates", 2, "passed"), True),
         (1.0, ("tier_decision",), None),
         (0.0, ("dataset_ids",), ["synthetic"]),
         (0.0, ("dataset_ids",), []),
         (0.0, ("intervention_digests",), []),
         (0.0, ("quantities", 0, "n_units"), 0),
         (0.0, ("quantities", 0, "n_clusters"), 9),
-        (0.0, ("quantities", 0, "gates", 3, "measured"), 0.1),
+        (0.0, ("quantities", 0, "gates", 2, "measured"), 0.1),
         (0.0, ("quantities", 0, "metrics", "rmse"), 5.0),
         (0.0, ("quantities", 0, "metrics", "noise_floor"), 5.0),
         (0.0, ("quantities", 0, "metrics", "interval_sharpness"), 2.0),
@@ -460,9 +475,9 @@ def test_only_a_verified_pin_counts_as_signed() -> None:
 def test_known_noise_belongs_to_the_synthetic_rung() -> None:
     # It sets the accuracy threshold, so a caller could buy a pass with it.
     generous = {"club_speed": 50.0}
-    for rung in ("open_data", "paired_study"):
+    for build in (card, paired_card):
         with pytest.raises(PreRegistrationError, match="known noise"):
-            card(known_noise=generous, evidence_rung=rung)
+            build(known_noise=generous)
     with pytest.raises(PreRegistrationError, match="known noise"):
         card(**synthetic(known_noise=None))
 
@@ -553,7 +568,7 @@ def test_a_hash_split_is_rebuilt() -> None:
 
 def test_subject_rule_refuses_blocks_as_clusters() -> None:
     # Review finding 9: forty swings of one subject counted as eight clusters.
-    rules = registration(rungs__paired_study__cluster="subject")
+    rules = registration(rungs__open_data__cluster="subject")
     scorecard = card(preregistration=rules)
     assert any("cluster is not their subject" in b for b in scorecard.blockers)
 
@@ -594,33 +609,32 @@ def test_the_scorecard_names_what_it_scored() -> None:
     assert spec().digest() in scorecard.intervention_digests
 
 
-def covered_receipt(**changes: Any) -> Any:
-    """Return a new receipt for the scored intervention."""
-    return receipt(0.5, (0.0, 1.0), **changes)
+def covered_receipt() -> PredictionReceipt:
+    """Return one of the receipts that the paired study scored."""
+    return forged_and_scored()[1].receipts[0]
 
 
 def test_eligible_evidence_promotes_a_covered_receipt() -> None:
-    original, scorecard = covered_receipt(), card()
-    promoted = promote_receipt(original, inputs())
-    assert promoted.claims == scorecard.supported_claims
+    original, scorecard = covered_receipt(), paired_card()
+    promoted = promote_receipt(original, paired_inputs())
+    assert {c.quantity: c for c in promoted.claims} == {
+        c.quantity: c for c in scorecard.supported_claims
+    }
     assert promoted.promotion is not None
     assert promoted.promotion.scorecard_digest == scorecard.digest()
     assert promoted.changes == original.changes
-    assert original.claims[0].tier is ClaimTier.EXPERIMENTAL
+    assert {c.tier for c in original.claims} == {ClaimTier.EXPERIMENTAL}
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"units": units(offset=1.0)},
+        {},
         {"units": ()},
         {"units": units(n_units=5)},
-        # Review finding 1: generated numbers under the promoting rung.
-        {"units": units(dataset_id=SYNTHETIC_DATASET_ID)},
         {"plant": FixturePlant("P1")},
         {"preregistration": registration(signed=False)},
         synthetic(),
-        {"evidence_rung": "open_data"},
     ],
 )
 def test_ineligible_evidence_promotes_nothing(changes: dict[str, Any]) -> None:
@@ -635,20 +649,28 @@ def test_a_loaded_scorecard_cannot_promote() -> None:
 
 
 def test_uncovered_receipts_are_not_promoted() -> None:
+    original = covered_receipt()
+    asked = replace(original.intervention, intervention_id="ball-swap")
+    everyone = tuple(replace(c, population="everyone") for c in original.claims)
+    (speed, *others) = original.changes
+    moved = replace(
+        speed, predicted_value=speed.predicted_value + 1.0, change=speed.change + 1.0
+    )
     refused = {
         "blocked receipt": blocked_receipt(),
         # Review finding 4: a prediction for a change nobody measured.
-        "'ball-swap' was not scored": predicted(
-            intervention=spec(intervention_id="ball-swap", kind="ball_swap")
+        "'ball-swap' was not scored": replace(original, intervention=asked),
+        "is from plant": replace(original, plant_id="other"),
+        "'2'": replace(original, plant_version="2"),
+        "covers": replace(original, claims=everyone),
+        # Review R3, finding 2: right plant, question and population, other numbers.
+        "not one of those that were scored": replace(
+            original, changes=(moved, *others)
         ),
-        "is from plant": covered_receipt(plant_id="other"),
-        "'2'": covered_receipt(plant_version="2"),
-        "covers": covered_receipt(claims=(claim(population="everyone"),)),
-        "ball_speed": receipt(0.5, (0.0, 1.0), "ball_speed"),
     }
     for reason, item in refused.items():
         with pytest.raises(ScoringRefusedError, match=re.escape(reason)):
-            promote_receipt(item, inputs())
+            promote_receipt(item, paired_inputs())
 
 
 @pytest.mark.parametrize(
@@ -666,24 +688,11 @@ def test_a_receipt_with_an_unregistered_noise_model_is_refused(model: Any) -> No
     assert any("another noise model" in item for item in scorecard.blockers)
 
 
-def test_a_low_yield_is_insufficient_data_however_good_the_rest() -> None:
-    # Forty planned targets; the 24 that remain would pass every other gate.
-    rules = registration(gates__min_yield=0.8)
-    few = card(preregistration=rules, units=units(n_units=24))
-    assert few.verdict is ScorecardVerdict.INSUFFICIENT_DATA
-    assert failed_gates(few) == {"min_yield"}
-    assert few.quantities[0].n_planned == 40
-    assert few.quantities[0].gate("min_yield").measured == pytest.approx(0.6)
-    assert few.quantities[0].metrics is None
-    validate_document(SCHEMA, few.to_dict())
-    assert card(preregistration=rules).verdict is ScorecardVerdict.PASSED
-
-
 def test_the_yield_is_judged_only_against_a_plan() -> None:
     result = card(**synthetic()).quantities[0]
     assert result.n_planned is None
     assert "min_yield" not in {gate.name for gate in result.gates}
-    document = card().to_dict()
+    document = paired_card().to_dict()
     document["quantities"][0]["n_planned"] = None
     with pytest.raises(ContractError):
         Scorecard.from_dict(json.loads(json.dumps(document)))
@@ -703,59 +712,56 @@ def test_bonferroni_raises_the_confidence_of_every_baseline_test() -> None:
     assert found == pytest.approx([0.95, 0.975])
 
 
-def test_exploratory_evidence_is_scored_but_never_promotes() -> None:
-    entry = unblinding(registration(), evidence_use="exploratory")
-    scorecard = card(unblinding=entry)
-    assert scorecard.verdict is ScorecardVerdict.PASSED
-    assert scorecard.tier_decision.tier is ClaimTier.EXPERIMENTAL
-    assert "exploratory" in scorecard.promotion_limits[0]
-    assert Scorecard.from_dict(json.loads(json.dumps(scorecard.to_dict()))) == scorecard
-    with pytest.raises(ScoringRefusedError, match="exploratory"):
-        promote_receipt(covered_receipt(), inputs(unblinding=entry))
-    hidden = scorecard.to_dict() | {"promotion_limits": []}
-    with pytest.raises(ContractError):
-        Scorecard.from_dict(json.loads(json.dumps(hidden)))
-
-
-def test_a_shaft_without_a_scored_unit_prevents_promotion() -> None:
-    # The claim would name five shafts, one of which nobody scored.
-    scorecard = card(units=units(n_units=32))
-    assert scorecard.verdict is ScorecardVerdict.PASSED
-    assert "S1 on shaft-5" in scorecard.promotion_limits[0]
-    assert not scorecard.tier_decision.eligible_for_promotion
-
-
-def test_the_paired_rung_needs_a_plan_and_a_log_entry() -> None:
-    for name in ("plan", "unblinding"):
+def test_the_paired_rung_needs_a_plan_a_log_entry_and_the_evidence() -> None:
+    given = paired_inputs()
+    for name in ("plan", "unblinding", "evidence"):
         with pytest.raises(ContractError, match="needs a study plan"):
-            inputs(**{name: None})
-    with pytest.raises(ContractError, match="paired rung only"):
-        inputs(**synthetic(plan=study_plan(registration())))
+            replace(given, **{name: None})
+        with pytest.raises(ContractError, match="paired rung only"):
+            inputs(**{name: getattr(given, name)})
 
 
-STUDY_BLOCKED: dict[str, tuple[dict[str, Any], str]] = {
+def _first(**changes: Any) -> tuple[ScoredUnit, ...]:
+    """Return the units of the paired study with ``changes`` to the first one."""
+    (unit, *others) = paired_inputs().units
+    return (replace(unit, **changes), *others)
+
+
+def _first_measured(**changes: Any) -> tuple[ScoredUnit, ...]:
+    return _first(measured=replace(paired_inputs().units[0].measured, **changes))
+
+
+def _plan_citing_another_document() -> StudyPlan:
+    plan = paired_inputs().plan
+    assert plan is not None
+    changed = plan.to_dict() | {"preregistration_digest": "ab" * 32}
+    return StudyPlan.from_dict(sign_plan(changed))
+
+
+STUDY_BLOCKED: dict[str, tuple[Callable[[], dict[str, Any]], str]] = {
     "plan of another document": (
-        {"plan": study_plan(registration(gates__min_yield=0.5))},
+        lambda: {"plan": _plan_citing_another_document()},
         "cites another pre-registration",
     ),
     "log entry of another document": (
-        {"unblinding": unblinding(registration(gates__min_yield=0.5))},
+        lambda: {
+            "unblinding": replace(
+                paired_inputs().unblinding, preregistration_digest="ab" * 32
+            )
+        },
         "belongs to another plan",
     ),
     "block outside the plan": (
-        {"units": first(measured=replace(BASE[0].measured, block_id="block-99"))},
+        lambda: {"units": _first_measured(block_id="block-99")},
         "does not have",
     ),
     "cluster stated by the caller": (
-        {"units": first(cluster_id="block-99")},
+        lambda: {"units": _first(cluster_id="block-99")},
         "cluster is not the block",
     ),
     "target scored twice": (
-        {
-            "units": first(
-                measured=replace(BASE[1].measured, unit_id="again"),
-                cluster_id="block-1",
-            )
+        lambda: {
+            "units": (*paired_inputs().units, _first_measured(unit_id="again")[0])
         },
         "scored twice",
     ),
@@ -764,7 +770,7 @@ STUDY_BLOCKED: dict[str, tuple[dict[str, Any], str]] = {
 
 @pytest.mark.parametrize("name", STUDY_BLOCKED)
 def test_units_that_do_not_follow_the_plan_block_scoring(name: str) -> None:
-    changes, reason = STUDY_BLOCKED[name]
-    scorecard = card(**changes)
+    build, reason = STUDY_BLOCKED[name]
+    scorecard = paired_card(**build())
     assert scorecard.verdict is ScorecardVerdict.BLOCKED
     assert any(reason in item for item in scorecard.blockers), scorecard.blockers

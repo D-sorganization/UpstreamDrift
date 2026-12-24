@@ -3,7 +3,7 @@
   "$id": "https://upstreamdrift.dev/schemas/prediction-scorecard-v1.json",
   "title": "UpstreamDrift Prediction Scorecard (v1)",
   "type": "object",
-  "description": "Predictions scored against held-out measurements under a pre-registered protocol (epic #17175). A blocked scorecard carries reasons and no number; a failed one keeps its numbers.",
+  "description": "Predictions scored against held-out measurements under a pre-registered protocol (epic #17175). A blocked scorecard carries reasons and no number; a failed one keeps its numbers. A document proves nothing about its verdict or tier; promote_receipt scores the study's own records again.",
   "additionalProperties": false,
   "required": [
     "schema",

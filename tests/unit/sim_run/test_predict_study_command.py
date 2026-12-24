@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import random
 import sys
@@ -19,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from src.shared.python.prediction_validation import paired_study
+from src.shared.python.prediction_validation import study_predictions
 from src.shared.python.prediction_validation import preregistration as prereg_module
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
@@ -40,11 +41,12 @@ pytestmark = pytest.mark.unit
 SEAL_FILE = "prediction-seal.json"
 RECEIPTS_FILE = "prediction-receipts.json"
 PLANT_FILE = "study-plant.json"
+SETUP_FILE = "study-setup.json"
 SCORECARD_FILE = "paired-study-scorecard.json"
 REPORT_FILE = "paired-study-report.md"
 
 _SOFTWARE_RUNS: dict[str, Any] = {}
-_run_software_rung = paired_study.run_synthetic_validation
+_run_software_rung = study_predictions.run_synthetic_validation
 _OPENED: list[str] = []
 _AUDITING = [False]
 
@@ -78,7 +80,9 @@ def _software_rung_once(config: Any) -> Any:
 @pytest.fixture(autouse=True)
 def _cached_software_rung(monkeypatch: pytest.MonkeyPatch) -> None:
     """Share the self-check between tests."""
-    monkeypatch.setattr(paired_study, "run_synthetic_validation", _software_rung_once)
+    monkeypatch.setattr(
+        study_predictions, "run_synthetic_validation", _software_rung_once
+    )
 
 
 def _write(path: Path, document: object) -> Path:
@@ -224,7 +228,9 @@ def sealed_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Seal one study once; tests copy its seal directory."""
     made = _files(tmp_path_factory.mktemp("sealed"))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(paired_study, "run_synthetic_validation", _software_rung_once)
+        patch.setattr(
+            study_predictions, "run_synthetic_validation", _software_rung_once
+        )
         assert main(made.seal_args()) == 0
     return made.seal
 
@@ -236,6 +242,19 @@ def sealed(files: Files, sealed_template: Path) -> Files:
     for item in sealed_template.iterdir():
         (files.seal / item.name).write_bytes(item.read_bytes())
     return files
+
+
+@pytest.fixture(autouse=True)
+def _no_noise_from_dead_log_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep another test's dead log handler from printing a traceback here.
+
+    A handler that an earlier test in the same worker left on the root logger
+    writes to a stream that is closed by now. When the library logs a warning,
+    the logging module then prints "--- Logging error ---" with a traceback of
+    its own to the standard error stream. That traceback is not the command's,
+    and it failed the checks below in the shared unit lane.
+    """
+    monkeypatch.setattr(logging, "raiseExceptions", False)
 
 
 def _one_line(capsys: pytest.CaptureFixture[str]) -> str:
@@ -396,7 +415,7 @@ def test_seal_writes_the_manifest_and_receipts_without_held_out_data(
     assert str(files.calibration.resolve()) in opened  # the watch works
     assert str(files.held_out.resolve()) not in opened
     assert sorted(p.name for p in files.seal.iterdir()) == sorted(
-        [SEAL_FILE, RECEIPTS_FILE, PLANT_FILE]
+        [SEAL_FILE, RECEIPTS_FILE, PLANT_FILE, SETUP_FILE]
     )
     receipts = _load(files.seal / RECEIPTS_FILE)
     assert [r["status"] for r in receipts] == ["predicted", "predicted"]
@@ -537,6 +556,23 @@ def _tamper_plant(files: Files) -> None:
     _write(files.seal / PLANT_FILE, context)
 
 
+def _tamper_conditions(files: Files) -> None:
+    setup = _load(files.seal / SETUP_FILE)
+    setup["conditions"]["long"]["club_length_m"] += 0.01
+    _write(files.seal / SETUP_FILE, setup)
+
+
+def _tamper_bounds(files: Files) -> None:
+    setup = _load(files.seal / SETUP_FILE)
+    setup["fit_settings"]["bounds"]["release_gain"][1] += 0.5
+    _write(files.seal / SETUP_FILE, setup)
+
+
+def _tamper_samples(files: Files) -> None:
+    setup = _load(files.seal / SETUP_FILE)
+    _write(files.seal / SETUP_FILE, setup | {"samples": setup["samples"] + 1})
+
+
 def _remove_seal(files: Files) -> None:
     (files.seal / SEAL_FILE).unlink()
 
@@ -552,6 +588,9 @@ def _tamper_export(files: Files) -> None:
         _tamper_manifest,
         _tamper_calibration,
         _tamper_plant,
+        _tamper_conditions,
+        _tamper_bounds,
+        _tamper_samples,
         _remove_seal,
         _tamper_export,
     ],
@@ -618,6 +657,22 @@ def test_scoring_changed_data_is_exploratory(
     ]
 
 
+def test_a_held_out_file_that_cannot_be_parsed_is_logged_as_opened(
+    sealed: Files, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = sealed.held_out.read_bytes()
+    sealed.held_out.write_text("{", encoding="utf-8")
+    assert main(sealed.score_args()) == 2
+    log = _load(sealed.seal / UNBLINDING_LOG_NAME)
+    assert len(log["openings"]) == 1 and log["records"] == []
+    # Whoever repairs the file has seen it, so a new seal comes too late.
+    sealed.held_out.write_bytes(good)
+    assert main(sealed.seal_args("--force")) == 0
+    capsys.readouterr()
+    assert main(sealed.score_args()) == 1
+    assert "evidence use: exploratory" in capsys.readouterr().out
+
+
 def test_scoring_after_a_new_seal_is_exploratory(sealed: Files) -> None:
     assert main(sealed.score_args()) == 0
     log = (sealed.seal / UNBLINDING_LOG_NAME).read_bytes()
@@ -667,6 +722,7 @@ _INPUTS = (
     "seal/" + SEAL_FILE,
     "seal/" + RECEIPTS_FILE,
     "seal/" + PLANT_FILE,
+    "seal/" + SETUP_FILE,
 )
 _JUNK: tuple[Any, ...] = (None, True, -1, 1e308, 10**400, "", "x\u0000", [], {}, [[]])
 _HOSTILE = (

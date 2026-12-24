@@ -2,7 +2,8 @@
 
 :func:`exclusion_code` receives metadata only. No field of :class:`PairMetadata`
 can carry a measured value or a residual, so a pair cannot be dropped because it
-disagrees with the prediction. The decision is taken before a change is formed.
+disagrees with the prediction. Everything in it was fixed by the seal: the plan, the
+receipts and the data manifest. Nothing comes from a held-out record.
 """
 
 from __future__ import annotations
@@ -46,16 +47,16 @@ class VisitMetadata:
     """One visit to a shaft without its outcomes.
 
     Attributes:
-        n_valid: Shots with a usable record.
-        is_ambiguous: Whether two records claim one shot.
-        epoch_ids: Epochs the records name.
-        instrument_ids: Instruments the records name.
+        n_valid: Shots the data manifest does not exclude.
+        is_ambiguous: Whether the manifest says that two records claim one shot.
+        epoch_id: Epoch the visit was measured in.
+        instrument_id: Instrument the visit was measured with.
     """
 
     n_valid: int
     is_ambiguous: bool
-    epoch_ids: frozenset[str]
-    instrument_ids: frozenset[str]
+    epoch_id: str
+    instrument_id: str
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class PairMetadata:
 def exclusion_code(pair: PairMetadata) -> ExclusionCode | None:
     """Return the first reason not to score the pair, or ``None``.
 
-    Records of another instrument count as an epoch crossing, because changing
+    Another instrument counts as an epoch crossing, because changing
     the instrument starts a new epoch.
     """
     visits = (pair.reference, pair.held_out)
@@ -99,7 +100,7 @@ def exclusion_code(pair: PairMetadata) -> ExclusionCode | None:
     if any(visit.is_ambiguous for visit in visits):
         return ExclusionCode.AMBIGUOUS_SHOT_MATCH
     if any(
-        visit.epoch_ids - {pair.epoch_id} or visit.instrument_ids - {pair.instrument_id}
+        (visit.epoch_id, visit.instrument_id) != (pair.epoch_id, pair.instrument_id)
         for visit in visits
     ):
         return ExclusionCode.EPOCH_CROSSING

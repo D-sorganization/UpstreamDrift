@@ -4,11 +4,17 @@ The plan says which shots must exist. Every one of them is either present for
 every scored quantity or carries a registered exclusion that was written down at
 collection time, before unblinding. Anything else is refused with the list of
 missing shots, so a subset of the data cannot pass for all of it.
+
+A visit that was measured in another epoch, or a shot that two records claim, takes
+its pairs out of the study. Both facts have to be in the data manifest, which the
+seal pins. A record that shows one the manifest does not state is an error: whoever
+could add it after seeing the outcomes could choose which pairs count.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -37,18 +43,23 @@ from src.shared.python.prediction_validation.vocabulary import (
     require_records,
     require_sha256,
     require_text,
+    require_text_tuple,
 )
 
 __all__ = [
     "MISSING_QUANTITY",
+    "OPEN_DATASET_IDS",
     "SHOT_EXCLUSION_RULES",
     "STUDY_DATA_SCHEMA_NAME",
     "RawExport",
+    "RelocatedVisit",
     "ShotExclusion",
     "StudyDataManifest",
     "StudyRecords",
     "VisitRecords",
+    "check_data_manifest",
     "check_study_records",
+    "is_open_dataset",
     "listed",
     "verify_raw_exports",
 ]
@@ -61,8 +72,18 @@ MISSING_QUANTITY: Final = "missing_quantity"
 SHOT_EXCLUSION_RULES: Final[frozenset[str]] = frozenset(
     {MISSING_QUANTITY, "unregistered_shot", "capture_not_admitted"}
 )
+#: Manifest fields that documents without any deviation may leave out.
+_DEVIATIONS: Final = ("relocated_visits", "ambiguous_shots")
+#: Registered open data sets. None contains an equipment change, so none can be a
+#: paired study.
+OPEN_DATASET_IDS: Final[frozenset[str]] = frozenset({"multisense_golf"})
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _LISTED: Final = 10
 _CHUNK_BYTES: Final = 1 << 20
+
+
+#: Epoch and instrument a visit was measured in.
+Measured = tuple[str, str]
 
 
 def listed(names: Iterable[str]) -> str:
@@ -70,6 +91,15 @@ def listed(names: Iterable[str]) -> str:
     ordered = sorted(set(names))
     more = len(ordered) - _LISTED
     return ", ".join(ordered[:_LISTED]) + (f" and {more} more" if more > 0 else "")
+
+
+def is_open_dataset(dataset_id: str) -> bool:
+    """Return whether records of ``dataset_id`` come from a registered open data set.
+
+    Spelling variants and parts such as ``multisense_golf:content`` count as well.
+    """
+    name = dataset_id.strip().casefold().partition(":")[0].strip()
+    return name.replace("-", "_").replace(" ", "_") in OPEN_DATASET_IDS
 
 
 @dataclass(frozen=True)
@@ -82,6 +112,8 @@ class RawExport(ContractRecord):
     def __post_init__(self) -> None:
         """Validate the fields."""
         require_text(self.name, "name")
+        if _CONTROL.search(self.name):
+            raise ContractError(f"export name {self.name!r} has a control character")
         require_sha256(self.sha256, "sha256")
 
 
@@ -112,16 +144,40 @@ class ShotExclusion(ContractRecord):
 
 
 @dataclass(frozen=True)
+class RelocatedVisit(ContractRecord):
+    """One scored visit that was not measured in its planned epoch.
+
+    Attributes:
+        block_id: Scored block of the plan.
+        shaft_id: Shaft of the visit.
+        epoch_id: Epoch it was measured in; a new instrument starts a new epoch.
+        instrument_id: Instrument it was measured with.
+    """
+
+    block_id: str
+    shaft_id: str
+    epoch_id: str
+    instrument_id: str
+
+    def __post_init__(self) -> None:
+        """Validate the fields."""
+        for name in ("block_id", "shaft_id", "epoch_id", "instrument_id"):
+            require_text(getattr(self, name), name)
+
+
+@dataclass(frozen=True)
 class StudyDataManifest(ContractRecord):
     """What was collected, written down at collection time and before sealing.
 
-    It holds no outcome value. The seal pins its digest, so neither an export
-    nor an exclusion can change once predictions exist.
+    It holds no outcome value. The seal pins its digest, so neither an export, an
+    exclusion nor a deviation can change once predictions exist.
 
     Attributes:
         plan_digest: Body digest of the signed plan that was followed.
         exports: Raw instrument export files of both split roles.
         exclusions: Planned shots without a usable record.
+        relocated_visits: Scored visits outside their planned epoch.
+        ambiguous_shots: Scored shots that more than one record claims.
     """
 
     schema: ClassVar[str] = "ud-study-data-manifest/v1"
@@ -129,6 +185,8 @@ class StudyDataManifest(ContractRecord):
     plan_digest: str
     exports: tuple[RawExport, ...]
     exclusions: tuple[ShotExclusion, ...]
+    relocated_visits: tuple[RelocatedVisit, ...] = ()
+    ambiguous_shots: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the fields."""
@@ -139,17 +197,33 @@ class StudyDataManifest(ContractRecord):
             raise ContractError("exports must be non-empty with unique names")
         if len({(e.shot_id, e.quantity) for e in exclusions}) != len(exclusions):
             raise ContractError("a shot is excluded twice")
-        self._normalise(exports=exports, exclusions=exclusions)
+        relocated = require_records(
+            self.relocated_visits, RelocatedVisit, "relocated_visits"
+        )
+        if len({(v.block_id, v.shaft_id) for v in relocated}) != len(relocated):
+            raise ContractError("a visit is relocated twice")
+        ambiguous = require_text_tuple(self.ambiguous_shots, "ambiguous_shots")
+        if len(set(ambiguous)) != len(ambiguous):
+            raise ContractError("ambiguous_shots repeats a shot")
+        self._normalise(
+            exports=exports,
+            exclusions=exclusions,
+            relocated_visits=relocated,
+            ambiguous_shots=ambiguous,
+        )
 
     @classmethod
     def from_dict(cls, document: Mapping[str, Any]) -> Self:
         """Build the record after validating it against the JSON schema.
 
+        The two lists of deviations may be absent, which states that there are
+        none.
+
         Raises:
             ContractError: If the document violates the schema or a rule here.
         """
         validate_document(STUDY_DATA_SCHEMA_NAME, document)
-        return super().from_dict(document)
+        return super().from_dict({name: [] for name in _DEVIATIONS} | dict(document))
 
     @classmethod
     def _decode(cls, values: dict[str, Any]) -> dict[str, Any]:
@@ -158,11 +232,39 @@ class StudyDataManifest(ContractRecord):
             "exclusions": ShotExclusion._decode_many(
                 values["exclusions"], "exclusions"
             ),
+            "relocated_visits": RelocatedVisit._decode_many(
+                values["relocated_visits"], "relocated_visits"
+            ),
         }
+
+    @property
+    def export_digests(self) -> tuple[str, ...]:
+        """SHA-256 of every raw export."""
+        return tuple(export.sha256 for export in self.exports)
 
     def excludes(self, shot_id: str, quantity: str) -> bool:
         """Whether this quantity of this shot was declared unusable."""
         return bool({(shot_id, None), (shot_id, quantity)} & self._excluded)
+
+    def is_ambiguous(self, shot_id: str) -> bool:
+        """Whether more than one record claims this shot."""
+        return shot_id in self._ambiguous
+
+    def measured_in(self, plan: StudyPlan, block: BlockPlan, shaft: str) -> Measured:
+        """Return the epoch and the instrument a visit was measured with."""
+        planned = (block.epoch_id, plan.instrument_of(block).instrument_id)
+        return self._relocated.get((block.block_id, shaft), planned)
+
+    @cached_property
+    def _ambiguous(self) -> frozenset[str]:
+        return frozenset(self.ambiguous_shots)
+
+    @cached_property
+    def _relocated(self) -> dict[tuple[str, str], Measured]:
+        return {
+            (v.block_id, v.shaft_id): (v.epoch_id, v.instrument_id)
+            for v in self.relocated_visits
+        }
 
     @cached_property
     def _excluded(self) -> set[tuple[str, str | None]]:
@@ -187,8 +289,9 @@ def verify_raw_exports(manifest: StudyDataManifest, directory: Path) -> None:
             with (directory / export.name).open("rb") as stream:
                 while chunk := stream.read(_CHUNK_BYTES):
                     digest.update(chunk)
-        except OSError as exc:
-            raise ScoringRefusedError(f"cannot read export {export.name}") from exc
+        except (OSError, ValueError) as exc:
+            # A name the file system cannot encode is a ValueError.
+            raise ScoringRefusedError(f"cannot read export {export.name!r}") from exc
         if digest.hexdigest() != export.sha256:
             wrong.append(export.name)
     if wrong:
@@ -252,11 +355,19 @@ class StudyRecords:
             )
 
     def require_measured(self) -> None:
-        """Refuse generated records.
+        """Refuse generated records and open data.
 
         Raises:
-            ScoringRefusedError: If a record's dataset is the synthetic one.
+            ScoringRefusedError: If a record's dataset is the synthetic one, or a
+                registered open data set, which contains no equipment change.
         """
+        opened = [
+            m.dataset_id for m in self.measurements if is_open_dataset(m.dataset_id)
+        ]
+        if opened:
+            raise ScoringRefusedError(
+                f"open data is not evidence on the paired-study rung: {listed(opened)}"
+            )
         generated = [
             m.measurement_id
             for m in self.measurements
@@ -279,11 +390,6 @@ class VisitRecords:
     shots: tuple[tuple[OutcomeMeasurement, ...], ...]
 
     @property
-    def is_ambiguous(self) -> bool:
-        """Whether two records claim the same shot."""
-        return any(len(matches) > 1 for matches in self.shots)
-
-    @property
     def values(self) -> tuple[OutcomeMeasurement, ...]:
         """The record of every valid shot, in the order they were hit."""
         return tuple(matches[0] for matches in self.shots if matches)
@@ -299,22 +405,20 @@ def check_study_records(
     records: StudyRecords,
     role: SplitRole,
 ) -> Mapping[VisitKey, VisitRecords]:
-    """Match the records of one role to the planned shots.
-
-    Two records of one shot, and an epoch or instrument other than the planned
-    one, are kept for the caller to judge.
+    """Match the records of one role to the planned shots and the manifest.
 
     Returns:
         Visits by ``(block id, shaft id, quantity)``.
 
     Raises:
         SplitLeakError: If a record has the other role.
-        ContractError: If a record is not planned, contradicts the plan, an
-            exclusion or the raw exports, or lacks a study field or kinematics.
+        ContractError: If a record is not planned, contradicts the plan or
+            anything the manifest states, claims a shot another record claims
+            without the manifest saying so, or lacks a study field or kinematics.
         ScoringRefusedError: If a planned shot is missing without an exclusion.
     """
     records.require_role(role)
-    _check_manifest(plan, preregistration, manifest)
+    check_data_manifest(plan, preregistration, manifest)
     planned = {
         shot: (block, shaft)
         for block in plan.blocks_of(role)
@@ -333,10 +437,11 @@ def check_study_records(
     for record in records.measurements:
         if record.shot_id in warm_up:
             continue
-        problem = _record_problem(record, planned, quantities, manifest, sources)
+        problem = _record_problem(plan, record, planned, quantities, manifest, sources)
         if problem is not None:
             raise ContractError(f"{record.measurement_id}: {problem}")
         found[record.shot_id, record.quantity].append(record)
+    _check_repeats(found, manifest)
     missing = [
         f"{shot}#{quantity}"
         for shot in planned
@@ -368,9 +473,33 @@ def check_study_records(
     }
 
 
-def _check_manifest(
+def _check_repeats(
+    found: Mapping[tuple[str, str], Sequence[OutcomeMeasurement]],
+    manifest: StudyDataManifest,
+) -> None:
+    """Refuse two records of one shot unless the manifest names the shot."""
+    repeated = {
+        f"{shot}#{quantity}"
+        for (shot, quantity), records in found.items()
+        if len(records) > 1 and not manifest.is_ambiguous(shot)
+    }
+    if repeated:
+        raise ContractError(
+            "two records claim one shot that the data manifest does not name as "
+            f"ambiguous: {listed(repeated)}"
+        )
+
+
+def check_data_manifest(
     plan: StudyPlan, preregistration: PreRegistration, manifest: StudyDataManifest
 ) -> None:
+    """Check what the manifest states against the plan and the registered rules.
+
+    Raises:
+        ContractError: If it belongs to another plan, uses an unregistered rule,
+            names something that was not planned, or states a deviation of a
+            calibration visit, which must be complete, or one that is none.
+    """
     if manifest.plan_digest != plan.body_digest():
         raise ContractError("the data manifest belongs to another study plan")
     registered = {rule.id for rule in preregistration.exclusions}
@@ -385,9 +514,29 @@ def _check_manifest(
             raise ContractError(f"exclusion rule {item.rule!r} is not registered")
         if item.shot_id not in shots:
             raise ContractError(f"excluded shot {item.shot_id!r} was not planned")
+    visits = {
+        (block.block_id, shaft): block
+        for block in plan.scored_blocks
+        for shaft in block.shaft_sequence
+    }
+    scored = {s for (_, shaft), block in visits.items() for s in block.shot_ids(shaft)}
+    unknown = set(manifest.ambiguous_shots) - scored
+    if unknown:
+        raise ContractError(
+            f"ambiguous shots outside a scored block: {listed(unknown)}"
+        )
+    for visit in manifest.relocated_visits:
+        name = f"{visit.block_id}, {visit.shaft_id}"
+        block = visits.get((visit.block_id, visit.shaft_id))
+        if block is None:
+            raise ContractError(f"relocated visit {name} is not a planned scored visit")
+        planned = (block.epoch_id, plan.instrument_of(block).instrument_id)
+        if (visit.epoch_id, visit.instrument_id) == planned:
+            raise ContractError(f"relocated visit {name} is in its planned epoch")
 
 
 def _record_problem(
+    plan: StudyPlan,
     record: OutcomeMeasurement,
     planned: Mapping[str, tuple[BlockPlan, str]],
     quantities: Sequence[str],
@@ -408,6 +557,9 @@ def _record_problem(
     stated = (record.block_id, record.subject_id, record.condition_id)
     if stated != (block.block_id, block.golfer_id, shaft):
         return f"block, golfer and shaft {stated} are not the planned ones"
+    measured = manifest.measured_in(plan, block, shaft)
+    if (record.epoch_id, record.instrument_id) != measured:
+        return f"not measured in epoch and with instrument {measured}, as stated"
     if manifest.excludes(record.shot_id, record.quantity):
         return "excluded at collection, yet it has a value"
     if record.source_sha256 not in sources:

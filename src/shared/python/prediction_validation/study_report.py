@@ -27,6 +27,7 @@ def render_study_report(
     *,
     planned_pairs: int,
     exports_hashed: bool,
+    failed_openings: int,
 ) -> str:
     """Return the scorecard report with the study's own sections after it.
 
@@ -38,8 +39,14 @@ def render_study_report(
         excluded: Pairs that were not scored.
         planned_pairs: Pairs the plan has, over all scored quantities.
         exports_hashed: Whether the raw export files were hashed again.
+        failed_openings: Loads of the held-out data under this seal that ended
+            without a reading.
     """
     exports = len(data_manifest.exports)
+    deviations = {
+        "visits outside their planned epoch": len(data_manifest.relocated_visits),
+        "shots claimed by more than one record": len(data_manifest.ambiguous_shots),
+    }
     hashed = (
         f"The {exports} raw export files were hashed again and match the manifest."
         if exports_hashed
@@ -58,6 +65,7 @@ def render_study_report(
         f"- Sealed manifest: `{unblinding.manifest_digest}`",
         f"- Study plan: `{plan.body_digest()}`",
         f"- Held-out data: `{unblinding.held_out_digest}`",
+        f"- Earlier loads under this seal that failed: {failed_openings}",
         "",
         "## Excluded Pairs",
         "",
@@ -76,6 +84,7 @@ def render_study_report(
         "Declared at collection time, before unblinding:",
         "",
         *(f"- {rule}: {n}" for rule, n in data_manifest.counts().items()),
+        *(f"- {name}: {n}" for name, n in deviations.items()),
         "",
         "## What Was Checked and What Cannot Be",
         "",
@@ -83,7 +92,8 @@ def render_study_report(
         "record names a raw export whose digest was written down at collection. "
         f"{hashed} Records that were invented consistently, together with their "
         "exports, cannot be told from measured ones by software, and neither can "
-        "held-out data that was opened elsewhere before sealing.",
+        "held-out data that was opened elsewhere before sealing, a deleted log or a "
+        "second attempt in a new directory.",
         "",
     ]
     return "\n".join(lines)

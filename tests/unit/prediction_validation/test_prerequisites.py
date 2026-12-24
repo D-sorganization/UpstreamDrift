@@ -13,14 +13,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation.errors import PrerequisiteError
 from src.shared.python.prediction_validation.prerequisites import (
     REQUIRED_FINDINGS,
     Prerequisite,
     blockers_for,
+    load_plant_findings,
     load_prerequisites,
     open_findings,
+    plant_blockers,
     validate_release_gate,
 )
 
@@ -45,6 +46,7 @@ def _entry(finding: str, status: str = "resolved") -> dict[str, Any]:
 def _document(release_status: str = "blocked") -> dict[str, Any]:
     return {
         "release_status": release_status,
+        "plant_findings": {"plant-1": ["UD-Q-02"], "plant-2": []},
         "prerequisites": [_entry(finding) for finding in REQUIRED_FINDINGS],
     }
 
@@ -216,3 +218,40 @@ def test_gate_refuses_a_duplicated_finding(tmp_path: Path) -> None:
         validate_release_gate(document)
     with pytest.raises(PrerequisiteError, match="duplicate"):
         load_prerequisites(_write(tmp_path, document))
+
+
+def test_the_ledger_maps_plants_to_findings(tmp_path: Path) -> None:
+    found = load_plant_findings(_write(tmp_path, _document()))
+    assert found == {"plant-1": ("UD-Q-02",), "plant-2": ()}
+    committed = load_plant_findings()
+    assert committed["grip_driven_shaft_outcome_chain"] == ("UD-A-02", "UD-L-19")
+    assert committed["manufactured-test-plant"] == ()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [None, {}, [], {"p": "UD-A-02"}, {"p": [1]}, {" ": []}, {"p": ["UD-Z-99"]}],
+)
+def test_a_malformed_plant_mapping_is_refused(tmp_path: Path, block: object) -> None:
+    document = _document() | {"plant_findings": block}
+    with pytest.raises(PrerequisiteError):
+        load_plant_findings(_write(tmp_path, document))
+    with pytest.raises(PrerequisiteError):
+        validate_release_gate(document)
+
+
+def test_a_plant_can_add_a_finding_and_never_remove_one() -> None:
+    chain = "grip_driven_shaft_outcome_chain"
+    # UD-L-19 is open in the committed ledger, and the plant object is silent.
+    (mapped,) = plant_blockers(chain, ())
+    assert mapped.startswith("UD-L-19")
+    more = plant_blockers(chain, ("UD-L-19", "UD-A-10"))
+    assert [item[:7] for item in more] == ["UD-L-19", "UD-A-10"]
+    assert plant_blockers("manufactured-test-plant", ()) == ()
+    assert plant_blockers("manufactured-test-plant", ("UD-X-99",)) != ()
+
+
+def test_a_plant_the_ledger_does_not_know_is_blocked() -> None:
+    assert "not in the prerequisite ledger" in plant_blockers("renamed", ())[0]
+    with pytest.raises(PrerequisiteError, match="sequence"):
+        plant_blockers("manufactured-test-plant", "UD-A-02")

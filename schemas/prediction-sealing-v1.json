@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://upstreamdrift.dev/schemas/prediction-sealing-v1.json",
   "title": "UpstreamDrift Sealed Predictions and Unblinding Log (v1)",
-  "description": "The seal made before held-out data is read, one reading of held-out data, and the append-only log of readings (epic #17175).",
+  "description": "The seal made before held-out data is read, one reading of held-out data, and the append-only log of openings and readings (epic #17175). An opening is written before the data is loaded. These documents prove an order only to someone who received the manifest digest before the unblinding.",
   "type": "object",
   "required": ["schema"],
   "oneOf": [
@@ -28,6 +28,9 @@
         "software_rung_digest",
         "data_manifest_digest",
         "calibration_digest",
+        "plant_identity",
+        "conditions_digest",
+        "settings_digest",
         "receipt_digests",
         "prior_unblinding_digest",
         "manifest_digest"
@@ -54,6 +57,15 @@
         "calibration_digest": {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
         },
+        "plant_identity": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "conditions_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "settings_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
         "receipt_digests": {
           "type": "array",
           "minItems": 1,
@@ -73,6 +85,34 @@
         },
         "manifest_digest": {
           "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "unblindingOpening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "study_id",
+        "manifest_digest",
+        "data_manifest_digest",
+        "export_digests"
+      ],
+      "properties": {
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "data_manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "export_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
         }
       }
     },
@@ -123,14 +163,21 @@
     "unblindingLog": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "records"],
+      "required": ["schema", "openings", "records"],
       "properties": {
         "schema": {
           "const": "ud-unblinding-log/v1"
         },
-        "records": {
+        "openings": {
           "type": "array",
           "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/unblindingOpening"
+          }
+        },
+        "records": {
+          "type": "array",
+          "minItems": 0,
           "items": {
             "$ref": "#/$defs/unblindingRecord"
           }

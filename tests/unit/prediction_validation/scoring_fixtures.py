@@ -13,7 +13,6 @@ import math
 from typing import Any
 
 import numpy as np
-
 from src.shared.python.prediction_validation.intervention import InterventionSpec
 from src.shared.python.prediction_validation.manufactured_plant import ManufacturedPlant
 from src.shared.python.prediction_validation.measurement import (
@@ -35,7 +34,6 @@ from src.shared.python.prediction_validation.scorecard import (
     build_scorecard,
 )
 from src.shared.python.prediction_validation.scoring import ScoredUnit
-from src.shared.python.prediction_validation.sealing import UnblindingRecord
 from src.shared.python.prediction_validation.split import declared_split
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.vocabulary import (
@@ -43,6 +41,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     SYNTHETIC_DATASET_ID,
     EvidenceRung,
 )
+
 from tests.unit.prediction_validation.study_fixtures import plan_document, sign_plan
 from tests.unit.prediction_validation.test_claim_record import claim
 from tests.unit.prediction_validation.test_intervention import spec
@@ -85,20 +84,6 @@ def _study_plan(digest: str, quantities: tuple[str, ...]) -> StudyPlan:
         protocol_id="fixture-shaft-v1",
     )
     return StudyPlan.from_dict(sign_plan(document))
-
-
-def unblinding(rules: PreRegistration, **changes: Any) -> UnblindingRecord:
-    """Return a confirmatory log entry for the fixture plan."""
-    fields: dict[str, Any] = {
-        "study_id": "fixture-study",
-        "manifest_digest": "11" * 32,
-        "plan_digest": study_plan(rules).body_digest(),
-        "preregistration_digest": rules.body_digest(),
-        "held_out_digest": "22" * 32,
-        "held_out_sources": ("ab" * 32,),
-        "evidence_use": "confirmatory",
-    }
-    return UnblindingRecord(**(fields | changes))
 
 
 _RUNG: dict[str, Any] = {
@@ -373,21 +358,21 @@ def units(
 
 
 def inputs(**changes: Any) -> ScorecardInputs:
-    """Return inputs that pass every gate, with ``changes`` applied."""
+    """Return open-data inputs that pass every gate, with ``changes`` applied.
+
+    Units made by hand cannot reach the paired-study rung, which derives them from
+    a seal and a log. ``paired_study_fixtures.paired_inputs`` has both.
+    """
     fields: dict[str, Any] = {
         "preregistration": registration(),
-        "evidence_rung": "paired_study",
+        "evidence_rung": "open_data",
         "split": SPLIT,
         "units": units(),
         "calibration": calibration(),
         "plant": FixturePlant(),
         "population": POPULATION,
     }
-    fields |= changes
-    rules = fields["preregistration"]
-    if fields["evidence_rung"] == EvidenceRung.PAIRED_STUDY and rules is not None:
-        fields = {"plan": study_plan(rules), "unblinding": unblinding(rules)} | fields
-    return ScorecardInputs(**fields)
+    return ScorecardInputs(**(fields | changes))
 
 
 def synthetic(**changes: Any) -> dict[str, Any]:

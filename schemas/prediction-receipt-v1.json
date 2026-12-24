@@ -3,7 +3,7 @@
   "$id": "https://upstreamdrift.dev/schemas/prediction-receipt-v1.json",
   "title": "UpstreamDrift Prediction Receipt (v1)",
   "type": "object",
-  "description": "Predicted outcome changes, or the blockers that prevent a prediction (epic #17175). A blocked receipt carries no predicted number.",
+  "description": "Predicted outcome changes, or the blockers that prevent a prediction (epic #17175). A blocked receipt carries no predicted number. A document proves nothing about its tier: a validated claim and its promotion block can be written by hand. Only promote_receipt decides a tier, from the study's own records.",
   "additionalProperties": false,
   "required": [
     "schema",

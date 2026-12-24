@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://upstreamdrift.dev/schemas/prediction-study-data-v1.json",
   "title": "UpstreamDrift Paired Study Data Manifest (v1)",
-  "description": "Raw exports and shot exclusions, written down at collection time and pinned by the seal (epic #17175). It holds no outcome value.",
+  "description": "Raw exports, shot exclusions and deviations of whole visits, written down at collection time and pinned by the seal (epic #17175). It holds no outcome value. Only what is stated here can exclude a pair; a held-out record that contradicts it is refused.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "plan_digest", "exports", "exclusions"],
@@ -22,7 +22,16 @@
         "required": ["name", "sha256"],
         "properties": {
           "name": {
-            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            "allOf": [
+              {
+                "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+              },
+              {
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              }
+            ]
           },
           "sha256": {
             "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
@@ -68,6 +77,36 @@
             }
           }
         ]
+      }
+    },
+    "relocated_visits": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["block_id", "shaft_id", "epoch_id", "instrument_id"],
+        "properties": {
+          "block_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "shaft_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "epoch_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "instrument_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        }
+      }
+    },
+    "ambiguous_shots": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
       }
     }
   }

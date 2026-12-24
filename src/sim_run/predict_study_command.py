@@ -40,6 +40,9 @@ from src.sim_run.predict_study_inputs import (
     PLANT_FILE,
     RECEIPTS_FILE,
     SEAL_FILE,
+    SETUP_FILE,
+    StudySetup,
+    check_samples,
     read_bench_records,
     read_conditions,
     read_data_manifest,
@@ -48,6 +51,7 @@ from src.sim_run.predict_study_inputs import (
     read_preregistration,
     read_records,
     read_seal,
+    setup_document,
 )
 
 if TYPE_CHECKING:
@@ -59,8 +63,6 @@ __all__ = ["REPORT_FILE", "SCORECARD_FILE", "add_study_command", "study_command"
 
 SCORECARD_FILE: Final = "paired-study-scorecard.json"
 REPORT_FILE: Final = "paired-study-report.md"
-#: As for ``predict run``.
-_MAX_SAMPLES: Final = 100_000
 
 _SCOPE: Final = (
     "Command line only: these are owner-run, file-based, long-running operations "
@@ -218,10 +220,7 @@ def _check_directory(directory: Path, names: tuple[str, ...], *, force: bool) ->
 
 
 def _check_log(directory: Path) -> None:
-    """Apply the document limits to the log before the library parses it.
-
-    The library's reader raises ``RecursionError`` on a deeply nested file.
-    """
+    """Apply the size and depth limits of the command to the log as well."""
     from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
 
     path = directory / UNBLINDING_LOG_NAME
@@ -295,7 +294,9 @@ def _plan_sign(args: argparse.Namespace) -> int:
     return 0
 
 
-def _study(args: argparse.Namespace, plant: dict[str, str]) -> PairedStudyInputs:
+def _study(
+    args: argparse.Namespace, plant: dict[str, str], setup: StudySetup
+) -> PairedStudyInputs:
     """Read what both phases share. None of it holds a held-out outcome."""
     from src.shared.python.prediction_validation.paired_study import (
         PairedStudyInputs,
@@ -307,6 +308,9 @@ def _study(args: argparse.Namespace, plant: dict[str, str]) -> PairedStudyInputs
         plant=build_plant(plant["plant"], plant["club"], plant["flight_model"]),
         data_manifest=read_data_manifest(args.data_manifest),
         calibration=read_records(args.calibration),
+        conditions=setup.conditions,
+        settings=setup.settings,
+        n_samples=setup.samples,
     )
 
 
@@ -321,31 +325,30 @@ def _seal(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.errors import ContractError
 
     samples = paired_study.DEFAULT_SAMPLES if args.samples is None else args.samples
-    if samples > _MAX_SAMPLES:
-        raise ContractError(f"samples must be at most {_MAX_SAMPLES}")
-    _check_directory(args.out, (SEAL_FILE, RECEIPTS_FILE, PLANT_FILE), force=args.force)
+    check_samples(samples)
+    names = (SEAL_FILE, RECEIPTS_FILE, PLANT_FILE, SETUP_FILE)
+    _check_directory(args.out, names, force=args.force)
     plant = {
         "plant": args.plant,
         "club": args.club,
         "flight_model": args.flight_model,
     }
     _check_log(args.out)
+    setup = StudySetup(
+        read_conditions(args.conditions), read_fit_settings(args.fit_settings), samples
+    )
     sealed = paired_study.seal_predictions(
-        _study(args, plant),
-        read_bench_records(args.bench),
-        read_conditions(args.conditions),
-        read_fit_settings(args.fit_settings),
-        args.out,
-        n_samples=samples,
+        _study(args, plant, setup), read_bench_records(args.bench), args.out
     )
     if sealed.manifest is None:
         return _blocked(sealed.blockers)
     receipts = _json_text([receipt.to_dict() for receipt in sealed.receipts])
     if len(receipts.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         raise ContractError("the receipts are too large to be read back by score")
-    # The manifest last: without it the other two files are no seal.
+    # The manifest last: without it the other files are no seal.
     for name, text in (
         (PLANT_FILE, _json_text(plant)),
+        (SETUP_FILE, _json_text(setup_document(setup))),
         (RECEIPTS_FILE, receipts),
         (SEAL_FILE, _json_text(sealed.manifest.to_dict())),
     ):
@@ -364,12 +367,12 @@ def _score(args: argparse.Namespace) -> int:
     from src.shared.python.prediction_validation.vocabulary import ClaimTier
 
     _check_directory(args.out, (SCORECARD_FILE, REPORT_FILE), force=args.force)
-    manifest, receipts, plant = read_seal(args.seal)
+    sealed = read_seal(args.seal)
     _check_log(args.seal)
     result = paired_study.score_study(
-        _study(args, plant),
-        manifest,
-        receipts,
+        _study(args, sealed.plant, sealed.setup),
+        sealed.manifest,
+        sealed.receipts,
         # Not called until the library has verified the seal.
         lambda: read_records(args.held_out),
         args.seal,

@@ -3,8 +3,9 @@
 The readiness ledger of epic #17175 carries a ``prerequisites`` block naming the
 2026-12-22 audit findings that lie on the prediction path. A plant whose path
 crosses an unresolved finding must return ``blocked`` with no numbers, and the
-ledger may not read ``ready`` while any of them is open. The block is read here
-and nowhere else, so both rules see the same record.
+ledger may not read ``ready`` while any of them is open. The ``plant_findings``
+block says which findings lie on the path of each plant id, so that a plant object
+cannot leave one out. Both blocks are read here and nowhere else.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ __all__ = [
     "REQUIRED_FINDINGS",
     "Prerequisite",
     "blockers_for",
+    "load_plant_findings",
     "load_prerequisites",
     "open_findings",
+    "plant_blockers",
     "validate_release_gate",
 ]
 
@@ -139,6 +142,25 @@ def _parse_entry(raw: object) -> Prerequisite:
     return entry
 
 
+def _parse_plant_findings(document: object) -> dict[str, tuple[str, ...]]:
+    block = document.get("plant_findings") if isinstance(document, Mapping) else None
+    if not isinstance(block, Mapping) or not block:
+        raise PrerequisiteError("ledger needs a non-empty 'plant_findings' object")
+    tracked = {entry.finding for entry in _parse_block(document)}
+    parsed = {}
+    for plant_id, findings in block.items():
+        context = f"plant_findings {plant_id!r}"
+        _text(plant_id, "plant id", context)
+        if not isinstance(findings, list):
+            raise PrerequisiteError(f"{context}: needs a list, got {findings!r}")
+        names = tuple(_text(item, "finding", context) for item in findings)
+        unknown = sorted(set(names) - tracked)
+        if unknown:
+            raise PrerequisiteError(f"{context}: {unknown} are not in 'prerequisites'")
+        parsed[plant_id] = names
+    return parsed
+
+
 def _parse_block(document: object) -> tuple[Prerequisite, ...]:
     block = document.get("prerequisites") if isinstance(document, Mapping) else None
     if not isinstance(block, list) or not block:
@@ -163,12 +185,28 @@ def load_prerequisites(path: Path | None = None) -> tuple[Prerequisite, ...]:
     Raises:
         PrerequisiteError: If the file cannot be read or the block is malformed.
     """
+    return _parse_block(_read_ledger(path))
+
+
+def load_plant_findings(path: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """Load the audit findings on the path of each plant id.
+
+    Args:
+        path: Ledger location; defaults to :data:`DEFAULT_LEDGER_PATH`.
+
+    Raises:
+        PrerequisiteError: If the file cannot be read, a block is malformed or a
+            plant names a finding the ledger does not track.
+    """
+    return _parse_plant_findings(_read_ledger(path))
+
+
+def _read_ledger(path: Path | None) -> object:
     source = DEFAULT_LEDGER_PATH if path is None else path
     try:
-        document = json.loads(source.read_text(encoding="utf-8"))
+        return json.loads(source.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise PrerequisiteError(f"cannot read ledger {source}: {error}") from error
-    return _parse_block(document)
 
 
 def open_findings(prerequisites: Sequence[Prerequisite]) -> tuple[str, ...]:
@@ -208,6 +246,36 @@ def blockers_for(
     return tuple(blockers)
 
 
+def plant_blockers(plant_id: str, declared: Sequence[str]) -> tuple[str, ...]:
+    """Explain why a plant may not take part in a paired study.
+
+    The committed ledger decides. What the plant object declares can add a finding,
+    for example for one configuration, and never removes one.
+
+    Args:
+        plant_id: Identifier of the plant.
+        declared: The plant's own ``required_prerequisites``.
+
+    Returns:
+        One sentence per open or untracked finding, and one if the ledger does not
+        know the plant id: a renamed plant would otherwise lose its findings.
+
+    Raises:
+        PrerequisiteError: If ``declared`` is a bare string, or the committed
+            ledger cannot be loaded.
+    """
+    if isinstance(declared, str):
+        raise PrerequisiteError("declared must be a sequence of finding ids")
+    known = load_plant_findings()
+    unknown = (
+        ()
+        if plant_id in known
+        else (f"plant {plant_id!r} is not in the prerequisite ledger",)
+    )
+    required = dict.fromkeys((*known.get(plant_id, ()), *declared))
+    return (*unknown, *blockers_for(tuple(required)))
+
+
 def validate_release_gate(document: Mapping[str, object]) -> None:
     """Refuse a ledger document whose prerequisites do not support its status.
 
@@ -215,11 +283,12 @@ def validate_release_gate(document: Mapping[str, object]) -> None:
         document: The parsed readiness ledger.
 
     Raises:
-        PrerequisiteError: If the block is malformed, a required finding is
+        PrerequisiteError: If a block is malformed, a required finding is
             missing or duplicated, or ``release_status`` is ``ready`` while
             any prerequisite is open.
     """
     entries = _parse_block(document)
+    _parse_plant_findings(document)
     tracked = {entry.finding for entry in entries}
     missing = [finding for finding in REQUIRED_FINDINGS if finding not in tracked]
     if missing:

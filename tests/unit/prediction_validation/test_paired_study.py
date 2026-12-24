@@ -17,8 +17,7 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-
-from src.shared.python.prediction_validation import paired_study
+from src.shared.python.prediction_validation import paired_study, study_predictions
 from src.shared.python.prediction_validation.bench_record import ShaftBenchRecord
 from src.shared.python.prediction_validation.comparability import ExclusionCode
 from src.shared.python.prediction_validation.errors import (
@@ -41,9 +40,12 @@ from src.shared.python.prediction_validation.sealing import (
     EvidenceUse,
     SealedPredictions,
 )
+from src.shared.python.prediction_validation.study_evidence import (
+    calibration_measurements,
+)
 from src.shared.python.prediction_validation.study_records import (
+    RelocatedVisit,
     ShotExclusion,
-    StudyRecords,
     check_study_records,
 )
 from src.shared.python.prediction_validation.vocabulary import (
@@ -53,6 +55,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     ScorecardVerdict,
     SplitRole,
 )
+
 from tests.unit.prediction_validation.paired_study_fixtures import (
     BENCH,
     CONDITIONS,
@@ -73,7 +76,7 @@ pytestmark = pytest.mark.unit
 
 FOUR = ("G1", "G2", "G3", "G4")
 _SOFTWARE_RUNS: dict[str, Any] = {}
-_run_software_rung = paired_study.run_synthetic_validation
+_run_software_rung = study_predictions.run_synthetic_validation
 
 
 def _software_rung_once(config: Any) -> Any:
@@ -87,7 +90,9 @@ def _software_rung_once(config: Any) -> Any:
 @pytest.fixture(autouse=True)
 def _cached_software_rung(monkeypatch: pytest.MonkeyPatch) -> None:
     """Share the self-check between tests."""
-    monkeypatch.setattr(paired_study, "run_synthetic_validation", _software_rung_once)
+    monkeypatch.setattr(
+        study_predictions, "run_synthetic_validation", _software_rung_once
+    )
 
 
 def set_channel(quantity: str, observation: str) -> Any:
@@ -151,7 +156,7 @@ def test_forged_provenance_of_an_adapting_golfer_fails(tmp_path: Path) -> None:
 class VaguePlant(ManufacturedPlant):
     """Correct on average, but with a huge declared numerical allowance."""
 
-    plant_id = "vague-test-plant"
+    plant_version = "vague"
     allowance = "outcome_allowance"
     subject_parameter_names = (
         *ManufacturedPlant.subject_parameter_names,
@@ -192,11 +197,13 @@ def test_forged_provenance_of_a_noise_only_study_does_not_promote(
     study = forged_study(tmp_path, true_conditions=truth)
     if not claims_an_effect:
         length = REFERENCE_CONDITION["club_length_m"]
-        study.conditions = {
-            **CONDITIONS,
-            "long": {**REFERENCE_CONDITION, "club_length_m": length + 1e-6},
-            "longer": {**REFERENCE_CONDITION, "club_length_m": length + 2e-6},
-        }
+        study.change(
+            conditions={
+                **CONDITIONS,
+                "long": {**REFERENCE_CONDITION, "club_length_m": length + 1e-6},
+                "longer": {**REFERENCE_CONDITION, "club_length_m": length + 2e-6},
+            }
+        )
     scorecard = study.score(study.seal()).scorecard
     assert scorecard.verdict is ScorecardVerdict.FAILED
     assert not scorecard.quantities[0].gate("beats_no_change").passed
@@ -212,7 +219,7 @@ def test_forged_provenance_with_four_golfers_clusters_by_golfer(
     assert {u.cluster_id for u in result.scorecard_inputs.units} == set(FOUR)
     assert [q.n_clusters for q in result.scorecard.quantities] == [4] * len(QUANTITIES)
 
-    real = paired_study.calibrate_subject
+    real = study_predictions.calibrate_subject
 
     def fails_for_g2(plant: Any, shots: Any, *rest: Any) -> Any:
         """Refuse the fit of one golfer."""
@@ -220,7 +227,7 @@ def test_forged_provenance_with_four_golfers_clusters_by_golfer(
             raise ContractError("not identified")
         return real(plant, shots, *rest)
 
-    monkeypatch.setattr(paired_study, "calibrate_subject", fails_for_g2)
+    monkeypatch.setattr(study_predictions, "calibrate_subject", fails_for_g2)
     study = forged_study(tmp_path, document=rules(FOUR))
     sealed = study.seal()
     blocked = [r for r in sealed.receipts if r.status is PredictionStatus.BLOCKED]
@@ -274,22 +281,31 @@ def _resigned(document: dict[str, Any]) -> dict[str, Any]:
 # --- Exclusions -------------------------------------------------------------------
 
 
-def damaged(study: ForgedStudy) -> StudyRecords:
-    """Return held-out records with one ambiguous and one relocated visit."""
+def damaged(directory: Path) -> ForgedStudy:
+    """Return a study with one ambiguous and one relocated block, both declared."""
+    (doubled, moved, *_) = plan_for(rules()).scored_blocks
+    shot = doubled.shot_ids("ref")[0]
+    study = forged_study(
+        directory,
+        ambiguous_shots=(shot,),
+        relocated_visits=[
+            RelocatedVisit(moved.block_id, shaft, "epoch-2", "monitor")
+            for shaft in moved.shaft_sequence
+        ],
+    )
     records = list(study.held_out.measurements)
-    blocks = study.inputs.plan.scored_blocks
-    first = next(m for m in records if m.block_id == blocks[0].block_id)
+    first = next(m for m in records if m.shot_id == shot)
     records.append(replace(first, value=first.value + 1.0))
     records = [
-        replace(m, epoch_id="epoch-2") if m.block_id == blocks[1].block_id else m
+        replace(m, epoch_id="epoch-2") if m.block_id == moved.block_id else m
         for m in records
     ]
-    return replace(study.held_out, measurements=tuple(records))
+    study.held_out = replace(study.held_out, measurements=tuple(records))
+    return study
 
 
 def test_excluded_pairs_are_counted_and_published(tmp_path: Path) -> None:
-    study = forged_study(tmp_path)
-    study.held_out = damaged(study)
+    study = damaged(tmp_path)
     result = study.score(study.seal())
     codes = {pair.code for pair in result.excluded_pairs}
     assert codes == {ExclusionCode.AMBIGUOUS_SHOT_MATCH, ExclusionCode.EPOCH_CROSSING}
@@ -302,7 +318,8 @@ def test_excluded_pairs_are_counted_and_published(tmp_path: Path) -> None:
     assert f"{len(result.excluded_pairs)} of {24 * len(QUANTITIES)} planned" in (
         result.report
     )
-    assert result.scorecard.tier_decision.tier is ClaimTier.EXPERIMENTAL
+    assert "- visits outside their planned epoch: 3" in result.report
+    assert "- shots claimed by more than one record: 1" in result.report
 
 
 def test_spare_shots_replace_excluded_ones_up_to_their_number(tmp_path: Path) -> None:
@@ -356,9 +373,8 @@ def test_a_derived_quantity_is_never_scored(tmp_path: Path) -> None:
 def test_comparability_does_not_change_with_the_measured_values(
     tmp_path: Path, seed: int, scale: float
 ) -> None:
-    study = forged_study(tmp_path)
-    inputs = study.inputs
-    records = damaged(study)
+    study = damaged(tmp_path)
+    inputs, records = study.inputs, study.held_out
     noise = np.random.default_rng(seed).normal(0.0, scale, len(records.measurements))
     changed = replace(
         records,
@@ -367,9 +383,10 @@ def test_comparability_does_not_change_with_the_measured_values(
             for m, value in zip(records.measurements, noise.tolist(), strict=True)
         ),
     )
-    sealed = _sealed_once(study)
-    calibration = paired_study._calibration_measurements(inputs)
-    protocol = paired_study._resolve(inputs, calibration)
+    # The predictions do not depend on the deviations.
+    receipts = _sealed_once(forged_study(tmp_path)).receipts
+    calibration = calibration_measurements(inputs)
+    protocol = study_predictions.paired_protocol(inputs, calibration)
     decisions = []
     for item in (records, changed):
         visits = check_study_records(
@@ -380,7 +397,7 @@ def test_comparability_does_not_change_with_the_measured_values(
             SplitRole.HELD_OUT,
         )
         pairs, excluded = comparable_pairs(
-            inputs.plan, sealed.receipts, visits, protocol
+            inputs.plan, inputs.data_manifest, receipts, visits, protocol
         )
         chosen = [
             [m.measurement_id for m in (*p.reference, *p.held_out)] for p in pairs
@@ -405,14 +422,7 @@ def _sealed_once(study: ForgedStudy) -> SealingResult:
 
 def test_sealing_has_no_parameter_for_held_out_data() -> None:
     parameters = inspect.signature(paired_study.seal_predictions).parameters
-    assert list(parameters) == [
-        "study",
-        "bench_records",
-        "conditions",
-        "settings",
-        "directory",
-        "n_samples",
-    ]
+    assert list(parameters) == ["study", "bench_records", "directory"]
 
 
 def test_a_held_out_record_cannot_reach_the_fit(tmp_path: Path) -> None:
@@ -533,7 +543,8 @@ def test_the_software_rung_must_pass_first(
         truth = AdaptingGolferPlant(length_sensitivity=1.5, head_mass_sensitivity=0.5)
         return _run_software_rung(replace(config, truth_plant=truth))
 
-    monkeypatch.setattr(paired_study, "run_synthetic_validation", failing)
+    study_predictions._software_rung.cache_clear()
+    monkeypatch.setattr(study_predictions, "run_synthetic_validation", failing)
     with pytest.raises(ScoringRefusedError, match="software rung is failed"):
         forged_study(tmp_path).seal()
     assert seen == [rules()]
@@ -551,7 +562,7 @@ def test_missing_and_ambiguous_calibration_is_refused(tmp_path: Path) -> None:
         study.seal()
     moved = (replace(shots[0], epoch_id="epoch-2"), *shots[1:])
     study.change(calibration=replace(calibration, measurements=moved))
-    with pytest.raises(ContractError, match="planned epoch"):
+    with pytest.raises(ContractError, match="not measured in epoch"):
         study.seal()
 
 
@@ -562,7 +573,7 @@ def test_nothing_is_sealed_when_every_fit_fails(
         """Refuse every fit."""
         raise ContractError("not identified")
 
-    monkeypatch.setattr(paired_study, "calibrate_subject", fails)
+    monkeypatch.setattr(study_predictions, "calibrate_subject", fails)
     sealed = forged_study(tmp_path).seal()
     assert sealed.manifest is None
     assert sealed.blockers == ("the calibration failed: not identified",)
@@ -606,6 +617,10 @@ def _reseal(manifest: SealedPredictions, **changes: Any) -> SealedPredictions:
         "preregistration_digest",
         "data_manifest_digest",
         "calibration_digest",
+        "plant_identity",
+        "conditions_digest",
+        "settings_digest",
+        "software_rung_digest",
         "receipt_digests",
     ],
 )

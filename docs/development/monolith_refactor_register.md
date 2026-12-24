@@ -261,7 +261,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 812 | `src/shared/python/motion_matching/club_only/ui_integration.py` |
 | 812 | `src/tools/starting_pose_matcher/live_view_controller.py` |
 | 811 | `src/engines/physics_engines/drake/python/src/pose_editor_tab.py` |
-| 811 | `src/shared/python/prediction_validation/scorecard.py` |
 | 811 | `src/tools/model_explorer/joint_manipulator.py` |
 | 810 | `src/shared/python/humanoid_character_builder/mesh/mesh_processor.py` |
 | 809 | `src/shared/python/model_generation/converters/urdf_parser.py` |

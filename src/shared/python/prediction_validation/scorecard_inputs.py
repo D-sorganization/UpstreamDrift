@@ -3,10 +3,12 @@
 Nothing that could relax a gate or unlock promotion is taken from the caller's
 word. The signature comes from the pre-registration's own pin, the accuracy
 threshold from calibration records, the split from a plan that is rebuilt or
-pinned, the prediction from its receipt, and the open findings from the plant's
-declared prerequisites. On the paired-study rung the planned targets, the clusters
-and the noise come from the signed study plan, and the evidence use from the
-unblinding record.
+pinned, the prediction from its receipt, and the open findings from the readiness
+ledger, to which a plant's own list can only add. On the paired-study rung the
+planned targets, the clusters and the noise come from the signed study plan, and
+:mod:`~.study_evidence` derives everything else again from the sealed records and
+the unblinding log on disk. The baseline changes of a unit are the one exception:
+they still are the caller's statement.
 """
 
 from __future__ import annotations
@@ -27,11 +29,16 @@ from src.shared.python.prediction_validation.measurement import (
     OutcomeMeasurement,
     measurement_set_digest,
 )
-from src.shared.python.prediction_validation.plant import PredictionPlant
+from src.shared.python.prediction_validation.plant import (
+    PredictionPlant,
+    plant_identity,
+)
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.prerequisites import (
     Prerequisite,
     blockers_for,
+    load_plant_findings,
+    plant_blockers,
 )
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.repeat_blocks import (
@@ -52,10 +59,15 @@ from src.shared.python.prediction_validation.sealing import (
     UnblindingRecord,
 )
 from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
+from src.shared.python.prediction_validation.study_evidence import (
+    StudyEvidence,
+    evidence_problems,
+)
 from src.shared.python.prediction_validation.study_plan import (
     BLOCK_CLUSTER,
     StudyPlan,
 )
+from src.shared.python.prediction_validation.study_records import is_open_dataset
 from src.shared.python.prediction_validation.vocabulary import (
     ADMITTED_ADAPTATION_ASSUMPTIONS,
     EvidenceRung,
@@ -77,6 +89,7 @@ __all__ = [
     "planned_units",
     "promotion_limits",
     "resolve_protocol",
+    "resolve_rules",
     "scoring_problems",
 ]
 
@@ -108,7 +121,10 @@ class ScorecardInputs:
         further_blockers: Reasons the caller knows of that forbid scoring.
         plan: Signed study plan. Needed on the paired-study rung and refused on
             every other.
-        unblinding: Log entry of the reading the units come from; as ``plan``.
+        unblinding: Log entry of the reading the units come from; as ``plan``. It
+            counts only if the log on disk holds it.
+        evidence: Sealed inputs, seal, receipts, held-out records and study
+            directory that the units are checked against; as ``plan``.
     """
 
     preregistration: PreRegistration
@@ -124,6 +140,7 @@ class ScorecardInputs:
     further_blockers: tuple[str, ...] = ()
     plan: StudyPlan | None = None
     unblinding: UnblindingRecord | None = None
+    evidence: StudyEvidence | None = None
 
     def __post_init__(self) -> None:
         """Validate types; scientific checks belong to the functions below."""
@@ -152,18 +169,22 @@ class ScorecardInputs:
             object.__setattr__(self, name, value)
 
     def _check_study_fields(self) -> None:
-        """Require the plan and the unblinding record on the paired rung only."""
+        """Require the plan, the log entry and the evidence on the paired rung only."""
         present = (
             isinstance(self.plan, StudyPlan),
             isinstance(self.unblinding, UnblindingRecord),
+            isinstance(self.evidence, StudyEvidence),
         )
         if self.is_paired and not all(present):
             raise ContractError(
-                "the paired-study rung needs a study plan and an unblinding record"
+                "the paired-study rung needs a study plan, an unblinding record and "
+                "the study evidence"
             )
-        if not self.is_paired and (self.plan, self.unblinding) != (None, None):
+        given = (self.plan, self.unblinding, self.evidence)
+        if not self.is_paired and given != (None, None, None):
             raise ContractError(
-                "a study plan and an unblinding record belong to the paired rung only"
+                "a study plan, an unblinding record and study evidence belong to the "
+                "paired rung only"
             )
 
     @property
@@ -189,42 +210,22 @@ def _listed(identifiers: Iterable[str]) -> str:
     return f"{shown} and {hidden} more" if hidden > 0 else shown
 
 
-def _repeatability(inputs: ScorecardInputs) -> Mapping[str, float]:
-    """Return the shot noise the thresholds may use.
-
-    Raises:
-        PreRegistrationError: If known noise is missing on the synthetic rung or
-            supplied on another.
-        SplitLeakError: If a record is not calibration data by its own role and
-            by the plan.
-    """
-    if inputs.is_synthetic != (inputs.known_noise is not None):
-        raise PreRegistrationError(
-            "known noise belongs to the synthetic rung and to no other; the rung is "
-            f"{inputs.evidence_rung.value}"
-        )
-    calibration_ids = set(inputs.split.calibration_ids)
+def _check_calibration_ids(
+    split: SplitPlan, calibration: tuple[OutcomeMeasurement, ...]
+) -> None:
+    """Refuse a record that is not calibration data by its role and by the split."""
+    declared = split.mode is SplitMode.DECLARED_BY_DESIGN
+    calibration_ids = set(split.calibration_ids)
     foreign = [
         item.measurement_id
-        for item in inputs.calibration
+        for item in calibration
         if item.split_role is not SplitRole.CALIBRATION
-        or (item.cell_id if inputs.is_declared_split else item.shot_id)
-        not in calibration_ids
+        or (item.cell_id if declared else item.shot_id) not in calibration_ids
     ]
     if foreign:
         raise SplitLeakError(
             f"records outside the plan's calibration set: {_listed(foreign)}"
         )
-    if inputs.known_noise is not None:
-        return inputs.known_noise
-    if inputs.plan is not None:
-        rules = inputs.preregistration.paired_study
-        return repeat_block_repeatability(
-            inputs.calibration,
-            inputs.plan.reference_shaft_id,
-            rules.min_repeat_blocks,
-        )
-    return calibration_repeatability(inputs.calibration)
 
 
 def resolve_protocol(inputs: ScorecardInputs) -> ScoringProtocol:
@@ -239,14 +240,61 @@ def resolve_protocol(inputs: ScorecardInputs) -> ScoringProtocol:
         SplitLeakError: If a calibration record is not calibration data.
         ContractError: If the rules cannot be resolved.
     """
-    rules = inputs.preregistration
-    rules.verify_pin()
-    return rules.resolve(
+    if inputs.is_synthetic != (inputs.known_noise is not None):
+        raise PreRegistrationError(
+            "known noise belongs to the synthetic rung and to no other; the rung is "
+            f"{inputs.evidence_rung.value}"
+        )
+    return resolve_rules(
+        inputs.preregistration,
         inputs.evidence_rung,
-        inputs.split.split_digest,
-        _repeatability(inputs),
-        smallest_reference_count=smallest_reference_count(inputs.calibration)
-        if inputs.calibration
+        inputs.split,
+        inputs.calibration,
+        plan=inputs.plan,
+        known_noise=inputs.known_noise,
+    )
+
+
+def resolve_rules(
+    rules: PreRegistration,
+    evidence_rung: EvidenceRung,
+    split: SplitPlan,
+    calibration: tuple[OutcomeMeasurement, ...],
+    *,
+    plan: StudyPlan | None = None,
+    known_noise: Mapping[str, float] | None = None,
+) -> ScoringProtocol:
+    """Resolve pre-registered rules with the shot noise of calibration records.
+
+    Args:
+        rules: Pre-registration; its pin must verify.
+        evidence_rung: Rung to resolve.
+        split: Plan that says which records are calibration data.
+        calibration: Calibration records.
+        plan: Study plan of a paired study, whose repeat blocks give the noise.
+        known_noise: Noise of a generated study, instead of an estimate.
+
+    Raises:
+        PreRegistrationError: If the sign-off block is invalid or a repeatability
+            is missing.
+        SplitLeakError: If a calibration record is not calibration data.
+        ContractError: If the rules cannot be resolved.
+    """
+    rules.verify_pin()
+    _check_calibration_ids(split, calibration)
+    if known_noise is not None:
+        noise = known_noise
+    elif plan is not None:
+        blocks = rules.paired_study.min_repeat_blocks
+        noise = repeat_block_repeatability(calibration, plan.reference_shaft_id, blocks)
+    else:
+        noise = calibration_repeatability(calibration)
+    return rules.resolve(
+        evidence_rung,
+        split.split_digest,
+        noise,
+        smallest_reference_count=smallest_reference_count(calibration)
+        if calibration
         else None,
     )
 
@@ -263,11 +311,19 @@ def data_digest(inputs: ScorecardInputs) -> str:
 
 
 def open_prerequisites(inputs: ScorecardInputs) -> tuple[str, ...]:
-    """Return the unresolved audit findings on the plant's declared path."""
-    required = inputs.plant.required_prerequisites
-    found = blockers_for(required, inputs.prerequisites)
-    if inputs.prerequisites is not None and not inputs.is_synthetic:
-        found = (*found, *blockers_for(required))
+    """Return the unresolved audit findings on the plant's path.
+
+    On a measured rung the committed ledger names the findings of the plant id,
+    whatever the plant object declares, and on the paired rung it must know the id.
+    """
+    plant = inputs.plant
+    declared = tuple(plant.required_prerequisites)
+    found = blockers_for(declared, inputs.prerequisites)
+    if inputs.is_paired:
+        found = (*found, *plant_blockers(plant.plant_id, declared))
+    elif not inputs.is_synthetic:
+        known = load_plant_findings().get(plant.plant_id, ())
+        found = (*found, *blockers_for((*declared, *known)))
     return tuple(dict.fromkeys(found))
 
 
@@ -312,6 +368,7 @@ def scoring_problems(
         *_provenance_problems(inputs),
         *_unit_problems(inputs, protocol),
         *_study_problems(inputs),
+        *_evidence_problems(inputs, protocol),
     )
 
 
@@ -362,10 +419,12 @@ def _provenance_problems(inputs: ScorecardInputs) -> list[str]:
         for name, dataset in records
         if is_synthetic_dataset(dataset) is not inputs.is_synthetic
     ]
-    if not wrong:
-        return []
     kind = "measured data" if inputs.is_synthetic else "synthetic data"
-    return [f"{kind} on the {inputs.evidence_rung.value} rung: {_listed(wrong)}"]
+    found = {kind: wrong}
+    if inputs.is_paired:
+        found["open data"] = [n for n, dataset in records if is_open_dataset(dataset)]
+    rung = inputs.evidence_rung.value
+    return [f"{k} on the {rung} rung: {_listed(v)}" for k, v in found.items() if v]
 
 
 def _unit_problems(inputs: ScorecardInputs, protocol: ScoringProtocol) -> list[str]:
@@ -502,3 +561,25 @@ def _study_problems(inputs: ScorecardInputs) -> list[str]:
     if repeated:
         problems.append(f"planned targets scored twice: {_listed(repeated)}")
     return problems
+
+
+def _evidence_problems(inputs: ScorecardInputs, protocol: ScoringProtocol) -> list[str]:
+    """Check a paired study against its own sealed records and log."""
+    evidence, unblinding, plan = inputs.evidence, inputs.unblinding, inputs.plan
+    if evidence is None or unblinding is None or plan is None:
+        return []
+    study = evidence.study
+    stated = {
+        "study plan": (plan.body_digest(), study.plan.body_digest()),
+        "pre-registration": (
+            inputs.preregistration.body_digest(),
+            study.preregistration.body_digest(),
+        ),
+        "plant": (plant_identity(inputs.plant), plant_identity(study.plant)),
+    }
+    other = [name for name, (given, sealed) in stated.items() if given != sealed]
+    if other:
+        return [f"the study evidence has another {', '.join(other)}"]
+    return evidence_problems(
+        evidence, unblinding, inputs.units, inputs.calibration, protocol
+    )

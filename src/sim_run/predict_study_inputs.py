@@ -11,8 +11,8 @@ record, or a JSON list or object of such documents:
   for example one per session, because one file is limited in size;
 * conditions: the plant's condition parameters by shaft id;
 * fit settings: ``initial_guess`` and ``bounds`` of ``CalibrationSettings``;
-* seal directory: see :data:`SEAL_FILE`, :data:`RECEIPTS_FILE` and
-  :data:`PLANT_FILE`.
+* seal directory: see :data:`SEAL_FILE`, :data:`RECEIPTS_FILE`,
+  :data:`PLANT_FILE` and :data:`SETUP_FILE`.
 
 The package is imported inside the functions so that building the parser stays
 cheap.
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from src.sim_run.predict_preregistration_command import read_document
 
@@ -48,6 +48,9 @@ __all__ = [
     "PLANT_FILE",
     "RECEIPTS_FILE",
     "SEAL_FILE",
+    "SETUP_FILE",
+    "SealDirectory",
+    "StudySetup",
     "read_bench_records",
     "read_conditions",
     "read_data_manifest",
@@ -56,6 +59,8 @@ __all__ = [
     "read_preregistration",
     "read_records",
     "read_seal",
+    "check_samples",
+    "setup_document",
 ]
 
 #: ``SealedPredictions`` document.
@@ -65,7 +70,30 @@ RECEIPTS_FILE: Final = "prediction-receipts.json"
 #: ``plant``, ``club`` and ``flight_model`` the receipts were made with. A wrong
 #: value cannot pass: every receipt names its plant and version.
 PLANT_FILE: Final = "study-plant.json"
+#: As for ``predict run``.
+_MAX_SAMPLES: Final = 100_000
 _PLANT_KEYS: Final = ("plant", "club", "flight_model")
+#: ``conditions``, ``fit_settings`` and ``samples`` the receipts were made with.
+#: The seal pins their digests, so ``score`` refuses an edited file.
+SETUP_FILE: Final = "study-setup.json"
+_SETUP_KEYS: Final = ("conditions", "fit_settings", "samples")
+
+
+class StudySetup(NamedTuple):
+    """How the predictions are made, besides the plan and the plant."""
+
+    conditions: dict[str, dict[str, float]]
+    settings: CalibrationSettings
+    samples: int
+
+
+class SealDirectory(NamedTuple):
+    """Content of a seal directory."""
+
+    manifest: SealedPredictions
+    receipts: tuple[PredictionReceipt, ...]
+    plant: dict[str, str]
+    setup: StudySetup
 
 
 def _object(path: Path, keys: Sequence[str] | None = None) -> dict[str, Any]:
@@ -123,19 +151,14 @@ def read_data_manifest(path: Path) -> StudyDataManifest:
     """Read the data manifest written at collection time.
 
     Raises:
-        PredictionValidationError: If the file is not a data manifest, or an
-            export name is not a file name.
+        PredictionValidationError: If the file is not a data manifest.
         OSError: If it cannot be read.
     """
-    from src.shared.python.prediction_validation.errors import ContractError
     from src.shared.python.prediction_validation.study_records import (
         StudyDataManifest,
     )
 
-    manifest = StudyDataManifest.from_dict(_object(path))
-    if any("\0" in export.name for export in manifest.exports):
-        raise ContractError(f"{path}: an export name holds a null character")
-    return manifest
+    return StudyDataManifest.from_dict(_object(path))
 
 
 def read_records(paths: Sequence[Path]) -> StudyRecords:
@@ -204,9 +227,14 @@ def read_conditions(path: Path) -> dict[str, dict[str, float]]:
         PredictionValidationError: If the file is not that.
         OSError: If it cannot be read.
     """
+    return _conditions(path, _object(path))
+
+
+def _conditions(path: Path, document: object) -> dict[str, dict[str, float]]:
     from src.shared.python.prediction_validation.errors import ContractError
 
-    document = _object(path)
+    if not isinstance(document, dict):
+        raise ContractError(f"{path}: conditions must be an object")
     for shaft, condition in document.items():
         if not isinstance(condition, dict) or not all(map(_number, condition.values())):
             raise ContractError(f"{path}: {shaft!r} must map names to numbers")
@@ -223,12 +251,19 @@ def read_fit_settings(path: Path) -> CalibrationSettings:
         PredictionValidationError: If the file is not that.
         OSError: If it cannot be read.
     """
+    return _fit_settings(path, _object(path))
+
+
+def _fit_settings(path: Path, document: object) -> CalibrationSettings:
     from src.shared.python.prediction_validation.calibration import (
         CalibrationSettings,
     )
     from src.shared.python.prediction_validation.errors import ContractError
 
-    document = _object(path, ("initial_guess", "bounds"))
+    if not isinstance(document, dict) or set(document) != {"initial_guess", "bounds"}:
+        raise ContractError(
+            f"{path} must hold exactly the keys ['initial_guess', 'bounds']"
+        )
     guess, bounds = document["initial_guess"], document["bounds"]
     if not isinstance(guess, dict) or not all(map(_number, guess.values())):
         raise ContractError(f"{path}: initial_guess must map names to numbers")
@@ -243,10 +278,48 @@ def read_fit_settings(path: Path) -> CalibrationSettings:
     )
 
 
-def read_seal(
-    directory: Path,
-) -> tuple[SealedPredictions, tuple[PredictionReceipt, ...], dict[str, str]]:
-    """Read the manifest, receipts and plant names of a seal directory.
+def setup_document(setup: StudySetup) -> dict[str, Any]:
+    """Return the document of :data:`SETUP_FILE`."""
+    settings = setup.settings
+    return {
+        "conditions": setup.conditions,
+        "fit_settings": {
+            "initial_guess": dict(settings.initial_guess),
+            "bounds": {name: list(pair) for name, pair in settings.bounds.items()},
+        },
+        "samples": setup.samples,
+    }
+
+
+def _read_setup(path: Path) -> StudySetup:
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    document = _object(path, _SETUP_KEYS)
+    samples = document["samples"]
+    if not isinstance(samples, int) or isinstance(samples, bool):
+        raise ContractError(f"{path}: samples must be a whole number")
+    return StudySetup(
+        _conditions(path, document["conditions"]),
+        _fit_settings(path, document["fit_settings"]),
+        check_samples(samples),
+    )
+
+
+def check_samples(samples: int) -> int:
+    """Return ``samples`` unless a prediction with so many would not end.
+
+    Raises:
+        ContractError: If it is above the limit.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    if samples > _MAX_SAMPLES:
+        raise ContractError(f"samples must be at most {_MAX_SAMPLES}")
+    return samples
+
+
+def read_seal(directory: Path) -> SealDirectory:
+    """Read the seal, the receipts and what they were made with.
 
     Whether they belong to each other and to the study is for
     ``score_study`` to decide.
@@ -269,4 +342,5 @@ def read_seal(
     plant = _object(directory / PLANT_FILE, _PLANT_KEYS)
     if not all(isinstance(value, str) for value in plant.values()):
         raise ContractError(f"{PLANT_FILE} must hold text values")
-    return manifest, receipts, plant
+    setup = _read_setup(directory / SETUP_FILE)
+    return SealDirectory(manifest, receipts, plant, setup)

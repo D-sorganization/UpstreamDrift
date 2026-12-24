@@ -7,12 +7,13 @@ import re
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation.report import (
     render_scorecard_json,
     render_scorecard_markdown,
 )
 from src.shared.python.prediction_validation.scorecard import Scorecard
+
+from tests.unit.prediction_validation.paired_study_fixtures import paired_card
 from tests.unit.prediction_validation.scoring_fixtures import (
     card,
     registration,
@@ -45,7 +46,9 @@ def test_passed_report() -> None:
     assert "| Interval Sharpness | at most 3 times |" in text
     assert ", 95% interval " in text
     assert "| Datasets | fixture_study |" in text
-    assert "eligible for the tier **validated**" in text
+    assert "stays **experimental**" in text
+    promoting = render_scorecard_markdown(paired_card())
+    assert "eligible for the tier **validated**" in promoting
     assert "Synthetic data" not in text
     assert "FAIL" not in text
 

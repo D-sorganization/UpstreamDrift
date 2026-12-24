@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from src.shared.python.prediction_validation.errors import (
     ContractError,
     PredictionValidationError,
@@ -20,20 +19,27 @@ from src.shared.python.prediction_validation.manufactured_plant import (
     ManufacturedPlant,
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
-from src.shared.python.prediction_validation.schema_validation import load_schema
+from src.shared.python.prediction_validation.schema_validation import (
+    load_schema,
+    validate_document,
+)
 from src.shared.python.prediction_validation.study_records import (
+    OPEN_DATASET_IDS,
     STUDY_DATA_SCHEMA_NAME,
     RawExport,
+    RelocatedVisit,
     ShotExclusion,
     StudyDataManifest,
     StudyRecords,
     check_study_records,
+    is_open_dataset,
     verify_raw_exports,
 )
 from src.shared.python.prediction_validation.vocabulary import (
     SYNTHETIC_DATASET_ID,
     SplitRole,
 )
+
 from tests.unit.prediction_validation.paired_study_fixtures import (
     EXPORT,
     EXPORT_SHA,
@@ -87,7 +93,6 @@ def test_a_complete_set_gives_every_visit() -> None:
     visits = check(HELD_OUT)
     assert len(visits) == N_BLOCKS * 3 * len(QUANTITIES)
     assert {len(visit.values) for visit in visits.values()} == {SHOTS + SPARE}
-    assert not any(visit.is_ambiguous for visit in visits.values())
 
 
 def test_missing_shots_are_listed() -> None:
@@ -157,6 +162,9 @@ def test_exclusions_must_be_registered_and_planned() -> None:
         ({"condition_id": "short"}, "not the planned ones"),
         ({"source_sha256": "ab" * 32}, "raw export"),
         ({"split_role": "calibration"}, "not held_out data"),
+        # Review R3, finding 4: these used to exclude the pair silently.
+        ({"epoch_id": "epoch-2"}, "not measured in epoch"),
+        ({"instrument_id": "radar"}, "not measured in epoch"),
     ],
 )
 def test_records_that_contradict_the_plan_are_refused(
@@ -225,3 +233,102 @@ def test_the_data_manifest_round_trips_through_its_schema() -> None:
     for name, value in (("note", "x"), ("exports", [])):
         with pytest.raises(ContractError):
             StudyDataManifest.from_dict(document | {name: value})
+
+
+def test_a_repeated_shot_has_to_be_declared() -> None:
+    twice = replace(HELD_OUT, measurements=(*HELD_OUT.measurements, FIRST))
+    with pytest.raises(ContractError, match="does not name as ambiguous"):
+        check(twice)
+    check(twice, manifest(ambiguous_shots=(FIRST.shot_id,)))
+
+
+def test_a_relocated_visit_has_to_be_declared_and_to_match() -> None:
+    visit = RelocatedVisit(FIRST.block_id, FIRST.condition_id, "epoch-2", "monitor")
+    data = manifest(relocated_visits=(visit,))
+    moved = tuple(
+        replace(m, epoch_id="epoch-2")
+        if (m.block_id, m.condition_id) == (visit.block_id, visit.shaft_id)
+        else m
+        for m in HELD_OUT.measurements
+    )
+    check(replace(HELD_OUT, measurements=moved), data)
+    with pytest.raises(ContractError, match="not measured in epoch"):
+        check(HELD_OUT, data)
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"ambiguous_shots": ("nowhere/0",)}, "outside a scored block"),
+        ({"ambiguous_shots": ("cal-G1-0/ref/001",)}, "outside a scored block"),
+        (
+            {"relocated_visits": (RelocatedVisit("b", "ref", "e", "i"),)},
+            "not a planned scored visit",
+        ),
+        (
+            {"relocated_visits": (RelocatedVisit("cal-G1-0", "ref", "e", "i"),)},
+            "not a planned scored visit",
+        ),
+        (
+            {
+                "relocated_visits": (
+                    RelocatedVisit("scored-G1-0", "ref", "epoch-1", "monitor"),
+                )
+            },
+            "in its planned epoch",
+        ),
+    ],
+)
+def test_a_declared_deviation_must_be_one(changes: dict[str, Any], reason: str) -> None:
+    with pytest.raises(ContractError, match=reason):
+        check(HELD_OUT, manifest(**changes))
+
+
+def test_deviations_are_unique_and_optional_in_documents() -> None:
+    visit = RelocatedVisit(FIRST.block_id, "long", "epoch-2", "monitor")
+    with pytest.raises(ContractError, match="relocated twice"):
+        manifest(relocated_visits=(visit, visit))
+    with pytest.raises(ContractError, match="repeats"):
+        manifest(ambiguous_shots=("a", "a"))
+    data = manifest(relocated_visits=(visit,), ambiguous_shots=("a",))
+    assert StudyDataManifest.from_dict(json.loads(json.dumps(data.to_dict()))) == data
+    older = manifest().to_dict()
+    del older["relocated_visits"], older["ambiguous_shots"]
+    assert StudyDataManifest.from_dict(older) == manifest()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "multisense_golf",
+        "multisense_golf:content",
+        " MultiSense-Golf ",
+        "multisense golf",
+    ],
+)
+def test_open_data_is_not_a_paired_study(name: str) -> None:
+    assert is_open_dataset(name)
+    with pytest.raises(ScoringRefusedError, match="open data is not evidence"):
+        with_first(dataset_id=name).require_measured()
+
+
+def test_the_open_dataset_ids_are_the_registered_ones() -> None:
+    owner = pytest.importorskip("src.tools.launch_monitor_model.multisense_golf")
+    assert {owner.MULTISENSE_GOLF_DATASET_ID} == OPEN_DATASET_IDS
+    assert not is_open_dataset("my-study-2027")
+
+
+@pytest.mark.parametrize("name", ["a\0.csv", "a\n.csv", "\x7f"])
+def test_an_export_name_with_a_control_character_is_refused(name: str) -> None:
+    with pytest.raises(ContractError, match="control character"):
+        RawExport(name, EXPORT_SHA)
+    document = json.loads(json.dumps(manifest().to_dict()))
+    document["exports"][0]["name"] = name
+    with pytest.raises(ContractError):
+        validate_document(STUDY_DATA_SCHEMA_NAME, document)
+
+
+def test_an_export_name_the_file_system_cannot_hold_is_refused(tmp_path: Path) -> None:
+    data = manifest(exports=(RawExport("a\ud800.csv", EXPORT_SHA),))
+    with pytest.raises(ScoringRefusedError, match="cannot read export"):
+        verify_raw_exports(data, tmp_path)

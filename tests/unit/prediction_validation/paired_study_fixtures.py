@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from src.shared.python.prediction_validation.bench_record import ShaftBenchRecord
 from src.shared.python.prediction_validation.calibration import CalibrationSettings
 from src.shared.python.prediction_validation.manufactured_plant import (
@@ -27,6 +27,7 @@ from src.shared.python.prediction_validation.manufactured_plant import (
 )
 from src.shared.python.prediction_validation.measurement import OutcomeMeasurement
 from src.shared.python.prediction_validation.paired_study import (
+    DEFAULT_SAMPLES,
     PairedStudyInputs,
     SealingResult,
     StudyResult,
@@ -35,6 +36,11 @@ from src.shared.python.prediction_validation.paired_study import (
 )
 from src.shared.python.prediction_validation.plant import PredictionPlant
 from src.shared.python.prediction_validation.preregistration import PreRegistration
+from src.shared.python.prediction_validation.scorecard import (
+    Scorecard,
+    ScorecardInputs,
+    build_scorecard,
+)
 from src.shared.python.prediction_validation.study_plan import (
     ShaftPlan,
     StudyPlan,
@@ -42,6 +48,7 @@ from src.shared.python.prediction_validation.study_plan import (
 )
 from src.shared.python.prediction_validation.study_records import (
     RawExport,
+    RelocatedVisit,
     ShotExclusion,
     StudyDataManifest,
     StudyRecords,
@@ -50,6 +57,7 @@ from src.shared.python.prediction_validation.vocabulary import (
     SCORED_QUANTITIES,
     SplitRole,
 )
+
 from tests.unit.prediction_validation.scoring_fixtures import registration
 from tests.unit.prediction_validation.study_fixtures import plan_document, sign_plan
 from tests.unit.prediction_validation.test_bench_record import document as bench
@@ -108,6 +116,13 @@ SETTINGS = CalibrationSettings(
         )
     ),
 )
+
+
+class FourQuantityPlant(ManufacturedPlant):
+    """Manufactured plant that predicts the registered quantities and no carry."""
+
+    plant_version = "four-quantities"
+    outcome_quantities = QUANTITIES
 
 
 def forged_bench(shaft: str) -> ShaftBenchRecord:
@@ -244,7 +259,6 @@ class ForgedStudy:
     held_out: StudyRecords
     directory: Path
     bench: Sequence[ShaftBenchRecord] = BENCH
-    conditions: Mapping[str, Mapping[str, float]] | None = None
     loads: int = 0
 
     def load(self) -> StudyRecords:
@@ -253,12 +267,13 @@ class ForgedStudy:
         return self.held_out
 
     def seal(self, **changes: Any) -> SealingResult:
-        """Seal the predictions; ``changes`` replace arguments."""
+        """Seal the predictions; ``changes`` replace arguments or shared inputs."""
+        shared = {"conditions", "settings", "n_samples"} & set(changes)
+        if shared:
+            self.change(**{name: changes.pop(name) for name in shared})
         arguments: dict[str, Any] = {
             "study": self.inputs,
             "bench_records": self.bench,
-            "conditions": self.conditions or CONDITIONS,
-            "settings": SETTINGS,
             "directory": self.directory,
         }
         return seal_predictions(**(arguments | changes))
@@ -288,6 +303,8 @@ def forged_study(
     document: PreRegistration | None = None,
     plan: StudyPlan | None = None,
     exclusions: Sequence[ShotExclusion] = (),
+    relocated_visits: Sequence[RelocatedVisit] = (),
+    ambiguous_shots: Sequence[str] = (),
     true_conditions: Mapping[str, Mapping[str, float]] = CONDITIONS,
     dataset_id: str = FORGED_DATASET,
 ) -> ForgedStudy:
@@ -303,6 +320,8 @@ def forged_study(
         plan_digest=plan.body_digest(),
         exports=(RawExport("monitor.csv", EXPORT_SHA),),
         exclusions=tuple(exclusions),
+        relocated_visits=tuple(relocated_visits),
+        ambiguous_shots=tuple(ambiguous_shots),
     )
     inputs = PairedStudyInputs(
         plan=plan,
@@ -310,5 +329,32 @@ def forged_study(
         plant=ManufacturedPlant() if model is None else model,
         data_manifest=manifest,
         calibration=calibration,
+        conditions=CONDITIONS,
+        settings=SETTINGS,
+        n_samples=DEFAULT_SAMPLES,
     )
     return ForgedStudy(inputs, held_out, directory)
+
+
+_KEPT: list[tempfile.TemporaryDirectory[str]] = []
+
+
+@functools.cache
+def forged_and_scored() -> tuple[ForgedStudy, SealingResult, StudyResult]:
+    """Return one forged study with its real seal and its real log on disk."""
+    _KEPT.append(tempfile.TemporaryDirectory(prefix="forged-study-"))
+    study = forged_study(
+        Path(_KEPT[-1].name), truth=ManufacturedPlant(), model=FourQuantityPlant()
+    )
+    sealed = study.seal()
+    return study, sealed, study.score(sealed)
+
+
+def paired_inputs(**changes: Any) -> ScorecardInputs:
+    """Return the inputs of :func:`forged_and_scored` with ``changes`` applied."""
+    return replace(forged_and_scored()[2].scorecard_inputs, **changes)
+
+
+def paired_card(**changes: Any) -> Scorecard:
+    """Return the scorecard of :func:`paired_inputs`."""
+    return build_scorecard(paired_inputs(**changes))
