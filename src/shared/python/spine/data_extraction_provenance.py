@@ -116,7 +116,10 @@ _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 # A spaced digit run with
 # a letter run attached ("table 2tennis") is likewise a compound, while
 # a digit identifier with at most a single-letter panel suffix
-# ("Table 2", "Table 2a") stays an anchor.
+# ("Table 2", "Table 2a") stays an anchor. A separator run between that
+# digit run (and its optional panel letter) and a following letter run is
+# the same compound ("table 2-tennis", "table 2 - tennis"); a comma or a
+# space still separates ("Table 2, p. 4", "Table 2 (full text), p. 4").
 _COMPOUND_TAIL_RE = (
     r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
     r"|[^\w\s]*[-‐-―\u2212][^\w\s]*\s+"
@@ -130,6 +133,8 @@ _COMPOUND_TAIL_RE = (
     r"|[^\w\s,]+\s+(?!p{1,2}\.\s*\d|pages?\s+\d)"
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
     r"|\s+\d+[^\W\d_]{2,}"
+    r"|\s+\d+[^\W\d_]?(?:[^\w\s,]|_)+\s*[^\W\d_]{2,}"
+    r"|\s+\d+[^\W\d_]?\s+[-‐-―\u2212][^\w\s,]*\s*[^\W\d_]{2,}"
 )
 _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|figure|supplemental\s+table|supplement)"
