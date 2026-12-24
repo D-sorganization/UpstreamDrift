@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from contextlib import suppress
 import re
 import subprocess
@@ -87,6 +88,7 @@ class Finding:
 
 
 def expected_title(value: str) -> str:
+    """Return ``value`` rewritten in the repository title-case convention."""
     spans = [(item.start(), item.end()) for item in PROTECTED.finditer(value)]
     words = [
         item
@@ -137,6 +139,7 @@ def _finding(path: Path, line: int, kind: str, value: str) -> Finding | None:
 
 
 def findings_for_text(path: Path, text: str) -> list[Finding]:
+    """Return title-case findings for Markdown, Quarto, or LaTeX ``text``."""
     findings: list[Finding] = []
     if path.suffix.lower() == ".tex":
         for number, line in enumerate(text.splitlines(), 1):
@@ -176,6 +179,7 @@ def findings_for_text(path: Path, text: str) -> list[Finding]:
 
 
 def findings_for_docx(path: Path, shown: Path) -> list[Finding]:
+    """Return title-case findings for title, heading, or caption paragraphs in a Word file."""
     try:
         with ZipFile(path) as archive:
             root = ElementTree.fromstring(archive.read("word/document.xml"))  # nosec B314
@@ -198,6 +202,7 @@ def findings_for_docx(path: Path, shown: Path) -> list[Finding]:
 
 
 def findings_for_pdf(path: Path, shown: Path) -> list[Finding]:
+    """Return title-case findings for a PDF metadata title and outline titles."""
     try:
         from pypdf import PdfReader
         from pypdf.errors import PyPdfError
@@ -212,7 +217,7 @@ def findings_for_pdf(path: Path, shown: Path) -> list[Finding]:
     if title and (finding := _finding(shown, 0, "PDF metadata title", str(title))):
         findings.append(finding)
 
-    def walk(items: list[object]) -> None:
+    def walk(items: Sequence[object]) -> None:
         for item in items:
             if isinstance(item, list):
                 walk(item)
@@ -227,6 +232,7 @@ def findings_for_pdf(path: Path, shown: Path) -> list[Finding]:
 
 
 def tracked_paths(root: Path) -> list[Path]:
+    """Return governed document paths tracked by Git under ``root``."""
     result = subprocess.run(
         ["git", "ls-files"],
         cwd=root,
@@ -306,6 +312,7 @@ def changed_lines_for_path(
 
 
 def findings_for_path(path: Path, root: Path) -> list[Finding]:
+    """Return title-case findings for one governed document path."""
     shown = path.relative_to(root)
     if path.suffix.lower() == ".docx":
         return findings_for_docx(path, shown)
@@ -315,6 +322,7 @@ def findings_for_path(path: Path, root: Path) -> list[Finding]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the title-case gate and return 1 when any violation is found."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", type=Path)
     parser.add_argument("--root", type=Path, default=Path.cwd())

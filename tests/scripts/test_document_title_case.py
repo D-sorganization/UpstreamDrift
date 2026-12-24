@@ -16,6 +16,23 @@ from scripts.check_document_title_case import (
 pytestmark = pytest.mark.unit
 
 
+def test_public_functions_carry_docstrings() -> None:
+    # The code-quality gate requires a docstring on every public function in
+    # this script; PR #17199's title-case fix turned it red by omission.
+    import inspect
+
+    import scripts.check_document_title_case as gate
+
+    missing = [
+        name
+        for name, func in inspect.getmembers(gate, inspect.isfunction)
+        if func.__module__ == gate.__name__
+        and not name.startswith("_")
+        and not (func.__doc__ or "").strip()
+    ]
+    assert missing == []
+
+
 def test_expected_title_preserves_minor_words_and_technical_tokens() -> None:
     assert (
         expected_title("agreement with the literature")
