@@ -57,7 +57,10 @@ def _skew(v: Array) -> Array:
 
 
 def _rot(rotvec: ArrayLike) -> Array:
-    return np.asarray(Rotation.from_rotvec(rotvec).as_matrix(), dtype=np.float64)
+    return np.asarray(
+        Rotation.from_rotvec(np.asarray(rotvec, dtype=np.float64)).as_matrix(),
+        dtype=np.float64,
+    )
 
 
 def _vector(value: ArrayLike, name: str) -> Array:
