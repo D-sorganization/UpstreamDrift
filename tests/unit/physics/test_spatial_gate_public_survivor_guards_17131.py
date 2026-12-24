@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import math
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -88,29 +88,40 @@ def _honest_receipt() -> SpatialRigorReceiptV1:
 def _resealed(**overrides: Any) -> SpatialRigorReceiptV1:
     """Seal a forged receipt with its true recomputed digest (no fallback).
 
-    The stored digest is asserted equal to an independently recomputed
-    SHA-256 of the forged canonical payload, so only verdict
-    recomputation (not digest mismatch) can refuse it.
+    The forged payload must serialize, so a digest mismatch can never be
+    the reason the verifier refuses it.
     """
-    honest = _honest_receipt()
-    draft = replace(honest, receipt_sha256="", **overrides)
-    try:
-        digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
-    except (KeyError, TypeError, ValueError):
-        # Wrong-shaped audits / non-JSON holds cannot serialize into a
-        # payload at all, so no true reseal exists; reuse the honest
-        # receipt's real digest. Refusal must then come from verdict
-        # recomputation inside the verifier, never from digest mismatch.
-        return replace(draft, receipt_sha256=honest.receipt_sha256)
-    _check(
-        len(digest) == 64 and digest != "0" * 64 and digest != "",
-        "reseal did not produce a real digest",
-    )
-    _check(
-        digest == hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest(),
-        "resealed digest is not the payload digest",
-    )
+    draft = replace(_honest_receipt(), receipt_sha256="", **overrides)
+    digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
     return replace(draft, receipt_sha256=digest)
+
+
+@dataclass(frozen=True)
+class _LookalikeInertiaAudit:
+    """Same fields as ``SpatialInertiaAudit`` but not an instance of it."""
+
+    link_name: str
+    mass_kg: float
+    principal_moments_kgm2: tuple[float, float, float]
+    triangle_margin_kgm2: float
+    passed: bool
+
+
+@dataclass(frozen=True)
+class _LookalikeExtentAudit:
+    """Same fields as ``ExtentParityAudit`` but not an instance of it."""
+
+    asset_relpath: str
+    geom_kind: str
+    status: str
+    max_abs_err_m: float
+
+
+class _StripInt(int):
+    """Non-string hold that serializes and passes the non-blank check."""
+
+    def strip(self) -> str:
+        return "hold"
 
 
 def _fake_inertia() -> SimpleNamespace:
@@ -228,38 +239,31 @@ def test_builder_refuses_bad_principal_moment_inside_real_audit(
 # --- Audit isinstance: verifier recomputes and refuses -----------------------
 
 
-def test_resealed_swapped_inertia_audit_verifies_false() -> None:
-    """Extent audit in the inertia slot, correctly resealed, is refused."""
-    forged = _resealed(
-        inertia_audits=(_verified_extent(),),
-        epic_ready_to_close=True,
+def test_resealed_lookalike_inertia_audit_verifies_false() -> None:
+    """Only the inertia ``isinstance`` guard can refuse this forgery."""
+    lookalike = _LookalikeInertiaAudit(**asdict(_verified_inertia()))
+    forged = _resealed(inertia_audits=(lookalike,))
+    _check(
+        forged.receipt_sha256 == _honest_receipt().receipt_sha256,
+        "lookalike payload differs from the honest payload",
     )
     _check(
         verify_spatial_receipt_digest(forged) is False,
-        "resealed swapped-inertia receipt verified",
+        "resealed lookalike-inertia receipt verified",
     )
 
 
-def test_resealed_swapped_extent_audit_verifies_false() -> None:
-    """Inertia audit in the extent slot, correctly resealed, is refused."""
-    forged = _resealed(
-        extent_audits=(_verified_inertia(),),
-        epic_ready_to_close=True,
+def test_resealed_lookalike_extent_audit_verifies_false() -> None:
+    """Only the extent ``isinstance`` guard can refuse this forgery."""
+    lookalike = _LookalikeExtentAudit(**asdict(_verified_extent()))
+    forged = _resealed(extent_audits=(lookalike,))
+    _check(
+        forged.receipt_sha256 == _honest_receipt().receipt_sha256,
+        "lookalike payload differs from the honest payload",
     )
     _check(
         verify_spatial_receipt_digest(forged) is False,
-        "resealed swapped-extent receipt verified",
-    )
-
-
-def test_resealed_non_audit_object_verifies_false() -> None:
-    forged = _resealed(
-        inertia_audits=(None,),
-        epic_ready_to_close=True,
-    )
-    _check(
-        verify_spatial_receipt_digest(forged) is False,
-        "resealed None-audit receipt verified",
+        "resealed lookalike-extent receipt verified",
     )
 
 
@@ -283,21 +287,15 @@ def test_builder_refuses_non_string_active_holds(bad_holds: tuple[Any, ...]) -> 
         )
 
 
-@pytest.mark.parametrize(
-    "bad_holds",
-    [(123,), (None,), (True,), (b"hold-1",)],
-    ids=["int", "none", "bool", "bytes"],
-)
-def test_resealed_non_string_hold_receipt_verifies_false(
-    bad_holds: tuple[Any, ...],
-) -> None:
+def test_resealed_non_string_hold_receipt_verifies_false() -> None:
+    """Only the hold ``isinstance`` guard can refuse this forgery."""
     forged = _resealed(
-        active_holds=bad_holds,
+        active_holds=(_StripInt(7),),
         epic_ready_to_close=False,
     )
     _check(
         verify_spatial_receipt_digest(forged) is False,
-        f"resealed non-string hold receipt verified: {bad_holds!r}",
+        "resealed non-string hold receipt verified",
     )
 
 
@@ -371,7 +369,7 @@ def test_nz_normalizes_negative_zero_principal_moment(index: int) -> None:
 def test_nz_negative_zero_never_leaks_into_canonical_json() -> None:
     receipt = _direct_receipt(-0.0, (-0.0, -0.0, 0.02))
     _check(
-        '"-0.0"' not in receipt.to_canonical_json(),
+        "-0.0" not in receipt.to_canonical_json(),
         "signed zero leaked into canonical JSON",
     )
     neg_digest = hashlib.sha256(receipt.to_canonical_json().encode("utf-8")).hexdigest()
