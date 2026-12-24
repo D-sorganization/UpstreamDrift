@@ -340,11 +340,11 @@ export function Scene3D({
           </button>
         </div>
 
-        {!replay && (
-        /* Transform Gizmo Controls */
+        {/* Transform Gizmo Controls */}
         <div className="flex items-center gap-1">
           <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
           <button
+            disabled={!!replay}
             onClick={() => setTransformMode('translate')}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               transformMode === 'translate' ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
@@ -353,6 +353,7 @@ export function Scene3D({
             Translate
           </button>
           <button
+            disabled={!!replay}
             onClick={() => setTransformMode('rotate')}
             className={`px-2 py-1 text-xs rounded transition-colors ${
               transformMode === 'rotate' ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'
@@ -371,7 +372,7 @@ export function Scene3D({
               Clear
             </button>
           )}
-        </div>)}
+        </div>
       </div>
     </div>
   );
