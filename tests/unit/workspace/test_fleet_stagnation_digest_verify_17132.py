@@ -189,6 +189,48 @@ def test_stagnant_downgraded_to_unknown_is_detected():
     assert any("S1:issue:#1" in p and "unknown" in p for p in problems)
 
 
+def test_null_generated_at_all_unknown_is_detected():
+    forged = genuine_digest()
+    forged["generated_at"] = None
+    for row in forged["signals"]:
+        if row["signal"] == "S1":
+            row["state"] = "unknown"
+            row["age_hours"] = None
+    forged["summary"]["stagnant"] = 1  # only the S3 row remains stagnant
+    forged["summary"]["unknown"] = 3
+    problems = verify_digest(forged)
+    assert any("generated_at" in p for p in problems)
+
+
+def test_future_event_forged_to_healthy_is_detected():
+    forged = generate_digest(
+        {
+            "snapshot_clock": iso(CLOCK),
+            "claims": [
+                {
+                    "subject_id": "issue:#4",
+                    "last_progress_at": iso(CLOCK + timedelta(hours=1)),
+                }
+            ],
+        }
+    )
+    row = next(r for r in forged["signals"] if r["subject_id"] == "issue:#4")
+    assert row["state"] == "unknown" and row["age_hours"] is None
+    row["state"] = "healthy"
+    row["age_hours"] = -1.0
+    forged["summary"]["unknown"] -= 1
+    forged["summary"]["healthy"] += 1
+    problems = verify_digest(forged)
+    assert any("issue:#4" in p and "future" in p for p in problems)
+
+
+def test_bool_schema_version_is_detected():
+    forged = genuine_digest()
+    forged["schema_version"] = True  # bool is not an int version
+    problems = verify_digest(forged)
+    assert any("schema_version" in p for p in problems)
+
+
 def test_genuine_future_event_unknown_row_verifies_clean():
     digest = generate_digest(
         {

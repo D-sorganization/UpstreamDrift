@@ -599,6 +599,9 @@ def _verify_elapsed_row(row: dict, clock: datetime | None, problems: list) -> No
         problems.append(f"{label}: verdict row lacks a recomputable timestamp")
         return
     recomputed = _age_hours(clock, stamp)
+    if recomputed < 0.0:
+        problems.append(f"{label}: future event cannot carry a verdict state")
+        return
     number = _finite_number(age)
     if number is None:
         problems.append(f"{label}: age_hours must be a finite number")
@@ -620,7 +623,7 @@ def verify_digest(digest: Any) -> list:
     elapsed-signal (S1/S2/S5) verdict recomputes from ``generated_at``,
     ``last_progress_at``, and ``threshold_hours`` (relative tolerance
     1e-9), S1/S5 thresholds equal the module constants, unknown rows carry no fabricated age and no timestamp at or
-    before the clock, rows are sorted and unique, and the summary counts re-derive from the rows. A forged
+    before the clock, future events carry no verdict state, rows are sorted and unique, and the summary counts re-derive from the rows. A missing ``generated_at`` makes every verdict unverifiable and is itself a discrepancy. A forged
     record — flipped state, invented age, NaN threshold, inflated
     summary — yields discrepancy strings naming the subject instead of
     being trusted. Preconditions: ``digest`` is a dict (else
@@ -636,9 +639,16 @@ def verify_digest(digest: Any) -> list:
             f"digest must be a dict, got {type(digest).__name__}"
         )
     problems: list = []
-    if digest.get("schema_version") != SCHEMA_VERSION:
+    version = digest.get("schema_version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version != SCHEMA_VERSION
+    ):
         problems.append(f"schema_version must be {SCHEMA_VERSION}")
     clock = _parse_instant(digest.get("generated_at"))
+    if clock is None:
+        problems.append("generated_at must be an ISO-8601 zoned timestamp")
     rows = digest.get("signals")
     if not isinstance(rows, list):
         return [*problems, "signals must be a list of rows"]
