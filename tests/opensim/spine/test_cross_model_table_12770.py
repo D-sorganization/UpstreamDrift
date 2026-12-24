@@ -75,7 +75,8 @@ def test_rows_follow_pair_then_observable_then_caudal_to_cranial_order(
         ("generalized_effort", "L5_S1", "moment_y"),
         ("generalized_effort", "L5_S1", "moment_z"),
     ]
-    assert keys[3] == ("joint_reaction", "L5_S1", "ap_shear")
+    assert keys[3] == ("generalized_effort", "L4_L5", "moment_x")
+    assert keys[6] == ("joint_reaction", "L5_S1", "ap_shear")
     assert keys[-1] == ("joint_reaction", "L4_L5", "moment_z")
     compression = [
         r for r in table.rows if (r.level, r.quantity) == ("L5_S1", "compression")
@@ -95,9 +96,12 @@ def test_unmatched_levels_are_listed_with_their_reason(tmp_path: Path) -> None:
     arms = [_arm(tmp_path, "a"), _arm(tmp_path, "b", base="model-b")]
     _relabel_levels(arms[1], ["L5_S1", "T1_T2"])
     table = build_comparison_table(build_cross_model_comparison(arms))
-    assert [(u.level, u.reason) for u in table.unmatched] == [
-        ("L4_L5", "missing in variant")
-    ]
+    assert {u.level for u in table.unmatched} == {"L4_L5"}
+    assert {u.reason for u in table.unmatched} == {"missing in variant"}
+    assert {u.observable for u in table.unmatched} == {
+        "generalized_effort",
+        "joint_reaction",
+    }
     assert {r.level for r in table.rows} == {"L5_S1"}
 
 
@@ -143,7 +147,7 @@ def test_markdown_lists_unmatched_and_non_pass_arms(tmp_path: Path) -> None:
     ]
     _relabel_levels(arms[1], ["L5_S1", "T1_T2"])
     text = render_markdown(build_comparison_table(build_cross_model_comparison(arms)))
-    assert "| L4_L5 | joint_reaction | missing in variant |" in text
+    assert "| L4_L5 | joint_reaction | compression | missing in variant |" in text
     assert "`c`" in text and "failed" in text
 
 
