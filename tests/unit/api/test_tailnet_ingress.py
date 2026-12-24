@@ -27,6 +27,7 @@ ENV = {
         (200, {"UserProfile": {"LoginName": "Reader"}}, "Reader"),
         (403, {"UserProfile": {"LoginName": "reader"}}, None),
         (200, {"UserProfile": {"LoginName": 1}}, None),
+        (200, {"UserProfile": {"LoginName": "\u00a0reader"}}, None),
         (200, {"UserProfile": []}, None),
         (200, [], None),
     ],
@@ -62,11 +63,13 @@ def test_invalid_config_opens_nothing(origin: str) -> None:
     run.assert_not_called()
 
 
-def test_no_grants_without_an_allowlist() -> None:
-    """Empty configuration never implies every tailnet user."""
+@pytest.mark.parametrize("logins", [" , ", "reader,\u212aate", "\u00a0reader"])
+def test_invalid_allowlist_opens_nothing(logins: str) -> None:
+    """Reject empty or non-ASCII settings before opening the listener."""
     with patch("uvicorn.run") as run, pytest.raises(ValueError):
         ingress.run_profile(
-            ingress.create_backend(), env={**ENV, "UPSTREAMDRIFT_TAILNET_LOGINS": " , "}
+            ingress.create_backend(),
+            env={**ENV, "UPSTREAMDRIFT_TAILNET_LOGINS": logins},
         )
     run.assert_not_called()
 
@@ -134,14 +137,34 @@ def test_websocket_is_closed_before_backend_dispatch() -> None:
     assert error.value.code == 1008
 
 
-def test_distinct_daemon_login_cannot_alias_an_allowed_account() -> None:
-    """Use Runner Dashboard's lowercase comparison without folding ß to ss."""
+@pytest.mark.parametrize(
+    ("allowed", "verified", "status"),
+    [("gross", "groß", 403), ("kate", "\u212aate", 403), ("kate", "Kate", 200)],
+)
+def test_daemon_login_matches_only_ascii_case_variants(
+    allowed: str, verified: str, status: int
+) -> None:
+    """Preserve ordinary case differences without aliasing distinct logins."""
     app = ingress.build_ingress(
         ingress.create_backend(),
         origin=ORIGIN,
-        logins=frozenset({"gross"}),
-        whois=lambda host, port: "groß",
+        logins=frozenset({allowed}),
+        whois=lambda host, port: verified,
     )
     client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 45210))
-    headers = {"Tailscale-User-Login": "gross", "X-Forwarded-For": FORWARDED}
-    assert client.get("/api/v1/session", headers=headers).status_code == 403
+    headers = {"Tailscale-User-Login": allowed, "X-Forwarded-For": FORWARDED}
+    assert client.get("/api/v1/session", headers=headers).status_code == status
+
+
+def test_non_ascii_header_is_invalid_before_trimming() -> None:
+    """Raw header bytes must not disappear during normalization."""
+    scope = {
+        "method": "GET",
+        "client": ("127.0.0.1", 45210),
+        "headers": [
+            (b"host", b"192.0.2.1"),
+            (b"tailscale-user-login", b"\xa0reader"),
+            (b"x-forwarded-for", FORWARDED.encode()),
+        ],
+    }
+    assert ingress._candidate(scope, ORIGIN, "192.0.2.1") is None
