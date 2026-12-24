@@ -5,15 +5,111 @@ Moved out of ``matched_gui`` (#17254) so the strings are testable without PyQt6.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
+from pathlib import Path
 from typing import Any, Mapping
 
+from .club_geometry import club_delivery
 from .core import PATTERN_NAMES
 from .matched_formatting import (
     format_sg_interval,
     format_sg_value,
     is_finite_real,
 )
+
+_UNAVAILABLE_STATUS_TEXT = "Study completed with unavailable nominal geometry; no endpoint figures were fabricated."
+_COMPLETED_STATUS_TEXT = (
+    "Matched study complete. Density is conditional on supported airborne shots "
+    "where any attempts were unsupported."
+)
+
+
+@dataclass(frozen=True)
+class MatchedResultText:
+    """Result, status and scoring text for one completed matched study."""
+
+    result: str
+    status: str
+    scoring: str
+
+
+def build_matched_result_text(
+    summary: Mapping[str, Any], output_dir: Path | str
+) -> MatchedResultText:
+    """Render the completion text for a matched study summary.
+
+    Preconditions:
+      - summary is the parsed ``summary.json`` Mapping of a completed study
+      - output_dir is the directory the study wrote; it is echoed verbatim
+    Postconditions:
+      - Returns the result, status and scoring strings the window displayed
+        before this text moved out of the PyQt6 widget, unchanged
+      - Raises TypeError for a non-Mapping summary and ValueError when the study
+        config or its club delivery block is missing, rather than rendering
+        partial text around a corrupt record
+    """
+    if not isinstance(summary, Mapping):
+        raise TypeError(f"summary must be a Mapping, got {type(summary).__name__}")
+    destination = Path(output_dir)
+    if summary.get("status") == "unavailable":
+        return MatchedResultText(
+            result=(
+                "No matched density was generated because the nominal setup is unavailable. "
+                f"Reason: {summary.get('reason', 'unspecified')}. Results saved in {destination}"
+            ),
+            status=_UNAVAILABLE_STATUS_TEXT,
+            scoring=(
+                "Model-conditional strokes gained is unavailable because the nominal "
+                "delivery could not be solved."
+            ),
+        )
+
+    config = summary.get("config")
+    if not isinstance(config, Mapping):
+        raise ValueError("matched summary is missing the study config")
+    club = config.get("club")
+    if not isinstance(club, Mapping):
+        raise ValueError("matched summary is missing the club delivery config")
+
+    target_protocol = (
+        "matched within this lean setting"
+        if config["target_x_m"] is None
+        else "fixed user-selected target"
+    )
+    header = (
+        f"Target: {summary['target_x_m']:.1f} m ({target_protocol}). "
+        "Solved nominal deliveries (face/path; club speed; delivered loft; residual):"
+    )
+    parts = []
+    for name, stats in summary.get("summary", {}).items():
+        nominal = summary["nominals"][name]
+        delivered_loft = club_delivery(
+            club["loft_deg"],
+            club["lie_deg"],
+            club["shaft_lean_deg"],
+            nominal["face_deg"],
+            0.0,
+        ).loft_deg
+        empirical_rho = stats.get("realized_face_path_correlation")
+        rho_text = "unavailable" if empirical_rho is None else f"{empirical_rho:+.3f}"
+        parts.append(
+            f"{name}: {nominal['face_deg']:+.2f}°/{nominal['path_deg']:+.2f}°; "
+            f"{nominal['speed_mps'] / 0.44704:.1f} mph; {delivered_loft:.2f}° loft; "
+            f"{nominal['residual_m']:.3f} m residual; "
+            f"{stats.get('supported_n', 0)}/{stats.get('total_n', 0)} supported; "
+            f"empirical face/path ρ={rho_text}; "
+            f"unsupported={stats.get('unsupported_reasons', {})}"
+        )
+    return MatchedResultText(
+        result=header + "\n" + "\n".join(parts) + f"\nResults saved in {destination}",
+        status=_COMPLETED_STATUS_TEXT,
+        scoring=format_matched_course_scoring(
+            summary.get("course_scoring"),
+            club_id=club.get("club_id"),
+            target_x_m=summary.get("target_x_m"),
+        ),
+    )
 
 
 def _optional_distance(value: Any, field: str) -> float | None:
