@@ -347,3 +347,42 @@ def colliding_visual_geoms(model: Any, baseline_names: Collection[str]) -> list[
         elif model.geom_contype[index] or model.geom_conaffinity[index]:
             offenders.append(name)
     return offenders
+
+
+def polish_skin_normals(model: Any, scene: Any) -> None:
+    """Soften faceted highlights in the render buffer after mjv_updateScene.
+
+    Blend a quarter of the one-ring average into each body skin normal.
+    MuJoCo regenerates these normals every frame. No changes to vertices,
+    animation weights, simulation state or contact geometry.
+    """
+    from .body_skin_pieces import stitch_piece_normals
+
+    pieces: dict[str, list[int]] = {}
+    for i in range(model.nskin):
+        name = model.skin(i).name
+        if not name.startswith("body_skin_"):
+            continue
+        start, count = int(scene.skinvertadr[i]), int(scene.skinvertnum[i])
+        if not count or start < 0:
+            continue
+        normals = scene.skinnormal.reshape(-1, 3)[start : start + count]
+        first = int(model.skin_faceadr[i])
+        faces = model.skin_face[first : first + model.skin_facenum[i]]
+        total = np.zeros_like(normals)
+        weights = np.zeros(count, dtype=int)
+        for corner in range(3):
+            index = faces[:, corner]
+            np.add.at(total, index, normals[faces[:, (corner + 1) % 3]])
+            np.add.at(total, index, normals[faces[:, (corner + 2) % 3]])
+            np.add.at(weights, index, 2)
+        blend = normals * 3 + total / np.maximum(weights[:, None], 1)
+        length = np.linalg.norm(blend, axis=1, keepdims=True)
+        np.divide(blend, length, out=normals, where=length > 0)
+        garment, split, _ = name.partition("__seg")
+        if split:
+            pieces.setdefault(garment, []).extend(range(start, start + count))
+    for indices in pieces.values():
+        smooth = scene.skinnormal.reshape(-1, 3)[indices]
+        stitch_piece_normals(smooth, model.skin_vert.reshape(-1, 3)[indices])
+        scene.skinnormal.reshape(-1, 3)[indices] = smooth
