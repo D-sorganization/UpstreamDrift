@@ -2649,6 +2649,18 @@
       "alias_target": null,
       "evidence": "src/shared/python/club_fitting/shaft_report.py",
       "acceptance_owner": "tests/config/feature_parity/test_club_fitting_freeze_15684.py"
+    },
+    "prediction_validation.headless_surface": {
+      "id": "prediction_validation.headless_surface",
+      "name": "Measured Prediction Loop Headless Surface",
+      "entity_kind": "feature",
+      "primary_workspace": "analysis",
+      "secondary_links": [],
+      "provider_authority": "core",
+      "lifecycle": "intentionally_headless",
+      "alias_target": null,
+      "evidence": "src/sim_run/predict_command.py",
+      "acceptance_owner": "tests/unit/sim_run/test_predict_command.py"
     }
   },
   "fixtures": {

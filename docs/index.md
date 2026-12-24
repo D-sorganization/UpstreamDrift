@@ -28,11 +28,11 @@ separated from current guidance.
 ### Stable
 
 - [`adapters/`](adapters/authoring_guide.md) - 1 page
-- [`adr/`](adr/README.md) - 63 pages
+- [`adr/`](adr/README.md) - 68 pages
 - [`agent_context/`](agent_context/) - 8 pages
-- [`agents/`](agents/) - 17 pages
+- [`agents/`](agents/) - 19 pages
 - [`api/`](api/README.md) - 7 pages
-- [`architecture/`](architecture/) - 22 pages
+- [`architecture/`](architecture/) - 23 pages
 - [`audits/`](audits/) - 9 pages
 - [`ci/`](ci/optional_stack_14227.md) - 1 page
 - [`ci-failures/`](ci-failures/) - 5 pages
@@ -40,26 +40,26 @@ separated from current guidance.
 - [`codemap/`](codemap/README.md) - 3 pages
 - [`conformance/`](conformance/) - no Markdown pages
 - [`conventions/`](conventions/) - 3 pages
-- [`critiques/`](critiques/README.md) - 5 pages
+- [`critiques/`](critiques/README.md) - 9 pages
 - [`deployment/`](deployment/) - 5 pages
-- [`development/`](development/README.md) - 472 pages
+- [`development/`](development/README.md) - 834 pages
 - [`engineering/`](engineering/) - 2 pages
-- [`engines/`](engines/README.md) - 17 pages
+- [`engines/`](engines/README.md) - 18 pages
 - [`estimation/`](estimation/) - 2 pages
+- [`evidence/`](evidence/necromatcher_qc/README.md) - 1 page
 - [`examples/`](examples/) - no Markdown pages
 - [`governance/`](governance/) - 6 pages
-- [`help/`](help/) - 67 pages
+- [`help/`](help/) - 69 pages
 - [`installation/`](installation/) - 3 pages
-- [`legal/`](legal/licenses.md) - 1 page
+- [`legal/`](legal/) - 2 pages
 - [`motion_matching/`](motion_matching/README.md) - 2 pages
-- [`motion_pipeline/`](motion_pipeline/README.md) - 6 pages
-- [`operations/`](operations/) - 29 pages
-- [`physics/`](physics/) - 4 pages
+- [`motion_pipeline/`](motion_pipeline/README.md) - 7 pages
+- [`operations/`](operations/) - 33 pages
+- [`physics/`](physics/) - 8 pages
 - [`portfolio/`](portfolio/golf_modeling_demo.md) - 1 page
-- [`prediction_validation/`](prediction_validation/README.md) - 3 pages
 - [`references/`](references/README.md) - 1 page
 - [`reviews/`](reviews/) - 4 pages
-- [`shared_tools/`](shared_tools/README.md) - 1 page
+- [`shared_tools/`](shared_tools/README.md) - 2 pages
 - [`sidekick/`](sidekick/README.md) - 3 pages
 - [`simulation_backends/`](simulation_backends/README.md) - 4 pages
 - [`specs/`](specs/README.md) - 4 pages
@@ -69,14 +69,14 @@ separated from current guidance.
 - [`testing/`](testing/) - 15 pages
 - [`troubleshooting/`](troubleshooting/README.md) - 6 pages
 - [`tutorials/`](tutorials/README.md) - 6 pages
-- [`user_guide/`](user_guide/README.md) - 64 pages
+- [`user_guide/`](user_guide/README.md) - 65 pages
 - [`validation/`](validation/) - 2 pages
 - [`workflows/`](workflows/) - 2 pages
 
 ### Draft
 
 - [`ai_implementation/`](ai_implementation/README.md) - 5 pages
-- [`bunkershot3d/`](bunkershot3d/README.md) - 11 pages
+- [`bunkershot3d/`](bunkershot3d/README.md) - 12 pages
 - [`competitive_analysis/`](competitive_analysis/COMPETITOR_ANALYSIS.md) - 1 page
 - [`config/`](config/pydantic-settings-migration.md) - 1 page
 - [`design/`](design/) - 3 pages
@@ -84,10 +84,11 @@ separated from current guidance.
 - [`model_explorer/`](model_explorer/attachment-manifests.md) - 1 page
 - [`motion_capture/`](motion_capture/) - 22 pages
 - [`motion_training/`](motion_training/README.md) - 1 page
-- [`plans/`](plans/README.md) - 79 pages
-- [`project/`](project/) - 2 pages
+- [`plans/`](plans/README.md) - 80 pages
+- [`prediction_validation/`](prediction_validation/README.md) - 4 pages
+- [`project/`](project/) - 4 pages
 - [`proposals/`](proposals/) - 2 pages
-- [`research/`](research/) - 270 pages
+- [`research/`](research/) - 280 pages
 - [`screenshots/`](screenshots/) - 13 pages
 - [`sg_optimizer/`](sg_optimizer/README.md) - 3 pages
 - [`status/`](status/) - no Markdown pages
@@ -96,7 +97,7 @@ separated from current guidance.
 
 ### Archived
 
-- [`assessments/`](assessments/README.md) - 294 pages
+- [`assessments/`](assessments/README.md) - 296 pages
 - [`audit_reports/`](audit_reports/induced_acceleration_audit.md) - 1 page
 - [`historical/`](historical/README.md) - 4 pages
 - [`issues/`](issues/README.md) - 57 pages

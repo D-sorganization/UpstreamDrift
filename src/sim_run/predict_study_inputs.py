@@ -1,0 +1,272 @@
+"""Read the files of ``ud-sim predict study`` into the package's records.
+
+Every file goes through the bounded reader of ``ud-sim predict`` (size, depth,
+text and number limits). A layout is the ``to_dict`` document of a library
+record, or a JSON list or object of such documents:
+
+* plan, pre-registration, data manifest, bench record: the record's document;
+* calibration and held-out records: ``measurements`` (outcome measurement
+  documents) and ``kinematics`` (features by shot id), the two parts of
+  ``StudyRecords``. The records of one role may be split over several files,
+  for example one per session, because one file is limited in size;
+* conditions: the plant's condition parameters by shaft id;
+* fit settings: ``initial_guess`` and ``bounds`` of ``CalibrationSettings``;
+* seal directory: see :data:`SEAL_FILE`, :data:`RECEIPTS_FILE` and
+  :data:`PLANT_FILE`.
+
+The package is imported inside the functions so that building the parser stays
+cheap.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from src.sim_run.predict_preregistration_command import read_document
+
+if TYPE_CHECKING:
+    from src.shared.python.prediction_validation.bench_record import (
+        ShaftBenchRecord,
+    )
+    from src.shared.python.prediction_validation.calibration import (
+        CalibrationSettings,
+    )
+    from src.shared.python.prediction_validation.preregistration import (
+        PreRegistration,
+    )
+    from src.shared.python.prediction_validation.receipt import PredictionReceipt
+    from src.shared.python.prediction_validation.sealing import SealedPredictions
+    from src.shared.python.prediction_validation.study_plan import StudyPlan
+    from src.shared.python.prediction_validation.study_records import (
+        StudyDataManifest,
+        StudyRecords,
+    )
+
+__all__ = [
+    "PLANT_FILE",
+    "RECEIPTS_FILE",
+    "SEAL_FILE",
+    "read_bench_records",
+    "read_conditions",
+    "read_data_manifest",
+    "read_fit_settings",
+    "read_plan",
+    "read_preregistration",
+    "read_records",
+    "read_seal",
+]
+
+#: ``SealedPredictions`` document.
+SEAL_FILE: Final = "prediction-seal.json"
+#: List of ``PredictionReceipt`` documents in the order of the plan's targets.
+RECEIPTS_FILE: Final = "prediction-receipts.json"
+#: ``plant``, ``club`` and ``flight_model`` the receipts were made with. A wrong
+#: value cannot pass: every receipt names its plant and version.
+PLANT_FILE: Final = "study-plant.json"
+_PLANT_KEYS: Final = ("plant", "club", "flight_model")
+
+
+def _object(path: Path, keys: Sequence[str] | None = None) -> dict[str, Any]:
+    """Read a JSON object, with exactly ``keys`` if they are given."""
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    document = read_document(path)
+    if not isinstance(document, dict):
+        raise ContractError(f"{path} must hold a JSON object")
+    if keys is not None and set(document) != set(keys):
+        raise ContractError(f"{path} must hold exactly the keys {list(keys)}")
+    return document
+
+
+def _signed(path: Path, kind: str) -> dict[str, Any]:
+    """Read a document that is signed, or about to be."""
+    from src.shared.python.prediction_validation.sign_off import (
+        read_signed_document,
+    )
+
+    _object(path)  # the limits, before anything else reads the file
+    # The library's reader also refuses a repeated key.
+    document: dict[str, Any] = read_signed_document(path, kind)
+    return document
+
+
+def read_plan(path: Path) -> StudyPlan:
+    """Read a study plan; the sign-off is not verified.
+
+    Raises:
+        PredictionValidationError: If the file is not a study plan.
+        OSError: If it cannot be read.
+    """
+    from src.shared.python.prediction_validation.study_plan import StudyPlan
+
+    return StudyPlan.from_dict(_signed(path, StudyPlan.document_kind))
+
+
+def read_preregistration(path: Path | None) -> PreRegistration:
+    """Read a pre-registration, by default the committed one; not verified.
+
+    Raises:
+        PredictionValidationError: If the file is not a pre-registration.
+        OSError: If it cannot be read.
+    """
+    from src.shared.python.prediction_validation import preregistration as rules
+
+    source = rules.DEFAULT_PREREGISTRATION_PATH if path is None else path
+    return rules.PreRegistration.from_dict(
+        _signed(source, rules.PreRegistration.document_kind)
+    )
+
+
+def read_data_manifest(path: Path) -> StudyDataManifest:
+    """Read the data manifest written at collection time.
+
+    Raises:
+        PredictionValidationError: If the file is not a data manifest, or an
+            export name is not a file name.
+        OSError: If it cannot be read.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.study_records import (
+        StudyDataManifest,
+    )
+
+    manifest = StudyDataManifest.from_dict(_object(path))
+    if any("\0" in export.name for export in manifest.exports):
+        raise ContractError(f"{path}: an export name holds a null character")
+    return manifest
+
+
+def read_records(paths: Sequence[Path]) -> StudyRecords:
+    """Read the measurement records of one split role from one or more files.
+
+    Raises:
+        PredictionValidationError: If a file is not a records document, or two
+            files hold kinematics of the same shot.
+        OSError: If a file cannot be read.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.measurement import (
+        OutcomeMeasurement,
+    )
+    from src.shared.python.prediction_validation.study_records import StudyRecords
+
+    measurements: list[OutcomeMeasurement] = []
+    kinematics: dict[str, Any] = {}
+    for path in paths:
+        document = _object(path, ("measurements", "kinematics"))
+        rows, features = document["measurements"], document["kinematics"]
+        if not isinstance(rows, list) or not isinstance(features, dict):
+            raise ContractError(
+                f"{path}: measurements must be a list and kinematics an object"
+            )
+        if not all(isinstance(row, dict) for row in rows):
+            raise ContractError(f"{path}: a measurement is not an object")
+        if kinematics.keys() & features.keys():
+            raise ContractError(f"{path}: a shot has kinematics in two files")
+        measurements += [OutcomeMeasurement.from_dict(row) for row in rows]
+        kinematics |= features
+    return StudyRecords(tuple(measurements), kinematics)
+
+
+def read_bench_records(paths: Sequence[Path]) -> tuple[ShaftBenchRecord, ...]:
+    """Read one bench record per file, schema and record rules applied.
+
+    Raises:
+        PredictionValidationError: If a file is not a bench record.
+        OSError: If a file cannot be read.
+    """
+    from src.shared.python.prediction_validation.bench_record import (
+        BENCH_RECORD_SCHEMA_NAME,
+        ShaftBenchRecord,
+    )
+    from src.shared.python.prediction_validation.schema_validation import (
+        validate_document,
+    )
+
+    records = []
+    for path in paths:
+        document = _object(path)
+        validate_document(BENCH_RECORD_SCHEMA_NAME, document)
+        records.append(ShaftBenchRecord.from_dict(document))
+    return tuple(records)
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def read_conditions(path: Path) -> dict[str, dict[str, float]]:
+    """Read the plant's condition parameters by shaft id.
+
+    Raises:
+        PredictionValidationError: If the file is not that.
+        OSError: If it cannot be read.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    document = _object(path)
+    for shaft, condition in document.items():
+        if not isinstance(condition, dict) or not all(map(_number, condition.values())):
+            raise ContractError(f"{path}: {shaft!r} must map names to numbers")
+    return document
+
+
+def read_fit_settings(path: Path) -> CalibrationSettings:
+    """Read the start point and bounds of every golfer's fit.
+
+    Nothing else can be set: weights come from the calibration shots and the
+    acceptance tolerances of the fit are the library's.
+
+    Raises:
+        PredictionValidationError: If the file is not that.
+        OSError: If it cannot be read.
+    """
+    from src.shared.python.prediction_validation.calibration import (
+        CalibrationSettings,
+    )
+    from src.shared.python.prediction_validation.errors import ContractError
+
+    document = _object(path, ("initial_guess", "bounds"))
+    guess, bounds = document["initial_guess"], document["bounds"]
+    if not isinstance(guess, dict) or not all(map(_number, guess.values())):
+        raise ContractError(f"{path}: initial_guess must map names to numbers")
+    if not isinstance(bounds, dict) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(map(_number, pair))
+        for pair in bounds.values()
+    ):
+        raise ContractError(f"{path}: bounds must map names to [low, high]")
+    return CalibrationSettings(
+        initial_guess=guess,
+        bounds={name: (pair[0], pair[1]) for name, pair in bounds.items()},
+    )
+
+
+def read_seal(
+    directory: Path,
+) -> tuple[SealedPredictions, tuple[PredictionReceipt, ...], dict[str, str]]:
+    """Read the manifest, receipts and plant names of a seal directory.
+
+    Whether they belong to each other and to the study is for
+    ``score_study`` to decide.
+
+    Raises:
+        PredictionValidationError: If a file is malformed.
+        OSError: If a file is missing or cannot be read.
+    """
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.receipt import PredictionReceipt
+    from src.shared.python.prediction_validation.sealing import SealedPredictions
+
+    manifest = SealedPredictions.from_dict(_object(directory / SEAL_FILE))
+    documents = read_document(directory / RECEIPTS_FILE)
+    if not isinstance(documents, list) or not all(
+        isinstance(item, dict) for item in documents
+    ):
+        raise ContractError(f"{RECEIPTS_FILE} must hold a list of receipts")
+    receipts = tuple(PredictionReceipt.from_dict(item) for item in documents)
+    plant = _object(directory / PLANT_FILE, _PLANT_KEYS)
+    if not all(isinstance(value, str) for value in plant.values()):
+        raise ContractError(f"{PLANT_FILE} must hold text values")
+    return manifest, receipts, plant

@@ -40,6 +40,7 @@ from src.sim_run.predict_preregistration_command import (
     read_document,
     write_output,
 )
+from src.sim_run.predict_study_command import add_study_command, study_command
 
 if TYPE_CHECKING:
     from src.shared.python.prediction_validation.plant import (
@@ -156,6 +157,7 @@ def add_predict_command(subparsers: argparse._SubParsersAction) -> None:
     )
     check.add_argument("--format", choices=("markdown", "json"), default="markdown")
     add_preregistration_command(commands)
+    add_study_command(commands)
 
 
 def _inputs(
@@ -279,6 +281,7 @@ def predict_command(args: argparse.Namespace) -> int:
         "sweep": _sweep,
         "self-check": _self_check,
         "preregistration": preregistration_command,
+        "study": study_command,
     }
     try:
         return handlers[args.predict_command](args)

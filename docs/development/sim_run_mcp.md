@@ -45,6 +45,12 @@ population?, club?, flight_model?}`, run synchronously with at most 5000 `sample
    without detail. REST `POST /api/prediction/receipts` takes the same document (invalid
    input is 422, a broken server file 500).
 
+The paired-study commands `ud-sim predict study plan-status`, `plan-sign`, `seal` and
+`score` (Refs #17187) are command line only, with no MCP tool or REST route: they are
+owner-run, file-based and long-running operations, and signing must never be reachable
+remotely. See the
+[paired study runbook](../prediction_validation/paired_study_runbook.md).
+
 ## Host Configuration
 
 Cursor and Codex discover the repo-local [`.mcp.json`](../../.mcp.json) entry
