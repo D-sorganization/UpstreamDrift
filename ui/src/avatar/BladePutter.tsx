@@ -27,10 +27,10 @@ async function loadPart(name: Part) {
 }
 
 /** Opt-in staged assembly. Keep the existing proxy until every part is available. */
-export function BladePutter({ children, onError }: {
+export function BladePutter({ children, onSettled }: {
   children?: ReactNode;
-  /** Called when any part fails, so the host can say the proxy is still shown. */
-  onError?: () => void;
+  /** Called after each load attempt, so the host can say whether the proxy is still shown. */
+  onSettled?: (failed: boolean) => void;
 }) {
   const [parts, setParts] = useState<Awaited<ReturnType<typeof loadPart>>[]>([]);
   useEffect(() => {
@@ -43,7 +43,7 @@ export function BladePutter({ children, onError }: {
         result.status === 'rejected' ? [{ part: names[i], reason: result.reason }] : []);
       if (live && failed.length) {
         logger.warn('Blade preview unavailable; failed parts:', failed);
-        onError?.();
+        onSettled?.(true);
       }
       if (!live || failed.length) {
         ready.forEach(part => part.geometry.dispose());
@@ -51,9 +51,10 @@ export function BladePutter({ children, onError }: {
       }
       loaded.push(...ready.map(part => part.geometry));
       setParts(ready);
+      onSettled?.(false);
     });
     return () => { live = false; loaded.forEach(geometry => geometry.dispose()); };
-  }, [onError]);
+  }, [onSettled]);
   if (!parts.length) return children;
   return (
     <group name="blade_putter">

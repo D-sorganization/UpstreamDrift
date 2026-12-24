@@ -164,6 +164,8 @@ describe("PuttingScene3D", () => {
       expect(await screen.findByRole("status")).toHaveTextContent(
         "Blade preview unavailable, showing proxy",
       );
+      // Children of role="img" are presentational, so the status sits outside it.
+      expect(screen.getByRole("img")).not.toContainElement(screen.getByRole("status"));
       expect(kinds()).toEqual(["green"]);
       expect(container.querySelector("boxgeometry[args='0.08,0.065,0.22']")).not.toBeNull();
       expect(warn).toHaveBeenCalledWith(
@@ -171,6 +173,30 @@ describe("PuttingScene3D", () => {
         [expect.objectContaining({ part: "cnc_milled_putter_face" })],
       );
       fireEvent.click(screen.getByRole("button", { name: "Blade preview" }));
+      expect(screen.queryByRole("status")).toBeNull();
+      warn.mockRestore();
+    });
+
+    it("clears the warning when a replay loads the blade", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      loader.failing = "cnc_milled_putter_face";
+      const { rerender } = await openPreview();
+      await screen.findByRole("status");
+
+      loader.failing = "";
+      const { PuttingScene3D } = await import("./PuttingScene3D");
+      // The putter leaves the scene after the stroke and reloads on rewind.
+      for (const time of [5, 0]) {
+        rerender(
+          <PuttingScene3D
+            result={result}
+            playbackTimeS={time}
+            hoselToeM={0}
+            hoselForwardM={0}
+          />,
+        );
+      }
+      await vi.waitFor(() => expect(kinds()).toHaveLength(8));
       expect(screen.queryByRole("status")).toBeNull();
       warn.mockRestore();
     });

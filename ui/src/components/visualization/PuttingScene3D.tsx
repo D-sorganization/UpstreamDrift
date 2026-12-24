@@ -1,6 +1,6 @@
 /** R3F putting scene backed exclusively by the canonical Python trajectory. */
 import { Surface } from "@/avatar/Surface";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Line, OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 
@@ -154,7 +154,6 @@ export function PuttingScene3D({
 }: Props) {
   const [blade, setBlade] = useState(false);
   const [bladeFailed, setBladeFailed] = useState(false);
-  const markBladeFailed = useCallback(() => setBladeFailed(true), []);
   const sample = sampleAtPlaybackTime(result.samples, playbackTimeS);
   const physicsTimeS = Math.max(0, playbackTimeS - IMPACT_LEAD_IN_S);
   const rotation = ballRotationRad(sample, physicsTimeS);
@@ -212,7 +211,7 @@ export function PuttingScene3D({
       </mesh>
     </group>
   );
-  return (
+  const scene = (
     <div
       role="img"
       aria-label="3D putting simulation. Drag to orbit and scroll to zoom."
@@ -310,12 +309,18 @@ export function PuttingScene3D({
           <group position={[putterX, 0, 0]}>
             {blade ? (
               <Suspense fallback={proxy}>
-                <BladePutter onError={markBladeFailed}>{proxy}</BladePutter>
+                <BladePutter onSettled={setBladeFailed}>{proxy}</BladePutter>
               </Suspense>
             ) : proxy}
           </group>
         )}
       </Canvas>
+    </div>
+  );
+  // Controls sit beside the role="img" element, whose children are presentational.
+  return (
+    <div className="relative h-full w-full">
+      {scene}
       <button type="button" aria-pressed={blade} onClick={() => { setBladeFailed(false); setBlade(!blade); }}
         className="absolute right-3 top-3 rounded-lg bg-gray-900/90 px-3 py-2 text-xs text-white">
         Blade preview
