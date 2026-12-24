@@ -28,8 +28,8 @@
     "default_distance_m": 2.2
   },
   "lighting_ratios": {
-    "key_to_fill_ratio": 2.162,
-    "key_to_rim_ratio": 2.035,
+    "key_to_fill_ratio": 2.1620434331121037,
+    "key_to_rim_ratio": 2.034864407634921,
     "min_key_to_fill_ratio": 1.5,
     "max_key_to_fill_ratio": 6.0,
     "min_key_to_rim_ratio": 1.2,
