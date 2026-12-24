@@ -3,14 +3,37 @@
   "attires": {
     "tipped_polo": {
       "shirt_rgba": [0.05, 0.09, 0.22, 1.0],
-      "trousers_rgba": null
+      "trousers_rgba": null,
+      "trim": {
+        "collar_rgba": null,
+        "tip_rgba": [0.93, 0.93, 0.92, 1.0],
+        "cuff_rgba": [0.93, 0.93, 0.92, 1.0],
+        "foot_m": 0.014,
+        "lean": 0.7,
+        "stand_m": 0.022,
+        "fold_m": 0.004,
+        "leaf_m": 0.042,
+        "front_leaf_m": 0.034,
+        "point_m": 0.022,
+        "opening_deg": 22.0,
+        "tip_m": 0.006,
+        "cuff_m": 0.02,
+        "cuff_foot_m": 0.012,
+        "cuff_gap_m": 0.0025,
+        "clearance_m": 0.0045,
+        "thickness_m": 0.002
+      }
     }
   },
   "sources": {
     "default": "Attire the skinned golfer wears when the spec's subject.body_attire is absent. subject.body_attire \"none\" keeps the appearance document's garment colours; either way the shirt and trouser skins are drawn in a plain colour without a texture (#17211).",
-    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. Later slices of #17211 add trim and belt colours here.",
+    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. trim is the collar and the sleeve cuffs, null for none. Later slices of #17211 add belt colours here.",
     "tipped_polo.shirt_rgba": "Owner directive 2026-12-23 (#17211): the best-fit golfer wears a deep navy polo, clearly darker than the library polo_navy (0.16, 0.27, 0.55).",
     "tipped_polo.trousers_rgba": "null: trousers stay the library trousers_charcoal (owner ruling #12685).",
+    "tipped_polo.trim.rgba": "Owner directive (#17211): deep navy collar with white tipping, white sleeve-cuff band. collar_rgba null: the collar takes the shirt's drawn colour, so a document's own shirt colour keeps a matching collar. The white is off-white (0.93, 0.93, 0.92) so lit cloth does not clip.",
+    "tipped_polo.trim.collar": "Design values set on renders 2026-12-24, in the range of a knit polo collar. The stand starts foot_m (14 mm) from the shirt's neck edge, rises stand_m (22 mm) leaning in to the neck by lean (inward per metre up), folds over in fold_m (4 mm) and falls as a leaf of leaf_m (42 mm) at the back and sides. The leaf is point_m longer at opening_deg (22 degrees) either side of the front and front_leaf_m at the front centre, which leaves the two collar points; the last tip_m (6 mm) is the white tipping.",
+    "tipped_polo.trim.cuff": "Design values set on renders 2026-12-24: a band cuff_m (20 mm) wide that starts cuff_foot_m (12 mm) out and up from the sleeve's edge, so it laps the hem.",
+    "tipped_polo.trim.gaps": "clearance_m (collar) and cuff_gap_m (cuffs) are the least distance of a trim's centre line from shirt and skin at rest; thickness_m is the cloth's. At 3 mm the leaf's tipping sank into the shirt at the swing keyframes more than at 4.5 mm.",
     "texture": "A MuJoCo skin has no texture coordinates. The library garments carry a cube noise texture that MuJoCo 3.8 drew as blotches on the skins and newer MuJoCo as turf green, so garment skins wear their own plain material (#17211)."
   }
 }
