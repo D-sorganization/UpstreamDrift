@@ -47,6 +47,12 @@ def recorded_summary(case: str) -> dict[str, Any]:
     return report
 
 
+def test_missing_recording_cannot_fall_back_to_driver() -> None:
+    """A missing report must never silently reuse another club's output."""
+    with pytest.raises(FileNotFoundError):
+        recorded_summary("missing_club_recording")
+
+
 def capture(widget: MainWidget, case: str, output: Path) -> dict[str, Any]:
     """Read displayed text, without recomputing or rounding any statistic."""
     widget._completed({"summary": recorded_summary(case), "output_dir": output})
