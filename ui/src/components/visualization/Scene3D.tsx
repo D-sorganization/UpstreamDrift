@@ -22,7 +22,7 @@ import { ForceLegend } from './ForceLegend';
 import type { GlyphSetV1 } from '@/types/glyphs';
 import { ForceColorControls } from './ForceColorControls';
 import { ForceColorLayer } from './ForceColorLayer';
-import { SceneEnvironment } from './SceneEnvironment';
+import { Lighting, type LightingPreset } from '@/scene/Lighting';
 import { defaultForceColorScale } from './forceColors';
 import { segmentForcesAtTime } from './segmentForceFrame';
 import type { SegmentForceFrame } from './segmentForceFrame';
@@ -108,6 +108,8 @@ export function Scene3D({
     'torso', 'head', 'left_arm', 'right_arm', 'club_shaft', 'club_head', 'left_leg', 'right_leg',
   ];
 
+  const [lighting, setLighting] = useState<LightingPreset>('crisp-morning');
+
   // Interaction State
   const [selectedBodyName, setSelectedBodyName] = useState<string | null>(null);
   const [selectedObject, setSelectedObject] = useState<THREE.Object3D | null>(null);
@@ -188,7 +190,9 @@ export function Scene3D({
       className="relative w-full h-full focus:outline-none focus:ring-2 focus:ring-blue-400"
     >
       <Canvas
-        camera={{ position: [3, 2, 3], fov: 50 }}
+        shadows="percentage"
+        gl={{ toneMapping: THREE.ACESFilmicToneMapping }}
+        camera={{ position: [1.3, 1.45, 2.65], fov: 51 }}
         className="bg-gray-900 w-full h-full"
         onClick={() => {
           // Deselect on clicking empty background
@@ -198,11 +202,11 @@ export function Scene3D({
           }
         }}
       >
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[10, 10, 5]} intensity={1} />
+
 
         <OrbitControls
           ref={orbitRef}
+          target={[0, 0.76, 0]}
           enableDamping
           dampingFactor={0.05}
           minDistance={1}
@@ -221,7 +225,9 @@ export function Scene3D({
           cellThickness={0.5}
           sectionSize={2}
           sectionThickness={1}
-          fadeDistance={30}
+          cellColor="#748866"
+          sectionColor="#506945"
+          fadeDistance={6}
         />
 
         {/* Selected Link Gizmo Controls */}
@@ -279,7 +285,7 @@ export function Scene3D({
         <ForceOverlayComponent glyphs={glyphs} />
 
         <axesHelper args={[1]} />
-        <SceneEnvironment />
+        <Lighting preset={lighting} subject={rootRef} />
       </Canvas>
       {/* Legend overlay for force/torque glyphs (ADR-0052, #11308) */}
       {glyphs && (
@@ -326,9 +332,22 @@ export function Scene3D({
           </button>
         </div>
 
+        <label className="flex items-center gap-2 text-xs text-gray-200">
+          <span className="sr-only sm:not-sr-only">Lighting</span>
+          <select
+            aria-label="Lighting"
+            className="rounded-lg border border-white/15 bg-gray-800 px-2 py-1 text-white focus-visible:ring-2 focus-visible:ring-sky-300"
+            value={lighting}
+            onChange={e => setLighting(e.target.value as LightingPreset)}
+          >
+            <option value="crisp-morning">Crisp morning</option>
+            <option value="golden-hour">Golden hour</option>
+          </select>
+        </label>
+
         {/* Transform Gizmo Controls */}
         <div className="flex items-center gap-1">
-          <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
+          <span className="hidden sm:inline text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
           <button
             onClick={() => setTransformMode('translate')}
             className={`px-2 py-1 text-xs rounded transition-colors ${
