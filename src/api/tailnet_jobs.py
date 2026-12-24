@@ -41,18 +41,24 @@ def _progress(view: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _still_authorized(whois: WhoIs, peer: tuple[str, int], owner: str) -> bool:
+    """Confirm the original principal again after an asynchronous wait."""
+    try:
+        return verified_login_matches(whois(*peer), owner)
+    except (OSError, httpx.HTTPError):
+        return False
+
+
 async def _events(
     manager: TaskManager, job_id: str, whois: WhoIs, peer: tuple[str, int], owner: str
 ) -> AsyncIterator[str]:
     while True:
+        if not await run_in_threadpool(_still_authorized, whois, peer, owner):
+            return
         try:
-            verified = await run_in_threadpool(whois, *peer)
-            if not verified_login_matches(verified, owner):
-                return
             view = _progress(jobs.get_job(job_id, manager))
-        except (OSError, httpx.HTTPError, HTTPException):
-            # The stream is already open. Revocation, lookup failure or job
-            # expiry ends it without sending error details or another frame.
+        except HTTPException:
+            # The job expired while the stream was open.
             return
         yield f"data: {json.dumps(view)}\n\n"
         if view["status"] not in {"pending", "running"}:
@@ -80,9 +86,16 @@ def create_job_backend(*, whois: WhoIs = whois_login) -> Starlette:
 
     @api.post("/evaluate")
     def submit(
-        payload: BunkerWorkbenchRequestV1, store: TaskManager = Depends(owned_tasks)
+        request: Request,
+        payload: BunkerWorkbenchRequestV1,
+        store: TaskManager = Depends(owned_tasks),
     ) -> JSONResponse:
-        """Start one existing bounded solve under the verified login."""
+        """Start a solve only if the login survived request body delivery."""
+        peer = request.client
+        if peer is None or not _still_authorized(
+            whois, (peer.host, peer.port), request.state.tailnet_login
+        ):
+            raise HTTPException(403)
         view = jobs.submit_evaluate_job(payload, store)
         return JSONResponse(_progress(view), status_code=202)
 
