@@ -868,12 +868,12 @@ class CaptureRigWidget(QWidget):
         )
 
     def export_layout_name(self) -> str:
-        """The layout the composite export uses: the live pane's choice.
+        """The layout the composite export uses: the one the live pane shows.
 
         An unsaved edit has no name the CLI could resolve, so the default
         stands in until the operator saves the layout (#9813).
         """
-        name = self.preview.layout_name()
+        name = self.preview.shown_layout_name()
         editable = name and name != multiview.EDITED
         return name if editable else DEFAULT_EXPORT_LAYOUT
 
