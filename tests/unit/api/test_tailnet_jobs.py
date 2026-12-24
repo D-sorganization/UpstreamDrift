@@ -132,3 +132,30 @@ def test_submission_rechecks_login_after_reading_input(lost: object) -> None:
         )
         assert response.status_code == 403
         reserve.assert_not_called()
+
+
+@pytest.mark.parametrize("lost", [None, "bob", httpx.ReadTimeout("unavailable")])
+def test_artifact_requires_current_login_after_rendering(lost: object) -> None:
+    """Withhold even a prepared download if the requester lost access."""
+    from starlette.responses import JSONResponse
+
+    whois = Mock(return_value="alice")
+    render = JSONResponse.render
+
+    def revoke_on_render(response: JSONResponse, content: object) -> bytes:
+        body = render(response, content)
+        if content == result:
+            whois.side_effect = [lost]
+        return body
+
+    result = {"record": "private result"}
+    with (
+        _client(whois) as client,
+        patch("src.api.tailnet_jobs.jobs.get_job", return_value={"result": result}),
+        patch.object(JSONResponse, "render", revoke_on_render),
+    ):
+        response = client.get(ROOT + "/job/artifact", headers=_headers("alice"))
+        assert response.status_code == 403
+        assert "private result" not in response.text
+        assert "content-disposition" not in response.headers
+        assert response.headers["cache-control"] == "no-store"
