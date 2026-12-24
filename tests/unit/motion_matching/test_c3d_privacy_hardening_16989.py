@@ -161,6 +161,28 @@ def test_export_detects_a_record_tampered_after_sealing() -> None:
         record.to_canonical_json()
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("metadata_sha256", b"0" * 64),
+        ("metadata_sha256", 123),
+        ("metadata_sha256", None),
+        ("height_m", float("nan")),
+        ("height_m", float("inf")),
+        ("height_m", object()),
+        ("marker_labels", (["LASI"],)),
+    ),
+)
+def test_export_fails_closed_on_forged_wrong_typed_fields(
+    field: str, value: object
+) -> None:
+    """Forged records recompute the seal; wrong types stay contract errors."""
+    record = _sanitize()
+    object.__setattr__(record, field, value)
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+
+
 def test_privacy_test_modules_carry_no_bare_asserts() -> None:
     """#16989 item 9 residual: bare asserts vanish under ``python -O``.
 
