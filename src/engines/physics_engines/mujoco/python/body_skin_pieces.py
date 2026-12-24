@@ -478,3 +478,24 @@ def split_mjcf_skins(
     root = SafeET.fromstring(xml)
     table = split_skins(root, settings)
     return ET.tostring(root, encoding="unicode"), table
+
+
+def stitch_piece_normals(normals: Any, rest: Any) -> None:
+    """Average normals at duplicated cut vertices within a garment only.
+
+    Adjacent cuts share the same exported rest coordinates. Matching in
+    rest space prevents accidental shading joins at a wrist crossing a hip.
+    Leave opposing normals alone at a double-sided edge.
+    """
+    _, inverse, counts = np.unique(
+        rest, axis=0, return_inverse=True, return_counts=True
+    )
+    ids = inverse.reshape(-1)
+    seams = counts[ids] > 1
+    if not seams.any():
+        return
+    summed = np.zeros((len(counts), 3))
+    np.add.at(summed, ids[seams], normals[seams])
+    lengths = np.linalg.norm(summed, axis=1)
+    aligned = seams & (lengths[ids] > 0.8 * counts[ids])
+    normals[aligned] = summed[ids[aligned]] / lengths[ids[aligned], None]
