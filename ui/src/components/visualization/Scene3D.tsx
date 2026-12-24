@@ -8,7 +8,7 @@
  * See issue #1201, #1199
  */
 
-import { useRef, useMemo, useState, useCallback, useEffect } from 'react';
+import { lazy, Suspense, useRef, useMemo, useState, useCallback, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Grid, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -27,7 +27,12 @@ import { defaultForceColorScale } from './forceColors';
 import { segmentForcesAtTime } from './segmentForceFrame';
 import type { SegmentForceFrame } from './segmentForceFrame';
 
+import type { ReplayView } from '@/avatar/Golfer';
+
+const ReplayGolfer = lazy(() => import('@/avatar/Golfer').then(m => ({ default: m.Golfer })));
+
 interface Props {
+  replay?: ReplayView;
   /** Qualified signed axial loads synchronized to frame.time; absent means unavailable. */
   segmentLoads?: SegmentForceFrame;
   engine: string;
@@ -90,6 +95,7 @@ function CameraController({
 }
 
 export function Scene3D({
+  replay,
   segmentLoads,
   engine: _engine, // eslint-disable-line @typescript-eslint/no-unused-vars
   frame,
@@ -189,6 +195,7 @@ export function Scene3D({
     >
       <Canvas
         camera={{ position: [3, 2, 3], fov: 50 }}
+        dpr={replay ? 1 : undefined}
         className="bg-gray-900 w-full h-full"
         onClick={() => {
           // Deselect on clicking empty background
@@ -225,7 +232,7 @@ export function Scene3D({
         />
 
         {/* Selected Link Gizmo Controls */}
-        {selectedObject && (
+        {!replay && selectedObject && (
           <TransformControls
             object={selectedObject}
             mode={transformMode}
@@ -236,6 +243,7 @@ export function Scene3D({
         {/* See issue #1201: Use URDF model when available, fallback to capsule geometry */}
         <group
           onClick={(e) => {
+            if (replay) return;
             e.stopPropagation();
             let current: THREE.Object3D | null = e.object;
             while (current && current.parent) {
@@ -248,7 +256,13 @@ export function Scene3D({
             }
           }}
         >
-          {useURDF ? (
+          {replay ? (
+            <group ref={rootRef}>
+              <Suspense fallback={null}>
+                <ReplayGolfer {...replay} />
+              </Suspense>
+            </group>
+          ) : useURDF ? (
             <URDFViewer
               model={urdfModel}
               jointAngles={urdfJointAngles}
@@ -272,25 +286,25 @@ export function Scene3D({
           )}
         </group>
 
-        <ClubTrajectory frames={frames} />
-        <ForceColorLayer rootRef={rootRef} segmentIds={segmentIds} forces={segmentForces} scale={forceScale} />
+        {!replay && <ClubTrajectory frames={frames} />}
+        {!replay && <ForceColorLayer rootRef={rootRef} segmentIds={segmentIds} forces={segmentForces} scale={forceScale} />}
 
         {/* See issue #1179, #1199, #11308: Force/torque overlays */}
-        <ForceOverlayComponent glyphs={glyphs} />
+        {!replay && <ForceOverlayComponent glyphs={glyphs} />}
 
         <axesHelper args={[1]} />
         <SceneEnvironment />
       </Canvas>
       {/* Legend overlay for force/torque glyphs (ADR-0052, #11308) */}
-      {glyphs && (
+      {!replay && glyphs && (
         <ForceLegend glyphs={glyphs} className="absolute bottom-16 right-4 z-20 max-w-xs" />
       )}
-      <details className="absolute top-2 right-2 z-20 max-h-[70%] overflow-auto rounded bg-gray-900/95 text-white">
+      {!replay && <details className="absolute top-2 right-2 z-20 max-h-[70%] overflow-auto rounded bg-gray-900/95 text-white">
         <summary className="cursor-pointer p-2">Segment Force Colors</summary>
         <ForceColorControls scale={forceScale} onChange={setForceScale} />
         {!segmentIds.some(id => Object.prototype.hasOwnProperty.call(segmentForces, id) && segmentForces[id] !== null) &&
           <p className="px-3 pb-3">Axial load data unavailable for this frame.</p>}
-      </details>
+      </details>}
 
       {/* Floating Interactive Controls Panel. #14279: below sm the groups wrap
           inside the canvas width instead of overflowing a phone screen. */}
@@ -327,7 +341,7 @@ export function Scene3D({
         </div>
 
         {/* Transform Gizmo Controls */}
-        <div className="flex items-center gap-1">
+        {!replay && <div className="flex items-center gap-1">
           <span className="text-[10px] text-gray-400 uppercase font-bold tracking-wider mr-1">Gizmo</span>
           <button
             onClick={() => setTransformMode('translate')}
@@ -356,7 +370,7 @@ export function Scene3D({
               Clear
             </button>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );
