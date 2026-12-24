@@ -42,7 +42,7 @@ separated from current guidance.
 - [`conventions/`](conventions/) - 3 pages
 - [`critiques/`](critiques/README.md) - 9 pages
 - [`deployment/`](deployment/) - 5 pages
-- [`development/`](development/README.md) - 835 pages
+- [`development/`](development/README.md) - 836 pages
 - [`engineering/`](engineering/) - 2 pages
 - [`engines/`](engines/README.md) - 18 pages
 - [`estimation/`](estimation/) - 2 pages
@@ -88,7 +88,7 @@ separated from current guidance.
 - [`prediction_validation/`](prediction_validation/README.md) - 5 pages
 - [`project/`](project/) - 4 pages
 - [`proposals/`](proposals/) - 2 pages
-- [`research/`](research/) - 280 pages
+- [`research/`](research/) - 281 pages
 - [`screenshots/`](screenshots/) - 13 pages
 - [`sg_optimizer/`](sg_optimizer/README.md) - 3 pages
 - [`status/`](status/) - no Markdown pages

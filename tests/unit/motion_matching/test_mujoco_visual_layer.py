@@ -29,16 +29,24 @@ def _spec_bytes() -> bytes:
     return json.dumps({"contact": {"ground_height_m": 0.0}}).encode()
 
 
+_RENDER_EVENTS: list[str] = []
+
+
 class _FakeRenderer:
     """Renderer stub: no offscreen GL needed, records frames drawn."""
 
+    scene = None  # no mjvScene; normal polishing is recorded, not run
+
     def __init__(self, model: Any, height: int, width: int) -> None:
         self.calls = 0
+        self.events = _RENDER_EVENTS
 
     def update_scene(self, data: Any, camera: Any = None) -> None:
         self.calls += 1
+        self.events.append("update")
 
     def render(self) -> np.ndarray:
+        self.events.append("render")
         return np.zeros((2, 2, 3), dtype=np.uint8)
 
 
@@ -47,7 +55,7 @@ def _patch_playback_rendering(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
     import imageio
     import mujoco
 
-    from src.engines.physics_engines.mujoco.python import full_body_mjcf
+    from src.engines.physics_engines.mujoco.python import full_body_mjcf, visual_layer
 
     captured: dict[str, Any] = {}
     monkeypatch.setattr(
@@ -56,6 +64,14 @@ def _patch_playback_rendering(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
         lambda spec_bytes, visual=False: (_HINGE_XML, {}),
     )
     monkeypatch.setattr(mujoco, "Renderer", _FakeRenderer)
+    # The stub has no mjvScene, so record the polish call instead of running it.
+    _RENDER_EVENTS.clear()
+    captured["events"] = _RENDER_EVENTS
+    monkeypatch.setattr(
+        visual_layer,
+        "polish_skin_normals",
+        lambda model, scene: _RENDER_EVENTS.append("polish"),
+    )
 
     def fake_mimsave(path: Path, frames: list, **kwargs: Any) -> None:
         captured["frames"] = frames
@@ -353,6 +369,8 @@ def test_render_playback_samples_via_frame_schedule(
     expected = FrameSchedule(np.arange(101) / 100.0, 50.0, 1.0).n_frames
     assert len(captured["frames"]) == expected
     assert captured["kwargs"]["duration"] == pytest.approx(20.0)
+    # WP-2 (#15829): every frame is polished after update_scene, before render.
+    assert captured["events"] == ["update", "polish", "render"] * expected
 
 
 def test_render_playback_default_is_real_time_at_whole_centisecond_delay(
