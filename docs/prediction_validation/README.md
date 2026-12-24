@@ -322,7 +322,8 @@ mix alphabets. It requires a full name of two or more words in plain Latin lette
 without digits or a title and without a word that names software, a role, an AI
 product or a placeholder; it is a guard against accidents, not proof of identity.
 It refuses a signing date in the future. "Claude" and "Jules" are refused even as
-given names, so such a person signs with an initial or a login.
+given names, so such a person writes an initial in place of that given name and
+keeps the family name; a login alone is refused.
 
 A study claim is checked by recomputing it from the study files:
 `ud-sim predict study verify` writes nothing. The seal and the scorecard name the

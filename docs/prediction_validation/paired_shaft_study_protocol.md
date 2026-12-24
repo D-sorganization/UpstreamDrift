@@ -202,7 +202,7 @@ software accepts both. The owner chooses before signing.
   `<shot id>#<quantity>`, pseudonymous golfer id, condition (shaft) id, quantity,
   value in SI units, split role, source-file SHA-256, dataset id, rights status,
   block, epoch and instrument.
-- The registered kinematic features, the grip and club pose track, the impact time
+- The registered kinematic features with their units (`kinematic_units`), the grip and club pose track, the impact time
   and the capture admission result. A shot without kinematics must carry the
   `capture_not_admitted` exclusion.
 - Any exclusion, with its rule id, written down at collection time.
@@ -244,6 +244,8 @@ if the manifest states them. An undeclared one, or a duplicate record, is an err
    shaft within each block. An opening is written to the unblinding log before the
    held-out data is loaded.
 4. Publish the scorecard whether it passes or fails.
+5. Check any claim by recomputing it from the study files with
+   `ud-sim predict study verify`, which writes nothing.
 
 The first reading of the held-out data is the confirmatory one. A retry after a
 failed load, under the same seal, stays confirmatory, and the report counts the loads
