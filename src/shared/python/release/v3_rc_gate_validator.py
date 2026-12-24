@@ -61,6 +61,10 @@ class LockedEnvReport:
     python_version: str
     python_abi: str
     pinned_packages: frozenset[str]
+    # SHA-256 of the canonical (sorted-key) JSON encoding of the source
+    # manifest; "" when constructed directly instead of via the validator,
+    # which then fails smoke binding closed (SMOKE_LOCK_MISMATCH).
+    manifest_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +130,9 @@ def validate_locked_env_manifest(manifest: Mapping[str, Any]) -> LockedEnvReport
     missing = sorted(REQUIRED_RUNTIME_ANCHORS - pinned)
     _fail_unless(not missing, "MISSING_RUNTIME_ANCHOR", f"missing: {missing}")
     platform, python, abi = (manifest[field] for field, _ in _HEADER_PATTERNS)
-    report = LockedEnvReport(platform, python, abi, pinned)
+    canonical = json.dumps(manifest, sort_keys=True).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    report = LockedEnvReport(platform, python, abi, pinned, digest)
     ensure(report.pinned_packages >= REQUIRED_RUNTIME_ANCHORS, "anchors pinned")
     return report
 
@@ -221,6 +227,8 @@ def _smoke_report_well_formed(smoke: Mapping[str, Any]) -> bool:
         and isinstance(elapsed, int | float)
         and not isinstance(elapsed, bool)
         and math.isfinite(elapsed)
+        and _matches(_SHA256_RE, smoke.get("archive_sha256"))
+        and _matches(_SHA256_RE, smoke.get("manifest_sha256"))
     )
 
 
@@ -232,7 +240,11 @@ def evaluate_v3_rc_release_gate(
     """Combine validated receipts with the offline smoke report.
 
     Raises ``INVALID_SMOKE_REPORT`` for bool, non-finite or wrong-typed
-    fields. Postcondition: ``passed == (failed_checks == ())`` and
+    fields, including missing/malformed ``archive_sha256`` /
+    ``manifest_sha256`` binding fields. A receipt stamped for another
+    archive or lock fails closed via ``SMOKE_ARCHIVE_MISMATCH`` /
+    ``SMOKE_LOCK_MISMATCH`` instead of labelling this candidate green.
+    Postcondition: ``passed == (failed_checks == ())`` and
     ``failed_checks`` is sorted.
     """
     _fail_unless(
@@ -244,7 +256,8 @@ def evaluate_v3_rc_release_gate(
     _fail_unless(
         isinstance(smoke_report, Mapping) and _smoke_report_well_formed(smoke_report),
         "INVALID_SMOKE_REPORT",
-        "smoke report needs int exit_code, bool probes, finite elapsed_seconds",
+        "smoke report needs int exit_code, bool probes, finite elapsed_seconds "
+        "and lowercase-hex archive_sha256/manifest_sha256 binding fields",
     )
     elapsed = smoke_report["elapsed_seconds"]
     checks = {
@@ -252,6 +265,10 @@ def evaluate_v3_rc_release_gate(
         "SMOKE_MUJOCO_FAILED": smoke_report["mujoco_ok"],
         "SMOKE_PYQT6_OFFSCREEN_FAILED": smoke_report["pyqt6_offscreen_ok"],
         "SMOKE_ELAPSED_OUT_OF_RANGE": 0.0 <= elapsed <= MAX_SMOKE_SECONDS,
+        "SMOKE_ARCHIVE_MISMATCH": smoke_report["archive_sha256"]
+        == zip_report.archive_sha256,
+        "SMOKE_LOCK_MISMATCH": smoke_report["manifest_sha256"]
+        == manifest_report.manifest_sha256,
     }
     failed = tuple(sorted(code for code, ok in checks.items() if not ok))
     archive = (zip_report.archive_sha256, zip_report.member_count)
