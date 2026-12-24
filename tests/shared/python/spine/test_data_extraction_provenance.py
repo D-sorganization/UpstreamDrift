@@ -314,6 +314,14 @@ def test_json_html_full_text_block_needs_a_concrete_section_anchor(
         "table / tennis notes",
         "section / based hearsay",
         "results /based hearsay",
+        "table\u2212tennis notes",
+        "table \u2212tennis notes",
+        "table \u2212 tennis notes",
+        "results \u2212 based hearsay",
+        "abstract \u2212 something hearsay",
+        "section \u2212 based hearsay",
+        "table \u2212\u2212 tennis notes",
+        "table \u22122tennis notes",
     ],
 )
 @pytest.mark.parametrize("channel", ["primary_abstract", "primary_html_full_text"])
@@ -377,6 +385,14 @@ def test_json_verified_locator_word_prefix_does_not_pass(
         "table / tennis notes",
         "section / based hearsay",
         "results /based hearsay",
+        "table\u2212tennis notes",
+        "table \u2212tennis notes",
+        "table \u2212 tennis notes",
+        "results \u2212 based hearsay",
+        "abstract \u2212 something hearsay",
+        "section \u2212 based hearsay",
+        "table \u2212\u2212 tennis notes",
+        "table \u22122tennis notes",
     ],
 )
 def test_forged_report_verified_locator_word_prefix_fails_closed(locator: str) -> None:
@@ -445,6 +461,11 @@ def test_json_verified_section_anchor_word_forms_are_accepted(
         "p. 4 table/ tennis",
         "p. 4 table /tennis",
         "p. 4 table / tennis",
+        "p. 4 table\u2212tennis",
+        "p. 4 table \u2212tennis",
+        "p. 4 table \u2212 tennis",
+        "p. 4 table \u22122tennis",
+        "p. 4 fig \u2212 ment",
     ],
 )
 def test_json_page_locator_compound_anchor_does_not_pass(
@@ -468,7 +489,15 @@ def test_json_page_locator_slash_fig_abbreviation_is_accepted(
 
 
 @pytest.mark.parametrize(
-    "locator", ["Table-2, p. 4", "Table-2a, p. 4", "Table -2, p. 4", "Table - 2, p. 4"]
+    "locator",
+    [
+        "Table-2, p. 4",
+        "Table-2a, p. 4",
+        "Table -2, p. 4",
+        "Table - 2, p. 4",
+        "Table \u22122, p. 4",
+        "Table \u2212 2, p. 4",
+    ],
 )
 def test_json_page_locator_digit_identifier_anchor_is_accepted(
     tmp_path: Path, locator: str

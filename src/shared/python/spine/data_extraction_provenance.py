@@ -104,11 +104,13 @@ _ESTIMATE_RE = re.compile(r"\d|~|\bapprox\b|\best\.?\b")
 # "Table, pp. 4" stay accepted. Whitespace may also precede the dash or a
 # slash ("table -tennis", "table/ tennis"): the digit-identifier forms
 # ("Table-2", "Table -2", "Table - 2") carry no letter run and stay anchors.
+# The Unicode minus (U+2212) counts as a dash in the spaced forms too
+# ("table \u2212 tennis"); its spaced digit identifiers stay anchors.
 _COMPOUND_TAIL_RE = (
     r"[^\w\s]+(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
-    r"|[^\w\s]*[-‐-―][^\w\s]*\s+"
+    r"|[^\w\s]*[-‐-―\u2212][^\w\s]*\s+"
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
-    r"|\s+[^\w\s]*[-‐-―][^\w\s]*\s*"
+    r"|\s+[^\w\s]*[-‐-―\u2212][^\w\s]*\s*"
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
     r"|\s*[^\w\s]*/[^\w\s]*\s*"
     r"(?:(?:[^\w\s]|\d|_)*[^\W\d_]{2,}|[^\W\d_])"
