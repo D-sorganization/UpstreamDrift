@@ -2,8 +2,9 @@
 
 A ceiling is a number that the owner decides, and nothing in this repository knows the
 right one. Two mistakes in it are easy: another unit, and a guess far above the noise.
-Three things make them harder.
+Four things make them harder.
 
+- A ceiling typed on the command line carries its unit (:func:`typed_ceiling`).
 - A ceiling that no study could exceed is refused (:func:`unbinding_ceilings`).
 - Every command that handles a ceiling shows it in a second, familiar unit and as a
   share of the plausible range of its quantity (:func:`ceiling_lines`).
@@ -29,6 +30,7 @@ from src.shared.python.prediction_validation.plausible_values import PlausibleRa
 from src.shared.python.prediction_validation.vocabulary import (
     SCORED_QUANTITIES,
     ContractRecord,
+    plain_number,
     require_finite,
     require_positive,
     require_sha256,
@@ -45,6 +47,7 @@ __all__ = [
     "familiar",
     "missing_ceilings",
     "require_ceiling_factor",
+    "typed_ceiling",
     "unbinding_ceilings",
 ]
 
@@ -208,6 +211,36 @@ class NoiseCeilingBasis(ContractRecord):
         if self.source == BY_HAND:
             return "entered by hand; no pilot stands behind them"
         return "not decided"
+
+
+def typed_ceiling(quantity: str, text: str) -> float:
+    """Return a ceiling that a person typed with its unit, in the registered unit.
+
+    ``15rad/s`` and ``143rpm`` are ceilings of a back spin. The unit is the registered
+    one of the quantity or the familiar one that every ceiling is shown in.
+
+    Raises:
+        ContractError: If the quantity is unknown, the unit is missing or belongs to
+            another quantity, or the number is not a plain one.
+    """
+    if quantity not in SCORED_QUANTITIES:
+        raise ContractError(f"{quantity!r} is not a scored quantity")
+    unit = SCORED_QUANTITIES[quantity]
+    other, size = _FAMILIAR[unit]
+    sizes = {unit: 1.0, other: size}
+    known = {*_FAMILIAR, *(name for name, _ in _FAMILIAR.values())}
+    # The longest one, because "rpm" ends with "m" too.
+    stated = max((u for u in known if text.endswith(u)), key=len, default="")
+    if stated not in sizes:
+        problem = f"{stated} is no unit of it" if stated else "it states no known unit"
+        raise ContractError(
+            f"{quantity} {text[:40]!r}: {problem}; write the number and its unit "
+            f"without a space, in {unit} or {other}"
+        )
+    try:
+        return plain_number(text.removesuffix(stated)) * sizes[stated]
+    except ValueError as exc:
+        raise ContractError(f"{quantity} {text[:40]!r}: {exc}") from exc
 
 
 def missing_ceilings(ceilings: Mapping[str, float | None]) -> str | None:

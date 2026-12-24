@@ -42,22 +42,22 @@ for every option.
 The `study` commands run on the command line only. In the order of a study, under
 `ud-sim predict study`:
 
-| Command         | Purpose                                                                              |
-| --------------- | ------------------------------------------------------------------------------------ |
-| `bench-sheet`   | Write an empty bench record sheet of one shaft                                       |
-| `bench-record`  | Write a bench record from a filled sheet                                             |
-| `plan-draft`    | Write an unsigned study plan from a short description                                |
-| `noise-floor`   | Print the noise of the repeat blocks of a pilot calibration file; write nothing      |
-| `pin-split`     | Write an unsigned pre-registration copy with the plan's split and the noise ceilings |
-| `plan-sign`     | Write a signed copy of a study plan (repository owner only)                          |
-| `plan-status`   | Show whether a study plan is well formed, signed and pinned                          |
-| `shot-files`    | Write the empty collection log and shot files                                        |
-| `conditions`    | Write the conditions of every shaft from its bench record                            |
-| `fit-settings`  | Write the start values and bounds of the calibration fit                             |
-| `data-manifest` | Write the data manifest from the collection log and the raw exports                  |
-| `seal`          | Predict every held-out shaft and seal the predictions                                |
-| `score`         | Verify the seal, then read the held-out data and score it                            |
-| `verify`        | Compute a stored scorecard again from the study files; write nothing                 |
+| Command         | Purpose                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `bench-sheet`   | Write an empty bench record sheet of one shaft                                                                              |
+| `bench-record`  | Write a bench record from a filled sheet                                                                                    |
+| `plan-draft`    | Write an unsigned study plan from a short description                                                                       |
+| `noise-floor`   | Print the noise of the repeat blocks of a pilot calibration file; write nothing                                             |
+| `pin-split`     | Write an unsigned pre-registration copy with the plan's split and the noise ceilings, from a pilot or typed with their unit |
+| `plan-sign`     | Write a signed copy of a study plan (repository owner only)                                                                 |
+| `plan-status`   | Show whether a study plan is well formed, signed and pinned                                                                 |
+| `shot-files`    | Write the empty collection log and shot files                                                                               |
+| `conditions`    | Write the conditions of every shaft from its bench record                                                                   |
+| `fit-settings`  | Write the start values and bounds of the calibration fit                                                                    |
+| `data-manifest` | Write the data manifest from the collection log and the raw exports                                                         |
+| `seal`          | Predict every held-out shaft and seal the predictions                                                                       |
+| `score`         | Verify the seal, then read the held-out data and score it                                                                   |
+| `verify`        | Compute a stored scorecard again from the study files; write nothing                                                        |
 
 The pre-registration itself is signed with `ud-sim predict preregistration sign`.
 The [paired study runbook](paired_study_runbook.md) gives the order, the inputs, the
@@ -318,11 +318,11 @@ be signed before you enter them. No agent may sign it.
    visit), and the noise ceiling of every quantity (`null` in the draft; see
    [Noise Ceilings](paired_study_runbook.md#noise-ceilings)). A repeat block is a
    calibration block with two visits to the reference shaft.
-5. The split rules. The paired study holds out whole shafts, and its
-   `split_digest` is empty. `ud-sim predict study pin-split` writes an unsigned copy
-   with the digest of the study plan's split and the noise ceilings, from a pilot
-   (recommended) or typed (`--max-noise-sd`). Compare the lines it prints with your
-   measurement, then sign that copy.
+5. The split rules. The paired study holds out whole shafts, and its `split_digest` is
+   empty. `ud-sim predict study pin-split` writes an unsigned copy with the digest of
+   the study plan's split and the noise ceilings, from a pilot (recommended) or typed
+   with their unit (`--max-noise-sd back_spin=143rpm`). Compare the lines it prints with
+   your measurement, then sign that copy.
 6. The five exclusion rules.
 7. The plausible range of every quantity and feature. The draft is meant for an adult
    golfer with a driver or an iron, not for a long-drive competitor or a high-spin
@@ -493,7 +493,7 @@ The software cannot detect:
 - code that was replaced in the process that computes the result;
 - a small error of scale in the kinematic features, such as 5 percent;
 - a wrong value inside its plausible range that leaves the noise below the ceiling;
-- a noise ceiling that is a few times too large, such as mph typed as m/s;
+- a noise ceiling that is a few times too large, such as an mph number registered as m/s;
 - kinematics copied per shaft, or block means copied into the calibration file;
 - kinematics or outcomes given to the wrong shot, visit, shaft or block;
 - yards entered as metres, or a zero for an angle;

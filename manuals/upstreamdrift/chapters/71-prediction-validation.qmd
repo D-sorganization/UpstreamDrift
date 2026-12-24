@@ -608,9 +608,11 @@ with 12 repeat blocks and in 32.2 and 4.1 % with 24
 **Where a ceiling comes from.** `paired_study.noise_ceiling_basis` records either a
 factor $f$ with $1 \le f \le 3$, the pilot noise $s_q^{\text{pilot}}$ and the digest of
 the pilot records, in which case every ceiling must equal $f\,s_q^{\text{pilot}}$, or
-that the ceilings were entered by hand. The pilot route removes slips of unit. A typed
-ceiling that is a few times too large is not refused, only shown with its unit and its
-share of $W_q$, and beside the noise of the study at the seal
+that the ceilings were entered by hand. The pilot route removes slips of unit. A ceiling
+typed in `pin-split` carries its unit, the registered or the familiar one, and is
+converted to the registered one; a bare number is refused. A ceiling that is a few times
+too large is not refused, only shown with its unit and its share of $W_q$, and beside
+the noise of the study at the seal
 (`test_noise_ceiling_basis.py::test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated`).
 
 ## Evidence Rungs

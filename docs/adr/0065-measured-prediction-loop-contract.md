@@ -329,7 +329,8 @@ ceiling typed in rpm instead of rad/s passed every check. It led to these change
   blocks the quantity. It replaces the rule about one single value in all shots.
 - **Basis of the ceilings.** `noise_ceiling_basis` records whether the ceilings are a
   factor between 1 and 3 times the noise of a pilot, with the digest of its records, or
-  were entered by hand. A ceiling as wide as the plausible range cannot be signed. Every
+  were entered by hand. A ceiling typed on the command line carries its unit, and a bare
+  number is refused. A ceiling as wide as the plausible range cannot be signed. Every
   command that shows the document prints each ceiling with its unit and its share of
   that width, and the seal prints it beside the noise of the study.
 - **No registered share of the range width.** A limit below the full width was

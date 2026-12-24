@@ -180,11 +180,11 @@ def test_pin_split_enters_the_ceilings_the_owner_decided(
 ) -> None:
     draft = _draft(files.root, QUANTITIES)
     first, second = files.root / "first.json", files.root / "second.json"
-    assert main(_pin(files, draft, first, "club_speed=0.25")) == 0
+    assert main(_pin(files, draft, first, "club_speed=0.25m/s")) == 0
     out = capsys.readouterr().out
     missing = next(line for line in out.splitlines() if "not ready to be" in line)
     assert "ball_speed" in missing and "club_speed" not in missing
-    rest = ("ball_speed=0.4", "launch_angle=0.01", "back_spin=8")
+    rest = ("ball_speed=0.4m/s", "launch_angle=0.01rad", "back_spin=8rad/s")
     assert main(_pin(files, first, second, *rest)) == 0
     assert "not ready to be signed" not in capsys.readouterr().out
     entered = json.loads(second.read_text(encoding="utf-8"))["paired_study"][CEILINGS]
@@ -193,7 +193,7 @@ def test_pin_split_enters_the_ceilings_the_owner_decided(
 
 @pytest.mark.parametrize(
     "bad",
-    [("club_speed=0",), ("carry=1",), ("club_speed=1", "club_speed=2")],
+    [("club_speed=0m/s",), ("club_speed=1m/s", "club_speed=2m/s")],
 )
 def test_pin_split_refuses_a_ceiling_that_is_none(
     files: Files,

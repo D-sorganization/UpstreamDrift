@@ -261,7 +261,8 @@ has been scored.
   - code that was replaced in the process that computes the result;
   - a small error of scale in the kinematic features, such as 5 percent;
   - a wrong value inside its plausible range that leaves the noise below the ceiling;
-  - a noise ceiling that is a few times too large, such as mph typed as m/s;
+  - a noise ceiling that is a few times too large, such as an mph number registered as
+    m/s;
   - kinematics copied per shaft, or block means copied into the calibration file;
   - one wrong kinematic value inside its range in the calibration file, which can
     flatten the regression baseline;

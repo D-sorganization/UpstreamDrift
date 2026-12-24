@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from src.shared.python.prediction_validation.noise_ceilings import typed_ceiling
 from src.shared.python.prediction_validation.preregistration import (
     PreRegistration,
     load_preregistration,
 )
+from src.shared.python.prediction_validation.vocabulary import SCORED_QUANTITIES
 from src.sim_run.cli import main
 from tests.unit.prediction_validation.paired_study_fixtures import (
     NULL_CHANGE_SD,
@@ -31,6 +34,7 @@ from tests.unit.prediction_validation.test_kinematic_columns import (
     TIME,
     study_with,
 )
+from tests.unit.prediction_validation.test_noise_ceiling_basis import with_one_slip
 from tests.unit.sim_run import test_predict_study_command as base
 
 pytestmark = pytest.mark.unit
@@ -47,9 +51,24 @@ STUDY = ["predict", "study"]
 UNDECIDED = dict.fromkeys(("factor", "pilot_noise_sd", "pilot_digest")) | {
     "source": "undecided"
 }
-#: 1.25 times the true noise of the fixture's back spin, in rpm. The unit is the
-#: mistake: the ceiling is registered in rad/s.
+#: 1.25 times the true noise of the fixture's back spin, in rpm. Typing it with the unit
+#: rad/s is the mistake.
 TYPED_RPM = 80
+#: One of each familiar unit in the registered unit, stated here independently.
+FAMILIAR = {
+    "club_speed": ("mph", "m/s", 1609.344 / 3600.0),
+    "ball_speed": ("mph", "m/s", 1609.344 / 3600.0),
+    "launch_angle": ("deg", "rad", math.pi / 180.0),
+    "face_angle": ("deg", "rad", math.pi / 180.0),
+    "launch_direction": ("deg", "rad", math.pi / 180.0),
+    "attack_angle": ("deg", "rad", math.pi / 180.0),
+    "club_path": ("deg", "rad", math.pi / 180.0),
+    "dynamic_loft": ("deg", "rad", math.pi / 180.0),
+    "spin_axis": ("deg", "rad", math.pi / 180.0),
+    "side_spin": ("rpm", "rad/s", 2.0 * math.pi / 60.0),
+    "back_spin": ("rpm", "rad/s", 2.0 * math.pi / 60.0),
+    "carry_distance": ("yd", "m", 0.9144),
+}
 
 
 @pytest.fixture
@@ -117,7 +136,10 @@ def test_a_ceiling_in_rpm_is_shown_in_both_units_before_and_after_signing(
 ) -> None:
     right = {name: 1.25 * sd for name, sd in NULL_CHANGE_SD.items()}
     typed = right | {"back_spin": TYPED_RPM}
-    options = [f"--max-noise-sd={name}={value:.6g}" for name, value in typed.items()]
+    options = [
+        f"--max-noise-sd={name}={value:.6g}{FAMILIAR[name][1]}"
+        for name, value in typed.items()
+    ]
     pinned, signed = tmp_path / "pinned.json", tmp_path / "signed.json"
     shown = "80 rad/s (763.9 rpm), 8.4 % of the width of its plausible range"
 
@@ -165,7 +187,7 @@ def test_a_ceiling_that_bounds_nothing_is_not_even_written(
     files: Files, draft: Path, tmp_path: Path, capsys: Capture
 ) -> None:
     out = tmp_path / "out.json"
-    assert main(_pin(files, draft, out, "--max-noise-sd=launch_angle=1.25")) == 2
+    assert main(_pin(files, draft, out, "--max-noise-sd=launch_angle=1.25rad")) == 2
     assert "can never be exceeded for launch_angle" in capsys.readouterr().err
     assert not out.exists()
 
@@ -176,9 +198,11 @@ def test_only_plain_numbers_are_taken_as_a_ceiling(
 ) -> None:
     out = tmp_path / "out.json"
     with pytest.raises(SystemExit) as stopped:
-        main(_pin(files, draft, out, f"--max-noise-sd=back_spin={text}"))
+        main(_pin(files, draft, out, f"--max-noise-sd=back_spin={text}rad/s"))
     assert stopped.value.code == 2
-    assert "is not QUANTITY=SD" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "is not QUANTITY=NUMBER with a unit" in error
+    assert "is not a plain number" in error
     assert not out.exists()
 
 
@@ -187,10 +211,80 @@ def test_the_plain_forms_of_a_number_are_the_same(
     files: Files, draft: Path, tmp_path: Path, text: str
 ) -> None:
     out = tmp_path / "out.json"
-    assert main(_pin(files, draft, out, f"--max-noise-sd=back_spin={text}")) == 0
+    assert main(_pin(files, draft, out, f"--max-noise-sd=back_spin={text}rad/s")) == 0
     written = json.loads(out.read_text(encoding="utf-8"))["paired_study"]
     assert written["max_noise_sd"]["back_spin"] == 8.0
     assert written["noise_ceiling_basis"]["source"] == "entered_by_hand"
+
+
+@pytest.mark.parametrize(
+    ("typed", "problem"),
+    [
+        ("back_spin=15", "in rad/s or rpm"),
+        ("club_speed=1", "in m/s or mph"),
+        ("launch_angle=1", "in rad or deg"),
+        ("carry_distance=1", "in m or yd"),
+        ("back_spin=15mph", "mph is no unit of it"),
+        ("back_spin=15rad", "rad is no unit of it"),
+        ("carry_distance=15rpm", "rpm is no unit of it"),
+        ("club_speed=1m", "m is no unit of it"),
+        ("launch_angle=1rad/s", "rad/s is no unit of it"),
+        ("back_spin=15 rad/s", "'15 ' is not a plain number"),
+        ("club_speed=1km/h", "no known unit"),
+        ("back_spin=rpm", "is not a plain number"),
+        ("carry=1m", "'carry' is not a scored quantity"),
+    ],
+)
+def test_a_ceiling_without_a_unit_of_its_quantity_is_refused(
+    files: Files, draft: Path, tmp_path: Path, typed: str, problem: str, capsys: Capture
+) -> None:
+    out = tmp_path / "out.json"
+    with pytest.raises(SystemExit) as stopped:
+        main(_pin(files, draft, out, f"--max-noise-sd={typed}"))
+    assert stopped.value.code == 2
+    error = " ".join(capsys.readouterr().err.split())
+    assert "--max-noise-sd" in error and problem in error
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("name", sorted(FAMILIAR))
+def test_a_familiar_unit_is_converted_to_the_registered_one(name: str) -> None:
+    assert set(FAMILIAR) == set(SCORED_QUANTITIES)
+    familiar, registered, size = FAMILIAR[name]
+    assert registered == SCORED_QUANTITIES[name]
+    entered = typed_ceiling(name, f"1.7{familiar}")
+    same = typed_ceiling(name, f"{1.7 * size!r}{registered}")
+    assert same == 1.7 * size
+    assert entered == pytest.approx(same, rel=1e-12, abs=0.0)
+
+
+def test_a_ceiling_typed_in_rpm_with_its_unit_blocks_like_the_right_number(
+    files: Files, draft: Path, tmp_path: Path, capsys: Capture
+) -> None:
+    right = {name: 1.5 * sd for name, sd in NULL_CHANGE_SD.items()}
+    ceilings, reasons, shown = [], [], []
+    for index in (0, 1):
+        options = []
+        for name, value in right.items():
+            familiar, registered, size = FAMILIAR[name]
+            entry = f"{value / size!r}{familiar}" if index else f"{value!r}{registered}"
+            options.append(f"--max-noise-sd={name}={entry}")
+        pinned = tmp_path / f"pinned-{index}.json"
+        signed = tmp_path / f"signed-{index}.json"
+        assert main(_pin(files, draft, pinned, *options)) == 0
+        shown.append(_back_spin(capsys.readouterr().out))
+        assert main(_sign(pinned, signed)) == 0
+        document = PreRegistration.from_dict(
+            json.loads(signed.read_text(encoding="utf-8"))
+        )
+        ceilings.append(dict(document.paired_study.max_noise_sd))
+        study = with_one_slip(tmp_path / f"study-{index}", document)
+        card = study.score(study.seal()).scorecard
+        reasons.append(card.quantity_blockers["back_spin"])
+    assert ceilings[1] == pytest.approx(ceilings[0], rel=1e-12, abs=0.0)
+    assert ceilings[0] == right
+    assert shown[0] == shown[1] and "10.06 rad/s (96.09 rpm)" in shown[1]
+    assert reasons[0] == reasons[1] and "above the registered ceiling" in reasons[1]
 
 
 # --- Computed from a pilot -----------------------------------------------------------
@@ -230,7 +324,7 @@ def test_pin_split_computes_the_ceilings_from_a_pilot(
     # Typing one ceiling afterwards ends the statement about the pilot.
     capsys.readouterr()
     typed = tmp_path / "typed.json"
-    assert main(_pin(files, out, typed, "--max-noise-sd=club_speed=0.3")) == 0
+    assert main(_pin(files, out, typed, "--max-noise-sd=club_speed=0.3m/s")) == 0
     assert "no longer refers to its pilot" in capsys.readouterr().out
     after = json.loads(typed.read_text(encoding="utf-8"))["paired_study"]
     assert after["noise_ceiling_basis"]["source"] == "entered_by_hand"
@@ -254,7 +348,7 @@ def test_a_pilot_and_a_typed_ceiling_are_not_mixed(
 ) -> None:
     pilot, out = _pilot_files(tmp_path), tmp_path / "pinned.json"
     options = _pilot_options(pilot)
-    for given in ([*options, "--max-noise-sd=club_speed=0.3"], options[:3]):
+    for given in ([*options, "--max-noise-sd=club_speed=0.3m/s"], options[:3]):
         assert main(_pin(files, draft, out, *given)) == 2
         assert "not a mixture" in capsys.readouterr().err
     assert main(_pin(files, draft, out, *_pilot_options(pilot, "15"))) == 2

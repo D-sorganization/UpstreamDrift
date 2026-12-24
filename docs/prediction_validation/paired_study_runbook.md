@@ -25,16 +25,16 @@ route and no MCP tool.
 You give command-line arguments, measured numbers and facts from the collection
 session. No JSON document is written by hand.
 
-| Document                        | Written by                    | From                                   |
-| ------------------------------- | ----------------------------- | -------------------------------------- |
-| Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file     |
-| Study plan draft                | `plan-draft`                  | Arguments and the bench records        |
-| Pre-registration with the split | `pin-split`                   | The draft plan and a pilot, or numbers |
-| Signatures                      | The owner only                | `preregistration sign`, `plan-sign`    |
-| Collection log and shot files   | `shot-files`                  | The signed plan                        |
-| Data manifest                   | `data-manifest`               | The filled log and the raw exports     |
-| Conditions                      | `conditions`                  | Bench records and the head properties  |
-| Fit settings                    | `fit-settings`                | Arguments                              |
+| Document                        | Written by                    | From                                               |
+| ------------------------------- | ----------------------------- | -------------------------------------------------- |
+| Bench record, one per shaft     | `bench-sheet`, `bench-record` | A filled CSV and the raw data file                 |
+| Study plan draft                | `plan-draft`                  | Arguments and the bench records                    |
+| Pre-registration with the split | `pin-split`                   | The draft plan and a pilot, or ceilings with units |
+| Signatures                      | The owner only                | `preregistration sign`, `plan-sign`                |
+| Collection log and shot files   | `shot-files`                  | The signed plan                                    |
+| Data manifest                   | `data-manifest`               | The filled log and the raw exports                 |
+| Conditions                      | `conditions`                  | Bench records and the head properties              |
+| Fit settings                    | `fit-settings`                | Arguments                                          |
 
 All are `ud-sim predict study` commands except `preregistration sign`. Each JSON
 file is at most 1,000,000 bytes and each CSV file at most 5,000,000 bytes.
@@ -140,11 +140,16 @@ Or by hand, with one ceiling for **every** scored quantity:
 
 ```bash
 ud-sim predict study pin-split --plan first-draft.json \
-  --max-noise-sd club_speed=SD --max-noise-sd ball_speed=SD --out prereg.json
+  --max-noise-sd club_speed=SDmph --max-noise-sd ball_speed=SDm/s \
+  --max-noise-sd back_spin=SDrpm --out prereg.json
 ```
 
-[Noise Ceilings](#noise-ceilings) says how to choose the factor or each `SD`. One
-command takes one of the two ways. The committed
+[Noise Ceilings](#noise-ceilings) says how to choose the factor or each `SD`. A typed
+ceiling carries its unit without a space, for example `back_spin=143rpm` or
+`back_spin=15rad/s`. Accepted are m/s and mph for speeds, rad and deg for angles, rad/s
+and rpm for spins, m and yd for distances. The command converts the number to the
+registered unit, which comes first in each pair. It refuses a number without a unit and
+a unit of another quantity. One command takes one of the two ways. The committed
 draft holds none, and signing is refused until all are entered. That holds for the
 open-data rung too, because one document serves all rungs. `plan-status` and
 `preregistration status` list the open ones. To add ceilings later, run the command
@@ -158,7 +163,8 @@ noise ceiling back_spin: 80 rad/s (763.9 rpm), 8.4 % of the width of its plausib
 ```
 
 **Compare each line with your measurement before signing.** This line shows a mistake:
-a pilot with a noise of 64 rpm and a factor of 1.25 gives 80 rpm, which is 8.4 rad/s.
+a pilot with a noise of 64 rpm and a factor of 1.25 gives 80 rpm, which is 8.4 rad/s,
+but `80rad/s` was typed.
 
 Also read the ranges in `plausible_ranges` and `kinematic_regression.feature_ranges`.
 A value outside its range is refused wherever it is entered, and after sealing it
@@ -509,15 +515,22 @@ More repeat blocks allow a lower ceiling. A ceiling far above the true noise is 
 | Mistake                                          | What Happens                                                      |
 | ------------------------------------------------ | ----------------------------------------------------------------- |
 | At least as wide as the plausible range          | Refused by `pin-split` and at signing; it could never be exceeded |
-| rpm typed as rad/s, or degrees typed as rad      | Refused only if as wide as the range; else shown in both units    |
+| A number typed without a unit                    | Refused; the message names both accepted units                    |
+| A unit of another quantity, such as rpm for m/s  | Refused by name                                                   |
+| rpm, deg, mph or yd typed with that unit         | No mistake: converted, and shown in both units                    |
+| A number typed with the wrong one of the two     | Refused only if as wide as the range; else shown in both units    |
+| Written into the JSON by hand in the wrong unit  | The same: shown, not converted                                    |
 | More than 3 times the noise of the study         | Warning by `seal`, which goes on                                  |
-| mph typed as m/s (2.2 times), or a high margin   | **Not found.** Only the printed lines show it                     |
+| 2.2 times too large (an mph number as m/s)       | **Not found.** Only the printed lines show it                     |
 | A ceiling computed from a pilot, in any quantity | No unit to mistake; a slip in the pilot data still counts         |
 
-A ceiling for back spin of 1.5 times the noise, typed in rpm, is 10 % of the width of
-the range. It is shown at every step and refused at none, and a study with one wrong
-back spin value inside its range then validates a model that is off by 2 standard
-deviations. The ceiling computed from a pilot blocks the same study
+A ceiling for back spin of 1.5 times the noise, typed as `96.1rpm`, blocks like the same
+ceiling in rad/s
+(`test_predict_study_ceilings.py::test_a_ceiling_typed_in_rpm_with_its_unit_blocks_like_the_right_number`).
+If the rpm number is registered as rad/s, it is 10 % of the width of the range. It is
+shown at every step and refused at none, and a study with one wrong back spin value
+inside its range then validates a model that is off by 2 standard deviations. The
+ceiling computed from a pilot blocks the same study
 (`test_noise_ceiling_basis.py::test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated`).
 
 False reasons for exclusions can inflate the noise as well. Leaving out the two spare
@@ -611,6 +624,7 @@ cannot be parsed counts as opened.
 | `can never be exceeded`                        | A ceiling as wide as the plausible range. Check its unit.           |
 | `not part of the study`                        | The pilot has the study id of the study. Use its own.               |
 | `a study needs data of its own`                | The pilot records were given as the study's calibration data.       |
+| `is not QUANTITY=NUMBER with a unit`           | A typed ceiling needs its number and unit, such as `143rpm`.        |
 | `not a mixture`                                | Give the four pilot options, or `--max-noise-sd`.                   |
 | `outside the registered plausible range`       | See step 10 for a calibration value, step 11 for a held-out value.  |
 | `is above the registered ceiling`              | The noise is too large; look for a slip in the table `seal` prints. |

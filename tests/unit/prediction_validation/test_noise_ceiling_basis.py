@@ -148,7 +148,7 @@ class OffByTwo(ManufacturedPlant):
         return {q: own[q] + shift * NULL_CHANGE_SD[q] for q in QUANTITIES}
 
 
-def _with_one_slip(directory: Path, document: PreRegistration) -> ForgedStudy:
+def with_one_slip(directory: Path, document: PreRegistration) -> ForgedStudy:
     """Return a study of the wrong model with one wrong back spin inside its range."""
     plan = plan_for(document)
     directory.mkdir()
@@ -180,7 +180,7 @@ def test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated(
     assert "entered by hand" in lines[0]
     line = next(item for item in lines if "back_spin" in item)
     assert "96.09 rad/s (917.6 rpm), 10 % of the width" in line
-    study = _with_one_slip(tmp_path / "typed", document)
+    study = with_one_slip(tmp_path / "typed", document)
     sealed = study.seal()
     ceilings = document.paired_study.max_noise_sd
     beside = ceiling_comparison(sealed.repeat_blocks, ceilings)
@@ -195,7 +195,7 @@ def test_forged_measured_provenance_with_a_ceiling_in_rpm_is_still_validated(
     document = _signed(
         max_noise_sd=basis.ceilings(), noise_ceiling_basis=basis.to_dict()
     )
-    study = _with_one_slip(tmp_path / "computed", document)
+    study = with_one_slip(tmp_path / "computed", document)
     card = study.score(study.seal()).scorecard
     assert "above the registered ceiling" in card.quantity_blockers["back_spin"]
 

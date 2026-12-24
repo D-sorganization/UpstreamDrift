@@ -196,11 +196,16 @@ def _plan_draft(args: argparse.Namespace) -> int:
 
 
 def _ceiling(text: str) -> tuple[str, float]:
-    name, _, number = text.partition("=")
+    from src.shared.python.prediction_validation.errors import ContractError
+    from src.shared.python.prediction_validation.noise_ceilings import typed_ceiling
+
+    name, _, value = text.partition("=")
     try:
-        return name, typed_number(number)
-    except argparse.ArgumentTypeError as exc:
-        raise argparse.ArgumentTypeError(f"{text!r} is not QUANTITY=SD") from exc
+        return name, typed_ceiling(name, value)
+    except ContractError as exc:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not QUANTITY=NUMBER with a unit: {exc}"
+        ) from exc
 
 
 def _noise_floor(args: argparse.Namespace) -> int:
@@ -510,8 +515,9 @@ _COMMANDS: Final[dict[str, tuple[str, str, tuple[_Option, ...], _Handler]]] = {
             _PREREGISTRATION,
             _optional(
                 "--max-noise-sd",
-                "QUANTITY=SD: noise ceiling typed by hand, the largest admitted "
-                "standard deviation of a null change in SI units",
+                "QUANTITY=NUMBER with its unit and no space, such as back_spin=15rad/s "
+                "or back_spin=143rpm: noise ceiling typed by hand, the largest "
+                "admitted standard deviation of a null change",
                 action="append",
                 type=_ceiling,
             ),
