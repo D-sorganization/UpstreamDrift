@@ -1,13 +1,20 @@
-import { act } from 'react';
+import { act, type ReactNode, type RefObject } from 'react';
 import { createRoot, extend } from '@react-three/fiber';
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { GolferModel } from '@/components/visualization/GolferModel';
+import { logger } from '@/utils/logger';
 import { daylight } from './daylight';
 import { Lighting } from './Lighting';
 
 // The HDR map needs a GPU; lights, meshes and frame callbacks below are real.
 vi.mock('@react-three/drei', () => ({ Environment: () => null }));
+vi.mock('@/utils/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn() } }));
+// Leave the club STL pending; the golfer draws its placeholder head.
+vi.mock('@/components/visualization/clubHeadAssets', () => ({
+  loadClubHead: () => new Promise(() => {}),
+}));
 
 extend(THREE as never);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,9 +27,15 @@ function renderer(canvas: HTMLCanvasElement) {
 }
 
 let dispose = () => {};
-afterEach(() => act(async () => dispose()));
+afterEach(async () => {
+  await act(async () => dispose());
+  vi.mocked(logger.warn).mockClear();
+});
 
-async function mount(subject: THREE.Group) {
+type SubjectRef = RefObject<THREE.Group | null>;
+
+async function mount(initial: THREE.Group | null, model?: (ref: SubjectRef) => ReactNode) {
+  const subject: SubjectRef = { current: initial };
   const canvas = document.createElement('canvas');
   const root = createRoot(canvas);
   const gl = renderer(canvas);
@@ -31,19 +44,21 @@ async function mount(subject: THREE.Group) {
   });
   let store!: ReturnType<typeof root.render>;
   const show = (preset: 'crisp-morning' | 'golden-hour') => act(async () => {
-    store = root.render(<Lighting preset={preset} subject={{ current: subject }} />);
+    store = root.render(<><Lighting preset={preset} subject={subject} />{model?.(subject)}</>);
   });
   await show('crisp-morning');
   dispose = () => root.unmount();
   let time = 0;
-  const frame = () => act(async () => store.getState().advance(++time));
+  const frame = (count = 1) => act(async () => {
+    for (let i = 0; i < count; i++) store.getState().advance(++time);
+  });
   const { scene } = store.getState();
   const light = () => scene.children.find(
     (child): child is THREE.DirectionalLight => child instanceof THREE.DirectionalLight,
   )!;
   const planes = () => (scene.children.find(child => child instanceof THREE.Group)!
     .children as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[]);
-  return { gl, show, frame, light, planes };
+  return { subject, gl, show, frame, light, planes };
 }
 
 function rig(...names: string[]) {
@@ -91,5 +106,33 @@ describe('Lighting rendering', () => {
     const { frame, planes } = await mount(rig('torso'));
     await frame();
     expect(planes().map(plane => plane.visible)).toEqual([false, false, false]);
+  });
+
+  it('matches every anchor on the shipped golfer and ball', async () => {
+    const { frame, planes } = await mount(null, ref => <GolferModel frame={null} rootRef={ref} />);
+    await frame(300);
+    expect(planes().map(plane => plane.visible)).toEqual([true, true, true]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('warns once when a renamed anchor stays unmatched', async () => {
+    const { frame } = await mount(rig('left_leg', 'right_leg', 'sphere_07'));
+    await frame();
+    expect(logger.warn).not.toHaveBeenCalled(); // The model may still be loading.
+    await frame(300);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('Lighting: no contact shadow for: ball');
+  });
+
+  it('hides stale contacts and warns once when the subject goes away', async () => {
+    const { subject, frame, planes } = await mount(rig('left_leg', 'right_leg', 'golf_ball'));
+    await frame();
+    expect(planes().map(plane => plane.visible)).toEqual([true, true, true]);
+    subject.current = null;
+    await frame(300);
+    expect(planes().map(plane => plane.visible)).toEqual([false, false, false]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Lighting: no contact shadow for: left foot, right foot, ball');
   });
 });

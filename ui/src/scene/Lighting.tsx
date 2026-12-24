@@ -3,6 +3,7 @@ import { Environment } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
+import { logger } from '@/utils/logger';
 import { daylight, skyMap, contactOpacity, type LightingPreset } from './daylight';
 export type { LightingPreset } from './daylight';
 
@@ -24,17 +25,21 @@ const anchors = [
   /(?:right.*(?:shoe|foot|cleat|leg$)|(?:foot|shoe|cleat)_r$)/i,
   /^(?:golf_)?ball$/i,
 ];
+const anchorLabels = ['left foot', 'right foot', 'ball'];
+/** Frames an anchor may stay unmatched (a model still loading) before we warn. */
+const MISSING_ANCHOR_GRACE_FRAMES = 120;
 
 function Contacts({ subject }: { subject: Subject }) {
   const shadows = useRef<THREE.Group>(null);
   const map = useMemo(() => contactMap(), []);
   const box = useMemo(() => new THREE.Box3(), []);
+  const missing = useRef({ labels: '', frames: 0 });
   useEffect(() => () => map.dispose(), [map]);
   useFrame(() => {
-    if (!shadows.current || !subject.current?.isGroup) return;
-    const root = subject.current;
+    if (!shadows.current?.isGroup) return;
+    const root = subject.current?.isGroup ? subject.current : null;
     const found = new Set<number>();
-    root.traverseVisible((node) => {
+    root?.traverseVisible((node) => {
       if (node instanceof THREE.Mesh) node.castShadow = node.receiveShadow = true;
       const index = anchors.findIndex(pattern => pattern.test(node.name));
       if (index < 0 || found.has(index)) return;
@@ -48,6 +53,13 @@ function Contacts({ subject }: { subject: Subject }) {
       shadow.material.opacity = contactOpacity(box.min.y);
     });
     shadows.current.children.forEach((mesh, i) => { mesh.visible = found.has(i); });
+
+    // An unmatched anchor drops its shadow, so report it once per distinct gap.
+    const labels = anchorLabels.filter((_, i) => !found.has(i)).join(', ');
+    if (labels !== missing.current.labels) missing.current = { labels, frames: 0 };
+    if (labels && ++missing.current.frames === MISSING_ANCHOR_GRACE_FRAMES) {
+      logger.warn(`Lighting: no contact shadow for: ${labels}`);
+    }
   });
   return (
     <group ref={shadows}>
