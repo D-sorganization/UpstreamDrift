@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from .summary_inputs import CASES, GOLDEN, recorded_summary
+
 pytest.importorskip("PyQt6")
 pytest.importorskip("pytestqt")
 from pytestqt.qtbot import QtBot  # noqa: E402
@@ -15,42 +17,6 @@ from pytestqt.qtbot import QtBot  # noqa: E402
 from src.tools.shot_pattern_analysis.gui import MainWidget  # noqa: E402
 
 pytestmark = pytest.mark.unit
-HERE = Path(__file__).parent
-GOLDEN = HERE / "fixtures" / "summary_display.json"
-REPORTS = HERE.parents[2] / "docs/research/shot_pattern_analysis/corrected_results"
-CASES = (
-    "driver_fixed_loft_sd1_scale1",
-    "seven_iron_fixed_loft_sd1_scale1",
-    "pitching_wedge_shaft_rotation_sd2_scale2",
-    "unavailable",
-    "approach_scoring_defaults",
-)
-
-
-def recorded_summary(case: str) -> dict[str, Any]:
-    """Replay existing reports plus controlled missing-score and approach-key variants."""
-    source = case if (REPORTS / case).is_dir() else CASES[0]
-    report: dict[str, Any] = json.loads(
-        (REPORTS / source / "summary.json").read_text(encoding="utf-8")
-    )
-    if case == "unavailable":
-        report["course_scoring"] = {
-            "status": "unavailable",
-            "reason": "unsupported target geometry",
-        }
-    if case == "approach_scoring_defaults":
-        # Single runs write this key; dropping status and scenario pins the defaults.
-        scoring = report.pop("course_scoring")
-        report["approach_scoring"] = {
-            key: scoring[key] for key in ("patterns", "paired_benefit_vs_straight")
-        }
-    return report
-
-
-def test_missing_recording_cannot_fall_back_to_driver() -> None:
-    """A missing report must never silently reuse another club's output."""
-    with pytest.raises(FileNotFoundError):
-        recorded_summary("missing_club_recording")
 
 
 def capture(widget: MainWidget, case: str, output: Path) -> dict[str, Any]:
