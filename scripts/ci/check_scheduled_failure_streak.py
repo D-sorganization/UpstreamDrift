@@ -74,6 +74,58 @@ ISSUE_TITLE = "Scheduled workflows failing on consecutive runs"
 FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 CLEAR_CONCLUSIONS = frozenset({"success", "neutral"})
 NON_VERDICT_CONCLUSIONS = frozenset({"cancelled", "skipped", "action_required"})
+_KNOWN_CONCLUSIONS = FAILURE_CONCLUSIONS | CLEAR_CONCLUSIONS | NON_VERDICT_CONCLUSIONS
+
+
+def _require_min_streak(min_streak: int) -> int:
+    """Return ``min_streak`` or fail closed on a threshold that cannot be."""
+    if isinstance(min_streak, bool) or not isinstance(min_streak, int):
+        raise TypeError(f"min_streak must be an int, got {type(min_streak).__name__}")
+    if min_streak < 1:
+        raise ValueError(f"min_streak must be at least 1, got {min_streak}")
+    return min_streak
+
+
+def _require_positive_int(value: Any, field: str) -> int:
+    """Return ``value`` when it is a genuine positive ``int``."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            f"{field} must be a positive int, got {value!r} ({type(value).__name__})"
+        )
+    if value < 1:
+        raise ValueError(f"{field} must be positive, got {value}")
+    return value
+
+
+def _require_non_blank_str(value: Any, field: str) -> str:
+    """Return ``value`` when it is a string with non-whitespace content."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-blank string, got {value!r}")
+    return value
+
+
+def _validated_streaks(streaks: Sequence[FailureStreak]) -> tuple[FailureStreak, ...]:
+    """Re-check streak records before a report or status verdict trusts them.
+
+    A streak handed to the reporter is recomputed evidence, not a cached
+    verdict: a forged record (bool count, blank workflow, non-positive run
+    id) must fail closed here rather than render as an alert.
+    """
+    validated: list[FailureStreak] = []
+    for streak in streaks:
+        if not isinstance(streak, FailureStreak):
+            raise TypeError(
+                f"streak must be a FailureStreak, got {type(streak).__name__}"
+            )
+        _require_non_blank_str(streak.workflow, "streak workflow")
+        _require_positive_int(streak.consecutive_failures, "consecutive_failures")
+        _require_positive_int(streak.latest_run_id, "latest_run_id")
+        _require_non_blank_str(streak.latest_html_url, "latest_html_url")
+        _require_non_blank_str(streak.earliest_created_at, "earliest_created_at")
+        validated.append(streak)
+    return tuple(validated)
+
+
 _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
 _SCHEDULE_KEY = re.compile(r"^[ \t]+schedule:[ \t]*(?:#.*)?$")
 _CRON_ENTRY = re.compile(r"^[ \t]+-[ \t]+cron:")
@@ -159,22 +211,23 @@ def _validated_run(record: Any) -> ScheduledRun | None:
             raise ValueError(
                 f"Run record is missing required field '{field}': {record!r}"
             )
-    run_id = record["id"]
-    if isinstance(run_id, bool) or not isinstance(run_id, int):
-        raise ValueError(f"Run record has a non-integer id: {run_id!r}")
-    workflow = record["name"]
-    if not isinstance(workflow, str) or not workflow:
-        raise ValueError(f"Run {run_id} has no workflow name")
-    created_at = record["created_at"]
-    html_url = record["html_url"]
-    if not isinstance(created_at, str) or not isinstance(html_url, str):
-        raise ValueError(f"Run {run_id} has malformed timestamp or URL metadata")
+    run_id = _require_positive_int(record["id"], "Run id")
+    workflow = _require_non_blank_str(record["name"], f"Run {run_id} workflow name")
+    created_at = _require_non_blank_str(
+        record["created_at"], f"Run {run_id} created_at"
+    )
+    html_url = _require_non_blank_str(record["html_url"], f"Run {run_id} html_url")
     if record["event"] != "schedule" or record["status"] != "completed":
         return None
     conclusion = record["conclusion"]
     if not isinstance(conclusion, str) or not conclusion:
         raise ValueError(
             f"Completed scheduled run {run_id} of '{workflow}' has no conclusion"
+        )
+    if conclusion not in _KNOWN_CONCLUSIONS:
+        raise ValueError(
+            f"Completed scheduled run {run_id} of '{workflow}' has an "
+            f"unrecognised conclusion: {conclusion!r}"
         )
     return ScheduledRun(
         workflow=workflow,
@@ -333,10 +386,7 @@ def scheduled_failure_streaks(
         ValueError: a run record cannot be classified, or the threshold is
             below one.
     """
-    if isinstance(min_streak, bool) or not isinstance(min_streak, int):
-        raise TypeError(f"min_streak must be an int, got {type(min_streak).__name__}")
-    if min_streak < 1:
-        raise ValueError(f"min_streak must be at least 1, got {min_streak}")
+    min_streak = _require_min_streak(min_streak)
     by_workflow: dict[str, list[ScheduledRun]] = {}
     for run in _unique_runs(runs):
         by_workflow.setdefault(run.workflow, []).append(run)
@@ -371,6 +421,8 @@ def render_report(
     An incomplete sweep is named in the report: silence about a lane that could
     not be read must never be quoted as proof that the lane is green.
     """
+    min_streak = _require_min_streak(min_streak)
+    streaks = _validated_streaks(streaks)
     lines = [
         "## Scheduled workflow failure streaks",
         "",
@@ -431,6 +483,8 @@ def _emit_annotations(
     sweep: SweepVerdict = SweepVerdict(),
 ) -> None:
     """Write workflow commands so the run page carries the alert itself."""
+    min_streak = _require_min_streak(min_streak)
+    streaks = _validated_streaks(streaks)
     if not sweep.complete:
         print(
             f"::warning title=Scheduled failure sweep::Sweep incomplete — "
@@ -468,6 +522,8 @@ def _status_document(
     min_streak: int,
     sweep: SweepVerdict = SweepVerdict(),
 ) -> dict[str, Any]:
+    min_streak = _require_min_streak(min_streak)
+    streaks = _validated_streaks(streaks)
     return {
         "alert": bool(streaks),
         "min_streak": min_streak,
