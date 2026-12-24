@@ -73,6 +73,8 @@
 
 **Cache note:** `visual_settings()` is `@lru_cache(maxsize=1)`. After editing JSON in a long-lived Python process, restart the interpreter or call `visual_settings.cache_clear()`.
 
+**Thumb ceiling:** `capsule_pad_divergence_thumb_max_m` shipped at 0.038 in this table's companion JSON from #15143 while the table published 0.062, and the only test that read it was `slow`-marked, so the PR unit gate never saw it fail (#17218). Both documents now carry 0.062 — the re-measured worst case 0.060 m plus a 0.002 m margin, tighter than the margin any sibling finger's tolerance carries — and `tests/unit/model_appearance/hand_backends/test_shadow_thumb_ceiling_doc_contract.py` fails the gate if the two drift apart again.
+
 ### Tests — How to Run
 
 ```bash
@@ -143,7 +145,8 @@ MUJOCO_GL=disable MPLBACKEND=Agg PYTHONPATH=. \
 ### Numbers to Remember
 
 - Club iron7 grip radius at lead/trail on-grip points ≈ **0.0116 / 0.0112 m** (not butt nominal 0.0118).
-- Capsule pad Euclidean divergence (hand-grip frame, roll 0°) ~ **index 0.054**, middle 0.074, ring 0.15, little 0.11, thumb ~0.05 m — tolerances in JSON document this gap explicitly.
+- Capsule pad Euclidean divergence (hand-grip frame, grip radius 0.0118 m, roll 0/±20°) — lead **index 0.031**, middle 0.008, ring 0.008, little 0.016, thumb 0.060; trail index 0.013, middle 0.008, ring 0.008, little 0.025, thumb 0.058 m. Tolerances in JSON document this gap explicitly.
+- The thumb gap is **axial, by design**: of the lead 0.060 m, 0.059 m is along the shaft axis and 0.009 m across it (trail 0.058 / 0.002), because the Shadow distal thumb phalanx spans shaft stations the capsule thumb stub does not. `pad_divergence_components_m()` reports that split, and the slow thumb test also requires 90% of the gap to stay on the axis, so a radial/azimuthal drift cannot hide beneath the axial ceiling. The value is identical at every shaft roll: both backends are compared unrolled, so the `_ROLLS_DEG` parametrization is inert for this test.
 
 ---
 
