@@ -61,8 +61,19 @@ def _check(condition: bool, message: str) -> None:
         raise SentelerRegimeContractError("pre-condition", message)
 
 
+def _is_numpy_bool(raw: Any) -> bool:
+    # ``numpy.bool_`` is neither a Python ``bool`` nor a ``float``, so
+    # ``float(raw)`` would otherwise silently accept it as 0.0/1.0.
+    # Detected by type identity without importing numpy (optional dep).
+    raw_type = type(raw)
+    return raw_type.__name__ in ("bool", "bool_") and raw_type.__module__ == "numpy"
+
+
 def _finite_float(raw: Any, name: str) -> float:
-    _check(not isinstance(raw, (bool, str, bytes, complex)), f"{name} must be numeric")
+    _check(
+        not isinstance(raw, (bool, str, bytes, complex)) and not _is_numpy_bool(raw),
+        f"{name} must be numeric",
+    )
     try:
         value = float(raw)
     except (TypeError, ValueError, OverflowError) as exc:

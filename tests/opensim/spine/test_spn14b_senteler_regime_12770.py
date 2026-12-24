@@ -103,6 +103,22 @@ def test_thresholds_reject_bool_nan_inf_wrong_type(bad: Any) -> None:
         )
 
 
+def test_numpy_bool_is_rejected_like_python_bool() -> None:
+    np = pytest.importorskip("numpy")
+    with pytest.raises(SentelerRegimeContractError):
+        classify_senteler_regime(
+            cast(Any, np.bool_(True)), np.bool_(False), _THRESHOLDS
+        )
+    with pytest.raises(SentelerRegimeContractError):
+        SentelerRegimeThresholds(
+            extension_onset_deg=cast(Any, np.bool_(True)), heavy_load_onset_n=2000.0
+        )
+    with pytest.raises(SentelerRegimeContractError):
+        SentelerSample(
+            "L4_L5", extension_deg=cast(Any, np.bool_(False)), compression_n=0.0
+        )
+
+
 @pytest.mark.parametrize(
     ("extension", "load"),
     [(180.1, 0.0), (-180.1, 0.0), (0.0, -1.0), (math.nan, 0.0), (0.0, math.inf)],
