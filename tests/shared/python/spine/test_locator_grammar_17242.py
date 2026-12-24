@@ -197,3 +197,94 @@ def test_within_cap_adversarial_fast_and_refused(adversarial):
     base = _median_seconds(lambda: parse_locator("Abstract: mean values"))
     assert adv < 1.0 and adv < 50 * base
     assert not is_valid_locator(adversarial)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Results: x, p. \u00b2",
+        "Results: x, p. \u0664",
+        "Results (sentence \u00b2)",
+        "Results sentence \u00b2",
+    ],
+)
+def test_non_ascii_digits_refused_typed(value):
+    assert is_valid_locator(value) is False
+    with pytest.raises(LocatorError):
+        parse_locator(value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Results, p. 4", LocatorParse(regions=("Results",), page_start=4)),
+        ("Table 2, p. 4", LocatorParse(regions=("Table 2",), page_start=4)),
+        (
+            "Abstract, Results, pp. 4-6 sentence 2",
+            LocatorParse(
+                regions=("Abstract", "Results"),
+                page_start=4,
+                page_end=6,
+                sentence_ref=2,
+            ),
+        ),
+        ("Results sentence 2", LocatorParse(regions=("Results",), sentence_ref=2)),
+        (
+            "Main text (Methods) sentence 2",
+            LocatorParse(regions=("Main text",), qualifier="Methods", sentence_ref=2),
+        ),
+        (
+            "Abstract (sentence 3), p. 4",
+            LocatorParse(
+                regions=("Abstract",),
+                qualifier="sentence 3",
+                sentence_ref=3,
+                page_start=4,
+            ),
+        ),
+    ],
+)
+def test_optional_parts_parse_and_round_trip(text, expected):
+    assert parse_locator(text) == expected
+    assert parse_locator(expected.render()) == expected
+
+
+def test_single_page_range_is_normalised():
+    parsed = parse_locator("Results (a): b, pp. 4-4")
+    assert parsed.page_end is None
+    assert parse_locator(parsed.render()) == parsed
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"qualifier": "sentence 3"},
+        {"qualifier": "sentence 3", "sentence_ref": 4},
+        {"descriptor": "x sentence 3"},
+        {"descriptor": "sentence 3"},
+        {"regions": ("Results sentence 2",)},
+        {"regions": (4,)},
+        {"regions": ("a" * MAX_LOCATOR_LENGTH, "b")},
+    ],
+)
+def test_inconsistent_records_refused(kwargs):
+    with pytest.raises(LocatorError):
+        LocatorParse(**{"regions": ("Results",), **kwargs})
+
+
+@pytest.mark.parametrize("qualifier", [None, "Methods", "sentence 3"])
+@pytest.mark.parametrize("descriptor", [None, "mean values"])
+@pytest.mark.parametrize("pages", [(None, None), (4, None), (4, 4), (4, 6)])
+@pytest.mark.parametrize("sentence_ref", [None, 3])
+def test_every_accepted_record_round_trips(qualifier, descriptor, pages, sentence_ref):
+    if qualifier == "sentence 3" and sentence_ref is None:
+        pytest.skip("inconsistent record, refused above")
+    record = LocatorParse(
+        regions=("Abstract", "Results"),
+        qualifier=qualifier,
+        descriptor=descriptor,
+        page_start=pages[0],
+        page_end=pages[1],
+        sentence_ref=sentence_ref,
+    )
+    assert parse_locator(record.render()) == record

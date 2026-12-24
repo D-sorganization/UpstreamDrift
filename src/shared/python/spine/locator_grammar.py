@@ -44,7 +44,19 @@ class LocatorError(ValueError):
         self.reason = reason
 
 
+def _is_number(text: str) -> bool:
+    # str.isdigit() alone accepts superscripts, which int() rejects.
+    return text.isascii() and text.isdigit()
+
+
+def _refuse_foreign_number(text: str) -> None:
+    if text.isnumeric() and not text.isascii():
+        raise LocatorError("malformed sentence ref")
+
+
 def _validate_word(text: str, what: str) -> str:
+    if type(text) is not str:
+        raise LocatorError(f"invalid record: {what} must be str")
     normalised = " ".join(text.split())
     if not normalised or not all(c.isalnum() or c in " -" for c in normalised):
         raise LocatorError(f"malformed {what}")
@@ -61,8 +73,10 @@ def _check_int(value: object, what: str) -> int:
 
 def _sentence_ref_of(qualifier: str) -> int | None:
     head, sep, tail = qualifier.partition(" ")
-    if sep and head.lower() == "sentence" and tail.isdigit():
-        return int(tail)
+    if sep and head.lower() == "sentence":
+        _refuse_foreign_number(tail)
+        if _is_number(tail):
+            return int(tail)
     return None
 
 
@@ -88,9 +102,10 @@ class LocatorParse:
         for field in ("qualifier", "descriptor"):
             value = getattr(self, field)
             if value is not None:
-                if type(value) is not str:
-                    raise LocatorError(f"invalid record: {field} must be str")
                 object.__setattr__(self, field, _validate_word(value, field))
+        for word in (*self.regions, self.descriptor or ""):
+            if _sentence_ref_of(word) or _split_trailing_sentence(word)[1] is not None:
+                raise LocatorError("invalid record: sentence ref inside words")
         if self.page_start is not None:
             _check_int(self.page_start, "page_start")
             if self.page_start < 1:
@@ -99,13 +114,17 @@ class LocatorParse:
             _check_int(self.page_end, "page_end")
             if self.page_start is None or self.page_end < self.page_start:
                 raise LocatorError("invalid record: page_end before page_start")
+            if self.page_end == self.page_start:
+                object.__setattr__(self, "page_end", None)
+        in_qualifier = _sentence_ref_of(self.qualifier or "")
+        if in_qualifier is not None and in_qualifier != self.sentence_ref:
+            raise LocatorError("invalid record: sentence_ref vs qualifier")
         if self.sentence_ref is not None:
             _check_int(self.sentence_ref, "sentence_ref")
             if self.sentence_ref < 1:
                 raise LocatorError("invalid record: sentence_ref must be >= 1")
-            in_qualifier = _sentence_ref_of(self.qualifier) if self.qualifier else None
-            if in_qualifier is not None and in_qualifier != self.sentence_ref:
-                raise LocatorError("invalid record: sentence_ref vs qualifier")
+        if len(self.render()) > MAX_LOCATOR_LENGTH:
+            raise LocatorError("length cap")
 
     def render(self) -> str:
         """Return the normalised locator text for this AST."""
@@ -115,7 +134,7 @@ class LocatorParse:
         if self.descriptor is not None:
             text += f": {self.descriptor}"
         if self.page_start is not None:
-            if self.page_end is None or self.page_end == self.page_start:
+            if self.page_end is None:
                 text += f", p. {self.page_start}"
             else:
                 text += f", pp. {self.page_start}-{self.page_end}"
@@ -129,8 +148,10 @@ class LocatorParse:
 
 def _split_trailing_sentence(text: str) -> tuple[str, int | None]:
     head, sep, tail = text.rpartition(" sentence ")
-    if sep and tail.isdigit() and head.strip():
-        return head.rstrip(), int(tail)
+    if sep and head.strip():
+        _refuse_foreign_number(tail)
+        if _is_number(tail):
+            return head.rstrip(), int(tail)
     return text, None
 
 
@@ -143,7 +164,7 @@ def _parse_page_segment(segment: str) -> tuple[int, int | None, int | None]:
     else:
         raise LocatorError("malformed page ref")
     parts = body.split("-")
-    if not body or len(parts) > 2 or any(not part.isdigit() for part in parts):
+    if not body or len(parts) > 2 or any(not _is_number(part) for part in parts):
         raise LocatorError("malformed page ref")
     start = int(parts[0])
     end = int(parts[1]) if len(parts) == 2 else None
@@ -156,6 +177,12 @@ def _is_page_segment(segment: str) -> bool:
     return segment.strip().startswith(_PAGE_INTRODUCERS)
 
 
+def _merge_sentence(current: int | None, found: int | None) -> int | None:
+    if current is not None and found is not None:
+        raise LocatorError("malformed locator")
+    return current if found is None else found
+
+
 def parse_locator(value: object) -> LocatorParse:
     """Parse ``value`` per the grammar; raise ``LocatorError`` on refusal."""
     if type(value) is bool or not isinstance(value, str):
@@ -165,7 +192,7 @@ def parse_locator(value: object) -> LocatorParse:
     for ch in value:
         if ch == "\u00a0" or unicodedata.category(ch) in ("Cc", "Cf"):
             raise LocatorError("control character")
-    text = value.strip()
+    text = " ".join(value.split())
     if not text:
         raise LocatorError("empty")
     if text.lower().startswith(("p.", "pp.", "sentence ")):
@@ -187,6 +214,12 @@ def parse_locator(value: object) -> LocatorParse:
     elif ":" in text:
         region_text, _, after_colon = text.partition(":")
         rest = ":" + after_colon
+    else:
+        head, comma, last = text.rpartition(",")
+        if comma and _is_page_segment(last):
+            region_text, rest = head, comma + last
+        else:
+            region_text, sentence_ref = _split_trailing_sentence(text)
     if not region_text.strip():
         raise LocatorError("missing region")
     regions = tuple(_validate_word(part, "region") for part in region_text.split(","))
@@ -204,25 +237,20 @@ def parse_locator(value: object) -> LocatorParse:
                     if any(_is_page_segment(s) for s in raw.split(","))
                     else "malformed locator"
                 )
-            page_start, page_end, page_sentence = _parse_page_segment(last)
-            if page_sentence is not None:
-                if sentence_ref is not None:
-                    raise LocatorError("malformed locator")
-                sentence_ref = page_sentence
+            page_start, page_end, found = _parse_page_segment(last)
+            sentence_ref = _merge_sentence(sentence_ref, found)
             raw = head
         raw, trailing = _split_trailing_sentence(raw.strip())
-        if trailing is not None:
-            if sentence_ref is not None:
-                raise LocatorError("malformed locator")
-            sentence_ref = trailing
+        sentence_ref = _merge_sentence(sentence_ref, trailing)
         descriptor = _validate_word(raw, "descriptor")
     elif tail.startswith(","):
-        page_start, page_end, sentence_ref = _parse_page_segment(tail[1:])
+        page_start, page_end, found = _parse_page_segment(tail[1:])
+        sentence_ref = _merge_sentence(sentence_ref, found)
     elif tail:
-        stripped_tail, trailing = _split_trailing_sentence(tail)
-        if trailing is None or stripped_tail:
+        keyword, _, number = tail.partition(" ")
+        if keyword != "sentence" or not _is_number(number):
             raise LocatorError("malformed locator")
-        sentence_ref = trailing
+        sentence_ref = _merge_sentence(sentence_ref, int(number))
     return LocatorParse(
         regions=regions,
         qualifier=qualifier,
