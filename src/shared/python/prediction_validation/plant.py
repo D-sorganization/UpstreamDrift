@@ -29,6 +29,7 @@ from src.shared.python.prediction_validation.vocabulary import (
 __all__ = [
     "ParameterEstimate",
     "PredictionPlant",
+    "checked_design_budget",
     "checked_nuisance_parameters",
     "plant_identity",
 ]
@@ -59,6 +60,11 @@ class PredictionPlant(Protocol):
             property of the subject; empty for most plants. No data can inform
             one, so a calibration holds it and a prediction refuses an estimate
             that narrows it.
+
+    A slow plant may also set ``max_design_simulations``, the simulations that the
+    design check of a calibration may spend; without it, or with ``None``, there is
+    no limit. The check then covers fewer points of the bounds, starting from the
+    centre, so its verdict says less about subjects far from there.
     """
 
     plant_id: str
@@ -120,6 +126,18 @@ def checked_nuisance_parameters(
             raise ContractError(f"{label} needs a positive standard deviation")
         checked[name] = (mean, spread)
     return MappingProxyType(checked)
+
+
+def checked_design_budget(plant: PredictionPlant) -> int | None:
+    """Return the plant's validated ``max_design_simulations``, ``None`` for no limit.
+
+    Raises:
+        ContractError: If it is not a positive integer.
+    """
+    budget = getattr(plant, "max_design_simulations", None)
+    if budget is None:
+        return None
+    return require_count(budget, "max_design_simulations", 1)
 
 
 @dataclass(frozen=True)

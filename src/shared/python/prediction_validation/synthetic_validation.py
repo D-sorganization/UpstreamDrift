@@ -607,6 +607,11 @@ def reference_synthetic_config(
 
     The fit starts away from every subject and estimates its weights from the
     calibration shots, as it would have to with measured data.
+
+    The bounds declare the range the calibration design is checked over: its middle
+    half, here 7.5 to 12.5 m/s, a gain of 3.25 to 5.75 and -0.075 to 0.075 rad. That
+    holds the range the subjects are drawn from with a margin on every side. Much
+    wider bounds would ask 40 shots to support subjects the study does not have.
     """
     return SyntheticValidationConfig(
         truth_plant=ManufacturedPlant(),
@@ -618,7 +623,7 @@ def reference_synthetic_config(
             bounds=dict(
                 zip(
                     SUBJECT_PARAMETERS,
-                    ((2.0, 20.0), (0.5, 10.0), (-0.4, 0.4)),
+                    ((5.0, 15.0), (2.0, 7.0), (-0.15, 0.15)),
                     strict=True,
                 )
             ),

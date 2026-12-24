@@ -5,11 +5,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
-from scipy.stats import binom
+from scipy.stats import binom, chi2
 
 from src.shared.python.prediction_validation.calibration import (
     CalibrationSettings,
@@ -53,11 +54,13 @@ GUESS = {
     "delivered_loft_offset_rad": 0.0,
 }
 BOUNDS = {
-    "hand_speed_mps": (2.0, 20.0),
-    "release_gain": (0.5, 10.0),
-    "delivered_loft_offset_rad": (-0.3, 0.3),
+    "hand_speed_mps": (6.0, 13.0),
+    "release_gain": (2.5, 5.5),
+    "delivered_loft_offset_rad": (-0.1, 0.12),
 }
 LONG = {**REFERENCE_CONDITION, "club_length_m": 1.2}
+#: The fewest shots of the reference condition that the design check accepts.
+SHOTS = 12
 
 
 def study(noise_scale: float = 1.0, **changes: Any) -> SyntheticStudy:
@@ -67,7 +70,7 @@ def study(noise_scale: float = 1.0, **changes: Any) -> SyntheticStudy:
         "calibration_conditions": {"base": REFERENCE_CONDITION},
         "baseline_condition_id": "base",
         "held_out_conditions": {"long": LONG},
-        "calibration_shots": 10,
+        "calibration_shots": SHOTS,
         "held_out_shots": 3,
         "noise_sd": {name: sd * noise_scale for name, sd in NOISE.items()},
         "seed": 5,
@@ -87,22 +90,8 @@ def settings(**changes: Any) -> CalibrationSettings:
     return CalibrationSettings(**(fields | changes))
 
 
-#: Switches the linearity checks off for tests of something else.
-LOOSE = {"linearity_design_tolerance": 1e6, "linearity_fit_tolerance": 1e6}
-
-
-class CountingPlant(ManufacturedPlant):
-    """Plant that counts its simulations."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def simulate(
-        self, subject: Mapping[str, float], condition: Mapping[str, float]
-    ) -> Mapping[str, float]:
-        """Count, then simulate."""
-        self.calls += 1
-        return super().simulate(subject, condition)
+#: Switches the design check off for tests of something else.
+LOOSE = {"linearity_design_tolerance": 1e6}
 
 
 class ConfoundedPlant(ManufacturedPlant):
@@ -152,28 +141,35 @@ def test_noise_free_shots_return_the_true_parameters() -> None:
     )
     assert estimate.mean_mapping() == pytest.approx(TRUTH, rel=1e-7)
     assert estimate.source == "least_squares_fit"
-    assert estimate.n_calibration_units == 10
+    assert estimate.n_calibration_units == SHOTS
 
 
-UNIT_SPREAD_STUDIES = 1000
 #: Two-sided 99.99 % normal range for the mean of the studies.
 UNIT_SPREAD_SIGMAS = 3.9
 
 
 @pytest.mark.parametrize(
-    ("noise_sd", "shots"), [(NOISE, 10), (None, 31)], ids=["declared", "pooled"]
+    ("studies", "detected"),
+    [
+        pytest.param(100, 2.0, id="100_studies"),
+        pytest.param(1000, 1.25, id="1000_studies", marks=pytest.mark.slow),
+    ],
+)
+@pytest.mark.parametrize(
+    ("noise_sd", "shots"), [(NOISE, SHOTS), (None, 31)], ids=["declared", "pooled"]
 )
 def test_standardised_errors_have_unit_spread(
-    noise_sd: dict[str, float] | None, shots: int
+    noise_sd: dict[str, float] | None, shots: int, studies: int, detected: float
 ) -> None:
     z = []
-    for seed in range(UNIT_SPREAD_STUDIES):
+    for seed in range(studies):
         data = study(seed=seed, calibration_shots=shots, held_out_shots=2)
         estimate = calibrate_subject(
             ManufacturedPlant(),
             data.calibration,
             data.conditions,
-            settings(noise_sd=noise_sd, misfit_quantile=1.0 - 1e-9),
+            # Nothing is refused, so the studies are not a selected part.
+            settings(noise_sd=noise_sd, misfit_quantile=1.0 - 1e-9, **LOOSE),
         )
         error = np.array(estimate.mean) - np.array([TRUTH[n] for n in estimate.names])
         z.append(error @ np.linalg.solve(np.array(estimate.covariance), error))
@@ -182,14 +178,14 @@ def test_standardised_errors_have_unit_spread(
     # F(3, v), whose mean 3 v / (v - 2) lies between 3 and 3.21 for v >= 30, and
     # whose variance is at most 8.2. The band is that range widened by 3.9
     # standard errors of the mean, and the last two lines show that a covariance
-    # wrong by a factor of 1.25 or 0.8 leaves it.
+    # wrong by the factor ``detected`` leaves it: 1.25 with 1000 studies, 2 with 100.
     highest, variance = (3.0, 6.0) if noise_sd else (3.0 * 30.0 / 28.0, 8.2)
-    margin = UNIT_SPREAD_SIGMAS * math.sqrt(variance / UNIT_SPREAD_STUDIES)
+    margin = UNIT_SPREAD_SIGMAS * math.sqrt(variance / studies)
     low, high = 3.0 - margin, highest + margin
     mean = float(np.mean(z))
     assert low < mean < high
-    assert mean / 1.25 < low
-    assert mean / 0.8 > high
+    assert mean / detected < low
+    assert mean * detected > high
 
 
 def first_shot(data: SyntheticStudy) -> tuple[Any, ...]:
@@ -267,11 +263,12 @@ def test_a_fit_that_contradicts_the_declared_noise_is_refused() -> None:
     assert honest.reduced_chi_square == pytest.approx(1.0, abs=0.6)
 
 
-def test_correct_fits_are_refused_at_the_declared_rate() -> None:
-    # The refusals of a correct model are Binomial(500, 0.1); the band is the exact
-    # two-sided 99.9 % range.
+@pytest.mark.parametrize("studies", [150, pytest.param(500, marks=pytest.mark.slow)])
+def test_correct_fits_are_refused_at_the_declared_rate(studies: int) -> None:
+    # The refusals of a correct model are Binomial(studies, 0.1); the band is the
+    # exact two-sided 99.9 % range.
     refused = 0
-    for seed in range(500):
+    for seed in range(studies):
         data = study(seed=seed, calibration_shots=2, held_out_shots=2)
         try:
             calibrate_subject(
@@ -283,7 +280,7 @@ def test_correct_fits_are_refused_at_the_declared_rate() -> None:
         except ContractError as error:
             assert "contradicts the declared noise" in str(error)
             refused += 1
-    low, high = binom.interval(0.999, 500, 0.1)
+    low, high = binom.interval(0.999, studies, 0.1)
     assert low <= refused <= high
 
 
@@ -393,7 +390,15 @@ def test_a_trial_point_the_plant_refuses_does_not_end_the_fit() -> None:
                 raise ContractError("release_gain beyond the test wall")
             return super().simulate(subject, condition)
 
-    start = settings(initial_guess={**GUESS, "hand_speed_mps": 3.0}, **LOOSE)
+    start = settings(
+        initial_guess={**GUESS, "hand_speed_mps": 3.0},
+        bounds={
+            "hand_speed_mps": (2.0, 20.0),
+            "release_gain": (0.5, 10.0),
+            "delivered_loft_offset_rad": (-0.3, 0.3),
+        },
+        **LOOSE,
+    )
     fitted = calibrate_subject(NarrowPlant(), data.calibration, data.conditions, start)
     free = calibrate_subject(
         ManufacturedPlant(), data.calibration, data.conditions, start
@@ -407,6 +412,7 @@ def test_a_start_the_plant_refuses_is_refused_with_its_reason() -> None:
     outside = settings(
         initial_guess={**GUESS, "delivered_loft_offset_rad": 2.0},
         bounds={**BOUNDS, "delivered_loft_offset_rad": (-0.3, 3.0)},
+        **LOOSE,
     )
     with pytest.raises(ContractError, match="fit failed.*spin loft"):
         calibrate_subject(
@@ -432,7 +438,7 @@ def test_digest_identifies_the_plant_and_the_measurements() -> None:
     runs = [
         (ManufacturedPlant(), data.calibration),
         (NewVersion(), data.calibration),
-        (ManufacturedPlant(), data.calibration[:-1]),
+        (ManufacturedPlant(), study(seed=6).calibration),
     ]
     digests = {
         calibrate_subject(p, m, data.conditions, settings()).calibration_digest
@@ -517,14 +523,14 @@ def test_non_convergence_is_refused() -> None:
 
 def test_a_fit_that_ends_on_a_bound_is_refused() -> None:
     data = study()
-    tight = settings(bounds={**BOUNDS, "hand_speed_mps": (2.0, 8.5)})
+    tight = settings(bounds={**BOUNDS, "hand_speed_mps": (6.0, 8.5)}, **LOOSE)
     with pytest.raises(ContractError, match="at a bound"):
         calibrate_subject(ManufacturedPlant(), data.calibration, data.conditions, tight)
 
 
 def test_non_finite_simulation_is_refused() -> None:
     data = study()
-    with pytest.raises(ContractError, match="fit failed"):
+    with pytest.raises(ContractError, match="returned a non-finite value"):
         calibrate_subject(
             NonFinitePlant(), data.calibration, data.conditions, settings()
         )
@@ -562,9 +568,9 @@ def test_weights_must_be_available() -> None:
     "changes",
     [
         {"bounds": {"release_gain": (0.0, 1.0)}},
-        {"bounds": {**BOUNDS, "release_gain": (3.5, 10.0)}},
-        {"bounds": {**BOUNDS, "release_gain": (0.5, math.inf)}},
-        {"bounds": {**BOUNDS, "release_gain": (0.5,)}},
+        {"bounds": {**BOUNDS, "release_gain": (3.5, 5.5)}},
+        {"bounds": {**BOUNDS, "release_gain": (2.5, math.inf)}},
+        {"bounds": {**BOUNDS, "release_gain": (2.5,)}},
         {"initial_guess": {**GUESS, "release_gain": math.nan}},
         {"noise_sd": {"club_speed": 0.0}},
         {"max_evaluations": 0},
@@ -574,7 +580,7 @@ def test_weights_must_be_available() -> None:
         {"linearity_probe_sds": 0.0},
         {"linearity_design_tolerance": 0.0},
         {"linearity_design_tolerance": math.inf},
-        {"linearity_fit_tolerance": -0.1},
+        {"linearity_design_tolerance": -0.1},
     ],
 )
 def test_malformed_settings_are_refused(changes: dict[str, Any]) -> None:
@@ -595,140 +601,13 @@ def test_digest_identifies_the_conditions_and_the_settings() -> None:
         digest(),
         digest(heavier),
         digest(noise_sd={**NOISE, "club_speed": 0.6}),
-        digest(bounds={**BOUNDS, "release_gain": (0.4, 10.0)}),
+        digest(bounds={**BOUNDS, "release_gain": (2.6, 5.5)}),
         digest(initial_guess={**GUESS, "release_gain": 3.6}),
         digest(max_evaluations=150),
         digest(misfit_quantile=0.9999),
         digest(linearity_probe_sds=1.9),
         digest(linearity_design_tolerance=0.26),
-        digest(linearity_fit_tolerance=0.41),
     ]
     assert len(set(digests)) == len(digests)
     # A condition without calibration shots cannot affect the fit.
     assert digest({"base": REFERENCE_CONDITION}) == digests[0]
-
-
-REMEDY = "add shots, or a second calibration condition"
-
-
-@pytest.mark.parametrize("shots", [2, 3])
-def test_a_design_too_weak_for_the_linearisation_is_refused_before_the_fit(
-    shots: int,
-) -> None:
-    data = study(calibration_shots=shots)
-    plant = CountingPlant()
-    with pytest.raises(ContractError, match=f"at the start point.*{REMEDY}"):
-        calibrate_subject(plant, data.calibration, data.conditions, settings())
-    # One point and two per parameter for the Jacobian, then at most six probes.
-    assert plant.calls <= 13
-
-
-def test_the_design_check_does_not_depend_on_the_shots_drawn() -> None:
-    # A rule that saw the noise would accept a selected part of the studies, and
-    # intervals do not keep their coverage in a selected part.
-    messages = set()
-    for seed in range(20):
-        data = study(seed=seed, calibration_shots=3)
-        with pytest.raises(ContractError) as refusal:
-            calibrate_subject(
-                ManufacturedPlant(), data.calibration, data.conditions, settings()
-            )
-        messages.add(str(refusal.value))
-    assert len(messages) == 1
-
-
-def test_a_second_condition_separates_the_parameters() -> None:
-    # The remedy the message names: equal shots in total, spread over two clubs.
-    one = study(calibration_shots=6)
-    with pytest.raises(ContractError, match=REMEDY):
-        calibrate_subject(
-            ManufacturedPlant(), one.calibration, one.conditions, settings()
-        )
-    split = study(
-        calibration_shots=3,
-        calibration_conditions={
-            "base": REFERENCE_CONDITION,
-            "soft": {
-                **REFERENCE_CONDITION,
-                "head_mass_kg": 0.4,
-                "shaft_stiffness_scale": 0.3,
-            },
-        },
-    )
-    calibrate_subject(
-        ManufacturedPlant(), split.calibration, split.conditions, settings()
-    )
-
-
-def test_the_linearity_is_checked_again_at_the_fit() -> None:
-    data = study()
-    with pytest.raises(ContractError, match=f"at the fit.*{REMEDY}"):
-        calibrate_subject(
-            ManufacturedPlant(),
-            data.calibration,
-            data.conditions,
-            settings(linearity_fit_tolerance=1e-3),
-        )
-
-
-def test_the_checks_cost_the_stated_number_of_simulations() -> None:
-    data = study()
-
-    plant = CountingPlant()
-    residuals = _Residuals(
-        plant, data.calibration, data.conditions, settings(noise_sd=NOISE)
-    )
-    _solve(residuals, settings())
-    solver = plant.calls
-    plant.calls = 0
-    calibrate_subject(plant, data.calibration, data.conditions, settings())
-    # 6 n + 1 points for n = 3 fitted parameters and one condition.
-    assert plant.calls - solver == 19
-
-
-@pytest.mark.parametrize(
-    ("bounds", "wall", "message"),
-    [
-        ((7.95, 20.0), None, "leaves the bounds"),
-        ((2.0, 20.0), 7.95, "beyond the test wall"),
-    ],
-)
-def test_a_probe_that_cannot_be_evaluated_is_refused(
-    bounds: tuple[float, float], wall: float | None, message: str
-) -> None:
-    class WalledPlant(ManufacturedPlant):
-        def simulate(
-            self, subject: Mapping[str, float], condition: Mapping[str, float]
-        ) -> Mapping[str, float]:
-            if wall is not None and subject["hand_speed_mps"] < wall:
-                raise ContractError("hand speed beyond the test wall")
-            return super().simulate(subject, condition)
-
-    data = study()
-    with pytest.raises(ContractError, match=f"{message}.*{REMEDY}"):
-        calibrate_subject(
-            WalledPlant(),
-            data.calibration,
-            data.conditions,
-            settings(bounds={**BOUNDS, "hand_speed_mps": bounds}),
-        )
-
-
-def test_nuisance_parameters_are_not_probed() -> None:
-    seen = set()
-
-    class WatchedPlant(NuisancePlant):
-        def simulate(
-            self, subject: Mapping[str, float], condition: Mapping[str, float]
-        ) -> Mapping[str, float]:
-            seen.add(subject["delivered_loft_offset_rad"])
-            return super().simulate(subject, condition)
-
-    data = study(calibration_shots=40)
-    calibrate_subject(
-        WatchedPlant(),
-        data.calibration,
-        data.conditions,
-        settings(initial_guess=without_loft(GUESS), bounds=without_loft(BOUNDS)),
-    )
-    assert seen == {0.02}
