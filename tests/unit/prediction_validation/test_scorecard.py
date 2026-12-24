@@ -717,6 +717,50 @@ def test_exploratory_evidence_is_scored_but_never_promotes() -> None:
         Scorecard.from_dict(json.loads(json.dumps(hidden)))
 
 
+def test_unblinding_without_a_seal_cannot_promote() -> None:
+    # Review B1 (PR #17201): a confirmatory record naming no seal must not
+    # yield a validated claim through the direct scoring path.
+    entry = unblinding(registration(), manifest_digest="99" * 32)
+    scorecard = card(unblinding=entry)
+    assert scorecard.verdict is not ScorecardVerdict.PASSED
+    assert any("seal" in blocker for blocker in scorecard.blockers)
+    assert not scorecard.tier_decision.eligible_for_promotion
+    with pytest.raises(ScoringRefusedError, match="seal"):
+        promote_receipt(covered_receipt(), inputs(unblinding=entry))
+
+
+def test_unblinding_for_another_study_cannot_promote() -> None:
+    entry = unblinding(registration(), study_id="another-study")
+    scorecard = card(unblinding=entry)
+    assert scorecard.verdict is not ScorecardVerdict.PASSED
+    assert any("seal" in blocker for blocker in scorecard.blockers)
+
+
+def test_receipt_that_was_not_sealed_cannot_promote() -> None:
+    from src.shared.python.prediction_validation.sealing import SealedPredictions
+
+    rules = registration()
+    sealed = SealedPredictions.seal(
+        study_id="fixture-study",
+        plan_digest=study_plan(rules).body_digest(),
+        preregistration_digest=rules.body_digest(),
+        software_rung_digest="33" * 32,
+        data_manifest_digest="44" * 32,
+        calibration_digest="55" * 32,
+        receipt_digests=tuple(sorted({u.receipt.digest() for u in units()})),
+        prior_unblinding_digest=None,
+    )
+    entry = unblinding(rules, manifest_digest=sealed.manifest_digest)
+    scorecard = card(units=units(offset=1.0), unblinding=entry, seal=sealed)
+    assert any("not the sealed" in blocker for blocker in scorecard.blockers)
+
+
+@pytest.mark.parametrize("bogus", [True, 1.5, "seal", float("nan")])
+def test_seal_must_be_a_sealed_predictions_record(bogus: object) -> None:
+    with pytest.raises(ContractError, match="seal"):
+        inputs(seal=bogus)
+
+
 def test_a_shaft_without_a_scored_unit_prevents_promotion() -> None:
     # The claim would name five shafts, one of which nobody scored.
     scorecard = card(units=units(n_units=32))
@@ -726,7 +770,7 @@ def test_a_shaft_without_a_scored_unit_prevents_promotion() -> None:
 
 
 def test_the_paired_rung_needs_a_plan_and_a_log_entry() -> None:
-    for name in ("plan", "unblinding"):
+    for name in ("plan", "unblinding", "seal"):
         with pytest.raises(ContractError, match="needs a study plan"):
             inputs(**{name: None})
     with pytest.raises(ContractError, match="paired rung only"):

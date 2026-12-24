@@ -347,7 +347,7 @@ def score_study(
         protocol,
     )
     units = tuple(scored_unit(pair, baseline, protocol) for pair in pairs)
-    inputs = _scorecard_inputs(study, calibration, units, unblinding)
+    inputs = _scorecard_inputs(study, calibration, units, unblinding, manifest)
     scorecard = build_scorecard(inputs)
     logger.info("paired study verdict: %s", scorecard.verdict.value)
     return StudyResult(
@@ -443,6 +443,7 @@ def _scorecard_inputs(
     calibration: tuple[OutcomeMeasurement, ...],
     units: tuple[ScoredUnit, ...],
     unblinding: UnblindingRecord,
+    manifest: SealedPredictions,
 ) -> ScorecardInputs:
     plan = study.plan
     return ScorecardInputs(
@@ -455,6 +456,7 @@ def _scorecard_inputs(
         population=plan.population,
         plan=plan,
         unblinding=unblinding,
+        seal=manifest,
     )
 
 
@@ -463,16 +465,30 @@ def _resolve(
 ) -> ScoringProtocol:
     """Resolve the rules the way the scorecard will, before any unit exists."""
     plan = study.plan
+    digest = plan.body_digest()
+    # Only the noise resolution is read here; nothing is scored under this seal.
+    placeholder_seal = SealedPredictions.seal(
+        study_id=plan.study_id,
+        plan_digest=digest,
+        preregistration_digest=study.preregistration.body_digest(),
+        software_rung_digest=digest,
+        data_manifest_digest=digest,
+        calibration_digest=digest,
+        receipt_digests=(digest,),
+        prior_unblinding_digest=None,
+    )
     placeholder = UnblindingRecord(
         study_id=plan.study_id,
-        manifest_digest=plan.body_digest(),
-        plan_digest=plan.body_digest(),
+        manifest_digest=placeholder_seal.manifest_digest,
+        plan_digest=digest,
         preregistration_digest=study.preregistration.body_digest(),
-        held_out_digest=plan.body_digest(),
+        held_out_digest=digest,
         held_out_sources=(),
         evidence_use=EvidenceUse.EXPLORATORY,
     )
-    return resolve_protocol(_scorecard_inputs(study, calibration, (), placeholder))
+    return resolve_protocol(
+        _scorecard_inputs(study, calibration, (), placeholder, placeholder_seal)
+    )
 
 
 def _fit_records(

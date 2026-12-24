@@ -35,7 +35,10 @@ from src.shared.python.prediction_validation.scorecard import (
     build_scorecard,
 )
 from src.shared.python.prediction_validation.scoring import ScoredUnit
-from src.shared.python.prediction_validation.sealing import UnblindingRecord
+from src.shared.python.prediction_validation.sealing import (
+    SealedPredictions,
+    UnblindingRecord,
+)
 from src.shared.python.prediction_validation.split import declared_split
 from src.shared.python.prediction_validation.study_plan import StudyPlan
 from src.shared.python.prediction_validation.vocabulary import (
@@ -87,11 +90,50 @@ def _study_plan(digest: str, quantities: tuple[str, ...]) -> StudyPlan:
     return StudyPlan.from_dict(sign_plan(document))
 
 
-def unblinding(rules: PreRegistration, **changes: Any) -> UnblindingRecord:
-    """Return a confirmatory log entry for the fixture plan."""
+def _make_seal(
+    study_id: str,
+    plan_digest: str,
+    preregistration_digest: str,
+    receipt_digests: Any,
+) -> SealedPredictions:
+    """Return a seal over the given digests, with fixed filler digests."""
+    return SealedPredictions.seal(
+        study_id=study_id,
+        plan_digest=plan_digest,
+        preregistration_digest=preregistration_digest,
+        software_rung_digest="33" * 32,
+        data_manifest_digest="44" * 32,
+        calibration_digest="55" * 32,
+        receipt_digests=tuple(sorted(set(receipt_digests) or {"66" * 32})),
+        prior_unblinding_digest=None,
+    )
+
+
+def seal(
+    rules: PreRegistration, scored_units: Any = None, **changes: Any
+) -> SealedPredictions:
+    """Return the seal of the default units (or ``scored_units``) under ``rules``."""
+    chosen = units() if scored_units is None else scored_units
     fields: dict[str, Any] = {
         "study_id": "fixture-study",
-        "manifest_digest": "11" * 32,
+        "plan_digest": study_plan(rules).body_digest(),
+        "preregistration_digest": rules.body_digest(),
+        "receipt_digests": {unit.receipt.digest() for unit in chosen},
+    }
+    fields |= changes
+    return _make_seal(
+        fields["study_id"],
+        fields["plan_digest"],
+        fields["preregistration_digest"],
+        fields["receipt_digests"],
+    )
+
+
+def unblinding(rules: PreRegistration, **changes: Any) -> UnblindingRecord:
+    """Return a confirmatory log entry naming the fixture seal."""
+    fields: dict[str, Any] = {
+        "study_id": "fixture-study",
+        "manifest_digest": seal(rules).manifest_digest,
         "plan_digest": study_plan(rules).body_digest(),
         "preregistration_digest": rules.body_digest(),
         "held_out_digest": "22" * 32,
@@ -386,8 +428,57 @@ def inputs(**changes: Any) -> ScorecardInputs:
     fields |= changes
     rules = fields["preregistration"]
     if fields["evidence_rung"] == EvidenceRung.PAIRED_STUDY and rules is not None:
-        fields = {"plan": study_plan(rules), "unblinding": unblinding(rules)} | fields
+        fields = _paired_fields(fields, changes, rules)
     return ScorecardInputs(**fields)
+
+
+def _paired_fields(
+    fields: dict[str, Any], changes: dict[str, Any], rules: Any
+) -> dict[str, Any]:
+    """Fill the plan, seal and log entry the paired rung needs."""
+    if "plan" not in changes:
+        fields["plan"] = study_plan(rules)
+    digests = {
+        unit.receipt.digest()
+        for unit in fields["units"]
+        if isinstance(unit, ScoredUnit)
+    }
+    if "seal" in changes and "unblinding" in changes:
+        return fields
+    if "seal" in changes and isinstance(fields["seal"], SealedPredictions):
+        chosen = fields["seal"]
+        fields["unblinding"] = UnblindingRecord(
+            study_id=chosen.study_id,
+            manifest_digest=chosen.manifest_digest,
+            plan_digest=chosen.plan_digest,
+            preregistration_digest=chosen.preregistration_digest,
+            held_out_digest="22" * 32,
+            held_out_sources=("ab" * 32,),
+            evidence_use="confirmatory",
+        )
+        return fields
+    if "unblinding" in changes and isinstance(fields["unblinding"], UnblindingRecord):
+        entry = fields["unblinding"]
+        fields["seal"] = _make_seal(
+            entry.study_id, entry.plan_digest, entry.preregistration_digest, digests
+        )
+        return fields
+    if "seal" in changes or "unblinding" in changes:
+        return fields  # a bogus value; ScorecardInputs refuses it by name
+    plan = fields["plan"]
+    plan_digest = plan.body_digest() if isinstance(plan, StudyPlan) else "77" * 32
+    built = _make_seal("fixture-study", plan_digest, rules.body_digest(), digests)
+    fields["seal"] = built
+    fields["unblinding"] = UnblindingRecord(
+        study_id="fixture-study",
+        manifest_digest=built.manifest_digest,
+        plan_digest=plan_digest,
+        preregistration_digest=rules.body_digest(),
+        held_out_digest="22" * 32,
+        held_out_sources=("ab" * 32,),
+        evidence_use="confirmatory",
+    )
+    return fields
 
 
 def synthetic(**changes: Any) -> dict[str, Any]:

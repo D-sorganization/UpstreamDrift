@@ -49,6 +49,7 @@ from src.shared.python.prediction_validation.scoring import (
 )
 from src.shared.python.prediction_validation.sealing import (
     EvidenceUse,
+    SealedPredictions,
     UnblindingRecord,
 )
 from src.shared.python.prediction_validation.split import SplitPlan, verify_plan
@@ -109,6 +110,12 @@ class ScorecardInputs:
         plan: Signed study plan. Needed on the paired-study rung and refused on
             every other.
         unblinding: Log entry of the reading the units come from; as ``plan``.
+        seal: Predictions sealed before that reading, naming the plan, the
+            rules and every receipt scored here; as ``plan``. The seal's
+            calibration and held-out digests cover the records and kinematics
+            of the driver, which :mod:`.paired_study` verifies before reading;
+            this record binds the seal to the plan, the rules, the study and
+            the receipts of the units.
     """
 
     preregistration: PreRegistration
@@ -124,6 +131,7 @@ class ScorecardInputs:
     further_blockers: tuple[str, ...] = ()
     plan: StudyPlan | None = None
     unblinding: UnblindingRecord | None = None
+    seal: SealedPredictions | None = None
 
     def __post_init__(self) -> None:
         """Validate types; scientific checks belong to the functions below."""
@@ -152,18 +160,28 @@ class ScorecardInputs:
             object.__setattr__(self, name, value)
 
     def _check_study_fields(self) -> None:
-        """Require the plan and the unblinding record on the paired rung only."""
+        """Require the plan, the unblinding record and the seal on the paired rung."""
+        for name, expected, value in (
+            ("plan", StudyPlan, self.plan),
+            ("unblinding", UnblindingRecord, self.unblinding),
+            ("seal", SealedPredictions, self.seal),
+        ):
+            if value is not None and not isinstance(value, expected):
+                raise ContractError(f"{name} must be a {expected.__name__} record")
         present = (
             isinstance(self.plan, StudyPlan),
             isinstance(self.unblinding, UnblindingRecord),
+            isinstance(self.seal, SealedPredictions),
         )
         if self.is_paired and not all(present):
             raise ContractError(
-                "the paired-study rung needs a study plan and an unblinding record"
+                "the paired-study rung needs a study plan, an unblinding record "
+                "and a seal"
             )
-        if not self.is_paired and (self.plan, self.unblinding) != (None, None):
+        if not self.is_paired and not present == (False, False, False):
             raise ContractError(
-                "a study plan and an unblinding record belong to the paired rung only"
+                "a study plan, an unblinding record and a seal belong to the "
+                "paired rung only"
             )
 
     @property
@@ -291,6 +309,8 @@ def promotion_limits(inputs: ScorecardInputs) -> tuple[str, ...]:
             "the held-out data was read before under another seal, so this result "
             "is exploratory"
         )
+    if problems := _seal_problems(inputs):
+        limits.append("; ".join(problems))
     for quantity in inputs.preregistration.scored_quantities:
         measured = [u.measured for u in inputs.units if u.quantity == quantity]
         cells = {(m.subject_id, m.intervention_condition_id) for m in measured}
@@ -458,6 +478,30 @@ def _has_registered_noise(unit: ScoredUnit, protocol: ScoringProtocol) -> bool:
     )
 
 
+def _seal_problems(inputs: ScorecardInputs) -> list[str]:
+    """Return why the given seal does not verify the units being scored."""
+    seal, unblinding, plan = inputs.seal, inputs.unblinding, inputs.plan
+    if seal is None or unblinding is None or plan is None:
+        return ["no seal verifies the predictions scored here"]
+    problems = []
+    if unblinding.manifest_digest != seal.manifest_digest:
+        problems.append("the unblinding record does not name the given seal")
+    if not (unblinding.study_id == seal.study_id == plan.study_id):
+        problems.append("the seal is for another study than the plan and the record")
+    sealed = (seal.plan_digest, seal.preregistration_digest)
+    if sealed != (plan.body_digest(), inputs.preregistration.body_digest()):
+        problems.append("the seal was made for another plan or document")
+    digest_set = set(seal.receipt_digests)
+    unsealed = [
+        unit.unit_id for unit in inputs.units if unit.receipt.digest() not in digest_set
+    ]
+    if unsealed:
+        problems.append(
+            f"units whose receipt is not the sealed one: {_listed(unsealed)}"
+        )
+    return problems
+
+
 def _study_problems(inputs: ScorecardInputs) -> list[str]:
     """Compare a paired study with its signed plan and its unblinding record."""
     plan, unblinding = inputs.plan, inputs.unblinding
@@ -469,7 +513,7 @@ def _study_problems(inputs: ScorecardInputs) -> list[str]:
         plan.verify_against(rules)
     except PredictionValidationError as exc:
         return [str(exc)]
-    problems = []
+    problems = [*_seal_problems(inputs)]
     if plan.split != inputs.split:
         problems.append("the split is not the one of the study plan")
     if inputs.population != plan.population:
