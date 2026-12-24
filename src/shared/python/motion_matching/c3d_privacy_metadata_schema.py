@@ -1097,10 +1097,14 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             f"raw_subject_token must be at most {_MAX_SUBJECT_TOKEN_LEN} characters",
             len(raw_subject_token),
         )
+    if trial_id is not None and not isinstance(trial_id, str):
+        raise C3DMetadataTypeError("trial_id must be a string or None", trial_id)
+    if trial_tag is not None and not isinstance(trial_tag, str):
+        raise C3DMetadataTypeError("trial_tag must be a string or None", trial_tag)
     if (
         trial_tag is not None
         and trial_id is not None
-        and str(trial_tag).strip() != str(trial_id).strip()
+        and trial_tag.strip() != trial_id.strip()
     ):
         raise C3DMetadataContractError(
             "trial_tag and trial_id disagree", (trial_tag, trial_id)
