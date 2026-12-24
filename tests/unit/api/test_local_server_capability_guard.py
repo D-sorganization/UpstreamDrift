@@ -1,8 +1,13 @@
 """The local desktop API only serves callers that hold the launcher capability.
 
 The launcher UI reads the capability from ``GET /api/launcher/manifest`` and
-sends it back in the ``X-Launcher-CSRF-Token`` header. Health probes, the
-manifest itself, tile logos and the API docs pages stay readable without it.
+sends it back in the ``X-Launcher-CSRF-Token`` header. Health probes, tile
+logos and the API docs pages stay readable without it.
+
+Configuring the agent token (``UPSTREAMDRIFT_AGENT_API_TOKEN``) additionally
+requires every ``/api/`` caller except the health probes to present it as a
+bearer token, so the capability cannot be collected anonymously from the
+manifest route.
 """
 
 from __future__ import annotations
@@ -21,6 +26,11 @@ pytestmark = pytest.mark.unit
 
 HEADER = "X-Launcher-CSRF-Token"
 OPT_OUT_ENV = "UPSTREAMDRIFT_LOCAL_API_ALLOW_UNAUTHENTICATED"
+AGENT_TOKEN_ENV = "UPSTREAMDRIFT_AGENT_API_TOKEN"
+LEGACY_AGENT_TOKEN_ENV = "UD_SIM_AUTH_TOKEN"
+FAKE_AGENT_TOKEN = "fake-agent-token-not-a-secret"
+REMOTE_BIND_ENV = "UPSTREAMDRIFT_LOCAL_ALLOW_REMOTE_BIND"
+AUTH_HEADER = "Authorization"
 BASE_URL = "http://127.0.0.1:8000"
 GUARDED_PATHS = ("/api/engines", "/api/v1/engines", "/api/launcher/processes")
 OPEN_PATHS = ("/api/health", "/api/v1/health", "/api/launcher/manifest")
@@ -36,11 +46,34 @@ MEDIA_PATHS = (
 )
 
 
+def _make_app(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    *,
+    agent_token: str | None = None,
+    legacy_token: str | None = None,
+    opt_out: str | None = None,
+) -> object:
+    """Build the local app from a hermetic environment.
+
+    Ambient agent-token and opt-out variables are always cleared first, so a
+    developer or CI host that exports them cannot change what a test observes.
+    """
+    monkeypatch.setenv("GOLF_UI_DIST", str(tmp_path / "ui" / "dist"))
+    for name in (OPT_OUT_ENV, AGENT_TOKEN_ENV, LEGACY_AGENT_TOKEN_ENV):
+        monkeypatch.delenv(name, raising=False)
+    if opt_out is not None:
+        monkeypatch.setenv(OPT_OUT_ENV, opt_out)
+    if agent_token is not None:
+        monkeypatch.setenv(AGENT_TOKEN_ENV, agent_token)
+    if legacy_token is not None:
+        monkeypatch.setenv(LEGACY_AGENT_TOKEN_ENV, legacy_token)
+    return local_server.create_local_app()
+
+
 @pytest.fixture
 def app(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[object]:
-    monkeypatch.setenv("GOLF_UI_DIST", str(tmp_path / "ui" / "dist"))
-    monkeypatch.delenv(OPT_OUT_ENV, raising=False)
-    yield local_server.create_local_app()
+    yield _make_app(monkeypatch, tmp_path)
 
 
 def _token(app: object) -> str:
@@ -137,10 +170,8 @@ class TestOptOut:
         tmp_path,
         caplog: pytest.LogCaptureFixture,
     ) -> Iterator[object]:
-        monkeypatch.setenv("GOLF_UI_DIST", str(tmp_path / "ui" / "dist"))
-        monkeypatch.setenv(OPT_OUT_ENV, "1")
         with caplog.at_level(logging.WARNING):
-            yield local_server.create_local_app()
+            yield _make_app(monkeypatch, tmp_path, opt_out="1")
 
     def test_loopback_caller_is_served_without_capability(
         self, opted_out_app: object
@@ -168,8 +199,213 @@ class TestOptOut:
     def test_other_values_do_not_opt_out(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path, value: str
     ) -> None:
-        monkeypatch.setenv("GOLF_UI_DIST", str(tmp_path / "ui" / "dist"))
-        monkeypatch.setenv(OPT_OUT_ENV, value)
-        app = local_server.create_local_app()
+        app = _make_app(monkeypatch, tmp_path, opt_out=value)
         with TestClient(app, base_url=BASE_URL) as client:
             assert client.get("/api/engines").status_code == 403
+
+
+class TestAgentToken:
+    """An configured agent token authenticates the local API surface."""
+
+    @pytest.fixture
+    def token_app(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[object]:
+        yield _make_app(monkeypatch, tmp_path, agent_token=FAKE_AGENT_TOKEN)
+
+    @pytest.mark.parametrize(
+        "path", ["/api/launcher/manifest", "/api/engines", "/api/v1/engines"]
+    )
+    def test_request_without_bearer_is_rejected(
+        self, token_app: object, path: str
+    ) -> None:
+        """The manifest is included: it hands out the launcher capability."""
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get(path)
+        assert response.status_code == 401
+        assert "token" in response.json()["detail"].lower()
+        assert response.headers["www-authenticate"] == "Bearer"
+
+    @pytest.mark.parametrize(
+        "credential",
+        [
+            "Bearer",
+            "Bearer  ",
+            f"Bearer {FAKE_AGENT_TOKEN}suffix",
+            "Bearer",
+            "Basic wrong",
+            "Bearer not-the-token",
+        ],
+    )
+    def test_wrong_bearer_is_rejected(self, token_app: object, credential: str) -> None:
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get(
+                "/api/launcher/manifest", headers={AUTH_HEADER: credential}
+            )
+        assert response.status_code == 401
+
+    def test_correct_bearer_reaches_the_bootstrap_route(
+        self, token_app: object
+    ) -> None:
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get(
+                "/api/launcher/manifest",
+                headers={AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}"},
+            )
+        assert response.status_code == 200
+
+    def test_scheme_name_is_case_insensitive(self, token_app: object) -> None:
+        """RFC 7235 makes the scheme name case-insensitive; clients send both."""
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get(
+                "/api/launcher/manifest",
+                headers={AUTH_HEADER: f"bearer {FAKE_AGENT_TOKEN}"},
+            )
+        assert response.status_code == 200
+
+    def test_correct_bearer_and_capability_reach_a_guarded_route(
+        self, token_app: object
+    ) -> None:
+        headers = {
+            AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}",
+            HEADER: _token(token_app),
+        }
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            assert (
+                client.get("/api/launcher/processes", headers=headers).status_code
+                == 200
+            )
+
+    def test_health_probes_stay_open(self, token_app: object) -> None:
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            for path in ("/api/health", "/api/v1/health"):
+                assert client.get(path).status_code == 200, path
+
+    def test_refusal_never_echoes_the_token(self, token_app: object) -> None:
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get("/api/engines", headers={AUTH_HEADER: "Bearer wrong"})
+        assert FAKE_AGENT_TOKEN not in response.text
+
+    def test_opt_out_does_not_bypass_the_agent_token(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """The debugging opt-out is documented for the capability, not identity."""
+        app = _make_app(
+            monkeypatch, tmp_path, agent_token=FAKE_AGENT_TOKEN, opt_out="1"
+        )
+        with TestClient(app, base_url=BASE_URL) as client:
+            assert client.get("/api/launcher/manifest").status_code == 401
+
+    def test_valid_bearer_from_a_foreign_origin_is_refused(
+        self, token_app: object
+    ) -> None:
+        headers = {
+            AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}",
+            HEADER: _token(token_app),
+            "origin": "https://example.invalid/page",
+        }
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            response = client.get("/api/engines", headers=headers)
+        assert response.status_code == 403
+        assert "origin" in response.json()["detail"].lower()
+
+    def test_valid_bearer_from_a_foreign_host_is_refused(
+        self, token_app: object
+    ) -> None:
+        headers = {
+            AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}",
+            HEADER: _token(token_app),
+            "host": "example.invalid",
+        }
+        with TestClient(token_app, base_url=BASE_URL) as client:
+            assert client.get("/api/engines", headers=headers).status_code == 400
+
+
+class TestLegacyTokenAlias:
+    """``UD_SIM_AUTH_TOKEN`` alone still authenticates (back-compat pin)."""
+
+    def test_legacy_alias_authenticates(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        app = _make_app(monkeypatch, tmp_path, legacy_token=FAKE_AGENT_TOKEN)
+        with TestClient(app, base_url=BASE_URL) as client:
+            assert client.get("/api/launcher/manifest").status_code == 401
+            response = client.get(
+                "/api/launcher/manifest",
+                headers={AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}"},
+            )
+        assert response.status_code == 200
+
+    def test_canonical_name_wins_over_the_alias(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        app = _make_app(
+            monkeypatch,
+            tmp_path,
+            agent_token=FAKE_AGENT_TOKEN,
+            legacy_token="older-alias-value",
+        )
+        with TestClient(app, base_url=BASE_URL) as client:
+            stale = client.get(
+                "/api/launcher/manifest",
+                headers={AUTH_HEADER: "Bearer older-alias-value"},
+            )
+            current = client.get(
+                "/api/launcher/manifest",
+                headers={AUTH_HEADER: f"Bearer {FAKE_AGENT_TOKEN}"},
+            )
+        assert stale.status_code == 401
+        assert current.status_code == 200
+
+
+class TestBindPolicy:
+    """The local listener binds loopback unless an operator opts out loudly."""
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "LOCALHOST"])
+    def test_loopback_bind_needs_no_opt_in(self, host: str) -> None:
+        assert (
+            local_server.resolve_local_bind_host(
+                host, opt_in=False, token_configured=False
+            )
+            == host.strip().lower()
+        )
+
+    @pytest.mark.parametrize("host", [None, "", "   "])
+    def test_unset_bind_falls_back_to_loopback(self, host: str | None) -> None:
+        """An unusable configured host must not widen the bind."""
+        assert (
+            local_server.resolve_local_bind_host(
+                host, opt_in=False, token_configured=False
+            )
+            == "127.0.0.1"
+        )
+
+    def test_non_loopback_bind_without_opt_in_is_refused(self) -> None:
+        with pytest.raises(RuntimeError) as excinfo:
+            local_server.resolve_local_bind_host(
+                "0.0.0.0", opt_in=False, token_configured=True
+            )
+        assert REMOTE_BIND_ENV in str(excinfo.value)
+
+    def test_non_loopback_bind_without_token_fails_closed(self) -> None:
+        """Opting in to a reachable bind still needs an authenticated surface."""
+        with pytest.raises(RuntimeError):
+            local_server.resolve_local_bind_host(
+                "0.0.0.0", opt_in=True, token_configured=False
+            )
+
+    def test_non_loopback_bind_with_opt_in_and_token_warns(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            resolved = local_server.resolve_local_bind_host(
+                "0.0.0.0", opt_in=True, token_configured=True
+            )
+        assert resolved == "0.0.0.0"
+        assert any(REMOTE_BIND_ENV in record.getMessage() for record in caplog.records)
+
+    def test_non_string_host_is_refused(self) -> None:
+        with pytest.raises(TypeError):
+            local_server.resolve_local_bind_host(
+                1234,
+                opt_in=True,
+                token_configured=True,  # type: ignore[arg-type]
+            )

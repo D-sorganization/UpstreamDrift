@@ -96,7 +96,14 @@ from src.api.utils.path_validation import (  # noqa: E402
 )
 from src.api.services.chat_app_context import make_app_state_provider  # noqa: E402
 from src.shared.python.app_state import get_state_logger  # noqa: E402
-from src.shared.python.config.environment import get_golf_port, is_production  # noqa: E402
+from src.shared.python.config.environment import (  # noqa: E402
+    get_api_host,
+    get_env_bool,
+    get_golf_port,
+    is_production,
+)
+from src.api.auth.middleware import is_loopback_bind_host  # noqa: E402
+from src.sim_run.agent_api import read_auth_token  # noqa: E402
 from src.shared.python.logging_pkg.logging_config import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
@@ -1014,7 +1021,8 @@ def create_local_app() -> FastAPI:
     # Health check and diagnostic endpoints
     _register_health_and_diagnostic_endpoints(app, engine_manager)
 
-    # Register every discovered route module (no auth required in local mode)
+    # Register every discovered route module. The local capability guard (and
+    # the agent bearer token, once configured) is what authenticates them.
     _register_api_routers(app)
 
     # Store engine manager for diagnostics
@@ -1080,10 +1088,17 @@ def print_matrix_status(message: str, indent: int = 4) -> None:
     logger.info("%s%s>%s %s%s%s", " " * indent, GREEN, RESET, GREEN, message, RESET)
 
 
-def print_server_info(host: str, port: int) -> None:
+def print_server_info(
+    host: str, port: int, *, agent_token_required: bool = False
+) -> None:
     """Print server info box."""
     if not (host is not None):
         raise ValueError("host must be provided")
+    mode = (
+        "LOCAL (agent bearer token required)"
+        if agent_token_required
+        else "LOCAL (no auth required)"
+    )
     CYAN = "\033[38;5;51m"
     RESET = "\033[0m"
 
@@ -1095,7 +1110,7 @@ def print_server_info(host: str, port: int) -> None:
     │  Running at: http://{host}:{port:<5}                       │
     │  API Docs:   http://{host}:{port}/api/docs               │
     │                                                         │
-    │  Mode: LOCAL (no auth required)                         │
+    │  Mode: {mode:<49}│
     │  Press Ctrl+C to stop.                                  │
     └─────────────────────────────────────────────────────────┘{RESET}
     """)
@@ -1103,7 +1118,7 @@ def print_server_info(host: str, port: int) -> None:
         logger.info("\n    Golf Modeling Suite - Local Server")
         logger.info("    Running at: http://%s:%s", host, port)
         logger.info("    API Docs:   http://%s:%s/api/docs", host, port)
-        logger.info("    Mode: LOCAL (no auth required)")
+        logger.info("    Mode: %s", mode)
         logger.info("    Press Ctrl+C to stop.\n")
 
 
@@ -1132,6 +1147,63 @@ def _schedule_browser_open(host: str, port: int, delay: float = 1.5) -> threadin
     return timer
 
 
+DEFAULT_LOCAL_BIND_HOST = "127.0.0.1"
+# Explicit, documented opt-in for serving the local listener off-host.
+REMOTE_BIND_ENV = "UPSTREAMDRIFT_LOCAL_ALLOW_REMOTE_BIND"
+
+
+def resolve_local_bind_host(
+    requested: str | None, *, opt_in: bool, token_configured: bool
+) -> str:
+    """Return the address the local listener may bind, refusing exposure.
+
+    The local desktop listener exists to serve the machine it runs on, so a
+    loopback bind is the default and anything else has to be asked for twice:
+    once through :data:`REMOTE_BIND_ENV`, and once with an agent token that
+    authenticates the callers who can then reach it.
+
+    Preconditions:
+        ``requested`` is a bind address or ``None``. ``opt_in`` and
+        ``token_configured`` state what the environment actually holds.
+
+    Postconditions:
+        Returns a loopback host when ``requested`` is missing, blank or
+        loopback, and the requested host when a non-loopback bind is allowed.
+        A blank or missing host never widens the bind.
+
+    Raises:
+        TypeError: ``requested`` is neither a string nor ``None``.
+        RuntimeError: a non-loopback bind lacks the opt-in, or has the opt-in
+            without an agent token. The listener refuses to start rather than
+            serve an unauthenticated API on a reachable interface.
+    """
+    if requested is not None and not isinstance(requested, str):
+        raise TypeError("requested must be a string bind address or None")
+    host = (requested or "").strip().lower()
+    if not host or is_loopback_bind_host(host):
+        return host or DEFAULT_LOCAL_BIND_HOST
+    if not opt_in:
+        raise RuntimeError(
+            f"Refusing to bind the local listener to {host!r}. It is the "
+            "desktop backend and serves loopback only. Set "
+            f"{REMOTE_BIND_ENV}=1 to override."
+        )
+    if not token_configured:
+        raise RuntimeError(
+            f"Refusing to bind the local listener to {host!r} without an agent "
+            "token: a reachable interface needs authenticated callers. Set "
+            "UPSTREAMDRIFT_AGENT_API_TOKEN (legacy UD_SIM_AUTH_TOKEN)."
+        )
+    logger.warning(
+        "%s is set: the local listener is reachable beyond this machine on "
+        "%r. Every /api/ route except the health probes now needs the agent "
+        "bearer token, and Host/Origin checks still apply.",
+        REMOTE_BIND_ENV,
+        host,
+    )
+    return host
+
+
 def main() -> None:
     """Launch local server with auto-open browser."""
     import uvicorn
@@ -1141,9 +1213,17 @@ def main() -> None:
 
     logger.info("\n%sInitializing Golf Modeling Suite...%s\n", DIM, RESET)
 
+    # Resolve the bind before building the app so a refused exposure fails
+    # fast instead of after the engine manager has loaded.
+    token_configured = read_auth_token() is not None
+    host = resolve_local_bind_host(
+        get_api_host(default=DEFAULT_LOCAL_BIND_HOST),
+        opt_in=get_env_bool(REMOTE_BIND_ENV, default=False),
+        token_configured=token_configured,
+    )
+
     app = create_local_app()
 
-    host = "127.0.0.1"
     from src.shared.python.config.environment import get_golf_port
 
     port = get_golf_port(default=8000)
@@ -1159,7 +1239,7 @@ def main() -> None:
     _schedule_browser_open(host, port)
 
     # Print server info
-    print_server_info(host, port)
+    print_server_info(host, port, agent_token_required=token_configured)
 
     # Logo last - stays visible at bottom of terminal
     print_logo_animated()
