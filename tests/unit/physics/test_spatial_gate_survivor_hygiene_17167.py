@@ -29,8 +29,11 @@ The runtime module lands with #16900, which is not yet on ``main``, so this
 PR must merge after #16900. Until the gate file exists on the base, the module
 skips at collection (``find_spec`` absence only, below); once the file is
 present the imports are plain, so a renamed symbol or broken transitive import
-fails at collection instead of skipping. Verified against the #16900 runtime
-staged locally: 14 passed normally and under ``python -O``, and each of the
+fails at collection instead of skipping. The skip report itself is the
+presence signal, so no separate "runtime present" test is added: behind the
+module-level skip it could never run and could never fail. Verified against
+the #16900 runtime
+staged locally: 13 passed normally and under ``python -O``, and each of the
 four mutations below (``schema_version`` re-check, ``math.isfinite(inv_tol)``,
 ``len(inertia_items) > 0``, ``len(extent_items) > 0``) turns exactly its own
 refusal tests red and every control green.
@@ -85,17 +88,6 @@ def _rel_close(actual: float, expected: float, rel: float = 1.0e-12) -> bool:
     """Relative comparison only; no absolute floor hides a scaled error."""
     scale = max(abs(actual), abs(expected), 1.0)
     return abs(actual - expected) <= rel * scale
-
-
-def test_17167_gate_runtime_present_not_skipped() -> None:
-    """Pin that execution really happened once the gate is present.
-
-    This test only runs when the gate file exists (the module-level
-    ``find_spec`` absence skip above); reaching it at all proves the survivor
-    tests below executed rather than skipping.
-    """
-    spec = importlib.util.find_spec(_GATE_MODULE)
-    _check(spec is not None, "spatial inertia gate runtime is absent (#16900)")
 
 
 def _verified_inertia() -> SpatialInertiaAudit:
