@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { screen, waitFor } from '@testing-library/dom';
 
+vi.mock('@/avatar/Surface', () => ({ Surface: () => <meshStandardMaterial /> }));
+
 // Mock react-three/fiber before importing Scene3D
 vi.mock('@react-three/fiber', () => ({
   Canvas: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) => (
