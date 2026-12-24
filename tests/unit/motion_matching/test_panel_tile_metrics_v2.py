@@ -83,6 +83,21 @@ def test_tile_metric_non_finite_rejected(bad: float):
         load_panel_payload(p, now=NOW)
 
 
+@pytest.mark.parametrize("huge", [10**400, -(10**400)])
+def test_v2_huge_int_metric_rejected_as_typed_error(huge: int):
+    p = good_v2()
+    p["tiles"][0]["metric"] = huge
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(p, now=NOW)
+
+
+def test_v1_huge_int_metric_rejected_as_typed_error():
+    p = good_v2(schema_version=1)
+    p["tiles"][0]["metric"] = 10**400
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(p, now=NOW)
+
+
 def test_bool_metric_not_accepted_as_int():
     p = good_v2()
     p["tiles"][0]["metric"] = True
@@ -113,9 +128,21 @@ def test_v1_payload_still_loads():
     assert result.schema_version == 1
 
 
-def test_overflow_timestamp_rejected():
+def test_far_future_generated_at_rejected_by_skew_bound():
     with pytest.raises(PanelPayloadError):
         load_panel_payload(good_v2(generated_at_utc="9999-12-31T23:59:59Z"), now=NOW)
+
+
+def test_underflow_utc_timestamp_rejected_as_typed_error():
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(
+            good_v2(generated_at_utc="0001-01-01T00:00:00+14:00"), now=NOW
+        )
+
+
+def test_overflow_now_rejected_as_typed_error():
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(good_v2(), now="9999-12-31T23:59:59Z")
 
 
 @pytest.mark.parametrize("bad", [True, 1.0, "2", None, 3])
@@ -140,6 +167,13 @@ def test_batch_replay_forged_second_record_recomputed():
     forged["tiles"][0]["metric"] = 999.0
     batch = load_panel_batch([good_v2(), forged], now=NOW, require_unique=True)
     assert len(batch) == 2
+
+
+def test_batch_mixed_type_keys_rejected_as_typed_error():
+    p = good_v2()
+    p["extension"] = {1: "a", "b": 2}
+    with pytest.raises(PanelPayloadError):
+        load_panel_batch([p], now=NOW, require_unique=True)
 
 
 def test_single_load_accepts_replayable_timestamp():

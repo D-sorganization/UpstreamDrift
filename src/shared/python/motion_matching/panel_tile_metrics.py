@@ -39,6 +39,21 @@ class PanelPayload:
     tiles: tuple[TileRecord, ...]
 
 
+def _finite_float(value: int | float, *, where: str) -> float:
+    """Return *value* as a float or raise the module's typed error.
+
+    Ints beyond float range would raise OverflowError from float(), and
+    NaN/inf fail isfinite; both are contract violations, not crashes.
+    """
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise PanelPayloadError(f"{where} is out of float range") from exc
+    if not math.isfinite(number):
+        raise PanelPayloadError(f"{where} must be finite")
+    return number
+
+
 def _parse_utc(value: Any, *, field: str) -> datetime:
     if isinstance(value, bool) or not isinstance(value, str):
         raise PanelPayloadError(f"{field} must be an ISO-8601 UTC string")
@@ -51,14 +66,22 @@ def _parse_utc(value: Any, *, field: str) -> datetime:
         raise PanelPayloadError(f"{field} is not a valid timestamp: {value!r}") from exc
     if parsed.tzinfo is None:
         raise PanelPayloadError(f"{field} must be timezone-aware UTC")
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise PanelPayloadError(
+            f"{field} is not a representable UTC instant: {value!r}"
+        ) from exc
 
 
 def _coerce_now(now: Any) -> datetime:
     if isinstance(now, datetime):
         if isinstance(now, bool) or now.tzinfo is None:
             raise PanelPayloadError("now must be timezone-aware UTC")
-        return now.astimezone(timezone.utc)
+        try:
+            return now.astimezone(timezone.utc)
+        except OverflowError as exc:
+            raise PanelPayloadError("now is not a representable UTC instant") from exc
     return _parse_utc(now, field="now")
 
 
@@ -87,7 +110,13 @@ def _check_acyclic(container: Any) -> None:
 
 
 def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> None:
-    bound = now + timedelta(seconds=MAX_CLOCK_SKEW_S)
+    try:
+        bound = now + timedelta(seconds=MAX_CLOCK_SKEW_S)
+    except OverflowError as exc:
+        raise PanelPayloadError(
+            f"now is too close to the datetime maximum for the "
+            f"{MAX_CLOCK_SKEW_S}s skew bound"
+        ) from exc
     top = _parse_utc(payload.get("generated_at_utc"), field="generated_at_utc")
     if top > bound:
         raise PanelPayloadError(
@@ -108,8 +137,7 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
         metric = tile["metric"]
         if isinstance(metric, bool) or not isinstance(metric, (int, float)):
             raise PanelPayloadError(f"tiles[{index}].metric must be a number")
-        if not math.isfinite(float(metric)):
-            raise PanelPayloadError(f"tiles[{index}].metric must be finite")
+        _finite_float(metric, where=f"tiles[{index}].metric")
         if "generated_at_utc" not in tile:
             raise PanelPayloadError(
                 f"tiles[{index}].generated_at_utc is required in schema v2"
@@ -131,14 +159,17 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
 
 def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     metric = tile.get("metric")
+    metric_value = (
+        None
+        if isinstance(metric, bool) or not isinstance(metric, (int, float))
+        else _finite_float(metric, where="tile metric")
+    )
     return TileRecord(
         tile_id=str(tile.get("id", "")),
         generated_at_utc=tile.get("generated_at_utc")
         if isinstance(tile.get("generated_at_utc"), str)
         else None,
-        metric=float(metric)
-        if isinstance(metric, (int, float)) and not isinstance(metric, bool)
-        else None,
+        metric=metric_value,
     )
 
 
@@ -178,7 +209,12 @@ def load_panel_payload(payload: Any, *, now: Any) -> PanelPayload:
 
 
 def _payload_digest(payload: Mapping[str, Any]) -> str:
-    canonical = json.dumps(payload, sort_keys=True, default=str)
+    try:
+        canonical = json.dumps(payload, sort_keys=True, default=str)
+    except (TypeError, ValueError) as exc:
+        raise PanelPayloadError(
+            "payload is not canonically serialisable for digest"
+        ) from exc
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
