@@ -192,10 +192,14 @@ def test_windows_backslash_prefixes_are_stripped_and_never_leak() -> None:
     out = sanitize_and_normalize_c3d_metadata(
         **_raw_fixture(marker_labels=raw_labels, required_markers=expected)
     )
-    assert out.marker_labels == expected
+    if out.marker_labels != expected:
+        raise AssertionError(
+            f"vendor prefixes not stripped cleanly: {out.marker_labels}"
+        )
     payload = out.to_canonical_json()
     for leaked in ("\\", "Synthetic Golfer", "capture-host", "private-share"):
-        assert leaked not in payload
+        if leaked in payload:
+            raise AssertionError(f"canonical JSON leaked {leaked!r}: {payload}")
 
 
 def test_marker_labels_with_backslash_home_or_user_prefixes_are_rejected() -> None:
@@ -222,7 +226,10 @@ def test_normalized_anthropometry_rejects_negative_segments() -> None:
     segments = list(base.segment_masses_kg)
     segments[0] = -1.0
     segments[1] = base.segment_masses_kg[0] + base.segment_masses_kg[1] + 1.0
-    assert abs(sum(segments) - base.mass_kg) <= 1e-9
+    if not abs(sum(segments) - base.mass_kg) <= 1e-9:
+        raise AssertionError(
+            "the probe must keep the mass closure to isolate positivity"
+        )
     with pytest.raises(NumericBoundsError):
         _anthropometry(segment_masses_kg=tuple(segments))
 
