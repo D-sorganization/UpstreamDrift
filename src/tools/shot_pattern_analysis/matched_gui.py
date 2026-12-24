@@ -419,6 +419,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return item
 
     def set_correlation(self, field_a: str, field_b: str, value: float) -> None:
+        """Set one symmetric off-diagonal noise correlation."""
         if field_a not in NOISE_FIELDS or field_b not in NOISE_FIELDS:
             raise ValueError("unknown noise field")
         if field_a == field_b or not -1 <= value <= 1:
@@ -431,6 +432,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         self._setting_correlation = False
 
     def correlation_value(self, field_a: str, field_b: str) -> float:
+        """Return the entered correlation between two noise fields."""
         return float(
             self._correlation_cell(
                 NOISE_FIELDS.index(field_a), NOISE_FIELDS.index(field_b)
@@ -438,6 +440,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         )
 
     def correlation_matrix(self) -> Any:
+        """Return the entered noise correlations as a 7x7 array."""
         import numpy as np
 
         matrix: list[list[float]] = []
@@ -447,11 +450,13 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return np.asarray(matrix)
 
     def apply_approximate_face_path_correlation(self) -> None:
+        """Apply the face-path rho as a shaft-rotation/path correlation."""
         self.set_correlation(
             "shaft_rotation_deg", "path_deg", -self.face_path_rho.value()
         )
 
     def build_experiment(self) -> Any:
+        """Build the experiment configuration from the widget inputs."""
         from .matched_runner import ExperimentConfig
 
         deviations = tuple(
@@ -489,12 +494,14 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return {"schema": MatchedStudyWidget.CONFIG_SCHEMA, **asdict(request)}
 
     def export_config(self, path: Path, request: Any | None = None) -> None:
+        """Write the matched-study configuration to a JSON file."""
         request = request or self.build_experiment()
         Path(path).write_text(
             json.dumps(self._request_json(request), indent=2) + "\n", encoding="utf-8"
         )
 
     def load_config(self, path: Path) -> None:
+        """Load a matched-study JSON configuration into the widgets."""
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
         if payload.get("schema") != self.CONFIG_SCHEMA:
             raise ValueError("unsupported matched-study config schema")
@@ -602,6 +609,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
                 raise ValueError("correlation cannot display exactly in GUI")
 
     def run_analysis(self) -> None:
+        """Validate the inputs and start the matched-study run."""
         self.scoring_label.setText(
             "Model-conditional strokes gained: no result for the requested study yet."
         )
@@ -767,10 +775,12 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return self.action_bar.is_running
 
     def cleanup(self) -> bool:
+        """Mark the widget closed and shut down the action bar."""
         self._closed = True
         return self.action_bar.shutdown()
 
     def resizeEvent(self, event: QtGui.QResizeEvent | None) -> None:
+        """Rescale the preview images when the widget is resized."""
         super().resizeEvent(event)
         self._scale_previews()
 
@@ -778,6 +788,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         scale_previews((self.preview, self.overhead_preview))
 
     def delete_when_idle(self) -> None:
+        """Delete the widget once the running action ends."""
         self.action_bar.finished.connect(self.deleteLater)
         self.action_bar.failed.connect(self.deleteLater)
         self.action_bar.cancelled.connect(self.deleteLater)
