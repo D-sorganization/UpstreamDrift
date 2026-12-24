@@ -41,7 +41,21 @@ passive variant is a different file, not that only passive elements changed. A d
 when a law cannot reproduce the target (Section~\ref{sec:spn-14a}). Senteler's
 published accuracy degrades in extension and under heavy loads; where the swing
 enters those regimes is not reported yet, because the validity limits have not
-been extracted from the paper with page citations.
+been extracted from the paper with page citations. The classifier
+\texttt{spine/spn14b\_senteler\_regime.py} now names where a trace enters
+the two declared regimes: \texttt{classify\_senteler\_regime} compares a
+signed extension (deg, positive extension) and a compression (N) against
+caller-declared onsets (boundary counts as degraded) and returns one of
+\texttt{within\_declared\_envelope}, \texttt{extension\_degraded},
+\texttt{heavy\_load\_degraded} or
+\texttt{extension\_and\_heavy\_load\_degraded};
+\texttt{summarize\_senteler\_regimes} counts regimes over ordered samples
+with first-entry indexes and per-level lists, and
+\texttt{verify\_senteler\_regime\_summary} recomputes a recorded summary
+from its raw samples, refusing a forged record. Thresholds are inputs,
+not published values, so verdicts stay \texttt{unqualified} until the
+Senteler limits are extracted with citations. Reproduction:
+\texttt{python -m pytest tests/opensim/spine/test\_spn14b\_senteler\_regime\_12770.py -q -n 0}.
 
 \paragraph{Reproduction.}
 \begin{verbatim}

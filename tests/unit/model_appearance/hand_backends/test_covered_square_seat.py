@@ -13,6 +13,7 @@ default seat.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 from typing import Any, cast
 
@@ -77,6 +78,112 @@ def test_the_covered_seat_sets_the_trail_knuckles_and_nothing_else() -> None:
     for other in ("palm_on_thumb", "square_wrap", "square_on_thumb", "arched_square"):
         assert sch.trail_seat(other).knuckle_abduction_deg == ()
     assert sch.seat_settings(sch.trail_seat()) is usual
+
+
+def test_the_covered_seat_keeps_the_palm_closing_it_was_measured_with() -> None:
+    """#17112: #17053 closed the default palm further, which opened this seat's
+    thumb gap to 6.4 mm. The seat keeps its own palm closing; the fast lane
+    checks the settings it builds with, since the gap itself is measured in the
+    slow lane."""
+    seat = sch.trail_seat(_SEAT)
+    closing = sch.PalmClosing(0.013, 0.008, 0.008)
+    assert seat.palm_closing == closing
+    raw = copy.deepcopy(dict(load_settings_mapping()))
+    usual_pad = dict(raw["correctives"]["palm_pad"])
+    usual_fold = raw["pair"]["palm_fold"]["offset_m"]
+    closing.applied_to(raw)
+    pad, fold = raw["correctives"]["palm_pad"], raw["pair"]["palm_fold"]
+    assert (pad["reach_m"], pad["max_shift_m"], fold["offset_m"]) == (
+        0.013,
+        0.008,
+        0.008,
+    )
+    assert (usual_pad["reach_m"], usual_pad["max_shift_m"], usual_fold) != (
+        0.013,
+        0.008,
+        0.008,
+    ), "the default seat has #17053's closing, so the seat's own must be applied"
+    # The settings the seat builds with are the default ones with the seat's
+    # other overrides and this closing; without the closing they differ.
+    assert sch.seat_settings(seat) != sch.seat_settings(
+        dataclasses.replace(seat, palm_closing=None)
+    )
+    assert sch.seat_settings(seat) == sch.seat_settings(
+        dataclasses.replace(seat, palm_closing=sch.PalmClosing(0.013, 0.008, 0.008))
+    )
+
+
+def test_only_the_covered_seat_sets_a_palm_closing() -> None:
+    assert sch.trail_seat().palm_closing is None, "the default seat is not changed"
+    assert sch.seat_settings(sch.trail_seat()) is default_settings()
+    for name in cast(dict[str, Any], _Q["owner_trail_seats"]):
+        if name != _SEAT:
+            assert sch.trail_seat(name).palm_closing is None, name
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"),
+    [
+        ([0.013, 0.008, 0.008], TypeError),
+        ({"pad_reach_m": 0.013, "pad_max_shift_m": 0.008}, ValueError),
+        (
+            {
+                "pad_reach_m": 0.013,
+                "pad_max_shift_m": 0.008,
+                "fold_offset_m": 0.008,
+                "extra_m": 0.001,
+            },
+            ValueError,
+        ),
+        (
+            {"pad_reach_m": True, "pad_max_shift_m": 0.008, "fold_offset_m": 0.008},
+            TypeError,
+        ),
+        (
+            {"pad_reach_m": "0.013", "pad_max_shift_m": 0.008, "fold_offset_m": 0.008},
+            TypeError,
+        ),
+        (
+            {"pad_reach_m": 0.0, "pad_max_shift_m": 0.008, "fold_offset_m": 0.008},
+            ValueError,
+        ),
+        (
+            {"pad_reach_m": 0.013, "pad_max_shift_m": -0.008, "fold_offset_m": 0.008},
+            ValueError,
+        ),
+        (
+            {
+                "pad_reach_m": 0.013,
+                "pad_max_shift_m": 0.008,
+                "fold_offset_m": math.inf,
+            },
+            ValueError,
+        ),
+        (
+            {
+                "pad_reach_m": math.nan,
+                "pad_max_shift_m": 0.008,
+                "fold_offset_m": 0.008,
+            },
+            ValueError,
+        ),
+    ],
+)
+def test_a_malformed_palm_closing_is_refused(
+    raw: object, error: type[Exception]
+) -> None:
+    with pytest.raises(error, match="palm[ _]closing"):
+        sch.PalmClosing.from_mapping(raw)
+
+
+def test_a_seat_refuses_a_palm_closing_of_the_wrong_type() -> None:
+    seat = sch.trail_seat(_SEAT)
+    with pytest.raises(TypeError, match="palm_closing"):
+        dataclasses.replace(seat, palm_closing=(0.013, 0.008, 0.008))  # type: ignore[arg-type]
+    whole = sch.PalmClosing.from_mapping(
+        {"pad_reach_m": 1, "pad_max_shift_m": 0.008, "fold_offset_m": 0.008}
+    )
+    assert whole.pad_reach_m == 1.0 and isinstance(whole.pad_reach_m, float)
 
 
 # Building this seat's pair holds the knuckles in range over several wraps and

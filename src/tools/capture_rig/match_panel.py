@@ -18,19 +18,22 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
-    QRadioButton,
+    QVBoxLayout,
     QWidget,
 )
 
 from src.motion_capture.variants import is_valid_name
 from src.shared.python.core.contracts import require
+from src.shared.python.theme.layout_metrics import LayoutMetrics
 
 from . import commands
 from .control_tips import MATCH_TIPS, SOURCE_TIP, VIEW_TIP, apply_tips, explain
+from .flow_layout import FlowLayout
+from .narrow_form import narrow_form
 from .session import SessionMedia
+from .wrap_button import WrapRadioButton
 
 TRIANGULATE = "triangulate"
 IMAGE_SPACE = "image_space"
@@ -116,28 +119,29 @@ class MatchPanel(QGroupBox):
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("variant name (blank = default match)")
         self.views_box = QWidget()
-        self.views_layout = QHBoxLayout(self.views_box)
+        self.views_layout = FlowLayout(self.views_box, spacing=LayoutMetrics.SPACING_SM)
         self.views_layout.setContentsMargins(0, 0, 0, 0)
         self.view_checks: dict[str, QCheckBox] = {}
         self.set_combo = QComboBox()
-        self.triangulate_radio = QRadioButton("triangulate (2+ views)")
-        self.image_radio = QRadioButton("image space (1+ views, cameras from)")
+        self.triangulate_radio = WrapRadioButton("triangulate (2+ views)")
+        self.image_radio = WrapRadioButton("image space (1+ views)")
         self.triangulate_radio.setChecked(True)
         self.cameras_combo = QComboBox()
         self.cameras_combo.setEnabled(False)
         self.cameras_combo.setAccessibleName("Match to take cameras from")
         self.image_radio.toggled.connect(self.cameras_combo.setEnabled)
         self.summary = QLabel("no session loaded")
-        source = QHBoxLayout()
+        source = QVBoxLayout()
         source.addWidget(self.triangulate_radio)
         source.addWidget(self.image_radio)
-        source.addWidget(self.cameras_combo, 1)
         form = QFormLayout(self)
         form.addRow("Variant", self.name_edit)
         form.addRow("Views", self.views_box)
         form.addRow("Observation set", self.set_combo)
         form.addRow("Source", source)
+        form.addRow("Cameras from", self.cameras_combo)
         form.addRow("Registered", self.summary)
+        narrow_form(form)
         apply_tips(self, MATCH_TIPS)
         for field, text in ((source, SOURCE_TIP), (self.views_box, VIEW_TIP)):
             label = form.labelForField(field)

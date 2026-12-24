@@ -165,7 +165,7 @@ is a playback-rate change (every frame kept, fps scaled: 0.5 halves the fps).
 `X.json` beside the video records the layout, sources (file, fps, offset),
 frame range, speed and the standard provenance block. `compare-takes` stitches
 through the same compositor. The tile's _Export multiview_ button exports
-through the live pane's chosen layout (#9813).
+through the layout the live pane shows (#9813).
 
 Measured on the lab's three-camera rig, with both composite figures and the
 recorder's frame counts:
@@ -192,6 +192,12 @@ edit applies as you make it. A view that the layout does not show is still
 captured, and the same view may appear twice (full plus a cropped detail).
 The chosen layout name is saved with the pane arrangement, so both come back
 on the next start.
+
+Until you pick a layout, the live view uses the smallest one that shows every
+camera in the plan and follows the plan as it changes (#16848). Picking or
+editing a layout stops that. One exception: `side_by_side` is the name the rig
+saves when nothing was picked, so after a restart it follows the cameras again;
+save a two-camera layout of your own to keep one.
 
 Playback composites several of the session's sources at once: `recorded`
 tiles show the raw recording (or its proxy) and `overlay` tiles the same
@@ -266,6 +272,16 @@ video, which is what it used to do with a layout stretch of `1`.
 
 Measured before/after metrics and visual layout captures:
 [`evidence/capture_rig_responsive_evidence.md`](evidence/capture_rig_responsive_evidence.md).
+
+### Live Pictures in Simple Mode
+
+**Connect**, **Assign views and exposure** and **Record** each show every
+planned camera live (#16848), so you can tell which camera is which while you
+name its angle, and frame the golfer before you press Record. During a take the
+Record step shows the recorder's own snapshots, because the recorder holds the
+cameras then. A camera that is not delivering reads `No live picture`; its last
+frame is never left on screen. Pictures refresh about ten times a second and
+only on the step you are looking at.
 
 ### Live Camera HUD
 
@@ -347,6 +363,10 @@ recorder polls for the file, stops every camera together and removes it. On
 startup the CLI deletes a stale stop file; the GUI deletes it itself before
 launching and passes `--keep-stop-file`, so a Stop pressed while the recorder
 is still loading is honoured.
+
+The Settings pane's forms put each label above its field, so they fit the pane at
+its starting width without scrolling sideways (#16848). Detector options read as
+words there; hover one for the name the command line uses.
 
 ### Hover Help
 

@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTabWidget,
     QWidget,
 )
@@ -137,7 +138,8 @@ def browse_row(edit: QLineEdit, on_click: Callable[[], None], what: str) -> QWid
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(LayoutMetrics.SPACING_SM)
     button = QPushButton("…")
-    button.setFixedWidth(LayoutMetrics.ICON_BUTTON_WIDTH)
+    # Its own size: the theme's padding leaves a fixed icon width no text.
+    button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     button.clicked.connect(on_click)
     describe(button, f"Browse for the {what}", name=f"Browse for the {what}")
     layout.addWidget(edit)
