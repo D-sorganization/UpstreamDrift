@@ -345,6 +345,47 @@ def test_a_constant_held_out_column_leaves_no_baseline(tmp_path: Path) -> None:
     assert card.quantities and not card.quantity_blockers
 
 
+def test_a_coarsely_recorded_feature_keeps_its_spread(tmp_path: Path) -> None:
+    """Rounding to a coarse bin must not collapse the spread to zero.
+
+    More than half of a shaft's shots then share one value, so the median
+    absolute deviation is zero; the spread that decides how far a held-out
+    swing may be must still be the shots' own spread, not zero. The step is
+    2.5 standard deviations of the feature, which leaves about four shots in
+    five on one value. A step so coarse that fewer than one shot in ten
+    leaves that value is reported at the seal instead, because nothing then
+    tells variation from wild shots (``test_kinematic_columns.py``).
+    """
+    study = _study(tmp_path, rules())
+    records = study.inputs.calibration
+    coarse = {
+        shot: {FEATURE: round(values[FEATURE] * 4) / 4}
+        for shot, values in records.kinematics.items()
+    }
+    values, counts = np.unique(
+        [row[FEATURE] for row in coarse.values()], return_counts=True
+    )
+    assert counts.max() > counts.sum() / 2
+    centre, spread = feature_spreads(records.measurements, coarse, [FEATURE])["G1"]
+    coarse_values = np.array([row[FEATURE] for row in coarse.values()])
+    assert spread[0] == pytest.approx(coarse_values.std(), rel=0.25)
+    assert spread[0] > 0.0
+    assert centre[0] == pytest.approx(coarse_values.mean(), abs=0.05)
+
+
+@pytest.mark.parametrize("ceiling", [45.0, 1e6])
+def test_a_ceiling_wider_than_the_plausible_range_cannot_be_signed(
+    ceiling: float,
+) -> None:
+    """A ceiling at or above the whole plausible range can never block.
+
+    The club_speed range is 15 to 60 m/s, a width of 45 m/s, and the largest
+    standard deviation a null change of values in it can take is that width.
+    """
+    with pytest.raises(PreRegistrationError, match="can never be exceeded"):
+        _signed({"club_speed": ceiling})
+
+
 def test_one_wild_calibration_shot_does_not_widen_the_spread(tmp_path: Path) -> None:
     study = _study(tmp_path, rules())
     records = study.inputs.calibration
