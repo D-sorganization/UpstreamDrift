@@ -274,7 +274,7 @@ has been scored.
 
 - **Stiffness change and lead-in.** On the synthetic reference arc (driver,
   stiffness scale 1.0 to 0.8), the club-speed change is -0.050, -0.020 and
-  -0.042 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s. For lead-ins from
+  -0.043 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s. For lead-ins from
   0.20 to 0.45 s it keeps one sign and varies by 0.034 m/s, about as much as the
   change itself. A start at rest, as before the fix on `main`, gave -0.127 to
   +0.041 m/s, both signs (`test_shaft_start_state.py`). The remainder comes from the

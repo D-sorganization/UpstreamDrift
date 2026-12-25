@@ -122,7 +122,7 @@ _PATH_FINDINGS: Final = ("UD-A-02", "UD-L-19")
 _RUST_FLIGHT_FINDINGS: Final = ("UD-A-10",)
 
 #: Measured on the reference arc (driver, four links, scale 1.0 to 0.8): the
-#: club-speed change is -0.050, -0.020 and -0.042 m/s for lead-ins of 0.25, 0.35
+#: club-speed change is -0.050, -0.020 and -0.043 m/s for lead-ins of 0.25, 0.35
 #: and 0.45 s. It lies between -0.050 and -0.016 m/s for lead-ins from 0.20 to
 #: 0.45 s; before the start had the bend's rate, between -0.127 and +0.041 m/s.
 _LEAD_IN_TREATMENT: Final = (

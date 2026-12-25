@@ -382,15 +382,20 @@ def _speed_change(lead_in_s: float) -> float:
 @pytest.mark.parametrize(
     ("lead_ins", "expected"),
     [
-        ((0.20, 0.225, 0.25), [-0.032, -0.050, -0.050]),
-        ((0.325, 0.35, 0.45), [-0.016, -0.020, -0.042]),
+        ((0.20, 0.225, 0.25), [-0.0324, -0.0505, -0.0502]),
+        ((0.325, 0.35, 0.45), [-0.0161, -0.0197, -0.0425]),
     ],
 )
 def test_documented_lead_in_sweep(
     lead_ins: tuple[float, ...], expected: list[float]
 ) -> None:
     """Chapter 72: one sign, 0.034 m/s of spread. The step is 0.25 ms; the
-    production step of 0.1 ms gives the same numbers to 1e-5 m/s."""
+    production step of 0.1 ms gives the same numbers to 1e-5 m/s.
+
+    Measured again after #17353 changed how outlier frames of the grip motion
+    are repaired: each value moved by 0.0001 to 0.0002 m/s, and the spread and
+    the sign did not change.
+    """
     changes = [_speed_change(lead_in) for lead_in in lead_ins]
     assert changes == pytest.approx(expected, abs=5e-4)
 

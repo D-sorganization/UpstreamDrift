@@ -151,3 +151,199 @@ def test_loads_the_pipeline_trajectory_file(tmp_path: Path) -> None:
     np.savez(path, time_s=AFTER.time_s)
     with pytest.raises(ValueError, match="errors_m"):
         load_ik_run(path)
+
+
+_SYNTHETIC_TIME_2X2 = np.array([0.0, 1.0 / 360.0], dtype=float)
+_SYNTHETIC_ERRORS_2X2 = np.array([[0.01, 0.30], [0.30, 0.01]], dtype=float)
+_EXPECTED_IDENTITY_MASK = np.eye(2, dtype=bool)
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        pytest.param(np.eye(2, dtype=bool), id="bool"),
+        pytest.param(np.eye(2, dtype=int), id="int"),
+        pytest.param(np.eye(2, dtype=np.int8), id="int8"),
+        pytest.param(np.eye(2, dtype=np.uint8), id="uint8"),
+        pytest.param(np.eye(2, dtype=np.float64), id="float64"),
+        pytest.param(
+            np.array([[1.0, -0.0], [-0.0, 1.0]], dtype=np.float32),
+            id="float32_neg_zero",
+        ),
+    ],
+)
+def test_boolean_and_binary_numeric_masks_agree_across_direct_and_archive(
+    tmp_path: Path, mask: np.ndarray
+) -> None:
+    direct = IkRun(
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=_SYNTHETIC_ERRORS_2X2,
+        valid=mask,
+    )
+    archive_path = tmp_path / "binary_mask.npz"
+    np.savez(
+        archive_path,
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=_SYNTHETIC_ERRORS_2X2,
+        valid=mask,
+    )
+    loaded = load_ik_run(archive_path)
+
+    for run in (direct, loaded):
+        assert run.valid.dtype == np.bool_
+        np.testing.assert_array_equal(run.valid, _EXPECTED_IDENTITY_MASK)
+        assert run.rms_m() == pytest.approx(0.01)
+
+    assert direct.covers_same_samples(loaded)
+    assert loaded.covers_same_samples(direct)
+
+
+def test_excluded_samples_stay_excluded_in_direct_and_archive_runs(
+    tmp_path: Path,
+) -> None:
+    int_mask = np.eye(2, dtype=int)
+    errors_with_bad_excluded = np.array([[0.01, np.nan], [-5.0, 0.01]], dtype=float)
+    direct = IkRun(
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=errors_with_bad_excluded,
+        valid=int_mask,
+    )
+    archive_path = tmp_path / "excluded_bad.npz"
+    np.savez(
+        archive_path,
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=errors_with_bad_excluded,
+        valid=int_mask,
+    )
+    loaded = load_ik_run(archive_path)
+
+    assert direct.rms_m() == pytest.approx(0.01)
+    assert loaded.rms_m() == pytest.approx(0.01)
+    assert direct.covers_same_samples(loaded)
+
+
+def test_binary_numeric_mask_excludes_off_diagonal_errors_in_receipt_and_rows(
+    tmp_path: Path,
+) -> None:
+    before_errors = np.array([[0.015, 0.30], [0.30, 0.015]], dtype=float)
+    after_errors = np.array([[0.010, 0.30], [0.30, 0.010]], dtype=float)
+    mask_int = np.eye(2, dtype=int)
+    mask_float = np.eye(2, dtype=float)
+
+    before_direct = IkRun(
+        time_s=_SYNTHETIC_TIME_2X2, errors_m=before_errors, valid=mask_int
+    )
+    after_path = tmp_path / "after_binary.npz"
+    np.savez(
+        after_path,
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=after_errors,
+        valid=mask_float,
+    )
+    after_loaded = load_ik_run(after_path)
+
+    phase_rows = marker_rms_phase_rows(
+        before_direct, after_loaded, address_frame=0, impact_frame=1
+    )
+    assert phase_rows["address"]["rms_before_m"] == pytest.approx(0.015)
+    assert phase_rows["address"]["rms_after_m"] == pytest.approx(0.010)
+    assert phase_rows["to_impact"]["rms_before_m"] == pytest.approx(0.015)
+    assert phase_rows["to_impact"]["rms_after_m"] == pytest.approx(0.010)
+    assert phase_rows["whole_swing"]["rms_before_m"] == pytest.approx(0.015)
+    assert phase_rows["whole_swing"]["rms_after_m"] == pytest.approx(0.010)
+
+    segment_rows = marker_rms_segment_rows(
+        before_direct, after_loaded, ("HeadTop", "LElbowOut")
+    )
+    assert segment_rows["head"]["rms_after_m"] == pytest.approx(0.010)
+    assert segment_rows["left_arm"]["rms_after_m"] == pytest.approx(0.010)
+
+    marker_elbow = {
+        "address": MarkerElbowFlexion("L", 0, 0.20, (0.10, 0.30), 1),
+        "impact": MarkerElbowFlexion("L", 1, 0.20, (0.10, 0.30), 1),
+    }
+    receipt = build_kinematic_fit_receipt(
+        before_direct,
+        after_loaded,
+        preset_id="tour_average_driver",
+        labels=("HeadTop", "LElbowOut"),
+        marker_elbow=marker_elbow,
+        model_elbow_rad={"address": 0.20, "impact": 0.20},
+    )
+    verdict = evaluate_kinematic_fit_receipt(receipt, load_kinematic_fit_tolerances())
+    assert verdict.passed and not verdict.forward_dynamics_qualified
+    assert verdict.max_rms_after_m == pytest.approx(0.010)
+
+
+@pytest.mark.parametrize(
+    "bad_mask",
+    [
+        pytest.param(np.array([[1.0, np.nan], [0.0, 1.0]]), id="nan"),
+        pytest.param(np.array([[1.0, np.inf], [0.0, 1.0]]), id="pos_inf"),
+        pytest.param(np.array([[1.0, -np.inf], [0.0, 1.0]]), id="neg_inf"),
+        pytest.param(np.array([[1.0, 0.5], [0.0, 1.0]]), id="fractional_float"),
+        pytest.param(np.array([[1, -1], [0, 1]], dtype=int), id="negative_sentinel"),
+        pytest.param(np.array([[1, 2], [0, 1]], dtype=int), id="int_sentinel_2"),
+        pytest.param(
+            np.array([[1, 255], [0, 1]], dtype=np.uint8), id="uint8_sentinel_255"
+        ),
+        pytest.param(np.array([["1", "0"], ["0", "1"]]), id="numeric_strings"),
+        pytest.param(np.array([["false", ""], ["", "false"]]), id="nonempty_strings"),
+        pytest.param(np.array([[b"1", b""], [b"", b"1"]]), id="bytes_strings"),
+        pytest.param(
+            np.array([[1 + 0j, 0 + 0j], [0 + 0j, 1 + 0j]]), id="complex_binary"
+        ),
+    ],
+)
+def test_nonbinary_and_nonnumeric_masks_rejected_for_direct_and_archive(
+    tmp_path: Path, bad_mask: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="valid mask"):
+        IkRun(
+            time_s=_SYNTHETIC_TIME_2X2,
+            errors_m=_SYNTHETIC_ERRORS_2X2,
+            valid=bad_mask,
+        )
+
+    archive_path = tmp_path / "invalid_mask.npz"
+    np.savez(
+        archive_path,
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=_SYNTHETIC_ERRORS_2X2,
+        valid=bad_mask,
+    )
+    with pytest.raises(ValueError, match="valid mask"):
+        load_ik_run(archive_path)
+
+
+def test_direct_rejects_object_and_masked_arrays_and_copies_mask() -> None:
+    for bad_mask in (
+        np.array([[True, False], [False, True]], dtype=object),
+        np.array([[True, ""], [False, True]], dtype=object),
+        np.array([[1, None], [0, 1]], dtype=object),
+        np.ma.array([[1, 0], [0, 1]], mask=[[False, True], [False, False]]),
+    ):
+        with pytest.raises(ValueError, match="valid mask"):
+            IkRun(
+                time_s=_SYNTHETIC_TIME_2X2,
+                errors_m=_SYNTHETIC_ERRORS_2X2,
+                valid=bad_mask,
+            )
+
+    source_mask = np.eye(2, dtype=bool)
+    run = IkRun(
+        time_s=_SYNTHETIC_TIME_2X2,
+        errors_m=_SYNTHETIC_ERRORS_2X2,
+        valid=source_mask,
+    )
+    source_mask[0, 1] = True
+    assert not run.valid[0, 1]
+    assert run.rms_m() == pytest.approx(0.01)
+
+
+def test_nonbinary_mask_rejected_before_indexing_even_when_in_bounds() -> None:
+    time_s = np.array([0.0, 1.0, 2.0], dtype=float)
+    errors_m = np.full((3, 2), 0.01, dtype=float)
+    sentinel_mask = np.array([[1, 2], [0, 1], [1, 0]], dtype=int)
+    with pytest.raises(ValueError, match="valid mask"):
+        IkRun(time_s=time_s, errors_m=errors_m, valid=sentinel_mask)
