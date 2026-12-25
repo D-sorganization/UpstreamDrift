@@ -101,6 +101,12 @@ class IkRun:
         object.__setattr__(self, "errors_m", errors_m)
         object.__setattr__(self, "valid", normalized_valid)
 
+    @property
+    def shape(self) -> tuple[int, int]:
+        """``(frames, markers)`` of the run."""
+        frames, markers = self.errors_m.shape
+        return frames, markers
+
     def covers_same_samples(self, other: IkRun) -> bool:
         """Whether both runs have equal times and equal valid samples."""
         return np.array_equal(self.time_s, other.time_s) and np.array_equal(
@@ -152,7 +158,7 @@ class NamedIkRun:
     coordinates: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        frames, markers = self.errors.errors_m.shape
+        frames, markers = self.errors.shape
         if self.q_rad.ndim != 2 or len(self.q_rad) != frames:
             raise ValueError("q must have shape (frames, coordinates)")
         for names, columns in (
