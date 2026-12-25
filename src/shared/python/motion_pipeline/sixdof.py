@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
@@ -21,18 +21,15 @@ from src.shared.python.motion_pipeline.contracts import (
     StrictPhysicalModel,
     UpAxis,
 )
-from src.shared.python.pose_interchange.se3 import (
-    matrix_to_quat,
-    quat_log,
-    quat_to_matrix,
-)
 
 QUAT_NORM_TOL = 1e-4
+StrictFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+StrictInt = Annotated[int, Field(strict=True)]
+StrictBool = Annotated[bool, Field(strict=True)]
 
 
 def geodesic_angle_rad(
-    q1: tuple[float, float, float, float],
-    q2: tuple[float, float, float, float],
+    q1: tuple[float, float, float, float], q2: tuple[float, float, float, float]
 ) -> float:
     """Return the geodesic SO(3) angle ``2 * arccos(|<q1, q2>|)`` in radians."""
     dot = q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3]
@@ -42,22 +39,15 @@ def geodesic_angle_rad(
 def _check_se3(
     qw: float, qx: float, qy: float, qz: float, tx: float, ty: float, tz: float
 ) -> None:
-    vals = (qw, qx, qy, qz)
-    if not all(math.isfinite(v) for v in vals):
-        raise ValueError("Quaternion components must be finite.")
-    norm = math.sqrt(sum(v * v for v in vals))
+    norm = math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz)
     if abs(norm - 1.0) > QUAT_NORM_TOL:
-        raise ValueError(
-            f"Quaternion norm must be 1 within {QUAT_NORM_TOL}, got {norm:.6g}."
-        )
-    if not all(math.isfinite(v) for v in (tx, ty, tz)):
-        raise ValueError("SE(3) translation must be finite.")
+        raise ValueError(f"Quaternion norm must be 1 within {QUAT_NORM_TOL}: {norm}.")
+    del tx, ty, tz
 
 
 def _quat_omega(q: np.ndarray, q_dot: np.ndarray) -> tuple[float, float, float]:
     """Compute world-frame angular velocity ``omega = vec(2 * q_dot * q*)``."""
-    a_w, a_v = float(q_dot[0]), q_dot[1:]
-    b_w, b_v = float(q[0]), -q[1:]
+    a_w, a_v, b_w, b_v = float(q_dot[0]), q_dot[1:], float(q[0]), -q[1:]
     vec = 2.0 * (a_w * b_v + b_w * a_v + np.cross(a_v, b_v))
     return (float(vec[0]), float(vec[1]), float(vec[2]))
 
@@ -66,13 +56,13 @@ class SensorToSegmentCalibration(StrictPhysicalModel):
     """Rigid transform mapping a sensor frame onto an anatomical segment frame."""
 
     segment: str = Field(..., min_length=1)
-    qw: float
-    qx: float
-    qy: float
-    qz: float
-    tx: float
-    ty: float
-    tz: float
+    qw: StrictFloat
+    qx: StrictFloat
+    qy: StrictFloat
+    qz: StrictFloat
+    tx: StrictFloat
+    ty: StrictFloat
+    tz: StrictFloat
     method: str = Field(default="unknown", min_length=1)
     calibrated_at_utc: str | None = None
 
@@ -85,13 +75,13 @@ class SensorToSegmentCalibration(StrictPhysicalModel):
 class RigidBodyPose(StrictPhysicalModel):
     """SE(3) rigid-body segment pose in SI meters and unit quaternion."""
 
-    qw: float
-    qx: float
-    qy: float
-    qz: float
-    tx: float
-    ty: float
-    tz: float
+    qw: StrictFloat
+    qx: StrictFloat
+    qy: StrictFloat
+    qz: StrictFloat
+    tx: StrictFloat
+    ty: StrictFloat
+    tz: StrictFloat
 
     @model_validator(mode="after")
     def _validate_pose(self) -> RigidBodyPose:
@@ -106,38 +96,23 @@ class RigidBodyPose(StrictPhysicalModel):
 class RigidBodyPoseFrame(StrictPhysicalModel):
     """Single timestamped frame of rigid-body SE(3) poses and analog channels."""
 
-    timestamp: float = Field(..., ge=0.0)
+    timestamp: StrictFloat = Field(..., ge=0.0)
     poses: dict[str, RigidBodyPose] = Field(..., min_length=1)
-    analog_channels: dict[str, float] = Field(default_factory=dict)
-    frame_index: int | None = Field(default=None, ge=0)
-
-    @field_validator("timestamp")
-    @classmethod
-    def _finite_timestamp(cls, v: float) -> float:
-        if not math.isfinite(v):
-            raise ValueError("Timestamp must be finite.")
-        return v
-
-    @field_validator("analog_channels")
-    @classmethod
-    def _finite_analog(cls, v: dict[str, float]) -> dict[str, float]:
-        for name, val in v.items():
-            if not math.isfinite(val):
-                raise ValueError(f"Analog channel {name!r} must be finite.")
-        return v
+    analog_channels: dict[str, StrictFloat] = Field(default_factory=dict)
+    frame_index: StrictInt | None = Field(default=None, ge=0)
 
 
 class RigidBody6DOFTrajectory(StrictPhysicalModel):
     """Canonical CIR 6DOF trajectory (SI m/rad, right-handed Z-up, ADR-0058/0059)."""
 
     id: str = Field(..., min_length=1)
-    fps: float = Field(..., gt=0.0)
+    fps: StrictFloat = Field(..., gt=0.0)
     frames: list[RigidBodyPoseFrame] = Field(..., min_length=1)
     up_axis: UpAxis = "+Z"
     handedness: Literal["right_handed"] = "right_handed"
     units_length: Literal["meters"] = "meters"
     units_angle: Literal["radians"] = "radians"
-    enforce_hemisphere: bool = True
+    enforce_hemisphere: StrictBool = True
     resampling_method: str | None = None
     gap_handling: str | None = None
     sensor_to_segment_calibration: dict[str, SensorToSegmentCalibration] | None = None
@@ -146,26 +121,25 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
 
     @model_validator(mode="after")
     def _validate_and_align(self) -> RigidBody6DOFTrajectory:
-        if not math.isfinite(self.fps):
-            raise ValueError("fps must be finite and > 0.")
         for prev, curr in itertools.pairwise(self.frames):
             if curr.timestamp <= prev.timestamp:
                 raise ValueError("Timestamps must be strictly increasing (monotonic).")
-        segments = set(self.frames[0].poses)
-        for frame in self.frames[1:]:
-            if set(frame.poses) != segments:
-                raise ValueError("All frames must share identical segment keys.")
-        for seg in sorted(segments):
-            for idx in range(1, len(self.frames)):
-                p, c = self.frames[idx - 1].poses[seg], self.frames[idx].poses[seg]
+        segs = set(self.frames[0].poses)
+        if any(set(f.poses) != segs for f in self.frames[1:]):
+            raise ValueError("All frames must share identical segment keys.")
+        aligned = [f.model_copy(update={"poses": dict(f.poses)}) for f in self.frames]
+        for seg in sorted(segs):
+            for idx in range(1, len(aligned)):
+                p, c = aligned[idx - 1].poses[seg], aligned[idx].poses[seg]
                 if p.qw * c.qw + p.qx * c.qx + p.qy * c.qy + p.qz * c.qz < 0.0:
                     if not self.enforce_hemisphere:
                         raise ValueError(
                             f"Quaternion hemisphere discontinuity on {seg!r} at {idx}."
                         )
-                    self.frames[idx].poses[seg] = c.model_copy(
+                    aligned[idx].poses[seg] = c.model_copy(
                         update={"qw": -c.qw, "qx": -c.qx, "qy": -c.qy, "qz": -c.qz}
                     )
+        self.frames = aligned
         return self
 
     @property
@@ -179,40 +153,27 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
         return tuple(sorted(self.frames[0].poses))
 
     def to_joint_trajectory(self) -> JointTrajectory:
-        """Project to JointTrajectory with unwrapped SO(3) ``omega = 2*q_dot*q*``."""
-        segs = self.segment_names
-        times = np.array([f.timestamp for f in self.frames], dtype=np.float64)
-        n = len(times)
-        pos = {
-            s: np.array(
+        """Project to JointTrajectory with world-frame ``omega = 2*q_dot*q*``."""
+        from src.shared.python.pose_interchange.se3 import quat_log
+
+        segs, n = self.segment_names, len(self.frames)
+        t = np.array([f.timestamp for f in self.frames], dtype=np.float64)
+        pos, quat, dp, dq = {}, {}, {}, {}
+        for s in segs:
+            pos[s] = np.array(
                 [[f.poses[s].tx, f.poses[s].ty, f.poses[s].tz] for f in self.frames]
             )
-            for s in segs
-        }
-        quat = {
-            s: np.array([f.poses[s].as_quat_tuple() for f in self.frames]) for s in segs
-        }
-        dp = {
-            s: np.gradient(pos[s], times, axis=0) if n > 1 else np.zeros((1, 3))
-            for s in segs
-        }
-        dq = {
-            s: np.gradient(quat[s], times, axis=0) if n > 1 else np.zeros((1, 4))
-            for s in segs
-        }
-        jframes: list[JointStateFrame] = []
-        for idx in range(n):
-            q_vec: list[float] = []
-            qd_vec: list[float] = []
+            quat[s] = np.array([f.poses[s].as_quat_tuple() for f in self.frames])
+            dp[s] = np.gradient(pos[s], t, axis=0) if n > 1 else np.zeros((1, 3))
+            dq[s] = np.gradient(quat[s], t, axis=0) if n > 1 else np.zeros((1, 4))
+        jframes = []
+        for i in range(n):
+            qv, qdv = [], []
             for s in segs:
-                q_vec.extend(float(v) for v in pos[s][idx])
-                q_vec.extend(float(v) for v in quat_log(quat[s][idx]))
-                qd_vec.extend(float(v) for v in dp[s][idx])
-                qd_vec.extend(_quat_omega(quat[s][idx], dq[s][idx]))
+                qv.extend((*pos[s][i], *quat_log(quat[s][i])))
+                qdv.extend((*dp[s][i], *_quat_omega(quat[s][i], dq[s][i])))
             jframes.append(
-                JointStateFrame(
-                    timestamp=float(times[idx]), q=q_vec, qdot=qd_vec, frame_index=idx
-                )
+                JointStateFrame(timestamp=float(t[i]), q=qv, qdot=qdv, frame_index=i)
             )
         jdefs = {}
         for s in segs:
@@ -226,30 +187,32 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
             root_joint=f"{segs[0]}_pos",
             up_axis=self.up_axis,
         )
-        return JointTrajectory(
-            id=self.id,
-            skeleton=rig,
-            frames=jframes,
-            metadata={"source_type": "RigidBody6DOFTrajectory", "units": "si_rad_m"},
-        )
+        meta = {
+            "source_type": "RigidBody6DOFTrajectory",
+            "units": "si_rad_m",
+            "omega_frame": "world",
+        }
+        return JointTrajectory(id=self.id, skeleton=rig, frames=jframes, metadata=meta)
 
     def to_marker_trajectory(self, triad_length_m: float = 0.10) -> MarkerTrajectory:
         """Emit deterministic 100 mm virtual marker triads ``(SEG_O, SEG_X, SEG_Y)``."""
+        from src.shared.python.pose_interchange.se3 import quat_to_matrix
+
         if not math.isfinite(triad_length_m) or triad_length_m <= 0.0:
             raise ValueError("triad_length_m must be finite and > 0.")
-        mframes: list[MarkerFrame] = []
+        mframes = []
         for idx, frame in enumerate(self.frames):
             markers: dict[str, Marker] = {}
             for seg in self.segment_names:
                 p = frame.poses[seg]
                 o = np.array([p.tx, p.ty, p.tz], dtype=np.float64)
                 rot = quat_to_matrix(p.as_quat_tuple())
-                for suffix, pt in (
+                for sfx, pt in (
                     ("O", o),
                     ("X", o + triad_length_m * rot[:, 0]),
                     ("Y", o + triad_length_m * rot[:, 1]),
                 ):
-                    name = f"{seg}_{suffix}"
+                    name = f"{seg}_{sfx}"
                     markers[name] = Marker(
                         name=name, x=float(pt[0]), y=float(pt[1]), z=float(pt[2])
                     )
@@ -274,19 +237,29 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
         | None = None,
     ) -> RigidBody6DOFTrajectory:
         """Recover SE(3) poses from non-collinear ``(SEG_O, SEG_X, SEG_Y)`` triads."""
+        from src.shared.python.pose_interchange.se3 import matrix_to_quat
+
         if not segment_names:
             raise ValueError("segment_names must be non-empty.")
-        frames: list[RigidBodyPoseFrame] = []
+        frames = []
         for idx, mf in enumerate(markers.frames):
             poses: dict[str, RigidBodyPose] = {}
             for seg in segment_names:
                 mo, mx, my = (mf.markers[f"{seg}_{k}"] for k in ("O", "X", "Y"))
+                if mo.occluded or mx.occluded or my.occluded:
+                    raise ValueError(f"Marker occluded in triad for {seg!r} at {idx}.")
                 o = np.array([mo.x, mo.y, mo.z], dtype=np.float64)
-                ex_raw = np.array([mx.x, mx.y, mx.z], dtype=np.float64) - o
-                ey_raw = np.array([my.x, my.y, my.z], dtype=np.float64) - o
-                ex = ex_raw / float(np.linalg.norm(ex_raw))
-                ey_o = ey_raw - float(np.dot(ey_raw, ex)) * ex
-                ey = ey_o / float(np.linalg.norm(ey_o))
+                ex_r = np.array([mx.x, mx.y, mx.z], dtype=np.float64) - o
+                ey_r = np.array([my.x, my.y, my.z], dtype=np.float64) - o
+                nx, ny_r = float(np.linalg.norm(ex_r)), float(np.linalg.norm(ey_r))
+                if nx <= 1e-9 or ny_r <= 1e-9:
+                    raise ValueError(f"degenerate triad for {seg!r} at {idx}.")
+                ex = ex_r / nx
+                ey_o = ey_r - float(np.dot(ey_r, ex)) * ex
+                ny = float(np.linalg.norm(ey_o))
+                if ny <= 1e-6 * ny_r:
+                    raise ValueError(f"collinear triad for {seg!r} at {idx}.")
+                ey = ey_o / ny
                 q = matrix_to_quat(np.column_stack((ex, ey, np.cross(ex, ey))))
                 poses[seg] = RigidBodyPose(
                     qw=float(q[0]),
@@ -300,10 +273,12 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
             frames.append(
                 RigidBodyPoseFrame(timestamp=mf.timestamp, poses=poses, frame_index=idx)
             )
+        up: UpAxis = markers.calibration.world_up_axis if markers.calibration else "+Z"
         return cls(
             id=markers.id,
             fps=fps,
             frames=frames,
+            up_axis=up,
             sensor_to_segment_calibration=sensor_to_segment_calibration,
             calibration=markers.calibration,
         )
@@ -315,13 +290,8 @@ def require_sensor_to_segment_calibration(
     """Fail closed if a lossy import omitted sensor-to-segment calibration frames."""
     cal = trajectory.sensor_to_segment_calibration
     if not cal:
-        raise ValueError(
-            "Missing sensor-to-segment calibration frames; refusing "
-            "inverse_dynamics / bio consumption (fail-closed)."
-        )
+        raise ValueError("Missing sensor-to-segment calibration frames (fail-closed).")
     missing = set(trajectory.segment_names) - set(cal)
     if missing:
-        raise ValueError(
-            f"Missing sensor-to-segment calibration for segment(s): {sorted(missing)}."
-        )
+        raise ValueError(f"Missing sensor-to-segment calibration: {sorted(missing)}.")
     return cal
