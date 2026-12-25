@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from src.api.routes.cross_engine_tool_contract import perturbation_contract
 from src.shared.python.tool_contract import (
     ToolContract,
     ToolContractRegistry,
@@ -21,7 +22,7 @@ from src.tools.swing_report_package.tool_contract import swing_report_contract
 
 router = APIRouter()
 
-_REGISTRY = ToolContractRegistry([swing_report_contract()])
+_REGISTRY = ToolContractRegistry([perturbation_contract(), swing_report_contract()])
 
 
 class ToolContractSummary(BaseModel):
