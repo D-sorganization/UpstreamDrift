@@ -53,6 +53,8 @@ export interface ToolField {
   unit?: string;
   help?: string;
   options: unknown[];
+  /** A select of a list input, which takes any number of options. */
+  multiple: boolean;
   integer: boolean;
   minimum?: number;
   maximum?: number;
@@ -67,7 +69,7 @@ export interface ToolSection {
 /** Own keys only, so an input named "constructor" is not found by accident. */
 const hasKey = (object: object, key: string): boolean => Object.keys(object).includes(key);
 
-function record(value: unknown, path: string, keys?: readonly string[]): JsonObject {
+export function record(value: unknown, path: string, keys?: readonly string[]): JsonObject {
   if (!isRecord(value)) fail(`${path} must be an object`);
   const unknown = keys && Object.keys(value).find((key) => !keys.includes(key));
   if (unknown !== undefined) fail(`${path} has unknown key "${unknown}"`);
@@ -79,7 +81,7 @@ function list(value: unknown, path: string): unknown[] {
   return value;
 }
 
-function text(value: unknown, path: string): void {
+export function text(value: unknown, path: string): void {
   if (typeof value !== "string" || !value.trim()) fail(`${path} must be a non-blank string`);
 }
 
@@ -87,7 +89,7 @@ function optionalText(value: unknown, path: string): void {
   if (value !== undefined && value !== null) text(value, path);
 }
 
-function oneOf(value: unknown, allowed: readonly unknown[], path: string): void {
+export function oneOf(value: unknown, allowed: readonly unknown[], path: string): void {
   if (!allowed.includes(value)) fail(`${path} must be one of ${allowed.join("|")}`);
 }
 
@@ -184,8 +186,11 @@ function defaultControl(schema: JsonObject, options: unknown[]): ControlKind {
 function toField(contract: ToolContract, name: string, hint?: FieldHint): ToolField {
   const root = contract.input_schema;
   const schema = resolveInput(root, root.properties[name], `input_schema.properties.${name}`);
-  const single = "const" in schema ? [schema.const] : [];
-  const options = Array.isArray(schema.enum) ? schema.enum : single;
+  const isList = schema.type === "array";
+  // The options of a list input are those of its items.
+  const choice = isList && isRecord(schema.items) ? resolveInput(root, schema.items, `${name} items`) : schema;
+  const single = "const" in choice ? [choice.const] : [];
+  const options = Array.isArray(choice.enum) ? choice.enum : single;
   const control = hint?.control ?? defaultControl(schema, options);
   if (control === "select" && options.length === 0) fail(`input "${name}" is a select without options`);
   const bound = (value: unknown) => (typeof value === "number" ? value : undefined);
@@ -197,6 +202,7 @@ function toField(contract: ToolContract, name: string, hint?: FieldHint): ToolFi
     unit: hint?.unit ?? undefined,
     help: hint?.help ?? (typeof schema.description === "string" ? schema.description : undefined),
     options,
+    multiple: isList && control === "select",
     integer: schema.type === "integer",
     minimum: bound(schema.minimum),
     maximum: bound(schema.maximum),
