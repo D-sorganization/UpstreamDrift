@@ -113,7 +113,7 @@ def inject_tee_box_stage(
             ("cylinder", ".04 .021", 0.021, {"rgba": ".1 .18 .34 1"}),
         )
     for s, sgn in (("l", -1.0), ("r", 1.0)):
-        xy = xy0 - 0.35 * fwd + (sgn * 0.95) * r
+        xy = xy0 - 1.15 * fwd + (sgn * 1.55) * r
         for j, (k, sz, z0, kw) in enumerate(md):
             _vg(w, f"nm_s_m{s}{j}", k, sz, _f((*xy, z0)), **kw)
     for i in range(44):
