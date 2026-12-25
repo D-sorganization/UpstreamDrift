@@ -128,7 +128,6 @@ def _require_finite_json(result: dict[str, Any]) -> None:
 
 def run_study(request: CrossEngineStudyRequest) -> dict[str, Any]:
     """Return the study of ``request``; a non-finite result raises ``ValueError``."""
-    # Deferred: the study service and its config are looked up per call.
     from src.shared.python.analysis.cross_engine import run_cross_engine_study
     from src.shared.python.pendulum_simulator.cross_engine_perturbation import (
         CrossEngineSimConfig,

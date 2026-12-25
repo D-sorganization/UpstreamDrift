@@ -1,7 +1,4 @@
-"""Runs of a contracted tool as tasks of the shared ``TaskManager`` (Issue #17332).
-
-Only a completed run has results; they name the run and its input digest.
-"""
+"""Runs of a contracted tool as tasks of the shared ``TaskManager`` (Issue #17332)."""
 
 from __future__ import annotations
 
