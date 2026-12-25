@@ -46,6 +46,8 @@ class IkRun:
     ``errors_m`` and ``valid`` are ``(frames, markers)`` and ``time_s`` is
     ``(frames,)``. Every valid error is finite and non-negative
     (``ValueError`` otherwise); invalid samples may hold ``nan``.
+    The mask must be Boolean or contain only real zeros and ones. Binary
+    numeric masks are normalized to Boolean before selecting samples.
     """
 
     time_s: Array
@@ -57,6 +59,13 @@ class IkRun:
             raise ValueError("errors_m and valid must share shape (frames, markers)")
         if self.time_s.shape != self.errors_m.shape[:1]:
             raise ValueError("time_s must have shape (frames,)")
+        if self.valid.dtype != np.bool_:
+            # Integer arrays index rows in NumPy, even when every entry is 0 or 1.
+            if self.valid.dtype.kind not in "iuf" or not np.all(
+                (self.valid == 0) | (self.valid == 1)
+            ):
+                raise ValueError("valid must be a Boolean or binary numeric mask")
+            object.__setattr__(self, "valid", self.valid.astype(bool))
         sample = self.errors_m[self.valid]
         if not np.isfinite(sample).all() or (sample < 0.0).any():
             raise ValueError("every valid marker error must be finite and non-negative")
@@ -89,7 +98,7 @@ def load_ik_run(path: Path) -> IkRun:
         return IkRun(
             time_s=np.asarray(data["time_s"], dtype=float),
             errors_m=np.asarray(data["errors_m"], dtype=float),
-            valid=np.asarray(data["valid"], dtype=bool),
+            valid=data["valid"],
         )
 
 

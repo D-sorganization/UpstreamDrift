@@ -34,6 +34,12 @@ Reproduce the comparison with synthetic rotating arms using
 
 `kinematic_fit_measurement.build_kinematic_fit_receipt` builds the kinematic-fit receipt from the `ik_trajectory.npz` of a run before and a run after resizing. RMS is sqrt(mean(e²)) over the valid marker errors e in metres: the address frame alone, address to impact inclusive, and every frame; whole-swing RMS is also given per body segment. It refuses runs with different times or valid samples, because an RMS over fewer markers is not a smaller residual, and it raises instead of returning a receipt when a named tolerance fails. The file does not name its marker columns, so the caller must pass the labels and use the same marker selection in both runs. No capture receipt is committed: the runs above regress. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_kinematic_fit_measurement_15296.py` (synthetic errors only).
 
+Each entry of the trajectory’s `valid` mask identifies one frame and marker.
+Both `IkRun` and `load_ik_run` accept Boolean masks and real numeric masks
+containing only 0 and 1. They convert binary values to Boolean before
+indexing, so 0 excludes a sample and 1 includes it. Other values, including
+NaN and text, invalidate the run. This check leaves the RMS formula unchanged.
+
 The receipt's arm errors have opposite signs: the model upper arm is 26.2 (lead) and 35.6 mm (trail) longer than the marker estimate and its forearm 15.4 and 19.1 mm shorter. The shared `arm_scale` moves both segments the same way, so it cannot correct both. The optional preset settings `upper_arm_scale` and `forearm_scale` each replace `arm_scale` for their own segment: length = de Leva length at the subject's stature × segment scale. Unset, a segment keeps `arm_scale`, and the built document is unchanged. `ArmSizing.segment_scale_settings` gives both from the markers as the mean of the two sides. A preset with a split and an explicit, different `--arm-scale` flag builds with the flag for both segments. The `tour_average_driver` preset does not set them: the marker lengths rest on the assumed skin offsets above, and no refit has shown that the marker RMS does not get worse. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_arm_segment_scales_15296.py` (synthetic markers only).
 
 The default rigid MuJoCo export has 44 coordinates. The 52-coordinate flexible shaft adds eight. Keep the requested gate pending baseline reconciliation and a matched full-swing rerun with impact angles.
