@@ -53,6 +53,8 @@ export interface ToolField {
   unit?: string;
   help?: string;
   options: unknown[];
+  /** A `select` whose schema type is `array`: several choices at once. */
+  multiple: boolean;
   integer: boolean;
   minimum?: number;
   maximum?: number;
@@ -175,6 +177,12 @@ function resolveInput(root: JsonObject, value: unknown, path: string, depth = 0)
   return { ...resolveInput(root, target, path, depth + 1), ...schema };
 }
 
+/** The choices a schema publishes, from `enum` or a single `const`. */
+function optionValues(schema: JsonObject): unknown[] {
+  if ("const" in schema) return [schema.const];
+  return Array.isArray(schema.enum) ? schema.enum : [];
+}
+
 function defaultControl(schema: JsonObject, options: unknown[]): ControlKind {
   if (options.length > 0) return "select";
   if (schema.type === "boolean") return "toggle";
@@ -183,9 +191,13 @@ function defaultControl(schema: JsonObject, options: unknown[]): ControlKind {
 
 function toField(contract: ToolContract, name: string, hint?: FieldHint): ToolField {
   const root = contract.input_schema;
-  const schema = resolveInput(root, root.properties[name], `input_schema.properties.${name}`);
-  const single = "const" in schema ? [schema.const] : [];
-  const options = Array.isArray(schema.enum) ? schema.enum : single;
+  const path = `input_schema.properties.${name}`;
+  const schema = resolveInput(root, root.properties[name], path);
+  // A list input carries its choices on the element schema (`items.enum`).
+  const items = schema.type === "array" && schema.items !== undefined
+    ? resolveInput(root, schema.items, `${path}.items`)
+    : undefined;
+  const options = optionValues(items ?? schema);
   const control = hint?.control ?? defaultControl(schema, options);
   if (control === "select" && options.length === 0) fail(`input "${name}" is a select without options`);
   const bound = (value: unknown) => (typeof value === "number" ? value : undefined);
@@ -197,6 +209,7 @@ function toField(contract: ToolContract, name: string, hint?: FieldHint): ToolFi
     unit: hint?.unit ?? undefined,
     help: hint?.help ?? (typeof schema.description === "string" ? schema.description : undefined),
     options,
+    multiple: control === "select" && schema.type === "array",
     integer: schema.type === "integer",
     minimum: bound(schema.minimum),
     maximum: bound(schema.maximum),

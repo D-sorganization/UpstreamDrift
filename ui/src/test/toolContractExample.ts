@@ -48,6 +48,95 @@ export function exampleContract(): typeof EXAMPLE {
   return structuredClone(EXAMPLE);
 }
 
+/** One input list, exactly as the served contract carries it. */
+export interface ServedArraySelect {
+  name: string;
+  group: string;
+  property: {
+    type: "array";
+    title: string;
+    items: { type: string; enum: string[] };
+    default?: string[];
+    description?: string;
+    minItems?: number;
+  };
+  hint: {
+    control: "select";
+    group: string;
+    order: number;
+    unit: null;
+    help?: string;
+  };
+}
+
+/**
+ * The `array` inputs a served contract offers with a `select` hint, copied from
+ * the code that builds them so a change to either shape fails here: `checked`
+ * of `src/tools/swing_report_package/tool_contract.py` and `engines` of the
+ * `perturbation_analysis` contract derived from
+ * `src/api/routes/cross_engine.py` (#17330). Their choices live in `items.enum`,
+ * which a single-choice `<select>` cannot express (#17336).
+ */
+export const SERVED_ARRAY_SELECTS = {
+  checked: {
+    name: "checked",
+    group: "contents",
+    property: {
+      items: {
+        type: "string",
+        enum: [
+          "case_ztcf", "case_zvcf", "case_total", "tip_to_tail",
+          "midhands_ztcf", "midhands_zvcf", "midhands_total", "case_grid",
+          "midhands_grid", "phase_sheet", "midhands_phase_sheet",
+          "report_charts", "swing_summary",
+        ],
+      },
+      title: "Items",
+      type: "array",
+    },
+    hint: {
+      control: "select",
+      unit: null,
+      group: "contents",
+      order: 3,
+      help:
+        "Items to produce. Charts and the summary stay unavailable: "
+        + "they need a results file that only the command line takes.",
+    },
+  },
+  engines: {
+    name: "engines",
+    group: "engines",
+    property: {
+      items: { type: "string", enum: ["mujoco", "drake", "pinocchio", "pendulum_stub"] },
+      type: "array",
+      title: "Engines",
+      description: "Engine names to compare; each must be a recognised engine.",
+      default: ["pendulum_stub"],
+      minItems: 1,
+    },
+    hint: { control: "select", unit: null, group: "engines", order: 0 },
+  },
+} as const satisfies Record<string, ServedArraySelect>;
+
+/** A contract whose only input is one served `array` + `select` input. */
+export function arraySelectContract(key: keyof typeof SERVED_ARRAY_SELECTS): unknown {
+  const { name, group, property, hint } = SERVED_ARRAY_SELECTS[key];
+  return {
+    schema_version: 1,
+    tool_id: `${key}_tool`,
+    title: `${group} tool`,
+    input_schema: { type: "object", properties: { [name]: property }, required: [name] },
+    ui_hints: {
+      groups: [{ id: group, title: group[0].toUpperCase() + group.slice(1) }],
+      fields: { [name]: hint },
+    },
+    results: [
+      { kind: "manifest", media_type: "application/json", title: "Manifest", viewer: "download" },
+    ],
+  };
+}
+
 /** The example with the value at `path` replaced. */
 export function withValue(path: (string | number)[], value: unknown): unknown {
   const root = exampleContract();

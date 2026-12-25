@@ -3,15 +3,15 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { RoutedContent } from "@/App";
-import { exampleContract, withValue } from "@/test/toolContractExample";
+import { arraySelectContract, exampleContract, withValue } from "@/test/toolContractExample";
 
 const fetchMock = vi.fn<typeof fetch>();
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-function renderPage() {
+function renderPage(toolId = "example_tool") {
   return render(
-    <MemoryRouter initialEntries={["/tools/example_tool"]}>
+    <MemoryRouter initialEntries={[`/tools/${toolId}`]}>
       <RoutedContent />
     </MemoryRouter>,
   );
@@ -75,6 +75,29 @@ describe("ToolPage (#17283)", () => {
       expect.stringMatching(/Dispersion.*Dispersion chart/),
       expect.stringMatching(/Shot Table.*Download/),
     ]);
+  });
+
+  it("renders an array select as a multi-select with its default list chosen (#17336)", async () => {
+    fetchMock.mockImplementation(async () => respond(arraySelectContract("engines")));
+    renderPage("engines_tool");
+    const engines = await screen.findByRole("listbox", { name: "Engines (required)" });
+    expect(engines).toHaveAttribute("multiple");
+    expect(within(engines).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "mujoco", "drake", "pinocchio", "pendulum_stub",
+    ]);
+    const chosen = [...(engines as HTMLSelectElement).selectedOptions].map((option) => option.value);
+    expect(chosen).toEqual(["pendulum_stub"]);
+    expect(engines).toHaveAccessibleDescription(
+      "Engine names to compare; each must be a recognised engine.",
+    );
+  });
+
+  it("renders a served list without a default with nothing chosen (#17336)", async () => {
+    fetchMock.mockImplementation(async () => respond(arraySelectContract("checked")));
+    renderPage("checked_tool");
+    const items = await screen.findByRole("listbox", { name: "Items (required)" });
+    expect(within(items).getAllByRole("option")).toHaveLength(13);
+    expect((items as HTMLSelectElement).selectedOptions).toHaveLength(0);
   });
 
   it("shows loading, then the 404 page for an unknown tool", async () => {

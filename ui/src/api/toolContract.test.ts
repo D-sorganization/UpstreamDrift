@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchParsed } from "./fetch";
 import { fetchToolContract, parseToolContract, toolSections } from "./toolContract";
-import { exampleContract, withValue } from "@/test/toolContractExample";
+import {
+  SERVED_ARRAY_SELECTS,
+  arraySelectContract,
+  exampleContract,
+  withValue,
+} from "@/test/toolContractExample";
 
 vi.mock("./fetch", async (original) => ({
   ...(await original<typeof import("./fetch")>()),
@@ -36,6 +41,45 @@ describe("parseToolContract (#17283)", () => {
     ["select without options", ["input_schema", "properties", "shape"], { type: "string" }, /shape.*options/],
   ])("rejects %s", (_name, path, value, message) => {
     expect(() => parseToolContract(withValue(path, value))).toThrow(message);
+  });
+});
+
+describe("multi-choice select inputs (#17336)", () => {
+  const onlyField = (raw: unknown) =>
+    toolSections(parseToolContract(raw)).flatMap(({ fields }) => fields)[0];
+
+  it.each(Object.keys(SERVED_ARRAY_SELECTS) as (keyof typeof SERVED_ARRAY_SELECTS)[])(
+    "resolves the served %s list to one multi-choice select",
+    (key) => {
+      const { name, property, hint } = SERVED_ARRAY_SELECTS[key];
+      const field = onlyField(arraySelectContract(key));
+      expect(field.name).toBe(name);
+      expect(field.label).toBe(property.title);
+      expect(field.control).toBe(hint.control);
+      expect(field.multiple).toBe(true);
+      expect(field.options).toEqual([...property.items.enum]);
+      expect(field.defaultValue).toEqual("default" in property ? property.default : undefined);
+    },
+  );
+
+  it("preselects the served default list", () => {
+    expect(onlyField(arraySelectContract("engines")).defaultValue).toEqual(["pendulum_stub"]);
+  });
+
+  it("keeps a single-choice select single, with its enum options", () => {
+    const shape = toolSections(parseToolContract(exampleContract()))
+      .flatMap(({ fields }) => fields)
+      .find(({ name }) => name === "shape");
+    expect(shape).toMatchObject({ control: "select", multiple: false, options: ["straight", "draw", "fade"] });
+  });
+
+  it("still refuses a select with neither enum nor items.enum", () => {
+    const empty = withValue(["input_schema", "properties", "shape"], {
+      type: "array",
+      title: "Shape",
+      items: { type: "string" },
+    });
+    expect(() => parseToolContract(empty)).toThrow(/shape.*options/);
   });
 });
 
