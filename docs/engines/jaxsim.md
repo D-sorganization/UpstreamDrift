@@ -19,15 +19,22 @@ Issue #6648 validates the ADR-0020 canonical humanoid URDF, not an arbitrary sam
 The gate requires Ubuntu-side sdformat tooling on BRICK:
 
 ```bash
+# Needs the OSRF apt repository (packages.osrfoundation.org/gazebo/ubuntu-stable);
+# see "Install sdformat CLI" in .github/workflows/heavy-tests-opt-in.yml.
 sudo apt-get update
-sudo apt-get install -y gz-tools libsdformat-dev
+sudo apt-get install -y gz-tools2 sdformat16-cli
 python -m pip install "upstream-drift[jaxsim]"
 python -m pytest tests/unit/test_jaxsim_urdf_sdf_gate.py -m "requires_jaxsim and requires_sdformat"
 ```
 
-`src.shared.python.simulation_backends.jaxsim_urdf_sdf_gate` detects `gz`, `ign`, or `sdf`, runs the equivalent of `gz sdf -p golfer.urdf`, writes the converted SDF, checks every URDF link mass/inertia against the SDF payload with `1e-9` absolute and relative tolerance, then loads the SDF through `jaxsim.api` and asserts `model.dofs() == 25`.
+`src.shared.python.simulation_backends.jaxsim_urdf_sdf_gate` detects `gz`, `ign`, or `sdf`, runs the equivalent of `gz sdf -p golfer.urdf`, writes the converted SDF, checks every URDF link mass/inertia against the SDF payload with `1e-9` absolute and relative tolerance, then loads the SDF through `jaxsim.api` and asserts a floating base whose six DoFs plus `model.dofs()` (19 joint DoFs) equal 25.
 
-No manual fix-ups are encoded in the repository gate. If BRICK conversion requires a hand edit, document the exact source URDF element, converted SDF element, reason, and tolerance impact in the PR before relaxing the test.
+`prepare_urdf_for_sdformat` applies two rewrites to a temporary copy of the URDF; the source file is never modified and the inertial tolerance is unchanged (#17354):
+
+- `<joint name="pelvis_floating" type="floating">` is dropped. Its parent `world` is never declared as a link, which Drake accepts and urdfdom rejects. The SDF model root is already a floating base. The joint's 1 m initial height is not carried over, so callers must set the base pose.
+- Every `type="fixed"` joint gets `<gazebo reference="..."><preserveFixedJoint>true</preserveFixedJoint></gazebo>`. Otherwise sdformat lumps `upper_torso_hub` into `upper_spine` and changes its inertia.
+
+No other fix-ups are encoded in the repository gate. If BRICK conversion requires a hand edit, document the exact source URDF element, converted SDF element, reason, and tolerance impact in the PR before relaxing the test.
 
 ## Backend Adapter
 
