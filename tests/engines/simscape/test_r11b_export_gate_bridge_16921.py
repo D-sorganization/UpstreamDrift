@@ -184,6 +184,30 @@ def test_bridge_linearisations_are_immutable() -> None:
             side.tip_deflection_m = 0.0  # type: ignore[misc]
 
 
+@pytest.mark.parametrize(
+    ("tip_delta_m", "want_consistent"),
+    [(1.9e-3, True), (2.1e-3, False)],
+)
+def test_bridge_tip_floor_discriminates_at_two_mm(
+    tip_delta_m: float, want_consistent: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = _chain()
+    target, shared = bridge.linearise_r11b_export(_export(chain), chain=chain)
+    tweaked = dataclasses.replace(
+        shared, tip_deflection_m=target.tip_deflection_m + tip_delta_m
+    )
+    monkeypatch.setattr(
+        bridge,
+        "linearise_r11b_export",
+        lambda payload, *, chain: (target, tweaked),
+    )
+    result = bridge.check_r11b_build_target_consistency(_export(chain), chain=chain)
+    assert result.param_abs_err == pytest.approx(0.0, abs=1e-12)
+    assert result.freq_rel_err_max == pytest.approx(0.0, abs=1e-12)
+    assert result.tip_deflection_err_m == pytest.approx(tip_delta_m)
+    assert result.consistent is want_consistent
+
+
 def test_bridge_module_has_no_bare_assert_or_print() -> None:
     tree = ast.parse(inspect.getsource(bridge))
     asserts = [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]

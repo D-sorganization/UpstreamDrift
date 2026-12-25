@@ -305,3 +305,31 @@ def test_tv20_matrix_hygiene_rejects_string_and_bool_leaves(
     assert gate.R11bChainSpecV1.validate_matrix(
         [[0.04, 0.0], [0.0, 0.01]], field="mass_matrix"
     )[0, 0] == pytest.approx(0.04)
+
+
+def test_tv21_tip_floor_default_is_pinned_at_two_mm() -> None:
+    field = gate.R11bParityTolerancesV1.__dataclass_fields__["max_tip_deflection_err_m"]
+    assert field.default == 2.0e-3
+    assert gate.R11bParityTolerancesV1().max_tip_deflection_err_m == 2.0e-3
+
+
+def test_tv22_tip_err_just_above_two_mm_floor_fails_alone() -> None:
+    rec = ev(
+        _chain("simscape", tip_deflection_m=0.042 + 2.1e-3),
+        _chain("mujoco"),
+        host_r2025b_available=True,
+    )
+    assert rec.status is gate.R11bGateStatus.FAILED_PARITY and not rec.passed
+    assert [v.split("=")[0] for v in rec.violations] == ["tip_deflection_err"]
+    assert rec.tip_deflection_err_m == pytest.approx(2.1e-3)
+
+
+def test_tv23_tip_err_just_below_two_mm_floor_passes() -> None:
+    rec = ev(
+        _chain("simscape", tip_deflection_m=0.042 + 1.9e-3),
+        _chain("mujoco"),
+        host_r2025b_available=True,
+    )
+    assert rec.status is gate.R11bGateStatus.VERIFIED and rec.passed
+    assert rec.violations == ()
+    assert rec.tip_deflection_err_m == pytest.approx(1.9e-3)
