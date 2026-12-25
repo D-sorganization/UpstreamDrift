@@ -2,10 +2,9 @@
 
 The sealed Simscape build export (#17248) and the linearised parity gate
 (#17107) previously had no production connection: the gate only accepted
-hand-built synthetic specs. This bridge derives both gate specs from their
-own authoritative sources (export payload vs shared chain document) so the
-gate's 1e-12 identity floors compare two independently projected views of
-one shared spec. Deterministic, offline, ``python -O`` safe.
+hand-built synthetic specs. This bridge linearises the export payload and the
+shared chain document for a self-consistency check, and issues only SKIPPED
+receipts until a native R2025b read-back exists. Deterministic, offline, ``python -O`` safe.
 Model: muse/muse-ember-1.1
 """
 
@@ -52,56 +51,63 @@ def _rewrite(
     return dict(forged, record_sha256=ex.seal_r11b_export_sha256(forged))
 
 
-def test_bridge_specs_verify_at_the_r6_floors() -> None:
+@pytest.mark.parametrize(
+    ("club", "n_links", "kw"),
+    [(DRIVER, 2, {}), (DRIVER, 4, {}), (IRON_7, 3, {"torsion": True})],
+)
+def test_build_target_is_self_consistent_at_the_r6_floors(
+    club: Any, n_links: int, kw: dict[str, Any]
+) -> None:
+    chain = _chain(club, n_links, **kw)
+    result = bridge.check_r11b_build_target_consistency(_export(chain), chain=chain)
+    assert result.consistent is True
+    assert result.param_abs_err <= 1e-12
+    assert result.tip_deflection_err_m <= 2e-3
+    assert result.freq_rel_err_max <= 1e-2
+    assert not hasattr(result, "status")
+
+
+def test_available_host_without_native_read_back_fails_closed() -> None:
     chain = _chain()
-    sim, ref = bridge.linearised_specs_from_r11b_export(_export(chain), chain=chain)
-    assert sim.engine_id == "simscape" and ref.engine_id == "mujoco"
-    assert sim.matlab_release == "R2025b" and ref.matlab_release is None
-    assert sim.frame_id == ref.frame_id == "z_up_rh"
-    assert len(sim.segment_lengths_m) == chain.n_links
-    assert sum(sim.segment_lengths_m) == pytest.approx(
-        chain.span_m - chain.joint_s_m[0], rel=1e-12
-    )
-    assert sim.joint_axes == ((1.0, 0.0, 0.0),) * chain.n_links
-    rec = bridge.evaluate_r11b_export_gate(
-        _export(chain), chain=chain, host_r2025b_available=True
-    )
-    assert rec.status is gate.R11bGateStatus.VERIFIED
-    assert rec.passed is True
-    assert rec.param_abs_err <= 1e-12
-    assert rec.tip_deflection_err_m <= 2e-3
-    assert rec.freq_rel_err_max <= 1e-2
-    gate.verify_r11b_chain_receipt(rec)
+    with pytest.raises(bridge.R11bBridgeContractError, match="read-back"):
+        bridge.evaluate_r11b_export_gate(
+            _export(chain), chain=chain, host_r2025b_available=True
+        )
 
 
-@pytest.mark.parametrize(("club", "n_links"), [(DRIVER, 2), (DRIVER, 4), (IRON_7, 3)])
-def test_bridge_verifies_across_clubs_and_link_counts(club: Any, n_links: int) -> None:
-    chain = _chain(club, n_links)
-    rec = bridge.evaluate_r11b_export_gate(
-        _export(chain), chain=chain, host_r2025b_available=True
+def test_tip_link_mass_matrix_places_the_head_at_the_tip() -> None:
+    chain = _chain()
+    sides = bridge.linearise_r11b_export(_export(chain), chain=chain)
+    piece, head = _export(chain)["links"][-1]["solids"]
+    ds = chain.span_m / chain.n_links
+    want = (
+        piece["mass_kg"] * (ds / 4) ** 2
+        + piece["inertia_com_diag_kg_m2"][0]
+        + head["mass_kg"] * (ds / 2) ** 2
+        + head["inertia_com_diag_kg_m2"][0]
     )
-    assert rec.status is gate.R11bGateStatus.VERIFIED
-    assert rec.undamped_f_hz[0] > 0.0
+    for side in sides:
+        assert side.mass_matrix[-1, -1] == pytest.approx(want, rel=1e-12)
 
 
 def test_bridge_tip_deflection_matches_series_spring_formula() -> None:
     chain = _chain()
-    sim, _ref = bridge.linearised_specs_from_r11b_export(_export(chain), chain=chain)
+    target, _ref = bridge.linearise_r11b_export(_export(chain), chain=chain)
     want = sum(
         (chain.span_m - s) ** 2 / k
         for s, k in zip(chain.joint_s_m, chain.bend_stiffness, strict=True)
     )
-    assert sim.tip_deflection_m == pytest.approx(want, rel=1e-12)
-    assert 0.0 < sim.tip_deflection_m < 0.5
+    assert target.tip_deflection_m == pytest.approx(want, rel=1e-12)
+    assert 0.0 < target.tip_deflection_m < 0.5
 
 
-def test_bridge_modal_frequency_recomputed_independently() -> None:
+def test_skipped_receipt_modal_frequency_recomputed_independently() -> None:
     chain = _chain()
-    sim, _ref = bridge.linearised_specs_from_r11b_export(_export(chain), chain=chain)
+    _target, ref = bridge.linearise_r11b_export(_export(chain), chain=chain)
     rec = bridge.evaluate_r11b_export_gate(
-        _export(chain), chain=chain, host_r2025b_available=True
+        _export(chain), chain=chain, host_r2025b_available=False
     )
-    mu = np.linalg.eigvals(np.linalg.solve(sim.mass_matrix, sim.stiffness_matrix)).real
+    mu = np.linalg.eigvals(np.linalg.solve(ref.mass_matrix, ref.stiffness_matrix)).real
     freqs = tuple(sorted(float(np.sqrt(v) / (2 * math.pi)) for v in mu))
     assert rec.undamped_f_hz == pytest.approx(freqs, rel=1e-9)
     assert rec.max_real_eig < 0.0
@@ -125,16 +131,14 @@ def test_forged_resealed_export_physics_rejected_before_gate() -> None:
             [v * 1.5 for v in current] if isinstance(current, list) else current * 1.5
         )
         with pytest.raises(ex.R11bExportPerEngineParameterError, match=group):
-            bridge.linearised_specs_from_r11b_export(
-                _rewrite(build, path, value), chain=chain
-            )
+            bridge.linearise_r11b_export(_rewrite(build, path, value), chain=chain)
 
 
 def test_forged_resealed_rigid_shaft_frame_rejected() -> None:
     chain = _chain()
     forged = _rewrite(_export(chain), ("links", 0, "frame"), "GS3DX/Club/Rigid Shaft")
     with pytest.raises(ex.R11bExportPerEngineParameterError, match="unreconciled"):
-        bridge.linearised_specs_from_r11b_export(forged, chain=chain)
+        bridge.linearise_r11b_export(forged, chain=chain)
 
 
 @pytest.mark.parametrize(
@@ -142,13 +146,13 @@ def test_forged_resealed_rigid_shaft_frame_rejected() -> None:
 )
 def test_non_mapping_payload_fails_closed(payload: object) -> None:
     with pytest.raises(ex.R11bExportContractError):
-        bridge.linearised_specs_from_r11b_export(payload, chain=_chain())  # type: ignore[arg-type]
+        bridge.linearise_r11b_export(payload, chain=_chain())  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("bad_chain", [None, 4, "chain", object(), {}, [], True])
 def test_non_chain_input_fails_closed(bad_chain: object) -> None:
     with pytest.raises(bridge.R11bBridgeContractError):
-        bridge.linearised_specs_from_r11b_export(
+        bridge.linearise_r11b_export(
             _export(_chain()),
             chain=bad_chain,  # type: ignore[arg-type]
         )
@@ -164,7 +168,7 @@ def test_non_bool_host_flag_fails_closed(flag: object) -> None:
         )
 
 
-def test_host_unavailable_skips_only_with_specs_present() -> None:
+def test_host_unavailable_returns_a_sealed_skipped_receipt() -> None:
     chain = _chain()
     rec = bridge.evaluate_r11b_export_gate(
         _export(chain), chain=chain, host_r2025b_available=False
@@ -174,23 +178,12 @@ def test_host_unavailable_skips_only_with_specs_present() -> None:
     gate.verify_r11b_chain_receipt(rec)
 
 
-def test_torsion_chain_verifies_its_bend_plane() -> None:
-    chain = _chain(IRON_7, 3, torsion=True)
-    rec = bridge.evaluate_r11b_export_gate(
-        _export(chain), chain=chain, host_r2025b_available=True
-    )
-    assert rec.status is gate.R11bGateStatus.VERIFIED
-    sim, ref = bridge.linearised_specs_from_r11b_export(_export(chain), chain=chain)
-    assert sim.segment_lengths_m == pytest.approx(ref.segment_lengths_m, rel=1e-12)
-
-
-def test_bridge_specs_are_immutable_gate_specs() -> None:
+def test_bridge_linearisations_are_immutable() -> None:
     chain = _chain()
-    sim, ref = bridge.linearised_specs_from_r11b_export(_export(chain), chain=chain)
-    for spec in (sim, ref):
-        assert not spec.mass_matrix.flags.writeable
+    for side in bridge.linearise_r11b_export(_export(chain), chain=chain):
+        assert not side.mass_matrix.flags.writeable
         with pytest.raises(dataclasses.FrozenInstanceError):
-            spec.tip_deflection_m = 0.0  # type: ignore[misc]
+            side.tip_deflection_m = 0.0  # type: ignore[misc]
 
 
 def test_bridge_module_has_no_bare_assert_or_print() -> None:
