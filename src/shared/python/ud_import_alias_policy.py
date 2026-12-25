@@ -73,7 +73,11 @@ PINNED_TOOLS_MODULES = frozenset(
         "ai.adapters.cli_wait_clock",
         "ai.adapters.codex_cli_adapter",
         "ai.adapters.gemini_cli_adapter",
+        "chat._qt.bubbles",
+        "chat._qt.messaging",
         "chat._qt.ui_builder",
+        "chat.turn_wire",
+        "chat.websocket_protocol",
         "sidekick.agent.cli_bridge",
     }
 )
@@ -110,11 +114,15 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         The pinned-provider path raises ``ModuleNotFoundError`` or
         ``ImportError`` when that provider cannot be loaded.
         """
-        if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
-            if fullname.startswith(_CANONICAL_PREFIX):
+        if fullname.startswith(_CANONICAL_PREFIX):
+            if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
                 return self._pinned_module_spec(fullname)
-        elif fullname.removeprefix(_LEGACY_PREFIX) in PINNED_TOOLS_MODULES:
-            canonical = importlib.import_module(fullname.removeprefix("src."))
+        elif fullname.startswith(_LEGACY_PREFIX):
+            if fullname.removeprefix(_LEGACY_PREFIX) in PINNED_TOOLS_MODULES:
+                canonical = importlib.import_module(fullname.removeprefix("src."))
+                return self._alias_spec(fullname, canonical)
+        elif fullname in PINNED_TOOLS_MODULES:
+            canonical = importlib.import_module(f"{_CANONICAL_PREFIX}{fullname}")
             return self._alias_spec(fullname, canonical)
 
         parts = fullname.split(".")

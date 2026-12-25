@@ -73,7 +73,7 @@
       "rationale": "NSX-50 (#12578): MujocoAdapter now mixes in DynamicMapsMixin with a NativeDynamicLayout (quat_wxyz, linear world, angular body); static pose translation in canonical.py/protocol.py is unchanged. Contract updated for the dynamic-map surface and the multi-DOF ValueError. Validated: test_mujoco_protocol.py plus the NSX-50 dynamic-map unit and engine tests (64 passed)."
     },
     "project-task-native-replay": {
-      "fingerprint": "355cb2b917454602cac558d4f819fe2e80504d8498ef4cbdcea5c1181d796813",
+      "fingerprint": "e574adcec10bb6e9c085831ca577b55883285e00d2c05716e59e43357037769f",
       "inputs": {
         "docs/agent_context/contracts/project-task-native-replay.md": "754359ce3d2ccfe8d80a31a1cd8867f151dc5bd63bf0023231a2cc797fc3f254",
         "src/engines/myosuite_project_command_solve.py": "a8b3168dfb20b8f94322d2b8dc1e2b8570d4e11b3d4222f8b1300e71711cd2e2",
@@ -86,7 +86,7 @@
         "src/engines/native_replay_contracts.py": "df6428449120ae83e03cc03bc40be985f4d60419bee28d9f888530da3c5099ff",
         "src/engines/physics_engines/myosuite/python/native_direct_model_replay.py": "3a7be5ef4365714a5baa74cf1b0a9ace2203ba07b32bcd6c5a63be82e1aa80f7",
         "src/engines/project_task_replay_artifacts.py": "8ea937a502755fb456815c212bf5aa0c7fa4987be3eba570d3faf87d0b5449b2",
-        "src/shared/python/_seam_redirect.py": "4be12cfbcb1bfb79bae9561e3a799bb8a69fdfc0c38fc7a8085a6dd793e58b27",
+        "src/shared/python/_seam_redirect.py": "cb503da28ef1217f2fa2514773b024e294fe70a66d6d0dd6e9e54fb49792b9dd",
         "src/shared/python/motion_matching/bounded_candidate_search.py": "b1f5c83ca8bcc686d68c76c12a759dbba333efdba8422028646ee40c789dae3d",
         "tests/unit/engines/myosuite/test_native_model_resource_closure.py": "662eb43722a90a9c77fe01128ca8d22483259f6492e8d36d7b22c65460abbbef",
         "tests/unit/engines/myosuite/test_prediction_integrity_boundaries.py": "96bbbbb810cfeae96dee33a88771cd6daf87db4677845793bbae279b3a1bf3e5",
@@ -100,7 +100,7 @@
         "tests/unit/motion_matching/test_bounded_candidate_search.py": "5a256b469fe1f4fdd502626f125cd50eb64a62b1ec304488eda64335ca72ee4d",
         "tests/unit/repo_hygiene/test_pinned_tools_package_loader.py": "98bf31807478472f8e15310c73d1e92552feb74a84988e32df905a80019c64c9"
       },
-      "rationale": "Synchronize test_project_task_producer.py with updated MyoSuite golfer scene hashes (#13297, #13422)"
+      "rationale": "Tools 44c89cc67 pin bump (#17394): src/shared/python/_seam_redirect.py adds tools-canonical plane_tilts to REDIRECTED_ROOTS; private load_pinned_tools_package seam, native replay contracts, and MyoSuite project-task modules are unchanged. Validated: pytest on test_pinned_tools_package_loader.py, test_seam_redirect.py, test_bounded_candidate_search.py, and tests/unit/engines/myosuite/test_project_task_*.py (113 passed, myosuite-optional skipped)."
     }
   },
   "version": 1
