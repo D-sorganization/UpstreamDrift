@@ -22,13 +22,19 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from src.shared.python.model_appearance.body_skin_fit import ASSET_DIR
+from src.shared.python.model_appearance.body_skin_period import (
+    SockSettings,
+    TieSettings,
+)
 from src.shared.python.model_appearance.body_skin_placket import PlacketSettings
 from src.shared.python.model_appearance.body_skin_trim import BeltSettings, TrimSettings
 
 NO_ATTIRE = "none"  # ``subject.body_attire`` keeping the document's colours
 LAYERS = ("shirt", "trousers")  # the garment layers an attire colours
 RGBA = tuple[float, float, float, float]
-Made = TypeVar("Made", TrimSettings, BeltSettings, PlacketSettings)
+Made = TypeVar(
+    "Made", TrimSettings, BeltSettings, PlacketSettings, TieSettings, SockSettings
+)
 
 
 def _rgba(value: Any, label: str) -> RGBA | None:
@@ -54,6 +60,10 @@ class Attire:
     trim: TrimSettings | None = None
     belt: BeltSettings | None = None
     placket: PlacketSettings | None = None
+    tie: TieSettings | None = None
+    socks: SockSettings | None = None
+    sleeve_fraction: float | None = None
+    trouser_end_fraction: float | None = None
 
     def rgba(self, layer: str) -> RGBA | None:
         """The attire's colour of ``layer`` (one of ``LAYERS``)."""
@@ -90,6 +100,25 @@ class AttireSettings:
         """Placket worn with ``subject.body_attire`` ``name`` (``None``: default)."""
         return None if name == NO_ATTIRE else self.attire(name or self.default).placket
 
+    def worn_tie(self, name: str | None) -> TieSettings | None:
+        """Tie worn with ``subject.body_attire`` ``name`` (``None``: default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).tie
+
+    def worn_socks(self, name: str | None) -> SockSettings | None:
+        """Socks worn with ``subject.body_attire`` ``name`` (``None``: default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).socks
+
+    def worn_dress_overrides(self, name: str | None) -> dict[str, float]:
+        """Optional ``DressSettings`` overrides for ``subject.body_attire`` ``name``."""
+        if name == NO_ATTIRE:
+            return {}
+        chosen = self.attire(name or self.default)
+        pairs = (
+            ("sleeve_fraction", chosen.sleeve_fraction),
+            ("trouser_end_fraction", chosen.trouser_end_fraction),
+        )
+        return {k: float(v) for k, v in pairs if v is not None}
+
 
 def _made(kind: type[Made], raw: Mapping[str, Any] | None, label: str) -> Made | None:
     """``kind`` settings from JSON; ``ValueError`` or ``TypeError`` when invalid."""
@@ -113,6 +142,10 @@ def load_attire_settings(path: Path | None = None) -> AttireSettings:
                 _made(TrimSettings, entry["trim"], f"{name}.trim"),
                 _made(BeltSettings, entry["belt"], f"{name}.belt"),
                 _made(PlacketSettings, entry["placket"], f"{name}.placket"),
+                _made(TieSettings, entry.get("tie"), f"{name}.tie"),
+                _made(SockSettings, entry.get("socks"), f"{name}.socks"),
+                entry.get("sleeve_fraction"),
+                entry.get("trouser_end_fraction"),
             )
             for name, entry in raw["attires"].items()
         }
