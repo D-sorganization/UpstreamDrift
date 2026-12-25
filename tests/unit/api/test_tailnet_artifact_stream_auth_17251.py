@@ -70,9 +70,9 @@ def _stream(
 
 
 def test_actor_grant_rejects_wildcards_and_non_bool_is_owner() -> None:
-    with pytest.raises(AuthorizationError, match="wildcard"):
+    with pytest.raises(AuthorizationError, match="Wildcard"):
         _actor(ops=frozenset({"*"}))
-    with pytest.raises(AuthorizationError, match="wildcard"):
+    with pytest.raises(AuthorizationError, match="Wildcard"):
         _actor(jobs=frozenset({"*"}))
     with pytest.raises(TypeError, match="is_owner"):
         ActorGrant(
@@ -91,16 +91,22 @@ def test_authorize_operation_requires_explicit_allowlist_even_for_owner() -> Non
         authorize_operation(owner, "   ")
 
 
-def test_authorize_artifact_download_allows_owner_and_granted_job(tmp_path: Path) -> None:
+def test_authorize_artifact_download_allows_owner_and_granted_job(
+    tmp_path: Path,
+) -> None:
     target = tmp_path / "job-1" / "report.json"
     target.parent.mkdir(parents=True)
     target.write_text("{}", encoding="utf-8")
 
-    resolved_owner = authorize_artifact_download(_actor(), _artifact(), artifact_root=tmp_path)
+    resolved_owner = authorize_artifact_download(
+        _actor(), _artifact(), artifact_root=tmp_path
+    )
     assert resolved_owner == target.resolve()
 
     peer = _actor(login=_OTHER, jobs=frozenset({"job-1"}))
-    resolved_peer = authorize_artifact_download(peer, _artifact(), artifact_root=tmp_path)
+    resolved_peer = authorize_artifact_download(
+        peer, _artifact(), artifact_root=tmp_path
+    )
     assert resolved_peer == target.resolve()
 
 
@@ -112,7 +118,9 @@ def test_authorize_artifact_download_denies_cross_tenant_and_missing_op(
     target.write_text("{}", encoding="utf-8")
 
     with pytest.raises(ArtifactAccessDeniedError):
-        authorize_artifact_download(_actor(login=_OTHER), _artifact(), artifact_root=tmp_path)
+        authorize_artifact_download(
+            _actor(login=_OTHER), _artifact(), artifact_root=tmp_path
+        )
     with pytest.raises(ArtifactAccessDeniedError):
         authorize_artifact_download(
             _actor(ops=frozenset({"stream:subscribe"})),
@@ -123,7 +131,14 @@ def test_authorize_artifact_download_denies_cross_tenant_and_missing_op(
 
 @pytest.mark.parametrize(
     "bad_rel",
-    ["../secret.txt", "/etc/passwd", "job-1/../../escape.txt", "a\\b.txt", "a\x00b", ""],
+    [
+        "../secret.txt",
+        "/etc/passwd",
+        "job-1/../../escape.txt",
+        "a\\b.txt",
+        "a\x00b",
+        "",
+    ],
 )
 def test_artifact_descriptor_rejects_path_traversal(bad_rel: str) -> None:
     with pytest.raises(ArtifactAccessDeniedError):
@@ -149,7 +164,9 @@ def test_stream_subscription_allows_authorized_active_channels() -> None:
     authorize_stream_subscription(peer, _stream())
 
 
-def test_stream_subscription_denies_revoked_unlisted_missing_op_and_bad_channel() -> None:
+def test_stream_subscription_denies_revoked_unlisted_missing_op_and_bad_channel() -> (
+    None
+):
     with pytest.raises(StreamAccessDeniedError):
         _stream(channel="admin_shell")
     with pytest.raises(StreamAccessDeniedError):
