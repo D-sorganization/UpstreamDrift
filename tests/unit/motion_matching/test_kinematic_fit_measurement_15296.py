@@ -151,3 +151,40 @@ def test_loads_the_pipeline_trajectory_file(tmp_path: Path) -> None:
     np.savez(path, time_s=AFTER.time_s)
     with pytest.raises(ValueError, match="errors_m"):
         load_ik_run(path)
+
+
+@pytest.mark.parametrize("dtype", [bool, np.int64, np.uint8, np.float64])
+def test_binary_mask_selects_the_same_markers_in_memory_and_on_disk(
+    tmp_path: Path, dtype: type
+) -> None:
+    times = np.arange(2.0)
+    errors = np.array([[0.01, 0.30], [0.30, 0.01]])
+    mask = np.eye(2, dtype=dtype)
+    path = tmp_path / "ik_trajectory.npz"
+    np.savez(path, time_s=times, errors_m=errors, valid=mask)
+
+    direct = IkRun(times, errors, mask)
+    archived = load_ik_run(path)
+    assert direct.covers_same_samples(archived)
+    for run in (direct, archived):
+        assert run.rms_m() == pytest.approx(0.01)
+        assert run.valid.dtype == np.bool_
+        assert run.for_markers([0]).rms_m() == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize("from_file", [False, True], ids=["direct", "archive"])
+@pytest.mark.parametrize("bad", [-1, 2, 0.5, np.nan, np.inf, "0", 1 + 0j])
+def test_invalid_marker_mask_is_refused_before_indexing(
+    tmp_path: Path, from_file: bool, bad: object
+) -> None:
+    mask = np.array([[1, bad], [0, 1]])
+    times = np.arange(2.0)
+    errors = np.zeros((2, 2))
+    path = tmp_path / "ik_trajectory.npz"
+    if from_file:
+        np.savez(path, time_s=times, errors_m=errors, valid=mask)
+    with pytest.raises(ValueError, match="valid.*mask"):
+        if from_file:
+            load_ik_run(path)
+        else:
+            IkRun(times, errors, mask)
