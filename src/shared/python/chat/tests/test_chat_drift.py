@@ -20,38 +20,38 @@ REPO_ROOT = Path(__file__).resolve().parents[5 if "tests" in __file__ else 4]
 TOOLS_BASELINE_HASHES: dict[str, str] = {
     "src/shared/python/chat/_chat_dock_widget_qt.py": "".join(
         (
-            "b1a1812c",
-            "4a98167b",
-            "cc1ee002",
-            "cccccaa8",
-            "37850288",
-            "4dd510d9",
-            "e3a31607",
-            "a17faada",
+            "7869f387",
+            "880a6d27",
+            "3ba50ee3",
+            "861b5c90",
+            "3c1b7b7f",
+            "dd8b9f30",
+            "57736042",
+            "a96e2b57",
         )
     ),
     "src/shared/python/chat/_qt/messaging.py": "".join(
         (
-            "e6a8bfdf",
-            "9b5f291f",
-            "38dfac47",
-            "bd85bcaa",
-            "6dfb5e66",
-            "f03d09e8",
-            "a01492ff",
-            "5aa5cc68",
+            "b6fde183",
+            "972900cb",
+            "f6eeebed",
+            "cb1f3469",
+            "fa789215",
+            "6aaf8f6e",
+            "74a4daf5",
+            "c204be7e",
         )
     ),
     "src/shared/python/chat/_qt/streaming.py": "".join(
         (
-            "c0e1a54d",
-            "185d613e",
-            "fb96a9e9",
-            "0313ccc5",
-            "9532575e",
-            "dc1882f5",
-            "c27a6140",
-            "beabc983",
+            "9c988e22",
+            "7688f917",
+            "8551d7d8",
+            "9981375c",
+            "cea7a385",
+            "1e5d07f5",
+            "61cecf3b",
+            "daffcf14",
         )
     ),
     "src/shared/python/chat/_qt/terminal_mode.py": "".join(

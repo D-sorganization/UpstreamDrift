@@ -64,10 +64,13 @@ PINNED_TOOLS_MODULES = frozenset(
     {
         "ai.adapters.antigravity_cli_adapter",
         "ai.adapters.claude_code_adapter",
+        "ai.adapters.cli_hygiene",
+        "ai.adapters.cli_prompt_delivery",
         "ai.adapters.cli_subprocess_runner",
         "ai.adapters.cli_subprocess_termination",
         "ai.adapters.cli_tool_bridge",
         "ai.adapters.cli_turn_lifecycle",
+        "ai.adapters.cli_wait_clock",
         "ai.adapters.codex_cli_adapter",
         "ai.adapters.gemini_cli_adapter",
         "chat._qt.ui_builder",

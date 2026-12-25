@@ -70,6 +70,7 @@ REDIRECTED_ROOTS: dict[str, Path | None] = {
     "file_watcher": None,
     "logging_pkg": None,
     "notes": None,
+    "plane_tilts": None,
     "plot_engine": None,
     "plot_theme": None,
     "programmatic_pid": None,

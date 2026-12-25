@@ -22,6 +22,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
+from shared.python.sidekick.agent.chat_surface import ActionChipModel, ActionChipState
 from shared.python.ui.owned_timer import restart_owned_single_shot
 
 from . import exports as _exports
@@ -82,17 +83,6 @@ class AttachmentIntakeEntry:
     path: str
 
 
-@dataclass(frozen=True)
-class ActionChipModel:
-    """Structured tool execution / confirmation card in the conversation stream."""
-
-    action_id: str
-    name: str
-    status: str
-    summary: str
-    requires_confirmation: bool = False
-
-
 def compute_attachment_intake(
     path: Path, max_bytes: int = MAX_ATTACHMENT_BYTES
 ) -> tuple[AttachmentIntakeEntry, bytes]:
@@ -117,10 +107,15 @@ def compute_attachment_intake(
 
 def format_action_chip_text(chip: ActionChipModel) -> str:
     """Format an ActionChipModel into a structured chat stream representation."""
-    if not chip.name or not chip.status:
-        raise ValueError("ActionChipModel requires non-empty name and status")
-    badge = "CONFIRM REQUIRED" if chip.requires_confirmation else chip.status.upper()
-    return f"[ActionChip {badge}: {chip.name}#{chip.action_id}] {chip.summary}"
+    if not chip.action_id.strip():
+        raise ValueError("ActionChipModel requires a non-empty name")
+    badge = {
+        ActionChipState.LOCKED: "CONFIRM REQUIRED",
+        ActionChipState.COMPLETED: "OK",
+    }.get(chip.state, chip.state.value.upper())
+    call_id = chip.params.get("call_id")
+    suffix = f"#{call_id}" if call_id else ""
+    return f"[ActionChip {badge}: {chip.action_id}{suffix}] {chip.summary}"
 
 
 class MessagingMixin:
@@ -206,6 +201,13 @@ class MessagingMixin:
     def add_action_chip(self, chip: ActionChipModel) -> ChatMessageBubble:
         return self._add_bubble("assistant", format_action_chip_text(chip))
 
+    def _expire_approval(self, call_id: str | None = None) -> None:
+        pending = self._approval_buttons
+        for key in list(pending) if call_id is None else [call_id]:
+            for button in pending.pop(key, ()):
+                if not sip.isdeleted(button):
+                    button.setEnabled(False)
+
     def _on_upload(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Attach File", "", "All Files (*)"
@@ -269,9 +271,12 @@ class MessagingMixin:
 
     # ── Messaging helpers ───────────────────────────────────────────
 
-    def _send_ws(self, payload: dict) -> None:
-        if self._socket and self._socket.isValid():
-            self._socket.sendTextMessage(json.dumps(payload))
+    def _send_ws(self, payload: dict[str, Any]) -> bool:
+        """Return whether Qt accepted the frame, independent of server handling."""
+        if not self._socket or not self._socket.isValid():
+            return False
+        written = self._socket.sendTextMessage(json.dumps(payload))
+        return type(written) is int and written > 0
 
     def _format_agent_label(self) -> str:
         """Return the human-readable label for the current AI agent.
