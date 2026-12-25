@@ -24,6 +24,7 @@ from src.engines.physics_engines.opensim.python.spine.assets import (
 )
 from src.engines.physics_engines.opensim.python.spine.cross_model_comparison import (
     ArmPair,
+    ArmRecord,
     ComparisonArm,
     CrossModelReport,
 )
@@ -42,6 +43,7 @@ from src.engines.physics_engines.opensim.python.spine.spn14b_same_swing_runner i
     validate_same_swing_arm_cohort,
 )
 from src.engines.physics_engines.opensim.python.spine.spn14b_senteler_regime import (
+    SentelerRegimeContractError,
     SentelerRegimeIntegrityError,
     SentelerRegimeThresholds,
     SentelerSample,
@@ -260,3 +262,106 @@ def test_same_swing_cohort_refuses_empty_file_asset_sha256() -> None:
     )
     assert not verdict.cohort_qualified
     assert "OWNER_ASSETS_UNVERIFIED" in verdict.disqualification_reasons
+
+
+def test_build_table_refuses_forged_report_status_and_malformed_arms() -> None:
+    pair = _empty_report_pair()
+    for kwargs in (
+        {"scientific_status": "qualified", "is_acceptance": False},
+        {"scientific_status": "unqualified", "is_acceptance": True},
+        {"scientific_status": "unqualified", "is_acceptance": cast(Any, 0)},
+        {
+            "scientific_status": "unqualified",
+            "is_acceptance": cast(Any, np.bool_(False)),
+        },
+    ):
+        forged_report = CrossModelReport(arms=(), pairs=(pair,), note="", **kwargs)
+        with pytest.raises(ComparisonTableIntegrityError, match="scientific status"):
+            build_comparison_table(forged_report)
+    for bad_passive in (1, np.bool_(True)):
+        bad_arm = ArmRecord("a", "model-a", cast(Any, bad_passive), "pass", ())
+        with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+            build_comparison_table(
+                CrossModelReport(arms=(bad_arm,), pairs=(pair,), note="")
+            )
+    with pytest.raises(ComparisonTableIntegrityError, match="note"):
+        build_comparison_table(
+            CrossModelReport(arms=(), pairs=(pair,), note=cast(Any, 123))
+        )
+
+
+def test_render_and_csv_refuse_forged_row_arithmetic_and_bad_rows(
+    tmp_path: Path,
+) -> None:
+    table, _ = _unit_peak_table()
+    for field, value in (("delta", 999.0), ("ratio", 99.0)):
+        forged = replace(table, rows=(replace(table.rows[0], **{field: value}),))
+        with pytest.raises(ComparisonTableIntegrityError, match=field):
+            render_markdown(forged)
+        target = tmp_path / f"forged_{field}.csv"
+        with pytest.raises(ComparisonTableIntegrityError, match=field):
+            write_table_csv(forged, target)
+        assert not target.exists()
+
+    for bad_peak, pattern in (
+        (True, "real number"),
+        (np.bool_(True), "real number"),
+        (math.nan, "finite"),
+        (math.inf, "finite"),
+    ):
+        forged = replace(
+            table, rows=(replace(table.rows[0], baseline_peak=cast(Any, bad_peak)),)
+        )
+        with pytest.raises(ComparisonTableContractError, match=pattern):
+            render_markdown(forged)
+        target = tmp_path / f"bad_peak_{pattern.replace(' ', '_')}.csv"
+        with pytest.raises(ComparisonTableContractError, match=pattern):
+            write_table_csv(forged, target)
+        assert not target.exists()
+
+    for bad_rows, pattern in (
+        (list(table.rows), "rows"),
+        (("not-a-row",), "row 0"),
+    ):
+        forged = replace(table, rows=cast(Any, bad_rows))
+        with pytest.raises(ComparisonTableIntegrityError, match=pattern):
+            render_markdown(forged)
+        target = tmp_path / f"bad_container_{pattern.replace(' ', '_')}.csv"
+        with pytest.raises(ComparisonTableIntegrityError, match=pattern):
+            write_table_csv(forged, target)
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("bad_passive", [1, 1.0, np.bool_(True)])
+def test_table_verify_refuses_non_bool_arm_passive_stiffness(
+    bad_passive: Any,
+) -> None:
+    arm = ArmRecord("a", "model-a", True, "pass", ())
+    report = CrossModelReport(arms=(arm,), pairs=(_empty_report_pair(),), note="")
+    table = build_comparison_table(report)
+    verify_comparison_table(table, report)
+    forged_arm = replace(arm, passive_stiffness=cast(Any, bad_passive))
+    with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+        verify_comparison_table(replace(table, arms=(forged_arm,)), report)
+
+
+@pytest.mark.parametrize(
+    "bad_samples",
+    [None, 42, "L5_S1", b"L5_S1"],
+)
+def test_regime_summarize_and_verify_refuse_non_sequence_samples(
+    bad_samples: Any,
+) -> None:
+    summary, samples = _summary_and_samples()
+    with pytest.raises(SentelerRegimeContractError, match="Sequence"):
+        summarize_senteler_regimes(bad_samples, _THRESHOLDS)
+    with pytest.raises(SentelerRegimeContractError, match="Sequence"):
+        verify_senteler_regime_summary(summary, bad_samples, _THRESHOLDS)  # type: ignore[arg-type]
+    with pytest.raises(SentelerRegimeContractError, match="Sequence"):
+        summarize_senteler_regimes(cast(Any, iter(samples)), _THRESHOLDS)
+    with pytest.raises(SentelerRegimeContractError, match="Sequence"):
+        verify_senteler_regime_summary(
+            summary,
+            cast(Any, iter(samples)),  # type: ignore[arg-type]
+            _THRESHOLDS,
+        )
