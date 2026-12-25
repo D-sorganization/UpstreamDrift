@@ -6,7 +6,9 @@ import stat
 import sys
 from pathlib import Path
 
+import defusedxml.ElementTree as ET  # noqa: N817
 import pytest
+import yaml
 from defusedxml.common import EntitiesForbidden
 
 from src.shared.python.simulation_backends.jaxsim_urdf_sdf_gate import (
@@ -20,6 +22,10 @@ from src.shared.python.simulation_backends.jaxsim_urdf_sdf_gate import (
     read_urdf_inertials,
 )
 from src.shared.python.simulation_backends import jaxsim_urdf_sdf_gate as gate
+
+HEAVY_WORKFLOW = (
+    Path(__file__).resolve().parents[2] / ".github/workflows/heavy-tests-opt-in.yml"
+)
 
 _URDF = """\
 <robot name="sample">
@@ -50,6 +56,24 @@ _SDF = """\
     </link>
   </model>
 </sdf>
+"""
+
+
+#: The shape ``build_humanoid_urdf`` emits: Drake's implicit ``world`` parent on
+#: the floating root, plus a weld that sdformat would otherwise lump away.
+_FLOATING_WELDED_URDF = """\
+<robot name="sample">
+  <link name="base"/>
+  <joint name="base_floating" type="floating">
+    <parent link="world"/>
+    <child link="base"/>
+  </joint>
+  <link name="tool"/>
+  <joint name="tool_weld" type="fixed">
+    <parent link="base"/>
+    <child link="tool"/>
+  </joint>
+</robot>
 """
 
 
@@ -172,6 +196,82 @@ def test_convert_urdf_to_sdf_writes_stdout_payload(
     assert out.read_text(encoding="utf-8").startswith("<sdf")
 
 
+def _converted_input_root(
+    urdf_text: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> ET.Element:
+    """Return the parsed URDF that the sdformat CLI is actually handed."""
+    urdf = tmp_path / "sample.urdf"
+    urdf.write_text(urdf_text, encoding="utf-8")
+    seen: list[str] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> object:
+        seen.append(Path(command[-1]).read_text(encoding="utf-8"))
+        return type("Completed", (), {"returncode": 0, "stdout": _SDF, "stderr": ""})()
+
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    convert_urdf_to_sdf(
+        urdf,
+        tmp_path / "sample.sdf",
+        tool=SdformatTool(executable=Path("gz"), mode="gz"),
+    )
+    assert urdf.read_text(encoding="utf-8") == urdf_text, "source URDF was mutated"
+    return ET.fromstring(seen[0])
+
+
+def test_conversion_drops_floating_joint_to_undeclared_world(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """urdfdom rejects a joint whose parent link is never declared (#17354)."""
+    root = _converted_input_root(_FLOATING_WELDED_URDF, monkeypatch, tmp_path)
+
+    assert [j.get("name") for j in root.findall("joint")] == ["tool_weld"]
+    assert [link.get("name") for link in root.findall("link")] == ["base", "tool"]
+
+
+def test_conversion_preserves_fixed_joints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Lumped welds lose links and corrupt parent inertia (#17354)."""
+    root = _converted_input_root(_FLOATING_WELDED_URDF, monkeypatch, tmp_path)
+
+    preserved = {
+        node.get("reference"): node.findtext("preserveFixedJoint")
+        for node in root.findall("gazebo")
+    }
+    assert preserved == {"tool_weld": "true"}
+
+
+def test_conversion_keeps_floating_joint_with_declared_parent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only Drake's implicit-world root is rewritten; other joints pass through."""
+    declared = _FLOATING_WELDED_URDF.replace(
+        '<link name="base"/>', '<link name="world"/><link name="base"/>'
+    )
+
+    root = _converted_input_root(declared, monkeypatch, tmp_path)
+
+    assert "base_floating" in {j.get("name") for j in root.findall("joint")}
+
+
+def test_heavy_jaxsim_lane_installs_sdformat_cli() -> None:
+    """The lane requires jaxsim tests to run, so it must install their CLI."""
+    workflow = yaml.safe_load(HEAVY_WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["run-heavy-tests"]["steps"]
+    names = [step.get("name", "") for step in steps]
+    installs = [
+        index
+        for index, step in enumerate(steps)
+        if "gz-tools2" in step.get("run", "")
+        and "sdformat16-cli" in step.get("run", "")
+        and "matrix.engine == 'jaxsim'" in str(step.get("if", ""))
+    ]
+
+    assert len(installs) == 1
+    assert installs[0] < names.index("Run heavy ${{ matrix.engine }} tests")
+    assert "gz sdf --versions" in steps[installs[0]]["run"]
+
+
 @pytest.mark.requires_jaxsim
 @pytest.mark.requires_sdformat
 def test_canonical_urdf_converts_to_sdf_and_loads_in_jaxsim(tmp_path: Path) -> None:
@@ -190,4 +290,6 @@ def test_canonical_urdf_converts_to_sdf_and_loads_in_jaxsim(tmp_path: Path) -> N
 
     assert_inertials_round_trip(urdf, sdf, abs_tolerance=1e-9, rel_tolerance=1e-9)
     model = build_jaxsim_model_from_sdf(sdf)
-    assert model.dofs() == EXPECTED_NUM_VELOCITIES
+    # ``dofs()`` counts joint DoFs only; the floating base adds its six.
+    assert model.floating_base()
+    assert model.dofs() + 6 == EXPECTED_NUM_VELOCITIES
