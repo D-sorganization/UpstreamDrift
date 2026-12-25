@@ -21,6 +21,7 @@ import pytest
 pytest.importorskip("mujoco")
 
 from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (
+    _rotated_wrist_coordinates,
     refit_arms_to_club,
 )
 from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (
@@ -101,6 +102,7 @@ def test_the_report_covers_the_swing_from_address_to_finish(
     assert list(report["events"]) == ["address", "top", "impact", "finish"]
     assert report["worst_club_carry_m"] <= CLUB_CARRY_TOL_M
     assert report["worst_anchor_error_m"] <= WRIST_ANCHOR_TOL_M
+    assert report["wrist_zero_to_cuff_deg"] == {"lead": 0.0, "trail": 0.0}
 
 
 def test_the_report_matches_its_inputs_and_images(
@@ -212,3 +214,18 @@ def test_the_largest_refit_step_is_not_in_the_follow_through(
 def test_a_bent_trail_elbow_start_must_be_a_positive_angle(bend: float) -> None:
     with pytest.raises(ValueError, match="bent_trail_elbow_start_deg"):
         refit_arms_to_club({}, {}, np.zeros(1), bent_trail_elbow_start_deg=bend)
+
+
+def test_rotated_wrist_coordinates_detects_only_turned_wrist_frames(
+    script: ModuleType, golfer: dict[str, Any]
+) -> None:
+    """Only wrist joints whose follower rotation changed reset to aligned neutral."""
+    from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+        apply_skinned_hand_wrists,
+    )
+
+    spec, _ = script.load_swing()
+    moved = apply_skinned_hand_wrists(spec)
+    assert _rotated_wrist_coordinates(spec, moved) == frozenset()
+    assert _rotated_wrist_coordinates(golfer, golfer) == frozenset()
+    assert _rotated_wrist_coordinates(spec, golfer) == frozenset(WRIST_COORDINATES)
