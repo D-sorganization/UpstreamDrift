@@ -47,9 +47,16 @@ def _pill(d: Any, x: int, y: int, txt: str, bg: Any, f: _Font, h: int = 24) -> N
 
 def _hdr(d: Any, w: int, h: int, title: str, right: str = "") -> None:
     d.rectangle((0, 0, w, h), fill=_BAR)
-    d.text((18, (h - 22) // 2), title, _WHITE, _font(22, True))
+    ft = _font(19 if len(title) > 48 else 22, True)
+    max_t = w - 270 if right else w - 36
+    shown = title
+    while len(shown) > 12 and d.textbbox((18, 0), shown, font=ft)[2] > max_t:
+        shown = shown[:-2].rstrip() + "…"
+    d.text((18, (h - 22) // 2), shown, _WHITE, ft)
     if right:
-        d.text((w - 250, (h - 14) // 2), right, _MUTED, _font(13, True))
+        fr = _font(13, True)
+        rw = d.textbbox((0, 0), right, font=fr)[2]
+        d.text((w - rw - 18, (h - 14) // 2), right, _MUTED, fr)
 
 
 def compose_dual_angle_frame(
