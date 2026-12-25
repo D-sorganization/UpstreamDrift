@@ -41,7 +41,7 @@ def _is_json(value: JsonValue) -> bool:
     """Return whether every number in ``value`` is finite, as JSON requires."""
     try:
         json.dumps(value, allow_nan=False)
-    except ValueError:
+    except (TypeError, ValueError, OverflowError):
         return False
     return True
 
