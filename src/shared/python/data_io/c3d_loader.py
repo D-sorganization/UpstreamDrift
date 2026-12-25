@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
+from os import PathLike
 from pathlib import Path
 import sys
 import types
 from typing import Any
 
-__all__ = ["c3d_reader_class", "marker_set_types"]
+__all__ = ["c3d_reader_class", "load_mocap_any", "marker_set_types"]
 
 _BIO_PACKAGE = "src.shared.python.sidekick.lab.bio"
 
@@ -115,3 +117,25 @@ def marker_set_types() -> tuple[Any, Any]:
     """Return ``(MarkerSet, MarkerSetMismatchError)`` lazily."""
     mod = _load_bio_submodule("_c3d_marker_set")
     return mod.MarkerSet, mod.MarkerSetMismatchError
+
+
+def load_mocap_any(path: str | PathLike[str]) -> Any:
+    """Load any supported mocap capture lazily via ``motion_pipeline.sources.load_any``.
+
+    Preconditions (fail closed):
+        - ``path`` must be a ``str`` or ``os.PathLike``.
+        - ``os.fspath(path)`` must be a non-empty, non-whitespace string.
+    """
+    if not isinstance(path, (str, PathLike)):
+        raise TypeError(
+            f"path must be a str or os.PathLike[str], got {type(path).__name__}"
+        )
+    raw = os.fspath(path)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("path must be a non-empty, non-whitespace string")
+
+    from src.shared.python.motion_pipeline.sources import (  # noqa: PLC0415 - lazy by design
+        load_any,
+    )
+
+    return load_any(path)

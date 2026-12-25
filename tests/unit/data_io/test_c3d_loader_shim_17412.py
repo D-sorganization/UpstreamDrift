@@ -22,8 +22,9 @@ def test_c3d_loader_exports_preserve_legacy_and_add_load_mocap_any() -> None:
 
 def test_c3d_loader_import_is_stdlib_only_no_eager_heavy_deps() -> None:
     """Importing ``data_io.c3d_loader`` must not load ezc3d, matplotlib, or motion_pipeline."""
+    repo_root = Path(__file__).resolve().parents[3]
     probe = (
-        "import sys; "
+        f"import sys; sys.path.insert(0, {str(repo_root)!r}); "
         "import src.shared.python.data_io.c3d_loader as m; "
         "loaded = [k for k in ('ezc3d', 'matplotlib', 'src.shared.python.motion_pipeline') "
         "if k in sys.modules or any(s.startswith(k + '.') for s in sys.modules)]; "
