@@ -263,7 +263,13 @@ def _validated_run(record: Any) -> ScheduledRun | None:
         record["created_at"], f"Run {run_id} created_at"
     )
     html_url = _require_non_blank_str(record["html_url"], f"Run {run_id} html_url")
-    if record["event"] != "schedule" or record["status"] != "completed":
+    event = _require_non_blank_str(record["event"], f"Run {run_id} event")
+    status = _require_non_blank_str(record["status"], f"Run {run_id} status")
+    if event != "schedule" and event.strip().lower() == "schedule":
+        raise ValueError(f"Run {run_id} has non-canonical event: {event!r}")
+    if status != "completed" and status.strip().lower() == "completed":
+        raise ValueError(f"Run {run_id} has non-canonical status: {status!r}")
+    if event != "schedule" or status != "completed":
         return None
     conclusion = record["conclusion"]
     if not isinstance(conclusion, str) or not conclusion:
