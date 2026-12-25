@@ -1,11 +1,12 @@
-"""EULA leak scanners for the NYCU GolfPose dataset (#16431).
+"""EULA and private-capture leak scanners (#16431, #17412).
 
 The NYCU GolfPose release is accepted under a EULA that forbids
 redistribution, so no capture, annotation or derived payload may enter this
 repository. Two scanners run over a path list:
 
 * :func:`scan_paths` -- a GolfPose identity token in the path plus a
-  protected suffix anywhere in the file name (compound suffixes included).
+  protected suffix anywhere in the file name (compound suffixes included),
+  or a raw private-capture suffix (``.rw3``) under any name at all.
 * :func:`scan_payloads` -- magic-byte detection of a protected container that
   is either GolfPose-named or disguised behind an extension that does not
   declare its container (for example HDF5 bytes in ``.bin``). Containers
@@ -63,6 +64,9 @@ PROTECTED_SUFFIXES: Final[frozenset[str]] = frozenset(
         ".txz",
     }
 )
+# Raw proprietary captures: private under every name, so no identity token is
+# needed. Tests must synthesize fixtures at run time instead of committing one.
+PRIVATE_CAPTURE_SUFFIXES: Final[frozenset[str]] = frozenset({".rw3"})
 REPO_ROOT: Final = Path(__file__).resolve().parents[4]
 _MAGIC_PREFIXES: Final[tuple[tuple[bytes, str], ...]] = (
     (b"\x89HDF\r\n\x1a\n", "HDF5"),
@@ -139,7 +143,7 @@ _HEAD_BYTES: Final = max(
 
 @dataclass(frozen=True)
 class EulaLeak:
-    """One EULA-protected GolfPose artifact found in the repository."""
+    """One EULA-protected or private-capture artifact found in the repository."""
 
     path: str
     reason: str
@@ -188,22 +192,24 @@ def _payload_is_disguised(path: str | Path, payload_format: str) -> bool:
     return Path(_normalized(path)).suffix not in declared
 
 
-def _protected_suffixes_in_name(path: str | Path) -> tuple[str, ...]:
-    """Return every protected suffix component in the file name, in order."""
+def _suffixes_in_name(path: str | Path, suffixes: frozenset[str]) -> tuple[str, ...]:
+    """Return every component of the file name found in ``suffixes``, in order."""
     name = Path(_normalized(path)).name
     parts = name.split(".")
-    return tuple(
-        f".{part}" for part in parts[1:] if part and f".{part}" in PROTECTED_SUFFIXES
-    )
+    return tuple(f".{part}" for part in parts[1:] if f".{part}" in suffixes)
 
 
 def scan_paths(paths: Iterable[str | Path]) -> tuple[EulaLeak, ...]:
-    """Return GolfPose-named paths carrying a protected dataset suffix."""
+    """Return private captures and GolfPose-named protected dataset paths."""
     leaks: list[EulaLeak] = []
     for path in paths:
+        private = _suffixes_in_name(path, PRIVATE_CAPTURE_SUFFIXES)
+        if private:
+            leaks.append(EulaLeak(str(path), f"private {private[0]} raw capture"))
+            continue
         if not _has_identity_token(path):
             continue
-        suffixes = _protected_suffixes_in_name(path)
+        suffixes = _suffixes_in_name(path, PROTECTED_SUFFIXES)
         if suffixes:
             leaks.append(
                 EulaLeak(str(path), f"protected GolfPose {'/'.join(suffixes)} payload")
@@ -318,7 +324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     leaks = find_eula_leaks(paths, args.root)
     if leaks:
-        _emit(f"{GOLFPOSE_EULA_DATASET} EULA leak(s):")
+        _emit(f"{GOLFPOSE_EULA_DATASET} EULA leak(s) or private capture(s):")
         for leak in leaks:
             _emit(f"  {leak}")
         return 1
