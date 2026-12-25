@@ -301,7 +301,7 @@ def compare_elbow_flexion(
     config = settings or ArmMarkerSettings()
     marker = elbow_flexion_series(points_m, valid, labels, before.side, config)
     columns = arm_marker_columns(points_m, valid, labels, config)[before.side]
-    observed = valid[:, columns].all(axis=1)
+    observed = np.asarray(valid[:, columns].all(axis=1), dtype=bool)
     if not np.isfinite(marker[observed]).all():
         raise ValueError("valid arm observations must yield finite flexion")
     if not observed.any():
