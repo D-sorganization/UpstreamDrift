@@ -33,6 +33,7 @@ from src.tools.bunker_shot_gui.model import WorkbenchModel
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 FIXTURE = Path(__file__).with_name("fixtures") / "recorded_core_outputs_b4.json"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 COARSE = SolverSetup(
     n_profile_points=12, n_stations=5, playability_points=2, target_carry_m=12.0
 )
@@ -103,22 +104,32 @@ def _assert_matches(actual: Any, expected: Any, path: str = "root") -> None:
 
 
 def test_workbench_model_runs_headless_without_pyqt6() -> None:
-    """Running WorkbenchModel.run_shot in a clean process never imports PyQt6."""
+    """Running WorkbenchModel.run_shot in this checkout never imports PyQt6."""
     probe = (
-        "import sys; "
+        "import sys; from pathlib import Path; "
+        f"root = Path({str(REPO_ROOT)!r}).resolve(); "
+        "sys.path.insert(0, str(root)); "
+        "import src.tools.bunker_shot_gui.model as model_mod; "
+        "assert Path(model_mod.__file__).resolve().is_relative_to(root), "
+        "f'wrong checkout imported: {model_mod.__file__}'; "
         "from src.tools.bunker_shot_gui.design import SandCondition, SolverSetup, SwingSetup, WedgeDesign; "
-        "from src.tools.bunker_shot_gui.model import WorkbenchModel; "
-        "m = WorkbenchModel(SolverSetup(n_profile_points=12, n_stations=5, playability_points=2, target_carry_m=12.0)); "
+        "m = model_mod.WorkbenchModel(SolverSetup(n_profile_points=12, n_stations=5, playability_points=2, target_carry_m=12.0)); "
         "m.run_shot(WedgeDesign(name='p').geometry(), SandCondition().sand_state(), SwingSetup()); "
-        "assert not any(k == 'PyQt6' or k.startswith('PyQt6.') for k in sys.modules)"
+        "loaded = sorted(k for k in sys.modules if k == 'PyQt6' or k.startswith('PyQt6.')); "
+        "assert not loaded, f'PyQt6 imported: {loaded}'"
     )
     proc = subprocess.run(
         [sys.executable, "-c", probe],
+        cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
         check=False,
     )
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+
+
+def test_recorded_golden_outputs_match_workbench_model() -> None:
+    """Recorded golden outputs match WorkbenchModel.run_shot within float tolerance."""
     assert FIXTURE.is_file(), f"Missing golden fixture {FIXTURE}"
     expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
     _assert_matches(_record_all(), expected)
