@@ -9,8 +9,9 @@ The package splits cleanly in two:
   :mod:`~src.tools.bunker_shot_gui.traces`,
   :mod:`~src.tools.bunker_shot_gui.render`,
   :mod:`~src.tools.bunker_shot_gui.render3d`,
-  :mod:`~src.tools.bunker_shot_gui.render_traces` and
-  :mod:`~src.tools.bunker_shot_gui.report` are the **headless** half. They
+  :mod:`~src.tools.bunker_shot_gui.render_traces`,
+  :mod:`~src.tools.bunker_shot_gui.report` and
+  :mod:`~src.tools.bunker_shot_gui.workbench_display` are the **headless** half. They
   import no GUI toolkit, so the whole computation -- geometry, sand, the F0
   DRFT solver, the W7 designer metrics, the per-element sole load field, the
   3-D shot scene, the scalar traces and their validity band, the playability
