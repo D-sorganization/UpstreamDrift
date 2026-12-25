@@ -13,6 +13,7 @@ import numpy as np
 
 __all__ = [
     "ContactPointRecord",
+    "DEFAULT_CHATTER_WINDOW_S",
     "FrameReplayRecord",
     "ReplayHarness",
     "compute_pressure_centroid",
@@ -21,6 +22,8 @@ __all__ = [
     "point_in_polygon_2d",
     "signed_distance_to_polygon_2d",
 ]
+
+DEFAULT_CHATTER_WINDOW_S: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -183,11 +186,51 @@ def _convex_hull_2d(points: list[tuple[float, float]]) -> list[tuple[float, floa
     return lower[:-1] + upper[:-1]
 
 
+def _validate_chatter_params(min_oscillations: int, window_s: float) -> float:
+    """Validate chatter threshold count and positive finite window duration."""
+    if isinstance(min_oscillations, bool) or not isinstance(min_oscillations, int) or min_oscillations < 2:
+        raise ValueError(f"min_oscillations must be an integer >= 2, got {min_oscillations!r}")
+    if isinstance(window_s, bool) or not isinstance(window_s, (int, float)) or not math.isfinite(float(window_s)) or float(window_s) <= 0.0:
+        raise ValueError(f"window_s must be finite and > 0, got {window_s!r}")
+    return float(window_s)
+
+
+def _first_chatter_slice(
+    transitions: Sequence[tuple[str, float, str]],
+    *,
+    min_oscillations: int = 2,
+    window_s: float = DEFAULT_CHATTER_WINDOW_S,
+) -> list[tuple[str, float, str]] | None:
+    """Return the first contiguous transition cluster spanning at most ``window_s``."""
+    bound = _validate_chatter_params(min_oscillations, window_s)
+    times: list[float] = []
+    for item in transitions:
+        ts = item[1]
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(float(ts)):
+            raise ValueError(f"transition time must be finite real, got {ts!r}")
+        t_val = float(ts)
+        if times and t_val < times[-1]:
+            raise ValueError("transition times must be non-decreasing")
+        times.append(t_val)
+    n = len(transitions)
+    for start in range(n):
+        end = start
+        while end + 1 < n and times[end + 1] - times[start] <= bound:
+            end += 1
+        if end - start + 1 >= min_oscillations:
+            return list(transitions[start : end + 1])
+    return None
+
+
 def detect_chatter(
-    transitions: Sequence[tuple[str, float, str]], min_oscillations: int = 2
+    transitions: Sequence[tuple[str, float, str]],
+    min_oscillations: int = 2,
+    window_s: float = DEFAULT_CHATTER_WINDOW_S,
 ) -> bool:
-    """Detect rapid state oscillation across contact thresholds."""
-    return len(transitions) >= min_oscillations
+    """Detect rapid state oscillation across contact thresholds within ``window_s``."""
+    return _first_chatter_slice(
+        transitions, min_oscillations=min_oscillations, window_s=window_s
+    ) is not None
 
 
 class ReplayHarness:
@@ -201,12 +244,27 @@ class ReplayHarness:
         dwell_time_s: float = 0.015,
         ground_z: float = 0.0,
         initial_state: str = "stance",
+        chatter_window_s: float = DEFAULT_CHATTER_WINDOW_S,
     ) -> None:
         """Configure foot hulls, hysteresis thresholds, dwell timing, and ground plane."""
+        if isinstance(dwell_time_s, bool) or not isinstance(dwell_time_s, (int, float)) or not math.isfinite(float(dwell_time_s)) or float(dwell_time_s) < 0.0:
+            raise ValueError(f"dwell_time_s must be finite and >= 0, got {dwell_time_s!r}")
+        if (
+            isinstance(engage_threshold_n, bool)
+            or isinstance(release_threshold_n, bool)
+            or not isinstance(engage_threshold_n, (int, float))
+            or not isinstance(release_threshold_n, (int, float))
+            or not math.isfinite(float(engage_threshold_n))
+            or not math.isfinite(float(release_threshold_n))
+            or float(release_threshold_n) <= 0.0
+            or float(engage_threshold_n) < float(release_threshold_n)
+        ):
+            raise ValueError("engage_threshold_n must be >= release_threshold_n > 0")
+        self.chatter_window_s = _validate_chatter_params(2, chatter_window_s)
         self.foot_hulls = dict(foot_hulls)
-        self.engage_threshold_n = engage_threshold_n
-        self.release_threshold_n = release_threshold_n
-        self.dwell_time_s = dwell_time_s
+        self.engage_threshold_n = float(engage_threshold_n)
+        self.release_threshold_n = float(release_threshold_n)
+        self.dwell_time_s = float(dwell_time_s)
         self.ground_z = ground_z
         self.records: list[FrameReplayRecord] = []
         self._state = initial_state
@@ -329,13 +387,27 @@ class ReplayHarness:
                 }
         return None
 
-    def get_first_chatter_window(self) -> dict[str, Any] | None:
-        """Return the first chatter window spanning recorded state transitions, or None."""
-        if len(self._transitions) >= 2:
-            return {
-                "start_frame": self._transitions[0][0],
-                "end_frame": self._transitions[-1][0],
-                "transitions": self._transitions,
-            }
-        return None
+    def get_first_chatter_window(
+        self,
+        *,
+        window_s: float | None = None,
+        min_oscillations: int = 2,
+    ) -> dict[str, Any] | None:
+        """Return the first bounded chatter cluster of state transitions, or None."""
+        bound = self.chatter_window_s if window_s is None else window_s
+        cluster = _first_chatter_slice(
+            self._transitions,
+            min_oscillations=min_oscillations,
+            window_s=bound,
+        )
+        if cluster is None:
+            return None
+        return {
+            "start_frame": cluster[0][0],
+            "end_frame": cluster[-1][0],
+            "start_time_s": cluster[0][1],
+            "end_time_s": cluster[-1][1],
+            "window_s": float(bound),
+            "transitions": cluster,
+        }
 # fmt: on

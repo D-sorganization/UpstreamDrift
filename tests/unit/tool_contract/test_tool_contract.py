@@ -160,6 +160,10 @@ def test_schema_accepts_the_example_and_rejects_a_non_object_input() -> None:
     "use",
     [
         "from src.shared.python.tool_contract import known_tile_ids as ids; ids()",
+        (
+            "from src.shared.python.tool_contract import ToolRunner as run;"
+            "run('stub', (), lambda inputs, contract: {})"
+        ),
         "from src.api.routes import tool_contracts as t; assert t.list_tool_contracts()",
     ],
 )

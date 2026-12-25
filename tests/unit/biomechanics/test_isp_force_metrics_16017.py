@@ -218,3 +218,37 @@ def test_classify_swing_plane_preserves_labels_and_guards_invalid_inputs() -> No
     ):
         with pytest.raises(ValueError):
             classify_swing_plane(bad)
+
+
+@pytest.mark.parametrize("flipped", [(2,), (2, 3, 4), (0,), (1, 3)])
+def test_plane_motion_ignores_normal_sign_flips_17410(flipped: tuple[int, ...]) -> None:
+    """``n`` and ``-n`` are the same plane, so flips must not change any rate."""
+    times = np.arange(5) * 0.01
+    normals = np.array([_sph(40.0 + 30.0 * t, 20.0 + 50.0 * t) for t in times])
+    flipped_normals = normals.copy()
+    flipped_normals[list(flipped)] *= -1.0
+    expected = compute_isp_plane_motion(times, normals, [True] * 5)
+    actual = compute_isp_plane_motion(times, flipped_normals, [True] * 5)
+    for exp, act in zip(expected, actual, strict=True):
+        assert act.valid
+        assert act.direction_rate_deg_s == pytest.approx(50.0)
+        assert act.inclination_rate_deg_s == pytest.approx(30.0)
+        assert act.plane_rotation_speed_rad_s == pytest.approx(
+            exp.plane_rotation_speed_rad_s
+        )
+        assert act.omega_plane_rad_s == pytest.approx(exp.omega_plane_rad_s)
+
+
+@pytest.mark.parametrize(
+    "tilts_deg",
+    [(-1.5, -0.5, 0.5, 1.5), (-1.0, 0.0, 1.0), (0.0, 1.0, 2.0), (0.0, 0.0)],
+)
+def test_plane_motion_pole_crossing_has_no_azimuth_spike_17410(
+    tilts_deg: tuple[float, ...],
+) -> None:
+    """Tilting through vertical at a fixed heading does not turn the plane."""
+    times = np.arange(len(tilts_deg)) * 0.01
+    normals = [_sph(tilt, 35.0) for tilt in tilts_deg]
+    for res in compute_isp_plane_motion(times, normals, [True] * len(tilts_deg)):
+        assert res.valid
+        assert res.direction_rate_deg_s == pytest.approx(0.0, abs=1e-6)

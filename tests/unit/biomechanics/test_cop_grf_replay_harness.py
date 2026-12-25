@@ -316,4 +316,53 @@ def test_wrench_cop_ignores_heights_for_purely_vertical_loads():
         _, _, cop = compute_wrench_cop([c1, c2], origin=(0.02, -0.01, oz), ground_z=0.0, min_fz=5.0)
         # Fx = Fy = 0 kills the transport term, leaving (0.05*300 + 0.15*100)/400, (0.02*100)/400.
         assert cop == pytest.approx((0.075, 0.005, 0.0))
+
+
+def test_bounded_chatter_window_ignores_single_one_second_jump():
+    """A single 1 s stance->flight->stance jump must not be flagged as chatter (#17395)."""
+    hull = [(0.0, -0.05), (0.2, -0.05), (0.2, 0.05), (0.0, 0.05)]
+    harness = ReplayHarness(
+        foot_hulls={"left": hull},
+        engage_threshold_n=20.0,
+        release_threshold_n=10.0,
+        dwell_time_s=0.015,
+    )
+    dt = 0.01
+    for i in range(140):
+        fz = 0.0 if 20 <= i < 120 else 300.0
+        c = [ContactPointRecord(f"c_{i}", "calcn_l", "left", (0.1, 0.0, 0.0), (0.0, 0.0, fz))]
+        harness.record_frame(f"frame_{i:04d}", i * dt, "test:17395", c)
+
+    assert len(harness._transitions) == 2
+    assert harness.get_first_chatter_window() is None
+    assert detect_chatter(harness._transitions) is False
+    assert detect_chatter([("f0", 0.5, "stance->flight"), ("f1", 1.5, "flight->stance")]) is False
+
+    # Rapid oscillations within the default window are still flagged.
+    rapid = [("f0", 0.50, "stance->flight"), ("f1", 0.55, "flight->stance")]
+    assert detect_chatter(rapid) is True
+
+    # A 1 s jump followed later by rapid chatter returns only the chatter cluster.
+    mixed = [
+        ("j0", 0.20, "stance->flight"),
+        ("j1", 1.20, "flight->stance"),
+        ("c0", 2.00, "stance->flight"),
+        ("c1", 2.04, "flight->stance"),
+    ]
+    harness_mixed = ReplayHarness(foot_hulls={"left": hull}, dwell_time_s=0.015)
+    harness_mixed._transitions = mixed
+    win = harness_mixed.get_first_chatter_window()
+    assert win is not None
+    assert win["start_frame"] == "c0"
+    assert win["end_frame"] == "c1"
+    assert win["transitions"] == mixed[2:]
+
+    # DbC preconditions on chatter window and min_oscillations.
+    for bad_window in (0.0, -0.1, math.nan):
+        with pytest.raises(ValueError):
+            detect_chatter(rapid, window_s=bad_window)
+    with pytest.raises(ValueError):
+        detect_chatter(rapid, min_oscillations=1)
+    with pytest.raises(ValueError):
+        ReplayHarness(foot_hulls={"left": hull}, chatter_window_s=0.0)
 # fmt: on
