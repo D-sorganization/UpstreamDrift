@@ -157,9 +157,9 @@ def test_loads_the_pipeline_trajectory_file(tmp_path: Path) -> None:
 def test_binary_mask_selects_the_same_markers_in_memory_and_on_disk(
     tmp_path: Path, dtype: type
 ) -> None:
-    times = np.arange(2.0)
+    times = np.arange(2, dtype=np.float64)
     errors = np.array([[0.01, 0.30], [0.30, 0.01]])
-    mask = np.eye(2, dtype=dtype)
+    mask: np.ndarray = np.eye(2, dtype=dtype)
     path = tmp_path / "ik_trajectory.npz"
     np.savez(path, time_s=times, errors_m=errors, valid=mask)
 
@@ -178,7 +178,7 @@ def test_invalid_marker_mask_is_refused_before_indexing(
     tmp_path: Path, from_file: bool, bad: object
 ) -> None:
     mask = np.array([[1, bad], [0, 1]])
-    times = np.arange(2.0)
+    times = np.arange(2, dtype=np.float64)
     errors = np.zeros((2, 2))
     path = tmp_path / "ik_trajectory.npz"
     if from_file:
