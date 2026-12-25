@@ -52,11 +52,15 @@ class MocapSinkAdapter(ABC):
     ) -> SinkWriteResult:
         """Validate preconditions, delegate to :meth:`write`, and check postconditions."""
         if not isinstance(dst, (str, Path)):
-            raise TypeError(f"dst must be a str or pathlib.Path, got {type(dst).__name__}")
+            raise TypeError(
+                f"dst must be a str or pathlib.Path, got {type(dst).__name__}"
+            )
         if isinstance(dst, str) and not dst.strip():
             raise ValueError("dst must be a non-empty, non-whitespace string")
         if not isinstance(allow_lossy, bool):
-            raise TypeError(f"allow_lossy must be a bool, got {type(allow_lossy).__name__}")
+            raise TypeError(
+                f"allow_lossy must be a bool, got {type(allow_lossy).__name__}"
+            )
 
         target = Path(dst)
         suffix = target.suffix.lower()
@@ -67,9 +71,13 @@ class MocapSinkAdapter(ABC):
 
         result = self.write(payload, target, allow_lossy=allow_lossy)
         if not result.path.is_file():
-            raise RuntimeError(f"Sink {self.format_name!r} did not create {result.path}")
+            raise RuntimeError(
+                f"Sink {self.format_name!r} did not create {result.path}"
+            )
         if result.frame_count < 1:
-            raise ValueError(f"Sink {self.format_name!r} wrote {result.frame_count} frames (< 1)")
+            raise ValueError(
+                f"Sink {self.format_name!r} wrote {result.frame_count} frames (< 1)"
+            )
         if result.lossy and not allow_lossy:
             raise LossyConversionError(
                 f"Sink {self.format_name!r} reported lossy write with allow_lossy=False"

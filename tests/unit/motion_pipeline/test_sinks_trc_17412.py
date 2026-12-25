@@ -85,9 +85,7 @@ def test_trc_round_trip_preserves_markers_within_tolerance(tmp_path: Path) -> No
                 assert name not in got_f.markers
             else:
                 g = got_f.markers[name]
-                assert np.allclose(
-                    [g.x, g.y, g.z], [m.x, m.y, m.z], atol=1e-5
-                )
+                assert np.allclose([g.x, g.y, g.z], [m.x, m.y, m.z], atol=1e-5)
 
 
 def test_trc_refuses_lossy_calibration_unless_opted_in(tmp_path: Path) -> None:

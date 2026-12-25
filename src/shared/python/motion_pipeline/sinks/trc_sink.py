@@ -86,8 +86,7 @@ class TRCSinkAdapter(MocapSinkAdapter):
             "DataRate\tCameraRate\tNumFrames\tNumMarkers\tUnits\tOrigDataRate\tOrigDataStartFrame\tOrigNumFrames",
             f"{fps:.6f}\t{fps:.6f}\t{num_frames}\t{num_markers}\tm\t{fps:.6f}\t1\t{num_frames}",
             "Frame#\tTime\t" + "\t\t\t".join(marker_names),
-            "\t\t"
-            + "\t".join(f"X{i}\tY{i}\tZ{i}" for i in range(1, num_markers + 1)),
+            "\t\t" + "\t".join(f"X{i}\tY{i}\tZ{i}" for i in range(1, num_markers + 1)),
         ]
 
         for idx, frame in enumerate(traj.frames, start=1):
@@ -101,7 +100,9 @@ class TRCSinkAdapter(MocapSinkAdapter):
                 if not (
                     math.isfinite(m.x) and math.isfinite(m.y) and math.isfinite(m.z)
                 ):
-                    raise ValueError(f"Non-finite coordinate for marker {name!r} at frame {frame_no}")
+                    raise ValueError(
+                        f"Non-finite coordinate for marker {name!r} at frame {frame_no}"
+                    )
                 cells.extend((f"{m.x:.6f}", f"{m.y:.6f}", f"{m.z:.6f}"))
             lines.append("\t".join(cells))
 
