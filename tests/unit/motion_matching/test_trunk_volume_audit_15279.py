@@ -9,11 +9,16 @@ from __future__ import annotations
 import copy
 import json
 import math
+from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 
+from src.shared.python.motion_matching import trunk_volume_audit as volume
 from src.shared.python.motion_matching.trunk_volume_audit import (
     DEFAULT_GRID_SPACING_M,
     MAX_QUADRATURE_RELATIVE_ERROR,
@@ -137,3 +142,34 @@ def test_report_lists_volumes_overlaps_and_the_union(document: dict[str, Any]) -
     text = audit_trunk_girdle_volume(document).report()
     for needle in (UPPER, f"{MIDDLE} & {UPPER}", "union", "more than once"):
         assert needle in text
+
+
+def test_driver_grid_is_bounded_and_keeps_the_last_partial_batch(
+    document: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#17350: the driver at 4 mm has 1,030,848 cells on the original grid."""
+    primitives = volume._primitives(document)
+    pelvis = primitives[PELVIS]
+    sizes: list[int] = []
+
+    def observe(points: volume.Array) -> NDArray[np.bool_]:
+        sizes.append(len(points))
+        return pelvis.contains(points)
+
+    primitives[PELVIS] = replace(pelvis, contains=observe)
+    monkeypatch.setattr(volume, "_primitives", lambda _: primitives)
+    audit = audit_trunk_girdle_volume(document)
+    assert max(sizes) <= 65_536
+    assert sum(sizes) == 1_030_848
+    assert 0 < sizes[-1] < max(sizes)
+
+    # Frozen counts from the dense midpoint grid, including all disjoint pairs.
+    cell = DEFAULT_GRID_SPACING_M**3
+    assert audit.union_volume_m3 == 370_104 * cell
+    assert audit.quadrature_relative_error == abs(
+        19_377 * cell / audit.volume_m3[CLAVICLES[0]] - 1.0
+    )
+    pairs = combinations((PELVIS, MIDDLE, UPPER, *CLAVICLES), 2)
+    assert [audit.overlap_between(*pair) for pair in pairs] == [
+        n * cell for n in (10_260, 0, 0, 0, 15_237, 0, 0, 4_011, 4_018, 4_177)
+    ]
