@@ -190,8 +190,11 @@ Sizes quoted from tests are the band a test asserts, not a published value.
 - **Instead:** the trajectory stops in the air. `assess_trajectory_validity` in
   `src/shared/python/physics/ball_flight_validity.py` marks it invalid, so the
   flight report shows no carry. `PipelineResult.carry_m` still holds the
-  distance to the last point, so a caller must check `flight_valid`. The
-  shot-model landing simulator and the swing optimizer do not check it yet.
+  distance to the last point, so a caller must check
+  `PipelineResult.flight_valid`. The shot-model landing simulator raises
+  `ValueError` for a ball that has not landed. The swing optimizer never
+  converges on an invalid flight and prefers any valid one. The swing-flight
+  GUI and the trajectory hand-off export do not check it yet.
 - **Effect:** none on a flight that lands within the limit.
 - **Tracking:** #15443.
 

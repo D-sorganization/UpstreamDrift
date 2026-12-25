@@ -211,6 +211,11 @@ class _Evaluation:
     objective: float
     errors: tuple[float, float | None, float | None]
 
+    @property
+    def rank(self) -> tuple[bool, float]:
+        """Sort key: any valid flight beats an invalid one, then lower objective."""
+        return (not self.result.flight_valid, self.objective)
+
 
 class SwingOptimizer:
     """Solve swing parameters for a target ball flight."""
@@ -229,7 +234,9 @@ class SwingOptimizer:
         The solver is bounded by both ``max_iterations`` and ``timeout_s``.
         Non-achievable targets return the best bounded attempt with
         ``diagnostics.unreachable=True`` rather than an apparently successful
-        garbage swing.
+        garbage swing. A flight outside the flight model's validity (for example
+        one still in the air at the time limit) never counts as converged and is
+        returned only when no evaluated swing gave a valid flight.
         """
         require(isinstance(target, FlightTarget), "target must be a FlightTarget")
         require(isinstance(club, ClubPreset), "club must be a ClubPreset")
@@ -389,7 +396,7 @@ class _OptimizationContext:
         )
         self.cache[key] = evaluation
         self.evaluations += 1
-        if self.best is None or evaluation.objective < self.best.objective:
+        if self.best is None or evaluation.rank < self.best.rank:
             self.best = evaluation
         return evaluation
 
@@ -495,12 +502,18 @@ def _build_optimization_result(
 
     target_error = _target_error_m(best.errors)
     tolerance = _target_tolerance_m(context.target, context.controls)
-    converged = (not timed_out) and target_error <= tolerance
+    flight_valid = best.result.flight_valid
+    converged = (not timed_out) and flight_valid and target_error <= tolerance
     unreachable = (not timed_out) and not converged
     if timed_out:
         message = (
             f"Swing optimization timed out after {context.controls.timeout_s:.3f}s; "
             f"best target error is {target_error:.3f} m."
+        )
+    elif not flight_valid:
+        message = (
+            "No valid flight found within club bounds; best attempt: "
+            f"{best.result.flight_invalid_reason}."
         )
     elif unreachable:
         message = (

@@ -20,7 +20,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.shared.python.contracts import ensure, require
-from src.shared.python.physics.ball_flight_validity import club_class_of
+from src.shared.python.physics.ball_flight_validity import (
+    club_class_of,
+    ends_on_ground,
+)
 from src.shared.python.physics.ball_launch_conditions import EnvironmentalConditions
 from src.shared.python.physics.swing_ball_flight_pipeline import (
     PipelineResult,
@@ -148,7 +151,12 @@ class PipelineLandingSimulator:
         lie: str = "fairway",
         spin_factor: NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
-        """Land each impact row; ``spin_factor`` scales row i's launch spin; ``slope``/``lie`` match :data:`LandingSimulator` and are ignored here."""
+        """Land each impact row; ``spin_factor`` scales row i's launch spin; ``slope``/``lie`` match :data:`LandingSimulator` and are ignored here.
+
+        Raises:
+            ValueError: a ball is still in the air at the pipeline's flight time
+                limit, so it has no landing point (#15443).
+        """
         _ = (slope, lie)
         n = len(impacts)
         spin = np.ones(n) if spin_factor is None else np.asarray(spin_factor, float)
@@ -159,6 +167,13 @@ class PipelineLandingSimulator:
             swing = swing_state_from_impact(impacts[i], skill)
             result = pipe.run(swing, spin_factor=float(spin[i]), club=club)
             end = result.trajectory[-1]
+            # Only the landing matters here: a landed flight outside the reporting
+            # envelope (blown back, far off line) still has a landing point.
+            if not ends_on_ground(np.array([end.position], dtype=float)):
+                raise ValueError(
+                    f"{skill} flight of impact row {i} (wind {wind} mph) ends at "
+                    f"{end.time:.1f} s before landing; it has no landing point"
+                )
             out[i, :2] = (end.position[0] * M_TO_YD, end.position[1] * M_TO_YD)
             if self._landing_state:
                 out[i, 2:5] = end.velocity[:3]
