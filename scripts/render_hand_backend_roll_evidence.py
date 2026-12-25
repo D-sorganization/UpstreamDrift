@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,23 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from src.shared.python.grip_spec import GripSpec, HandGripSpec
-from src.shared.python.model_appearance.hand_backends.types import HandSide
+from src.shared.python.model_appearance.hand_backends.types import (
+    HandSide,
+    HandVisualResult,
+)
+from src.shared.python.model_appearance.hand_backends.golf_grip import load_golf_grip
+from src.shared.python.model_appearance.hand_backends.posing import (
+    tapered_grip_obstacle,
+)
+from src.shared.python.model_appearance.hand_backends.qa import load_hand_visual_quality
+from src.shared.python.model_appearance.hand_backends.skinned_pair import (
+    build_grip_hands,
+)
+from src.shared.python.model_appearance.skinned_club_hands import (
+    owner_grip_spec,
+    seat_settings,
+    trail_seat,
+)
 from src.shared.python.model_appearance.hand_backends.preview import (
     render_shaded_scene_rgb,
     skin_tone_rgb,
@@ -259,6 +276,86 @@ def render_size_skin_variants(
     return out
 
 
+def capped_clearances(pair: dict[str, HandVisualResult]) -> dict[str, float]:
+    """Measure both skins in the lead frame against one carried cap, in metres.
+
+    Refuse different grip surfaces and any vertex deeper than the configured
+    tolerance. These are vertex gaps, not a contact or dynamics certificate.
+    """
+    lead = pair["lead"]
+    profile, station = lead.grip_profile, lead.grip_below_butt_m
+    if profile is None or station is None or profile.butt_cap_flare_m <= 0:
+        raise ValueError("expected a shared capped grip")
+    obstacle = tapered_grip_obstacle(profile, lead.grip_radius_m, station)
+    quality: dict[str, Any] = load_hand_visual_quality()
+    tolerance = float(quality["penetration_tolerance_m"])
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("invalid penetration tolerance")
+    gaps: dict[str, float] = {}
+    for side in ROLES:
+        hand = pair[side]
+        if (
+            hand.side != side
+            or hand.grip_profile != profile
+            or hand.grip_below_butt_m is None
+            or not math.isclose(hand.grip_below_butt_m, station)
+            or not math.isclose(hand.grip_radius_m, lead.grip_radius_m)
+        ):
+            raise ValueError(f"{side} does not use the shared capped grip")
+        gap = float(obstacle(hand.mesh.vertices).min())
+        if not math.isfinite(gap) or gap < -tolerance:
+            raise ValueError(f"{side} grip penetration exceeds tolerance: {gap} m gap")
+        gaps[side] = gap
+    return gaps
+
+
+def render_capped_pair(output_dir: Path) -> None:
+    """Render the coupled skinned pair with the butt cap enabled for this run."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    visual = DEFAULT_HAND_VISUAL_SETTINGS
+    job = _RollRenderJob(
+        output_dir,
+        "capped_pair",
+        max(1024, visual.render_frame_px),
+        visual.render_frame_fill,
+    )
+    quality: dict[str, Any] = load_hand_visual_quality()
+    radius = float(quality["grip_radius_m"])
+    profile = load_golf_grip().to_tapered_profile()
+    settings = replace(seat_settings(trail_seat()), grip_profile=profile)
+    poses = []
+    for roll in ROLLS:
+        spec = owner_grip_spec(roll)
+        pair = build_grip_hands(spec, grip_radius_m=radius, settings=settings)
+        gaps = capped_clearances(pair)
+        lead = pair["lead"]
+        if lead.grip_profile != profile:
+            raise ValueError("solver returned a different capped grip")
+        drawables = [(pair[side].mesh, pair[side].skin_rgb, 0.09) for side in ROLES]
+        drawables.extend(club_under_hand(lead, spec))
+        focus = np.vstack([pair[side].mesh.vertices for side in ROLES])
+        frames = _render_strip_and_iso(
+            job, drawables, focus, roll, "both", "both_hands"
+        )
+        poses.append(
+            {
+                "roll_deg": roll,
+                "min_clearance_m": gaps,
+                "below_butt_m": lead.grip_below_butt_m,
+                "radius_m": lead.grip_radius_m,
+                "frames": frames,
+            }
+        )
+    report = {
+        "profile": asdict(profile),
+        "penetration_tolerance_m": quality["penetration_tolerance_m"],
+        "poses": poses,
+    }
+    (output_dir / "capped_pair.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and render the roll-strip evidence."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -268,8 +365,17 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path("docs/development/full_body_models/evidence/hand_backends"),
     )
-    parser.add_argument("--backend", default="procedural_skin")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--backend", default="procedural_skin")
+    mode.add_argument(
+        "--capped-pair",
+        action="store_true",
+        help="Render only the coupled skinned pair on the capped grip.",
+    )
     args = parser.parse_args(argv)
+    if args.capped_pair:
+        render_capped_pair(args.output_dir)
+        return 0
     render_roll_strip(args.output_dir, args.backend)
     render_size_skin_variants(args.output_dir, args.backend)
     return 0

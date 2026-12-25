@@ -51,7 +51,8 @@ def test_capped_pair_frames_and_clearances(
     assert len(scenes) == 4 * len(roll.ROLLS)
     assert [row["roll_deg"] for row in report["poses"]] == list(roll.ROLLS)
     profile = load_golf_grip().to_tapered_profile()
-    radius = float(load_hand_visual_quality()["grip_radius_m"])
+    radius = load_hand_visual_quality()["grip_radius_m"]
+    assert isinstance(radius, float)
     settings = replace(seat_settings(trail_seat()), grip_profile=profile)
     for i, row in enumerate(report["poses"]):
         spec = owner_grip_spec(row["roll_deg"])
@@ -84,6 +85,13 @@ def test_refuse_invalid_capped_pair(fault: str) -> None:
         grip_below_butt_m=0.09,
     )
     trail = replace(lead, side="trail")
+    obstacle = tapered_grip_obstacle(profile, 0.011, 0.09)
+    expected_gap = float(obstacle(mesh.vertices).min())
+    assert expected_gap > 0
+    assert roll.capped_clearances({"lead": lead, "trail": trail}) == {
+        "lead": expected_gap,
+        "trail": expected_gap,
+    }
     if fault == "missing":
         lead = replace(lead, grip_profile=None, grip_below_butt_m=None)
     elif fault == "station":
