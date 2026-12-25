@@ -22,16 +22,6 @@ from .registry import ToolContractRegistry
 ToolRunStatus = Literal["completed", "failed"]
 _STATUSES = get_args(ToolRunStatus)
 
-_RUNNER_ERRORS: tuple[type[Exception], ...] = (
-    ValueError,
-    TypeError,
-    RuntimeError,
-    ImportError,
-    ArithmeticError,
-    LookupError,
-    OSError,
-)
-
 
 class UnknownToolRunnerError(LookupError):
     """No runner is registered for the contracted tool."""
@@ -151,7 +141,7 @@ class ToolRunnerRegistry:
             raise DuplicateToolRunnerError(f"tool {tool_id!r} already has a runner")
         try:
             runner = build()
-        except _RUNNER_ERRORS as exc:
+        except Exception as exc:
             raise ToolRunnerRegistrationError(
                 f"tool {tool_id!r}: its runner could not be built: {exc}"
             ) from exc
@@ -227,7 +217,7 @@ def _attempt(
     """Return the reason and the results of one runner call; never both."""
     try:
         produced = runner.invoke(inputs, contract)
-    except _RUNNER_ERRORS as exc:
+    except Exception as exc:
         return f"{type(exc).__name__}: {exc}", None
     if not isinstance(produced, Mapping):
         named = type(produced).__name__

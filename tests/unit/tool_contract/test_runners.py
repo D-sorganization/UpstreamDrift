@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from src.shared.python.core.error_utils import ModelLoadError, SimulationError
 from src.shared.python.tool_contract import (
     DuplicateToolRunnerError,
     ResultHint,
@@ -175,6 +176,35 @@ def test_a_raising_runner_fails_the_run_and_keeps_its_reason() -> None:
     assert record.status == "failed" and record.results is None
     assert "RuntimeError: solver diverged" in str(record.reason)
     assert record.finished_at >= record.started_at
+
+
+class _EngineBoom(Exception):
+    """A plain-``Exception`` runner failure outside the builtin families."""
+
+
+@pytest.mark.parametrize(
+    "blowup",
+    [
+        SimulationError("solver diverged"),
+        ModelLoadError("swing.xml", "missing file"),
+        AttributeError("'stub' object has no attribute 'engine'"),
+        _EngineBoom("engine exploded"),
+    ],
+    ids=["SimulationError", "ModelLoadError", "AttributeError", "plain-Exception"],
+)
+def test_a_runner_raising_outside_the_builtin_families_still_fails_the_run(
+    blowup: Exception,
+) -> None:
+    def boom(
+        inputs: Mapping[str, object], contract: ToolContract
+    ) -> Mapping[str, object]:
+        raise blowup
+
+    runners = _registry()
+    runners.register(_TOOL, lambda: _runner(produce=boom))
+    record = runners.run(_TOOL, {"seed": 1})
+    assert record.status == "failed" and record.results is None
+    assert f"{type(blowup).__name__}: {blowup}" in str(record.reason)
 
 
 def test_a_run_shares_no_state_with_the_caller_or_the_runner() -> None:
