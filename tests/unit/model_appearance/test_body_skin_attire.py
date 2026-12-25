@@ -38,6 +38,10 @@ def _placket(**changes: object) -> dict[str, object]:
     return _polo(placket={**POLO.get("placket", {}), **changes})
 
 
+def _crest(**changes: object) -> dict[str, object]:
+    return _polo(crest={**POLO.get("crest", {}), **changes})
+
+
 def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
     settings, red = attire.load_attire_settings(), (0.6, 0.1, 0.1, 1.0)
     navy = settings.attires[settings.default].shirt_rgba
@@ -81,6 +85,9 @@ def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
         _placket(width_m="wide"),
         _placket(button_rgba=[1, 1, 2, 1]),
         _placket(zip_m=0.1),  # unknown value
+        _polo(crest=...),
+        _crest(mark_rgba=[1, 1, 2, 1]),
+        _crest(motto_m=0.1),  # unknown value
         {"attires": {"none": POLO, "tipped_polo": POLO}},
         {"default": None},  # written without the key
     ],
@@ -137,6 +144,18 @@ def test_the_placket_takes_the_shirts_colour_and_may_be_left_out(
     assert attire.load_attire_settings(path).worn_placket(None) is None
 
 
-def test_every_placket_value_has_a_source() -> None:
-    text = " ".join(v for k, v in RAW["sources"].items() if ".placket." in k)
-    assert [key for key in POLO["placket"] if key not in text] == []
+def test_the_crest_reads_on_the_navy_and_may_be_left_out(tmp_path: Path) -> None:
+    settings = attire.load_attire_settings()
+    crest = settings.worn_crest(None)
+    assert crest is not None and min(crest.rgba("crest")[:3]) > 0.8  # off-white
+    assert max(crest.rgba("crest_mark")[:2]) < 0.5  # a blue that shows on it
+    assert settings.worn_crest(attire.NO_ATTIRE) is None
+    path = tmp_path / "attire_settings.json"
+    path.write_text(json.dumps({**RAW, **_polo(crest=None)}))
+    assert attire.load_attire_settings(path).worn_crest(None) is None
+
+
+@pytest.mark.parametrize("part", ["placket", "crest"])
+def test_every_placket_and_crest_value_has_a_source(part: str) -> None:
+    text = " ".join(v for k, v in RAW["sources"].items() if f".{part}." in k)
+    assert [key for key in POLO[part] if key not in text] == []
