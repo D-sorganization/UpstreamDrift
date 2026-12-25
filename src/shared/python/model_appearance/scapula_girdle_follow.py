@@ -5,7 +5,8 @@ swept (as a linear-blend translation along ``scapula_axis``) across fractions
 of its joint range; every pose must keep the girdle skin a closed 2-manifold,
 seam pairs may not open beyond their bind distance by ``max_seam_gap_m``, edge
 stretch ``L(q)/L(q0)`` stays inside the band, and the band centroid follows the
-scapula by ``min_scapula_follow_ratio``. A second guardrail keeps the visual
+scapula by ``min_scapula_follow_ratio`` once at least one sample is strictly
+above ``min_scapula_disp_m``. A second guardrail keeps the visual
 skin out of the analytic physics model. Callers pass flat mappings (no MuJoCo
 or spec-builder reach-through). Bounds:
 ``assets/body_skin_cc0/scapula_follow_settings.json``.
@@ -253,8 +254,10 @@ def audit_scapula_follow_sweep(
 ) -> ScapulaFollowReport:
     """Sweep the scapula across ``jnt_range_m`` and enforce every bound.
 
-    Raises ``ValueError`` naming the first failing pose and metric; on success
-    returns one metric record per ``settings.sweep_alphas`` entry.
+    At least one sampled displacement must be strictly above
+    ``min_scapula_disp_m``. Raises ``ValueError`` naming an unmeasurable
+    sweep or the first failing pose and metric; on success returns one
+    metric record per ``settings.sweep_alphas`` entry.
     """
     verts, faces, seams, girdle = _rig_arrays(rig)
     lo, hi = (float(v) for v in rig["jnt_range_m"])
@@ -263,6 +266,7 @@ def audit_scapula_follow_sweep(
     scap_w, err = _rig_weights(rig, len(verts), settings.weight_sum_tol)
     axis = np.asarray(settings.scapula_axis, dtype=np.float64)
     metrics = []
+    measurable = False
     for alpha in settings.sweep_alphas:
         disp_vec = (lo + alpha * (hi - lo)) * axis
         posed = verts + scap_w[:, None] * disp_vec[None, :]
@@ -270,7 +274,14 @@ def audit_scapula_follow_sweep(
             verts, posed, faces, seams, girdle, disp_vec, alpha
         )
         _check_pose(pm, settings)
+        if pm.scapula_disp_m > settings.min_scapula_disp_m:
+            measurable = True
         metrics.append(pm)
+    if not measurable:
+        raise ValueError(
+            "no sampled scapula displacement exceeded "
+            f"min_scapula_disp_m={settings.min_scapula_disp_m:g} m"
+        )
     return ScapulaFollowReport(pose_metrics=tuple(metrics), max_weight_sum_err=err)
 
 
