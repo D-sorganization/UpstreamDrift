@@ -2347,14 +2347,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/tools/sidekick/_embed_adapter.py",
-      "line": 68,
-      "column": null,
-      "severity": "error",
-      "message": "\"AIAssistantPanel\" has no attribute \"set_action_service\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_builders_mixin.py",
       "line": 714,
       "column": null,

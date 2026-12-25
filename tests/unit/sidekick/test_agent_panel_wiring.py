@@ -8,11 +8,18 @@ from typing import Any
 
 import pytest
 
+from src.launchers import sidekick_host_port
 from src.launchers.sidekick_host_port import create_launcher_action_service
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _isolated_audit_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the action audit file out of the real user config directory."""
+    monkeypatch.setattr(sidekick_host_port, "user_config_dir", lambda: tmp_path)
 
 
 class _Host:
