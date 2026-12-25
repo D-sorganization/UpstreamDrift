@@ -85,10 +85,15 @@ class _NumpyPlane:
 # ---------------------------------------------------------------------------
 
 # Joint name candidates for the clubhead position, searched in order.
-_CLUBHEAD_KEYS: tuple[str, ...] = ("clubhead", "club_head", "grip_end")
+# The grip end is a hand-side point, so it never stands in for the clubhead.
+_CLUBHEAD_KEYS: tuple[str, ...] = ("clubhead", "club_head")
 
 # Joint name candidates for the lead-hand position.
 _HAND_KEYS: tuple[str, ...] = ("lead_hand", "hand", "wrist", "grip")
+
+
+# Horizontal components shorter than this carry no azimuth (mirrors fsp.rs).
+_MIN_HORIZONTAL = 1e-9
 
 
 def _fit_plane(pts: np.ndarray) -> Any:
@@ -151,7 +156,13 @@ def _slope_deg(plane: Any) -> float:
 
 
 def _direction_deg(plane: Any, target_line: np.ndarray) -> float:
-    """Azimuth of the FSP relative to *target_line*, in (-180, 180] degrees."""
+    """Azimuth of the plane's ground trace from *target_line*, in (-90, 90].
+
+    The trace is where the plane meets the ground (``z x normal``). It is an
+    undirected line, so the result does not depend on the sign of the fitted
+    normal. Positive is counter-clockwise seen from above. A horizontal plane
+    has no trace and uses ``+X``; a vertical target has no azimuth and gives NaN.
+    """
     if _RUST_AVAILABLE and _rust_fsp is not None:
         tl = (
             target_line.tolist()
@@ -159,25 +170,20 @@ def _direction_deg(plane: Any, target_line: np.ndarray) -> float:
             else list(target_line)
         )
         return float(_rust_fsp.fsp_direction_deg(plane, tl))
-    # NumPy fallback: project target_line onto the plane and measure azimuth.
+    tx, ty = float(target_line[0]), float(target_line[1])
+    if np.hypot(tx, ty) < _MIN_HORIZONTAL:
+        return float("nan")
     normal = _plane_normal_array(plane)
-    dot = float(np.dot(target_line, normal))
-    proj = target_line - dot * normal
-    proj_mag = float(np.linalg.norm(proj))
-    if proj_mag < 1e-12:
-        return 0.0
-    proj_unit = proj / proj_mag
-    ref = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-    ref_dot = float(np.dot(ref, normal))
-    ref_proj = ref - ref_dot * normal
-    ref_mag = float(np.linalg.norm(ref_proj))
-    if ref_mag < 1e-12:
-        return float(np.degrees(np.arctan2(float(proj[1]), float(proj[0]))))
-    ref_unit = ref_proj / ref_mag
-    cos_theta = float(np.clip(np.dot(ref_unit, proj_unit), -1.0, 1.0))
-    cross = np.cross(ref_unit, proj_unit)
-    sign = float(np.sign(np.dot(cross, normal)))
-    return float(sign * np.degrees(np.arccos(cos_theta)))
+    trace_x, trace_y = -float(normal[1]), float(normal[0])
+    if np.hypot(trace_x, trace_y) < _MIN_HORIZONTAL:
+        trace_x, trace_y = 1.0, 0.0
+    cross = tx * trace_y - ty * trace_x
+    dot = tx * trace_x + ty * trace_y
+    angle = float(np.degrees(np.arctan2(cross, dot)))
+    # Fold the undirected trace into (-90, 90].
+    if angle > 90.0:
+        return angle - 180.0
+    return angle + 180.0 if angle <= -90.0 else angle
 
 
 def _point_to_plane_distance(point: np.ndarray, plane: Any) -> float:
@@ -203,12 +209,12 @@ class FspResult:
         plane: Best-fit plane object (Rust ``Plane`` or ``_NumpyPlane``).
             Has ``.normal`` and ``.centroid`` attributes.
         slope_deg: Angle between the plane normal and vertical, in [0, 90].
-        direction_deg: Azimuth of the FSP relative to the target line,
-            in (-180, 180].
+        direction_deg: Azimuth of the FSP ground trace relative to the target
+            line, in (-90, 90]; NaN when the target line is vertical.
         clubhead_deviations: Signed distances of each clubhead position
             from the FSP, shape (N,).
         hand_deviations: Signed distances of each lead-hand position
-            from the FSP, shape (N,).
+            from the FSP, shape (N,); NaN where a frame has no hand position.
     """
 
     plane: Any
@@ -285,8 +291,7 @@ def extract_clubhead_trajectory(
     """Extract clubhead 3-D positions from ``frames[start_idx:end_idx+1]``.
 
     Key resolution order for clubhead position:
-    ``"clubhead"`` -> ``"club_head"`` -> ``"grip_end"`` ->
-    joint with maximum velocity (dynamic fallback).
+    ``"clubhead"`` -> ``"club_head"``.
 
     Design by Contract:
         Precondition: ``end_idx > start_idx`` -- raises ``ValueError`` otherwise.
@@ -301,7 +306,8 @@ def extract_clubhead_trajectory(
         ``N = end_idx - start_idx + 1``.
 
     Raises:
-        ValueError: If ``end_idx <= start_idx``.
+        ValueError: If ``end_idx <= start_idx`` or a frame has no clubhead
+            position; another point is never substituted for it.
     """
     if end_idx <= start_idx:
         raise ValueError(
@@ -314,6 +320,11 @@ def extract_clubhead_trajectory(
 
     for frame in window:
         pos = _extract_position_from_frame(frame, _CLUBHEAD_KEYS)
+        if pos is None:
+            raise ValueError(
+                f"frame {start_idx + len(positions)} has no clubhead position; "
+                f"expected one of {_CLUBHEAD_KEYS}"
+            )
         positions.append(pos)
 
     return np.asarray(positions, dtype=np.float64)
@@ -334,7 +345,8 @@ def compute_swing_fsp(sim_frames: list[Any]) -> FspResult:
 
     Raises:
         ValueError: Propagated from :func:`detect_md_mf_window` (< 5 frames)
-            or if the trajectory is degenerate (< 3 non-collinear points).
+            or :func:`extract_clubhead_trajectory` (no clubhead position), or if
+            the trajectory is degenerate (< 3 non-collinear points).
     """
     start_idx, end_idx = detect_md_mf_window(sim_frames)
     clubhead_traj = extract_clubhead_trajectory(sim_frames, start_idx, end_idx)
@@ -428,40 +440,23 @@ def _find_impact_by_velocity(sim_frames: list[Any]) -> int:
 
 def _extract_position_from_frame(
     frame: Any, key_candidates: tuple[str, ...]
-) -> np.ndarray:
+) -> np.ndarray | None:
     """Extract a 3-D position from *frame* by trying *key_candidates* in order.
-
-    If none of the candidate keys are found, falls back to the first 3-D
-    array value found, or zeros as a last resort.
 
     Args:
         frame: A simulation frame dictionary.
         key_candidates: Ordered sequence of key names to try.
 
     Returns:
-        Float64 array of shape (3,).
+        Float64 array of shape (3,), or ``None`` when no candidate is present.
+        Any other 3-vector is a different quantity and is never substituted.
     """
     if isinstance(frame, dict):
         for key in key_candidates:
             val = frame.get(key)
             if val is not None:
                 return np.asarray(val, dtype=np.float64)
-
-        # Dynamic fallback: first value that looks like a 3-D position
-        for val in frame.values():
-            try:
-                arr = np.asarray(val, dtype=np.float64)
-                if arr.shape == (3,):
-                    return arr
-            except (ValueError, TypeError):
-                continue
-
-    # Last resort: zeros
-    logger.warning(
-        "Could not find position key in frame; returning zeros. Keys tried: %s",
-        key_candidates,
-    )
-    return np.zeros(3, dtype=np.float64)
+    return None
 
 
 def _extract_hand_trajectory(
@@ -475,11 +470,23 @@ def _extract_hand_trajectory(
         end_idx: Last frame index (inclusive).
 
     Returns:
-        Float64 array of shape (N, 3).
+        Float64 array of shape (N, 3); NaN rows mark frames without a hand.
     """
     window = sim_frames[start_idx : end_idx + 1]
-    positions = [_extract_position_from_frame(frame, _HAND_KEYS) for frame in window]
-    return np.asarray(positions, dtype=np.float64)
+    found = [_extract_position_from_frame(frame, _HAND_KEYS) for frame in window]
+    missing = sum(pos is None for pos in found)
+    if missing:
+        logger.warning(
+            "No hand position in %d of %d frames; hand deviations are NaN there. "
+            "Keys tried: %s",
+            missing,
+            len(found),
+            _HAND_KEYS,
+        )
+    absent = np.full(3, np.nan)
+    return np.asarray(
+        [absent if pos is None else pos for pos in found], dtype=np.float64
+    )
 
 
 def _estimate_target_line(trajectory: np.ndarray) -> np.ndarray:

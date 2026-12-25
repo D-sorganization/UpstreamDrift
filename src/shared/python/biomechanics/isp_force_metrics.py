@@ -199,6 +199,18 @@ def _finite_diff(times: Arr, values: Arr, idx: int) -> Any:
     return wp * values[idx - 1] + wc * values[idx] + wn * values[idx + 1]
 
 
+def _align_normal_signs(unit_n: Arr) -> Arr:
+    """Return the normals with each sign continuous with its predecessor.
+
+    ``n`` and ``-n`` describe the same plane, so a sign flip between samples is
+    not motion; differencing it read as 180 deg per frame (18,000 deg/s at
+    100 Hz, #17396).
+    """
+    flips = np.sum(unit_n[1:] * unit_n[:-1], axis=1) < 0.0
+    signs = np.where(np.cumsum(flips) % 2 == 1, -1.0, 1.0)
+    return unit_n * np.concatenate(([1.0], signs))[:, None]
+
+
 def _populate_segment(
     times: Arr,
     unit_n: Arr,
@@ -212,7 +224,8 @@ def _populate_segment(
         results[start] = _invalid_motion(gap_broken=start > 0 or end < n_total - 1)
         return
 
-    st, sn = times[start : end + 1], unit_n[start : end + 1]
+    st = times[start : end + 1]
+    sn = _align_normal_signs(unit_n[start : end + 1])
     incl_deg = np.degrees(np.arccos(np.clip(sn[:, 2], -1.0, 1.0)))
     dir_deg = np.degrees(np.unwrap(np.arctan2(sn[:, 1], sn[:, 0])))
     seg_len = len(st)
