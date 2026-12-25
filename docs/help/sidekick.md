@@ -32,9 +32,10 @@ It is the desktop counterpart to the browser AI Assistant page.
   falls back to the top-level launcher window, whose
   `sidekick_action_service` property builds the gated service on demand. The
   adapter then calls `AIAssistantPanel.set_action_service`, which declares the
-  service's registered actions to the provider as `sidekick.action.*` tools,
-  adds the derived action catalogue to the system prompt, and dispatches calls
-  back through the service on the GUI thread.
+  service's registered actions to the provider as `sidekick-action-*` tools,
+  adds the derived action catalogue to the system prompt, and offers
+  `invoke_sidekick_action`, which runs an action through the service on the GUI
+  thread. The panel does not yet execute tool calls returned by the model.
 
 ## Outputs
 

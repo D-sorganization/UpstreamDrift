@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import types
 from typing import Any
@@ -85,7 +86,7 @@ def test_panel_without_action_service_exposes_no_sidekick_tools(
     panel = _panel(qapp, tmp_path, monkeypatch)
 
     assert panel._sidekick_tool_declarations() == []
-    assert "sidekick_system_prompt" not in panel._context.metadata
+    assert "Launcher Actions" not in _prompt_preferences(panel)
 
 
 def test_panel_set_action_service_adds_prompt_and_tool_catalog(
@@ -101,11 +102,8 @@ def test_panel_set_action_service_adds_prompt_and_tool_catalog(
     tools = panel._sidekick_tool_declarations()
 
     assert service._dispatcher is panel._main_thread_dispatcher
-    assert "subtab.list" in panel._context.metadata["sidekick_system_prompt"]
-    assert any(
-        tool.get("function", {}).get("name") == "sidekick.action.subtab.list"
-        for tool in tools
-    )
+    assert "subtab.list" in _prompt_preferences(panel)["Launcher Actions"]
+    assert "sidekick-action-subtab-list" in [tool.name for tool in tools]
 
 
 def test_panel_invokes_sidekick_actions_on_gui_thread(
@@ -129,9 +127,14 @@ def test_panel_invokes_sidekick_actions_on_gui_thread(
     assert host.focused == ["workspace"]
 
 
-def _action_names(declarations: list[dict[str, Any]]) -> list[str]:
+def _prompt_preferences(panel: Any) -> dict[str, Any]:
+    """Return the prompt-memory section the adapters render."""
+    return panel._context.metadata["prompt_memory"]["preferences"]
+
+
+def _action_names(declarations: list[Any]) -> list[str]:
     """Extract the provider-facing tool names from one declaration list."""
-    return [str(entry["function"]["name"]) for entry in declarations]
+    return [entry.name for entry in declarations]
 
 
 def test_attached_actions_reach_the_real_send_path(qapp, tmp_path, monkeypatch) -> None:
@@ -152,7 +155,57 @@ def test_attached_actions_reach_the_real_send_path(qapp, tmp_path, monkeypatch) 
     send_path = _action_names(panel._build_tool_declarations())
 
     assert set(_action_names(panel._sidekick_tool_declarations())) <= set(send_path)
-    assert "sidekick.action.subtab.focus" in send_path
+    assert "sidekick-action-subtab-focus" in send_path
+
+
+def test_real_adapter_receives_valid_tools_and_the_catalogue(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Drive a real adapter's ``stream_response`` with a fake client."""
+    from src.shared.python.ai.adapters.openai_adapter import OpenAIAdapter
+
+    sent: dict[str, Any] = {}
+
+    def _create(**kwargs: Any) -> list[Any]:
+        sent.update(kwargs)
+        return []
+
+    client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create))
+    )
+    adapter = OpenAIAdapter(api_key="test-key")
+    monkeypatch.setattr(adapter, "_get_client", lambda: client)
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=_Host())
+    )
+
+    list(
+        adapter.stream_response("hi", panel._context, panel._build_tool_declarations())
+    )
+
+    names = [tool["function"]["name"] for tool in sent["tools"]]
+    assert "sidekick-action-subtab-focus" in names
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) for name in names)
+    system = "".join(m["content"] for m in sent["messages"] if m["role"] == "system")
+    assert "subtab.focus" in system
+
+
+def test_declared_tool_name_dispatches_to_its_action(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+
+    result = panel.invoke_sidekick_action(
+        "sidekick-action-subtab-focus", {"tab_id": "workspace"}
+    )
+
+    assert result.ok is True
+    assert host.focused == ["workspace"]
 
 
 def test_detaching_the_service_clears_prompt_and_declarations(
@@ -166,11 +219,11 @@ def test_detaching_the_service_clears_prompt_and_declarations(
             embedded_host=_Host(),
         )
     )
-    assert "sidekick_system_prompt" in panel._context.metadata
+    assert "Launcher Actions" in _prompt_preferences(panel)
 
     panel.set_action_service(None)
 
-    assert "sidekick_system_prompt" not in panel._context.metadata
+    assert "Launcher Actions" not in _prompt_preferences(panel)
     assert panel._sidekick_tool_declarations() == []
 
 
@@ -185,7 +238,7 @@ def test_set_action_service_rejects_non_service_without_attaching(
         panel.set_action_service(rejected)
 
     assert panel._sidekick_tool_declarations() == []
-    assert "sidekick_system_prompt" not in panel._context.metadata
+    assert "Launcher Actions" not in _prompt_preferences(panel)
 
 
 def test_invoke_without_an_attached_service_runs_nothing(

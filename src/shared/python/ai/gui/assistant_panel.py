@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         SidekickActionService,
     )
 
+from src.shared.python.ai.adapters.base import ToolDeclaration
 from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
 
 logger = get_logger(__name__)
@@ -107,6 +108,24 @@ _SIDEKICK_SERVICE_API: tuple[str, ...] = (
     "set_main_thread_dispatcher",
 )
 _SIDEKICK_TOOL_PREFIX = "sidekick.action."
+_SIDEKICK_PROMPT_KEY = "Launcher Actions"
+
+
+def _provider_safe_name(tool_name: str) -> str:
+    """Encode a tool name for providers, which reject dots in function names."""
+    return tool_name.replace(".", "-")
+
+
+def _to_tool_declaration(entry: dict[str, Any]) -> ToolDeclaration:
+    """Convert a provider-shaped dict into the object the adapters consume."""
+    spec = entry.get("function", entry)
+    schema = spec.get("input_schema") or spec.get("parameters") or {}
+    return ToolDeclaration(
+        name=spec["name"],
+        description=spec.get("description", ""),
+        parameters=dict(schema.get("properties", {})),
+        required=list(schema.get("required", [])),
+    )
 
 
 def _sidekick_action_tools(service: Any) -> list[tuple[str, str, dict[str, Any]]]:
@@ -629,17 +648,18 @@ class AIAssistantPanel(QWidget):
         self._context.metadata["project_root"] = str(self._project_root)
         # The Sidekick system prompt is derived from the attached service, so
         # it is rebuilt here rather than cached: detaching the service must
-        # remove it, or the model keeps being told about actions it can no
-        # longer invoke.
-        if self._sidekick_action_service is None:
-            self._context.metadata.pop("sidekick_system_prompt", None)
-        else:
+        # remove it. It travels inside ``prompt_memory`` because that is the
+        # context section every adapter renders into its system prompt.
+        if self._sidekick_action_service is not None:
             from src.shared.python.sidekick.agent.planner import (
                 build_sidekick_system_prompt,
             )
 
-            self._context.metadata["sidekick_system_prompt"] = (
-                build_sidekick_system_prompt(service=self._sidekick_action_service)
+            preferences = self._context.metadata["prompt_memory"].setdefault(
+                "preferences", {}
+            )
+            preferences[_SIDEKICK_PROMPT_KEY] = build_sidekick_system_prompt(
+                service=self._sidekick_action_service
             )
 
     def _on_memory_sync_requested(self) -> None:
@@ -802,7 +822,7 @@ class AIAssistantPanel(QWidget):
             return "anthropic"
         return "openai"
 
-    def _build_tool_declarations(self) -> list[dict[str, Any]]:
+    def _build_tool_declarations(self) -> list[ToolDeclaration]:
         declarations: list[dict[str, Any]] = tool_declarations_for_access_mode(
             self._tools_registry,
             self._access_mode,
@@ -810,10 +830,12 @@ class AIAssistantPanel(QWidget):
             rag_enabled=self._rag_enabled,
             max_expertise=self._context.user_expertise.value,
         )
-        declarations.extend(self._sidekick_tool_declarations())
-        return declarations
+        return [
+            *(_to_tool_declaration(entry) for entry in declarations),
+            *self._sidekick_tool_declarations(),
+        ]
 
-    def _sidekick_tool_declarations(self) -> list[dict[str, Any]]:
+    def _sidekick_tool_declarations(self) -> list[ToolDeclaration]:
         """Declare the attached action service to the provider.
 
         Returns an empty list when no service is attached, so a host that
@@ -825,38 +847,16 @@ class AIAssistantPanel(QWidget):
         service = self._sidekick_action_service
         if service is None:
             return []
-
-        provider_format = self._provider_tool_format()
-        declarations: list[dict[str, Any]] = []
-        for name, description, parameters in _sidekick_action_tools(service):
-            if provider_format == "anthropic":
-                declarations.append(
-                    {
-                        "name": name,
-                        "description": description,
-                        "input_schema": parameters,
-                    }
-                )
-            elif provider_format == "openai":
-                declarations.append(
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "description": description,
-                            "parameters": parameters,
-                        },
-                    }
-                )
-            else:
-                declarations.append(
-                    {
-                        "name": name,
-                        "description": description,
-                        "parameters": parameters,
-                    }
-                )
-        return declarations
+        return [
+            _to_tool_declaration(
+                {
+                    "name": _provider_safe_name(name),
+                    "description": description,
+                    "parameters": parameters,
+                }
+            )
+            for name, description, parameters in _sidekick_action_tools(service)
+        ]
 
     # ------------------------------------------------------------------
     # Adapter / settings
@@ -926,6 +926,9 @@ class AIAssistantPanel(QWidget):
     ) -> ActionResult:
         """Dispatch one action through the attached service.
 
+        ``action_id`` may also be the provider-safe tool name declared to the
+        model, which is mapped back to the registered action.
+
         The service owns the policy verdict and the audit record, so this
         is the only action entry point a chat surface needs.
 
@@ -935,6 +938,10 @@ class AIAssistantPanel(QWidget):
         service = self._sidekick_action_service
         if service is None:
             raise RuntimeError("no Sidekick action service is attached")
+        for name, _summary, _schema in _sidekick_action_tools(service):
+            if _provider_safe_name(name) == action_id:
+                action_id = name.removeprefix(_SIDEKICK_TOOL_PREFIX)
+                break
         return service.invoke(action_id, dict(params or {}), dry_run=dry_run)
 
     def _refresh_mcp_status(self) -> None:

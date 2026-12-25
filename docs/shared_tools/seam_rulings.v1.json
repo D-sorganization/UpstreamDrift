@@ -46,10 +46,10 @@
       "deferred_reason": "Root init cannot be deleted while UD-only packages live in the same namespace; converge on Tools' init plus pkgutil.extend_path once the UD-only packages have a home (Phase 2)."
     },
     "ai": {
-      "ruling": "ud-canonical",
+      "ruling": "split",
+      "ud_canonical_files": ["ai/gui/assistant_panel.py"],
       "status": "pending-cleanup",
-      "tools_ledger_row": "Tools#4915:ai (UD #9474 seam ruling; ai/gui/assistant_panel.py Sidekick seam #17305)",
-      "rationale": "Re-ruled ud-canonical for the #17305 panel seam: ai/gui/assistant_panel.py must carry the structural set_action_service guard in UD because the UD launcher factory builds SidekickActionService via the src.shared.python spelling while pinned Tools validates by shared.python class identity (dual module identity). Upstream UD's panel to Tools first, then delete here. Prior split inventory: 117 overlapping files, 21 UD-only files stay.",
+      "rationale": "117 overlapping files: 47 identical, 55 spelling-only, 15 real diffs where Tools is newer on every large file (adapters 2026-08-18/25 vs UD's 2026-08-01 #8322 snapshot); 21 UD-only files (ai/cli_providers 8, ai/gui 6) stay. Subpackages skills/data/peer_review are tools-canonical outright.",
       "subpackages": {
         "adapters": "tools-canonical (Tools carries the #8776 hardening: strip guards, Ollama error ladder, BitNet prompt ceiling)",
         "gui": "tools-canonical for the 20 overlapping files; 6 UD-only widgets stay",
