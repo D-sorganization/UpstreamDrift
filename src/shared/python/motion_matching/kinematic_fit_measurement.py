@@ -39,12 +39,90 @@ Array = NDArray[np.float64]
 _RUN_KEYS = ("time_s", "errors_m", "valid")
 
 
+def _validate_errors_array(errors_m: Any) -> Array:
+    """Validate ``errors_m`` is a 2-D real numeric array and convert to float64."""
+    raw = np.asarray(errors_m)
+    if raw.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(
+            f"errors_m must be a real numeric array, got dtype {raw.dtype!r}"
+        )
+    if raw.ndim != 2:
+        raise ValueError("errors_m and valid must share shape (frames, markers)")
+    return np.asarray(raw, dtype=np.float64)
+
+
+def _validate_time_array(time_s: Any, frames: int) -> Array:
+    """Validate ``time_s`` is a 1-D finite real numeric array of length ``frames``."""
+    raw = np.asarray(time_s)
+    if raw.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(
+            f"time_s must be a real numeric array, got dtype {raw.dtype!r}"
+        )
+    if raw.shape != (frames,):
+        raise ValueError("time_s must have shape (frames,)")
+    arr = np.asarray(raw, dtype=np.float64)
+    if not np.isfinite(arr).all():
+        raise ValueError("time_s must be finite")
+    return arr
+
+
+def validate_marker_mask(
+    valid: Any, expected_shape: tuple[int, ...] | None = None
+) -> NDArray[np.bool_]:
+    """Validate and normalize a 2-D marker validity mask to ``bool``.
+
+    Single mask contract shared by direct :class:`IkRun` construction and
+    :func:`load_ik_run`. Preserves Boolean masks and converts finite binary
+    numeric masks (``0``/``1`` integers or ``0.0``/``1.0`` real floats) to
+    ``NDArray[np.bool_]``. Refuses nonnumeric, object, complex, non-finite,
+    nonbinary, wrong-shape, empty, or all-False masks with ``ValueError``
+    before any indexing or comparison.
+    """
+    raw = np.asarray(valid)
+    if raw.ndim != 2 or (expected_shape is not None and raw.shape != expected_shape):
+        raise ValueError("errors_m and valid must share shape (frames, markers)")
+    kind = raw.dtype.kind
+    mask: NDArray[np.bool_]
+    if kind == "b":
+        mask = np.array(raw, dtype=np.bool_, copy=True)
+    elif kind in ("i", "u", "f"):
+        if kind == "f" and not np.isfinite(raw).all():
+            raise ValueError(
+                "valid mask must contain only finite binary values (0 or 1)"
+            )
+        if not np.all((raw == 0) | (raw == 1)):
+            raise ValueError("valid mask must contain only binary values (0 or 1)")
+        mask = np.asarray(raw == 1, dtype=np.bool_)
+    else:
+        raise ValueError(
+            f"valid mask must be boolean or binary numeric, got dtype {raw.dtype!r}"
+        )
+    if mask.size == 0:
+        raise ValueError("valid mask must be non-empty")
+    if not mask.any():
+        raise ValueError("valid mask must select at least one marker sample")
+    return mask
+
+
+def select_valid_errors(errors_m: Array, valid: Any) -> Array:
+    """Validate ``valid`` and return the 1-D array of selected marker errors."""
+    errors = _validate_errors_array(errors_m)
+    mask = validate_marker_mask(valid, expected_shape=errors.shape)
+    selected = np.asarray(errors[mask], dtype=np.float64)
+    if selected.ndim != 1 or selected.size != int(mask.sum()):
+        raise ValueError("selected error count must match true entries in valid mask")
+    return selected
+
+
 @dataclass(frozen=True)
 class IkRun:
     """Marker error magnitudes of one inverse-kinematics run.
 
     ``errors_m`` and ``valid`` are ``(frames, markers)`` and ``time_s`` is
-    ``(frames,)``. Every valid error is finite and non-negative
+    ``(frames,)``. ``valid`` is normalized via :func:`validate_marker_mask` to
+    a Boolean mask (accepting Boolean and binary ``0``/``1`` numeric masks and
+    rejecting nonbinary, non-finite, nonnumeric, empty, wrong-shape, or
+    all-False masks). Every valid error is finite and non-negative
     (``ValueError`` otherwise); invalid samples may hold ``nan``.
     """
 
@@ -53,11 +131,13 @@ class IkRun:
     valid: NDArray[np.bool_]
 
     def __post_init__(self) -> None:
-        if self.errors_m.ndim != 2 or self.valid.shape != self.errors_m.shape:
-            raise ValueError("errors_m and valid must share shape (frames, markers)")
-        if self.time_s.shape != self.errors_m.shape[:1]:
-            raise ValueError("time_s must have shape (frames,)")
-        sample = self.errors_m[self.valid]
+        errors = _validate_errors_array(self.errors_m)
+        mask = validate_marker_mask(self.valid, expected_shape=errors.shape)
+        time = _validate_time_array(self.time_s, errors.shape[0])
+        object.__setattr__(self, "time_s", time)
+        object.__setattr__(self, "errors_m", errors)
+        object.__setattr__(self, "valid", mask)
+        sample = select_valid_errors(self.errors_m, self.valid)
         if not np.isfinite(sample).all() or (sample < 0.0).any():
             raise ValueError("every valid marker error must be finite and non-negative")
 
@@ -72,11 +152,19 @@ class IkRun:
         cols = list(columns)
         return IkRun(self.time_s, self.errors_m[:, cols], self.valid[:, cols])
 
+    def valid_errors(self, frames: slice = slice(None)) -> Array:
+        """1-D array of valid marker error magnitudes in ``frames`` (at least one)."""
+        window_errors = self.errors_m[frames]
+        window_valid = self.valid[frames]
+        if window_errors.ndim != 2 or window_valid.shape != window_errors.shape:
+            raise ValueError("frames must select a 2-D (frames, markers) window")
+        if not window_valid.any():
+            raise ValueError("no valid marker sample to average")
+        return select_valid_errors(window_errors, window_valid)
+
     def rms_m(self, frames: slice = slice(None)) -> float:
         """RMS error over the valid samples of ``frames`` (at least one)."""
-        sample = self.errors_m[frames][self.valid[frames]]
-        if not sample.size:
-            raise ValueError("no valid marker sample to average")
+        sample = self.valid_errors(frames)
         return float(np.sqrt(np.mean(sample**2)))
 
 
@@ -86,10 +174,11 @@ def load_ik_run(path: Path) -> IkRun:
         missing = [key for key in _RUN_KEYS if key not in data]
         if missing:
             raise ValueError(f"trajectory file lacks {missing}")
+        errors_m = _validate_errors_array(data["errors_m"])
         return IkRun(
-            time_s=np.asarray(data["time_s"], dtype=float),
-            errors_m=np.asarray(data["errors_m"], dtype=float),
-            valid=np.asarray(data["valid"], dtype=bool),
+            time_s=_validate_time_array(data["time_s"], errors_m.shape[0]),
+            errors_m=errors_m,
+            valid=validate_marker_mask(data["valid"], expected_shape=errors_m.shape),
         )
 
 
@@ -109,6 +198,13 @@ def marker_rms_phase_rows(
     counts the frames of the phase with at least one valid marker.
     """
     _check_comparable(before, after)
+    if (
+        isinstance(address_frame, bool)
+        or isinstance(impact_frame, bool)
+        or not isinstance(address_frame, (int, np.integer))
+        or not isinstance(impact_frame, (int, np.integer))
+    ):
+        raise ValueError("address_frame and impact_frame must be integers")
     if not 0 <= address_frame < impact_frame < len(before.time_s):
         raise ValueError("need 0 <= address_frame < impact_frame < frames")
     spans = {
