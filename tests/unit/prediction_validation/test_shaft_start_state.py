@@ -96,11 +96,14 @@ def _exact_bend(self: Any, t: float) -> tuple[np.ndarray, float]:
     return bend, 0.0
 
 
-def _delivery(run: Any) -> dict[str, float]:
+def _delivery(
+    run: Any, club: Any = DRIVER, impact_time_s: float = 0.0
+) -> dict[str, float]:
     """Return every outcome of a run, launch and flight included."""
-    delivery = stages.delivery_at_impact(CASE, run, 0.0)
+    case = dataclasses.replace(CASE, club=club)
+    delivery = stages.delivery_at_impact(case, run, impact_time_s)
     head = delivery.parameters
-    launch = stages.launch_outcomes(stages.launch_and_flight(CASE, delivery.state))
+    launch = stages.launch_outcomes(stages.launch_and_flight(case, delivery.state))
     return {
         "club_speed": head.clubhead_speed_mps,
         "attack_angle": head.attack_angle_deg,
@@ -115,11 +118,32 @@ def _delivery(run: Any) -> dict[str, float]:
 
 
 @pytest.mark.parametrize("residual", [None, math.nan, math.inf, 1.01e-6, 0.07])
-def test_start_without_a_converged_bend_is_refused(residual: float | None) -> None:
-    with pytest.raises(PredictionValidationError, match="static bend was not found"):
+def test_start_without_a_verified_bend_is_refused(residual: float | None) -> None:
+    """The simulation raises first; this guards against other or older records."""
+    with pytest.raises(PredictionValidationError, match="load residual is"):
         stages._require_settled_start(
             SimpleNamespace(static_bend_residual_rad=residual)
         )
+
+
+@pytest.mark.parametrize("offset_s", [-1e-3, 0.0, 1e-3])
+def test_start_without_any_equilibrium_is_refused(
+    offset_s: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One bend that never balances, of the three the start needs, is enough."""
+    accel = simulation._ChainSim.accel
+
+    def never_in_balance_at_one_time(
+        self: Any, t: float, qc: np.ndarray, vc: np.ndarray
+    ) -> np.ndarray:
+        result = accel(self, t, qc, vc)
+        return np.ones_like(qc) if abs(t + 0.25 - offset_s) < 1e-9 else result
+
+    monkeypatch.setattr(simulation._ChainSim, "accel", never_in_balance_at_one_time)
+    refusal = "stage grip_driven_shaft refused: static bend did not converge"
+    with pytest.raises(PredictionValidationError, match=refusal) as refused:
+        _run()
+    assert "try a longer lead-in or a stiffer shaft" in str(refused.value)
 
 
 @pytest.mark.parametrize("number", [None, math.nan, 2.51, 4.0])
@@ -140,7 +164,7 @@ def test_values_at_the_limits_pass() -> None:
         (DRIVER, "Stiff", 4, 1.0, 0.15),
         (DRIVER, "Stiff", 4, 0.8, 0.25),
         (DRIVER, "Stiff", 2, 1.3, 0.10),
-        # Soft shafts from converged bends, refused by the former check.
+        # Soft shafts that the former check by acceleration refused.
         (DRIVER, "Ladies", 4, 0.568, 0.259),
         (DRIVER, "Stiff", 2, 0.4, 0.30),
         (IRON_7, "Ladies", 2, 0.5, 0.27),
@@ -152,44 +176,68 @@ def test_converged_start_is_accepted(
     run, _ = _run(
         scale, club=club, flex=flex, lead_in_s=lead_in_s, chain_links=links, **FINE
     )
-    assert run.static_bend_residual_rad < 1e-9
+    assert run.static_bend_residual_rad < 1e-12
 
 
 @pytest.mark.parametrize(
-    ("club", "flex", "links", "scale", "lead_in_s"),
+    ("club", "flex", "links", "scale", "lead_in_s", "damping", "impact_time_s"),
     [
-        # Just past the edge of convergence: the former check accepted these.
-        (DRIVER, "Stiff", 4, 1.0, 0.120),
-        (DRIVER, "Stiff", 4, 0.8, 0.156),
-        (IRON_7, "Ladies", 2, 0.8, 0.205),
-        (DRIVER, "Stiff", 1, 0.8, 0.206),
-        (DRIVER, "Stiff", 1, 1.0, 0.175),
-        # Far past it.
-        (DRIVER, "Stiff", 2, 1.0, 0.12),
-        (DRIVER, "Stiff", 2, 0.5, 0.20),
-        (DRIVER, "Stiff", 2, 0.4, 0.25),
-        (DRIVER, "Stiff", 2, 1.0, 0.06),
-        (DRIVER, "Stiff", 2, 0.6, 0.15),
+        # The fixed point stops just short of the bend.
+        (DRIVER, "Stiff", 4, 1.0, 0.120, 1.0, 0.0),
+        (DRIVER, "Stiff", 4, 0.8, 0.156, 1.0, 0.0),
+        (IRON_7, "Ladies", 2, 0.8, 0.205, 1.0, 0.0),
+        (DRIVER, "Stiff", 1, 0.8, 0.206, 1.0, 0.0),
+        (DRIVER, "Stiff", 1, 1.0, 0.175, 1.0, 0.0),
+        # The one draw of the softer study that was refused before #17343.
+        (DRIVER, "Ladies", 2, 0.566, 0.252, 0.9606, 0.0015),
+        # The fixed point oscillates far from the bend.
+        (DRIVER, "Stiff", 2, 1.0, 0.12, 1.0, 0.0),
+        (DRIVER, "Stiff", 2, 0.5, 0.20, 1.0, 0.0),
+        (DRIVER, "Stiff", 2, 0.4, 0.25, 1.0, 0.0),
+        (DRIVER, "Stiff", 2, 1.0, 0.06, 1.0, 0.0),
+        (DRIVER, "Stiff", 2, 0.6, 0.15, 1.0, 0.0),
+        # The fixed point converges to a joint that is folded over (4.6 rad).
+        (DRIVER, "Ladies", 1, 0.3, 0.12, 1.0, 0.0),
+        (DRIVER, "Stiff", 1, 0.3, 0.06, 1.0, 0.0),
+        (IRON_7, "Ladies", 1, 0.4, 0.06, 1.0, 0.0),
     ],
 )
-def test_start_that_did_not_converge_is_refused(
-    club: Any, flex: str, links: int, scale: float, lead_in_s: float
+def test_start_equals_the_exact_bend_where_the_fixed_point_fails(
+    club: Any,
+    flex: str,
+    links: int,
+    scale: float,
+    lead_in_s: float,
+    damping: float,
+    impact_time_s: float,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        _run(
-            scale, club=club, flex=flex, lead_in_s=lead_in_s, chain_links=links, **FINE
-        )
+    """These starts were refused while the fixed point was the only solver.
+
+    Since #17343 another solver takes over, so refusing them would refuse good
+    starts. The comparison bend is followed from the slow end of the track.
+    """
+    changes = {"lead_in_s": lead_in_s, "chain_links": links, **FINE}
+    changes |= {"club": club, "flex": flex, "damping": damping}
+    changes |= {"impact_time_s": impact_time_s}
+    run, _ = _run(scale, **changes)
+    assert run.static_bend_residual_rad < 1e-12
+    outcomes = _delivery(run, club, impact_time_s)
+    monkeypatch.setattr(simulation._ChainSim, "quasi_static_with_residual", _exact_bend)
+    exact = _delivery(_run(scale, **changes)[0], club, impact_time_s)
+    assert outcomes == pytest.approx(exact, rel=1e-8)
 
 
 @pytest.mark.parametrize("iterations", [1, 3])
-def test_only_convergence_separates_a_refused_start(
+def test_start_does_not_depend_on_the_iteration_budget(
     iterations: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The accepted case is refused once its fixed-point iteration is cut short."""
-    _run()
+    """A budget too small for the fixed point used to refuse the start."""
+    outcomes = _delivery(_run()[0])
     monkeypatch.setattr(simulation, "_QUASI_STATIC_ITERATIONS", iterations)
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        _run()
+    run, _ = _run()
+    assert run.static_bend_residual_rad < 1e-12
+    assert _delivery(run) == pytest.approx(outcomes, rel=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -203,7 +251,7 @@ def test_converged_start_of_a_very_soft_shaft_equals_the_exact_bend(
     lead_in_s: float,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The second shaft is refused at a 0.25 s lead-in, where it does not converge."""
+    """Soft shafts for which the fixed point still converges."""
     changes = {"flex": flex, "lead_in_s": lead_in_s, "chain_links": links, **FINE}
     outcomes = _delivery(_run(scale, **changes)[0])
     monkeypatch.setattr(simulation._ChainSim, "quasi_static_with_residual", _exact_bend)
@@ -227,16 +275,17 @@ def _hardest(stiffness: np.ndarray, lead_ins: np.ndarray) -> list[int]:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(("links", "not_found"), [(4, 0), (2, 1)])
-def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
-    links: int, not_found: int
-) -> None:
+@pytest.mark.parametrize("half", [0, 1])
+@pytest.mark.parametrize("links", [4, 2])
+def test_softer_ladies_study_refuses_no_start(links: int, half: int) -> None:
     """12 studies of 1000 draws from the declared prior at stiffness scale 0.8.
 
     Each draw runs with its own stiffness, damping, impact offset and lead-in, as
-    the plant runs it. A bend is harder to find for a softer shaft and a shorter
-    lead-in, so only the hardest draws are run; when one is refused, the next
-    hardest take its place. With 2 links one draw of the 12000 is refused.
+    the plant runs it. In every scan so far a bend was harder to find for a softer
+    shaft and a shorter lead-in. On that assumption only the draws for which no
+    other is both softer and shorter are run, in two halves for the time limit.
+    With 2 links one of them was refused before #17343, when the fixed point was
+    the only solver.
     """
     prior = declared_prior()
     draws = np.vstack(
@@ -248,28 +297,19 @@ def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
     offsets = draws[:, prior.names.index("impact_time_offset_s")]
     scores = draws[:, prior.names.index("lead_in_score")]
     lead_ins = np.array([_with_lead_in(settings, x).lead_in_s for x in scores])
-    accepted: set[int] = set()
-    refused: list[int] = []
-    while pending := [i for i in _hardest(stiffness, lead_ins) if i not in accepted]:
-        for index in pending:
-            step = lead_ins[index] / round(lead_ins[index] / STUDY_STEP_S)
-            changes = {"lead_in_s": lead_ins[index], "integration_dt_s": step}
-            draw = {"damping": dampings[index], "impact_time_s": offsets[index]}
-            try:
-                _run(
-                    stiffness[index],
-                    flex="Ladies",
-                    chain_links=links,
-                    **draw,
-                    **changes,
-                )
-                accepted.add(index)
-            except PredictionValidationError as error:
-                assert "static bend was not found" in str(error)
-                refused.append(index)
-                stiffness[index] = lead_ins[index] = math.inf
-    assert len(accepted) > 3
-    assert len(refused) == not_found
+    hardest = _hardest(stiffness, lead_ins)
+    assert len(hardest) > 3
+    for index in hardest[half::2]:
+        run, _ = _run(
+            stiffness[index],
+            flex="Ladies",
+            chain_links=links,
+            damping=dampings[index],
+            impact_time_s=offsets[index],
+            lead_in_s=lead_ins[index],
+            integration_dt_s=lead_ins[index] / round(lead_ins[index] / STUDY_STEP_S),
+        )
+        assert run.static_bend_residual_rad < 1e-12
 
 
 # --- the integration step ---------------------------------------------------
@@ -403,27 +443,48 @@ def test_converged_soft_draw_of_the_study_shaft_is_accepted(
     assert run.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
 
 
+def _bend_of_the_fixed_point_alone(self: Any, t: float) -> tuple[np.ndarray, float]:
+    """Return the bend after 200 fixed-point steps, balanced or not, and its load.
+
+    This is how the simulation searched before #17343.
+    """
+
+    def load(bend: np.ndarray) -> np.ndarray:
+        acceleration = self.accel(t, bend, np.zeros(self.nc))
+        return self.M[6:, 6:] @ acceleration / self.stiff
+
+    bend = np.zeros(self.nc)
+    for _ in range(200):
+        bend = bend + load(bend)
+    residual = float(np.abs(load(bend)).max())
+    self.start_bend_residual_rad = max(self.start_bend_residual_rad or 0.0, residual)
+    return bend, residual
+
+
 def test_residual_limit_is_below_any_measurable_outcome_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start just above the limit is within 0.001 deg of the converged one.
+    """A start just above the limit is within 0.001 deg of the exact one.
 
-    At 200 iterations this start stops at a residual of 1.1e-6 rad and is
-    refused. Angles move about 500 deg per radian of residual, so starts that
-    the limit accepts differ from converged ones by less than that.
+    The simulation accepts no such bend since #17343, so the test supplies it:
+    200 fixed-point steps leave a load just above the limit, which is refused.
     """
-    deliveries = []
+    full, _, case = _ladies_run(0.56, 0.25, 4)
     with monkeypatch.context() as patch:
         patch.setattr(stages, "_require_settled_start", lambda run: None)
-        for iterations in (200, 4000):
-            patch.setattr(simulation, "_QUASI_STATIC_ITERATIONS", iterations)
-            run, _, case = _ladies_run(0.56, 0.25, 4)
-            delivery = stages.delivery_at_impact(case, run, 0.0)
-            deliveries.append((run, delivery.parameters))
-    (cut, near), (full, settled) = deliveries
+        patch.setattr(
+            simulation._ChainSim,
+            "quasi_static_with_residual",
+            _bend_of_the_fixed_point_alone,
+        )
+        cut, _, _ = _ladies_run(0.56, 0.25, 4)
+    assert cut.static_bend_residual_rad < 1.2e-6
     with pytest.raises(PredictionValidationError, match="residual"):
         stages._require_settled_start(cut)
     stages._require_settled_start(full)
+    near, settled = (
+        stages.delivery_at_impact(case, run, 0.0).parameters for run in (cut, full)
+    )
     assert near.clubhead_speed_mps == pytest.approx(
         settled.clubhead_speed_mps, abs=1e-4
     )

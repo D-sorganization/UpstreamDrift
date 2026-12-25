@@ -9,8 +9,9 @@ sweep publishes the remaining lead-in allowance as a gate-required disclosure.
 Its acceptance scope is **narrow**: it proves the start state and the outlier
 floor. It does not reproduce the stiffness-sweep table in #17197, which is
 measured on the reference arc in
-`src/shared/python/prediction_validation/outcome_chain.py` — that module is not
-on `main`, so the sweep-level acceptance stays open on the issue (`Refs`).
+`src/shared/python/prediction_validation/outcome_chain.py`. The lead-in sweep on
+that arc is tested in `tests/unit/prediction_validation/test_shaft_start_state.py`;
+#17197 stays open (`Refs`).
 
 ## Frames and Units
 
@@ -43,9 +44,10 @@ the stiffnesses and mass matrix.
 After a step below 1e-12 rad, the solver recomputes the correction at the
 updated pose. If that check fails or 200 iterations elapse, SciPy’s Powell
 hybrid solver restarts from the straight shaft and solves for zero correction.
-Both paths require a finite pose and a maximum absolute correction below
-1e-12 rad. The solver’s termination flag alone cannot establish equilibrium.
-A nonfinite trial or load, or a failed final check at any of the three samples,
+Both paths require a finite pose, a maximum absolute correction below
+1e-12 rad and every joint bent by less than a right angle. The solver’s
+termination flag alone cannot establish equilibrium. A nonfinite trial or
+load, or a failed final check at any of the three samples,
 raises `FloatingPointError` before RK4 starts.
 
 To reproduce the oscillation, use the moving-bend fixture described below
@@ -55,8 +57,30 @@ old iteration returned bends requiring corrections of 0.543, 0.509 and
 17.34 rad/s. With the fallback, the largest correction across the three
 samples was 3.44e-15 rad or less and the rate was 3.85 rad/s (MuJoCo 3.8.0,
 NumPy 2.2.6, SciPy 1.13.1). The four-link fixture retained its 1.0572 rad/s
-rate. These checks establish local torque balance. Multiple equilibria,
-dynamic stability and agreement with a measured shaft remain untested.
+rate. These checks establish local torque balance.
+
+`ShaftRun.static_bend_residual_rad` reports the largest correction at the three
+returned bends, whichever solver found them.
+
+### Folded-Over Equilibria
+
+The joint springs are linear in the angle, so a soft joint also balances folded
+over. A grid of 2448 starts on the reference arc (driver and 7-iron; Ladies, Stiff
+and X-Stiff; 1 to 4 links; stiffness scales 0.3 to 1.0; lead-ins 0.06 to 0.45 s),
+three bends each, was compared with bends followed from the unloaded shaft by
+raising the load in 20 steps and, separately, by moving along the swing in 5 ms
+steps:
+
+- The iteration alone stopped above 1e-6 rad at one or more bends of 1332 starts.
+  Powell's solver found the followed bend in all of them.
+- Nine bends of six starts, all with 1 link and scale 0.3 or 0.4, came out at 4.6 to
+  4.9 rad. The iteration found these, not Powell's solver, and their correction was
+  below 1e-12 rad. The bound of a right angle rejects them, and Powell's solver then
+  returns the followed bend.
+- The other 7335 bends equal the followed bend to 5e-13 rad. The largest joint angle
+  is 0.70 rad.
+
+Dynamic stability and agreement with a measured shaft remain untested.
 
 Run `python3 -m pytest tests/unit/club_fitting/test_grip_driven_shaft.py -m unit`.
 The soft-shaft cases reconstruct the net torque from the prescribed root
@@ -162,17 +186,17 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
   0.1 ms and 0.2 ms runs agree to four decimals).
 - **The reference-arc table is not reproducible here.** The reproducer in
   #17197 imports `reference_grip_track` and `reference_head_geometry` from
-  `src/shared/python/prediction_validation/outcome_chain.py`, which lives on an
-  unmerged branch. Its numbers (spread 0.030 m/s and one sign with the rate
+  `src/shared/python/prediction_validation/outcome_chain.py`, which this slice
+  did not have. Its numbers (spread 0.030 m/s and one sign with the rate
   start, 0.152 m/s and a sign change as shipped) are therefore quoted from the
   issue, not re-measured in this change.
 
 ## Limitations
 
 - The remaining lead-in dependence is stated (about 0.03 m/s, one sign, over
-  0.20-0.45 s) but is **not** bounded by a test here; the number is the
-  issue's, on an arc this branch does not carry. #17197 stays open (`Refs`)
-  until a regression on the reference arc pins the spread and the sign.
+  0.20-0.45 s); the number is the issue's. The sign and the spread on the
+  reference arc are pinned by `test_shaft_start_state.py` in
+  `tests/unit/prediction_validation/`. #17197 stays open (`Refs`).
 - Elastic damping, aerodynamic loads, and grip adaptation are unchanged by this
   slice; the sweep remains open-loop with one prescribed hand motion.
 - The 30 ms bound is a test tolerance chosen about 2.8 times the measured

@@ -43,6 +43,12 @@ _GRAVITY_VECTOR_M_S2 = (0.0, 0.0, -float(GRAVITY_M_S2))
 _UP = np.array([0.0, 0.0, 1.0])
 _QUASI_STATIC_ITERATIONS = 200
 _QUASI_STATIC_TOL = 1e-12  # rad, fixed-point convergence of the initial bend
+#: Largest accepted static bend of one joint, rad. The joint springs are linear in the
+#: angle, so a soft joint also balances folded right over: over 2448 starts (driver
+#: and 7-iron, Ladies to X-Stiff, 1 to 4 links, stiffness scales 0.3 to 1.0, lead-ins
+#: 0.06 to 0.45 s) the iteration ended nine times at 4.6 to 4.9 rad, with 1 link and
+#: a load below 1e-12. Every bend followed from the unloaded shaft was below 0.71 rad.
+_MAX_STATIC_BEND_RAD = math.pi / 2.0
 #: Half-step of the central difference that rates the static bend at the start
 #: (#17197). Chosen, not measured: it agrees with a four-times finer step to
 #: about 2e-5 relative on a 1 rad/s bend, and a coarser step starts to matter at
@@ -102,9 +108,10 @@ class ShaftRun:
     ``max_grip_deviation_m`` is the largest distance between the simulated
     club-body origin and its prescribed position over the run (``None`` when
     not recorded). The hands are prescribed, so anything but 0.0 is a defect.
-    ``static_bend_residual_rad`` is the largest final fixed-point step, rad,
-    over the quasi-static bends that set the start (``None`` when not
-    recorded); a converged start reports one below the caller's limit.
+    ``static_bend_residual_rad`` is the largest net joint torque divided by its
+    stiffness, rad, over the three static bends that set the start (``None``
+    when not recorded). Zero is equilibrium; the simulation does not start from
+    a bend whose residual reaches 1e-12.
     ``step_stability_number`` is the integration step times the fastest rate of
     the chain, linearised at the start (``None`` when not recorded). RK4 is
     unstable from about 2.6 to 2.9, depending on the kind of motion.
@@ -227,17 +234,19 @@ class _ChainSim:
         return np.linalg.solve(self.M[6:, 6:], f[6:] - self.M[6:, :6] @ a_root)
 
     def quasi_static_with_residual(self, t: float) -> tuple[np.ndarray, float]:
-        """Chain deflection at rest relative to the grip, with its residual.
+        """Chain deflection at rest relative to the grip, with its load residual.
 
-        The residual is the largest component of the last fixed-point step,
-        in rad: below ``_QUASI_STATIC_TOL`` the iteration converged, and a
-        start judged unconverged after ``_QUASI_STATIC_ITERATIONS`` steps
-        keeps the step it stopped at as the disclosed residual (#17197).
-        Every bend handed back is verified against the joint load first
-        (#17343): a step-based stopping criterion alone cannot certify
-        equilibrium, so an unverified iterate restarts the same equations
-        from the straight shaft with Powell's hybrid method, and a start
-        with no verifiable equilibrium raises rather than being integrated.
+        The residual is the largest net joint torque divided by its stiffness,
+        rad, at the bend that is returned, however that bend was found. It is
+        below ``_QUASI_STATIC_TOL``, and no joint is bent by a right angle or
+        more: a soft joint also balances folded over, and that is not the bend
+        of the shaft. A fixed-point iteration finds most bends. For soft shafts
+        and short lead-ins it can oscillate, and the size of its last step
+        cannot certify equilibrium (#17343). The same equations are then solved
+        from the straight shaft with Powell's hybrid method, and a bend with no
+        verified equilibrium raises ``FloatingPointError``. The last step of an
+        abandoned iteration is not reported: it says nothing about the bend the
+        run starts from.
         """
         vc = np.zeros(self.nc)
 
@@ -251,26 +260,30 @@ class _ChainSim:
                 raise FloatingPointError(f"nonfinite static bend load at t={t:.6f} s")
             return step
 
+        def load(q: np.ndarray) -> float:
+            """Load left at ``q``; infinite for a shaft that is folded over."""
+            if not np.max(np.abs(q), initial=0.0) < _MAX_STATIC_BEND_RAD:
+                return math.inf
+            return float(np.max(np.abs(correction(q)), initial=0.0))
+
         qc = np.zeros(self.nc)
         residual = math.inf
-        settled = False
         for _ in range(_QUASI_STATIC_ITERATIONS):
             step = correction(qc)
             qc = qc + step
-            residual = float(np.max(np.abs(step))) if step.size else 0.0
-            if residual < _QUASI_STATIC_TOL:
-                settled = np.max(np.abs(correction(qc))) < _QUASI_STATIC_TOL
+            if np.max(np.abs(step), initial=0.0) < _QUASI_STATIC_TOL:
+                residual = load(qc)
                 break
 
-        if not settled:
-            # Soft shafts can oscillate between iterates. Powell's hybrid
-            # method certifies the load of the bend it returns but says
-            # nothing about the fixed-point budget, so the stopped step
-            # stays disclosed and the start check can still refuse it.
+        if not residual < _QUASI_STATIC_TOL:
             solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
-            if np.max(np.abs(correction(solution.x))) >= _QUASI_STATIC_TOL:
-                raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
             qc = np.asarray(solution.x)
+            residual = load(qc)
+            if not residual < _QUASI_STATIC_TOL:
+                raise FloatingPointError(
+                    f"static bend did not converge at t={t:.6f} s: no static "
+                    "equilibrium was found; try a longer lead-in or a stiffer shaft"
+                )
 
         if self._tracking_start_residual:
             current = self.start_bend_residual_rad

@@ -554,12 +554,12 @@ now starts the shaft at the rate of its static bend, which keeps the sign but no
 size, and #17197 is still open. The intervals sample that lead-in, the central change
 does not. Do not quote it as a result.
 
-The physics plant refuses three cases that would finish with wrong numbers. In the first, the
-static bend that starts the shaft was not found; this happens to a soft shaft on a short
-lead-in, and a longer `lead_in_s` or a stiffer shaft helps. One refused draw blocks a
-receipt: with the declared prior, a Ladies driver shaft at stiffness scale 0.8 and 2 links,
-this happened in 1 of 12 studies of 1000 draws, and in none with 4 links. In the second,
-the integration step is too long for the shaft: a run with 4 links at 0.556 ms ends with
+The physics plant refuses three cases that would finish with wrong numbers. In the first, no
+static bend was found in which the shaft is in balance at the start. This did not happen in
+any of 2448 starts, down to stiffness scale 0.3 and a lead-in of 0.06 s. Up to plant version
+4 a soft shaft on a short lead-in could be refused although its start exists; version 5 finds
+it with a second solver. If it does happen, use a longer `lead_in_s` or a stiffer shaft. In the
+second, the integration step is too long for the shaft: a run with 4 links at 0.556 ms ends with
 145 m of carry instead of 185 m. Use a shorter `integration_dt_s` or fewer `chain_links`;
 the default step suits up to 4 links. A receipt needs a margin below the limit of a single
 run, because the prior's draws of damping and stiffness raise the stability number to 1.9

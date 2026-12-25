@@ -271,7 +271,7 @@ class GripDrivenShaftPlant:
         rust = case.flight_model is FlightModelChoice.RUST_BALL_FLIGHT
         self.case = case
         self.plant_id = "grip_driven_shaft_outcome_chain"
-        self.plant_version = "4"
+        self.plant_version = "5"
         self.subject_parameter_names: tuple[str, ...] = tuple(_SUBJECT_PRIOR)
         self.condition_parameter_names: tuple[str, ...] = (
             "shaft_stiffness_scale",

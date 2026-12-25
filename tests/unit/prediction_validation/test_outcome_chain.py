@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.club_fitting.grip_driven_shaft import _ChainSim
 from src.shared.python.club_fitting.grip_motion import load_settings
 from src.shared.python.motion_matching.club_models import DRIVER, IRON_7
 from src.shared.python.prediction_validation import outcome_chain
@@ -170,14 +171,30 @@ def test_shaft_too_heavy_for_the_generic_tube_is_refused() -> None:
         )
 
 
-def test_unsettled_starting_bend_is_refused() -> None:
-    """A 0.06 s lead-in starts at 24 rad/s, where the start does not converge."""
+def test_unsettled_starting_bend_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A straight shaft at a lead-in of 0.06 s, where the grip turns at 24 rad/s.
+
+    The simulation finds the bend of this start since #17343, so the straight shaft
+    is supplied here, with the load that is left on it.
+    """
     pytest.importorskip("mujoco")
     case = make_case()
     shaft = stages.ShaftSettings(1.0, 1.0, DRIVER.shaft_mass_kg)
+    chain = stages.build_chain(case, shaft)
     settings = dataclasses.replace(FAST, lead_in_s=0.06)
+    run = stages.run_shaft(case, chain, 0.0, settings)
+    assert run.static_bend_residual_rad is not None
+    assert run.static_bend_residual_rad < 1e-12
+
+    def straight(self: Any, t: float) -> tuple[np.ndarray, float]:
+        bend = np.zeros(self.nc)
+        load = self.M[6:, 6:] @ self.accel(t, bend, np.zeros(self.nc)) / self.stiff
+        self.start_bend_residual_rad = float(np.abs(load).max())
+        return bend, self.start_bend_residual_rad
+
+    monkeypatch.setattr(_ChainSim, "quasi_static_with_residual", straight)
     with pytest.raises(PredictionValidationError, match="not settled"):
-        stages.run_shaft(case, stages.build_chain(case, shaft), 0.0, settings)
+        stages.run_shaft(case, chain, 0.0, settings)
 
 
 def _settle_gate(residual: float | None) -> None:
@@ -194,18 +211,18 @@ def _settle_gate(residual: float | None) -> None:
 def test_settle_gate_accepts_a_moving_bend_at_its_rate() -> None:
     """Since #17199 the chain starts at the static bend's rate, not at rest.
 
-    The bend also accelerates, more so for a soft shaft. Only the residual of the
-    search for the bend says whether the start is right.
+    The bend also accelerates, more so for a soft shaft. Only the load that is left
+    at the bend says whether the start is right.
     """
     _settle_gate(8e-13)
 
 
-def test_settle_gate_refuses_a_start_that_did_not_converge() -> None:
+def test_settle_gate_refuses_a_start_out_of_balance() -> None:
     with pytest.raises(PredictionValidationError, match="not settled"):
         _settle_gate(5.4e-4)
 
 
-def test_settle_gate_refuses_a_run_that_cannot_show_convergence() -> None:
+def test_settle_gate_refuses_a_run_that_recorded_no_residual() -> None:
     with pytest.raises(PredictionValidationError, match="not settled"):
         _settle_gate(None)
 

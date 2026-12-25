@@ -63,16 +63,17 @@ __all__ = [
 RAD_PER_DEG: Final = math.pi / 180.0
 RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 
-#: Largest accepted residual of the static bends the shaft starts from, rad. The
-#: iteration that finds them aims at 1e-12 and gives up without an error. Every
-#: outcome was compared with a run from the exact bend (root finder) at the edge of
-#: convergence: driver and 7-iron, Ladies to X-Stiff, 2 and 4 links (driver also 1),
-#: scales 0.5 to 1.0. As a share of the change from stiffness scale 1.0 to 0.8 in the
-#: same outcome, the largest difference is 0.009 at 1e-6, 0.08 at 1e-5 and 5 at 1e-3.
-#: A second scan of 57 starts at 9e-7 (1 to 4 links) found at most 0.005 for eight of
-#: the ten outcomes. Ball speed and carry reach 0.1 and 1.7 where their own change is
-#: near zero; the sizes looked up there are 0.0001 m/s and 0.0005 m. The bend itself
-#: is off by up to half the residual.
+#: Largest accepted load residual of the static bends the shaft starts from, rad.
+#: Since #17343 the simulation raises unless the residual is below 1e-12, so this limit
+#: only guards against a run record without a residual or with a wrong one. Its size
+#: comes from the search before that, whose last step was the residual. Runs were
+#: compared with one from the exact bend: driver and 7-iron, Ladies to X-Stiff, 2 and 4
+#: links (driver also 1), scales 0.5 to 1.0. As a share of the change from stiffness
+#: scale 1.0 to 0.8 in the same outcome, the largest difference was 0.009 at 1e-6,
+#: 0.08 at 1e-5 and 5 at 1e-3. The share is larger where an outcome's own change is
+#: near zero: at 9e-7, up to 0.1 for ball speed and 1.7 for carry (57 starts, 1 to 4
+#: links), differences of 0.0001 m/s and 0.0005 m there. Six more starts at 9e-7
+#: differed by at most 1.4 mm of carry.
 _MAX_START_BEND_RESIDUAL_RAD: Final = 1e-6
 #: Largest accepted integration step times the fastest rate of the chain. RK4 loses
 #: stability between 2.62 and 2.95, depending on how the motion decays. Measured
@@ -180,21 +181,20 @@ def build_chain(case: GripDrivenCase, shaft: ShaftSettings) -> ShaftChain:
 
 
 def _require_settled_start(run: ShaftRun) -> None:
-    """Refuse a run that starts from a static bend that was not found.
+    """Refuse a run that does not show that it starts from static equilibrium.
 
-    The simulation looks for the bend, and for the two bends that give its rate,
-    with a fixed-point iteration that stops without an error when it fails. That
-    happens for a soft shaft when the club already turns fast at the start of a
-    short lead-in. The acceleration of the first records cannot replace the
-    residual: a soft shaft from an exact bend accelerates as much as a stiffer
-    one from a wrong bend.
+    The simulation verifies the bend, and the two bends that give its rate, and
+    raises when it finds no equilibrium, so its own runs pass. This guards
+    against a run that recorded no residual or a wrong one. The acceleration of
+    the first records cannot replace the residual: a soft shaft from an exact
+    bend accelerates as much as a stiffer one from a wrong bend.
     """
     residual = run.static_bend_residual_rad
     if residual is None or not residual <= _MAX_START_BEND_RESIDUAL_RAD:
         found = "not recorded" if residual is None else f"{residual:.3g} rad"
         raise PredictionValidationError(
-            "the starting shaft bend is not settled: the static bend was not found "
-            f"(residual {found}); use a longer lead_in_s or a stiffer shaft"
+            "the starting shaft bend is not settled: its load residual is "
+            f"{found}, limit {_MAX_START_BEND_RESIDUAL_RAD:g} rad"
         )
 
 
