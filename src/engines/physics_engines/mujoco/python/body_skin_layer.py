@@ -20,9 +20,9 @@ it, so the skin material is written without one: forearm, neck, hands and
 face then share one tone. Each garment skin wears its own plain copy of its
 garment material in the attire's colour (``body_skin_attire``, #17211); the
 textured library garment stays as it is for the geoms that share it. The
-attire's collar and sleeve cuffs (``body_skin_trim``) are further skins on the
-shirt's bones, its belt and buckle on the trousers', each in a plain material
-of its own.
+attire's collar and sleeve cuffs (``body_skin_trim``) and its placket and buttons
+(``body_skin_placket``) are further skins on the shirt's bones, its belt and
+buckle on the trousers', each in a plain material of its own.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from src.shared.python.model_appearance import body_skin_attire as attire
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
+from src.shared.python.model_appearance import body_skin_placket as placket
 from src.shared.python.model_appearance import body_skin_pose as pose
 from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import library
@@ -163,6 +164,12 @@ def _layer_rgba(
     )
 
 
+def _material_rgba(root: ET.Element, name: str) -> tuple[float, ...]:
+    """The rgba material ``name`` of ``root`` is written with."""
+    node = next(m for m in root.iter("material") if m.get("name") == name)
+    return tuple(float(v) for v in node.get("rgba", "").split())
+
+
 def _shirt_trims(
     root: ET.Element,
     spec: Mapping[str, Any],
@@ -179,8 +186,7 @@ def _shirt_trims(
     if settings is None:
         return {}
     cloth = materials["shirt"]
-    shirt = next(m for m in root.iter("material") if m.get("name") == cloth)
-    shirt_rgba = tuple(float(v) for v in shirt.get("rgba", "").split())
+    shirt_rgba = _material_rgba(root, cloth)
     rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings)
     return {
         name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
@@ -207,6 +213,25 @@ def _waist_belt(
     }
     made = trim.waist_belt(trousers, settings)
     return {name: (ring, cloth[name]) for name, ring in made.items()}
+
+
+def _shirt_placket(
+    root: ET.Element, spec: Mapping[str, Any], shirt: dress.Layer, material: str
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's placket and buttons by name, each with its plain material.
+
+    ``material`` is the MJCF material of ``shirt``, copied in each piece's
+    colour. Empty when the attire has no placket.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings().worn_placket(worn)
+    if settings is None:
+        return {}
+    rgba = _material_rgba(root, material)
+    return {
+        name: (made, _garment_cloth(root, material, name, settings.rgba(name, rgba)))
+        for name, made in placket.shirt_placket(shirt, settings).items()
+    }
 
 
 def spec_turns(
@@ -340,6 +365,7 @@ def attach_body_skin(
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
     trims = _shirt_trims(root, spec, layers, materials)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
+    trims |= _shirt_placket(root, spec, layers["shirt"], materials["shirt"])
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }
