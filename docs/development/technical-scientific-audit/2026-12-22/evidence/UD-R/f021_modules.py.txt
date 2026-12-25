@@ -1,0 +1,13 @@
+import sys, logging
+logging.disable(logging.CRITICAL)
+before = set(sys.modules)
+from src.shared.python.simulation_backends.ztcf_zvcf import ztcf_acceleration
+new = sorted(set(sys.modules) - before)
+import collections
+tops = collections.Counter()
+for m in new:
+    parts = m.split('.')
+    key = '.'.join(parts[:4]) if parts[0] == 'src' else parts[0]
+    tops[key] += 1
+for k, v in tops.most_common(25): print(v, k)
+print("total", len(new))

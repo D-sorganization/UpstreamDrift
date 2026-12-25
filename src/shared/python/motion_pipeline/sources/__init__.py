@@ -73,6 +73,10 @@ from src.shared.python.motion_pipeline.sources.hmr2_adapter import (
 )
 from src.shared.python.motion_pipeline.sources.csv_adapter import CSVAdapter
 from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
+from src.shared.python.motion_pipeline.sources.rw3_adapter import (
+    RW3Adapter,
+    UnverifiedRW3SchemaError,
+)
 
 __all__ = [
     "AdapterContractError",
@@ -93,9 +97,11 @@ __all__ = [
     "Pose2SimAdapter",
     "Pose2SimDetector",
     "Pose2SimObservations",
+    "RW3Adapter",
     "SourceMetadata",
     "TRCAdapter",
     "UnsupportedFormatError",
+    "UnverifiedRW3SchemaError",
     "detect_format",
     "download_opencap_session",
     "list_formats",

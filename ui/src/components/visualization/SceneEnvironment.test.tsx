@@ -28,6 +28,7 @@ describe('SceneEnvironment', () => {
     expect(hdrLoader.load).toHaveBeenCalledWith('/hdr/studio_small_03_1k.hdr');
     expect(container.querySelector('[name="hdr-fallback-ambient"]')).toBeInTheDocument();
     expect(container.querySelector('[name="hdr-fallback-key"]')).toBeInTheDocument();
+    expect(document.documentElement.dataset.sceneEnvironment).toBe('fallback');
     expect(screen.queryByTestId('error-boundary-fallback')).not.toBeInTheDocument();
   });
 });

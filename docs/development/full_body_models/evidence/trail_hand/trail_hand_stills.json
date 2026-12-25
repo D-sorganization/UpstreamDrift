@@ -1,0 +1,28 @@
+{
+  "issue": 15278,
+  "views": [
+    "face_on",
+    "down_the_line",
+    "overhead"
+  ],
+  "measures": {
+    "before": {
+      "thumb_target_side_deg": 19.561,
+      "open_space_median_mm": 7.571,
+      "open_space_share": 0.624,
+      "pair_penetration_mm": 0.0
+    },
+    "after": {
+      "thumb_target_side_deg": 37.385,
+      "open_space_median_mm": 8.059,
+      "open_space_share": 0.631,
+      "pair_penetration_mm": 0.0
+    }
+  },
+  "improved": {
+    "thumb_target_side_deg": true,
+    "open_space_median_mm": false,
+    "open_space_share": false,
+    "pair_penetration_mm": true
+  }
+}

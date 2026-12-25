@@ -1,0 +1,47 @@
+"""UD-O: byte-identical episodes filed under different family ids can straddle train/test;
+TrainOnlyNormalizer scales q but not q_next."""
+import sys
+sys.path.insert(0, "<checkouts>/UpstreamDrift")
+import types
+import numpy as np
+# Load the three modules under test without executing the heavyweight package __init__ files
+# (their import chain needs cv2/pydantic/h5py, which the shared audit venv does not have).
+for name, path in (("src.shared.python.neural_motion", "<checkouts>/UpstreamDrift/src/shared/python/neural_motion"),
+                   ("src.shared.python.neural_motion.episodes", "<checkouts>/UpstreamDrift/src/shared/python/neural_motion/episodes")):
+    pkg = types.ModuleType(name); pkg.__path__ = [path]; sys.modules[name] = pkg
+from src.shared.python.neural_motion.episodes.record import EPISODE_STORE_SCHEMA, EpisodeRecord
+from src.shared.python.neural_motion.episodes.splits import build_family_splits, detect_source_aliases
+
+import src.shared.python.neural_motion.episodes.record as _rec
+JOINTS = getattr(_rec, "CANONICAL_JOINTS", None); LETTERS = getattr(_rec, "COEFFICIENT_LETTERS", None); N_JOINTS = len(JOINTS) if JOINTS else 2
+def _traj(seed): return np.random.default_rng(seed).normal(size=(5, N_JOINTS))
+def _make_episode(*, trial_id, family_id, seed):
+    q = _traj(seed); q_next = np.roll(q, -1, axis=0); q_next[-1] = q[-1]
+    return EpisodeRecord(trial_id=trial_id, family_id=family_id, model_id="mock.driven_double_pendulum",
+        control_basis="joint_torque", units="SI", joint_names=JOINTS, coefficient_letters=LETTERS,
+        schema_version=EPISODE_STORE_SCHEMA, sample_times_s=np.linspace(0.0, 0.4, 5), q=q, v=_traj(seed+1),
+        u=_traj(seed+2), a_native=_traj(seed+3), q_next=q_next,
+        channel_availability={k: "available" for k in ("q", "v", "u", "a_native", "q_next")},
+        ancestry=(), geometry_stratum="std_driver", contact_stratum="no_contact", club_stratum="driver")
+from src.shared.python.neural_motion.episodes.normalize import TrainOnlyNormalizer
+
+eps = []
+for k in range(12):
+    # the same simulated payload (seed=k) exported twice under two different family ids
+    eps.append(_make_episode(trial_id=f"orig_{k}", family_id=f"fam_a_{k}", seed=k))
+    eps.append(_make_episode(trial_id=f"copy_{k}", family_id=f"fam_b_{k}", seed=k))
+aliases = detect_source_aliases(eps)
+plan = build_family_splits(eps, ratios={"train": 0.6, "val": 0.2, "test": 0.2}, seed=0)
+leaks = [(k, plan.split_of(f"orig_{k}"), plan.split_of(f"copy_{k}")) for k in range(12)
+         if plan.split_of(f"orig_{k}") != plan.split_of(f"copy_{k}")]
+print("alias groups detected by detect_source_aliases:", len(aliases))
+print("identical-content pairs assigned to DIFFERENT splits by build_family_splits:", len(leaks), "of 12")
+for k, a, b in leaks[:6]:
+    print(f"   payload {k}: orig -> {a:5s} | copy -> {b}")
+
+train_eps = [e for e in eps if plan.split_of(e.trial_id) == "train"]
+norm = TrainOnlyNormalizer.fit(train_eps, channels=("q", "v", "u", "a_native"))
+e = train_eps[0]; t = norm.transform(e)
+print("q scaled:", not np.allclose(t.q, e.q), "| q_next scaled:", not np.allclose(t.q_next, e.q_next),
+      "| max|q_next - q shifted by one row| before:", float(np.abs(e.q_next[:-1] - e.q[1:]).max()),
+      "after transform:", float(np.abs(t.q_next[:-1] - t.q[1:]).max()))

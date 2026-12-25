@@ -16,7 +16,7 @@
     {
       "path": "src/shared/python/motion_matching/pipeline/cli.py",
       "owner": "@dieterolson @D-sorganization/simulation-team",
-      "reason": "Issue #12042 temporary exception while turn metrics, weld projection, and IK restart policies are decomposed from pipeline CLI (1457 lines) (measured 1529 > 1200 lines). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
+      "reason": "Issue #12042 temporary exception while turn metrics, weld projection, and IK restart policies are decomposed from pipeline CLI (1623 lines) (measured 1623 > 1200 lines). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     }
   ]

@@ -7,7 +7,7 @@ display ``:0``. Frames are grabbed with ``xwd`` from the visualizer window.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -27,9 +27,11 @@ from src.shared.python.model_appearance.body_meshes import (
     ResolvedAppearance,
     resolve_appearance,
 )
+from src.shared.python.model_appearance.club_chain_meshes import chain_layout
 from src.shared.python.model_appearance.club_assembly import (
     HAND_PART_ROLES as GRIP_HAND_LABELS,
     assembly_from_spec,
+    club_body_name,
 )
 from src.shared.python.model_appearance.schema import AppearanceDocument
 from src.shared.python.golf_view_presets import (
@@ -44,7 +46,11 @@ from src.tools.native_viewer_export.backends._body import (
     body_mesh_files,
     appearance_for,
 )
-from src.tools.native_viewer_export.backends._club import club_parts
+from src.tools.native_viewer_export.backends._club import (
+    ClubPart,
+    club_parts_by_body,
+    write_obj,
+)
 from src.tools.native_viewer_export.backends._opensim_framing import (
     fitted_distance_m,
     fitted_lookat_m,
@@ -156,7 +162,7 @@ def _point(v: Any) -> tuple[float, float, float]:
 
 
 def _plain_parts(
-    skeleton: Any, skip: set[str], club_body: str | None
+    skeleton: Any, skip: set[str], club_bodies: Collection[str]
 ) -> list[VisualPart]:
     """The un-styled capsule skeleton and hint shapes in the library plain palette."""
     capsule, shape = library.plain_rgba("capsule"), library.plain_rgba("shape")
@@ -183,16 +189,39 @@ def _plain_parts(
                 VisualPart(cap.body, "sphere", (cap.radius_m,), np.eye(3), pos, capsule)
             )
     for shp in skeleton.shapes:
-        if shp.body == club_body:
-            continue  # the exported model carries the club meshes instead
+        if shp.body in club_bodies:
+            continue  # the club meshes are drawn instead
         half_size = tuple(float(v) for v in shp.half_size_m)
         pos = _point(shp.center_m)
         out.append(VisualPart(shp.body, shp.kind, half_size, np.eye(3), pos, shape))
     return out
 
 
+def _plain_chain_parts(
+    by_body: Mapping[str, Sequence[ClubPart]], exported: set[str], directory: Path
+) -> list[VisualPart]:
+    """The chain shaft's pieces and head on their link bodies (plain mode)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    return [
+        VisualPart(
+            body,
+            "mesh",
+            (write_obj(part.mesh, str(directory), part.name),),
+            np.eye(3),
+            _ORIGIN,
+            part.rgba,
+        )
+        for body, parts in by_body.items()
+        for part in parts
+        if part.name.removeprefix("club_") not in exported | set(GRIP_HAND_LABELS)
+    ]
+
+
 def _dressed_parts(
-    resolved: ResolvedAppearance, directory: Path, club_body: str | None
+    resolved: ResolvedAppearance,
+    directory: Path,
+    club_body: str | None,
+    exported: set[str],
 ) -> list[VisualPart]:
     """R8's resolved body meshes as OBJ mesh geometry, untransformed.
 
@@ -204,9 +233,10 @@ def _dressed_parts(
     return [
         VisualPart(f.body, "mesh", (str(f.path),), np.eye(3), _ORIGIN, f.rgba)
         for f in body_mesh_files(resolved, directory)
-        # the exported model carries the shaft, grip and head meshes, but not the
-        # grip hands (HRG-G1): those come from the resolved appearance
-        if f.body != club_body or f.label in GRIP_HAND_LABELS
+        # the exported model carries the ``exported`` club parts (shaft, grip and
+        # head; the grip only for a chain shaft, #12691), but not the grip hands
+        # (HRG-G1): everything else comes from the resolved appearance
+        if f.body != club_body or f.label not in exported
     ]
 
 
@@ -227,13 +257,18 @@ def visual_parts(
         VisualPart(h.body, "mesh", (str(h.path),), np.eye(3), _ORIGIN, h.rgba)
         for h in heads
     ]
-    club = club_parts(dict(spec))
-    club_body = club[0] if club is not None else None
+    exported = set(club_visuals.exported_parts(spec))
     if appearance is None:
         skip = {heads[0].body} if heads else set()
-        return out + _plain_parts(derive_visual_skeleton(spec), skip, club_body)
-    resolved = resolve_appearance(spec, appearance, assembly_from_spec(spec))
-    return out + _dressed_parts(resolved, directory / "body", club_body)
+        by_body = club_parts_by_body(spec)
+        if chain_layout(spec) is not None:
+            skip |= set(by_body)  # the chain pieces replace the link capsules
+            out += _plain_chain_parts(by_body, exported, directory / "club")
+        return out + _plain_parts(derive_visual_skeleton(spec), skip, by_body.keys())
+    assembly = assembly_from_spec(spec)
+    club_body = club_body_name(spec) if assembly is not None else None
+    resolved = resolve_appearance(spec, appearance, assembly)
+    return out + _dressed_parts(resolved, directory / "body", club_body, exported)
 
 
 def _geometry(osim: Any, part: VisualPart) -> Any:

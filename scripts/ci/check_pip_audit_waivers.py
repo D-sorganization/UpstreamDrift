@@ -5,13 +5,114 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any
 
 SCHEMA_VERSION = 1
 REQUIRED_FIELDS = ("vuln", "package", "reason", "tracked_in", "expires_on")
+MAX_WAIVER_BYTES = 1_048_576
+MAX_STRUCTURE_DEPTH = 64
+_EXPIRY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_ADVISORY_ID_RE = re.compile(
+    r"^(?:"
+    r"CVE-[0-9]{4}-[0-9]{4,}"
+    r"|GHSA-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+    r"|PYSEC-[0-9]{4}-[0-9]+"
+    r"|RUSTSEC-[0-9]{4}-[0-9]{4,}"
+    r"|OSV-[0-9]{4}-[0-9]+"
+    r")$"
+)
+_ISSUE_REF_RE = re.compile(r"^#[1-9][0-9]*$")
+_PACKAGE_SEPARATOR_RE = re.compile(r"[-_.]+")
+
+
+def _canonical_package_name(name: str) -> str:
+    """Return the PEP 503 canonical form of a distribution name.
+
+    ``my-pkg``, ``My_Pkg`` and ``my.pkg`` are one distribution, so waiver
+    identity must not treat their spellings as distinct packages.
+    """
+    return _PACKAGE_SEPARATOR_RE.sub("-", name.strip()).lower()
+
+
+class WaiverContractError(ValueError):
+    """Waiver payload violates the advisory-resolution contract (#17054)."""
+
+
+def validate_bounded_structure(value: object) -> None:
+    """Refuse cyclic or over-nested structures before traversal can recurse.
+
+    Preconditions: ``value`` is any JSON-like object graph.
+    Postconditions: raises :class:`WaiverContractError` (never ``RecursionError``)
+    when a cycle is reachable or nesting exceeds ``MAX_STRUCTURE_DEPTH``.
+    """
+    # Iterative walk: (node, depth, iterator-state) via an explicit stack of
+    # (node, depth, entered-container-id) plus exit markers to leave the path.
+    stack: list[tuple[Any, int, bool]] = [(value, 0, False)]
+    on_path: set[int] = set()
+    while stack:
+        node, depth, is_exit = stack.pop()
+        if is_exit:
+            on_path.discard(id(node))
+            continue
+        if depth > MAX_STRUCTURE_DEPTH:
+            raise WaiverContractError("structure nested too deeply (depth limit)")
+        if isinstance(node, dict):
+            if id(node) in on_path:
+                raise WaiverContractError("cyclic structure detected")
+            on_path.add(id(node))
+            stack.append((node, depth, True))
+            for child in node.values():
+                stack.append((child, depth + 1, False))
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            if id(node) in on_path:
+                raise WaiverContractError("cyclic structure detected")
+            on_path.add(id(node))
+            stack.append((node, depth, True))
+            for child in node:
+                stack.append((child, depth + 1, False))
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise WaiverContractError(f"invalid JSON constant: {value}")
+
+
+def loads_bounded_json(text: str, *, ceiling: int) -> Any:
+    """Parse JSON with a byte ceiling and no NaN/Infinity constants."""
+    if len(text.encode("utf-8")) > ceiling:
+        raise WaiverContractError("JSON payload exceeds size ceiling")
+    return json.loads(text, parse_constant=_reject_json_constant)
+
+
+def _is_wildcard_token(value: str) -> bool:
+    lowered = value.strip().lower()
+    return not lowered or lowered == "all" or "*" in lowered or "?" in lowered
+
+
+def _require_exact_string(item: dict[str, Any], field_name: str) -> str:
+    raw = item[field_name]
+    if isinstance(raw, bool) or not isinstance(raw, str):
+        raise WaiverContractError(f"waiver field must be a string: {field_name}")
+    return raw.strip()
+
+
+def _require_key_string(item: dict[str, Any], field_name: str) -> str:
+    value = _require_exact_string(item, field_name)
+    if _is_wildcard_token(value):
+        raise WaiverContractError(f"wildcard waiver field refused: {field_name}")
+    if not value:
+        raise WaiverContractError(f"waiver field is required: {field_name}")
+    return value
+
+
+def _validate_advisory_id(value: str, field_name: str) -> str:
+    if not _ADVISORY_ID_RE.fullmatch(value):
+        raise WaiverContractError(f"unknown advisory id in {field_name}: {value!r}")
+    return value
 
 
 @dataclass(frozen=True)
@@ -23,19 +124,56 @@ class Waiver:
     reason: str
     tracked_in: str
     expires_on: date
+    aliases: tuple[str, ...] = field(default_factory=tuple)
+    package_version: str | None = None
 
 
 def _load_manifest(path: Path) -> dict[str, object]:
     """Read and validate the top-level waiver manifest object."""
     if not path.exists():
         raise FileNotFoundError(f"pip-audit waiver file not found: {path}")
-    raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+    text = path.read_text(encoding="utf-8") or "{}"
+    raw = loads_bounded_json(text, ceiling=MAX_WAIVER_BYTES)
+    validate_bounded_structure(raw)
     if not isinstance(raw, dict):
         raise ValueError("waiver file must contain a JSON object")
     schema_version = raw.get("schema_version")
-    if schema_version != SCHEMA_VERSION:
+    if (
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != SCHEMA_VERSION
+    ):
         raise ValueError(f"unsupported schema_version: {schema_version}")
     return raw
+
+
+def _parse_expiry(raw_value: object) -> date:
+    if isinstance(raw_value, bool) or not isinstance(raw_value, str):
+        raise WaiverContractError("expires_on must be an ISO date string")
+    text = raw_value.strip()
+    if not _EXPIRY_RE.match(text):
+        raise WaiverContractError("expires_on must be an ISO date")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise WaiverContractError("expires_on must be an ISO date") from exc
+
+
+def _parse_aliases(item: dict[str, Any]) -> tuple[str, ...]:
+    raw = item.get("aliases", [])
+    if raw is None:
+        raise WaiverContractError("waiver aliases must be a list of strings")
+    if not isinstance(raw, list):
+        raise WaiverContractError("waiver aliases must be a list of strings")
+    aliases: list[str] = []
+    for alias in raw:
+        if isinstance(alias, bool) or not isinstance(alias, str):
+            raise WaiverContractError("waiver aliases must be a list of strings")
+        cleaned = alias.strip()
+        if _is_wildcard_token(cleaned):
+            raise WaiverContractError("wildcard waiver field refused: aliases")
+        aliases.append(_validate_advisory_id(cleaned, "aliases"))
+    return tuple(aliases)
 
 
 def _parse_waiver(item: object) -> Waiver:
@@ -44,33 +182,40 @@ def _parse_waiver(item: object) -> Waiver:
         raise ValueError("each waiver entry must be a mapping")
     missing_fields = [field for field in REQUIRED_FIELDS if field not in item]
     if missing_fields:
-        raise ValueError(f"missing waiver field: {missing_fields[0]}")
-    try:
-        waiver = Waiver(
-            vuln=str(item["vuln"]).strip(),
-            package=str(item["package"]).strip(),
-            reason=str(item["reason"]).strip(),
-            tracked_in=str(item["tracked_in"]).strip(),
-            expires_on=date.fromisoformat(str(item["expires_on"]).strip()),
-        )
-    except ValueError as exc:
-        raise ValueError("expires_on must be an ISO date") from exc
-
+        raise WaiverContractError(f"missing waiver field: {missing_fields[0]}")
+    package_version_raw = item.get("package_version")
+    if package_version_raw is None:
+        package_version = None
+    else:
+        if isinstance(package_version_raw, bool) or not isinstance(
+            package_version_raw, str
+        ):
+            raise WaiverContractError("waiver field must be a string: package_version")
+        package_version = package_version_raw.strip()
+        if _is_wildcard_token(package_version):
+            raise WaiverContractError("wildcard waiver field refused: package_version")
+    waiver = Waiver(
+        vuln=_validate_advisory_id(_require_key_string(item, "vuln"), "vuln"),
+        package=_require_key_string(item, "package"),
+        reason=_require_exact_string(item, "reason"),
+        tracked_in=_require_exact_string(item, "tracked_in"),
+        expires_on=_parse_expiry(item["expires_on"]),
+        aliases=_parse_aliases(item),
+        package_version=package_version,
+    )
     _validate_waiver_metadata(waiver)
     return waiver
 
 
 def _validate_waiver_metadata(waiver: Waiver) -> None:
     """Validate required waiver metadata after parsing."""
-    if (
-        not waiver.vuln
-        or not waiver.package
-        or not waiver.reason
-        or not waiver.tracked_in
-    ):
-        raise ValueError("waiver vuln, package, reason, and tracked_in are required")
-    if not waiver.tracked_in.startswith("#"):
-        raise ValueError("tracked_in must reference a GitHub issue")
+    for field_name in ("vuln", "package", "reason", "tracked_in"):
+        if not getattr(waiver, field_name):
+            raise WaiverContractError(f"waiver field is required: {field_name}")
+    if not _ISSUE_REF_RE.fullmatch(waiver.tracked_in):
+        raise WaiverContractError(
+            "tracked_in must reference a GitHub issue (#<number>)"
+        )
 
 
 def load_waivers(path: Path) -> list[Waiver]:
@@ -87,20 +232,58 @@ def load_waivers(path: Path) -> list[Waiver]:
     if not isinstance(items, list):
         raise ValueError("waivers must be a list")
 
-    return [_parse_waiver(item) for item in items]
+    parsed = [_parse_waiver(item) for item in items]
+    seen: set[tuple[str, str]] = set()
+    for waiver in parsed:
+        pkg_key = _canonical_package_name(waiver.package)
+        entries = [
+            (waiver.vuln, "vuln"),
+            *((alias, "aliases") for alias in waiver.aliases),
+        ]
+        for identifier, field_name in entries:
+            key = (identifier.lower(), pkg_key)
+            if key in seen:
+                raise WaiverContractError(
+                    f"duplicate waiver field {field_name} for {identifier} in {waiver.package}"
+                )
+            seen.add(key)
+    return parsed
+
+
+def _coerce_today(today: date | datetime | None) -> date:
+    if today is None:
+        # UTC, so every runner lapses a waiver at the same instant (#17056).
+        return datetime.now(timezone.utc).date()
+    if isinstance(today, bool):
+        raise WaiverContractError("today must be a date or UTC datetime")
+    if isinstance(today, datetime):
+        offset = today.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
+            raise WaiverContractError("today datetime must be UTC")
+        return today.date()
+    if isinstance(today, date):
+        return today
+    raise WaiverContractError("today must be a date or UTC datetime")
 
 
 def find_expired_waivers(
-    waivers: list[Waiver], today: date | None = None
+    waivers: list[Waiver], today: date | datetime | None = None
 ) -> list[Waiver]:
-    """Return waivers whose expiry date has passed."""
-    current = today or date.today()
+    """Return waivers whose expiry date has passed (expiry day itself is live)."""
+    if isinstance(waivers, bool) or not isinstance(waivers, (list, tuple)):
+        raise WaiverContractError("waivers must be a list")
+    current = _coerce_today(today)
     return [waiver for waiver in waivers if waiver.expires_on < current]
 
 
 def load_reported_vulns(path: Path) -> set[tuple[str, str]]:
     """Load ``(package, vuln)`` pairs from a pip-audit JSON report."""
-    raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+    raw = loads_bounded_json(
+        path.read_text(encoding="utf-8") or "{}", ceiling=MAX_WAIVER_BYTES
+    )
+    validate_bounded_structure(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("pip-audit report must contain a JSON object")
     dependencies = raw.get("dependencies", [])
     if not isinstance(dependencies, list):
         raise ValueError("pip-audit report dependencies must be a list")
@@ -117,7 +300,7 @@ def load_reported_vulns(path: Path) -> set[tuple[str, str]]:
             if isinstance(vuln, dict):
                 vuln_id = str(vuln.get("id", "")).strip()
                 if vuln_id:
-                    reported.add((package.lower(), vuln_id))
+                    reported.add((_canonical_package_name(package), vuln_id))
     return reported
 
 
@@ -125,10 +308,15 @@ def find_stale_waivers(
     waivers: list[Waiver], reported_vulns: set[tuple[str, str]]
 ) -> list[Waiver]:
     """Return waivers that no longer match pip-audit findings."""
+    reported_keys = {
+        (_canonical_package_name(package), vuln.lower())
+        for package, vuln in reported_vulns
+    }
     return [
         waiver
         for waiver in waivers
-        if (waiver.package.lower(), waiver.vuln) not in reported_vulns
+        if (_canonical_package_name(waiver.package), waiver.vuln.lower())
+        not in reported_keys
     ]
 
 
@@ -138,6 +326,14 @@ def build_ignore_flags(waivers: list[Waiver]) -> list[str]:
     for waiver in waivers:
         flags.extend(["--ignore-vuln", waiver.vuln])
     return flags
+
+
+def _parse_today(raw_value: str) -> date:
+    """Parse ``--today`` with the same strict format as ``expires_on``."""
+    try:
+        return _parse_expiry(raw_value)
+    except WaiverContractError as exc:
+        raise argparse.ArgumentTypeError("--today must be YYYY-MM-DD") from exc
 
 
 def parse_args() -> argparse.Namespace:
@@ -154,14 +350,23 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="Optional pip-audit JSON report used to reject stale waivers.",
     )
+    parser.add_argument(
+        "--today",
+        type=_parse_today,
+        help="Injected UTC evaluation date (YYYY-MM-DD) for waiver expiry.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     """Validate waivers and print ignore flags for shell consumption."""
     args = parse_args()
-    waivers = load_waivers(args.waiver_file)
-    expired = find_expired_waivers(waivers)
+    try:
+        waivers = load_waivers(args.waiver_file)
+    except (OSError, ValueError) as exc:
+        print(f"Invalid pip-audit waiver input: {exc}", file=sys.stderr)
+        return 1
+    expired = find_expired_waivers(waivers, today=args.today)
     if expired:
         for waiver in expired:
             print(
@@ -172,7 +377,12 @@ def main() -> int:
         return 1
 
     if args.audit_report is not None:
-        stale = find_stale_waivers(waivers, load_reported_vulns(args.audit_report))
+        try:
+            reported = load_reported_vulns(args.audit_report)
+        except (OSError, ValueError) as exc:
+            print(f"Invalid pip-audit waiver input: {exc}", file=sys.stderr)
+            return 1
+        stale = find_stale_waivers(waivers, reported)
         if stale:
             for waiver in stale:
                 print(

@@ -1,0 +1,34 @@
+{
+  "body": "Part of #12735. Depends on: #12769, #12755.\n\nCompare lumbar per-level loads across models with the distribution held as close as possible (use each model's own couplers, then a common law where possible). Attribute differences to distribution vs geometry vs passive stiffness vs muscles where the experiment design allows; otherwise say they are confounded. Senteler's published accuracy degrades in extension and heavy loads â€” state where the golf swing enters those regimes.\n\n## Acceptance\nComparison table + attribution discussion in the research reference; owner-workstation receipts (redacted).\n\n---\n**Standards for this child (binding):** TDD â€” commit the red tests first, then the implementation, in the same PR. DbC â€” public functions validate preconditions with `require`/`ensure` from `src/shared/python/contracts.py` (raise `ValueError`/`TypeError` subclasses with descriptive messages) and document postconditions in docstrings. LOD â€” no call chains deeper than two (`a.b.c()` max); wrap OpenSim SWIG chains such as `model.getJointSet().get(i)` in single-hop adapter functions. DRY â€” reuse the modules named under *Reuse*; do not re-implement them. Files â‰¤ 1200 lines; ruff check + ruff format clean; no `print()` in `src/`. Headless only (`QT_QPA_PLATFORM=offscreen`, `MPLBACKEND=Agg`). New test directories need an `__init__.py` (test basenames like `test_loads.py` already exist elsewhere). OpenSim-native tests: marker `requires_opensim` + `pytest.importorskip(\"opensim\")`; run with the repo `.venv` (OpenSim 4.6).\n**Docs obligation:** update your section of `docs/research/segmental_spine/segmental_spine.tex` (created by SPN-0c) with the equations, frames, units, parameters, assumptions, limitations and exact reproduction commands of what you added. Add a change fragment (`python3 shared_scripts/changes_fragment.py new --issue <this issue> --summary \"...\"`).\n**Never:** commit SimTK model files (`.osim`, `.vtp`, `.stl`) or any value transcribed from them; loosen a tolerance to pass; treat a skipped test as acceptance.\n",
+  "html_url": "https://github.com/D-sorganization/UpstreamDrift/issues/12770",
+  "labels": [
+    {
+      "id": "LA_kwDOQqJAi88AAAACXZsNaA",
+      "name": "priority:low",
+      "description": "Low priority",
+      "color": "0E8A16"
+    },
+    {
+      "id": "LA_kwDOQqJAi88AAAACb-Y03Q",
+      "name": "opensim",
+      "description": "OpenSim engine",
+      "color": "0075CA"
+    },
+    {
+      "id": "LA_kwDOQqJAi88AAAACtEWvKQ",
+      "name": "type:task",
+      "description": "",
+      "color": "0e8a16"
+    },
+    {
+      "id": "LA_kwDOQqJAi88AAAAC4Yg5pA",
+      "name": "tier:strong",
+      "description": "Architecture, research and complex implementation",
+      "color": "8B0000"
+    }
+  ],
+  "number": 12770,
+  "state": "OPEN",
+  "title": "SPN-14b: Cross-Model Comparison â€” Bruno 2015 vs Senteler 2016 3-DOF and 30-DOF (Stiffness/Translations) on the Same Swing",
+  "updated_at": "2026-12-24T05:11:22Z"
+}

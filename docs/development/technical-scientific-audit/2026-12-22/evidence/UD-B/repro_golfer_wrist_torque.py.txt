@@ -1,0 +1,35 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.pendulum_simulator.physics_golfer import GolferParams
+from src.shared.python.pendulum_simulator import constraint_solver as cs, golfer_dynamics as gd, golfer_constraints as gc
+from src.shared.python.pendulum_simulator.golfer_kinematics import forward_kinematics
+np.set_printoptions(precision=4, suppress=True, linewidth=160)
+p = GolferParams(m_hub=0.001, m_r_upper=3.5, m_r_fore=2.0, m_l_upper=3.5, m_l_fore=2.0, m_club=0.5,
+                 L_hub=0.15, L_r_upper=0.35, L_r_fore=0.30, L_l_upper=0.35, L_l_fore=0.30, L_club=1.1,
+                 d_rs=0.20, d_ls=0.20, grip_right=0.05, grip_left=0.25, m_clubhead=0.2)
+q = cs.project_to_constraints(np.radians([15.0, -10.0, 20.0, -5.0, 10.0, -15.0, 5.0, 0.0]), p)
+state = np.concatenate([q, np.zeros(8)])
+names = ["hub", "r_shoulder", "r_elbow", "r_wrist", "l_shoulder", "l_elbow", "l_wrist"]
+base = cs.constrained_accelerations(state, 0.0, p, lambda t: (0,)*7)
+print("qddot, zero torque          :", base)
+for j, n in enumerate(names):
+    tau = [0.0]*7; tau[j] = 20.0
+    a = cs.constrained_accelerations(state, 0.0, p, lambda t, tau=tuple(tau): tau)
+    print(f"20 N·m at {n:<10} -> max|Δqddot| = {np.abs(a-base).max():9.4f}   Δqddot = {a-base}")
+# does anything in the model depend on q[3] / q[6]?
+d = np.zeros(8); d[3] = 0.3
+fk0, fk1 = forward_kinematics(q, p), forward_kinematics(q + d, p)
+print("FK keys moved by a 0.3 rad change of q[3] (r_wrist):", [k for k in fk0 if np.abs(np.subtract(fk0[k], fk1[k])).max() > 1e-12])
+print("constraint change:", np.abs(np.asarray(gc.constraint_vector(q + d, p)) - np.asarray(gc.constraint_vector(q, p))).max(),
+      " M change:", np.abs(gd.analytical_mass_matrix(q + d, p) - gd.analytical_mass_matrix(q, p)).max())
+print("--- full simulation, 0.4 s, 'Backswing Start' preset angles")
+from src.shared.python.pendulum_simulator.simulation_golfer import run_simulation
+y0 = np.concatenate([np.radians([15.0, -10.0, 20.0, -5.0, 10.0, -15.0, 5.0, 0.0]), np.zeros(8)])
+r0 = run_simulation(p, y0, 0.4, lambda t: (0.0,)*7, dt=0.01)
+rw = run_simulation(p, y0, 0.4, lambda t: (0.0, 0.0, 0.0, 25.0, 0.0, 0.0, -25.0), dt=0.01)   # +25 / -25 N·m wrist torques
+re_ = run_simulation(p, y0, 0.4, lambda t: (0.0, 0.0, 25.0, 0.0, 0.0, 0.0, 0.0), dt=0.01)     # 25 N·m right elbow, for contrast
+S0, Sw, Se = np.asarray(r0.states), np.asarray(rw.states), np.asarray(re_.states)
+print("max |state(wrist torques ±25 N·m) - state(zero torque)| over the run:", np.abs(Sw - S0).max())
+print("max |state(elbow torque 25 N·m)   - state(zero torque)| over the run:", np.abs(Se - S0).max())
+print("right-wrist coordinate q[3] over the run (deg): min %.4f max %.4f" % (np.degrees(Sw[:, 3]).min(), np.degrees(Sw[:, 3]).max()))

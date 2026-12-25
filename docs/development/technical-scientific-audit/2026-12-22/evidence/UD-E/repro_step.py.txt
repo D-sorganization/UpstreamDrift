@@ -1,0 +1,15 @@
+import sys, logging, warnings
+sys.path.insert(0, "scripts"); warnings.simplefilter("ignore")
+import numpy as np
+from build_model import build
+from src.engines.physics_engines.opensim.python.opensim_physics_engine import OpenSimPhysicsEngine
+logging.disable(logging.CRITICAL)
+W = sys.argv[1]
+p = build(f"{W}/pend_act.osim", muscle=False, with_actuator=True)
+for u in (0.0, 50.0):
+    eng = OpenSimPhysicsEngine(); eng.load_from_path(p)
+    eng.set_state(np.array([0.3]), np.array([0.0]))
+    eng.set_control(np.array([u]))
+    for _ in range(10):
+        eng.step(0.01)
+    print(f"u={u:5.1f}: after 0.1 s q,v =", *eng.get_state(), " t=", eng.get_time())

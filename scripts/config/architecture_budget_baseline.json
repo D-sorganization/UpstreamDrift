@@ -548,16 +548,6 @@
       "rule": "function-lines"
     },
     {
-      "path": "src/shared/python/chat/_qt/bubbles.py",
-      "symbol": "ChatMessageBubble.__init__",
-      "rule": "function-lines"
-    },
-    {
-      "path": "src/shared/python/chat/websocket_protocol.py",
-      "symbol": "run_chat_websocket_protocol",
-      "rule": "parameters"
-    },
-    {
       "path": "src/shared/python/estimation/residuals.py",
       "symbol": "reprojection_residual",
       "rule": "parameters"

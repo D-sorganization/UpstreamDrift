@@ -15,6 +15,36 @@ To reproduce the geometry, apply `measure_spec_limb_lengths` to the preset build
 
 At frames 0 and 476 use the angle between shoulder-to-elbow and elbow-to-wrist marker vectors. The raw triad includes standoff and humeral rotation. The summary gives only address flexion (negative LEInput). No hand markers resolve grip geometry. Belt markers cannot separate thigh length, hip depth and spacing. Retain anthropometric priors and the hip preset. Shoulder breadth and elbow flexion need attachment and posture priors. No forward-dynamics qualification follows.
 
+Marker-derived lead elbow flexion (`marker_elbow_flexion.elbow_flexion_at_events`) removes the stated elbow-marker standoff instead of using the raw triad. With chords U (shoulder to elbow marker), F (elbow to wrist marker) and C (shoulder to wrist marker) and lateral elbow offset e, the in-plane sides are a = sqrt(U² − e²) and b = sqrt(F² − e²), the interior angle is arccos((a² + b² − C²) / 2ab) and flexion is π minus it (0 is straight). The wrist marker's in-plane offset w has no fixed side, so the nominal angle omits it and `angle_range_rad` carries ±atan((w + doubt) / sqrt(b² − (w + doubt)²)) with e moved by ±`offset_doubt_m`. The event value is the median over valid frames within `half_window_frames` of the address or impact frame. Humeral rotation and soft-tissue motion are not modelled. `elbow_flexion_receipt_rows` pairs it with the model angle for the kinematic-fit receipt; no real capture value is committed until a matched full-swing fit with an impact frame exists. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_marker_elbow_flexion_15296.py`.
+
+Before exporting the angle rows, check that address and impact use the same
+arm (L or R) and each window contains at least one observed frame. Otherwise
+a left address and a right impact could each appear to match perfectly.
+The rows omit side and frame count, so the later tolerance check cannot
+detect that switch. Reproduce with
+`python3 -m pytest tests/unit/motion_matching/test_kinematic_fit_measurement_15296.py -k 'lead_arm or observed_elbow'`.
+
+For the whole swing, pass the capture times in seconds, marker positions in
+metres, validity mask and labels to `marker_elbow_flexion.compare_elbow_flexion`.
+Supply `before` and `after` as `ModelElbowTrace(side, time_s, angle_rad)` for the
+same lead arm. Convert model coordinates to flexion in [0, π] radians with
+zero at full extension. Both runs must match the capture clock exactly.
+
+Each frame retains both model angles. A missing shoulder, elbow or wrist
+leaves the marker estimate and both errors absent. On the remaining frames
+the signed error is model minus the nominal marker angle above. Each RMS is
+the square root of the mean squared error over those same frames, weighted
+equally per frame. Check `frames_used` alongside both RMS values. A gap can
+hide a peak. This diagnostic applies no event thresholds or smoothing.
+Reproduce the comparison with synthetic rotating arms using
+`python3 -m pytest tests/unit/motion_matching/test_marker_elbow_flexion_15296.py -k whole_swing`.
+
+`kinematic_fit_measurement.build_kinematic_fit_receipt` builds the kinematic-fit receipt from the `ik_trajectory.npz` of a run before and a run after resizing. RMS is sqrt(mean(e²)) over the valid marker errors e in metres: the address frame alone, address to impact inclusive, and every frame; whole-swing RMS is also given per body segment. It refuses runs with different times or valid samples, because an RMS over fewer markers is not a smaller residual, and it raises instead of returning a receipt when a named tolerance fails. `IkRun` does not name its marker columns, so a caller using this function directly must pass the labels. No capture receipt is committed: the runs above regress. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_kinematic_fit_measurement_15296.py` (synthetic errors only).
+
+`kinematic_fit_measurement.build_receipt_from_runs` does the same without hand-copied values. The pipeline now stores `marker_labels` and `coordinate_names` in `ik_trajectory.npz`; `load_named_ik_run` reads them and refuses older files that lack them, and two runs naming different marker columns are refused. The model elbow bend is |`LEInput`| or |`REInput`| in radians of `q`, the solve that `errors_m` belongs to. It is unsigned because three marker positions cannot tell hyperextension from flexion. The marker angles come from the capture passed in. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_named_ik_run_15296.py` (synthetic arrays only).
+
+The receipt's arm errors have opposite signs: the model upper arm is 26.2 (lead) and 35.6 mm (trail) longer than the marker estimate and its forearm 15.4 and 19.1 mm shorter. The shared `arm_scale` moves both segments the same way, so it cannot correct both. The optional preset settings `upper_arm_scale` and `forearm_scale` each replace `arm_scale` for their own segment: length = de Leva length at the subject's stature × segment scale. Unset, a segment keeps `arm_scale`, and the built document is unchanged. `ArmSizing.segment_scale_settings` gives both from the markers as the mean of the two sides. A preset with a split and an explicit, different `--arm-scale` flag builds with the flag for both segments. The `tour_average_driver` preset does not set them: the marker lengths rest on the assumed skin offsets above, and no refit has shown that the marker RMS does not get worse. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_arm_segment_scales_15296.py` (synthetic markers only).
+
 The default rigid MuJoCo export has 44 coordinates. The 52-coordinate flexible shaft adds eight. Keep the requested gate pending baseline reconciliation and a matched full-swing rerun with impact angles.
 
 ## Entry Points

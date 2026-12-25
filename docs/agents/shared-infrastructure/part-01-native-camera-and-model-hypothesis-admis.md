@@ -242,6 +242,7 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `ClubheadSeries` and `adapters/` — clubhead pose and twist series from MuJoCo, MyoSuite, Drake, Pinocchio, OpenSim and Simscape; `select_impact_index` picks the impact sample. Simscape has no clubhead orientation, so face quantities are unavailable.
 - `extract_impact_parameters` returns `ImpactParameters` at the last pre-contact state (speed, attack angle, path, face, face-to-path, dynamic and spin loft, swing direction and plane, low point, toe/high, smash factor). The optional `BallObservation` carries the impact-model ball contact point, speed and calibration status that the smash factor needs. An unavailable quantity is `None` with its reason in `unavailable`, never zero.
 - `tools_gateway` maps the result onto the Tools D-plane (`load_tools_delivery_gateway`); keep the Tools runtime behind this gateway.
+- `shaft_delivery_effect` compares one chain-shaft MuJoCo rollout with its shaft straightened at the same instant: speed, face, loft and flight deltas (#15443).
 - `panel_model.build_impact_card` feeds the impact card in the PyQt and web panels.
 
 ### Video Timing
@@ -438,6 +439,20 @@ forward-dynamics matching. Design reference:
   optional hair or cap), `build_head_parts`, `resolve_head_anchor` (the spec
   `Head` body on the neck at the cervicale; head length from de Leva), and
   `head_override_rotation`. Licence: procedural geometry, CC0-1.0, no third-party mesh.
+- `face_basis_transfer` (#16719) — `bind_to_surface` (closest surface point as
+  barycentric weights) and `transfer_face_basis` (aligned source shape targets
+  to a masked `face_fit.FaceBasis` on the canonical head landmarks).
+- `face_embedding` (#16719) — `open_sface_embedder` (hash-pinned OpenCV Zoo SFace
+  on the CPU); its `embed` feeds `face_qc.score_likeness` and its `pin` feeds
+  `face_determinism`.
+- `face_match_pipeline` (#16719) — the Phase 1 AC1 composition: `match_face_photos`
+  poses the fit and held-out photos into the canonical frame, fits one shared dense
+  identity (`face_fit.fit_face_identity` over `FaceBasis.dense_identity`), then
+  returns a `FaceMatchReceipt` carrying the matched mesh, the `face_rig_qc` probe and
+  one fail-closed verdict per name in `GATE_NAMES` (boundary zeroing, face-box
+  normalised held-out landmark RMS, rig, SFace cosine, cross-host determinism via
+  `face_determinism.compare_host_runs`). A held-out photo that is also a fitted photo,
+  or whose yaw is past the pose-match bound, is refused rather than scored.
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,
@@ -466,6 +481,16 @@ forward-dynamics matching. Design reference:
     hand's wrist section), `slim_share` mix of the stored slim build.
   - `body_skin_dress` — `dress_skin` cuts skin, shirt and trousers layers;
     `shaped_body` is the evened chest the clothes hang on.
+  - `body_skin_attire` — the attire worn (`subject.body_attire`): plain garment
+    colours, trim and belt settings, all in `attire_settings.json` (#17211).
+  - `body_skin_trim` — closed rings on the garments' open edges with the
+    garments' weights: `shirt_trims` (collar, tipping, cuffs) and `waist_belt`
+    (belt, buckle). Measured at rest and, for the belt, at the synthetic swing
+    poses only; a trim is drawn, with no cloth or contact model behind it.
+  - `body_skin_placket` — `shirt_placket` builds the polo's placket strip and
+    two buttons on the shirt's front from `PlacketSettings`, as thin closed
+    solids carrying the shirt's weights (#17211); geometry only until the
+    export draws it.
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the

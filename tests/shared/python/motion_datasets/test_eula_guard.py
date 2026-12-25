@@ -50,6 +50,28 @@ class TestPathScanner:
     def test_unprotected_or_unrelated_path_is_clean(self, path: str) -> None:
         assert scan_paths([path]) == ()
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "data/swing.rw3",
+            "data/SWING.RW3",
+            "captures\\swing.rw3",
+            "data/swing.rw3.gz",
+            "tests/fixtures/golfpose/swing.rw3",
+        ],
+    )
+    def test_rw3_capture_is_a_leak_without_an_identity_token(self, path: str) -> None:
+        """Raw RW3 captures are private whatever they are called (#17412)."""
+        leaks = scan_paths([path])
+        assert [leak.path for leak in leaks] == [path]
+        assert ".rw3" in leaks[0].reason
+
+    @pytest.mark.parametrize(
+        "path", ["src/motion_pipeline/sources/rw3_adapter.py", "docs/rw3.md"]
+    )
+    def test_rw3_source_and_docs_are_clean(self, path: str) -> None:
+        assert scan_paths([path]) == ()
+
 
 class TestPayloadScanner:
     """Magic bytes catch a protected container even with a renamed suffix."""

@@ -1238,6 +1238,44 @@ export interface ClaimsV2 {
 }
 
 /**
+ * Per-frame grip and club-head pixels for the WP-2 swing tempo (#16390). Carries detector keypoints only; raw video is never accepted here.
+ */
+export interface ClubTempoRequest {
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  grip_px: ((number | null)[])[];
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  head_px: ((number | null)[])[];
+  /** (frames,) club detector confidence in [0, 1] */
+  confidence: number[];
+  fps: number;
+  /** Detector identity, provenance-screened */
+  source_model_id: string;
+  min_confidence: number;
+}
+
+/**
+ * Image-plane swing tempo: ``model_scenario``, never a measurement (ADR 0041).
+ */
+export interface ClubTempoResponse {
+  pipeline: string;
+  scope: string;
+  provenance_tag: string;
+  authoritative: boolean;
+  frames: number;
+  /** Frames the shaft tracker accepted */
+  frames_observed: number;
+  /** First backswing frame above 20 % of peak shaft speed; later than the true takeaway */
+  start_frame: number;
+  transition_frame: number;
+  /** Frame of peak image-plane head speed */
+  impact_frame: number;
+  backswing_s: number;
+  downswing_s: number;
+  /** backswing_s / downswing_s */
+  tempo_ratio: number;
+}
+
+/**
  * Bounded inline records and the PyQt Monitor Comparison tab's inputs. Mirrors ``_ComparisonParams`` from ``src/tools/launch_monitor_analytics/gui.py`` (``_read_comparison_params``): ``match_column`` is ``None`` when the Monitor Comparison tab's "Matched-Shot Column" combo reads "(unmatched)" (``_build_comparison_tab``), and an empty ``reference_monitor`` (the combo's blank state, ``currentText() or None``) is treated the same as ``None``, so the API and desktop paths accept identical inputs for :func:`compare_monitors`.
  */
 export interface ComparisonPayloadV2 {
@@ -1963,6 +2001,17 @@ export interface FeatureReportModel {
 }
 
 /**
+ * How to render one input; ``order`` is unique within its group.
+ */
+export interface FieldHint {
+  control: "number" | "slider" | "select" | "toggle" | "text" | "file" | "vector3";
+  unit?: string | null;
+  group?: string | null;
+  order: number;
+  help?: string | null;
+}
+
+/**
  * Serialized form of one :class:`FilterRule`. ``operator`` is restricted to the operators :class:`FilterRule` accepts; ``value`` is the raw text the desktop filter table's value cell holds (``_filter_rules``), passed through verbatim.
  */
 export interface FilterRulePayload {
@@ -2252,6 +2301,14 @@ export interface GroundReactionResponse {
   measured_uncertainty_source?: string | null;
 }
 
+/**
+ * A titled section of the tool page.
+ */
+export interface GroupHint {
+  id: string;
+  title: string;
+}
+
 export interface GroupSummaryV1 {
   dimension: "player" | "session" | "club";
   group_value: string;
@@ -2469,6 +2526,56 @@ export interface JointInfoResponse {
   velocity_limit: number;
   /** Currently applied torque */
   current_torque: number;
+}
+
+export type JsonValue = unknown;
+
+/**
+ * One rigid parent-to-child segment of the golfer or club.
+ */
+export interface KeypointIkBone {
+  parent_joint: string;
+  child_joint: string;
+  length_m: number;
+}
+
+/**
+ * Permissive body-plus-club keypoints for the WP-2 IK seed (#16390). Carries detector keypoints only; raw video is never accepted here.
+ */
+export interface KeypointIkRequest {
+  /** (frames, joints, 3) z-up metres or (frames, joints, 2) pixels; null marks an unobserved coordinate */
+  keypoints: (((number | null)[])[])[];
+  /** (frames, joints) in [0, 1] */
+  confidence: number[][];
+  joint_names: string[];
+  bones: KeypointIkBone[];
+  /** Detector identity, provenance-screened */
+  source_model_id: string;
+  /** (3, 3); required for 2-D input */
+  camera_intrinsics_px?: number[][] | null;
+  /** (3, 4) world-to-camera [R|t]; required for 2-D input */
+  camera_extrinsics?: number[][] | null;
+  min_confidence: number;
+}
+
+/**
+ * A WP-2 IK seed pose: ``model_scenario``, never a measurement (ADR 0041).
+ */
+export interface KeypointIkResponse {
+  pipeline: string;
+  scope: string;
+  provenance_tag: string;
+  authoritative: boolean;
+  /** Joint order of the response arrays */
+  joint_names: string[];
+  qpos: number[][];
+  fk_positions_m: number[][][];
+  active_mask: boolean[][];
+  max_bone_drift_m: number;
+  weighted_rms_residual: number;
+  /** m for 3-D input, px for 2-D input */
+  residual_units: string;
+  receipt_sha256: string;
 }
 
 /**
@@ -3490,6 +3597,16 @@ export interface ResolveUncertainRequest {
 }
 
 /**
+ * One result the tool produces and the shared viewer that shows it.
+ */
+export interface ResultHint {
+  kind: string;
+  media_type: string;
+  viewer: "dispersion_chart" | "kinematics_3d" | "report_preview" | "download";
+  title: string;
+}
+
+/**
  * Request to create or update a custom theme.
  */
 export interface SaveCustomThemeRequest {
@@ -4066,6 +4183,40 @@ export interface ThemeOperationResponse {
 }
 
 /**
+ * Versioned description of one tool: inputs, UI hints and results.
+ */
+export interface ToolContract {
+  schema_version: 1;
+  /** Launcher-manifest tile id */
+  tool_id: string;
+  title: string;
+  input_schema: {
+  type: "object";
+  properties: Record<string, unknown>;
+  [key: string]: unknown;
+};
+  ui_hints: UiHints;
+  results: ResultHint[];
+}
+
+/**
+ * One row of the tool contract list.
+ */
+export interface ToolContractSummary {
+  /** Launcher-manifest tile id */
+  tool_id: string;
+  title: string;
+  schema_version: number;
+}
+
+/**
+ * Input values to check against a tool's contract.
+ */
+export interface ToolInputsRequest {
+  inputs?: Record<string, JsonValue>;
+}
+
+/**
  * Request model for trajectory recording control. See issue #1202
  */
 export interface TrajectoryRecordRequest {
@@ -4198,6 +4349,14 @@ export interface URDFTreeNode {
   properties?: Record<string, unknown>;
 }
 
+/**
+ * Groups in page order, and field hints keyed by input property name.
+ */
+export interface UiHints {
+  groups: GroupHint[];
+  fields?: Record<string, FieldHint>;
+}
+
 export interface UncertaintyV2 {
   confidence_level: number;
   correlation_interval: string;
@@ -4259,6 +4418,17 @@ export interface UserResponse {
  * User roles for role-based access control.
  */
 export type UserRole = "free" | "professional" | "enterprise" | "admin";
+
+/**
+ * Valid inputs with defaults filled in, and the digest that names them.
+ */
+export interface ValidatedToolInputs {
+  tool_id: string;
+  schema_version: number;
+  inputs: Record<string, JsonValue>;
+  /** Hex SHA-256 of the inputs */
+  input_digest: string;
+}
 
 export interface ValidationError {
   loc: (string | number)[];

@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.motion_matching.anthropometry import arm_segment_scales
 from src.shared.python.motion_matching.club_models import (
     CLUBS,
     ClubSpec,
@@ -34,6 +35,8 @@ PRESET_FOLDER = DEFAULT_FULL_BODY / "evidence/subject_presets"
 _POSITIVE = ("stature_m", "mass_kg", "trunk_scale", "arm_scale", "shoulder_scale")
 #: Settings a preset may leave out: the builder then keeps its own value.
 OPTIONAL = (
+    "upper_arm_scale",
+    "forearm_scale",
     "thigh_length_m",
     "shank_length_m",
     "hip_half_spacing_m",
@@ -65,6 +68,9 @@ class SubjectPreset:
     club_shaft_elevation_deg: float
     club_head_roll_deg: float
     club_markers: str
+    #: Each replaces ``arm_scale`` for its own segment, both arms (optional).
+    upper_arm_scale: float | None = None
+    forearm_scale: float | None = None
     #: Hip to knee and knee to ankle joint centres, both legs, m (optional).
     thigh_length_m: float | None = None
     shank_length_m: float | None = None
@@ -103,6 +109,12 @@ class SubjectPreset:
         lines.update(self.dropped_markers)
         if blank := sorted(k for k, v in lines.items() if not str(v or "").strip()):
             raise ValueError(f"markers without a provenance line: {blank}")
+
+    def arm_segment_scales(self) -> dict[str, float]:
+        """Scale of the ``upper_arm`` and ``forearm`` de Leva lengths."""
+        return arm_segment_scales(
+            self.arm_scale, self.upper_arm_scale, self.forearm_scale
+        )
 
     def club_spec(self) -> ClubSpec:
         """The catalogue club at this preset's butt to sole length."""

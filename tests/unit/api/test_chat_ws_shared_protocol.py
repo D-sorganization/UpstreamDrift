@@ -110,9 +110,11 @@ def _assert_session_info_and_events(
     session_info, *events = sent
     assert session_info["type"] == "session_info"
     assert session_info["session_id"] == "session-1"
-    assert set(session_info) <= {"type", "session_id", "capabilities"}
+    assert set(session_info) <= {"type", "session_id", "capabilities", "resumed"}
     if "capabilities" in session_info:
         assert session_info["capabilities"] == {"terminal_runtime": False}
+    if "resumed" in session_info:
+        assert isinstance(session_info["resumed"], bool)
     assert events == expected_events
 
 

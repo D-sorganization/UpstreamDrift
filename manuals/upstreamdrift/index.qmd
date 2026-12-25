@@ -142,3 +142,5 @@ UP-D8. No generated HTML, LaTeX, PDF, or DOCX artifact is approved.
 {{< include chapters/68-segmental-spine-loads-and-studies.qmd >}}
 
 {{< include chapters/69-interface-capability-ellipsoids.qmd >}}
+
+{{< include chapters/70-trunk-girdle-volume.qmd >}}

@@ -110,6 +110,8 @@ MAX_DRIVER_LAUNCH_SPIN_RPM: float = _envelope_of(_DRIVER_CLASS).max_rpm
 MAX_LANDING_AZIMUTH_DEG: float = 45.0
 
 _DOWN_RANGE_REVERSAL_TOL_M: float = 1e-6
+# Rounding allowance on the ground plane z = 0 for an interpolated landing point.
+_GROUND_HEIGHT_TOL_M: float = 1e-6
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,13 @@ def assess_trajectory_validity(
     *,
     max_landing_azimuth_deg: float = MAX_LANDING_AZIMUTH_DEG,
 ) -> FlightValidityVerdict:
-    """Flag trajectories outside the model validity envelope."""
+    """Flag trajectories outside the model validity envelope.
+
+    Precondition: ``path`` is ``(n, 3)`` with ``n >= 2``, heights above ``z = 0``.
+    Postcondition: a valid verdict means the last point is on or below the
+    ground, so it is a landing. A path cut off in the air by the integration
+    time limit has no carry and is invalid (#15443).
+    """
     require(
         path.ndim == 2 and path.shape[1] == 3 and len(path) >= 2, "path invalid", path
     )
@@ -163,6 +171,15 @@ def assess_trajectory_validity(
             valid=False,
             invalid_reason=(
                 "down-range reverses (outside the flight model's validity)"
+            ),
+        )
+    end_height = float(path[-1, 2])
+    if not end_height <= _GROUND_HEIGHT_TOL_M:  # negated so NaN is invalid too
+        return FlightValidityVerdict(
+            valid=False,
+            invalid_reason=(
+                f"flight ends {end_height:.2f} m above the ground before landing "
+                "(integration time limit reached)"
             ),
         )
     azimuth = landing_azimuth_deg(path)

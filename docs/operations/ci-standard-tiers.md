@@ -13,7 +13,7 @@ settings are changed by this implementation.
 
 | Event                                           | Tier | Full-Only Jobs                  |
 | ----------------------------------------------- | ---- | ------------------------------- |
-| `pull_request`                                  | Fast | Expected to be skipped          |
+| `pull_request`                                  | Fast | Skipped except `security-scans` |
 | `push`                                          | Fast | Skipped except `security-scans` |
 | `merge_group`                                   | Full | Required for code changes       |
 | `schedule`, `workflow_dispatch`, unknown events | Full | Required for code changes       |
@@ -21,11 +21,20 @@ settings are changed by this implementation.
 The full-only jobs are `security-scans`, `tests` (the integration matrix),
 `rust-wheel-parity`, `core-only-install` and `alembic-postgres-round-trip`.
 `security-scans` is the deliberate exception: it also runs on `push` to `main`
-(#15765) because a direct or queue-less main commit must still be scanned.
+(#15765) because a direct or queue-less main commit must still be scanned, and
+on `pull_request` (#17017) so a Semgrep finding fails the PR instead of
+surfacing only in the merge queue (its steps are delta-scoped on PRs).
 Their existing steps, dependency installation and tests are unchanged. Lint,
 structure and pinning guards, the sharded unit gate, the always-on minimal lane,
 frontend tests, Rust quality checks and consumer/contract checks remain on PRs.
 Existing fork restrictions and docs/publication routing still apply.
+
+`dependency-advisory-delta` (#16905) runs on `pull_request` and `merge_group`
+only, because it compares the `ui/` lockfile with the event's base commit. It
+fails on high or critical npm advisories the change introduces, never on ones
+already present at the base. The aggregate requires it to succeed on those two
+events and to be skipped on every other event. Waivers live in
+`scripts/config/npm_advisory_waivers.json`.
 
 The event provider is vendored byte-for-byte from Repository_Management at the
 revision and SHA-256 recorded in
@@ -40,7 +49,7 @@ One `quality-gate` job runs with `always()` on PR and merge-group events. Its
 static dependency graph includes both tiers, so failed prerequisites and
 unexpected child conclusions reach the aggregate. Expected fast-tier skips are
 allowed only for the five named full-only jobs, except `security-scans` on
-`push`, which the gate requires to succeed. A failed or cancelled child is
+`push` and `pull_request`, which the gate requires to succeed. A failed or cancelled child is
 never excused as an expected skip; a skipped required full-tier child fails.
 Missing or invalid tier output also fails. The aggregate checks that the tier
 matches the actual event and rejects docs-only code waivers on non-PR events. The always-on lane and agent-context
@@ -111,14 +120,16 @@ Review that record together with replacement coverage or the retirement reason;
 missing records, malformed records and unrelated deletions fail closed. No blanket
 label exempts unlisted files.
 
-Three-shard assignment packs every file recorded in
+Six-shard assignment packs every file recorded in
 `scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
-receipt stores the full per-file JUnit sums from the cited merge-group run,
-plus the source commit, job IDs and the four-worker xdist width. Those sums
+receipt stores the full per-file JUnit sums from the cited 3-shard merge-group
+run, plus the source commit, job IDs and the four-worker xdist width. Those sums
 are not wall-clock. Files whose sums later moved by at least 24 seconds were
 refreshed from merge-group run 47579142562 so shard 3 does not keep that
-stale heavy share. After that pack, an unpackaged test file that shares its
-filename with another moves to a shard that does not already hold the
+stale heavy share, and the matrix was raised from 3 to 6 legs (`shard_count: 6`)
+so each leg runs half as many modules and avoids ~30-minute merge-group runs
+and xdist worker crashes. After that pack, an unpackaged test file that shares
+its filename with another moves to a shard that does not already hold the
 filename, so pytest prepend mode does not raise ImportPathMismatchError.
 Files absent from the table, and any shard count other
 than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,

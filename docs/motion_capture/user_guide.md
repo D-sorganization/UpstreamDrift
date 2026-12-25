@@ -91,8 +91,8 @@ Bind each camera to a named view so takes are repeatable.
 1. Open *Camera Setup* in the header to scan, name views and save a reusable plan; or choose an existing plan file.
 2. The next take is saved in your capture library; choose a different session folder if needed.
 3. Pick a mode preset or leave 'plan default'; optionally restrict the views.
-4. Run *Plan check*: every view must resolve to a camera before recording.
-5. Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before Detect.
+4. Run *Check Camera Assignments*: every view must resolve to a camera before recording.
+5. Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before *Detect Poses*.
 
 Tile actions: plan_check, import.
 
@@ -132,8 +132,8 @@ The footage every later step works from.
 1. The live view opens with the tile (or press *Preview cameras*); the plan and a fresh sessions/ folder are prefilled. Frame the mat, pick a take length (5/10/15/30 s or custom) and a countdown.
 2. Press *Record*: the countdown runs, the recorder takes over the cameras and the tiles keep showing them with a red REC readout; walk to address, swing, hold the finish. *Stop* ends the take early.
 3. Or *Import videos* to build a session from files (one or many).
-4. Run *Proxies* for smooth playback of large MJPEG recordings.
-5. Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before Ingest; originals remain intact.
+4. Run *Make Preview Clips* for smooth playback of large MJPEG recordings.
+5. Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before *Detect Poses*; originals remain intact.
 6. Use the header *Library* to save swing notes, find earlier captures and manage archive/storage.
 
 Tile actions: record, import, proxy.
@@ -150,7 +150,7 @@ Tile actions: record, import, proxy.
 **Do**
 
 1. Optional: use header *Edit swing* to isolate the swing and player before inference.
-2. Choose the estimator and settings; press *Ingest*. Each estimator writes its own observation set.
+2. Choose the estimator and settings; press *Detect Poses*. Each estimator writes its own observation set.
 3. Press *Compare* to run both and get coverage / confidence / jitter / agreement per joint.
 4. Scrub the playback with the overlay on; low-confidence joints are red.
 
@@ -194,7 +194,7 @@ Camera placement learned from the golfer, rigid skeleton, outliers rejected.
 
 **You need**
 
-- Two or more ingested views.
+- Two or more camera angles with detected poses.
 - First take of a placement: intrinsics.json from the calibration step; later takes: the previous reconstruction.json.
 - At least one tape-measured segment in metres (the first sets the scale); every additional one replaces a 5 cm anthropometric prior with a 3 mm measurement, so measure as many as you can: shank, forearm, upper_arm, thigh, shoulder_width, hip_width.
 
@@ -202,7 +202,7 @@ Camera placement learned from the golfer, rigid skeleton, outliers rejected.
 
 1. Pick the start file (intrinsics or previous reconstruction), enter the measured segments (shank=0.42, forearm=0.26, ...), optionally joints to exclude.
 2. In the *Match* tab tick the cameras to use and name the variant (blank = the default match); matches of one take live side by side under variants/ and every output records its provenance.
-3. Press *Reconstruct*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used.
+3. Press *Build 3-D Motion*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used.
 
 Tile actions: reconstruct.
 
@@ -235,7 +235,7 @@ Torques that produce the fitted motion, a replay check, and a ranking of every r
 
 **Do**
 
-1. Press *Kinetics*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.
+1. Press *Joint Torques*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.
 2. Press *Compare models* to fit the scapula golfer, the double and the triple pendulum to the same take and rank them by a DOF-penalised score in model/comparison.md.
 
 Tile actions: kinetics, compare_models.
@@ -246,7 +246,7 @@ Events, tempo and normalised hand speed from one camera.
 
 **You need**
 
-- One ingested view.
+- One camera angle with detected poses.
 
 **Do**
 

@@ -20,6 +20,7 @@ from src.tools.swing_report_package.runner import plan_manifest
 
 GUI_SETTINGS_PATH = Path(__file__).with_name("gui_settings.json")
 _REQUIRED = ("module", "window", "defaults", "bundle_filter", "labels")
+_BUTTONS = ("preview", "run", "stop")
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,15 @@ class ReportChoice:
     checked: tuple[str, ...]
     swing: str
     club: str
+
+
+@dataclass(frozen=True)
+class ItemView:
+    """One row of the item list: its catalog name, shown label and tick."""
+
+    name: str
+    label: str
+    checked: bool
 
 
 def load_gui_settings(path: Path | None = None) -> dict[str, Any]:
@@ -57,6 +67,18 @@ def starting_items(catalog: Catalog, package: str) -> tuple[str, ...]:
     """Items ``package`` plans; ``ValueError`` for an unknown package."""
     jobs = plan_package(catalog, package_request(catalog, package))
     return tuple(dict.fromkeys(job.item for job in jobs))
+
+
+def item_views(catalog: Catalog, package: str) -> tuple[ItemView, ...]:
+    """Every catalog item as shown when ``package`` is chosen, in catalog order.
+
+    ``ValueError`` for an unknown package.
+    """
+    start = starting_items(catalog, package)
+    return tuple(
+        ItemView(name, f"{title}  [{kind}: {name}]", name in start)
+        for name, kind, title in item_rows(catalog)
+    )
 
 
 def selection_args(catalog: Catalog, package: str, checked: Sequence[str]) -> list[str]:
@@ -100,3 +122,48 @@ def module_command(
 ) -> tuple[str, list[str]]:
     """``(program, arguments)`` running the package module on ``choice``."""
     return sys.executable, ["-m", str(settings["module"]), *cli_args(catalog, choice)]
+
+
+def command_line(program: str, arguments: Sequence[str]) -> str:
+    """The command as one display line; not shell-quoted, so never execute it.
+
+    ``ValueError`` for a blank program, ``TypeError`` for a bare string.
+    """
+    if not program.strip():
+        raise ValueError("the command needs a program")
+    if isinstance(arguments, str):
+        raise TypeError("arguments must be a sequence of strings, not one string")
+    return " ".join([program, *arguments])
+
+
+def log_line(labels: Mapping[str, str], key: str, /, **values: Any) -> str:
+    """The ``started``, ``finished`` or ``error`` template filled with ``values``.
+
+    ``ValueError`` when the template or one of its values is missing.
+    """
+    if key not in labels:
+        raise ValueError(f"no log line template {key!r}")
+    try:
+        return labels[key].format(**values)
+    except KeyError as exc:
+        raise ValueError(f"log line {key!r} needs a value for {exc}") from exc
+
+
+def decode_output(data: bytes) -> str:
+    """Process output as log text: undecodable bytes replaced, end newlines cut.
+
+    ``TypeError`` when ``data`` is not bytes.
+    """
+    if not isinstance(data, bytes):
+        raise TypeError(f"process output must be bytes, not {type(data).__name__}")
+    return data.decode(errors="replace").rstrip("\n")
+
+
+def button_states(running: bool) -> dict[str, bool]:
+    """Which buttons are enabled: only ``stop`` during a run, else all others.
+
+    ``TypeError`` when ``running`` is not a bool.
+    """
+    if not isinstance(running, bool):
+        raise TypeError(f"running must be a bool, not {type(running).__name__}")
+    return {key: running == (key == "stop") for key in _BUTTONS}

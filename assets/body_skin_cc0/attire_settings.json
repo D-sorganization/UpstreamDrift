@@ -1,0 +1,73 @@
+{
+  "default": "tipped_polo",
+  "attires": {
+    "tipped_polo": {
+      "shirt_rgba": [0.05, 0.09, 0.22, 1.0],
+      "trousers_rgba": null,
+      "trim": {
+        "collar_rgba": null,
+        "tip_rgba": [0.93, 0.93, 0.92, 1.0],
+        "cuff_rgba": [0.93, 0.93, 0.92, 1.0],
+        "foot_m": 0.014,
+        "lean": 0.7,
+        "stand_m": 0.022,
+        "fold_m": 0.004,
+        "leaf_m": 0.042,
+        "front_leaf_m": 0.034,
+        "point_m": 0.022,
+        "opening_deg": 22.0,
+        "tip_m": 0.006,
+        "cuff_m": 0.02,
+        "cuff_foot_m": 0.012,
+        "cuff_gap_m": 0.0025,
+        "clearance_m": 0.0045,
+        "thickness_m": 0.002
+      },
+      "belt": {
+        "belt_rgba": [0.02, 0.02, 0.022, 1.0],
+        "buckle_rgba": [0.74, 0.75, 0.77, 1.0],
+        "above_m": 0.008,
+        "height_m": 0.036,
+        "gap_m": 0.0045,
+        "thickness_m": 0.003,
+        "buckle_width_m": 0.05,
+        "buckle_height_m": 0.044,
+        "buckle_rim_m": 0.007,
+        "buckle_specular": 0.8,
+        "buckle_shininess": 0.7
+      },
+      "placket": {
+        "button_rgba": [0.9, 0.89, 0.85, 1.0],
+        "shade": 1.3,
+        "start_m": 0.008,
+        "length_m": 0.125,
+        "width_m": 0.026,
+        "gap_m": 0.0025,
+        "thickness_m": 0.002,
+        "button_m": 0.011,
+        "button_thickness_m": 0.0016,
+        "button_gap_m": 0.0011,
+        "button_drop_m": 0.075,
+        "button_spacing_m": 0.04
+      }
+    }
+  },
+  "sources": {
+    "default": "Attire the skinned golfer wears when the spec's subject.body_attire is absent. subject.body_attire \"none\" keeps the appearance document's garment colours; either way the shirt and trouser skins are drawn in a plain colour without a texture (#17211).",
+    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. trim is the collar and the sleeve cuffs, null for none. belt is the belt and its buckle, null for none. placket is the front placket and its buttons, null for none.",
+    "tipped_polo.shirt_rgba": "Owner directive 2026-12-23 (#17211): the best-fit golfer wears a deep navy polo, clearly darker than the library polo_navy (0.16, 0.27, 0.55).",
+    "tipped_polo.trousers_rgba": "null: trousers stay the library trousers_charcoal (owner ruling #12685).",
+    "tipped_polo.trim.rgba": "Owner directive (#17211): deep navy collar with white tipping, white sleeve-cuff band. collar_rgba null: the collar takes the shirt's drawn colour, so a document's own shirt colour keeps a matching collar. The white is off-white (0.93, 0.93, 0.92) so lit cloth does not clip.",
+    "tipped_polo.trim.collar": "Design values set on renders 2026-12-24, in the range of a knit polo collar. The stand starts foot_m (14 mm) from the shirt's neck edge, rises stand_m (22 mm) leaning in to the neck by lean (inward per metre up), folds over in fold_m (4 mm) and falls as a leaf of leaf_m (42 mm) at the back and sides. The leaf is point_m longer at opening_deg (22 degrees) either side of the front and front_leaf_m at the front centre, which leaves the two collar points; the last tip_m (6 mm) is the white tipping.",
+    "tipped_polo.trim.cuff": "Design values set on renders 2026-12-24: a band cuff_m (20 mm) wide that starts cuff_foot_m (12 mm) out and up from the sleeve's edge, so it laps the hem.",
+    "tipped_polo.trim.gaps": "clearance_m (collar) and cuff_gap_m (cuffs) are the least distance of a trim's centre line from shirt and skin at rest; thickness_m is the cloth's. At 3 mm the leaf's tipping sank into the shirt at the swing keyframes more than at 4.5 mm.",
+    "tipped_polo.belt.rgba": "Owner directive (#17211): a black belt with a buckle over the charcoal trousers. The black is 0.02 so lit leather keeps some shape; the buckle is a plain light grey with buckle_specular and buckle_shininess as MuJoCo's shading shares, no reflection map.",
+    "tipped_polo.belt.sizes": "Design values set on renders 2026-12-24, in the range of a 35 mm leather belt. The shirt is tucked: its hem hangs 50 mm below the trousers' waist edge, inside them, so that edge is the junction the belt covers. The trousers' cloth stands up to 7 mm over the edge line at the back; the belt's top is above_m (8 mm) over that line, and the belt is height_m (36 mm) wide. The buckle is a rounded frame 50 by 44 mm with a rim of 7 mm.",
+    "tipped_polo.belt.gaps": "gap_m is the least distance of the belt's centre line from the trousers at rest and the clear space the buckle's centre plane keeps from the belt's front; thickness_m is the leather's and the buckle's. At the top of the tests' swing the belt's inner face sinks 0.4 mm into the trousers at 4.5 mm and 0.6 mm at 4 mm, well within the 3 mm of leather, so no cloth comes through.",
+    "tipped_polo.placket.rgba": "Design values chosen by eye 2026-12-24 (#17211), not measured. The placket is the shirt's drawn colour times shade (1.3), so it reads on the navy and follows a document's own shirt colour; button_rgba is an off-white.",
+    "tipped_polo.placket.sizes": "Design values chosen by eye 2026-12-24 for the look of a two-button polo, not taken from a garment. The strip starts start_m (8 mm) below the neck edge along the shirt's front, under the collar, and is length_m (125 mm) long and width_m (26 mm) wide: at 30 mm its edge came within 0.2 mm of the collar's tipping, at 26 mm it keeps 0.9 mm. The buttons are discs button_m (11 mm) across and button_thickness_m (1.6 mm) thick.",
+    "tipped_polo.placket.buttons": "Fitted to the tests' swing keyframes. The upper button's centre is button_drop_m (75 mm) below the strip's top and the lower button_spacing_m (40 mm) further. A button moves as one piece while the strip bends with the neck's share of the shirt's weights, which fades out about 70 mm down: at 45 mm the upper button sank into the strip at every keyframe, at 75 mm both keep over 0.2 mm.",
+    "tipped_polo.placket.gaps": "Fitted to the same keyframes. gap_m is the distance of the strip's centre plane from the shirt at rest and thickness_m the cloth's; button_gap_m is the distance of a button's centre plane from the strip's front, which leaves 0.3 mm under the button.",
+    "texture": "A MuJoCo skin has no texture coordinates. The library garments carry a cube noise texture that MuJoCo 3.8 drew as blotches on the skins and newer MuJoCo as turf green, so garment skins wear their own plain material (#17211)."
+  }
+}

@@ -48,6 +48,7 @@ from src.shared.python.physics.swing_ball_flight_pipeline import (
     SwingState,
 )
 from src.shared.python.physics.swing_state_providers import (
+    DEFAULT_CLUBHEAD_SPEED_MS,
     SwingStateConfig,
     available_swing_state_providers,
 )
@@ -165,7 +166,9 @@ class ShotTrajectoryHandoffCoordinator:
         if "validated_kinematics" in run_data:
             kin = run_data["validated_kinematics"]
             config = SwingStateConfig(
-                clubhead_speed_ms=float(kin.get("clubhead_speed_ms", 45.0)),
+                clubhead_speed_ms=float(
+                    kin.get("clubhead_speed_ms", DEFAULT_CLUBHEAD_SPEED_MS)
+                ),
                 loft_deg=float(kin.get("loft_deg", 10.5)),
                 clubhead_mass_kg=float(kin.get("clubhead_mass_kg", 0.200)),
             )

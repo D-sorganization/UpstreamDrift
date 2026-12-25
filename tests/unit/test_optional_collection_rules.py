@@ -12,6 +12,9 @@ These tests make an unsatisfiable rule fail the build instead of deleting tests.
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -92,4 +95,255 @@ def test_previously_hidden_files_are_collectable(path: str) -> None:
         f"{path} was re-added to the optional-collection allowlist; it imports "
         "modules that are present in the default configuration and must be "
         "collected (#8006)."
+    )
+
+
+# --- #17354: real-Qt test modules must not break scheduled collection -------
+#
+# Evidence: scheduled Heavy Integration run 50568960667 (2026-12-20) and ten
+# consecutive predecessors were interrupted with "67 errors during collection"
+# (pytest exit code 2). Every failing import is a test module that needs the
+# real PyQt6 / pytest-qt stack at module-import time while the scheduled venvs
+# document these as optional extras (``gui``/``gui-tools`` in pyproject.toml).
+# The mapping below is taken verbatim from the run log's
+# ``E   ModuleNotFoundError: No module named '<name>'`` lines.
+
+_GUI_TESTS_NEEDING_PYQT6_QTTEST = (
+    "tests/engines/golf_suite_launcher/test_gui_e2e_15522.py",
+    "tests/engines/myosuite_gui/test_gui_e2e_15522.py",
+    "tests/engines/pinocchio_golf_gui/test_gui_e2e_15522.py",
+    "tests/launchers/exercise_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/golf_suite_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/swing_objective_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/test_startup_session.py",
+    "tests/tools/anatomical_event_table/test_gui_e2e_15522.py",
+    "tests/tools/ball_flight_gui/test_gui_e2e_15522.py",
+    "tests/tools/bunker_shot_gui/test_gui_e2e_15522.py",
+    "tests/tools/capture_rig/test_camera_setup_actions.py",
+    "tests/tools/capture_rig/test_camera_setup_dialog.py",
+    "tests/tools/capture_rig/test_coaching_dialog.py",
+    "tests/tools/capture_rig/test_gui_e2e_15522.py",
+    "tests/tools/capture_rig/test_guided_capture_acceptance.py",
+    "tests/tools/capture_rig/test_reference_library_dialog.py",
+    "tests/tools/capture_rig/test_wizard_actions.py",
+    "tests/tools/grip_wrench_plots/test_gui_e2e_15522.py",
+    "tests/tools/ground_reaction_plots/test_gui_e2e_15522.py",
+    "tests/tools/impact_parameters_panel/test_gui_e2e_15522.py",
+    "tests/tools/model_explorer/test_gui_e2e_15522.py",
+    "tests/tools/motion_matching/test_motion_matching_gui_e2e_15522.py",
+    "tests/tools/pose_subscriber_demo/test_pose_subscriber_gui_e2e_15522.py",
+    "tests/tools/putting_analytics_gui/test_gui_e2e_15522.py",
+    "tests/tools/shadow_tracker/test_shadow_tracker_qtest_e2e.py",
+    "tests/tools/shot_pattern_analysis/test_gui_e2e_15522.py",
+    "tests/tools/swing_flight_pipeline/test_gui_e2e_15522.py",
+    "tests/ui/engines/opensim/test_opensim_gui_e2e_15522.py",
+    "tests/ui/explorer/test_best_match_feature_row.py",
+    "tests/ui/tools/launch_monitor/test_launch_monitor_gui_e2e_15522.py",
+)
+
+_GUI_TESTS_NEEDING_PYQT6_QTSVG = (
+    "tests/heavy_integration/test_phase1_security_integration.py",
+    "tests/integration/test_phase1_security_integration.py",
+    "tests/launchers/test_golf_launcher.py",
+    "tests/launchers/test_golf_launcher_startup_timeout.py",
+    "tests/launchers/test_launcher_dialogs.py",
+    "tests/launchers/test_launcher_orchestrator.py",
+    "tests/launchers/test_matlab_suite_dialog.py",
+    "tests/launchers/test_settings_dialog.py",
+    "tests/launchers/test_settings_dialog_decomposition.py",
+    "tests/launchers/test_workspace_tabs.py",
+)
+
+_GUI_TESTS_NEEDING_PYQT6_CORE = (
+    "tests/unit/launcher/test_custom_title_bar_drag.py",
+    "tests/unit/launcher/test_layout_hierarchy.py",
+    "tests/unit/launcher/test_sidebar_icons.py",
+    "tests/unit/launcher/test_sidekick_not_floating.py",
+    "tests/unit/launcher/test_sidekick_startup_coordination.py",
+    "tests/unit/launcher/test_sidekick_tab_dispatch.py",
+    "tests/unit/launchers/test_animated_components.py",
+    "tests/unit/launchers/test_custom_title_bar.py",
+    "tests/unit/launchers/test_dbc_dry_contracts.py",
+    "tests/unit/launchers/test_engine_status_reset_12962.py",
+    "tests/unit/launchers/test_frameless_window.py",
+    "tests/unit/launchers/test_launcher_robustness_12886.py",
+    "tests/unit/launchers/test_launcher_sidebar_resizing.py",
+    "tests/unit/launchers/test_model_card_skeleton.py",
+    "tests/unit/pendulum_simulator/test_responsive.py",
+    "tests/unit/plot_style/widgets/test_color_picker.py",
+    "tests/unit/plot_style/widgets/test_colormap_picker.py",
+    "tests/unit/plot_style/widgets/test_data_channel_editor.py",
+    "tests/unit/plot_style/widgets/test_marker_style_picker.py",
+    "tests/unit/shared_python/test_advanced_analysis_features.py",
+    "tests/unit/shared_python/test_dashboard_advanced_analysis.py",
+    "tests/unit/shared_python/test_launcher_integration.py",
+    "tests/unit/sidekick/test_ui_modules_importable.py",
+    "tests/unit/sidekick/test_unit_preferences_manager.py",
+)
+
+_GUI_TESTS_NEEDING_PYTESTQT = (
+    "tests/tools/capture_rig/test_simple_panel.py",
+    "tests/tools/capture_rig/test_simple_steps.py",
+)
+
+# (module whose absence makes the paths uncollectable, paths) as observed in
+# run 50568960667. The gate module names are dotted deliberately: bare
+# top-level names (``PyQt6``, ``pytestqt``) make ``find_spec`` return None
+# instead of raising when absent, which the #8006 resolvable-guard in this
+# module treats as a misspelled rule.
+_GUI_COLLECTION_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("PyQt6.QtTest", _GUI_TESTS_NEEDING_PYQT6_QTTEST),
+    ("PyQt6.QtSvg", _GUI_TESTS_NEEDING_PYQT6_QTSVG),
+    ("PyQt6.QtCore", _GUI_TESTS_NEEDING_PYQT6_CORE),
+    ("pytestqt.qtbot", _GUI_TESTS_NEEDING_PYTESTQT),
+)
+
+_ALL_EVIDENCED_GUI_TESTS = tuple(
+    path for _gate, paths in _GUI_COLLECTION_GATES for path in paths
+)
+
+
+def _missing(module_name: str) -> object:
+    """Build an availability probe where only ``module_name`` is missing."""
+
+    def _available(name: str) -> bool:
+        return name != module_name
+
+    return _available
+
+
+@pytest.mark.parametrize(("gate_module", "paths"), _GUI_COLLECTION_GATES)
+def test_gui_tests_are_ignored_when_their_real_gui_requirement_is_missing(
+    gate_module: str, paths: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modules that import the real Qt stack at collection time must be ignored,
+    not errored, when that optional extra is absent (#17354)."""
+    import tests.conftest as conftest
+
+    monkeypatch.setattr(conftest, "_module_available", _missing(gate_module))
+    for path in paths:
+        assert conftest._should_ignore_optional_collection_path(path) is True, (
+            f"{path} would raise a collection error without {gate_module}; it "
+            "needs an optional-collection rule (#17354)."
+        )
+
+
+def test_gui_tests_stay_collectable_with_the_full_gui_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With every GUI extra present (documented ``gui-tools`` configuration) none
+    of the guarded tests may be silently dropped (#8006)."""
+    import tests.conftest as conftest
+
+    monkeypatch.setattr(conftest, "_module_available", lambda name: True)
+    for path in _ALL_EVIDENCED_GUI_TESTS:
+        assert conftest._should_ignore_optional_collection_path(path) is False, (
+            f"{path} is ignored even though the full GUI stack is importable; "
+            "the guard deletes tests in a configuration where they can run."
+        )
+
+
+def test_shared_path_keeps_later_rules_when_first_rule_is_satisfied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A path guarded by two rules is ignored when either requirement is missing.
+
+    ``tests/unit/sidekick/test_ui_modules_importable.py`` is already guarded by
+    the process-calculator rule; when that anchor is importable but real Qt is
+    not, the GUI rule must still apply (first-match-wins made the second rule
+    dead code before #17354).
+    """
+    import tests.conftest as conftest
+
+    monkeypatch.setattr(conftest, "_module_available", _missing("PyQt6.QtCore"))
+    assert (
+        conftest._should_ignore_optional_collection_path(
+            "tests/unit/sidekick/test_ui_modules_importable.py"
+        )
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    "gate_module",
+    [gate for gate, _paths in _GUI_COLLECTION_GATES],
+)
+def test_gui_rules_do_not_capture_unrelated_paths(
+    gate_module: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing GUI extras must never ignore non-GUI test modules."""
+    import tests.conftest as conftest
+
+    monkeypatch.setattr(conftest, "_module_available", _missing(gate_module))
+    for path in (
+        "tests/unit/ci/test_scheduled_failure_streak.py",
+        "tests/unit/test_optional_collection_rules.py",
+        "scripts/ci/check_scheduled_failure_streak.py",
+    ):
+        assert conftest._should_ignore_optional_collection_path(path) is False
+
+
+@pytest.mark.timeout(600)
+def test_collection_survives_scheduled_ci_gui_absence(tmp_path: Path) -> None:
+    """End-to-end: replicate the scheduled Heavy lane (no PyQt6, no pytest-qt).
+
+    Before #17354 the same conditions aborted the scheduled runs with "67
+    errors during collection" (run 50568960667, pytest exit code 2). The
+    targets are directories (as in the scheduled commands) because pytest
+    consults ``pytest_ignore_collect`` for directory-recursed candidates, not
+    for files named explicitly on the command line.
+    """
+    blocker = tmp_path / "ud_gui_absent.py"
+    blocker.write_text(
+        '"""Plugin that hides the optional GUI stack, as the scheduled lanes do."""\n'
+        "import sys\n\n"
+        'sys.modules["PyQt6"] = None\n'
+        'sys.modules["pytestqt"] = None\n',
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(tmp_path), env.get("PYTHONPATH", "")]
+    ).rstrip(os.pathsep)
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    env["MPLBACKEND"] = "Agg"
+    targets = [
+        "tests/engines/golf_suite_launcher",  # QtTest template copies
+        "tests/heavy_integration",  # transitive PyQt6.QtSvg
+        "tests/unit/ci/test_scheduled_failure_streak.py",  # control
+    ]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            # The scheduled venvs do not ship pytest-qt, so its pytest11
+            # entry point never loads there; suppress it locally to match.
+            "-p",
+            "no:pytest-qt",
+            "-p",
+            "ud_gui_absent",
+            *targets,
+        ],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=560,
+    )
+    assert "errors during collection" not in proc.stdout, proc.stdout[-4000:]
+    assert proc.returncode == 0, proc.stdout[-4000:]
+    assert "test_scheduled_failure_streak" in proc.stdout, (
+        "the control module must still be collected when GUI extras are absent"
+    )
+    # Item ids (not warning lines) prove nothing GUI-gated was collected.
+    assert "test_gui_e2e_15522.py::" not in proc.stdout, (
+        "the QtTest-gated module leaked into collection despite the gate"
+    )
+    assert "test_phase1_security_integration.py::" not in proc.stdout, (
+        "the PyQt6.QtSvg-gated module leaked into collection despite the gate"
     )

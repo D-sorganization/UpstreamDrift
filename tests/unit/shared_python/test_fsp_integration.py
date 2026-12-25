@@ -8,15 +8,26 @@ Tests follow TDD: written before implementation, covering:
 
 from __future__ import annotations
 
+import importlib.util
+import math
+import sys
+import types
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.fsp_integration import (
     FspResult,
+    _NumpyPlane,
+    _direction_deg,
+    _fit_plane,
     compute_swing_fsp,
     detect_md_mf_window,
     extract_clubhead_trajectory,
 )
+
+pytestmark = pytest.mark.unit
 
 # ---------------------------------------------------------------------------
 # Synthetic frame factory
@@ -228,3 +239,193 @@ class TestComputeSwingFsp:
         assert 0.0 <= result.slope_deg <= 90.0, (
             f"slope should be in [0, 90], got {result.slope_deg}"
         )
+
+
+def test_direction_non_trivial_normals_against_pos_x() -> None:
+    """FC-024b: _direction_deg returns signed strike-line direction vs target."""
+    s, c = math.sin(math.radians(45.0)), math.cos(math.radians(45.0))
+    r30, r75, r15 = (math.radians(a) for a in (30.0, 75.0, 15.0))
+    z, x, y, xy = (
+        np.zeros(3),
+        np.array([1.0, 0.0, 0.0]),
+        np.array([0.0, 1.0, 0.0]),
+        np.array([1.0, 1.0, 0.0]),
+    )
+    n_pos = np.array([s * math.sin(r30), -s * math.cos(r30), c])
+    n_neg = np.array([-s * math.sin(r30), -s * math.cos(r30), c])
+    n_sq = np.array([0.0, -s, c])
+    cases = [
+        (n_pos, x, 30.0),
+        (n_neg, x, -30.0),
+        (-n_pos, x, 30.0),
+        (-n_neg, x, -30.0),
+        (n_sq, x, 0.0),
+        (n_sq, y, 90.0),
+        (np.array([s * math.sin(r75), -s * math.cos(r75), c]), xy, 30.0),
+        (np.array([s * math.sin(r15), -s * math.cos(r15), c]), xy, -30.0),
+        (np.array([0.0, 0.0, 1.0]), x, 0.0),
+    ]
+    for normal, target, expected in cases:
+        assert _direction_deg(_NumpyPlane(normal, z), target) == pytest.approx(
+            expected, abs=1e-6
+        )
+    with pytest.raises(ValueError):
+        _direction_deg(_NumpyPlane(np.array([math.nan, 0.0, 1.0]), z), x)
+    with pytest.raises(ValueError):
+        _direction_deg(_NumpyPlane(n_sq, z), np.array([math.inf, 0.0, 0.0]))
+
+
+def test_extract_clubhead_refuses_hand_copy_and_grip_end() -> None:
+    """FC-024b: missing clubhead raises ValueError, never copies hand or grip_end."""
+    hand_only = [
+        {
+            "lead_hand": np.array([float(i), 0.5 * math.sin(0.1 * i), 0.1 * i]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(10 - abs(5 - i))]),
+        }
+        for i in range(10)
+    ]
+    for fn in (
+        lambda: extract_clubhead_trajectory(hand_only, 0, 9),
+        lambda: compute_swing_fsp(hand_only),
+    ):
+        with pytest.raises(ValueError, match="clubhead"):
+            fn()
+    for bad in (
+        [{"grip_end": np.array([float(i), 0.0, 0.0])} for i in range(6)],
+        [{"clubhead_velocity": np.array([0.0, 0.0, 1.0])} for _ in range(6)],
+    ):
+        with pytest.raises(ValueError, match="clubhead"):
+            extract_clubhead_trajectory(bad, 0, 5)
+
+
+def test_compute_swing_fsp_missing_hand_returns_nan_not_clubhead_copy() -> None:
+    """FC-024b: missing hand key yields NaN hand_deviations instead of copying clubhead."""
+    frames = [
+        {
+            "clubhead": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.0]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(20 - abs(10 - i))]),
+        }
+        for i in range(20)
+    ]
+    result = compute_swing_fsp(frames)
+    assert np.all(np.isfinite(result.clubhead_deviations))
+    assert np.all(np.isnan(result.hand_deviations))
+
+
+def test_compute_swing_fsp_keeps_hand_and_clubhead_distinct() -> None:
+    """FC-024b: clubhead on z=0 and hand at z=0.5 keep distinct deviations."""
+    frames = [
+        {
+            "clubhead": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.0]),
+            "lead_hand": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.5]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(20 - abs(10 - i))]),
+        }
+        for i in range(20)
+    ]
+    result = compute_swing_fsp(frames)
+    assert np.allclose(result.clubhead_deviations, 0.0, atol=1e-6)
+    assert np.allclose(np.abs(result.hand_deviations), 0.5, atol=1e-6)
+
+
+def _load_fsp_with_strict_rust_stub(
+    monkeypatch: pytest.MonkeyPatch, calls: list[str]
+) -> tuple[types.ModuleType, type]:
+    """Load a throwaway copy of fsp_integration with a strict PyO3-like stub."""
+    from src.shared.python.biomechanics import fsp_integration
+
+    class _StrictRustPlane:
+        def __init__(self, normal: list[float], centroid: list[float]) -> None:
+            self.normal = normal
+            self.centroid = centroid
+
+    def _require_plane(name: str, sentinel: float):
+        def _fn(plane: object, *args: object) -> float:
+            if not isinstance(plane, _StrictRustPlane):
+                raise TypeError(
+                    f"'{type(plane).__name__}' object is not an instance of 'Plane'"
+                )
+            calls.append(name)
+            return sentinel
+
+        return _fn
+
+    def _distance(point: object, plane: object) -> float:
+        if not isinstance(plane, _StrictRustPlane):
+            raise TypeError(
+                f"'{type(plane).__name__}' object is not an instance of 'Plane'"
+            )
+        calls.append("point_to_fsp_distance")
+        return 0.75
+
+    stub = types.ModuleType("upstream_physics")
+    stub.__dict__.update(
+        Plane=_StrictRustPlane,
+        calculate_fsp=lambda pts: _StrictRustPlane([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+        fsp_slope_deg=_require_plane("fsp_slope_deg", 34.5),
+        fsp_direction_deg=_require_plane("fsp_direction_deg", 12.5),
+        point_to_fsp_distance=_distance,
+    )
+
+    qualified = f"{fsp_integration.__package__}._fsp_strict_stub_probe"
+    spec = importlib.util.spec_from_file_location(
+        qualified, Path(fsp_integration.__file__)
+    )
+    assert spec is not None and spec.loader is not None
+    monkeypatch.setitem(sys.modules, "upstream_physics", stub)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[qualified] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(qualified, None)
+    return module, _StrictRustPlane
+
+
+def test_numpy_plane_helpers_bypass_rust_backend_when_wheel_is_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_NumpyPlane must use NumPy fallbacks even when upstream_physics is loaded."""
+    calls: list[str] = []
+    mod, rust_plane_cls = _load_fsp_with_strict_rust_stub(monkeypatch, calls)
+    assert mod._RUST_AVAILABLE is True
+
+    s, c = math.sin(math.radians(45.0)), math.cos(math.radians(45.0))
+    r30 = math.radians(30.0)
+    z = np.zeros(3)
+    x = np.array([1.0, 0.0, 0.0])
+    n_pos = np.array([s * math.sin(r30), -s * math.cos(r30), c])
+    np_plane = mod._NumpyPlane(n_pos, z)
+
+    assert mod._direction_deg(np_plane, x) == pytest.approx(30.0, abs=1e-6)
+    assert mod._slope_deg(np_plane) == pytest.approx(45.0, abs=1e-6)
+    assert mod._point_to_plane_distance(
+        np.array([0.0, 0.0, 1.0]), mod._NumpyPlane(np.array([0.0, 0.0, 1.0]), z)
+    ) == pytest.approx(1.0, abs=1e-6)
+    assert calls == []
+
+    rust_plane = rust_plane_cls(n_pos.tolist(), [0.0, 0.0, 0.0])
+    assert mod._direction_deg(rust_plane, x) == pytest.approx(12.5, abs=1e-6)
+    assert mod._slope_deg(rust_plane) == pytest.approx(34.5, abs=1e-6)
+    assert mod._point_to_plane_distance(z, rust_plane) == pytest.approx(0.75, abs=1e-6)
+    assert calls == ["fsp_direction_deg", "fsp_slope_deg", "point_to_fsp_distance"]
+
+
+def test_direction_deg_on_fitted_tilted_planes() -> None:
+    """_direction_deg matches signed strike-line angle for fitted tilted planes."""
+    s, c = math.sin(math.radians(45.0)), math.cos(math.radians(45.0))
+    r30 = math.radians(30.0)
+    x = np.array([1.0, 0.0, 0.0])
+    y = np.array([0.0, 1.0, 0.0])
+    cases = [
+        (np.array([s * math.sin(r30), -s * math.cos(r30), c]), x, 30.0),
+        (np.array([-s * math.sin(r30), -s * math.cos(r30), c]), x, -30.0),
+        (np.array([0.0, -s, c]), x, 0.0),
+        (np.array([0.0, -s, c]), y, 90.0),
+    ]
+    for normal, target, expected in cases:
+        u = np.array([-normal[1], normal[0], 0.0], dtype=np.float64)
+        u /= float(np.linalg.norm(u))
+        v = np.cross(normal, u)
+        pts = np.vstack([np.zeros(3), u, v, u + v])
+        plane = _fit_plane(pts)
+        assert _direction_deg(plane, target) == pytest.approx(expected, abs=1e-6)

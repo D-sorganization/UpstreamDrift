@@ -398,6 +398,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+      # Canary for #17003: this is the only workflow that seeds, and the only
+      # lane it touches is this job. The script copies or reflinks the approved
+      # interpreter into a staging path, runs it there against
+      # scripts/ci/python_toolcache_seed_manifest.txt, and only then publishes
+      # the tree and the completion marker setup-python reads, each by atomic
+      # rename (marker last). It exits
+      # non-zero with a PREREQUISITE MISSING message instead of letting
+      # setup-python fall back to a network download unnoticed. No hard links.
+      - name: Seed job-local Python tool cache (canary)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/ci/seed_python_tool_cache.sh
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -513,6 +525,23 @@ jobs:
       - name: Generated Capability Atlas Freshness
         run: python3 -m scripts.generate_capability_atlas --check
 
+      # FC-032 (#17397): a pull request may not relax a parity tolerance
+      # ceiling relative to the branch it targets. The comparison is
+      # fail-closed - an unreadable baseline ref fails this step instead of
+      # skipping the drift check. Runs after the dependency install above so
+      # PyYAML is present.
+      - name: Parity Tolerance Ceiling vs Base Branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            python3 scripts/validate_parity_capability_matrix.py \
+              --base-ref "origin/${{ github.base_ref }}"
+          else
+            python3 scripts/validate_parity_capability_matrix.py
+          fi
+
       - name: Pin Type Toolchain
         run: |
           python -m ensurepip --upgrade || true
@@ -610,13 +639,26 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           # Only real ui/ changes trigger the UI gate. Non-PR events must never
           # force changed=true: that made live-network `npm audit` block every
           # merge_group run (outages UD#11594, UD#16130).
+          #
+          # A pull_request checkout is a merge of current main (HEAD^1) and the
+          # PR head (HEAD^2). The recorded base is an ancestor of that merge, so
+          # diffing from it, or from its merge base with HEAD, blames the PR for
+          # every later main-side ui/ commit (#17096). Diff from HEAD^1 once
+          # HEAD^2 is proven to be the PR head; otherwise keep the wider diff.
           case "$EVENT_NAME" in
-            pull_request) base="$PR_BASE_SHA" ;;
+            pull_request)
+              base="$PR_BASE_SHA"
+              merged_head=$(git rev-parse --quiet --verify "HEAD^2" || true)
+              if [ -n "$merged_head" ] && [ "$merged_head" = "$PR_HEAD_SHA" ]; then
+                base=$(git rev-parse --verify "HEAD^1")
+              fi
+              ;;
             merge_group) base="$MG_BASE_SHA" ;;
             *) base="" ;;
           esac
@@ -641,7 +683,8 @@ jobs:
         run: npm ci
 
       # Live-network advisory lookups are non-deterministic, so this blocks on
-      # pull_request only; merge_group stays deterministic. Daily advisory
+      # pull_request only; merge_group blocks solely on advisories the change
+      # introduces (dependency-advisory-delta, #16905). Daily advisory
       # reporting lives in ui-npm-audit-advisory.yml.
       - name: UI Security Audit
         if: github.event_name == 'pull_request' && steps.ui_changes.outputs.changed == 'true'
@@ -708,9 +751,13 @@ jobs:
             --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
-      # Code Quality Check (Issue #781 / #15765). The checker status is the
-      # gate. Review events check changed Python files; schedule and manual
-      # runs audit the tree and do not mask a non-zero status.
+      # Code Quality Check (Issue #781 / #15765). Review events check changed
+      # Python files with the checker status as the gate; schedule and manual
+      # runs audit the tree against the checked-in baseline ratchet
+      # (scripts/config/code_quality_baseline.json), which compares instead of
+      # masking: new findings, stale entries, or an unexplained checker status
+      # all stay red, and the audit scope excludes the test corpus and the
+      # byte-locked vendor tree like the runner's own product doctrine (#17077).
       - name: Code Quality Check
         shell: bash
         env:
@@ -756,8 +803,11 @@ jobs:
     needs: [pick-runner, changed-paths]
     # A push to main is fast-tier for latency (#13577), but security scanning
     # must never be skipped on main: scanners are cheap relative to the release
-    # risk of unverified code landing (#15765).
-    if: needs.changed-paths.outputs.code == 'true' && (needs.changed-paths.outputs.tier == 'full' || github.event_name == 'push')
+    # risk of unverified code landing (#15765). A pull request is also
+    # fast-tier, while merge_group is full (#17017): without the pull_request
+    # exception a Semgrep finding would pass the PR and bounce the merge queue.
+    # The scanner steps below are already delta-scoped on pull_request.
+    if: needs.changed-paths.outputs.code == 'true' && (needs.changed-paths.outputs.tier == 'full' || github.event_name == 'push' || github.event_name == 'pull_request')
     runs-on: >-
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
@@ -1318,17 +1368,19 @@ jobs:
   # test modules hashed to its shard (scripts/ci/pytest_unit_gate_shard.py), so
   # every module runs in exactly one leg. The job key is unchanged, so
   # `needs.unit-test-gate.result` in quality-gate fails if any leg fails.
-  # Three legs since 2026-11-20: with two, leg 2 was cancelled at the 35 minute
-  # limit at 93 % of its tests (30 min of pytest after 6 min of setup) on five
-  # consecutive pull-request and merge-queue runs, so nothing could merge.
+  # Six legs since 2026-12-25: with three, merge_group runs still ran ~30 min
+  # per leg (~19.6k tests) and xdist worker crashes ejected good PRs (e.g.
+  # PR #17347 gw1). Splitting to 6 legs halves per-leg load while keeping the
+  # job key unchanged so `needs.unit-test-gate.result` in quality-gate still
+  # aggregates every leg under the ruleset-required `quality-gate` check.
   unit-test-gate:
-    name: unit-test-gate (${{ matrix.shard }}/3)
+    name: unit-test-gate (${{ matrix.shard }}/6)
     needs: [pick-runner, changed-paths, unit-gate-rust-wheel]
     if: needs.changed-paths.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: >-
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
@@ -1471,7 +1523,7 @@ jobs:
             xvfb-run --auto-servernum python -m pytest
             -p no:xvfb
             -p scripts.ci.pytest_unit_gate_shard
-            --unit-gate-shard=${{ matrix.shard }}/3
+            --unit-gate-shard=${{ matrix.shard }}/6
             --junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"
             -m "unit and not slow and not live_simulation and not requires_gl and not requires_drake and not requires_opensim and not requires_mujoco and not requires_pinocchio and not requires_myosuite and not requires_jaxsim and not requires_nimble and not requires_rerun and not requires_casadi and not requires_crocoddyl and not requires_network and not requires_gpu and not requires_mocap_fixtures"
             -n 4
@@ -1850,6 +1902,7 @@ jobs:
         pinned-actions,
         workflow-inventory,
         urdf-layering,
+        dependency-advisory-delta,
       ]
     if: always()
     # This job is the ONLY required branch-protection check on `main` (org
@@ -1910,6 +1963,7 @@ jobs:
           PINNED_ACTIONS: ${{ needs.pinned-actions.result }}
           WORKFLOW_INVENTORY: ${{ needs.workflow-inventory.result }}
           URDF_LAYERING: ${{ needs.urdf-layering.result }}
+          DEPENDENCY_ADVISORY_DELTA: ${{ needs.dependency-advisory-delta.result }}
           IS_FORK_PR: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -uo pipefail
@@ -1943,10 +1997,18 @@ jobs:
           # skips of these exact jobs are expected (#13577).
           expected_for_gate() {
             local job="$1" default_result="$2"
+            # Needs a base to compare with, so it runs on change events only (#16905).
+            if [ "$job" = "dependency-advisory-delta" ]; then
+              case "$EVENT_NAME" in
+                pull_request|merge_group) echo "$default_result" ;;
+                *) echo "skipped" ;;
+              esac
+              return
+            fi
             if [ "$CI_TIER" = "fast" ]; then
-              # Push-to-main runs security-scans despite the fast tier
-              # (#15765); every other fast skip stays expected.
-              if [ "$job" = "security-scans" ] && [ "$EVENT_NAME" = "push" ]; then
+              # Push-to-main and pull_request run security-scans despite the
+              # fast tier (#15765, #17017); every other fast skip stays expected.
+              if [ "$job" = "security-scans" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "pull_request" ]; }; then
                 echo "$default_result"
                 return
               fi
@@ -1988,6 +2050,7 @@ jobs:
           fleet_gates="$fleet_gates pinned-actions=$PINNED_ACTIONS"
           fleet_gates="$fleet_gates workflow-inventory=$WORKFLOW_INVENTORY"
           fleet_gates="$fleet_gates urdf-layering=$URDF_LAYERING"
+          fleet_gates="$fleet_gates dependency-advisory-delta=$DEPENDENCY_ADVISORY_DELTA"
 
           {
             echo "## Quality Gate Summary"
@@ -3518,6 +3581,69 @@ jobs:
       - name: Verify Build
         working-directory: ./arduino
         run: pio run -e uno
+
+  # Newly introduced npm advisories only (#16905): base and head lockfiles are
+  # audited in the same run, so an advisory published against an unchanged
+  # dependency cannot evict a merge-queue entry (UD#11594, UD#16130).
+  dependency-advisory-delta:
+    needs: [pick-runner, changed-paths]
+    # Fork PRs never run on the self-hosted fleet (RM#1989). Only change events
+    # have a base to compare with; push and schedule skip.
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+      (needs.changed-paths.outputs.code == 'true')
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Detect UI Changes Against the Event Base
+        id: ui-lock
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE" ;;
+            merge_group) base="$MQ_BASE" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ]; then
+            echo "::error::No base SHA for event '$EVENT_NAME'; refusing to skip the advisory delta."
+            exit 1
+          fi
+          git cat-file -e "${base}^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$base"
+          # 0 = identical, 1 = differs; anything else is a git failure, not a skip.
+          rc=0
+          git diff --quiet "$base" HEAD -- ui || rc=$?
+          case "$rc" in
+            0) changed=false ;;
+            1) changed=true ;;
+            *) echo "::error::git diff against $base failed ($rc)."; exit "$rc" ;;
+          esac
+          {
+            echo "base=$base"
+            echo "changed=$changed"
+          } >> "$GITHUB_OUTPUT"
+      - name: Setup Node
+        if: steps.ui-lock.outputs.changed == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Fail on Newly Introduced npm Advisories
+        id: advisory-delta
+        if: steps.ui-lock.outputs.changed == 'true'
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.ui-lock.outputs.base }}
+        run: |
+          python3 -m scripts.ci.advisory_delta --ecosystem npm \
+            --base-sha "$BASE_SHA" --fail-on high
 
   # =============================================================================
   # RUST ADVISORY AUDIT (RM#3193 Phase 0)

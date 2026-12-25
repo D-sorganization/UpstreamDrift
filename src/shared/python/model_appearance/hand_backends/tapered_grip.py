@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from numbers import Integral, Real
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,25 +19,54 @@ Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 
 
+def _require_real_finite(value: float, name: str) -> float:
+    """Validate that ``value`` is a non-bool real and finite (DbC)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real number")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite")
+    return out
+
+
 def _require_positive_finite(value: float, name: str) -> float:
     """Validate that ``value`` is finite and strictly positive."""
-    if not math.isfinite(value) or value <= 0.0:
+    out = _require_real_finite(value, name)
+    if out <= 0.0:
         raise ValueError(f"{name} must be positive and finite")
-    return float(value)
+    return out
 
 
 def _require_non_negative_finite(value: float, name: str) -> float:
     """Validate that ``value`` is finite and non-negative."""
-    if not math.isfinite(value) or value < 0.0:
+    out = _require_real_finite(value, name)
+    if out < 0.0:
         raise ValueError(f"{name} must be non-negative and finite")
-    return float(value)
+    return out
+
+
+def _validate_profile(profile: TaperedGripProfile) -> TaperedGripProfile:
+    """Validate profile type and fields, incl. forged instances (DbC)."""
+    if not isinstance(profile, TaperedGripProfile):
+        raise TypeError("profile must be a TaperedGripProfile")
+    _require_positive_finite(profile.butt_radius_m, "butt_radius_m")
+    _require_positive_finite(profile.tip_radius_m, "tip_radius_m")
+    _require_positive_finite(profile.length_m, "length_m")
+    _require_positive_finite(profile.butt_cap_height_m, "butt_cap_height_m")
+    _require_non_negative_finite(profile.butt_cap_flare_m, "butt_cap_flare_m")
+    return profile
 
 
 def _validate_points(points: Array) -> Array:
     """Coerce and validate an ``(N, 3)`` array of 3D query points."""
+    raw = np.asarray(points)
+    if raw.dtype == np.bool_ or raw.dtype.kind not in "fiu":
+        raise TypeError("points must be a real numeric array")
     pts = np.asarray(points, dtype=np.float64)
     if pts.ndim != 2 or pts.shape[1] != 3:
         raise ValueError("points must have shape (N, 3)")
+    if not np.isfinite(pts).all():
+        raise ValueError("points must be finite")
     return pts
 
 
@@ -84,20 +114,59 @@ def _radius_and_slope(z: Array, profile: TaperedGripProfile) -> tuple[Array, Arr
 
 def tapered_grip_radius(z: float | Array, profile: TaperedGripProfile) -> Array:
     """Return the piecewise-smooth grip radius ``r(z)`` along shaft ``z``."""
-    radius, _ = _radius_and_slope(np.asarray(z, dtype=np.float64), profile)
+    _validate_profile(profile)
+    raw_z = np.asarray(z)
+    if raw_z.dtype == np.bool_ or raw_z.dtype.kind not in "fiu":
+        raise TypeError("z must be a real number or numeric array")
+    z_arr = np.asarray(z, dtype=np.float64)
+    if not np.isfinite(z_arr).all():
+        raise ValueError("z must be finite")
+    radius, _ = _radius_and_slope(z_arr, profile)
     return radius
 
 
-def tapered_grip_distance(points: Array, profile: TaperedGripProfile) -> Array:
-    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface."""
+def hand_frame_anchor(
+    profile: TaperedGripProfile, radius_m: float, below_butt_m: float
+) -> tuple[float, float]:
+    """``(cap_edge_m, radius_offset_m)`` placing the profile in a hand's frame.
+
+    The hand's origin sits ``below_butt_m`` below the butt and ``+z`` runs
+    toward the club head, so a profile height is ``-z - cap_edge_m``;
+    ``radius_offset_m`` makes the grip ``radius_m`` wide at that origin. The
+    solver's obstacle and the drawn mesh both use this. Preconditions:
+    ``radius_m`` positive and finite; ``below_butt_m`` in
+    ``[0, profile.length_m]`` (``ValueError`` otherwise).
+    """
+    _validate_profile(profile)
+    _require_positive_finite(radius_m, "grip radius")
+    below = _require_real_finite(below_butt_m, "below_butt_m")
+    if not 0.0 <= below <= profile.length_m:
+        raise ValueError("below_butt_m must lie on the grip")
+    cap_edge_m = below - profile.butt_cap_height_m
+    return cap_edge_m, radius_m - float(tapered_grip_radius(-cap_edge_m, profile))
+
+
+def tapered_grip_distance(
+    points: Array, profile: TaperedGripProfile, radius_offset_m: float = 0.0
+) -> Array:
+    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface.
+
+    ``radius_offset_m`` grows (positive) or shrinks (negative) the profile's
+    radius everywhere, keeping its shape; a solver anchors an arbitrary grip
+    radius to the profile with it. Preconditions: ``points`` an ``(N, 3)``
+    array; ``radius_offset_m`` finite.
+    """
+    _validate_profile(profile)
+    offset = _require_real_finite(radius_offset_m, "radius_offset_m")
     pts = _validate_points(points)
     radius, slope = _radius_and_slope(pts[:, 2], profile)
     slant = np.hypot(1.0, slope)
-    return (np.hypot(pts[:, 0], pts[:, 1]) - radius) / slant
+    return (np.hypot(pts[:, 0], pts[:, 1]) - (radius + offset)) / slant
 
 
 def tapered_grip_gradient(points: Array, profile: TaperedGripProfile) -> Array:
     """Unit-norm outward surface gradient ``(N, 3)`` of the tapered grip SDF."""
+    _validate_profile(profile)
     pts = _validate_points(points)
     _, slope = _radius_and_slope(pts[:, 2], profile)
     slant = np.hypot(1.0, slope)
@@ -113,18 +182,33 @@ def build_tapered_grip_mesh(
     *,
     radial_segments: int = 24,
     axial_segments: int = 12,
+    radius_offset_m: float = 0.0,
 ) -> tuple[Array, IntArray]:
-    """Build a pure-NumPy watertight triangle mesh ``(vertices, faces)`` for the grip."""
-    if radial_segments < 3:
-        raise ValueError("radial_segments must be at least 3")
-    if axial_segments < 2:
-        raise ValueError("axial_segments must be at least 2")
+    """Build a pure-NumPy watertight triangle mesh ``(vertices, faces)`` for the grip.
+
+    ``radius_offset_m`` is :func:`tapered_grip_distance`'s; it must leave every
+    ring a positive radius (``ValueError`` otherwise).
+    """
+    _validate_profile(profile)
+    for seg_name, seg_value, seg_min in (
+        ("radial_segments", radial_segments, 3),
+        ("axial_segments", axial_segments, 2),
+    ):
+        if isinstance(seg_value, (bool, np.bool_)) or not isinstance(
+            seg_value, Integral
+        ):
+            raise TypeError(f"{seg_name} must be an integer")
+        if seg_value < seg_min:
+            raise ValueError(f"{seg_name} must be at least {seg_min}")
+    _require_real_finite(radius_offset_m, "radius_offset_m")
 
     cap_segments = max(4, axial_segments // 2)
     z_shaft = np.linspace(-profile.length_m, 0.0, axial_segments + 1)
     z_cap = np.linspace(0.0, profile.butt_cap_height_m, cap_segments + 1)[1:]
     z_levels = np.concatenate([z_shaft, z_cap])
-    radii = tapered_grip_radius(z_levels, profile)
+    radii = tapered_grip_radius(z_levels, profile) + radius_offset_m
+    if not (np.isfinite(radii).all() and (radii > 0.0).all()):
+        raise ValueError("radius_offset_m must leave the grip a positive radius")
 
     angles = np.linspace(0.0, 2.0 * math.pi, radial_segments, endpoint=False)
     cos_a = np.cos(angles)

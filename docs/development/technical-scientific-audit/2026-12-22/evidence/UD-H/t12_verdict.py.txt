@@ -1,0 +1,32 @@
+"""Motion Matching tool verdict vs the receipt's own acceptance block, on the committed evidence receipts."""
+import json, glob, os, collections
+# The module imports the whole pipeline CLI (needs cv2); the three pure functions are executed verbatim from source.
+import ast, typing
+_src = open("src/tools/motion_matching/pipeline.py").read()
+_ns = {"Any": typing.Any}
+for node in ast.parse(_src).body:
+    if isinstance(node, ast.FunctionDef) and node.name in ("summarise_receipt", "_mm", "extract_five_metrics_and_acceptance"):
+        exec(compile(ast.Module([node], []), "pipeline.py", "exec"), _ns)
+summarise_receipt, extract_five_metrics_and_acceptance = _ns["summarise_receipt"], _ns["extract_five_metrics_and_acceptance"]
+rows = collections.Counter(); shown = 0
+for p in sorted(glob.glob("docs/development/full_body_models/evidence/**/receipt.json", recursive=True)):
+    r = json.load(open(p))
+    try:
+        s = summarise_receipt(r)
+    except Exception as e:
+        rows[("summarise failed", type(e).__name__)] += 1; continue
+    _, verdict = extract_five_metrics_and_acceptance(s)
+    acc = r.get("acceptance")
+    own = None
+    if isinstance(acc, dict):
+        own = acc.get("accepted", acc.get("passed", acc.get("verdict", acc.get("status"))))
+    has_cik = bool((r.get("ik") or {}).get("constrained_ik"))
+    rows[(verdict, str(own), "constrained_ik block" if has_cik else "no constrained_ik block")] += 1
+    if shown < 4 and verdict == "PASSED" and not has_cik:
+        shown += 1
+        print(os.path.relpath(p, "docs/development/full_body_models/evidence"), "| tool verdict:", verdict,
+              "| receipt.acceptance keys:", (sorted(acc)[:8] if isinstance(acc, dict) else acc),
+              "| receipt.qualification:", (r.get("qualification") or "")[-34:])
+print()
+for k, v in sorted(rows.items(), key=lambda kv: -kv[1]):
+    print(v, "receipts ->", k)

@@ -12,6 +12,9 @@
   artifacts.
 - Historical feature engine matrix: `docs/assessments/FEATURE_ENGINE_MATRIX.md`
   (SUPERSEDED 2026-09-17 by `docs/development/matched_swing_program/README.md`).
+- Security suppression inventory: `docs/assessments/BANDIT_SUPPRESSIONS.md`; its B104
+  Meshcat entry was retired in #16931 once the adapter stopped deriving an unused
+  host-side URL.
 
 When assessments are superseded, move old artifacts into `docs/assessments/archive/` and update the archive index.
 

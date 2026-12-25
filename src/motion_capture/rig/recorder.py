@@ -51,6 +51,7 @@ class RecordingResult:
 
     @property
     def ok(self) -> bool:
+        """Whether the recorder exited cleanly after writing some bytes."""
         return self.returncode == 0 and self.bytes_written > 0
 
 
@@ -59,7 +60,6 @@ class Recorder(Protocol):
 
     def bytes_written(self) -> int:
         """Bytes on disk so far (0 until the device delivers frames)."""
-        ...
 
     def start(
         self,
@@ -69,15 +69,14 @@ class Recorder(Protocol):
         path: Path,
         *,
         live_preview: Path | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Open the device and begin writing the take to ``path``."""
 
     def signal_stop(self) -> None:
         """Ask the recorder to finish; returns immediately."""
-        ...
 
     def stop(self) -> RecordingResult:
         """Wait for the recorder to finish and report."""
-        ...
 
 
 def require_pnp_instance_id(camera_instance_id: str) -> None:
@@ -130,6 +129,7 @@ class LiveOptions:
     stop_file: Path | None = None
 
     def preview_path(self, view: str) -> Path | None:
+        """Snapshot path for ``view``, or None when no preview dir is set."""
         if self.live_preview_dir is None:
             return None
         return self.live_preview_dir / f"{view}.jpg"
@@ -206,6 +206,7 @@ class NullRecorder:
     """Records nothing; useful for dry runs and tests."""
 
     def bytes_written(self) -> int:
+        """Nothing is ever written, so this is always 0."""
         return 0
 
     def __init__(self) -> None:
@@ -223,13 +224,16 @@ class NullRecorder:
         *,
         live_preview: Path | None = None,
     ) -> None:
+        """Remember the take this recorder pretends to write."""
         self._identity, self._path = identity, path
         self.live_preview = live_preview
 
     def signal_stop(self) -> None:
+        """Mark the take as asked to stop."""
         self.signalled = True
 
     def stop(self) -> RecordingResult:
+        """Report an empty take; refuses to run before ``start``."""
         if self._identity is None or self._path is None:
             raise StateError("stop() before start()")
         result = RecordingResult(self._identity, self._path, 0, 0)
@@ -268,6 +272,7 @@ class FfmpegStreamCopyRecorder:
         *,
         live_preview: Path | None = None,
     ) -> None:
+        """Spawn ffmpeg for one take; refuses to start twice."""
         import subprocess
 
         if self._stack is not None:
@@ -320,10 +325,12 @@ class FfmpegStreamCopyRecorder:
         return (err or "")[-STDERR_TAIL_CHARS:].strip()
 
     def bytes_written(self) -> int:
+        """Size of the take file on disk so far, or 0 before it exists."""
         path = self._path
         return path.stat().st_size if path is not None and path.exists() else 0
 
     def stop(self) -> RecordingResult:
+        """Stop ffmpeg, reap it and report what landed on disk."""
         if self._stack is None or self._identity is None or self._path is None:
             raise StateError("stop() before start()")
         self.signal_stop()
@@ -355,20 +362,47 @@ def _wait_for_streams(
 STOP_POLL_S = 0.1
 
 
+def _announce_when_streaming(recorders: list[Recorder]) -> Callable[[float], None]:
+    """A poll hook logging the streaming line once, when every camera delivers.
+
+    The line is the operator's REC acknowledgement, so a warm-up timeout never
+    emits it; a camera that starts late does, as soon as it delivers.
+    """
+    announced = False
+
+    def poll(elapsed_s: float) -> None:
+        nonlocal announced
+        if announced or not all(r.bytes_written() > STREAMING_BYTES for r in recorders):
+            return
+        announced = True
+        logger.info(
+            "all %d recorders streaming after %.2f s", len(recorders), elapsed_s
+        )
+
+    return poll
+
+
 def _run_clock(
-    duration_s: float, stop_file: Path | None, sleep: Callable[[float], None]
+    duration_s: float,
+    stop_file: Path | None,
+    sleep: Callable[[float], None],
+    on_poll: Callable[[float], None] = lambda _slept: None,
 ) -> None:
-    """Sleep out the take; with a stop file, poll for it and return early."""
+    """Sleep out the take; with a stop file, poll for it and return early.
+
+    A stop file already present when the clock starts is honoured, not
+    discarded: it was requested during start-up (warm-up), and callers clear
+    a file left by an interrupted take before launching the recorder.
+    """
     if stop_file is None:
         sleep(duration_s)
         return
-    if stop_file.exists():  # stale from an interrupted take
-        stop_file.unlink()
     slept = 0.0
     while slept < duration_s and not stop_file.exists():
         step = min(STOP_POLL_S, duration_s - slept)
         sleep(step)
         slept += step
+        on_poll(slept)
     if stop_file.exists():
         logger.info("stop file %s seen after %.1f s; ending the take", stop_file, slept)
         stop_file.unlink()
@@ -395,8 +429,8 @@ def record_all(
     ``warmup_s``; the bundle reports them as short or empty.
     Precondition: ``device_refs`` maps every plan view to a DirectShow device ref.
     With ``live.stop_file`` the clock polls for that file and ends the take
-    early when it appears (the file is removed); ``live.live_preview_dir``
-    gives every recorder a snapshot path.
+    early when it appears, including one written during warm-up (the file is
+    removed); ``live.live_preview_dir`` gives every recorder a snapshot path.
     """
     require(duration_s > 0, "duration_s must be positive", duration_s)
     require(warmup_s >= 0, "warmup_s must be non-negative", warmup_s)
@@ -416,8 +450,11 @@ def record_all(
         )
         active.append(rec)
     waited = _wait_for_streams(active, warmup_s, sleep)
-    logger.info("all %d recorders streaming after %.2f s", len(active), waited)
-    _run_clock(duration_s, live.stop_file, sleep)
+    announce = _announce_when_streaming(active)
+    announce(waited)
+    _run_clock(
+        duration_s, live.stop_file, sleep, lambda slept: announce(waited + slept)
+    )
     for rec in active:
         rec.signal_stop()
     return [rec.stop() for rec in active]

@@ -51,6 +51,7 @@ from .recovery_harness import (
     RecoveryHarnessOptions,
     RecoverySummary,
     RecoveryTrial,
+    resolve_n_joints,
     run_recovery_sweep,
     sample_random_theta,
 )
@@ -85,6 +86,7 @@ __all__ = [
     "load_robneal_target",
     "polynomial_basis",
     "polynomial_torque_chain_rule",
+    "resolve_n_joints",
     "rotmat_to_quat_wxyz",
     "run_recovery_sweep",
     "sample_random_theta",

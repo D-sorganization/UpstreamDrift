@@ -58,7 +58,7 @@ def derivative_tolerance() -> float:
 
     A central difference of functions that differ by at most ``eps`` changes by
     at most ``eps / step``; the largest registered Track N tolerance is the
-    ``Jdot_v`` finite-difference limit.  Nothing is entered by hand.
+    ``Jdot_v`` limit.  Nothing is entered by hand.
     """
     return max(_tolerances().values()) / STEP
 

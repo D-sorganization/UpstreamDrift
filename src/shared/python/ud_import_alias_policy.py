@@ -33,6 +33,7 @@ from src.shared.python._contracts_level import (
 )
 
 __all__ = [
+    "PINNED_TOOLS_MODULES",
     "UD_CANONICAL_SRC_ROOTS",
     "UD_OWNED_SHARED_PYTHON_ROOTS",
     "UdSharedImportAliasFinder",
@@ -55,11 +56,33 @@ UD_CANONICAL_SRC_ROOTS = frozenset({"humanoid_character_builder", "model_generat
 # spelling is served from UD's single copy instead of failing or loading a twin.
 UD_OWNED_SHARED_PYTHON_ROOTS = frozenset({"launcher_embed"})
 
-# Chat retains a UD-only _qt/runtime.py, so only this exact Tools-owned module
-# is opted into canonical loading; the package itself must keep its local path.
-_CHAT_UI_BUILDER_CANONICAL = "shared.python.chat._qt.ui_builder"
-_CHAT_UI_BUILDER_LEGACY = "src.shared.python.chat._qt.ui_builder"
-_CHAT_UI_BUILDER_RELATIVE = Path("chat/_qt/ui_builder.py")
+# Exact Tools-owned modules inside packages that otherwise keep their local path:
+# chat retains a UD-only _qt/runtime.py, and ``ai`` and ``sidekick`` are split
+# rulings still pending cleanup. The CLI adapters and the tool bridge they need
+# load from the pinned provider so subscription backends can call tools (#17303).
+PINNED_TOOLS_MODULES = frozenset(
+    {
+        "ai.adapters.antigravity_cli_adapter",
+        "ai.adapters.claude_code_adapter",
+        "ai.adapters.cli_hygiene",
+        "ai.adapters.cli_prompt_delivery",
+        "ai.adapters.cli_subprocess_runner",
+        "ai.adapters.cli_subprocess_termination",
+        "ai.adapters.cli_tool_bridge",
+        "ai.adapters.cli_turn_lifecycle",
+        "ai.adapters.cli_wait_clock",
+        "ai.adapters.codex_cli_adapter",
+        "ai.adapters.gemini_cli_adapter",
+        "chat._qt.bubbles",
+        "chat._qt.messaging",
+        "chat._qt.ui_builder",
+        "chat.turn_wire",
+        "chat.websocket_protocol",
+        "sidekick.agent.cli_bridge",
+    }
+)
+_CANONICAL_PREFIX = "shared.python."
+_LEGACY_PREFIX = "src.shared.python."
 _TOOLS_SHARED_PYTHON = (
     Path(__file__).resolve().parents[3]
     / "vendor"
@@ -74,15 +97,15 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
     """Apply UD ownership rules and exact pinned-provider aliases.
 
     Decline ``src.shared.python`` aliasing for ud-canonical package roots,
-    serve UD-owned modules from UD's copy, and route the chat UI builder module
-    to Tools without redirecting the rest of the locally extended chat package.
+    serve UD-owned modules from UD's copy, and route ``PINNED_TOOLS_MODULES``
+    to Tools without redirecting the rest of their locally extended packages.
     """
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
         """Resolve pinned and UD-owned modules before the shared alias finder.
 
-        The canonical chat UI builder loads from the pinned Tools provider.
-        Its legacy spelling, and ``shared.python`` names under
+        ``PINNED_TOOLS_MODULES`` load from the pinned Tools provider. Their
+        legacy spelling, and ``shared.python`` names under
         ``UD_OWNED_SHARED_PYTHON_ROOTS``, alias that provider or UD's copy.
         Every other name is delegated to the parent finder.
 
@@ -91,10 +114,15 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         The pinned-provider path raises ``ModuleNotFoundError`` or
         ``ImportError`` when that provider cannot be loaded.
         """
-        if fullname == _CHAT_UI_BUILDER_CANONICAL:
-            return self._pinned_chat_ui_builder_spec(fullname)
-        if fullname == _CHAT_UI_BUILDER_LEGACY:
-            canonical = importlib.import_module(_CHAT_UI_BUILDER_CANONICAL)
+        if fullname.startswith(_CANONICAL_PREFIX):
+            if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
+                return self._pinned_module_spec(fullname)
+        elif fullname.startswith(_LEGACY_PREFIX):
+            if fullname.removeprefix(_LEGACY_PREFIX) in PINNED_TOOLS_MODULES:
+                canonical = importlib.import_module(fullname.removeprefix("src."))
+                return self._alias_spec(fullname, canonical)
+        elif fullname in PINNED_TOOLS_MODULES:
+            canonical = importlib.import_module(f"{_CANONICAL_PREFIX}{fullname}")
             return self._alias_spec(fullname, canonical)
 
         parts = fullname.split(".")
@@ -121,20 +149,22 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
             spec.submodule_search_locations = getattr(canonical, "__path__", None)
         return spec
 
-    def _pinned_chat_ui_builder_spec(self, fullname: str) -> Any:
-        """Load the exact Tools-owned builder from vendor or an install."""
+    def _pinned_module_spec(self, fullname: str) -> Any:
+        """Load one exact Tools-owned module from vendor or an install."""
+        tail = fullname.removeprefix(_CANONICAL_PREFIX)
+        relative = Path(*tail.split(".")).with_suffix(".py")
         tools_root = _TOOLS_SHARED_PYTHON.resolve()
-        vendored_provider = (tools_root / _CHAT_UI_BUILDER_RELATIVE).resolve()
+        vendored_provider = (tools_root / relative).resolve()
         provider: Path | None = (
             vendored_provider
             if vendored_provider.is_relative_to(tools_root)
             and vendored_provider.is_file()
-            else self._installed_chat_ui_builder_path()
+            else self._installed_module_path(fullname, relative)
         )
         if provider is None:
             raise ModuleNotFoundError(
                 f"{fullname} requires the pinned Tools provider; no vendored or "
-                "installed Tools chat UI builder was found",
+                "installed Tools module was found",
                 name=fullname,
             )
         spec = importlib.util.spec_from_file_location(fullname, provider)
@@ -142,8 +172,8 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
             raise ImportError(f"Could not load pinned Tools provider for {fullname}")
         return spec
 
-    def _installed_chat_ui_builder_path(self) -> Path | None:
-        """Find the exact canonical builder in installed Tools, never UD's copy."""
+    def _installed_module_path(self, fullname: str, relative: Path) -> Path | None:
+        """Find the exact canonical module in installed Tools, never UD's copy."""
         finder_position = next(
             (index for index, finder in enumerate(sys.meta_path) if finder is self),
             None,
@@ -151,7 +181,7 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         if finder_position is not None:
             sys.meta_path.pop(finder_position)
         try:
-            spec = importlib.util.find_spec(_CHAT_UI_BUILDER_CANONICAL)
+            spec = importlib.util.find_spec(fullname)
         except (ImportError, ValueError):
             return None
         finally:
@@ -164,8 +194,7 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         ud_shared_python = Path(__file__).resolve().parent
         if (
             provider.is_relative_to(ud_shared_python)
-            or provider.parts[-len(_CHAT_UI_BUILDER_RELATIVE.parts) :]
-            != _CHAT_UI_BUILDER_RELATIVE.parts
+            or provider.parts[-len(relative.parts) :] != relative.parts
             or not provider.is_file()
         ):
             return None

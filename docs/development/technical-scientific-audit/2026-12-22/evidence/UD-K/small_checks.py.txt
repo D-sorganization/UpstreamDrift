@@ -1,0 +1,18 @@
+import numpy as np
+from src.shared.python.biomechanics.hill_muscle import HillMuscleModel, MuscleParameters
+m = HillMuscleModel(MuscleParameters(F_max=1000.0, l_opt=0.1, l_slack=0.2))
+print("tendon_force at reference strain eps0=0.04 (docstring: 1.0):", round(m.tendon_force(1.04), 5),
+      "| with Thelen k_lin=1.712/eps0:", round(0.33 + 1.712 / 0.04 * (0.04 - 0.609 * 0.04), 5))
+print("passive force multiplier at l_norm=1.6:", round(m.force_length_passive(1.6), 4), "| at 2.0:", round(m.force_length_passive(2.0), 4))
+# C3D unit parsing expression from anthropometrics/pipeline.py:353 (verbatim)
+for units in ("m", "mm", "cm", "millimeters", "meters", "in"):
+    scale = 1.0 if units.startswith("m") and not units.startswith("mm") else 1.0e-3
+    print(f"POINT:UNITS={units!r:14s} -> scale to metres = {scale}")
+# energy_efficiency vs potential-energy datum
+from src.shared.python.analysis.energy_metrics import EnergyMetricsMixin
+class A(EnergyMetricsMixin):
+    club_head_speed = np.array([0.0, 10.0, 40.0, 20.0])
+ke = np.array([0.0, 50.0, 400.0, 100.0])
+for datum in (0.0, 700.0, -700.0):
+    pe = np.array([30.0, 40.0, 20.0, 35.0]) + datum
+    print(f"PE datum offset {datum:7.1f} J -> energy_efficiency = {A().compute_energy_metrics(ke, pe)['energy_efficiency']:.1f}")

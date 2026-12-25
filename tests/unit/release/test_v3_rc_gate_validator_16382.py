@@ -83,6 +83,8 @@ def test_locked_env_manifest_accepts_valid_pins() -> None:
     assert report.target_platform == "win-64"
     assert report.python_version == "3.11.9"
     assert {"mujoco", "PyQt6", "numpy", "scipy"} <= report.pinned_packages
+    canonical = json.dumps(_valid_manifest(), sort_keys=True).encode("utf-8")
+    assert report.manifest_sha256 == hashlib.sha256(canonical).hexdigest()
 
 
 def _set(path: tuple[Any, ...], value: Any) -> Any:
@@ -185,6 +187,15 @@ def _smoke(**overrides: Any) -> dict[str, Any]:
     return {**base, "elapsed_seconds": 4.25, **overrides}
 
 
+def _bound_smoke(gate_inputs: tuple[Any, Any], **overrides: Any) -> dict[str, Any]:
+    manifest_report, zip_report = gate_inputs
+    return _smoke(
+        archive_sha256=zip_report.archive_sha256,
+        manifest_sha256=manifest_report.manifest_sha256,
+        **overrides,
+    )
+
+
 @pytest.fixture
 def gate_inputs(tmp_path: Path) -> tuple[Any, Any]:
     zip_path, sidecar_path = _build_test_zip(tmp_path, {"src/__init__.py": b""})
@@ -195,7 +206,7 @@ def gate_inputs(tmp_path: Path) -> tuple[Any, Any]:
 
 
 def test_evaluate_release_gate_passes_clean_smoke(gate_inputs: tuple[Any, Any]) -> None:
-    result = evaluate_v3_rc_release_gate(*gate_inputs, _smoke())
+    result = evaluate_v3_rc_release_gate(*gate_inputs, _bound_smoke(gate_inputs))
     assert isinstance(result, ReleaseGateResult)
     assert result.passed is True
     assert result.failed_checks == ()
@@ -212,7 +223,9 @@ def test_evaluate_release_gate_rejects_malformed_smoke(
     gate_inputs: tuple[Any, Any], overrides: dict[str, Any]
 ) -> None:
     with pytest.raises(ReleaseGateError) as exc_info:
-        evaluate_v3_rc_release_gate(*gate_inputs, _smoke(**overrides))
+        evaluate_v3_rc_release_gate(
+            *gate_inputs, _bound_smoke(gate_inputs, **overrides)
+        )
     assert _code(exc_info) == "INVALID_SMOKE_REPORT"
 
 
@@ -221,7 +234,9 @@ def test_evaluate_release_gate_reports_sorted_failed_checks(
 ) -> None:
     result = evaluate_v3_rc_release_gate(
         *gate_inputs,
-        _smoke(exit_code=3, pyqt6_offscreen_ok=False, elapsed_seconds=61.0),
+        _bound_smoke(
+            gate_inputs, exit_code=3, pyqt6_offscreen_ok=False, elapsed_seconds=61.0
+        ),
     )
     assert result.passed is False
     assert result.failed_checks == (
@@ -229,3 +244,41 @@ def test_evaluate_release_gate_reports_sorted_failed_checks(
         "SMOKE_EXIT_NONZERO",
         "SMOKE_PYQT6_OFFSCREEN_FAILED",
     )
+
+
+def test_evaluate_rejects_unbound_smoke(gate_inputs: tuple[Any, Any]) -> None:
+    with pytest.raises(ReleaseGateError) as exc_info:
+        evaluate_v3_rc_release_gate(*gate_inputs, _smoke())
+    assert _code(exc_info) == "INVALID_SMOKE_REPORT"
+
+
+def test_smoke_receipt_for_archive_a_rejects_archive_b(
+    gate_inputs: tuple[Any, Any], tmp_path: Path
+) -> None:
+    other_dir = tmp_path / "b"
+    other_dir.mkdir()
+    zip_path_b, sidecar_b = _build_test_zip(other_dir, {"src/__init__.py": b"B"})
+    zip_report_b = validate_release_zip_gate(zip_path_b, sidecar_b)
+    assert zip_report_b.archive_sha256 != gate_inputs[1].archive_sha256
+    result = evaluate_v3_rc_release_gate(
+        gate_inputs[0], zip_report_b, _bound_smoke(gate_inputs)
+    )
+    assert result.passed is False
+    assert result.failed_checks == ("SMOKE_ARCHIVE_MISMATCH",)
+
+
+def test_smoke_receipt_for_other_lock_rejects(
+    gate_inputs: tuple[Any, Any],
+) -> None:
+    other_manifest = _valid_manifest()
+    other_manifest["packages"][0] = {
+        "name": "mujoco",
+        "version": "3.2.1",
+        "sha256": "e" * 64,
+    }
+    other_report = validate_locked_env_manifest(other_manifest)
+    result = evaluate_v3_rc_release_gate(
+        other_report, gate_inputs[1], _bound_smoke(gate_inputs)
+    )
+    assert result.passed is False
+    assert result.failed_checks == ("SMOKE_LOCK_MISMATCH",)

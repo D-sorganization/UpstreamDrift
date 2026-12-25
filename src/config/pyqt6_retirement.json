@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "criteria": [
+    "output_parity",
+    "cancellation",
+    "failure_flows",
+    "artifact_access_and_auth",
+    "dual_viewport_playwright"
+  ],
+  "tiles": {}
+}

@@ -33,6 +33,21 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["CandidateSession", "ingest_candidate_session"]
 
+# The acceptance engine (:mod:`motion_matching.acceptance`) writes
+# ``is_physically_accepted`` inside ``acceptance``; ``is_accepted`` is a legacy
+# key no production writer emits and is read only when the engine's key is absent.
+ACCEPTANCE_ENGINE_KEY = "is_physically_accepted"
+LEGACY_ACCEPTANCE_KEY = "is_accepted"
+# Compared against ``status.strip().casefold()``, so a receipt cannot dodge the
+# veto by varying its case or padding the value.
+REJECTING_ACCEPTANCE_STATUSES = frozenset({"rejected", "failed", "error", "blocked"})
+UNVERIFIED_STATUS = "unverified"
+
+
+def _normalised_status(status: str) -> str:
+    """Return a receipt status reduced to its case-folded, unpadded form."""
+    return status.strip().casefold()
+
 
 def _make_readonly(arr: np.ndarray | None) -> None:
     """Set numpy array flags to read-only while satisfying Law of Demeter."""
@@ -57,11 +72,13 @@ class CandidateSession:
     tau: NDArray[np.float64] | None = None
     external_forces: NDArray[np.float64] | None = None
     receipt: dict[str, Any] | None = None
-    is_accepted: bool = True
-    status: str = "verified"
+    is_accepted: bool = False
+    status: str = UNVERIFIED_STATUS
     rejection_reason: str = ""
     acceptance_criteria: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    hash_bound: bool = False
+    acceptance_source: str = "none"
 
     def __post_init__(self) -> None:
         _make_readonly(self.time_s)
@@ -73,14 +90,17 @@ class CandidateSession:
 
     @property
     def frame_count(self) -> int:
+        """Number of time samples in the session."""
         return int(len(self.time_s))
 
     @property
     def duration_s(self) -> float:
+        """Elapsed time between first and last sample, in seconds."""
         return float(self.time_s[-1] - self.time_s[0]) if len(self.time_s) > 1 else 0.0
 
     @property
     def engine(self) -> str:
+        """Physics engine named in the candidate metadata."""
         meta = self.candidate.metadata
         return meta.engine
 
@@ -101,10 +121,12 @@ class CandidateSession:
 
     @property
     def supports_tangent_velocities(self) -> bool:
+        """True when tangent-space velocities are present."""
         return self.v is not None
 
     @property
     def supports_markers(self) -> bool:
+        """True when model marker positions are present."""
         markers = self.candidate.markers
         return markers.model_markers_m is not None
 
@@ -115,13 +137,13 @@ class CandidateSession:
         return meta.actuator_names
 
     @property
-    def rms_error(self) -> float:
-        """Marker RMS error in meters if available, otherwise 0.0."""
+    def rms_error(self) -> float | None:
+        """Whole-marker RMS error in metres, or None when the receipt records none."""
         if self.receipt is not None:
             shared = self.receipt.get("shared_metrics")
             if isinstance(shared, Mapping) and "whole_marker_rmse_m" in shared:
                 return float(shared["whole_marker_rmse_m"])
-        return 0.0
+        return None
 
     def to_replay(self) -> Any:
         """Convert candidate session into viewer-compatible ReplayData."""
@@ -271,23 +293,38 @@ def _validate_receipt_hashes(
     receipt_data: Mapping[str, Any],
     candidate_sha256: str,
     model_sha256: str,
-) -> None:
-    """Ensure candidate and model byte identity match receipt declarations."""
+    *,
+    strict: bool,
+) -> bool:
+    """Ensure candidate and model byte identity match receipt declarations.
+
+    Returns whether the receipt declared both hashes, so a loose ingestion can
+    record that it bound nothing instead of claiming cryptographic integrity.
+    """
     cand_expected = receipt_data.get("candidate_sha256")
+    doc_expected = receipt_data.get("document_sha256") or receipt_data.get(
+        "base_spec_sha256"
+    )
+
+    if strict and not (cand_expected and doc_expected):
+        raise ValueError(
+            "Receipt does not bind the candidate and model hashes; strict "
+            "ingestion requires candidate_sha256 and document_sha256"
+        )
+
     if cand_expected and cand_expected != candidate_sha256:
         raise ValueError(
             f"Candidate content hash mismatch with receipt: "
             f"expected {cand_expected}, got {candidate_sha256}"
         )
 
-    doc_expected = receipt_data.get("document_sha256") or receipt_data.get(
-        "base_spec_sha256"
-    )
     if doc_expected and doc_expected != model_sha256:
         raise ValueError(
             f"Model hash mismatch with receipt: "
             f"expected {doc_expected}, got {model_sha256}"
         )
+
+    return bool(cand_expected and doc_expected)
 
 
 def _load_npz_arrays(
@@ -362,15 +399,74 @@ def _reorder_coordinates(
     return ordered_q
 
 
+def _failed_gate_reason(acceptance: Mapping[str, Any]) -> str:
+    """Join the reasons of the acceptance block's own failed gates."""
+    gates = acceptance.get("gates")
+    if not isinstance(gates, Sequence) or isinstance(gates, str):
+        return ""
+    failures: list[str] = []
+    for gate in gates:
+        if not isinstance(gate, Mapping) or str(gate.get("status")) != "failed":
+            continue
+        name = str(gate.get("name") or "gate")
+        detail = str(gate.get("reason") or "")
+        failures.append(f"{name}: {detail}" if detail else name)
+    return "; ".join(failures)
+
+
 def _parse_acceptance(
     receipt_data: Mapping[str, Any] | None,
-) -> tuple[bool, str, str, dict[str, Any]]:
-    """Extract acceptance decision and metadata from receipt sidecar."""
-    acc = receipt_data.get("acceptance", {}) if receipt_data else {}
-    is_accepted = bool(acc.get("is_accepted", True))
-    status = str(acc.get("status", "verified" if is_accepted else "rejected"))
-    reason = str(acc.get("reason", ""))
-    return is_accepted, status, reason, acc
+) -> tuple[bool, str, str, dict[str, Any], str]:
+    """Read the acceptance engine's own decision; never default to accepted.
+
+    Returns ``(is_accepted, status, reason, block, source)`` where ``source`` is
+    the key the decision came from (``"is_physically_accepted"``, the legacy
+    ``"is_accepted"``, or ``"none"`` when neither is present).
+    """
+    acc = receipt_data.get("acceptance") if receipt_data else None
+    if not isinstance(acc, Mapping):
+        return (
+            False,
+            UNVERIFIED_STATUS,
+            "receipt carries no acceptance block",
+            {},
+            "none",
+        )
+
+    block = dict(acc)
+    if ACCEPTANCE_ENGINE_KEY in block:
+        source, flag = ACCEPTANCE_ENGINE_KEY, block[ACCEPTANCE_ENGINE_KEY]
+    elif LEGACY_ACCEPTANCE_KEY in block:
+        source, flag = LEGACY_ACCEPTANCE_KEY, block[LEGACY_ACCEPTANCE_KEY]
+    else:
+        source, flag = "none", None
+
+    status = str(block.get("status") or UNVERIFIED_STATUS)
+    problems: list[str] = []
+    if flag is None:
+        is_accepted = False
+        problems.append(f"acceptance block carries no {ACCEPTANCE_ENGINE_KEY} flag")
+    elif not isinstance(flag, bool):
+        is_accepted = False
+        problems.append(f"acceptance {source} value {flag!r} is not a bool")
+    else:
+        is_accepted = flag
+
+    if _normalised_status(status) in REJECTING_ACCEPTANCE_STATUSES:
+        if is_accepted:
+            problems.append(f"acceptance status {status} contradicts {source}=True")
+            logger.warning(
+                "receipt acceptance status %s contradicts %s=True; "
+                "ingesting the fit as rejected",
+                status,
+                source,
+            )
+        is_accepted = False
+
+    reason = str(block.get("reason") or "")
+    if not is_accepted and not reason:
+        reason = _failed_gate_reason(block) or "; ".join(problems)
+    return is_accepted, status, reason, block, source
 
 
 @precondition(lambda candidate_path, **_: Path(candidate_path).is_file())
@@ -395,13 +491,17 @@ def ingest_candidate_session(
             f"Receipt sidecar missing for candidate session at {rec_p.name}"
         )
 
+    hash_bound = False
+
     resolved_model_p = _resolve_model_path(cand_p, model_path, receipt_data)
     model_bytes = resolved_model_p.read_bytes()
     model_sha256 = hashlib.sha256(model_bytes).hexdigest()
     spec = json.loads(model_bytes)
 
     if receipt_data is not None:
-        _validate_receipt_hashes(receipt_data, cand_sha256, model_sha256)
+        hash_bound = _validate_receipt_hashes(
+            receipt_data, cand_sha256, model_sha256, strict=strict
+        )
 
     (
         time_s,
@@ -426,7 +526,9 @@ def ingest_candidate_session(
 
     target_coords = tuple(spec.get("coordinate_order", source_coords))
     ordered_q = _reorder_coordinates(q, source_coords, target_coords)
-    is_accepted, status, reason, acc = _parse_acceptance(receipt_data)
+    is_accepted, status, reason, acc, acceptance_source = _parse_acceptance(
+        receipt_data
+    )
 
     diag = receipt_data.get("diagnostics", {}) if receipt_data else {}
     candidate_obj = MatchedSwingCandidate(
@@ -457,4 +559,6 @@ def ingest_candidate_session(
         rejection_reason=reason,
         acceptance_criteria=acc,
         diagnostics=diag,
+        hash_bound=hash_bound,
+        acceptance_source=acceptance_source,
     )

@@ -43,6 +43,17 @@ concurrency:
 permissions:
   contents: read
 
+# A command-line -m REPLACES pyproject's addopts -m, it does not refine it, so a
+# heavy selector naming only its own marker silently un-excludes the default
+# classes. Measured over the four heavy coverage paths (tests/unit/{api,data_io,
+# engines,deployment}): the addopts filter selects 4581 node IDs, "-m not
+# requires_gl" selects 4604 (+28, among them the >300s @pytest.mark.slow()
+# test_motion_optimization.py::TestSwingOptimizer::
+# test_optimize_trajectory_differential_evolution that the 300s timeout bump was
+# added for). Every heavy selector carries these exclusions (#16701).
+env:
+  HEAVY_MARK_BASE: "not slow and not live_simulation and not e2e and not requires_network and not requires_mocap_fixtures"
+
 jobs:
   # -- Dispatcher: route to self-hosted if available --------------------------
   pick-runner:
@@ -165,7 +176,14 @@ jobs:
           python -m ensurepip --upgrade || true
           pip install --upgrade pip
           python -m ensurepip --upgrade || true
-          if [ -f pyproject.toml ]; then pip install -e ".[dev,test]" || pip install -e .; fi
+          # ".[dev,test]" named an extra that does not exist, so pip always
+          # errored straight into the bare `|| pip install -e .` fallback and the
+          # declared headless GUI stack (gui-test = PyQt6 + pytest-qt) never
+          # landed. tests/conftest.py then installs a MagicMock "PyQt6" that is
+          # not a package, so `from PyQt6.QtTest import QTest` and
+          # `from PyQt6.QtSvg import QSvgRenderer` failed at collection in 67
+          # modules (#16701). No bare fallback: it hid the bad extra name.
+          if [ -f pyproject.toml ]; then pip install -e ".[dev,gui-test]"; fi
           python -m ensurepip --upgrade || true
           if [ -f requirements.lock ]; then pip install -r requirements.lock; fi
           python3 scripts/ci/bootstrap_conformance_deps.py
@@ -198,6 +216,24 @@ jobs:
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine) && matrix.engine == 'jaxsim' }}
         run: |
           pip install -e ".[jaxsim]"
+
+      # requires_sdformat tests run on this leg, and UD_REQUIRE_ENGINES turns
+      # their skip into a failure, so the CLI is a lane dependency (#17354).
+      # Ubuntu does not package it; OSRF publishes it for noble and resolute.
+      - name: Install sdformat CLI (jaxsim leg only)
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine) && matrix.engine == 'jaxsim' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          keyring=/usr/share/keyrings/gazebo-archive-keyring.gpg
+          sudo curl -fsSL --retry 3 https://packages.osrfoundation.org/gazebo.gpg -o "$keyring"
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=$keyring] https://packages.osrfoundation.org/gazebo/ubuntu-stable $codename main" \
+            | sudo tee /etc/apt/sources.list.d/gazebo-stable.list
+          sudo apt-get -o DPkg::Lock::Timeout=300 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+            gz-tools2 sdformat16-cli
+          gz sdf --versions
 
       - name: Verify heavy dependencies
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
@@ -477,32 +513,196 @@ jobs:
       # The shard needs the project's runtime dependencies: `--no-deps`
       # left numpy et al. missing, every test errored at collection, and the
       # masked install hid why (#16701). A failed install now fails the shard.
+      - name: Install headless GUI system dependencies
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
+      # Same declared headless stack as `unit-test-gate` (ci-standard.yml):
+      # requirements-dev.lock carries pyqt6 + pytest-qt + the pinned mujoco, and
+      # `.[gui-test]` is the extra that names them. Without it
+      # tests/conftest.py substitutes a MagicMock "PyQt6" that is not a package
+      # and every PyQt6.QtTest / PyQt6.QtSvg import errors at collection (#16701).
+      # The lock goes first so the project install resolves against it instead of
+      # pulling unpinned versions over it.
       - name: Install project for coverage
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           pip install --upgrade pip
-          pip install pytest pytest-cov coverage
-          pip install -e .
+          pip install --no-cache-dir -r requirements-dev.lock
+          pip install -e ".[gui-test]"
+          pip uninstall -y pytest-vcr pytest-recording || true
       # pytest-cov saves data only after the test loop, which a collection
       # error skips, so one bad import used to erase the whole shard and the
       # combine job then died on a missing directory (#16701).
+      #
+      # `|| true` is gone: it converted a MuJoCo Renderer abort (exit 134, no
+      # JUnit, no coverage file) into a green step whose only symptom was a
+      # misleading upload error, and it let a shard that collected nothing pass.
+      # --continue-on-collection-errors stays so a bad import still writes
+      # coverage for the healthy modules, but the guard then declares the shard
+      # nonqualifying with the cause named.
+      #
+      # --cov-fail-under=0: pyproject sets fail_under = 75 for the *combined*
+      # report, which `package_coverage_ratchet.py` evaluates in
+      # coverage-combine-ratchet. A single shard can never reach it (deploy
+      # measured 36.5%), and that threshold would otherwise be the only thing
+      # that reddens the step, hiding the real cause.
+      #
+      # No --timeout override: pyproject's `timeout = 60` (timeout_method =
+      # "thread") is the repo-wide budget and the weekly run on main (50568960667)
+      # contains zero Timeout dumps with it — the engines shard died on
+      # Fatal Python error: Aborted, not on a timeout. The only node that needed
+      # more than 60s is the @pytest.mark.slow() optimizer node above, which the
+      # corrected selector keeps out of the shards. Raising the budget globally
+      # would buy one slow node at the price of hiding every genuine hang.
       - name: Measure and save coverage shard
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
+          # GitHub's `shell: bash` is `bash -e -o pipefail`, so a nonzero pytest
+          # status would abort the step before the guard ran and the failure would
+          # again be unattributed. The status is captured instead and the guard is
+          # what reddens the step, with the cause named.
+          set +e
+          set -u
           mkdir -p .coverage_shards
           COVERAGE_FILE=".coverage_shards/.coverage.${{ matrix.shard }}" \
             python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q \
-              --continue-on-collection-errors || true
+              -m "${{ env.HEAVY_MARK_BASE }} and not requires_gl" \
+              --continue-on-collection-errors \
+              --cov-fail-under=0 \
+              --junit-xml="coverage_junit_${{ matrix.shard }}.xml" \
+            | tee "coverage_output_${{ matrix.shard }}.log"
+          pytest_status=${PIPESTATUS[0]}
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "${{ matrix.shard }} coverage shard" \
+            --junit "coverage_junit_${{ matrix.shard }}.xml" \
+            --pytest-exit-code "$pytest_status" \
+            --coverage-file ".coverage_shards/.coverage.${{ matrix.shard }}" \
+            --log-file "coverage_output_${{ matrix.shard }}.log"
+      # A red guard is precisely when the evidence is needed, so the diagnostics
+      # upload is unconditional; without `if: always()` GitHub skips the upload the
+      # moment the guard reddens the step and the run reports a cause that cannot be
+      # re-checked (#16701).
       - name: Upload coverage shard
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: coverage-shard-${{ matrix.shard }}
-          path: .coverage_shards/.coverage.*
+          path: |
+            .coverage_shards/.coverage.*
+            coverage_junit_${{ matrix.shard }}.xml
+            coverage_output_${{ matrix.shard }}.log
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # -- Isolated pinned MuJoCo Renderer worker ---------------------------------
+  # mujoco.Renderer does not raise, it aborts the interpreter: on the Dec 20 run
+  # the engines shard died with "Fatal Python error: Aborted" from
+  # mujoco/rendering/classic/renderer.py line 92, taking its JUnit report and its
+  # coverage file with it. The renderer tests therefore get their own required
+  # headless worker with a real GL context, so an abort reddens this job by name
+  # instead of vanishing inside a combined shard. The shards run
+  # "-m '<base> and not requires_gl'" and this job runs
+  # "-m '<base> and requires_gl'", where <base> is env.HEAVY_MARK_BASE — the
+  # partition keeps exactly the node IDs pyproject's own filter selects: measured
+  # locally over the four paths, base = 4581, base-and-not = 4576, base-and = 5,
+  # union = 4581 with zero difference in either direction (#16701).
+  gl-render-coverage:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage' }}
+    needs: pick-runner
+    name: Headless GL Renderer Coverage Shard
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    timeout-minutes: 45
+    env:
+      MUJOCO_GL: egl
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+      - name: Install headless GL system dependencies
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
+      - name: Install pinned MuJoCo and the project
+        run: |
+          pip install --upgrade pip
+          # requirements-dev.lock is what pins the renderer under test
+          # (mujoco==3.8.0); installing it before the project keeps the worker on
+          # that pin instead of the newest wheel.
+          pip install --no-cache-dir -r requirements-dev.lock
+          pip install -e ".[gui-test]"
+          pip uninstall -y pytest-vcr pytest-recording || true
+          python -c "import mujoco; print('pinned mujoco', mujoco.__version__)"
+      - name: Run pinned renderer tests on a headless GL worker
+        shell: bash
+        run: |
+          set +e
+          set -u
+          mkdir -p .coverage_shards
+          COVERAGE_FILE=.coverage_shards/.coverage.glrender \
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
+            python -m pytest -q \
+              -m "${{ env.HEAVY_MARK_BASE }} and requires_gl" \
+              --continue-on-collection-errors \
+              --cov-fail-under=0 \
+              --junit-xml=coverage_junit_glrender.xml \
+              --cov=src/api --cov=src/shared/python \
+              --cov=src/engines --cov=src/deployment \
+              tests/unit/api tests/unit/data_io tests/unit/engines tests/unit/deployment \
+            | tee coverage_output_glrender.log
+          pytest_status=${PIPESTATUS[0]}
+          # Positive proof, not a count: this worker exists to run the pinned
+          # mujoco.Renderer nodes, so a session in which every one of them was
+          # skipped is a failure even though pytest exits 0 for it (#16701).
+          # Required by canonical JUnit identity (`classname::name`) backed by a
+          # passing case row, never by a name pattern: a pattern also matches anything
+          # sharing the prefix, and a row that ran and lost proves nothing about the
+          # renderer. The identities are the `requires_gl` set over the four shard
+          # paths, less the H.264 export test, which skips without ffmpeg. The first
+          # nine were measured: run 50777975578's coverage_junit_glrender.xml records
+          # every one of them as a passing row (28 rows: 9 passed, 19 optional-engine
+          # modules skipped). tests/unit/ci/test_heavy_shard_outcome_guard.py binds
+          # each identity to a real requires_gl node in this tree.
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "glrender coverage shard" \
+            --junit coverage_junit_glrender.xml \
+            --pytest-exit-code "$pytest_status" \
+            --coverage-file .coverage_shards/.coverage.glrender \
+            --log-file coverage_output_glrender.log \
+            --require-node tests.unit.engines.mujoco.test_force_glyphs::test_rendered_arrow_reaches_the_same_height_as_a_capsule \
+            --require-node tests.unit.engines.mujoco.test_force_glyphs::test_offscreen_pixel_test_renders_arrow_colour \
+            --require-node tests.unit.engines.mujoco.test_force_glyphs_initgeom_11675::test_render_with_arrows_and_arcs_does_not_crash \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_mujoco_camera_from_pinhole_synthetic_reprojection \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_alpha_composite_background_untouched \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_distortion_policy_mesh_and_arrows_agree \
+            --require-node tests.unit.engines.mujoco.test_footage_composite::test_composite_with_registration_loads_and_glyphs \
+            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_released_renderer_does_not_blank_the_live_one \
+            --require-node tests.unit.engines.physics_engines.mujoco.mujoco_humanoid_golf.test_renderer_lifecycle_12884::test_sim_widget_viewport_survives_a_second_model_load \
+            --require-node tests.unit.engines.mujoco.test_ke_globe_overlay::test_ke_globe_overlay_renders_on_synthetic_swing \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_recorded_swing_exports_a_decodable_mp4 \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_video_action_writes_the_chosen_file \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_renders_from_the_given_camera \
+            --require-node tests.unit.engines.mujoco.humanoid_golf.test_recorded_video_export::test_export_without_a_camera_keeps_the_default_view
+      - name: Upload GL renderer coverage shard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage-shard-glrender
+          path: |
+            .coverage_shards/.coverage.*
+            coverage_junit_glrender.xml
+            coverage_output_glrender.log
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
   coverage-combine-ratchet:
-    needs: [pick-runner, coverage-shard]
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage') && needs.coverage-shard.result == 'success' }}
+    needs: [pick-runner, coverage-shard, gl-render-coverage]
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == 'coverage') }}
     name: Combine Coverage and Ratchet Gate
     runs-on: ${{ needs.pick-runner.outputs.runner }}
     timeout-minutes: 15
@@ -511,23 +711,123 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
+      # main gated this job on `needs.coverage-shard.result == 'success'`, so a
+      # red shard made the ratchet *skipped* instead of failed: the coverage
+      # budget stopped being evaluated while the shards that did run looked
+      # green. The job now always runs and declares the outcome itself — and it
+      # declares it AFTER the ratchet has been evaluated, because an early
+      # `exit 1` here would reproduce the same silent no-op one step later.
+      - name: Refuse to ratchet on a nonqualifying shard
+        id: shard_gate
+        env:
+          SHARD_RESULT: ${{ needs.coverage-shard.result }}
+          GL_RESULT: ${{ needs.gl-render-coverage.result }}
+        run: |
+          for pair in "coverage-shard=$SHARD_RESULT" "gl-render-coverage=$GL_RESULT"; do
+            if [ "${pair#*=}" != "success" ]; then
+              echo "::error::coverage ratchet is NONQUALIFYING: ${pair%%=*} concluded '${pair#*=}'"
+              echo "nonqualifying=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+      # Each shard artifact carries the job's own `.coverage_shards/` prefix, so the
+      # artifacts stay in their own directories under a fresh staging root instead of
+      # being merged into the checkout: a merged download can overwrite tracked files
+      # and hands `coverage combine` a directory that also holds the repository.
+      - name: Create a fresh empty staging directory
+        run: |
+          # This job's interpreter is a bare setup-python one: the only thing it
+          # ever installs is named inline (see pip install below). The guard reads
+          # JUnit through defusedxml at module scope, so the gate has to declare
+          # that dependency here or the combine lane dies on import in its first
+          # step, before it can qualify anything (#16701).
+          pip install defusedxml
+          mkdir -p "$GITHUB_WORKSPACE/coverage_staging"
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "combine staging" \
+            --staging-dir "$GITHUB_WORKSPACE/coverage_staging" \
+            --expect-empty
       - name: Download all coverage shards
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: coverage-shard-*
-          path: .coverage_shards
-          merge-multiple: true
+          path: coverage_staging
+          merge-multiple: false
+      # `coverage combine` merges whatever arrived, so a directory-level presence test
+      # cannot see a partial input set. Each shard's exact contracted member set is
+      # declared before anything is read, every archive is opened and must show measured
+      # rows, and only verified files reach the combine directory (#16701).
       - name: Combine coverage and evaluate ratchet
         run: |
           pip install coverage
-          cd .coverage_shards && coverage combine && coverage json -o ../coverage.json && cd ..
-          python scripts/ci/package_coverage_ratchet.py --coverage-json coverage.json --budget-json scripts/config/mypy_exclusion_budget.json
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "shard staging" \
+            --staging-dir "$GITHUB_WORKSPACE/coverage_staging" \
+            --combine-dir "$GITHUB_WORKSPACE/coverage_combine" \
+            --expected-shard api \
+            --expected-shard shared \
+            --expected-shard engines \
+            --expected-shard deploy \
+            --expected-shard glrender
+          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" coverage combine
+          # `coverage json` honours [tool.coverage.report] fail_under, so on the union it
+          # exited 2 with "Coverage failure: total of 22.0 is less than fail-under=75.0"
+          # and killed the step before the ratchet, the root gate and the aggregate
+          # receipt ever ran: a serialisation command deciding the budget is the same
+          # masking this issue is about (#16701). The floor stays 75 in pyproject; its
+          # enforcement lives where a denominator is owned — the per-package floors below
+          # and the aggregate receipt in the root-assert step, whose policy record is
+          # combined_report_aggregate in the budget config.
+          COVERAGE_FILE="$GITHUB_WORKSPACE/coverage_combine/.coverage" \
+            coverage json --fail-under=0 -o "$GITHUB_WORKSPACE/coverage.json"
+      # The two budget judgements are separate steps, each `if: always()`, because either
+      # one exiting 1 used to hide the other: with the ratchet inside the combine step, a
+      # dropped package floor skipped the root gate, so the bound denominator and the
+      # aggregate receipt silently stopped being produced — the same no-op #16701 is about
+      # (#16701).
+      - name: Evaluate the per-package coverage ratchet
+        if: always()
+        run: |
+          python scripts/ci/package_coverage_ratchet.py \
+            --coverage-json coverage.json \
+            --budget-json scripts/config/mypy_exclusion_budget.json \
+            --checkout-root "$GITHUB_WORKSPACE"
+      # Partial coverage is its own nonqualifying outcome: a combined report that lost an
+      # entire declared source root means one shard stopped contributing, which is exactly
+      # how #16701 stayed hidden. The keys are bound to the checkout root, so a report
+      # from another tree cannot satisfy them, and the aggregate is stated together with
+      # the file that declares the floor and its enforcement state.
+      - name: Assert every declared source root is covered
+        if: always()
+        run: |
+          python scripts/ci/check_heavy_shard_outcome.py \
+            --label "combined coverage" \
+            --coverage-json coverage.json \
+            --checkout-root "$GITHUB_WORKSPACE" \
+            --pyproject-fail-under pyproject.toml \
+            --aggregate-policy scripts/config/mypy_exclusion_budget.json \
+            --required-root src/api \
+            --required-root src/shared/python \
+            --required-root src/engines \
+            --required-root src/deployment
       - name: Upload combined coverage.json
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: coverage-report-${{ github.run_id }}
           path: coverage.json
           retention-days: 14
+      # The verdict lands last so the ratchet output above is always produced: a
+      # shard that was red still gets its combined budget evaluated and reported
+      # before the job fails (#16701).
+      - name: Fail the ratchet gate on a nonqualifying shard
+        if: always()
+        env:
+          NONQUALIFYING: ${{ steps.shard_gate.outputs.nonqualifying }}
+        run: |
+          if [ "$NONQUALIFYING" = "true" ]; then
+            echo "::error::coverage-combine-ratchet is NONQUALIFYING: a shard did not produce a qualifying outcome"
+            exit 1
+          fi
 
   suite-marker-auto-mark-dry-run:
     needs: pick-runner

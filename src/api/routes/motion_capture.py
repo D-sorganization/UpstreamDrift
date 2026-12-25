@@ -5,6 +5,7 @@ Provides REST endpoints for the Motion Capture tool page:
 - Skeleton data retrieval
 - Recording/playback control
 - Frame-by-frame joint data
+- WP-2 keypoint-to-IK coaching seed and club-shaft tempo (#16390)
 
 See issue #1206
 """
@@ -16,13 +17,36 @@ import logging
 import math
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, overload
 
+import numpy as np
+import numpy.typing as npt
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.middleware.upload_limits import write_upload_file_to_path
-from src.shared.python.core.contracts import precondition
+from src.motion_capture.markerless_output_contract import (
+    WP2_COACHING,
+    ModelScenarioClaim,
+)
+from src.motion_capture.reconstruct.acquisition_receipt import restricted_token_hits
+from src.motion_capture.reconstruct.club_tempo import estimate_swing_tempo
+from src.motion_capture.reconstruct.club_track import (
+    DEFAULT_MIN_CONFIDENCE,
+    track_club_shaft,
+)
+from src.motion_capture.reconstruct.wp2_ik_bone_solver import (
+    DEFAULT_MIN_CONF,
+    REQUIRED_JOINTS,
+    BoneSegmentConstraint,
+    KeypointIkSolution,
+    KeypointIkSolverContractError,
+    KeypointIkSolverInput,
+    RestrictedProvenanceError,
+    TopologyShapeContractError,
+    solve_keypoint_ik,
+)
+from src.shared.python.core.contracts import ContractViolationError, precondition
 from src.shared.python.motion_pipeline.api import PipelineResponse
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 from src.shared.python.pose_estimation.registry import (
@@ -32,6 +56,7 @@ from src.shared.python.pose_estimation.registry import (
 )
 
 logger = logging.getLogger(__name__)
+FloatArray = npt.NDArray[np.float64]
 
 router = APIRouter(prefix="/tools/motion-capture", tags=["motion-capture"])
 
@@ -141,6 +166,130 @@ class C3DUploadResponse(BaseModel):
             "None when the upload was playback-only"
         ),
     )
+
+
+# Strict: a JSON bool or numeric string is refused, never coerced to a number.
+_Real = Annotated[float, Field(strict=True)]
+
+# The solve is synchronous and costs up to ~0.7 s/frame for 2-D input, so one
+# request is bounded to a trimmed 2 s swing window at 60 fps.
+MAX_KEYPOINT_IK_FRAMES = 120
+
+
+class KeypointIkBone(BaseModel):
+    """One rigid parent-to-child segment of the golfer or club."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parent_joint: str
+    child_joint: str
+    length_m: _Real
+
+
+class KeypointIkRequest(BaseModel):
+    """Permissive body-plus-club keypoints for the WP-2 IK seed (#16390).
+
+    Carries detector keypoints only; raw video is never accepted here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    keypoints: list[list[list[_Real | None]]] = Field(
+        min_length=1,
+        max_length=MAX_KEYPOINT_IK_FRAMES,
+        description=(
+            "(frames, joints, 3) z-up metres or (frames, joints, 2) pixels; "
+            "null marks an unobserved coordinate"
+        ),
+    )
+    confidence: list[list[_Real]] = Field(
+        min_length=1,
+        max_length=MAX_KEYPOINT_IK_FRAMES,
+        description="(frames, joints) in [0, 1]",
+    )
+    joint_names: list[str]
+    bones: list[KeypointIkBone]
+    source_model_id: str = Field(description="Detector identity, provenance-screened")
+    camera_intrinsics_px: list[list[_Real]] | None = Field(
+        None, description="(3, 3); required for 2-D input"
+    )
+    camera_extrinsics: list[list[_Real]] | None = Field(
+        None, description="(3, 4) world-to-camera [R|t]; required for 2-D input"
+    )
+    min_confidence: _Real = DEFAULT_MIN_CONF
+
+
+class KeypointIkResponse(BaseModel):
+    """A WP-2 IK seed pose: ``model_scenario``, never a measurement (ADR 0041)."""
+
+    pipeline: str
+    scope: str
+    provenance_tag: str
+    authoritative: bool
+    joint_names: list[str] = Field(description="Joint order of the response arrays")
+    qpos: list[list[float]]
+    fk_positions_m: list[list[list[float]]]
+    active_mask: list[list[bool]]
+    max_bone_drift_m: float
+    weighted_rms_residual: float
+    residual_units: str = Field(description="m for 3-D input, px for 2-D input")
+    receipt_sha256: str
+
+
+# Covers a trimmed 2 s swing window at up to 1200 fps.
+MAX_CLUB_TEMPO_FRAMES = 2400
+
+_UnitInterval = Annotated[float, Field(strict=True, ge=0.0, le=1.0)]
+_ClubPoints = Annotated[
+    list[list[_Real | None]],
+    Field(
+        min_length=3,
+        max_length=MAX_CLUB_TEMPO_FRAMES,
+        description="(frames, 2) image pixels; null marks an unobserved coordinate",
+    ),
+]
+
+
+class ClubTempoRequest(BaseModel):
+    """Per-frame grip and club-head pixels for the WP-2 swing tempo (#16390).
+
+    Carries detector keypoints only; raw video is never accepted here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    grip_px: _ClubPoints
+    head_px: _ClubPoints
+    confidence: list[_UnitInterval] = Field(
+        min_length=3,
+        max_length=MAX_CLUB_TEMPO_FRAMES,
+        description="(frames,) club detector confidence in [0, 1]",
+    )
+    fps: float = Field(strict=True, ge=1.0, le=10_000.0)
+    source_model_id: str = Field(description="Detector identity, provenance-screened")
+    min_confidence: _UnitInterval = DEFAULT_MIN_CONFIDENCE
+
+
+class ClubTempoResponse(BaseModel):
+    """Image-plane swing tempo: ``model_scenario``, never a measurement (ADR 0041)."""
+
+    pipeline: str
+    scope: str
+    provenance_tag: str
+    authoritative: bool
+    frames: int
+    frames_observed: int = Field(description="Frames the shaft tracker accepted")
+    start_frame: int = Field(
+        description=(
+            "First backswing frame above 20 % of peak shaft speed; "
+            "later than the true takeaway"
+        )
+    )
+    transition_frame: int
+    impact_frame: int = Field(description="Frame of peak image-plane head speed")
+    backswing_s: float
+    downswing_s: float
+    tempo_ratio: float = Field(description="backswing_s / downswing_s")
 
 
 # ── Skeleton definitions ──
@@ -559,7 +708,143 @@ async def upload_c3d(
     )
 
 
+@router.post("/keypoint-ik", response_model=KeypointIkResponse)
+def solve_keypoint_ik_seed(request: KeypointIkRequest) -> KeypointIkResponse:
+    """Solve body-plus-club keypoints into a WP-2 coaching IK seed.
+
+    A plain ``def`` so the CPU-bound solve runs in the worker threadpool.
+    Every solver contract violation, including a fit that does not converge,
+    is a 422 whose ``detail.code`` names the typed error.
+
+    See issue #16390
+    """
+    try:
+        solution = solve_keypoint_ik(
+            _keypoint_ik_payload(request), min_conf=request.min_confidence
+        )
+    except KeypointIkSolverContractError as exc:
+        raise _contract_422(exc) from exc
+    is_3d = len(request.keypoints[0][0]) == 3
+    return _keypoint_ik_response(solution, "m" if is_3d else "px")
+
+
+@router.post("/club-tempo", response_model=ClubTempoResponse)
+def estimate_club_tempo(request: ClubTempoRequest) -> ClubTempoResponse:
+    """Estimate swing tempo from detected grip and club-head pixels.
+
+    Unobserved frames are masked, never bridged: a swing whose backswing, top
+    pause or impact was not observed is a 422, not an invented tempo. The
+    ``detail.code`` of every contract violation names the typed error.
+
+    See issue #16390
+    """
+    try:
+        _screen_source_model(request.source_model_id)
+        track = track_club_shaft(
+            _rectangular(request.grip_px, "grip_px"),
+            _rectangular(request.head_px, "head_px"),
+            _rectangular(request.confidence, "confidence"),
+            request.fps,
+            min_confidence=request.min_confidence,
+        )
+        tempo = estimate_swing_tempo(track)
+    except (KeypointIkSolverContractError, ContractViolationError) as exc:
+        raise _contract_422(exc) from exc
+    claim = ModelScenarioClaim(
+        WP2_COACHING, "tempo", tempo.provenance_tag, tempo.authoritative
+    )
+    return ClubTempoResponse(
+        pipeline=claim.pipeline,
+        scope=claim.scope,
+        provenance_tag=claim.provenance_tag,
+        authoritative=claim.authoritative,
+        frames=track.frames,
+        frames_observed=track.frames_observed,
+        start_frame=tempo.start_frame,
+        transition_frame=tempo.transition_frame,
+        impact_frame=tempo.impact_frame,
+        backswing_s=tempo.backswing_s,
+        downswing_s=tempo.downswing_s,
+        tempo_ratio=tempo.tempo_ratio,
+    )
+
+
 # ── Helpers ──
+
+
+def _contract_422(exc: Exception) -> HTTPException:
+    """A 422 whose ``detail.code`` names the typed contract error."""
+    return HTTPException(
+        status_code=422,
+        detail={"code": type(exc).__name__, "message": str(exc)},
+    )
+
+
+def _screen_source_model(source_model_id: str) -> None:
+    """Refuse a detector that is unnamed or names a restricted source."""
+    if not source_model_id.strip():
+        raise RestrictedProvenanceError("source_model_id must be a non-empty str")
+    if hits := restricted_token_hits(source_model_id):
+        raise RestrictedProvenanceError(f"source_model_id names restricted {hits}")
+
+
+@overload
+def _rectangular(rows: list[Any], name: str) -> FloatArray: ...
+@overload
+def _rectangular(rows: list[Any] | None, name: str) -> FloatArray | None: ...
+def _rectangular(rows: list[Any] | None, name: str) -> FloatArray | None:
+    """Float array of nested ``rows`` (``None`` leaves become NaN)."""
+    if rows is None:
+        return None
+    try:
+        return np.array(rows, dtype=np.float64)
+    except ValueError as exc:
+        raise TopologyShapeContractError(f"{name} must be rectangular") from exc
+
+
+def _keypoint_ik_payload(request: KeypointIkRequest) -> KeypointIkSolverInput:
+    """Translate the wire request; the solver owns all contract validation."""
+    return KeypointIkSolverInput(
+        keypoints=_rectangular(request.keypoints, "keypoints"),
+        confidence=_rectangular(request.confidence, "confidence"),
+        joint_names=tuple(request.joint_names),
+        bone_constraints=tuple(
+            BoneSegmentConstraint(
+                segment_name=f"{bone.parent_joint}->{bone.child_joint}",
+                parent_joint=bone.parent_joint,
+                child_joint=bone.child_joint,
+                length_m=bone.length_m,
+            )
+            for bone in request.bones
+        ),
+        camera_intrinsics_px=_rectangular(
+            request.camera_intrinsics_px, "camera_intrinsics_px"
+        ),
+        source_model_id=request.source_model_id,
+        camera_extrinsics=_rectangular(request.camera_extrinsics, "camera_extrinsics"),
+    )
+
+
+def _keypoint_ik_response(
+    solution: KeypointIkSolution, residual_units: str
+) -> KeypointIkResponse:
+    """Badge a solution through the ADR 0041 claim contract."""
+    claim = ModelScenarioClaim(WP2_COACHING, "ik_seed_pose", solution.provenance_badge)
+    return KeypointIkResponse(
+        pipeline=claim.pipeline,
+        scope=claim.scope,
+        provenance_tag=claim.provenance_tag,
+        authoritative=claim.authoritative,
+        joint_names=list(REQUIRED_JOINTS),
+        qpos=solution.qpos.tolist(),
+        fk_positions_m=solution.fk_positions_m.tolist(),
+        active_mask=solution.active_mask.tolist(),
+        max_bone_drift_m=solution.max_bone_drift_m,
+        weighted_rms_residual=solution.weighted_rms_residual,
+        residual_units=residual_units,
+        receipt_sha256=solution.receipt_sha256,
+    )
+
 
 # Non-estimator sources keep a local probe table; estimator sources are
 # probed through the registry (C2/#8402). C3D is served by the motion

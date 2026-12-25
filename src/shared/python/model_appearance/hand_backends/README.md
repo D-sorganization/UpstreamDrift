@@ -3,7 +3,7 @@
 Parallel tracks share:
 
 - The shared contract and registry from ADR-0057 (`types.py`, `registry.py`, conformance test `test_hand_backend_conformance.py`); `procedural_skin` registers through `register()`
-- `comparison.py` — harness columns: the capsule baseline (`capsule.py`, not registered) plus every enabled registered backend
+- `comparison.py` — harness columns: the capsule baseline (`capsule.py`, not registered) plus every enabled registered backend. `club_under_hand` draws the club a hand was solved on: the `golf_grip.json` taper and butt cap for a tapered solve, the uniform club otherwise (#15185)
 - `scripts/render_hand_backend_comparison.py` — contact sheet + `metrics.json`
 
 ## This Lane (PR #15146, Lofted Procedural Skin)

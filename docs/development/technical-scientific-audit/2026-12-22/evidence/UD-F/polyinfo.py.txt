@@ -1,0 +1,18 @@
+import sys, collections
+import scipy.io as sio
+p = sys.argv[1]
+try:
+    d = sio.loadmat(p)
+except Exception as e:
+    print("loadmat failed:", type(e).__name__, e); sys.exit(0)
+names = [k for k in d if not k.startswith('__')]
+print("n vars", len(names))
+jm = collections.defaultdict(list)
+for n in names:
+    if len(n) > 1:
+        jm[n[:-1]].append(n[-1])
+joints = sorted(k for k, v in jm.items() if ''.join(sorted(v)) == 'ABCDEFG')
+print("n 7-coef joints", len(joints))
+print(joints)
+others = sorted(k for k in names if k[:-1] not in joints)
+print("other vars", others[:40])

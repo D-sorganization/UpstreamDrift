@@ -57,6 +57,7 @@ describe('App', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     // Reset the URL after each test
     window.history.pushState({}, '', '/');
     useUIStore.getState().setHelpOpen(false);
@@ -99,9 +100,10 @@ describe('App', () => {
   });
 
   it('renders the branded 404 page for unknown routes (#7430)', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }));
     window.history.pushState({}, '', '/tools/does-not-exist');
     render(<App />, { wrapper: createWrapper() });
-    expect(screen.getByText('Page not found')).toBeInTheDocument();
+    expect(await screen.findByText('Page not found')).toBeInTheDocument();
     expect(screen.getByText('/tools/does-not-exist')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /back to dashboard/i })).toBeInTheDocument();
   });

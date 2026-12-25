@@ -1,0 +1,17 @@
+"""UD-Q repro: _compute_trial_energy still returns a unit-mass velocity proxy,
+which the industrial-readiness ledger (U1 acceptance_evidence) says no longer happens."""
+import numpy as np
+from src.shared.python.pendulum_simulator.cross_engine_perturbation import CrossEnginePerturbationRunner as R
+
+class BareEngine:            # steppable engine exposing no energy / mass information
+    pass
+
+class KineticOnlyEngine:     # exposes KE but no potential energy
+    def get_kinetic_energy(self): return 12.5
+
+q = np.array([0.3, -0.2]); v = np.array([3.0, 4.0])
+print("bare engine  'total energy [J]':", R._compute_trial_energy(BareEngine(), q, v), "  (0.5*1.0*|v|^2 =", 0.5*float(v@v), ")")
+try:
+    print("KE-only engine 'total energy [J]':", R._compute_trial_energy(KineticOnlyEngine(), q, v), " (PE silently 0)")
+except Exception as e:
+    print("KE-only engine raised:", type(e).__name__, e)
