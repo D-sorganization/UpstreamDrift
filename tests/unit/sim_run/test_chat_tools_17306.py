@@ -185,7 +185,13 @@ def test_chat_stream_event_carries_run_state(tmp_path: Path) -> None:
     server = _server(tmp_path)
     server.worker_pool.release.set()  # type: ignore[attr-defined]
     service._tool_registry = _registry(server)
-    call = {"name": "submit_run", "arguments": '{"engine_type": "mujoco"}'}
+    # ``submit_run`` requires confirmation (#17314) and chat has no approval
+    # channel, so the chat service refuses it (#17304). Submit directly and
+    # carry the run state through the unflagged ``get_run`` tool instead.
+    run_id = service._tool_registry.execute(
+        "submit_run", {"engine_type": "mujoco"}
+    ).result["run_id"]
+    call = {"name": "get_run", "arguments": json.dumps({"run_id": run_id})}
     delta = {"tool_calls": [{"index": 0, "id": "c1", "function": call}]}
     turns = iter(
         [
