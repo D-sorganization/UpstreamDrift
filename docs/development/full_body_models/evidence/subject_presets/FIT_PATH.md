@@ -17,6 +17,13 @@ At frames 0 and 476 use the angle between shoulder-to-elbow and elbow-to-wrist m
 
 Marker-derived lead elbow flexion (`marker_elbow_flexion.elbow_flexion_at_events`) removes the stated elbow-marker standoff instead of using the raw triad. With chords U (shoulder to elbow marker), F (elbow to wrist marker) and C (shoulder to wrist marker) and lateral elbow offset e, the in-plane sides are a = sqrt(U² − e²) and b = sqrt(F² − e²), the interior angle is arccos((a² + b² − C²) / 2ab) and flexion is π minus it (0 is straight). The wrist marker's in-plane offset w has no fixed side, so the nominal angle omits it and `angle_range_rad` carries ±atan((w + doubt) / sqrt(b² − (w + doubt)²)) with e moved by ±`offset_doubt_m`. The event value is the median over valid frames within `half_window_frames` of the address or impact frame. Humeral rotation and soft-tissue motion are not modelled. `elbow_flexion_receipt_rows` pairs it with the model angle for the kinematic-fit receipt; no real capture value is committed until a matched full-swing fit with an impact frame exists. Reproduce with `python3 -m pytest tests/unit/motion_matching/test_marker_elbow_flexion_15296.py`.
 
+Before exporting the angle rows, check that address and impact use the same
+arm (L or R) and each window contains at least one observed frame. Otherwise
+a left address and a right impact could each appear to match perfectly.
+The rows omit side and frame count, so the later tolerance check cannot
+detect that switch. Reproduce with
+`python3 -m pytest tests/unit/motion_matching/test_kinematic_fit_measurement_15296.py -k 'lead_arm or observed_elbow'`.
+
 For the whole swing, pass the capture times in seconds, marker positions in
 metres, validity mask and labels to `marker_elbow_flexion.compare_elbow_flexion`.
 Supply `before` and `after` as `ModelElbowTrace(side, time_s, angle_rad)` for the
