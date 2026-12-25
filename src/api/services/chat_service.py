@@ -174,8 +174,11 @@ class ChatService:
         """
         if name not in {declared.name for declared in self._tool_declarations}:
             return f"Tool '{name}' is not available in the current chat access mode."
-        tool = self._tool_registry.get_tool(name)
-        if tool is None or not tool.requires_confirmation:
+        lookup = getattr(self._tool_registry, "get_tool", None)
+        tool = lookup(name) if lookup is not None else None
+        # Only an explicit ``True`` gates the call, so a registry without
+        # ``get_tool`` (or a stand-in tool) is never read as gated (#17304).
+        if getattr(tool, "requires_confirmation", False) is not True:
             return None
         if self._tool_approver is None:
             return (
