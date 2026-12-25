@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from itertools import combinations
 from pathlib import Path
 
@@ -36,6 +37,44 @@ REQUIRED_APP_KEYS = {
     "shirt_rgb",
     "trousers_rgb",
 }
+TEXT_KEYS = {"golfer_slug", "display_name", "era", "club_id", "evidence_tier"}
+LIST_KEYS = {"sources", "unscored_observables"}
+NUMERIC_KEYS = {
+    "wave",
+    "timing_uncertainty_ms",
+    "address_hold_s",
+    "backswing_duration_s",
+    "transition_pause_s",
+    "downswing_duration_s",
+    "follow_through_duration_s",
+    "dt_s",
+    "stance_width_shoulder_ratio",
+    "stance_open_deg",
+    "address_spine_tilt_deg",
+    "address_knee_flex_deg",
+    "scapula_relax_offset_rad",
+    "arm_extension_bias",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg",
+    "lead_heel_lift_top_m",
+    "transition_squat_m",
+    "pelvis_slide_impact_m",
+    "hand_height_top_offset_m",
+    "shaft_plane_offset_deg",
+    "trail_elbow_flare_top_deg",
+    "lead_wrist_flexion_top_deg",
+    "downswing_lag_deg",
+    "release_rate",
+    "finish_pelvis_turn_deg",
+    "finish_spine_extension_deg",
+    "finish_hand_height_offset_m",
+    "tee_height_m",
+}
+REQUIRED_SWING_KEYS = TEXT_KEYS | LIST_KEYS | NUMERIC_KEYS | {"reference_benchmarks"}
+
+
+def _is_finite_number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def _load(slug: str) -> tuple[dict, dict]:
@@ -43,6 +82,28 @@ def _load(slug: str) -> tuple[dict, dict]:
         json.loads((SWING_DIR / f"{slug}.json").read_text()),
         json.loads((APP_DIR / f"{slug}.json").read_text()),
     )
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_b1_swing_schema_is_exact_typed_and_finite(slug: str) -> None:
+    s = _load(slug)[0]
+    assert set(s) == REQUIRED_SWING_KEYS
+    for key in TEXT_KEYS:
+        assert isinstance(s[key], str) and s[key].strip(), key
+    for key in LIST_KEYS:
+        assert s[key] and all(isinstance(v, str) and v.strip() for v in s[key]), key
+    for key in NUMERIC_KEYS:
+        assert _is_finite_number(s[key]), key
+    for name, bench in s["reference_benchmarks"].items():
+        assert set(bench) == {"target", "uncertainty"}, name
+        assert all(_is_finite_number(v) for v in bench.values()), name
+    assert s["sources"][0].startswith("Authored estimate, not measured")
+
+
+def test_wave_b1_golfer_ids_are_unique_across_records() -> None:
+    for directory in (SWING_DIR, APP_DIR):
+        for path in directory.glob("*.json"):
+            assert json.loads(path.read_text())["golfer_slug"] == path.stem
 
 
 @pytest.mark.parametrize("slug", SLUGS)

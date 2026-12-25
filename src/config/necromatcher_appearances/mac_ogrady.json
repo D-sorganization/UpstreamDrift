@@ -4,11 +4,11 @@
   "body_attire": "classic_tour_polo",
   "club_id": "classic_persimmon_steel",
   "club_finish": "persimmon_mahogany",
-  "glove": "lead",
+  "glove": "none",
   "cap_style": "none",
   "cap_material": "cap_white",
-  "hair_style": "tousled_wave",
+  "hair_style": "short_curls",
   "shoe_material": "shoe_leather",
-  "shirt_rgb": [0.08, 0.42, 0.46],
-  "trousers_rgb": [0.25, 0.26, 0.28]
+  "shirt_rgb": [0.64, 0.68, 0.70],
+  "trousers_rgb": [0.15, 0.17, 0.19]
 }

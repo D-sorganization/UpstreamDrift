@@ -4,11 +4,12 @@
   "wave": 2,
   "era": "c. 1986",
   "club_id": "classic_persimmon_steel",
-  "evidence_tier": "biomechanics-calibrated",
+  "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 35.0,
   "sources": [
+    "Authored estimate, not measured: no capture, table or receipt backs these swing values or benchmark targets",
     "Classic 1980s persimmon-wood and Dynamic Gold steel driver priors",
-    "Published golf biomechanics literature: neutral-plane rotary swing kinematics (MORAD lineage)"
+    "Qualitative modeling prior (uncited): neutral-plane rotary swing kinematics (MORAD lineage)"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

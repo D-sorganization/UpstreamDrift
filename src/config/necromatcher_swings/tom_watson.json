@@ -7,8 +7,9 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 30.0,
   "sources": [
+    "Authored estimate, not measured: no capture, table or receipt backs these swing values or benchmark targets",
     "Classic 1980s persimmon-wood and steel-shaft driver priors",
-    "Published golf biomechanics literature: upright shoulder turn, heel lift, and brisk tempo benchmarks"
+    "Qualitative modeling prior (uncited): upright shoulder turn, heel lift, and brisk tempo benchmarks"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

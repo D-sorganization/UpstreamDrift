@@ -7,8 +7,9 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 30.0,
   "sources": [
+    "Authored estimate, not measured: no capture, table or receipt backs these swing values or benchmark targets",
     "Classic mid-1980s persimmon-wood and steel-shaft driver priors",
-    "Published golf biomechanics literature: wide-arc high-speed coil and dynamic lateral drive benchmarks"
+    "Qualitative modeling prior (uncited): wide-arc high-speed coil and dynamic lateral drive benchmarks"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
