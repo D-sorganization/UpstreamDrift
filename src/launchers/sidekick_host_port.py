@@ -29,6 +29,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from src.shared.python.data_io.user_config_root import user_config_dir
+from src.shared.python.sidekick.agent.access_policy import SidekickActionPolicy
+from src.shared.python.sidekick.agent.action_audit import JsonlActionAudit
 from src.shared.python.sidekick.agent.subtab_adapter import (
     CalculatorRun,
     StateProfile,
@@ -42,10 +45,6 @@ from src.shared.python.sidekick.agent.host_adapter import (
     HostInvocationResult,
 )
 
-from src.launchers.sidekick_action_guard import (
-    default_action_policy,
-    default_audit_sink,
-)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -59,6 +58,27 @@ __all__ = [
     "create_launcher_subtab_adapter",
 ]
 
+_AUDIT_FILE_NAME = "sidekick_action_audit.jsonl"
+
+# Writes an agent may perform without a further prompt: tab navigation, plus
+# the read-only host capabilities (``HostAdapter`` publishes every
+# unconfirmed capability at the ``write`` tier). Anything absent is denied.
+_ALLOWED_WRITES = frozenset(
+    {
+        "host.launcher.list_tiles",
+        "host.launcher.open_tile",
+        "host.simulation.get_status",
+        "host.simulation.summarize_metrics",
+        "subtab.focus",
+        "subtab.hide",
+        "subtab.show",
+    }
+)
+# Reachable only with ``_confirmed=True``.
+_ALLOWED_WITH_CONFIRMATION = frozenset(
+    {"host.simulation.configure", "host.simulation.run"}
+)
+
 
 @runtime_checkable
 class TabHost(Protocol):
@@ -69,25 +89,25 @@ class TabHost(Protocol):
     """
 
     def open_tool_ids(self) -> list[str]:
-        """Return the ids of the open tool tabs."""
+        """Return open tab ids in display order."""
 
     def active_tool_id(self) -> str | None:
-        """Return the id of the focused tab, or ``None``."""
+        """Return the focused tab id, if any."""
 
     def focus_tab(self, tool_id: str) -> None:
-        """Bring the tab for ``tool_id`` to the front."""
+        """Focus an open tab."""
 
     def open_tab(self, tool_id: str) -> int:
-        """Open ``tool_id`` in a tab and return its index."""
+        """Open a tool tab and return its index."""
 
     def close_tab(self, target: int | str, *, destroy: bool = True) -> bool:
-        """Close a tab; return whether one was closed."""
+        """Close a tab; return False when it is unknown."""
 
     def backgrounded_tools(self) -> set[str]:
-        """Return the ids of tools running without a visible tab."""
+        """Return ids of hidden but alive tools."""
 
     def popped_out_tools(self) -> set[str]:
-        """Return the ids of tools shown in their own window."""
+        """Return ids of tools in separate windows."""
 
 
 class _DictWorkspace:
@@ -97,15 +117,15 @@ class _DictWorkspace:
         self._values: dict[str, Any] = {}
 
     def list(self) -> list[str]:
-        """Return the variable names, sorted."""
+        """Return variable names in sorted order."""
         return sorted(self._values)
 
     def get(self, name: str, default: Any = None) -> Any:
-        """Return the value of ``name``, or ``default``."""
+        """Return a variable, or ``default`` when unset."""
         return self._values.get(name, default)
 
     def set(self, name: str, value: Any) -> None:
-        """Store ``value`` under ``name``."""
+        """Store a variable."""
         self._values[name] = value
 
 
@@ -157,15 +177,15 @@ class LauncherSubtabPort:
         return [*open_ids, *extras]
 
     def active_tab(self) -> str | None:
-        """Return the id of the focused tab, or ``None``."""
+        """Return the focused tab id, if any."""
         return self._host.active_tool_id()
 
     def focus(self, tab_id: str) -> None:
-        """Focus the tab ``tab_id``."""
+        """Focus the given tab."""
         self._host.focus_tab(tab_id)
 
     def set_visible(self, tab_id: str, visible: bool) -> None:
-        """Show or hide the tab ``tab_id``."""
+        """Show or hide a tab; raise KeyError when unknown."""
         if visible:
             if (
                 tab_id
@@ -189,12 +209,12 @@ class LauncherSubtabPort:
     # ---- Workspace --------------------------------------------------------
 
     def workspace_snapshot(self) -> WorkspaceSnapshot:
-        """Return every workspace variable as a snapshot."""
+        """Return a copy of all workspace variables."""
         values = {name: self._workspace.get(name) for name in self._workspace.list()}
         return WorkspaceSnapshot(values=values)
 
     def workspace_set_variable(self, name: str, value: Any) -> Any:
-        """Set a workspace variable and return its prior value."""
+        """Set a variable and return its prior value."""
         prior = self._workspace.get(name)
         self._workspace.set(name, value)
         return prior
@@ -218,7 +238,7 @@ class LauncherSubtabPort:
     def calculator_run(
         self, calculator_id: str, inputs: Mapping[str, Any]
     ) -> CalculatorRun:
-        """Run the registered calculator ``calculator_id``."""
+        """Run a registered calculator; raise KeyError when unknown."""
         fn = self._calculators.get(calculator_id)
         if fn is None:
             raise KeyError(calculator_id)
@@ -227,18 +247,18 @@ class LauncherSubtabPort:
     # ---- State profiles -----------------------------------------------------
 
     def state_profile_save(self, name: str, payload: Mapping[str, Any]) -> None:
-        """Save ``payload`` as the state profile ``name``."""
+        """Store and persist a named state profile."""
         self._profiles[name] = dict(payload)
         self._persist_profiles()
 
     def state_profile_load(self, name: str) -> StateProfile:
-        """Return the state profile ``name``."""
+        """Return a named profile; raise KeyError when unknown."""
         if name not in self._profiles:
             raise KeyError(name)
         return StateProfile(name=name, payload=dict(self._profiles[name]))
 
     def state_profile_delete(self, name: str) -> None:
-        """Delete the state profile ``name`` if it exists."""
+        """Remove a named profile if present."""
         self._profiles.pop(name, None)
         self._persist_profiles()
 
@@ -281,6 +301,13 @@ class LauncherSubtabPort:
             )
 
 
+def _not_implemented(capability_id: str) -> HostInvocationResult:
+    """Report a published capability this launcher has no backing for."""
+    return HostInvocationResult(
+        ok=False, error=f"{capability_id} is not implemented by this launcher"
+    )
+
+
 class LauncherHostActionPort:
     """``HostActionPort`` for launcher-wide actions.
 
@@ -297,7 +324,7 @@ class LauncherHostActionPort:
         self._launcher = launcher
 
     def list_capabilities(self) -> Sequence[HostCapability]:
-        """Return the host capabilities this port offers."""
+        """Return the capabilities this launcher publishes."""
         return (
             HostCapability(
                 capability_id="host.launcher.list_tiles",
@@ -335,11 +362,13 @@ class LauncherHostActionPort:
                     },
                     "required": [],
                 },
+                requires_confirmation=True,
             ),
             HostCapability(
                 capability_id="host.simulation.run",
                 summary="Trigger a host-authorized simulation run.",
                 params_schema={"type": "object", "properties": {}, "required": []},
+                requires_confirmation=True,
             ),
             HostCapability(
                 capability_id="host.simulation.summarize_metrics",
@@ -351,7 +380,7 @@ class LauncherHostActionPort:
     def invoke(
         self, capability_id: str, params: Mapping[str, Any]
     ) -> HostInvocationResult:
-        """Run one host capability with ``params``."""
+        """Run a capability; failures are reported in the result."""
         if capability_id == "host.launcher.list_tiles":
             return HostInvocationResult(ok=True, value=self._list_tiles())
         if capability_id == "host.launcher.open_tile":
@@ -392,11 +421,9 @@ class LauncherHostActionPort:
         target = getattr(self._launcher, "orchestrator", None) or self._launcher
         if capability_id == "host.simulation.get_status":
             getter = getattr(target, "get_simulation_status", None)
-            state = (
-                getter()
-                if callable(getter)
-                else {"engine": getattr(target, "active_engine", "none")}
-            )
+            if not callable(getter):
+                return _not_implemented(capability_id)
+            state = getter()
             return HostInvocationResult(
                 ok=True,
                 value=dict(state) if isinstance(state, Mapping) else {"state": state},
@@ -421,30 +448,23 @@ class LauncherHostActionPort:
                     ok=False, error="duration must be in (0, 600.0]"
                 )
             cfg_fn = getattr(target, "configure_simulation", None)
-            if callable(cfg_fn):
-                cfg_fn(**dict(params))
-            return HostInvocationResult(
-                ok=True,
-                value={
-                    "configured": True,
-                    "timestep": float(timestep),
-                    "duration": float(duration),
-                },
-            )
+            if not callable(cfg_fn):
+                return _not_implemented(capability_id)
+            cfg_fn(**dict(params))
+            return HostInvocationResult(ok=True, value={"configured": True, **params})
         if capability_id == "host.simulation.run":
             run_fn = getattr(target, "run_simulation", None)
             if not callable(run_fn):
-                return HostInvocationResult(
-                    ok=False, error="host does not expose run_simulation"
-                )
+                return _not_implemented(capability_id)
             result = run_fn(**dict(params))
             return HostInvocationResult(
                 ok=True, value={"status": "completed", "result": result}
             )
         if capability_id == "host.simulation.summarize_metrics":
             sum_fn = getattr(target, "summarize_simulation_metrics", None)
-            metrics = sum_fn() if callable(sum_fn) else {}
-            return HostInvocationResult(ok=True, value={"metrics": metrics})
+            if not callable(sum_fn):
+                return _not_implemented(capability_id)
+            return HostInvocationResult(ok=True, value={"metrics": sum_fn()})
         return HostInvocationResult(
             ok=False, error=f"unknown launcher capability: {capability_id!r}"
         )
@@ -504,21 +524,23 @@ def create_launcher_action_service(
         Mapping[str, Callable[[Mapping[str, Any]], CalculatorRun]] | None
     ) = None,
     profile_path: str | Path | None = None,
-    policy: object | None = None,
-    audit_sink: Callable[[Any], None] | None = None,
 ) -> SidekickActionService:
     """Create the launcher window's Sidekick action service.
-
-    The service always has an access policy and an audit sink (#17305);
-    ``policy`` and ``audit_sink`` replace the defaults.
 
     The subtab namespace is registered only when an embedded host is
     available. Host actions remain available either way so older launcher
     layouts that do not yet construct ``EmbeddedHostWidget`` keep working.
+
+    Postcondition: the service is default-deny (only the allowlists above
+    pass, simulation changes only when confirmed) and appends every call,
+    denied ones included, to a JSONL file in the per-user config directory.
     """
     service = SidekickActionService(
-        policy=policy if policy is not None else default_action_policy(),
-        audit_sink=audit_sink if audit_sink is not None else default_audit_sink(),
+        audit_sink=JsonlActionAudit(path=user_config_dir() / _AUDIT_FILE_NAME),
+        policy=SidekickActionPolicy(
+            allow_write=_ALLOWED_WRITES,
+            allow_destructive=_ALLOWED_WITH_CONFIRMATION,
+        ),
     )
     if embedded_host is not None:
         service.register(

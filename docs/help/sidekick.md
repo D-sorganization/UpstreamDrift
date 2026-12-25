@@ -28,8 +28,9 @@ It is the desktop counterpart to the browser AI Assistant page.
 - Optionally a codebase index, built by `IndexingController` for RAG
   retrieval.
 - Optionally a `sidekick_action_service`: if the launcher host exposes an
-  attribute of that name, the embed adapter passes it to the panel via
-  `set_action_service`, letting the assistant drive host actions.
+  attribute of that name, the embed adapter passes it to a panel that has a
+  `set_action_service` hook. The current `AIAssistantPanel` has none, so
+  the adapter logs a warning and the chat opens without host actions.
 
 ## Outputs
 
@@ -40,8 +41,6 @@ It is the desktop counterpart to the browser AI Assistant page.
   buffer and the launcher will not prompt on close.
 - Exported conversations via `chat_export.py`.
 - A RAG index over the codebase, when indexing is run.
-- Any host-side effect performed through the action service, gated by the
-  active access mode.
 
 ## Method
 
@@ -83,9 +82,13 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
 - It needs a configured provider and, for hosted models, network access
   and valid credentials. Without them the panel opens but cannot reply.
 - Maturity is **beta**.
-- Host actions are only available when the launcher supplies a
-  `sidekick_action_service`; embedded in a host that does not, the
-  assistant is conversation-only.
+- The assistant cannot drive host actions yet: no chat surface calls the
+  launcher's `sidekick_action_service` (#17305).
+- That service is default-deny. It allows tab navigation, opening tiles
+  and read-only queries; simulation configure and run also need
+  `_confirmed=True`, and report "not implemented" when the launcher has no
+  backing for them. Every call is appended to `sidekick_action_audit.jsonl`
+  in the per-user launcher config directory.
 
 ## See Also
 
