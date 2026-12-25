@@ -160,12 +160,13 @@ def test_no_garment_comes_through_the_belt_in_a_swing(name: str) -> None:
 def test_the_belt_alone_changes_no_physics(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bit-identical mass, inertia and rollout with the belt taken off; a skin is
     not a geom, so none of it can touch anything."""
+    belted_xml = _xml(None)  # before the patch, so a cold cache stays belted
     settings = attire.load_attire_settings()
     beltless = dataclasses.replace(settings.attire(settings.default), belt=None)
     settings = dataclasses.replace(settings, attires={settings.default: beltless})
     monkeypatch.setattr(layer.attire, "load_attire_settings", lambda: settings)
     without = mujoco.MjModel.from_xml_string(_export.__wrapped__(None)[0])
-    belted = mujoco.MjModel.from_xml_string(_xml(None))
+    belted = mujoco.MjModel.from_xml_string(belted_xml)
     assert (belted.nskin - without.nskin, belted.ngeom) == (len(BELT), without.ngeom)
     for name in ("body_mass", "body_inertia", "geom_contype", "geom_conaffinity"):
         assert np.array_equal(getattr(belted, name), getattr(without, name)), name
