@@ -28,12 +28,24 @@ def _default_config() -> Path:
     return _repo_root() / ".github" / "actionlint.yaml"
 
 
+DOWNLOAD_SCRIPT_ATTEMPTS = 3
+
+
 def _fetch_download_script() -> bytes:
     """Download the upstream bootstrap script via curl (fixed HTTPS URL only)."""
     result = subprocess.run(
         [
             "curl",
             "-fsSL",
+            "--retry",
+            "5",
+            "--retry-all-errors",
+            "--retry-delay",
+            "2",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "60",
             DOWNLOAD_SCRIPT_URL,
         ],
         check=True,
@@ -121,21 +133,32 @@ def resolve_actionlint_binary(root: Path | None = None) -> Path:
         tmp.write(script_body)
         script_path = Path(tmp.name)
     try:
-        with tempfile.TemporaryDirectory(prefix="actionlint-download-") as dl_dir:
-            dl_root = Path(dl_dir)
-            subprocess.run(
-                ["bash", str(script_path), ACTIONLINT_VERSION],
-                cwd=dl_root,
-                check=True,
-            )
-            downloaded = dl_root / "actionlint"
-            if not _is_usable_binary(downloaded):
-                raise RuntimeError(
-                    "actionlint download completed but binary is missing"
-                )
-            return _publish_to_cache(downloaded, cached)
+        for attempt in range(1, DOWNLOAD_SCRIPT_ATTEMPTS + 1):
+            if _is_usable_binary(cached):
+                return cached
+            try:
+                with tempfile.TemporaryDirectory(
+                    prefix="actionlint-download-"
+                ) as dl_dir:
+                    dl_root = Path(dl_dir)
+                    subprocess.run(
+                        ["bash", str(script_path), ACTIONLINT_VERSION],
+                        cwd=dl_root,
+                        check=True,
+                    )
+                    downloaded = dl_root / "actionlint"
+                    if not _is_usable_binary(downloaded):
+                        raise RuntimeError(
+                            "actionlint download completed but binary is missing"
+                        )
+                    return _publish_to_cache(downloaded, cached)
+            except subprocess.CalledProcessError:
+                if attempt >= DOWNLOAD_SCRIPT_ATTEMPTS:
+                    raise
+                time.sleep(float(attempt))
     finally:
         script_path.unlink(missing_ok=True)
+    raise RuntimeError("actionlint download did not produce a usable binary")
 
 
 def run_actionlint(
