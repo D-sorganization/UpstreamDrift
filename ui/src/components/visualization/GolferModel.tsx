@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { SimulationFrame } from '@/api/client';
+import { Surface } from '@/avatar/Surface';
 import { ClubHead } from './ClubHead';
 import { HeadModel } from './HeadModel';
 import { BallModel } from './BallModel';
@@ -81,6 +82,11 @@ export function GolferModel({
 
   const getMaterial = (bodyName: string, defaultColor: string) => {
     const isSelected = selectedBodyName === bodyName;
+    if (!isSelected) {
+      if (bodyName === 'club_head') return <Surface kind="titanium" />;
+      if (bodyName === 'club_shaft') return <Surface kind="carbon" />;
+      return <Surface kind={bodyName.endsWith('_leg') ? 'trousers' : 'polo'} />;
+    }
     return (
       <meshStandardMaterial
         color={isSelected ? '#ffcc00' : defaultColor}

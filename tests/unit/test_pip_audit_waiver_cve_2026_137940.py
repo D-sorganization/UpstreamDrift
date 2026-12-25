@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -121,3 +121,51 @@ def test_cli_emits_the_ignore_flag_only_while_the_waiver_is_live(
 
     assert run("2099-01-01") == (0, f"--ignore-vuln\n{VULN}\n")
     assert run("2020-01-01") == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (EXPIRY.isoformat(), (0, f"--ignore-vuln\n{VULN}\n")),
+        ("2027-01-05", (1, "")),
+    ],
+)
+def test_committed_manifest_flag_disappears_once_lapsed(
+    today, expected, monkeypatch, capsys
+) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check", "--waiver-file", str(MANIFEST), "--today", today],
+    )
+
+    assert (module.main(), capsys.readouterr().out) == expected
+
+
+@pytest.mark.parametrize("today", ["20270105", "2027-02-30", "tomorrow"])
+def test_cli_rejects_a_malformed_evaluation_date(today, monkeypatch) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    monkeypatch.setattr(sys, "argv", ["check", "--today", today])
+
+    with pytest.raises(SystemExit) as excinfo:
+        module.parse_args()
+
+    assert excinfo.value.code == 2
+
+
+def test_default_evaluation_date_is_utc_not_host_local(tmp_path, monkeypatch) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    waivers = module.load_waivers(
+        _write_manifest(tmp_path / "waivers.json", EXPIRY.isoformat())
+    )
+
+    class _UtcClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is timezone.utc
+            return cls(2027, 1, 5, 0, 30, tzinfo=tz)
+
+    monkeypatch.setattr(module, "datetime", _UtcClock)
+
+    assert module.find_expired_waivers(waivers) == waivers

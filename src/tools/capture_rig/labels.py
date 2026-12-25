@@ -34,13 +34,23 @@ class ElidedLabel(QLabel):
         """
         self.full_text = text
         self.setToolTip(text)
+        self.updateGeometry()
         self._elide()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        """Room for the whole text, so a label that shrank can grow back."""
+        width = QFontMetrics(self.font()).horizontalAdvance(self.full_text)
+        margins = self.contentsMargins()
+        return QSize(
+            width + margins.left() + margins.right() + 1, super().sizeHint().height()
+        )
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API)
         """Zero width: a floor must come from controls, never from prose."""
         return QSize(0, super().minimumSizeHint().height())
 
     def resizeEvent(self, a0: QResizeEvent | None) -> None:  # noqa: N802 (Qt API)
+        """Fit the text to the new width."""
         super().resizeEvent(a0)
         self._elide()
 

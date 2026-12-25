@@ -275,9 +275,7 @@ def solve_impact_trajectory(
     best_p = _shrink_to_trust_region(run, trust_region, best_p)
 
     out = run(best_p)
-    util = np.max(
-        np.stack([envelope.utilisation(row) for row in out.torque_nm]), axis=0
-    )
+    util = envelope.peak_utilisation(out.torque_nm)
     binding = tuple(
         name
         for name, u in zip(envelope.names, util, strict=True)

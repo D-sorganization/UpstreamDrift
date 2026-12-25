@@ -81,11 +81,15 @@ class GatedTriangulation:
         joints: Triangulated joints of the take.
         reports: One confidence-gate report per frame.
         acquisition: The verified receipt that binds the capture to its rig.
+        detector_tag: Screened detector identifier declared on the take gate.
+        coordinate_frame: World coordinate frame declared on the take gate.
     """
 
     joints: DerivedJoints
     reports: tuple[TriangulationConfidenceReport, ...]
     acquisition: AcquisitionReceipt
+    detector_tag: str = ""
+    coordinate_frame: str = ""
 
     @property
     def provenance_badge(self) -> str:
@@ -223,4 +227,6 @@ def triangulate_gated_multiview(
         replace(joints, publication_eligible=eligible, detections_sha256=take_sha256),
         reports,
         gate.acquisition,
+        detector_tag=gate.detector_tag,
+        coordinate_frame=gate.coordinate_frame,
     )

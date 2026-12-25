@@ -8,7 +8,10 @@ to one event (RM#1989).
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -81,3 +84,61 @@ def test_does_not_use_pull_request_target() -> None:
     on = data.get("on", data.get(True))
     if isinstance(on, (dict, list)):
         assert "pull_request_target" not in on
+
+
+def _run_rule2(title: str, changed: list[str]) -> subprocess.CompletedProcess[str]:
+    """Execute the workflow's own Rule 2 shell with ``fail`` stubbed out."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is required to execute the Rule 2 shell")
+    run = _checks_step()["run"]
+    rule2 = run.split("# -------- Rule 2", 1)[1].split("# -------- Rule 3", 1)[0]
+    script = (
+        'set -euo pipefail\nfail() { echo "RULE $1: $2"; exit 1; }\n'
+        f"# -------- Rule 2{rule2}"
+    )
+    return subprocess.run(
+        [bash, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "PR_TITLE": title,
+            "CHANGED_FILES": "\n".join(changed),
+            "NUM_CHANGED": str(len(changed)),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ui/src/App.tsx",
+        "ui/src-tauri/src/main.rs",
+        "src/a.py",
+        "rust_core/lib.rs",
+        "api/main.py",
+    ],
+)
+def test_rule2_counts_implementation_roots(path: str) -> None:
+    result = _run_rule2("feat(ui): add viewer", [path])
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/ui/guide.md",
+        "tests/ui/test_a.py",
+        "uikit/a",
+        "ui/README.md",
+        "ui/assets/README.md",
+        "ui/package-lock.json",
+    ],
+)
+def test_rule2_still_rejects_feature_claim_without_implementation(path: str) -> None:
+    result = _run_rule2("feat(ui): add viewer", [path])
+    assert result.returncode == 1
+    assert "RULE 2" in result.stdout
+    assert "`ui/src/`" in result.stdout

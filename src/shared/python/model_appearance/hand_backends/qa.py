@@ -61,11 +61,36 @@ def _grip_radius_m(
     return np.asarray(result.grip_radius_m + result.grip_taper * z_m, dtype=float)
 
 
+def _grip_gap_m(
+    result: HandVisualResult, points: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Signed distance from ``points`` to the grip the result was solved on.
+
+    With a carried profile this is the solver's own butt-capped obstacle
+    (#15185), so the measures see the same surface the hand was posed
+    against; below the cap edge it agrees with the cylinder there. Without
+    one it is the taper cylinder's radial gap, unchanged.
+    """
+    if result.grip_profile is not None:
+        from src.shared.python.model_appearance.hand_backends.posing import (
+            tapered_grip_obstacle,
+        )
+
+        below_butt_m = result.grip_below_butt_m
+        if below_butt_m is None:  # the type pairs them; fail closed anyway
+            raise ValueError("grip profile without its station")
+        return tapered_grip_obstacle(
+            result.grip_profile, result.grip_radius_m, below_butt_m
+        )(points)
+    return np.hypot(points[:, 0], points[:, 1]) - _grip_radius_m(result, points[:, 2])
+
+
 def grip_contact_area_m2(
     result: HandVisualResult, within_m: float, max_inside_m: float | None = None
 ) -> float:
     """Skin area lying on the grip: triangles with every corner no farther
-    than ``within_m`` from the grip cylinder about ``z``.
+    than ``within_m`` from the grip the result was solved on — the butt-capped
+    profile when it carries one (#15185), else the taper cylinder about ``z``.
 
     With ``max_inside_m`` a corner deeper than that inside the grip does not
     count either, so skin passing into the grip is not taken for contact
@@ -76,7 +101,7 @@ def grip_contact_area_m2(
     if max_inside_m is not None and not max_inside_m >= 0.0:
         raise ValueError(f"max_inside_m must be non-negative, got {max_inside_m}")
     v, f = result.mesh.vertices, result.mesh.faces
-    gap = np.hypot(v[:, 0], v[:, 1]) - _grip_radius_m(result, v[:, 2])
+    gap = _grip_gap_m(result, v)
     on = gap <= within_m
     if max_inside_m is not None:
         on &= gap >= -max_inside_m
@@ -102,8 +127,8 @@ def _facing_grip_skin(
     result: HandVisualResult, bones: tuple[str, ...], min_facing: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Skin of ``bones`` whose normal has at least ``min_facing`` of its length
-    toward the grip axis, and each such vertex's radial gap to the grip.
-    Raises ``ValueError`` if no skin faces the grip."""
+    toward the grip axis, and each such vertex's signed gap to the grip the
+    result was solved on. Raises ``ValueError`` if no skin faces the grip."""
     if result.grip_radius_m is None or result.vertex_normals is None:
         raise ValueError("result carries no grip radius or no vertex normals")
     asset, _, _ = _audit_parts(result)
@@ -114,7 +139,7 @@ def _facing_grip_skin(
     facing = inward >= min_facing
     if not facing.any():
         raise ValueError(f"no skin of {bones} faces the grip")
-    return v[facing], (rho - _grip_radius_m(result, v[:, 2]))[facing]
+    return v[facing], _grip_gap_m(result, v)[facing]
 
 
 def open_space_gaps_m(
@@ -129,14 +154,14 @@ def open_space_gaps_m(
 
     The skin is that of ``bones`` whose normal has at least ``min_facing`` of
     its length toward the grip axis. Each vertex reports the lesser of its
-    radial gap to the grip and its signed distance to ``other``'s skin
-    (negative: inside). A hand closed and compressed on the grip and the other
-    hand reports gaps near zero; open space under the palm shows as long gaps.
-    Both results share one frame (a pair).
+    signed gap to the grip the hand was solved on and its signed distance to
+    ``other``'s skin (negative: inside). A hand closed and compressed on the
+    grip and the other hand reports gaps near zero; open space under the palm
+    shows as long gaps. Both results share one frame (a pair).
 
     Preconditions: ``bones`` not empty, ``min_facing`` in ``(0, 1)``.
-    Postcondition: no gap is longer than the vertex's radial gap to the grip,
-    so moving ``other`` away can only lengthen gaps, up to that gap.
+    Postcondition: no gap is longer than the vertex's gap to the grip, so
+    moving ``other`` away can only lengthen gaps, up to that gap.
     """
     if not bones:
         raise ValueError("bones must name at least one bone")
@@ -234,8 +259,9 @@ def hand_to_finger_gaps_m(
 
 
 def segment_grip_gap_m(result: HandVisualResult, bone: str) -> float:
-    """Least distance from the skin of ``bone`` to the grip itself (radial,
-    against the taper); negative when that skin is inside the grip.
+    """Least signed distance from the skin of ``bone`` to the grip the result
+    was solved on — the butt-capped profile when it carries one (#15185),
+    else the taper cylinder; negative when that skin is inside the grip.
 
     Precondition: the result carries a grip radius and ``bone`` owns skin.
     """
@@ -246,8 +272,7 @@ def segment_grip_gap_m(result: HandVisualResult, bone: str) -> float:
     if len(ids) == 0:
         raise ValueError(f"no skin follows {bone!r}")
     skin = result.mesh.vertices[ids]
-    radius = _grip_radius_m(result, skin[:, 2])
-    return float(np.min(np.hypot(skin[:, 0], skin[:, 1]) - radius))
+    return float(np.min(_grip_gap_m(result, skin)))
 
 
 def min_bone_grip_clearance_m(result: HandVisualResult, samples: int = 5) -> float:
@@ -267,7 +292,7 @@ def min_bone_grip_clearance_m(result: HandVisualResult, samples: int = 5) -> flo
         rest = (1.0 - t) * asset.bone_heads[i] + t * asset.bone_tails[i]
         posed = rest @ transforms[i][:3, :3].T + transforms[i][:3, 3]
         club = posed @ frame[:3, :3].T + frame[:3, 3]
-        gap = np.hypot(club[:, 0], club[:, 1]) - _grip_radius_m(result, club[:, 2])
+        gap = _grip_gap_m(result, club)
         least = min(least, float(gap.min()))
     return float(least)
 
@@ -599,3 +624,13 @@ def forearm_spread_deg(first: HandVisualResult, second: HandVisualResult) -> flo
 
     cosine = float(np.clip(proximal(first) @ proximal(second), -1.0, 1.0))
     return float(np.degrees(np.arccos(cosine)))
+
+
+def thumb_azimuth_deg(result: HandVisualResult) -> float:
+    """Where the posed thumb's pad lies round the shaft (#15278): degrees from
+    the top of the grip, positive away from a right-handed golfer's target."""
+    asset, transforms, frame = _audit_parts(result)
+    i = asset.bone_index("thumb_dist")
+    middle = 0.5 * (asset.bone_heads[i] + asset.bone_tails[i])
+    pad = frame @ transforms[i] @ np.append(middle, 1.0)
+    return float(np.degrees(np.arctan2(pad[1], pad[0])))

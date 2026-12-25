@@ -146,6 +146,25 @@ Targets of a hand live in `skinned_targets.py`.
   (#15278) it is 18 mm with `max_shift_m` 6 mm and `pair.palm_fold.offset_m`
   2 mm, which keeps both limits: trail open space median 8.73 to 8.06 mm. The
   evidence has a fifth view, `golfer` (`evidence_settings.json`).
+  The non-default `covered_square` seat was fitted with the earlier closing
+  (13, 8 and 8 mm); with the new one its lead thumb crown gap measured 6.4 mm
+  against `max_thumb_channel_gap_m` 2.5 mm. It therefore names its own
+  closing (`owner_trail_seats.covered_square.palm_closing`, #17112), built by
+  `seat_settings`; the default seat and its pair are unchanged.
+- Left-handed mirror (#17112). The skin distance of a sampled skin
+  (`_SkinDistance`) is never smaller in size than the sideways offset from its
+  nearest vertex and takes its sign from the height above that vertex's
+  tangent plane, so it jumps by twice the offset across the plane. Skin that
+  `press_flat` has laid on the plane has a round-off height of either sign.
+  `press_and_relax` used to lift all skin once more after relaxing folds; with
+  the 2026-12-21 closing one trail palm vertex on the lead thumb (vertex 1632,
+  sideways offset 0.149 mm) read +1.04e-18 m in the right-handed build and
+  -1.90e-19 m in the left-handed one, so only the left was lifted 0.149 mm and
+  `yield_to_points` spread that to ten vertices. The second lift now applies
+  only to vertices the fold relaxation moved, as the function's contract
+  says. Measured after the change: left against mirrored right 0.0 m (lead)
+  and 2.3e-16 m (trail); right-handed skin moved at most 9.7e-17 m. The jump
+  itself remains for the other callers of the skin distance.
 - A tighter grip with the fingertips under the lead thumb's pad is open.
   `squeeze.finger_depth_m` is not the lever: 3 mm moves the ring fingertip
   away, 3.3 mm puts skin 4 mm inside the grip, 4 mm puts finger bone inside
@@ -165,6 +184,37 @@ Targets of a hand live in `skinned_targets.py`.
   failure tied to #15181.
 - Do not wait on a background test run with `pgrep -f` of a pattern that is
   also in the waiting command: it matches itself and never returns.
+
+## Trail Hand Before and After Stills (#15278)
+
+`evidence/trail_hand/render_trail_hand_stills.py` draws the owner's pair before
+#15278 (left) and as shipped (right), face-on, down-the-line and top-down, and
+writes the measures of both to `evidence/trail_hand/trail_hand_stills.json`.
+Settings: `scripts/config/trail_hand_stills.json`. "Before" is today's code
+with the settings #15278 changed put back, not a checkout of the old code.
+
+- Thumb angle: `qa.thumb_azimuth_deg`, read from the posed thumb pad.
+- Open space: `qa.open_space_gaps_m`, as in `hand_visual_quality.json`.
+- Limitations: appearance only, and the shaft lie in the views is a drawing
+  choice. `test_trail_hand_stills_15278.py` fails when the shipped hand
+  drifts from the recorded one; draw the stills again then.
+
+| Measure | Before | Shipped |
+| --- | --- | --- |
+| Trail thumb to the target side | 19.6 degrees | 37.4 degrees |
+| Open space, median | 7.57 mm | 8.06 mm |
+| Open space, share over 5 mm | 0.624 | 0.631 |
+| Hand inside hand | 0.00 mm | 0.00 mm |
+
+**The open space is not better than before #15278.** The 8.73 to 8.06 mm gain
+above is measured with the trigger forefinger already on. That finger
+(owner's choice) stands off the grip: with it closed the shipped hand
+measures 7.64 mm. Tried 2026-12-23, one at a time on the shipped hand, none
+of which recovers it: trigger spread 15 or 22 degrees (8.04), `palm_fold`
+`blend_m` 8 mm (8.06), `press_m` 1 mm (8.04) and `below_thumb_m` 9 mm (8.12),
+`palm_pad.reach_m` 22 mm (8.03, but lead skin travel 8.06 mm is over the 8 mm
+limit), `squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm
+(8.40).
 
 ## Knuckle Sideways Range (#15278)
 

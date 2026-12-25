@@ -9,7 +9,7 @@
  */
 
 import { Suspense } from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { RoutedContent } from '../App';
@@ -68,6 +68,9 @@ describe('ORG-04: Launcher Reachability Acceptance Tests', () => {
         window.localStorage.removeItem(LAUNCHER_WINDOW_REGISTRY_KEY);
         delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
 
     // =========================================================================
     // RED Acceptance Case 1: /tools/movement-optimizer rejected when no page exists
@@ -108,6 +111,8 @@ describe('ORG-04: Launcher Reachability Acceptance Tests', () => {
         });
 
         it('navigating router to /tools/movement-optimizer renders 404 NotFoundPage', async () => {
+            // No tool contract is served under this id.
+            vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }));
             render(
                 <MemoryRouter initialEntries={['/tools/movement-optimizer']}>
                     <Suspense fallback={<div>Loading...</div>}>

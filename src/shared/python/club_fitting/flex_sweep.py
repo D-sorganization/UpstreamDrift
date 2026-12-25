@@ -5,6 +5,19 @@ rows show what the bend does to the head for that fixed motion. The golfer does
 not adapt (no re-timed release, no speed-potential change), so this is a
 groundwork answer to "same hands, softer or stiffer shaft", not a model of how
 fast a given player would swing each shaft.
+
+START STATE (#17197): each run starts at the quasi-static bend of its own grip
+motion, ``lead_in_s`` before impact, together with that bend's own rate. Before
+#17197 it started at rest, so the moving bend excited a free vibration whose
+phase at impact depended on ``lead_in_s``; on the reference arc the club-speed
+change for a stiffness scale of 1.0 to 0.8 read -0.127 to +0.025 m/s across
+lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
+removes that excitation but not all of it: the static bend also accelerates, so
+a residual of about 0.03 m/s and one sign remains over the same sweep. A
+stiffness comparison from this study therefore carries a lead-in allowance of
+that size, and a longer lead-in from a quiet pose is the way to shrink it. The
+calculation-level reference is
+`docs/research/grip_driven_shaft_start_state/grip_driven_shaft_start_state.md`.
 """
 
 from __future__ import annotations
@@ -75,7 +88,24 @@ DISCLOSURES: dict[str, str] = {
         "phase-shift the transient deflection until the bend is fitted to the "
         "shaft markers (C9)."
     ),
+    "start_state_lead_in_sensitivity": (
+        "Each run starts at the quasi-static bend of its own grip motion and "
+        "at that bend's own rate (#17197). The bend also accelerates, so the "
+        "start transient is reduced rather than removed: on the reference arc "
+        "a stiffness comparison keeps a residual lead-in dependence of about "
+        "0.03 m/s, one sign, for lead-in times from 0.20 s to 0.45 s. Read a "
+        "club-speed difference between shafts as carrying that allowance."
+    ),
 }
+_EI_DISCLOSURE = (
+    "EI profile provenance is '{provenance}': the chain stiffness is calibrated "
+    "from the flex frequency rating, not measured on a bend bench."
+)
+
+
+def ei_disclosure(provenance: str) -> str:
+    """The EI-profile limit stated beside a result with ``provenance``."""
+    return _EI_DISCLOSURE.format(provenance=provenance)
 
 
 @dataclass(frozen=True)
@@ -88,7 +118,8 @@ class FlexRow:
     window after it is not physical. ``bend`` is the lead and droop up to
     impact (for the shaft report), ``flight`` the ball flight and ``shape``
     the shaft centreline at impact (both for the flex comparison); none is
-    part of :meth:`record`.
+    part of :meth:`record`. ``max_grip_deviation_m`` is the run's (see
+    :class:`ShaftRun`), the evidence the disclosure gate checks.
     """
 
     flex: str
@@ -106,6 +137,7 @@ class FlexRow:
     shape: ShaftShape | None = field(default=None, compare=False, repr=False)
     ei_profile_provenance: str = EI_PROVENANCE_DEFAULT
     stiffness_scale: float = 1.0
+    max_grip_deviation_m: float | None = None
 
     @property
     def label(self) -> str:
@@ -152,6 +184,7 @@ def _row(
         None if head is None else shaft_shape_from_run(run, head, impact_s),
         ei_profile_provenance,
         stiffness_scale,
+        run.max_grip_deviation_m,
     )
 
 

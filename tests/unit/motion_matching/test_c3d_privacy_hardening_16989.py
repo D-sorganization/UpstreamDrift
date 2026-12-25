@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,11 @@ from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 from src.shared.python.motion_matching import c3d_privacy_metadata_schema as mod
 
 pytestmark = pytest.mark.unit
+
+PRIVACY_TEST_MODULES: tuple[str, ...] = (
+    "test_c3d_privacy_metadata_schema_15786.py",
+    "test_c3d_privacy_hardening_16989.py",
+)
 
 DE_LEVA_ROWS: dict[str, str] = {
     "head": "head_vert_midg",
@@ -153,3 +160,137 @@ def test_export_detects_a_record_tampered_after_sealing() -> None:
     object.__setattr__(record, "height_m", 1.9)
     with pytest.raises(mod.C3DMetadataContractError, match="digest mismatch"):
         record.to_canonical_json()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("metadata_sha256", b"0" * 64),
+        ("metadata_sha256", 123),
+        ("metadata_sha256", None),
+        ("height_m", float("nan")),
+        ("height_m", float("inf")),
+        ("height_m", object()),
+        ("marker_labels", (["LASI"],)),
+    ),
+)
+def test_export_fails_closed_on_forged_wrong_typed_fields(
+    field: str, value: object
+) -> None:
+    """Forged records recompute the seal; wrong types stay contract errors."""
+    record = _sanitize()
+    object.__setattr__(record, field, value)
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("height_m", "1.80"),
+        ("height_m", True),
+        ("height_m", None),
+        ("height_m", 99.0),
+        ("frame_id", None),
+        ("subject_hash", "John Smith"),
+        ("trial_tag", "John Smith"),
+        ("marker_labels", (["LASI"],)),
+    ),
+)
+def test_export_revalidates_a_resealed_forged_record(field: str, value: object) -> None:
+    """The seal is unkeyed, so export must not trust a recomputed digest."""
+    record = _sanitize()
+    object.__setattr__(record, field, value)
+    object.__setattr__(record, "metadata_sha256", record._compute_digest())
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+
+
+@pytest.mark.parametrize("claim", ("\u00e9" * 64, "0" * 63, "A" * 64))
+def test_malformed_digest_claim_is_a_contract_error(claim: str) -> None:
+    record = _sanitize()
+    object.__setattr__(record, "metadata_sha256", claim)
+    with pytest.raises(mod.C3DMetadataContractError):
+        record.to_canonical_json()
+    with pytest.raises(mod.C3DMetadataContractError):
+        replace(record)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("trial_id", 123),
+        ("trial_id", True),
+        ("trial_id", b"64_07"),
+        ("trial_id", ["64_07"]),
+        ("trial_id", float("nan")),
+        ("trial_id", float("inf")),
+        ("trial_tag", 123),
+        ("trial_tag", False),
+        ("trial_tag", b"trial_12345678"),
+        ("trial_tag", ["trial_12345678"]),
+        ("trial_tag", object()),
+    ),
+)
+def test_non_string_trial_identifiers_are_type_errors(
+    field: str, value: object
+) -> None:
+    """#16989 item 6 residual: the CMU cohort rejects wrong trial types by
+    membership, but the tour/private cohorts silently ``str()``-coerced them
+    (``123``, ``True``, ``b"64_07"``, NaN all minted opaque tags). The
+    conflict check also compared ``str()`` forms, so ``123`` vs ``"123"``
+    counted as agreeing. Both identifiers are strings or ``None``."""
+    overrides: dict[str, object] = {
+        "capture_cohort": "tour_baseline_capture_a_driver",
+        "trial_id": "swing-1",
+    }
+    overrides[field] = value
+    with pytest.raises(mod.C3DMetadataTypeError, match=field):
+        _sanitize(**overrides)
+
+
+def test_trial_conflict_is_not_masked_by_str_coercion() -> None:
+    with pytest.raises(mod.C3DMetadataTypeError, match="trial_id"):
+        _sanitize(
+            capture_cohort="tour_baseline_capture_a_driver",
+            trial_id=123,
+            trial_tag="123",
+        )
+
+
+def test_agreeing_string_trial_identifiers_still_agree_after_stripping() -> None:
+    record = _sanitize(
+        capture_cohort="tour_baseline_capture_a_driver",
+        trial_id=" swing-1 ",
+        trial_tag="swing-1",
+    )
+    if not record.trial_tag.startswith("trial_"):
+        raise AssertionError(f"tour trial was not made opaque: {record.trial_tag!r}")
+
+
+def test_privacy_test_modules_carry_no_bare_asserts() -> None:
+    """#16989 item 9 residual: bare asserts vanish under ``python -O``.
+
+    The schema keeps every source-module guard as an explicit ``if ...: raise``
+    and the module itself is audited by
+    ``test_module_contains_zero_bare_asserts_or_prints``; the same ``-O``
+    invariant must hold for the tests that certify it, otherwise a green
+    optimized run can hide a vacated check. The verdict is recomputed from the
+    AST of both privacy test modules (including this file), so a bare assert
+    reintroduced anywhere in the pair reddens this test at its exact line.
+    """
+    here = Path(__file__).resolve().parent
+    violations: list[str] = []
+    for module_name in PRIVACY_TEST_MODULES:
+        source = (here / module_name).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        violations.extend(
+            f"{module_name}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assert)
+        )
+    if violations:
+        raise AssertionError(
+            "bare asserts prove nothing under python -O; use explicit raises: "
+            + ", ".join(violations)
+        )

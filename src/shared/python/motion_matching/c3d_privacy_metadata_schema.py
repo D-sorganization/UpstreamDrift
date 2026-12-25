@@ -58,6 +58,7 @@ _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})\Z")
 # Marker names are short identifiers; free text, encodings and separators are
 # rejected so no subject name can ride into the canonical JSON.
 _MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}\Z")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _SUBJECT_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
 _FORBIDDEN_MARKER_TOKENS = (
     "@",
@@ -442,6 +443,11 @@ def _text_field(value: object, field: str) -> str:
     return value
 
 
+def _digest_matches(claim: str, digest: str) -> bool:
+    """Compare seals; ``compare_digest`` raises on non-ASCII, so check form."""
+    return _DIGEST_RE.match(claim) is not None and hmac.compare_digest(claim, digest)
+
+
 def _check_trusted_marker_vocabulary(labels: object, boundary: str) -> tuple[str, ...]:
     """Refuse any label no approved capture profile defines (#15786).
 
@@ -457,6 +463,10 @@ def _check_trusted_marker_vocabulary(labels: object, boundary: str) -> tuple[str
             f"{boundary} refuses a record without capture-profile markers"
         )
     for label in labels:
+        if not isinstance(label, str):
+            raise C3DMetadataTypeError(
+                f"{boundary} needs cleaned marker labels as strings", label
+            )
         if label not in TRUSTED_CAPTURE_MARKERS:
             raise MarkerSchemaError(
                 f"{boundary} refused a marker outside the trusted capture-profile "
@@ -885,7 +895,7 @@ class SanitizedC3DMetadataV1:
         digest = self._compute_digest()
         digest_claim = _text_field(self.metadata_sha256, "metadata_sha256")
         if digest_claim:
-            if not hmac.compare_digest(digest_claim, digest):
+            if not _digest_matches(digest_claim, digest):
                 raise C3DMetadataContractError(
                     "metadata_sha256 digest mismatch (forged record?)"
                 )
@@ -918,15 +928,24 @@ class SanitizedC3DMetadataV1:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def to_canonical_json(self) -> str:
-        """Recompute and verify the digest seal before serializing (POST-01)."""
-        if not hmac.compare_digest(self.metadata_sha256 or "", self._compute_digest()):
+        """Verify the seal and re-validate every field before serializing (POST-01)."""
+        claim = _text_field(self.metadata_sha256, "metadata_sha256")
+        digest: str | None = None
+        try:
+            digest = self._compute_digest()
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            digest = None
+        if digest is None or not _digest_matches(claim, digest):
             raise C3DMetadataContractError(
                 "metadata_sha256 digest mismatch (forged record?)"
             )
         # Second gate on purpose: a record sealed under an older vocabulary
         # revision still has to earn its way out of the process.
         _check_trusted_marker_vocabulary(self.marker_labels, "canonical export")
-        payload = {**self._canonical_payload(), "metadata_sha256": self.metadata_sha256}
+        # The seal is unkeyed and can be recomputed by a forger: rerun the
+        # construction-time checks and serialize only the validated copy.
+        checked = replace(self)
+        payload = {**checked._canonical_payload(), "metadata_sha256": claim}
         text = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
@@ -1045,6 +1064,26 @@ def sanitize_and_normalize_c3d_metadata(
     return _sanitize_request(_resolve_request(request, overrides))
 
 
+def _trial_identifier(trial_id: object, trial_tag: object) -> str | None:
+    """Return the trial identifier, preferring ``trial_tag`` over ``trial_id``.
+
+    Raise unless each is a string or ``None`` and, when both are given, they agree.
+    """
+    if trial_id is not None and not isinstance(trial_id, str):
+        raise C3DMetadataTypeError("trial_id must be a string or None", trial_id)
+    if trial_tag is not None and not isinstance(trial_tag, str):
+        raise C3DMetadataTypeError("trial_tag must be a string or None", trial_tag)
+    if (
+        trial_tag is not None
+        and trial_id is not None
+        and trial_tag.strip() != trial_id.strip()
+    ):
+        raise C3DMetadataContractError(
+            "trial_tag and trial_id disagree", (trial_tag, trial_id)
+        )
+    return trial_tag if trial_tag is not None else trial_id
+
+
 def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
     """Validate one resolved request and build the sealed record."""
     raw_subject_token = request.raw_subject_token
@@ -1078,14 +1117,7 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             f"raw_subject_token must be at most {_MAX_SUBJECT_TOKEN_LEN} characters",
             len(raw_subject_token),
         )
-    if (
-        trial_tag is not None
-        and trial_id is not None
-        and str(trial_tag).strip() != str(trial_id).strip()
-    ):
-        raise C3DMetadataContractError(
-            "trial_tag and trial_id disagree", (trial_tag, trial_id)
-        )
+    raw_trial = _trial_identifier(trial_id, trial_tag)
     cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
     baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
     _check_cohort_baseline(cohort, baseline_key)
@@ -1109,7 +1141,6 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             hashlib.sha256,
         ).hexdigest()
     )
-    raw_trial = trial_tag if trial_tag is not None else trial_id
     if cohort == "cmu_subject_64":
         if raw_trial not in CMU_SUBJECT_64_TRIAL_IDS:
             raise C3DMetadataContractError(

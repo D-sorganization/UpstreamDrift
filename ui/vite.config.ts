@@ -28,8 +28,14 @@ export default defineConfig({
     open: false,
     // The club-head STLs and provenance live in the repo-level `assets/`
     // directory shared with the desktop adapter (issue #11717). Allow only
-    // that directory besides the UI root, not the whole repository.
-    fs: { allow: [path.resolve(__dirname), path.resolve(__dirname, '../assets')] },
+    // the asset directory and the one manifest-pinned driver outside it.
+    fs: {
+      allow: [
+        path.resolve(__dirname),
+        path.resolve(__dirname, '../assets'),
+        path.resolve(__dirname, '../src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/models/gs3dx_driver_head.stl'),
+      ],
+    },
     // Proxy API requests to the local Python API during development.
     // Override the port with VITE_API_PORT when running the API elsewhere.
     proxy: buildDevProxy(API_PORT),

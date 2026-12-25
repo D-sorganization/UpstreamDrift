@@ -10,6 +10,19 @@ from src.shared.python.config.environment import get_env_bool, is_auth_disabled
 _LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+def is_loopback_bind_host(host: str) -> bool:
+    """Return True when ``host`` keeps the process on the local machine.
+
+    Whitespace and letter case are insignificant.
+
+    Raises:
+        TypeError: ``host`` is not a string.
+    """
+    if not isinstance(host, str):
+        raise TypeError("host must be a string bind address")
+    return host.strip().lower() in _LOOPBACK_BIND_HOSTS
+
+
 # Check deployment mode
 def is_local_mode() -> bool:
     """Check if running in local mode (no auth required)."""

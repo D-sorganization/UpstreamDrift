@@ -41,7 +41,6 @@ from typing import Any
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QResizeEvent, QShowEvent
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -91,7 +90,9 @@ from .panes import LOG_KEY, TileParts, build_host
 from .responsive import LayoutMode, apply_responsive_mode, resolve_layout_mode
 from .match_panel import MatchPanel, fit_model_args, reconstruct_args
 from .playback import PlaybackPanel as PlaybackPanel  # re-export (moved, #9816)
-from .preview import PreviewPanel
+from .preview import CameraState, PreviewPanel
+from .narrow_form import narrow_form
+from .wrap_button import WrapCheckBox
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
@@ -158,7 +159,7 @@ class CapturePanel(QGroupBox):
         self.gain_edit.setPlaceholderText("camera default")
         self.auto_exposure_combo = QComboBox()
         self.auto_exposure_combo.addItems(AUTO_EXPOSURE_CHOICES)
-        self.dry_run_check = QCheckBox("dry run (write the bundle, record nothing)")
+        self.dry_run_check = WrapCheckBox("dry run (record nothing)")
         self.pending_import: list[tuple[str, Path]] = []
         form = QFormLayout(self)
         form.addRow(
@@ -173,6 +174,7 @@ class CapturePanel(QGroupBox):
         )
         advanced_labels.add_capture_rows(form, self)
         form.addRow(self.dry_run_check)
+        narrow_form(form)
 
     def _pick_plan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Rig plan", "", "Plan (*.json)")
@@ -242,7 +244,7 @@ class ProcessPanel(QGroupBox):
                 )
         self.settings = EstimatorSettings()
         self.estimator_combo.currentIndexChanged.connect(self._on_estimator)
-        self.separate_set_check = QCheckBox("write to observations_<estimator>")
+        self.separate_set_check = WrapCheckBox("keep each estimator's joints")
         self.max_frames_spin = QSpinBox()
         self.max_frames_spin.setRange(0, 1_000_000)
         self.max_frames_spin.setSpecialValueText("all")
@@ -290,7 +292,7 @@ class ProcessPanel(QGroupBox):
             self.model_combo.setItemData(
                 self.model_combo.count() - 1, description, Qt.ItemDataRole.ToolTipRole
             )
-        self.fit_lengths_check = QCheckBox("learn the model's segment lengths")
+        self.fit_lengths_check = WrapCheckBox("learn segment lengths")
         self.body_mass_spin = QDoubleSpinBox()
         self.body_mass_spin.setRange(20.0, 250.0)
         self.body_mass_spin.setValue(80.0)
@@ -301,6 +303,7 @@ class ProcessPanel(QGroupBox):
         form.addRow("Compare with session", self.other_session_edit)
         form.addRow("Compare view", self.other_view_edit)
         form.addRow("Align on", self.align_combo)
+        narrow_form(form)
         self._on_estimator(self.estimator_combo.currentIndex())
 
     def _on_estimator(self, _index: int) -> None:
@@ -494,6 +497,7 @@ class CaptureRigWidget(QWidget):
         self.match = MatchPanel()
         self.preview = PreviewPanel()
         self.preview.state_changed.connect(self._on_preview_state)
+        self.preview.cameras_changed.connect(self._show_live_cameras)
         self._resume_preview = False
         self.record_bar = RecordBar()
         self.record_bar.start_requested.connect(self.start_take)
@@ -639,6 +643,7 @@ class CaptureRigWidget(QWidget):
         layout.addWidget(self.header)
         self.mode_shell = ModeShell(self, advanced=(self.journey, self.panes))
         self.simple.connect_take(self.simple_take.start, self.stop_take)
+        self.mode_shell.show_in_advanced(self.layout_bar)
         layout.addWidget(self.mode_shell, 1)
 
     @property
@@ -866,12 +871,12 @@ class CaptureRigWidget(QWidget):
         )
 
     def export_layout_name(self) -> str:
-        """The layout the composite export uses: the live pane's choice.
+        """The layout the composite export uses: the one the live pane shows.
 
         An unsaved edit has no name the CLI could resolve, so the default
         stands in until the operator saves the layout (#9813).
         """
-        name = self.preview.layout_name()
+        name = self.preview.shown_layout_name()
         editable = name and name != multiview.EDITED
         return name if editable else DEFAULT_EXPORT_LAYOUT
 
@@ -999,8 +1004,12 @@ class CaptureRigWidget(QWidget):
 
     def _on_preview_state(self, active: bool) -> None:
         self.buttons["preview"].setText("Stop preview" if active else "Preview cameras")
-        bound = len(self.preview.camera_ids()) if active else 0
-        self.status_strip.set_cameras(bound)
+        self._show_live_cameras()
+
+    def _show_live_cameras(self) -> None:
+        """Header count and status line, from what the cameras are doing now."""
+        states = self.preview.camera_states().values() if self.preview.active else ()
+        self.status_strip.set_cameras(sum(s is CameraState.LIVE for s in states))
         if self.journey_actions.active_action is None:
             self.journey.notice(self.preview.status_text())
 

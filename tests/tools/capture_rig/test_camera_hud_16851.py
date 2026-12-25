@@ -168,7 +168,7 @@ def test_the_hud_shows_the_verdict_and_every_camera() -> None:
     assert not hud.isHidden()
     assert hud.verdict.text() == Verdict.NOT_READY.value
     assert hud.views() == ("cam_a", "cam_b")
-    assert "7.0 fps" in hud.camera_text("cam_b")
+    assert "7.0 of 12 fps" in hud.camera_text("cam_b")
     assert hud.verdict.styleSheet() == styling.chip_style("record")
     assert hud.camera_style("cam_a") == styling.chip_style("ok")
 

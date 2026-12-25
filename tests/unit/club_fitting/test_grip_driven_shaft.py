@@ -12,12 +12,14 @@ from scipy.spatial.transform import Rotation
 
 pytest.importorskip("mujoco")
 
+from src.shared.python.club_fitting import grip_driven_shaft as g  # noqa: E402
 from src.shared.python.club_fitting.grip_driven_shaft import (  # noqa: E402
     HeadGeometry,
     simulate_grip_driven_shaft,
 )
 from src.shared.python.club_fitting.grip_motion import (  # noqa: E402
     ClubPoseTrack,
+    GripMotion,
     grip_point_in_club,
     load_settings,
 )
@@ -58,6 +60,54 @@ def arc_track(accel: float = 0.0) -> ClubPoseTrack:
 def run(scale: float, flex: str = "Stiff"):
     chain = build_shaft_chain(cm.DRIVER, flex=flex, stiffness_scale=scale)
     return simulate_grip_driven_shaft(arc_track(), chain, HEAD, IMPACT_S, FAST)
+
+
+#: Grip acceleration (m/s^2) of the fixture whose static bend is itself moving:
+#: on a constant-rate arc the bend is almost steady, so it cannot show #17197.
+MOVING_BEND_ACCEL = 200.0
+#: Start of the moving-bend fixture and the longest span a test integrates.
+T0_S = -0.20
+TRANSIENT_S = 0.03
+
+
+def moving_bend_sim(accel: float = MOVING_BEND_ACCEL) -> g._ChainSim:
+    """Sim of the moving-static-bend arc, on a wide enough motion window."""
+    cfg = dataclasses.replace(load_settings(), integration_dt_s=FAST.integration_dt_s)
+    motion = GripMotion(
+        arc_track(accel), grip_point_in_club(cm.DRIVER), -0.30, -0.002, cfg
+    )
+    chain = build_shaft_chain(cm.DRIVER, 4)
+    return g._ChainSim(g.chain_model(chain, FAST.integration_dt_s), motion)
+
+
+def drift_from_static(sim: g._ChainSim, span: float) -> float:
+    """Largest chain-coordinate departure from the quasi-static bend."""
+    every = round(0.005 / FAST.integration_dt_s)
+    times, qcs, _ = sim.run(T0_S, T0_S + span, FAST.integration_dt_s, every)
+    return max(
+        float(np.max(np.abs(q - sim.quasi_static(t))))
+        for t, q in zip(times, qcs, strict=True)
+    )
+
+
+def test_the_fixture_static_bend_is_moving() -> None:
+    """Precondition of the two tests below: the start state is not at rest."""
+    rate = moving_bend_sim().static_bend_rate(T0_S)
+    assert float(np.max(np.abs(rate))) > 1e-2
+
+
+def test_run_starts_at_the_static_bends_own_rate() -> None:
+    """#17197: the chain starts with the bend's rate, not at zero."""
+    sim = moving_bend_sim()
+    rate = sim.static_bend_rate(T0_S)
+    span = T0_S + 4 * FAST.integration_dt_s
+    _, _, vcs = sim.run(T0_S, span, FAST.integration_dt_s, 1)
+    assert vcs[0] == pytest.approx(rate, abs=1e-9)
+
+
+def test_the_start_state_leaves_no_lead_in_transient() -> None:
+    """#17197: a rest start rings; the bend's own rate keeps the run on it."""
+    assert drift_from_static(moving_bend_sim(), TRANSIENT_S) < 6e-3
 
 
 @pytest.mark.slow
