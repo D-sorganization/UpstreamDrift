@@ -215,10 +215,12 @@ class ResultsSession:
 
     @property
     def frame_count(self) -> int:
+        """Total number of frames in the loaded results source."""
         return self._source.frame_count
 
     @property
     def current_frame(self) -> int:
+        """Index of the active playback frame."""
         return self._current_frame
 
     @property
@@ -228,6 +230,7 @@ class ResultsSession:
 
     @property
     def current_time_s(self) -> float:
+        """Timestamp in seconds for the active playback frame."""
         return float(self._source.time_s[self._current_frame])
 
     def scrub(self, index: int) -> None:
