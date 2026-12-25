@@ -74,7 +74,9 @@ def test_inspect_rw3_binary_synthetic_fixture_zero_pii(tmp_path: Path) -> None:
     assert "frames" not in json.loads(dumped)
 
 
-def test_inspect_rw3_ascii_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_inspect_rw3_ascii_and_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """ASCII .rw3 sniffing and CLI flags work without emitting PII or trajectories."""
     ascii_path = tmp_path / "ascii_capture.rw3"
     ascii_path.write_text(
@@ -101,7 +103,14 @@ def test_inspect_rw3_ascii_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture
     # CLI --emit-synthetic-fixture
     synth_path = tmp_path / "cli_synth.rw3"
     rc_emit = inspect_rw3_main(
-        ["--emit-synthetic-fixture", str(synth_path), "--rate-hz", "180", "--frames", "5"]
+        [
+            "--emit-synthetic-fixture",
+            str(synth_path),
+            "--rate-hz",
+            "180",
+            "--frames",
+            "5",
+        ]
     )
     assert rc_emit == 0
     assert synth_path.is_file()
