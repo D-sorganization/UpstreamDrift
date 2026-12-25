@@ -314,7 +314,7 @@ def test_grip_shaft_penetration_fraction_rejects_bad_mesh_and_result() -> None:
         _PEN("bad", **kw)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-empty"):
         _PEN(Mesh(np.empty((0, 3)), np.empty((0, 3), dtype=np.int64)), **kw)
-    with pytest.raises(TypeError, match="vertices"):
+    with pytest.raises(TypeError, match="real numeric"):
         _PEN(
             Mesh(
                 np.array([[True, False, True]], dtype=bool),

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from numbers import Real
 
 import numpy as np
 
@@ -14,32 +13,21 @@ from src.shared.python.model_appearance.hand_backends.posing import (
 )
 from src.shared.python.model_appearance.hand_backends.tapered_grip import (
     TaperedGripProfile,
+    require_non_negative_finite,
+    require_positive_finite,
+    require_real_finite,
+    validate_points,
 )
 from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
-
-
-def _require_real_finite(value: object, name: str) -> float:
-    """Validate that ``value`` is a non-bool real finite number (DbC)."""
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
-        raise TypeError(f"{name} must be a real number")
-    out = float(value)
-    if not math.isfinite(out):
-        raise ValueError(f"{name} must be finite")
-    return out
 
 
 def _validate_mesh_vertices(mesh: object) -> np.ndarray:
     """Validate that ``mesh`` is a Mesh with finite non-empty ``(N, 3)`` vertices."""
     if not isinstance(mesh, Mesh):
         raise TypeError("mesh must be a Mesh")
-    raw = np.asarray(mesh.vertices)
-    if raw.dtype == np.bool_ or raw.dtype.kind not in "fiu":
-        raise TypeError("mesh vertices must be real numbers")
-    verts = np.asarray(mesh.vertices, dtype=np.float64)
-    if verts.ndim != 2 or verts.shape[1] != 3 or len(verts) == 0:
-        raise ValueError("mesh vertices must be a non-empty (N, 3) array")
-    if not np.isfinite(verts).all():
-        raise ValueError("mesh vertices must be finite")
+    verts = validate_points(mesh.vertices)
+    if len(verts) == 0:
+        raise ValueError("mesh vertices must be non-empty")
     return verts
 
 
@@ -60,15 +48,11 @@ def grip_shaft_penetration_fraction(
     constant cylinder when ``grip_taper == 0.0``).
     """
     verts = _validate_mesh_vertices(mesh)
-    radius = _require_real_finite(grip_radius_m, "grip_radius_m")
-    if radius <= 0.0:
-        raise ValueError("grip_radius_m must be positive and finite")
-    tol = _require_real_finite(tolerance_m, "tolerance_m")
-    if tol < 0.0:
-        raise ValueError("tolerance_m must be non-negative and finite")
+    radius = require_positive_finite(grip_radius_m, "grip_radius_m")
+    tol = require_non_negative_finite(tolerance_m, "tolerance_m")
     if radius - tol <= 0.0:
         raise ValueError("grip_radius_m must exceed shaft_penetration_tolerance_m")
-    taper = _require_real_finite(grip_taper, "grip_taper")
+    taper = require_real_finite(grip_taper, "grip_taper")
     if (grip_profile is None) != (grip_below_butt_m is None):
         raise ValueError("grip_profile and grip_below_butt_m must be given together")
     if grip_profile is not None and grip_below_butt_m is not None:
