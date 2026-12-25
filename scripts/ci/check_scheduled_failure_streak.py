@@ -532,6 +532,18 @@ def scheduled_failure_streaks(
     )
 
 
+def _validated_job_conclusion(value: Any, subject: str) -> str | None:
+    """Return a job/step conclusion, rejecting non-strings before set lookup.
+
+    An unhashable verdict (list/dict) would otherwise raise ``TypeError`` on
+    set membership and escape the non-fatal attribution degradation in
+    :func:`_attach_swept_causes`, reddening the watchdog it must not red.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    raise ValueError(f"{subject} has an unrecognised conclusion: {value!r}")
+
+
 def _validated_job_step(record: Any, job_id: int) -> tuple[int, str] | None:
     """Return ``(number, name)`` for a failing step, ``None`` when it says nothing.
 
@@ -547,7 +559,9 @@ def _validated_job_step(record: Any, job_id: int) -> tuple[int, str] | None:
                 f"'{field}': {record!r}"
             )
     number = _require_positive_int(record["number"], f"Job {job_id} step number")
-    conclusion = record["conclusion"]
+    conclusion = _validated_job_conclusion(
+        record["conclusion"], f"Job {job_id} step {number}"
+    )
     if conclusion is None or conclusion in _NON_FAILURE_JOB_VERDICTS:
         return None
     if conclusion not in FAILURE_CONCLUSIONS:
@@ -585,7 +599,7 @@ def _validated_job(record: Any) -> tuple[int, int, StreakCause] | None:
         raise ValueError(
             f"Job {job_id} steps must be a list, got {type(steps).__name__}"
         )
-    conclusion = record["conclusion"]
+    conclusion = _validated_job_conclusion(record["conclusion"], f"Job {job_id}")
     if conclusion is None or conclusion in _NON_FAILURE_JOB_VERDICTS:
         return None
     if conclusion not in FAILURE_CONCLUSIONS:

@@ -1181,6 +1181,41 @@ def test_a_garbled_jobs_payload_costs_only_the_cause(tmp_path: Path) -> None:
     assert "not attributed" in report_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        _broken(conclusion=[]),
+        _broken(conclusion={}),
+        _broken(conclusion=42),
+        _broken(conclusion=True),
+        _broken(steps=[{"number": 1, "name": "x", "conclusion": []}]),
+        _broken(steps=[{"number": 1, "name": "x", "conclusion": {}}]),
+    ],
+)
+def test_a_non_string_job_conclusion_costs_only_the_cause(
+    tmp_path: Path, record: dict[str, Any]
+) -> None:
+    """Unhashable/non-string conclusions degrade attribution, never crash it."""
+    mod = _load_module()
+    with pytest.raises(ValueError, match="conclusion"):
+        mod.first_errors([record])
+    jobs_path = tmp_path / "jobs.jsonl"
+    jobs_path.write_text(json.dumps(record), encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(_write_runs(tmp_path)),
+            "--jobs-file",
+            str(jobs_path),
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert code == 0
+    assert "not attributed" in report_path.read_text(encoding="utf-8")
+
+
 def test_workflow_collects_the_cause_of_each_streaking_run() -> None:
     """The attribution must be wired, not an unwired seam (#17354)."""
     text = _WORKFLOW_PATH.read_text(encoding="utf-8")
