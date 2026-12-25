@@ -294,3 +294,12 @@ def test_a_duplicate_shoulder_key_cannot_overwrite_a_mass() -> None:
     right["name"] = "other/HubtoLS"
     with pytest.raises(ValueError, match="clavicle"):
         audit_trunk_girdle_mass(document)
+
+
+@pytest.mark.parametrize("name", [None, 12, "", "model/"])
+def test_an_anatomical_solid_needs_a_named_body(name: object) -> None:
+    document = _compose()
+    body = next(b for b in document["bodies"] if b["name"].endswith("/LowerTorso"))
+    body["name"] = name
+    with pytest.raises(ValueError, match="body name"):
+        audit_trunk_girdle_mass(document)
