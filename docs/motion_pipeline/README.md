@@ -57,7 +57,7 @@ never carries video. The result is badged `model_scenario` and is not
 authoritative (ADR 0041). A contract violation, including a fit that does not
 converge, returns 422 with the typed error name in `detail.code`.
 
-### Estimating Swing Tempo from Club Keypoints
+### Estimating Swing Tempo From Club Keypoints
 
 `POST /api/v1/tools/motion-capture/club-tempo` turns per-frame `grip_px` and
 `head_px` pixels, detector `confidence` and `fps` into backswing and downswing
