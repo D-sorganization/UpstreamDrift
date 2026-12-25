@@ -33,9 +33,14 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from src.shared.python.analysis import cross_engine as service
-from src.shared.python.analysis.cross_engine import ENGINE_NAMES
+from src.shared.python.analysis.cross_engine import (
+    ENGINE_NAMES,
+    run_cross_engine_study,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.pendulum_simulator.cross_engine_perturbation import (
+    CrossEngineSimConfig,
+)
 
 from ..utils.datetime_compat import UTC
 from ..dependencies import get_task_manager
@@ -129,9 +134,9 @@ def _require_finite_json(result: dict[str, Any]) -> None:
 
 def run_study(request: CrossEngineStudyRequest) -> dict[str, Any]:
     """Return the study of ``request``; a non-finite result raises ``ValueError``."""
-    result = service.run_cross_engine_study(
+    result = run_cross_engine_study(
         request.engines,
-        service.CrossEngineSimConfig(**request.config.model_dump()),
+        CrossEngineSimConfig(**request.config.model_dump()),
         allow_stub_substitution=request.allow_stub_substitution,
     )
     _require_finite_json(result)
