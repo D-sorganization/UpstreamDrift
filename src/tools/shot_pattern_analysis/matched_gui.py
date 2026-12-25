@@ -27,6 +27,7 @@ def _execute_and_export(request: Any, output_dir: Path, **kwargs: Any) -> Path:
 
 
 from .matched_result_text import (
+    build_matched_result_text,
     format_matched_course_scoring as format_matched_course_scoring,
 )
 
@@ -656,66 +657,12 @@ class MatchedStudyWidget(QtWidgets.QWidget):
             return
         output_dir = Path(bundle["output_dir"])
         summary = json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
+        text = build_matched_result_text(summary, output_dir)
+        self.result_label.setText(text.result)
+        self.status_label.setText(text.status)
+        self.scoring_label.setText(text.scoring)
         if summary.get("status") == "unavailable":
-            self.result_label.setText(
-                "No matched density was generated because the nominal setup is unavailable. "
-                f"Reason: {summary.get('reason', 'unspecified')}. Results saved in {output_dir}"
-            )
-            self.status_label.setText(
-                "Study completed with unavailable nominal geometry; no endpoint figures were fabricated."
-            )
-            self.scoring_label.setText(
-                "Model-conditional strokes gained is unavailable because the nominal delivery could not be solved."
-            )
             return
-        config = summary["config"]
-        club = config["club"]
-        target_protocol = (
-            "matched within this lean setting"
-            if config["target_x_m"] is None
-            else "fixed user-selected target"
-        )
-        header = (
-            f"Target: {summary['target_x_m']:.1f} m ({target_protocol}). "
-            "Solved nominal deliveries (face/path; club speed; delivered loft; residual):"
-        )
-        parts = []
-        from .club_geometry import club_delivery
-
-        for name, stats in summary.get("summary", {}).items():
-            nominal = summary["nominals"][name]
-            delivered_loft = club_delivery(
-                club["loft_deg"],
-                club["lie_deg"],
-                club["shaft_lean_deg"],
-                nominal["face_deg"],
-                0.0,
-            ).loft_deg
-            empirical_rho = stats.get("realized_face_path_correlation")
-            rho_text = (
-                "unavailable" if empirical_rho is None else f"{empirical_rho:+.3f}"
-            )
-            parts.append(
-                f"{name}: {nominal['face_deg']:+.2f}°/{nominal['path_deg']:+.2f}°; "
-                f"{nominal['speed_mps'] / 0.44704:.1f} mph; {delivered_loft:.2f}° loft; "
-                f"{nominal['residual_m']:.3f} m residual; "
-                f"{stats.get('supported_n', 0)}/{stats.get('total_n', 0)} supported; "
-                f"empirical face/path ρ={rho_text}; "
-                f"unsupported={stats.get('unsupported_reasons', {})}"
-            )
-        self.result_label.setText(
-            header + "\n" + "\n".join(parts) + f"\nResults saved in {output_dir}"
-        )
-        scoring = summary.get("course_scoring")
-        scoring_text = format_matched_course_scoring(
-            scoring,
-            club_id=club.get("club_id"),
-            target_x_m=summary.get("target_x_m"),
-        )
-        self.scoring_label.setText(scoring_text)
-        self.status_label.setText(
-            "Matched study complete. Density is conditional on supported airborne shots where any attempts were unsupported."
-        )
         for filename, preview_label in (
             ("density.png", self.preview),
             ("overhead.png", self.overhead_preview),

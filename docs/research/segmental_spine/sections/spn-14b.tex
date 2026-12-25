@@ -59,6 +59,15 @@ request field not bound to the model. Within one base model the model-bound
 fields must agree too, and model hashes are equal exactly when the passive state
 is. Otherwise the comparison is refused. Missing models (\texttt{unavailable})
 and receipts that are not \texttt{pass} are listed and never compared.
+A forged record cannot upgrade itself: \texttt{render\_markdown} and
+\texttt{write\_table\_csv} refuse any table whose scientific status is not
+\texttt{unqualified} or whose acceptance flag is not exactly \texttt{False},
+\texttt{verify\_comparison\_table} also recomputes the note, the regime
+verifier requires exact \texttt{int} counts and first-entry indexes (a
+\texttt{bool} or \texttt{float} equal to the recomputed value does not pass),
+and \texttt{ComparisonArm} rejects a non-string reason or a non-\texttt{Path}
+receipt path instead of leaking an attribute error. No new numeric claim is
+made; every verdict stays \texttt{unqualified}.
 
 \paragraph{Limitations.}
 The operator declares the base model and passive state: hashes show that a
@@ -91,4 +100,5 @@ Reproduction:
 python3 -m pytest tests/opensim/spine/test_cross_model_comparison.py -q -n 0
 python3 -m pytest tests/opensim/spine/test_cross_model_table_12770.py -q -n 0
 python3 -m pytest tests/opensim/spine/test_spn14b_senteler_regime_12770.py -q -n 0
+python3 -m pytest tests/opensim/spine/test_spn14b_forgery_12770.py -q -n 0
 \end{verbatim}

@@ -5,8 +5,10 @@ colours, never the library's noise-textured garment materials. The colour of
 a garment layer is the attire's (``attire_settings.json``), the appearance
 document's when the attire leaves it ``null`` or the spec asks for no attire
 (``subject.body_attire: "none"``), and always the document's when the
-document sets that garment's colour itself. Appearance only: no mass, no
-inertia, no contact. Headless.
+document sets that garment's colour itself. An attire may also carry the
+sizes and colours of a collar and sleeve cuffs (``trim``) and of a belt with a
+buckle (``belt``), both built by ``body_skin_trim``; no attire has none.
+Appearance only: no mass, no inertia, no contact. Headless.
 """
 
 from __future__ import annotations
@@ -16,13 +18,15 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from src.shared.python.model_appearance.body_skin_fit import ASSET_DIR
+from src.shared.python.model_appearance.body_skin_trim import BeltSettings, TrimSettings
 
 NO_ATTIRE = "none"  # ``subject.body_attire`` keeping the document's colours
 LAYERS = ("shirt", "trousers")  # the garment layers an attire colours
 RGBA = tuple[float, float, float, float]
+Made = TypeVar("Made", TrimSettings, BeltSettings)
 
 
 def _rgba(value: Any, label: str) -> RGBA | None:
@@ -41,10 +45,12 @@ def _rgba(value: Any, label: str) -> RGBA | None:
 
 @dataclass(frozen=True)
 class Attire:
-    """Plain colour per garment layer; ``None`` keeps the document's."""
+    """Plain colour per garment layer (``None``: the document's), trim and belt."""
 
     shirt_rgba: RGBA | None
     trousers_rgba: RGBA | None
+    trim: TrimSettings | None = None
+    belt: BeltSettings | None = None
 
     def rgba(self, layer: str) -> RGBA | None:
         """The attire's colour of ``layer`` (one of ``LAYERS``)."""
@@ -69,6 +75,25 @@ class AttireSettings:
             raise ValueError(f"unknown attire {name!r}; known: {sorted(self.attires)}")
         return self.attires[name]
 
+    def worn_trim(self, name: str | None) -> TrimSettings | None:
+        """Trim worn with ``subject.body_attire`` ``name`` (``None``: the default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).trim
+
+    def worn_belt(self, name: str | None) -> BeltSettings | None:
+        """Belt worn with ``subject.body_attire`` ``name`` (``None``: the default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).belt
+
+
+def _made(kind: type[Made], raw: Mapping[str, Any] | None, label: str) -> Made | None:
+    """``kind`` settings from JSON; ``ValueError`` or ``TypeError`` when invalid."""
+    if raw is None:
+        return None
+    values: dict[str, Any] = {
+        key: _rgba(value, f"{label}.{key}") if key.endswith("_rgba") else value
+        for key, value in raw.items()
+    }
+    return kind(**values)
+
 
 def load_attire_settings(path: Path | None = None) -> AttireSettings:
     """Read ``attire_settings.json``; raises ``ValueError`` for invalid values."""
@@ -76,7 +101,10 @@ def load_attire_settings(path: Path | None = None) -> AttireSettings:
     try:
         attires = {
             name: Attire(
-                *(_rgba(entry[f"{k}_rgba"], f"{name}.{k}_rgba") for k in LAYERS)
+                _rgba(entry["shirt_rgba"], f"{name}.shirt_rgba"),
+                _rgba(entry["trousers_rgba"], f"{name}.trousers_rgba"),
+                _made(TrimSettings, entry["trim"], f"{name}.trim"),
+                _made(BeltSettings, entry["belt"], f"{name}.belt"),
             )
             for name, entry in raw["attires"].items()
         }

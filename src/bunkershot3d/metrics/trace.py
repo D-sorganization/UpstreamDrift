@@ -605,7 +605,9 @@ class StrikeTrace:
                 f"{shot.n_steps}; the window ended before the head did anything "
                 "measurable"
             )
-        quaternions = Rotation.from_matrix(shot.orientations).as_quat(scalar_first=True)
+        # SciPy 1.13 returns (x, y, z, w). The result schema requires (w, x, y, z).
+        xyzw = Rotation.from_matrix(shot.orientations).as_quat()
+        quaternions = np.roll(xyzw, 1, axis=-1)
         return cls(
             time_s=shot.times_s,
             head_position_m=shot.positions_m,

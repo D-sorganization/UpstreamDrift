@@ -168,3 +168,5 @@ docs/shared_tools/divergence_inventory.d/
 
 # UpstreamDrift#16432: byte-pinned Gemini Tasks appearance drops (MANIFEST.json SHA-256).
 assets/player_models/gemini_tasks/
+# UpstreamDrift#17271: generator-written and byte-checked.
+schemas/tool-contract-v1.json

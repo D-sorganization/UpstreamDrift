@@ -41,11 +41,11 @@ export class ResponseValidationError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function fail(message: string): never {
+export function fail(message: string): never {
   throw new ResponseValidationError(`Invalid response format: ${message}`);
 }
 
