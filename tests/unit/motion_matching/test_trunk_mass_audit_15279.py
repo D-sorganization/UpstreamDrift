@@ -248,3 +248,49 @@ def test_a_huge_int_subject_value_raises_value_error() -> None:
     document["subject"]["mass_kg"] = HUGE_INT
     with pytest.raises(ValueError, match="mass_kg"):
         audit_trunk_girdle_mass(document)
+
+
+def test_shifting_mass_between_shoulders_changes_only_the_breakdown() -> None:
+    """The same combined mass can hide two different shoulder loads (#17349)."""
+    document = _compose(GIRDLE_MASS_FROM_UPPER_TRUNK)
+    original = audit_trunk_girdle_mass(document)
+    shifts = {"HubtoLS/clavicle": 0.1, "HubtoRS/clavicle": -0.1}
+    expected = {}
+    for body in document["bodies"]:
+        for solid in body["solids"]:
+            key = solid["name"].split("/", 1)[-1]
+            if key in shifts:
+                solid["mass_kg"] += shifts[key]
+                expected[key] = solid["mass_kg"]
+    assert expected.keys() == shifts.keys()
+    document["bodies"].reverse()
+    changed = audit_trunk_girdle_mass(document)
+    assert changed.report() != original.report()
+    for key, mass in expected.items():
+        assert changed.solid_mass_kg[key] == mass
+        assert f"{key}: {mass:.4f} kg" in changed.report()
+    assert changed.segment_mass_kg == pytest.approx(original.segment_mass_kg)
+    assert changed.anatomical_mass_kg == pytest.approx(original.anatomical_mass_kg)
+    assert changed.within_tolerance and original.within_tolerance
+
+
+@pytest.mark.parametrize("name", REFERENCE_SPECS)
+def test_mass_and_volume_use_the_same_anatomical_keys(name: str) -> None:
+    from src.shared.python.motion_matching.trunk_volume_audit import (
+        audit_trunk_girdle_volume,
+    )
+
+    document = json.loads((SPECS / name).read_text(encoding="utf-8"))
+    audit = audit_trunk_girdle_mass(document)
+    volumes = audit_trunk_girdle_volume(document).volume_m3
+    assert audit.solid_mass_kg.keys() == volumes.keys()
+    assert sum(audit.solid_mass_kg.values()) == pytest.approx(audit.anatomical_mass_kg)
+    assert not audit.within_tolerance
+
+
+def test_a_duplicate_shoulder_key_cannot_overwrite_a_mass() -> None:
+    document = _compose()
+    right = next(b for b in document["bodies"] if b["name"].endswith("/HubtoRS"))
+    right["name"] = "other/HubtoLS"
+    with pytest.raises(ValueError, match="clavicle"):
+        audit_trunk_girdle_mass(document)
