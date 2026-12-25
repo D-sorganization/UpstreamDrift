@@ -25,10 +25,14 @@ from src.shared.python.motion_pipeline.sources import load_any
 pytestmark = pytest.mark.unit
 
 
-def _sample_trajectory(*, with_calibration: bool = False) -> MarkerTrajectory:
+def _sample_trajectory(
+    *, with_calibration: bool = False, with_subject_id: bool = False
+) -> MarkerTrajectory:
     """Build a small deterministic MarkerTrajectory in SI meters."""
     calibration = (
-        Calibration(fps=100.0, unit_system="meters", up_axis="+Z")
+        Calibration(
+            id="cal_01", source_fps=100.0, unit_system="meters", world_up_axis="+Z"
+        )
         if with_calibration
         else None
     )
@@ -54,7 +58,7 @@ def _sample_trajectory(*, with_calibration: bool = False) -> MarkerTrajectory:
         id="csv_json_test",
         frames=frames,
         calibration=calibration,
-        subject_id="subj_01",
+        subject_id="subj_01" if with_subject_id else None,
         metadata={"fps": 100.0, "note": "synthetic"},
     )
 
@@ -81,13 +85,13 @@ def test_csv_sink_round_trips_through_csv_adapter(tmp_path: Path) -> None:
     assert receipt.lossy is False
     assert receipt.dropped_fields == ()
 
-    loaded = load_any(out)
-    assert loaded.format_name == "csv"
-    seq = loaded.payload
+    seq = load_any(out)
     assert len(seq.frames) == 2
+    assert seq.metadata["joints"] == ["CLUB", "HIP"]
     assert math.isclose(seq.frames[0].timestamp, 0.0, abs_tol=1e-6)
     assert math.isclose(seq.frames[1].timestamp, 0.01, abs_tol=1e-6)
-    hip_0 = next(kp for kp in seq.frames[0].keypoints if kp.name == "HIP")
+    hip_idx = seq.metadata["joints"].index("HIP")
+    hip_0 = seq.frames[0].keypoints[hip_idx]
     assert math.isclose(hip_0.x, 0.1, abs_tol=1e-6)
     assert math.isclose(hip_0.y, 0.2, abs_tol=1e-6)
     assert math.isclose(hip_0.z, 0.9, abs_tol=1e-6)
@@ -105,15 +109,14 @@ def test_csv_sink_fails_closed_on_calibration_and_non_finite(tmp_path: Path) -> 
     assert receipt.lossy is True
     assert "calibration" in receipt.dropped_fields
 
-    bad_traj = MarkerTrajectory(
-        id="bad_csv",
-        frames=[
-            MarkerFrame(
-                timestamp=0.0,
-                frame_index=1,
-                markers={"HIP": Marker(name="HIP", x=float("nan"), y=0.0, z=0.0)},
-            )
-        ],
+    bad_marker = Marker.model_construct(
+        name="HIP", x=float("nan"), y=0.0, z=0.0, confidence=1.0, occluded=False
+    )
+    bad_frame = MarkerFrame.model_construct(
+        timestamp=0.0, frame_index=1, markers={"HIP": bad_marker}
+    )
+    bad_traj = MarkerTrajectory.model_construct(
+        id="bad_csv", frames=[bad_frame], calibration=None, subject_id=None, metadata={}
     )
     bad_out = tmp_path / "bad.csv"
     with pytest.raises(ValueError, match="Non-finite"):
@@ -123,7 +126,7 @@ def test_csv_sink_fails_closed_on_calibration_and_non_finite(tmp_path: Path) -> 
 
 def test_json_sink_round_trips_losslessly_with_calibration(tmp_path: Path) -> None:
     """JSONSinkAdapter preserves calibration, subject_id, and metadata losslessly."""
-    traj = _sample_trajectory(with_calibration=True)
+    traj = _sample_trajectory(with_calibration=True, with_subject_id=True)
     out = tmp_path / "markers.json"
 
     receipt = write_any(traj, out)
@@ -138,22 +141,25 @@ def test_json_sink_round_trips_losslessly_with_calibration(tmp_path: Path) -> No
     assert reloaded.subject_id == "subj_01"
     assert reloaded.metadata == {"fps": 100.0, "note": "synthetic"}
     assert reloaded.calibration is not None
-    assert reloaded.calibration.fps == 100.0
-    assert reloaded.calibration.up_axis == "+Z"
+    assert reloaded.calibration.source_fps == 100.0
+    assert reloaded.calibration.world_up_axis == "+Z"
     assert reloaded.frames[1].markers["CLUB"].x == pytest.approx(0.42)
 
 
 def test_json_sink_rejects_non_finite_and_unsupported_payload(tmp_path: Path) -> None:
     """JSONSinkAdapter refuses non-finite values and unknown payload types."""
-    bad_traj = MarkerTrajectory(
+    bad_marker = Marker.model_construct(
+        name="HIP", x=float("inf"), y=0.0, z=0.0, confidence=1.0, occluded=False
+    )
+    bad_frame = MarkerFrame.model_construct(
+        timestamp=0.0, frame_index=1, markers={"HIP": bad_marker}
+    )
+    bad_traj = MarkerTrajectory.model_construct(
         id="bad_json",
-        frames=[
-            MarkerFrame(
-                timestamp=0.0,
-                frame_index=1,
-                markers={"HIP": Marker(name="HIP", x=float("inf"), y=0.0, z=0.0)},
-            )
-        ],
+        frames=[bad_frame],
+        calibration=None,
+        subject_id=None,
+        metadata={},
     )
     with pytest.raises(ValueError, match="Non-finite|Out of range"):
         write_any(bad_traj, tmp_path / "bad.json")
