@@ -115,6 +115,17 @@ def test_tool_declarations_to_ollama_copies_outer_containers() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def agent_tools_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Persisted settings that expose tools; the default mode exposes none."""
+    from src.shared.python.ai._settings_model import AISettings
+    from src.shared.python.ai.access_policy import ChatAccessMode
+
+    settings = AISettings(access_mode=ChatAccessMode.AGENT_TOOLS)
+    monkeypatch.setattr(AISettings, "load", lambda: settings)
+
+
+@pytest.mark.usefixtures("agent_tools_mode")
 def test_chat_service_caches_tool_declarations_at_init() -> None:
     from src.api.services.chat_service import ChatService
 
@@ -131,6 +142,7 @@ def test_chat_service_caches_tool_declarations_at_init() -> None:
     )
 
 
+@pytest.mark.usefixtures("agent_tools_mode")
 def test_chat_service_tool_declarations_are_well_formed() -> None:
     from src.api.services.chat_service import ChatService
 
@@ -141,6 +153,7 @@ def test_chat_service_tool_declarations_are_well_formed() -> None:
         assert isinstance(td.parameters, dict)
 
 
+@pytest.mark.usefixtures("agent_tools_mode")
 def test_build_tool_declarations_is_idempotent() -> None:
     """Calling the snapshot helper twice must produce equivalent lists."""
     from src.api.services.chat_service import ChatService

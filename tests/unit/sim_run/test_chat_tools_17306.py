@@ -185,6 +185,9 @@ def test_chat_stream_event_carries_run_state(tmp_path: Path) -> None:
     server = _server(tmp_path)
     server.worker_pool.release.set()  # type: ignore[attr-defined]
     service._tool_registry = _registry(server)
+    # submit_run is confirmation-gated and access-mode gated (#17304).
+    service._tool_declarations = [SimpleNamespace(name="submit_run")]
+    service._tool_approver = lambda *_: True
     call = {"name": "submit_run", "arguments": '{"engine_type": "mujoco"}'}
     delta = {"tool_calls": [{"index": 0, "id": "c1", "function": call}]}
     turns = iter(

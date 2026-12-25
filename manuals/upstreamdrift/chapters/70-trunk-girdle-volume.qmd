@@ -42,6 +42,12 @@ $h$, where $\chi_i$ is one inside body $i$ and zero outside:
 
 $$V_{ij} = h^3 \sum_k \chi_i(x_k)\,\chi_j(x_k), \qquad V_{\cup} = h^3 \sum_k \max_i \chi_i(x_k)$$
 
+The audit visits at most 65,536 cell centres per batch
+(`MAX_BATCH_CELLS`). It sums integer counts for each body, each pair and
+the union across all batches, including any partial final batch, then
+multiplies each count by $h^3$ once. The 20 million cell limit
+(`MAX_GRID_CELLS`) applies to the full grid before sampling.
+
 The volume counted more than once is $\sum_i V_i - V_{\cup}$.
 
 ## Parameters and Acceptance
