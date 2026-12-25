@@ -74,6 +74,7 @@ class _SpecParameter(ToolParameter):
         self._schema = schema
 
     def to_json_schema(self) -> dict[str, Any]:
+        """Return the tool's JSON schema as offered to chat."""
         return dict(self._schema)
 
 

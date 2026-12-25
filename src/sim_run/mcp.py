@@ -68,13 +68,16 @@ class SecurityPolicy:
 
     @classmethod
     def from_env(cls) -> SecurityPolicy:
+        """Build a server configured from environment variables."""
         return cls(private_mode=read_private_mode(), auth_token=read_auth_token())
 
     def check_auth(self, token: str | None) -> None:
+        """Verify the supplied token against the configured one."""
         if self.auth_token is not None and token != self.auth_token:
             raise PermissionError("Unauthorized: invalid or missing auth token")
 
     def check_execution_allowed(self) -> None:
+        """Refuse run execution when Private Mode is on."""
         if self.private_mode:
             raise PermissionError("Private Mode active: simulation execution denied")
 
@@ -99,6 +102,7 @@ class SimulationMcpServer:
         self.security = security_policy or SecurityPolicy.from_env()
 
     def tool_describe_engines(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Handle the describe_engines tool call."""
         self.security.check_auth(arguments.get("auth_token"))
         request_schema = export_schemas()
         payload = {
@@ -150,6 +154,7 @@ class SimulationMcpServer:
             self.store.fail_run(record.run_id, error=error)
 
     def tool_submit_run(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Handle the submit_run tool call."""
         record = self._create_run(arguments)
         try:
             finished = self.worker_pool.execute_run(record)
@@ -163,6 +168,7 @@ class SimulationMcpServer:
         return {"content": [{"type": "text", "text": json.dumps(payload)}]}
 
     def tool_get_run(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Handle the get_run tool call."""
         self.security.check_auth(arguments.get("auth_token"))
         run_id = arguments.get("run_id")
         if not run_id or not isinstance(run_id, str):
@@ -175,6 +181,7 @@ class SimulationMcpServer:
         return {"content": [{"type": "text", "text": json.dumps(payload)}]}
 
     def tool_fetch_artifact(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Handle the fetch_artifact tool call."""
         self.security.check_auth(arguments.get("auth_token"))
         run_id, name = arguments.get("run_id"), arguments.get("artifact_name")
         if (
@@ -323,6 +330,7 @@ async def run_stdio_loop(server: SimulationMcpServer) -> None:
 
 
 def main() -> None:  # pragma: no cover — CLI process entrypoint
+    """Run the MCP server entry point."""
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     from .mcp_fastmcp import build_fastmcp_server
 
