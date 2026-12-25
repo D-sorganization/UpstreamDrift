@@ -16,36 +16,21 @@ from src.shared.python.motion_pipeline.sources import (
 
 pytestmark = pytest.mark.unit
 
-_QTM_WITH_TIME = "\n".join(
-    [
-        "NO_OF_FRAMES\t2",
-        "NO_OF_CAMERAS\t8",
-        "NO_OF_MARKERS\t2",
-        "FREQUENCY\t100.0",
-        "NO_OF_ANALOG\t0",
-        "ANALOG_FREQUENCY\t0",
-        "DESCRIPTION\tTest capture",
-        "TIME_STAMP\t2026-12-25, 12:00:00.000",
-        "DATA_INCLUDED\t3D",
-        "MARKER_NAMES\tPELVIS\tHEAD",
-        "Frame\tTime\tPELVIS X\tPELVIS Y\tPELVIS Z\tHEAD X\tHEAD Y\tHEAD Z",
-        "1\t0.00\t1000.0\t2000.0\t3000.0\tNaN\tNaN\tNaN",
-        "2\t0.01\t1010.0\t2010.0\t3010.0\t100.0\t200.0\t300.0",
-        "",
-    ]
+_QTM_WITH_TIME = (
+    "NO_OF_FRAMES\t2\nNO_OF_CAMERAS\t8\nNO_OF_MARKERS\t2\nFREQUENCY\t100.0\n"
+    "NO_OF_ANALOG\t0\nANALOG_FREQUENCY\t0\nDESCRIPTION\tTest capture\n"
+    "TIME_STAMP\t2026-12-25, 12:00:00.000\nDATA_INCLUDED\t3D\n"
+    "MARKER_NAMES\tPELVIS\tHEAD\n"
+    "Frame\tTime\tPELVIS X\tPELVIS Y\tPELVIS Z\tHEAD X\tHEAD Y\tHEAD Z\n"
+    "1\t0.00\t1000.0\t2000.0\t3000.0\tNaN\tNaN\tNaN\n"
+    "2\t0.01\t1010.0\t2010.0\t3010.0\t100.0\t200.0\t300.0\n"
 )
 
-_QTM_BARE_XYZ = "\n".join(
-    [
-        "NO_OF_FRAMES\t2",
-        "NO_OF_MARKERS\t2",
-        "FREQUENCY\t200",
-        "UNITS\tcm",
-        "MARKER_NAMES\tM1\tM2",
-        "10.0\t20.0\t30.0\t\t\t",
-        "15.0\t25.0\t35.0\t1.0\t2.0\t3.0",
-        "",
-    ]
+_QTM_BARE_XYZ = (
+    "NO_OF_FRAMES\t2\nNO_OF_MARKERS\t2\nFREQUENCY\t200\nUNITS\tcm\n"
+    "MARKER_NAMES\tM1\tM2\n"
+    "10.0\t20.0\t30.0\t\t\t\n"
+    "15.0\t25.0\t35.0\t1.0\t2.0\t3.0\n"
 )
 
 
