@@ -341,7 +341,14 @@ def attach_body_skin(
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
     trims = _shirt_trims(root, spec, layers, materials)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
-    trims |= period.attach_period_trims(root, spec, layers, materials, _garment_cloth)
+    trims |= period.attach_period_trims(
+        root,
+        spec,
+        layers,
+        materials,
+        _garment_cloth,
+        dress.Layer(fitted.vertices, weights, skin.faces),
+    )
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }

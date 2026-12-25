@@ -149,7 +149,13 @@ def _sock_band(
     )
 
 
-def leg_socks(skin: Layer, trousers: Layer, settings: SockSettings) -> dict[str, Trim]:
+def leg_socks(
+    skin: Layer,
+    trousers: Layer,
+    settings: SockSettings,
+    *,
+    ankle_z_m: float | None = None,
+) -> dict[str, Trim]:
     """Return ``socks`` and ``sock_cuff`` trims below ``trousers`` knicker hems."""
     loops = sorted(
         open_loops(trousers.vertices, trousers.faces),
@@ -166,14 +172,17 @@ def leg_socks(skin: Layer, trousers: Layer, settings: SockSettings) -> dict[str,
         sign = 1.0 if cy >= 0.0 else -1.0
         keep = (
             (sign * skin.vertices[:, 1] > 0.0)
-            & (skin.vertices[:, 2] <= hem_z + 0.05)
+            & (skin.vertices[:, 2] <= hem_z + 0.06)
             & (np.abs(skin.vertices[:, 1] - cy) < 0.16)
         )
         tri = skin.faces[keep[skin.faces].all(axis=1)]
         if len(tri) == 0:
             raise ValueError("no exposed bare leg below the trousers hem for socks")
         lz = skin.vertices[np.unique(tri), 2]
-        top_max, ankle = float(lz.max()), float(lz.min())
+        top_max = float(lz.max())
+        ankle = (
+            float(lz.min()) if ankle_z_m is None else max(float(lz.min()), ankle_z_m)
+        )
         top = top_max - settings.start_fraction * (top_max - ankle)
         g, th = settings.gap_m, settings.thickness_m
         bot = max(ankle, top - settings.cuff_height_m)
@@ -214,6 +223,7 @@ def attach_period_trims(
     layers: Mapping[str, Layer],
     materials: Mapping[str, str],
     cloth_fn: Callable[..., str],
+    full_skin: Layer | None = None,
 ) -> dict[str, tuple[Trim, str]]:
     """Attach placket (non-default attires), tie, and knee-high socks as plain skins."""
     from src.shared.python.model_appearance import body_skin_attire as attire
@@ -242,8 +252,9 @@ def attach_period_trims(
             for n, r in shirt_tie(layers["shirt"], ts).items()
         }
     if (ss := loaded.worn_socks(worn)) is not None:
+        src = full_skin if full_skin is not None else layers["skin"]
         out |= {
             n: (r, cloth_fn(root, trouser_mat, n, ss.rgba(n)))
-            for n, r in leg_socks(layers["skin"], layers["trousers"], ss).items()
+            for n, r in leg_socks(src, layers["trousers"], ss).items()
         }
     return out
