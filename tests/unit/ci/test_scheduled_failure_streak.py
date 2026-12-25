@@ -884,7 +884,9 @@ def test_valid_two_failed_scheduled_runs_alert_and_block_close(tmp_path: Path) -
     assert doc["close_allowed"] is False
 
 
-@pytest.mark.parametrize(("field", "other"), [("event", "push"), ("status", "in_progress")])
+@pytest.mark.parametrize(
+    ("field", "other"), [("event", "push"), ("status", "in_progress")]
+)
 def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
     field: str, other: str
 ) -> None:
