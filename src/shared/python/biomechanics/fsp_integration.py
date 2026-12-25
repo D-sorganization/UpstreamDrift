@@ -142,9 +142,21 @@ def _plane_centroid_array(plane: Any) -> np.ndarray:
     return np.asarray(c, dtype=np.float64)
 
 
+def _can_dispatch_rust_plane(plane: Any) -> bool:
+    """Return True when the Rust FSP backend can consume *plane* directly."""
+    if not (_RUST_AVAILABLE and _rust_fsp is not None):
+        return False
+    if isinstance(plane, _NumpyPlane):
+        return False
+    rust_plane_cls = getattr(_rust_fsp, "Plane", None)
+    return (
+        isinstance(plane, rust_plane_cls) if isinstance(rust_plane_cls, type) else True
+    )
+
+
 def _slope_deg(plane: Any) -> float:
     """Angle between the plane normal and vertical (+Z), in [0, 90] degrees."""
-    if _RUST_AVAILABLE and _rust_fsp is not None:
+    if _can_dispatch_rust_plane(plane):
         return float(_rust_fsp.fsp_slope_deg(plane))
     normal = _plane_normal_array(plane)
     nz = float(np.clip(abs(normal[2]), -1.0, 1.0))
@@ -166,7 +178,7 @@ def _direction_deg(plane: Any, target_line: np.ndarray) -> float:
     if target.shape != (3,) or not bool(np.all(np.isfinite(target))):
         raise ValueError("target_line must be a finite 3-vector")
 
-    if _RUST_AVAILABLE and _rust_fsp is not None:
+    if _can_dispatch_rust_plane(plane):
         result = float(_rust_fsp.fsp_direction_deg(plane, target.tolist()))
     else:
         hx, hy = -float(normal[1]), float(normal[0])
@@ -198,7 +210,7 @@ def _direction_deg(plane: Any, target_line: np.ndarray) -> float:
 
 def _point_to_plane_distance(point: np.ndarray, plane: Any) -> float:
     """Signed perpendicular distance from *point* to *plane*."""
-    if _RUST_AVAILABLE and _rust_fsp is not None:
+    if _can_dispatch_rust_plane(plane):
         pt = point.tolist() if hasattr(point, "tolist") else list(point)
         return float(_rust_fsp.point_to_fsp_distance(pt, plane))
     normal = _plane_normal_array(plane)
