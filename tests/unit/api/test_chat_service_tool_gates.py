@@ -95,9 +95,9 @@ def test_tool_loop_stops_at_cap_with_terminal_message(tmp_path: Any) -> None:
     assert ctx.messages[-1].content == items[-1].strip()
 
 
-# ``run_inverse_dynamics`` is flagged by its registrar; ``start_engine`` spawns
+# ``submit_run`` is flagged by its registrar; ``start_engine`` spawns
 # a GUI process and ``claude_ask`` a CLI agent, but neither registrar flags it.
-@pytest.mark.parametrize("tool", ["run_inverse_dynamics", "start_engine", "claude_ask"])
+@pytest.mark.parametrize("tool", ["submit_run", "start_engine", "claude_ask"])
 def test_confirmation_tool_is_refused_without_approver(
     tmp_path: Any, tool: str
 ) -> None:
