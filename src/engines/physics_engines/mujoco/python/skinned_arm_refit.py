@@ -461,7 +461,28 @@ def refit_arms_to_club(
         posture,
         opts.posture_weight,
     )
-    source, target = _Model(spec_from), _Model(spec_to)
+    problem = _build_refit_problem(spec_from, spec_to, start, club, opts)
+    return _solve_refit(
+        _Model(spec_to),
+        problem,
+        alignment_weight=opts.alignment_weight,
+        hold_club=opts.hold_club,
+        bent_start_deg={}
+        if bend is None
+        else {f"{trail_side(club.handedness)}{_ELBOW_KEY}": bend},
+    )
+
+
+def _build_refit_problem(
+    spec_from: Mapping[str, Any],
+    spec_to: Mapping[str, Any],
+    start: Array,
+    club: Any,
+    opts: RefitOptions,
+) -> _RefitProblem:
+    """Assemble target club frame, forearm cuffs, bounds, and pull targets."""
+    posture = dict(opts.posture or {})
+    source = _Model(spec_from)
     source.pose(start)
     club_rotation, club_origin = source.club_frame()
     cuffs = {
@@ -483,7 +504,7 @@ def refit_arms_to_club(
     for name, angle in posture.items():
         at = arms.index(order.index(name))
         rest[at], stay[at] = angle, opts.posture_weight
-    problem = _RefitProblem(
+    return _RefitProblem(
         start=start,
         initial=initial,
         arms=arms,
@@ -494,15 +515,6 @@ def refit_arms_to_club(
         high=high,
         rest=rest,
         stay=stay,
-    )
-    return _solve_refit(
-        target,
-        problem,
-        alignment_weight=opts.alignment_weight,
-        hold_club=opts.hold_club,
-        bent_start_deg={}
-        if bend is None
-        else {f"{trail_side(club.handedness)}{_ELBOW_KEY}": bend},
     )
 
 
