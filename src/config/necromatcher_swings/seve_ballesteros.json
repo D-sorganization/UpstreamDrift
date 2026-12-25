@@ -1,0 +1,71 @@
+{
+  "golfer_slug": "seve_ballesteros",
+  "display_name": "Seve Ballesteros",
+  "wave": 1,
+  "era": "c. 1980",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "biomechanics-calibrated",
+  "timing_uncertainty_ms": 40.0,
+  "sources": [
+    "Published European Tour era biomechanics priors: full shoulder turn and expressive wrist release",
+    "Classic persimmon-and-steel driver kinematic phase ratios (late-1970s to early-1980s tour swing)"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.88,
+  "transition_pause_s": 0.03,
+  "downswing_duration_s": 0.28,
+  "follow_through_duration_s": 0.64,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.34,
+  "stance_open_deg": 14.0,
+  "address_spine_tilt_deg": 26.0,
+  "address_knee_flex_deg": 28.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.25,
+  "pelvis_turn_top_deg": 60.0,
+  "thorax_turn_top_deg": 108.0,
+  "lead_heel_lift_top_m": 0.015,
+  "transition_squat_m": 0.024,
+  "pelvis_slide_impact_m": 0.072,
+  "hand_height_top_offset_m": 0.09,
+  "shaft_plane_offset_deg": 12.0,
+  "trail_elbow_flare_top_deg": 10.0,
+  "lead_wrist_flexion_top_deg": -26.0,
+  "downswing_lag_deg": 12.0,
+  "release_rate": 1.48,
+  "finish_pelvis_turn_deg": 90.0,
+  "finish_spine_extension_deg": 18.0,
+  "finish_hand_height_offset_m": 0.08,
+  "tee_height_m": 0.035,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.34,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 3.14,
+      "uncertainty": 0.2
+    },
+    "x_factor_deg": {
+      "target": 48.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 15.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 60.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 108.0,
+      "uncertainty": 6.0
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "golfer_slug": "ben_hogan",
+  "display_name": "Ben Hogan",
+  "wave": 1,
+  "era": "c. 1953",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "hybrid",
+  "timing_uncertainty_ms": 35.0,
+  "sources": [
+    "Ben Hogan's Five Lessons (1957): closed stance, flat swing plane, bowed lead wrist, and hip-led transition priors",
+    "Published 1950s tour biomechanics literature: classic persimmon-and-steel driver rotary swing benchmarks"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "lead_forearm_pronation_rate_deg_s"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.78,
+  "transition_pause_s": 0.02,
+  "downswing_duration_s": 0.27,
+  "follow_through_duration_s": 0.56,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.24,
+  "stance_open_deg": -18.0,
+  "address_spine_tilt_deg": 36.0,
+  "address_knee_flex_deg": 25.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.45,
+  "pelvis_turn_top_deg": 46.0,
+  "thorax_turn_top_deg": 94.0,
+  "lead_heel_lift_top_m": 0.008,
+  "transition_squat_m": 0.034,
+  "pelvis_slide_impact_m": 0.095,
+  "hand_height_top_offset_m": -0.08,
+  "shaft_plane_offset_deg": -24.0,
+  "trail_elbow_flare_top_deg": -6.0,
+  "lead_wrist_flexion_top_deg": 30.0,
+  "downswing_lag_deg": 22.0,
+  "release_rate": 0.62,
+  "finish_pelvis_turn_deg": 110.0,
+  "finish_spine_extension_deg": 10.0,
+  "finish_hand_height_offset_m": -0.04,
+  "tee_height_m": 0.032,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.24,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 2.89,
+      "uncertainty": 0.18
+    },
+    "x_factor_deg": {
+      "target": 48.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 8.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 46.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 94.0,
+      "uncertainty": 6.0
+    }
+  }
+}
