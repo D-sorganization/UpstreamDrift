@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetchParsed } from "./fetch";
 import { fetchToolContract, parseToolContract, toolSections } from "./toolContract";
-import { exampleContract, withValue } from "@/test/toolContractExample";
+import { exampleContract, listContract, withValue } from "@/test/toolContractExample";
 
 vi.mock("./fetch", async (original) => ({
   ...(await original<typeof import("./fetch")>()),
@@ -34,6 +34,7 @@ describe("parseToolContract (#17283)", () => {
     ["unknown viewer", ["results", 1, "viewer"], "hologram", /results\[1\]\.viewer/],
     ["repeated result", ["results", 1, "kind"], "dispersion", /duplicate.*dispersion/],
     ["select without options", ["input_schema", "properties", "shape"], { type: "string" }, /shape.*options/],
+    ["list select without options", ["input_schema", "properties", "shape"], { type: "array", items: { type: "string" } }, /shape.*options/],
   ])("rejects %s", (_name, path, value, message) => {
     expect(() => parseToolContract(withValue(path, value))).toThrow(message);
   });
@@ -47,6 +48,22 @@ describe("toolSections", () => {
       ["Advanced", ["seed", "wind", "mirror", "shot_file"]],
       ["Other Inputs", ["label", "club", "notes"]],
     ]);
+  });
+
+  it("takes the options of a list input from its items (#17336)", () => {
+    const [{ fields }] = toolSections(parseToolContract(listContract()));
+    expect(fields.map((f) => [f.name, f.multiple, f.options.length, f.defaultValue])).toEqual([
+      ["engines", true, 4, ["pendulum_stub"]],
+      ["package", false, 3, "default"],
+      ["checked", true, 13, undefined],
+    ]);
+  });
+
+  it("follows a reference in the items of a list input", () => {
+    const list = { type: "array", items: { $ref: "#/$defs/Club" } };
+    const sections = toolSections(parseToolContract(withValue(["input_schema", "properties", "club"], list)));
+    const club = sections[2].fields.find(({ name }) => name === "club");
+    expect(club).toMatchObject({ control: "select", multiple: true, options: ["driver", "7-iron"] });
   });
 });
 
