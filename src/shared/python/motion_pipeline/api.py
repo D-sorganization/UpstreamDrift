@@ -165,7 +165,7 @@ def _validate_source_format(source_format: str) -> None:
     accepted. Any other value must name a registered adapter, otherwise a
     400 is raised rather than silently auto-detecting (issue #6930).
     """
-    from .sources.registry import registered_adapters
+    from .sources import registered_adapters
 
     if source_format.lower() in ("auto", "passthrough"):
         return
@@ -183,7 +183,7 @@ def _validate_source_format(source_format: str) -> None:
 _SOURCE_FORMAT_DESCRIPTION = (
     "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
     "hrnet_json, mediapipe_json, opencap_session, openpose_json, "
-    "opensim_sto_mot, trc, auto, passthrough)"
+    "opensim_sto_mot, rw3, trc, auto, passthrough)"
 )
 
 _RUN_DESCRIPTION = """
@@ -236,6 +236,11 @@ def _raise_http_for_pipeline_error(
     400 so clients can distinguish bad input from a bug; ``RuntimeError`` ->
     500.
     """
+    from .sources.rw3_adapter import UnverifiedRW3SchemaError
+
+    if isinstance(exc, UnverifiedRW3SchemaError):
+        logger.info(f"Request {request_id}: unverified RW3 schema: {exc}")
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
         logger.info(f"Request {request_id}: invalid input: {exc}")
         raise HTTPException(
