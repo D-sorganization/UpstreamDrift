@@ -20,6 +20,8 @@
  *     {"type": "complete", "session_id": "..."}
  *     {"type": "history", "messages": [...]}
  *     {"type": "error", "detail": "..."}
+ *     {"type": "tool_call_result", "tool": "...", "detail": "...",
+ *      "run": {"run_id": "...", "status": "...", "artifacts": [...]}?}
  *
  * Connects to {VITE_API_URL || ws://localhost:8000}/ws/chat/new with
  * exponential backoff reconnect (capped at 30 s).
@@ -87,12 +89,20 @@ export type ConnectionStatus =
   | 'disconnected'
   | 'error';
 
+/** Simulation run state attached to a chat tool result (#17306). */
+interface RunState {
+  run_id: string;
+  status: string;
+  artifacts: string[];
+}
+
 interface ServerMessage {
   type: string;
   session_id?: string;
   content?: string;
   detail?: string;
   messages?: Array<{ role: ChatRole; content: string }>;
+  run?: RunState;
 }
 
 export interface QuickAction {
@@ -121,6 +131,22 @@ const DEFAULT_QUICK_ACTIONS: QuickAction[] = [
   { label: 'Fix bugs', prompt: 'Review the code above and fix any bugs you find:\n\n', mode: 'insert' },
   { label: 'Add tests', prompt: 'Write tests for the code above:\n\n', mode: 'insert' },
 ];
+
+/** Add the run's progress line, or update it in place on a later poll. */
+function upsertRunMessage(messages: ChatMessage[], run: RunState): ChatMessage[] {
+  const id = `run-${run.run_id}`;
+  const artifacts = run.artifacts.length
+    ? `. Artifacts: ${run.artifacts.join(', ')}`
+    : '';
+  const message: ChatMessage = {
+    id,
+    role: 'system',
+    content: `Run ${run.run_id}: ${run.status}${artifacts}`,
+  };
+  return messages.some((m) => m.id === id)
+    ? messages.map((m) => (m.id === id ? message : m))
+    : [...messages, message];
+}
 
 /**
  * Resolve the chat WebSocket URL.
@@ -291,6 +317,13 @@ export function ChatPanel({
             appendAssistantChunk(payload.content);
           }
           break;
+        case 'tool_call_result': {
+          const { run } = payload;
+          if (run) {
+            setMessages((prev) => upsertRunMessage(prev, run));
+          }
+          break;
+        }
         case 'complete':
           assistantIdRef.current = null;
           setStreaming(false);
