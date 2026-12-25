@@ -14,9 +14,10 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from src.shared.python.app_state import get_state_logger
 from src.shared.python.core.contracts import precondition
@@ -104,8 +105,18 @@ class ChatService:
         from shared.python.ai.sample_tools import register_golf_suite_tools
         from shared.python.ai.tool_registry import ToolRegistry
 
+        from src.sim_run.chat_tools import (
+            RETIRED_STUB_TOOLS,
+            register_sim_run_chat_tools,
+        )
+
+        golf_suite = ToolRegistry()
+        register_golf_suite_tools(golf_suite)
         self._tool_registry = ToolRegistry()
-        register_golf_suite_tools(self._tool_registry)
+        for tool in golf_suite.list_tools():
+            if tool.name not in RETIRED_STUB_TOOLS:
+                self._tool_registry.register_tool(tool)
+        register_sim_run_chat_tools(self._tool_registry)
         self._register_canonical_core_retrieval_tool()
         for tool in self._tool_registry.list_tools():
             if tool.name in _PROCESS_SPAWNING_TOOLS:
@@ -275,11 +286,11 @@ class ChatService:
                 ClaudeCodeAdapter,
             )
 
-            return ClaudeCodeAdapter(model=model)
+            return cast("BaseAgentAdapter", ClaudeCodeAdapter(model=model))
         if key in {"codex_cli", "codex"}:
             from src.shared.python.ai.adapters.codex_cli_adapter import CodexCliAdapter
 
-            return CodexCliAdapter(model=model)
+            return cast("BaseAgentAdapter", CodexCliAdapter(model=model))
         if key in {"agy", "antigravity", "antigravity_cli", "gemini_cli"}:
             if key == "gemini_cli":
                 logger.info(
@@ -290,15 +301,15 @@ class ChatService:
                     AntigravityCliAdapter,
                 )
 
-                from typing import cast
-
-                return cast(BaseAgentAdapter, AntigravityCliAdapter(model=model))
+                return cast("BaseAgentAdapter", AntigravityCliAdapter(model=model))
             except ImportError:
                 from src.shared.python.ai.adapters.gemini_cli_adapter import (
                     GeminiCliAdapter,
                 )
 
-                return GeminiCliAdapter(binary="agy", model=model)
+                return cast(
+                    "BaseAgentAdapter", GeminiCliAdapter(binary="agy", model=model)
+                )
         if key in {"cline_cli", "cline"}:
             from src.shared.python.ai.adapters.cline_adapter import ClineAdapter
 
@@ -757,6 +768,13 @@ class ChatService:
             self._timestamps.pop(oldest_sid, None)
 
 
+# Adapters that flatten each turn into a single CLI prompt.
+_CLI_PROVIDER_NAMES = frozenset({"agy", "claude_code", "codex_cli", "gemini_cli"})
+_CLI_CONTINUATION_PROMPT = (
+    "Continue answering my last request using the tool results above."
+)
+
+
 class _StreamWorker:
     """Thread body that pumps adapter output (and tool calls) into a queue.
 
@@ -855,9 +873,10 @@ class _StreamWorker:
         tool_calls_accumulator: dict[int, dict[str, Any]] = {}
 
         adapter = self._service._adapter
+        message, context = _adapter_turn_input(adapter, self._temp_ctx)
         for chunk in adapter.stream_response(  # type: ignore[union-attr]
-            "",  # message already in context
-            self._temp_ctx,
+            message,
+            context,
             self._service._tool_declarations,
         ):
             if self._stop.is_set():
@@ -905,21 +924,26 @@ class _StreamWorker:
                 )
                 continue
             self._queue.put({"type": "tool_call_started", "tool": tc.name})
-            result_str, success = self._execute_tool(tc)
-            self._queue.put(
-                {
-                    "type": "tool_call_result" if success else "tool_error",
-                    "tool": tc.name,
-                    "detail": result_str,
-                }
-            )
+            result_str, success, run = self._execute_tool(tc)
+            event: dict[str, Any] = {
+                "type": "tool_call_result" if success else "tool_error",
+                "tool": tc.name,
+                "detail": result_str,
+            }
+            if run is not None:
+                event["run"] = run
+            self._queue.put(event)
             self._record_tool_result(tc.id, result_str)
 
-    def _execute_tool(self, tc: Any) -> tuple[str, bool]:
-        """Run one permitted tool with the timeout; return (text, success)."""
+    def _execute_tool(self, tc: Any) -> tuple[str, bool, dict[str, Any] | None]:
+        """Run one permitted tool with the timeout; return (text, success, run).
+
+        ``run`` is the simulation run state when the result names a run.
+        """
         import concurrent.futures
 
         from src.shared.python.ai.config import get_tool_timeout
+        from src.sim_run.chat_tools import run_state
 
         try:
             refusal = self._service._tool_refusal(
@@ -927,7 +951,7 @@ class _StreamWorker:
             )
             if refusal is not None:
                 logger.warning("ChatService: %s", refusal)
-                return refusal, False
+                return refusal, False, None
             timeout_sec = get_tool_timeout()
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                 registry = self._service._tool_registry
@@ -938,19 +962,48 @@ class _StreamWorker:
                 if tool_result.success
                 else str(tool_result.error)
             )
-            return result_str, tool_result.success
+            return result_str, tool_result.success, run_state(tool_result.result)
         except concurrent.futures.TimeoutError:
-            return f"Tool execution timed out after {timeout_sec}s", False
+            return f"Tool execution timed out after {timeout_sec}s", False, None
         # Tool execution may raise arbitrary exceptions from user-defined
         # tools; catch-all prevents a single tool from crashing the session.
         except Exception as e:  # noqa: BLE001
-            return str(e), False
+            return str(e), False, None
+
+
+def _adapter_turn_input(
+    adapter: Any, context: ConversationContext
+) -> tuple[str, ConversationContext]:
+    """Return the ``(message, context)`` pair for one adapter turn.
+
+    API adapters read the whole turn from ``context`` and take a blank message.
+    CLI adapters render one prompt and reject a blank message, so the pending
+    user message moves out of the history, or a continuation prompt follows the
+    tool results (#17303). ``context`` itself is never mutated.
+    """
+    if getattr(adapter, "PROVIDER_NAME", None) not in _CLI_PROVIDER_NAMES:
+        return "", context
+    last = context.messages[-1] if context.messages else None
+    if last is None or last.role != "user" or not last.content.strip():
+        return _CLI_CONTINUATION_PROMPT, context
+    return last.content, replace(context, messages=context.messages[:-1])
 
 
 def _accumulate_tool_call_delta(
     accumulator: dict[int, dict[str, Any]], delta: dict[str, Any]
 ) -> None:
-    """Merge one streamed ``tool_call_delta`` payload into ``accumulator``."""
+    """Merge one ``tool_call_delta`` payload into ``accumulator``.
+
+    API adapters stream OpenAI-style ``tool_calls`` fragments. CLI adapters emit
+    one complete ``ToolCall.to_dict()`` per chunk, with parsed arguments.
+    """
+    if "tool_calls" not in delta and delta.get("name"):
+        accumulator[len(accumulator)] = {
+            "id": delta.get("id"),
+            "name": delta["name"],
+            "arguments": json.dumps(delta.get("arguments") or {}),
+        }
+        return
     for tc in delta.get("tool_calls", []):
         idx = tc.get("index", 0)
         function = tc.get("function", {})

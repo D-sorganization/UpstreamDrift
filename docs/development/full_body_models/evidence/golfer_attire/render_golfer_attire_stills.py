@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Before and after stills of the skinned golfer's attire at five keyframes (#17211).
 
-Run from the repository root with ``MUJOCO_GL=egl PYTHONPATH=.``. Top row:
-the garment skins re-pointed at the library's noise-textured garments (before
-#17211); bottom row: as shipped. Settings:
-``scripts/config/golfer_attire_stills.json``.
+Run from the repository root with ``MUJOCO_GL=egl PYTHONPATH=.`` and,
+optionally, a settings file. Top row: before the slice the settings describe;
+bottom row: after it. ``scripts/config/golfer_attire_stills.json`` (the
+default) shows the plain garments against the library's noise-textured ones;
+``scripts/config/golfer_trim_stills.json`` the collar and cuffs against none.
 """
 
 from __future__ import annotations
@@ -42,8 +43,17 @@ def _keyframes(cfg: dict[str, Any]) -> dict[str, dict[str, float]]:
     return poses
 
 
+def _without(xml: str, names: list[str]) -> str:
+    """``xml`` without the skins ``names``."""
+    for name in names:
+        xml, count = re.subn(rf'(?s)<skin name="{name}" .*?</skin>', "", xml)
+        if count != 1:
+            raise ValueError(f"skin {name!r} not found once in the export")
+    return xml
+
+
 def _before(xml: str, cfg: dict[str, Any]) -> str:
-    """``xml`` with each garment skin on its textured library material."""
+    """``xml`` with each garment skin on its material before the slice."""
     for skin, material in cfg["before_materials"].items():
         xml, count = re.subn(
             rf'(<skin name="{skin}" material=")[^"]+"', rf'\g<1>{material}"', xml
@@ -55,6 +65,7 @@ def _before(xml: str, cfg: dict[str, Any]) -> str:
 
 def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
     """One row of keyframe stills of ``xml`` from camera ``view``."""
+    angles, close = view[:2], view[2:]
     model = mujoco.MjModel.from_xml_string(xml)
     width, height = cfg["frame_px"]
     data, cam = mujoco.MjData(model), mujoco.MjvCamera()
@@ -65,10 +76,12 @@ def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
             for joint, value in pose.items():
                 data.qpos[model.joint(joint).qposadr[0]] = value
             mujoco.mj_forward(model, data)
-            if not row:  # every keyframe framed on the address pose
+            if close:  # a close-up follows the collar
+                cam.lookat[:] = data.xpos[model.body(cfg["close_up_body"]).id]
+            elif not row:  # every keyframe framed on the address pose
                 cam.lookat[:] = data.subtree_com[1]
-            cam.distance = cfg["camera_distance_m"]
-            cam.azimuth, cam.elevation = view
+            cam.distance = close[0] if close else cfg["camera_distance_m"]
+            cam.azimuth, cam.elevation = angles
             renderer.update_scene(data, cam)
             row.append(renderer.render())
     return np.hstack(row)
@@ -76,15 +89,18 @@ def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
 
 def main() -> int:
     """Draw each view's before and after sheet and write the receipt."""
-    cfg = json.loads(CONFIG.read_text())
+    config = Path(sys.argv[1]) if len(sys.argv) > 1 else CONFIG
+    cfg = json.loads(config.read_text())
     spec = json.loads(SPEC.read_text())
     spec["subject"]["body_visual_backend"] = "skinned_cc0"
     doc = document_from_dict({"schema_version": "appearance-v1"})
     after = export_full_body_mjcf(json.dumps(spec).encode(), appearance=doc)[0]
+    before = _without(_before(after, cfg), cfg["dropped_skins"]["before"])
+    after = _without(after, cfg["dropped_skins"]["after"])
     out = ROOT / cfg["output_dir"]
     stills = []
     for view, angles in cfg["views"].items():
-        rows = [_frames(x, cfg, angles) for x in (_before(after, cfg), after)]
+        rows = [_frames(x, cfg, angles) for x in (before, after)]
         name = cfg["still_name"].format(view=view)
         Image.fromarray(np.vstack(rows)).save(out / name, optimize=True)
         stills.append(name)
