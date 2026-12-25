@@ -81,7 +81,9 @@ def test_qtm_tsv_metadata_parses_header(tmp_path: Path) -> None:
 
 def test_qtm_tsv_metadata_rejects_bad_frequency_and_units(tmp_path: Path) -> None:
     bad_fps = _write(
-        tmp_path, "bad_fps.tsv", _QTM_WITH_TIME.replace("FREQUENCY\t100.0", "FREQUENCY\t0")
+        tmp_path,
+        "bad_fps.tsv",
+        _QTM_WITH_TIME.replace("FREQUENCY\t100.0", "FREQUENCY\t0"),
     )
     nan_fps = _write(
         tmp_path,
@@ -152,7 +154,9 @@ def test_qtm_tsv_rejects_marker_count_mismatch(tmp_path: Path) -> None:
 
 
 def test_qtm_tsv_rejects_duplicate_marker_names(tmp_path: Path) -> None:
-    text = _QTM_WITH_TIME.replace("MARKER_NAMES\tPELVIS\tHEAD", "MARKER_NAMES\tPELVIS\tPELVIS")
+    text = _QTM_WITH_TIME.replace(
+        "MARKER_NAMES\tPELVIS\tHEAD", "MARKER_NAMES\tPELVIS\tPELVIS"
+    )
     p = _write(tmp_path, "dup.tsv", text)
     with pytest.raises(AdapterContractError):
         QTMTSVAdapter().load_checked(p)

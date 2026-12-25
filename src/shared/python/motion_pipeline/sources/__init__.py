@@ -71,6 +71,7 @@ from src.shared.python.motion_pipeline.sources.deeplabcut_adapter import (
 from src.shared.python.motion_pipeline.sources.hmr2_adapter import (
     HMR2Adapter,
 )
+from src.shared.python.motion_pipeline.sources.qtm_tsv_adapter import QTMTSVAdapter
 from src.shared.python.motion_pipeline.sources.csv_adapter import CSVAdapter
 from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
 from src.shared.python.motion_pipeline.sources.rw3_adapter import (
@@ -97,6 +98,7 @@ __all__ = [
     "Pose2SimAdapter",
     "Pose2SimDetector",
     "Pose2SimObservations",
+    "QTMTSVAdapter",
     "RW3Adapter",
     "SourceMetadata",
     "TRCAdapter",
