@@ -169,7 +169,7 @@ def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
         discs.append(_button(seat + lift * facing, facing, settings))
         unders.append(np.broadcast_to(under, discs[-1].vertices.shape))
     points = np.vstack([disc.vertices for disc in discs])
-    faces = np.vstack([discs[0].faces, discs[1].faces + len(unders[0])])
-    pair = Layer(points, np.empty((0, 0)), faces)
+    pair_faces = np.vstack([discs[0].faces, discs[1].faces + len(unders[0])])
+    pair = Layer(points, np.empty((0, 0)), pair_faces)
     buttons, held = _worn(shirt, pair, np.vstack(unders))
     return {"placket": Trim(placket, source), "buttons": Trim(buttons, held)}
