@@ -675,12 +675,6 @@ def resolve_private_capture_dir(
     return resolved
 
 
-# Rounding budget for a named partition: wide enough for any summation order of
-# the declared fractions, far narrower than a kilogram of segment mass.
-_PARTITION_REL_TOL = 1e-9
-_PARTITION_ABS_TOL = 1e-9
-
-
 def _check_named_partition(
     provenance: SegmentPartitionProvenance,
     segments: tuple[float, ...],
@@ -689,9 +683,10 @@ def _check_named_partition(
     """Refuse masses a named partition did not produce (DBC-15786-PARTITION).
 
     A partition id is a claim about the numbers, not a label: every segment
-    must equal its declared fraction of ``mass_kg`` within the rounding
-    budget. The factory and direct construction both run this one check
-    through ``__post_init__``.
+    must equal ``fraction * mass_kg`` exactly. A tolerance here would admit a
+    bumped or shorted slot; only the total carries a rounding budget. The
+    factory and direct construction both run this one check through
+    ``__post_init__``.
     """
     declared = provenance.mass_fractions
     if len(declared) != provenance.segment_count or len(segments) != len(declared):
@@ -700,9 +695,7 @@ def _check_named_partition(
         )
     expected = [fraction * mass_kg for fraction in declared]
     for index, (actual, wanted) in enumerate(zip(segments, expected, strict=True)):
-        if not math.isclose(
-            actual, wanted, rel_tol=_PARTITION_REL_TOL, abs_tol=_PARTITION_ABS_TOL
-        ):
+        if actual != wanted:
             raise C3DMetadataContractError(
                 f"segment_masses_kg[{index}] is not the declared share for "
                 f"segment_partition_id {provenance.partition_id}",
@@ -716,8 +709,8 @@ class NormalizedAnthropometryV1:
 
     Invariant: ``segment_partition_id`` names the table that produced
     ``segment_masses_kg``. A record may only carry a named partition when
-    every mass is that partition's declared fraction of ``mass_kg`` within a
-    rounding budget, so the provenance is a guarantee rather than a
+    every mass is exactly that partition's declared fraction of ``mass_kg``,
+    so the provenance is a guarantee rather than a
     caller-supplied label.
     """
 

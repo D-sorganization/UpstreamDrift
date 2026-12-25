@@ -116,16 +116,16 @@ def test_segment_partition_provenance_never_assigns_a_residual() -> None:
         raise AssertionError(f"provenance still assigns a residual: {text!r}")
 
 
-def test_partition_verifier_rejects_a_forged_last_slot_bump() -> None:
-    """Forged masses: a compensated last-slot bump must refuse at construction.
+@pytest.mark.parametrize("bump", (1e-6, 5e-10, -9e-10))
+def test_partition_verifier_rejects_a_forged_last_slot_bump(bump: float) -> None:
+    """Forged masses: a compensated last-slot bump or short must refuse.
 
-    The bump (rel 1e-6, far above the 1e-9 rounding budget) is compensated
-    on the first slot so the total still closes; only recomputing every
-    declared share catches it.
+    The change (kg), including ones below the total's 1e-9 rounding budget, is
+    compensated on the first slot so the total still closes; only exact
+    recomputation of every declared share catches it.
     """
     anthro = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
     forged = list(anthro.segment_masses_kg)
-    bump = forged[-1] * 1e-6
     forged[-1] += bump
     forged[0] -= bump
     with pytest.raises(mod.C3DMetadataContractError, match="segment_masses_kg"):
