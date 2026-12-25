@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import importlib
 import json
 import math
 import subprocess
@@ -74,7 +75,10 @@ SUBJECT = {
     "lead_in_score": 0.0,
 }
 CONDITION = {"shaft_stiffness_scale": 1.0, "shaft_mass_kg": DRIVER.shaft_mass_kg}
-RUST_KERNEL = "src.shared.python.physics.rust_kernel.is_rust_available"
+# Bound by module object, not dotted string: string-form monkeypatch
+# resolution walks package attributes, which a busy worker process may
+# not carry for this submodule (CI shard failure, PR #17201 attempt 2).
+rust_kernel = importlib.import_module("src.shared.python.physics.rust_kernel")
 
 
 def make_case(**changes: Any) -> GripDrivenCase:
@@ -154,7 +158,7 @@ def test_bad_case_is_refused(changes: dict[str, Any]) -> None:
 def test_unavailable_flight_model_is_refused_not_replaced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(RUST_KERNEL, lambda: False)
+    monkeypatch.setattr(rust_kernel, "is_rust_available", lambda: False)
     case = make_case(flight_model=FlightModelChoice.RUST_BALL_FLIGHT)
     with pytest.raises(PredictionValidationError, match="rust_ball_flight"):
         GripDrivenShaftPlant(case)
@@ -391,7 +395,7 @@ def test_every_configuration_has_its_own_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every field of the case and every fitting setting reaches the identity."""
-    monkeypatch.setattr(RUST_KERNEL, lambda: True)
+    monkeypatch.setattr(rust_kernel, "is_rust_available", lambda: True)
     track, head = reference_grip_track(), reference_head_geometry(LOFT_RAD)
     grip, turn = track.grip_m.copy(), track.rotation.copy()
     grip[7, 1] += 1e-6
@@ -475,7 +479,7 @@ def test_open_path_finding_blocks() -> None:
 
 
 def test_rust_flight_adds_its_own_finding(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(RUST_KERNEL, lambda: True)
+    monkeypatch.setattr(rust_kernel, "is_rust_available", lambda: True)
     plant = GripDrivenShaftPlant(
         make_case(flight_model=FlightModelChoice.RUST_BALL_FLIGHT)
     )
