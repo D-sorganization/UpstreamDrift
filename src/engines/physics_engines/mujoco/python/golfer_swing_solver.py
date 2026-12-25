@@ -41,15 +41,22 @@ def _ik_sites(m: mujoco.MjModel, d: mujoco.MjData, jd: list[int], tgt: list[tupl
     mj_lsr._forward_kinematics(m, d)
 
 
-def _fit_arm_pitch(m: mujoco.MjModel, d: mujoco.MjData, adr: np.ndarray, row: np.ndarray, zq: int, z0: float, ly: int, ry: int, head: int, tgt_z: float) -> float:  # fmt: skip
+def _fit_arm_pitch(m: mujoco.MjModel, d: mujoco.MjData, q0: np.ndarray, arm_y: tuple[int, int], head: int, tgt_z: float) -> float:  # fmt: skip
     lo, hi = -0.35, 0.35
     for _ in range(10):
         mid = 0.5 * (lo + hi)
-        d.qpos[:], d.qpos[adr] = 0.0, row
-        d.qpos[zq], d.qpos[ly], d.qpos[ry] = d.qpos[zq] - z0, d.qpos[ly] + mid, d.qpos[ry] + mid  # fmt: skip
+        d.qpos[:] = q0
+        d.qpos[list(arm_y)] += mid
         mj_lsr._forward_kinematics(m, d)
         lo, hi = (mid, hi) if float(d.xpos[head, 2]) > tgt_z else (lo, mid)
     return 0.5 * (lo + hi)
+
+
+def _grounded_qpos(nq: int, adr: np.ndarray, row: np.ndarray, zq: int, z0: float) -> np.ndarray:  # fmt: skip
+    q = np.zeros(nq)
+    q[adr] = row
+    q[zq] -= z0
+    return q
 
 
 def _mjerk(u: np.ndarray) -> np.ndarray:
@@ -122,7 +129,9 @@ def solve_golfer_swing(profile: gss.GolferSwingProfileV1, *, model_xml: str, spe
     nb_i, nd_i, i_ah = max(20, round(profile.backswing_duration_s / profile.dt_s)), max(12, round(profile.downswing_duration_s / profile.dt_s)), max(2, round(profile.address_hold_s / profile.dt_s))  # fmt: skip
     i_top, i_imp = i_ah + nb_i, i_ah + nb_i + max(2, round(profile.transition_pause_s / profile.dt_s)) + nd_i  # fmt: skip
     ly, ry, arm_q = int(m.jnt_qposadr[jnt["LSInputY"]]), int(m.jnt_qposadr[jnt["RSInputY"]]), m.jnt_qposadr[arm]  # fmt: skip
-    dy_a, dy_i = _fit_arm_pitch(m, d, adr, rows[0], zq, z0, ly, ry, head, profile.tee_height_m + 0.040), _fit_arm_pitch(m, d, adr, rows[min(i_imp, len(rows) - 1)], zq, z0, ly, ry, head, profile.tee_height_m + 0.038)  # fmt: skip
+    q_addr, q_imp = (_grounded_qpos(m.nq, adr, rows[k], zq, z0) for k in (0, min(i_imp, len(rows) - 1)))  # fmt: skip
+    dy_a = _fit_arm_pitch(m, d, q_addr, (ly, ry), head, profile.tee_height_m + 0.040)
+    dy_i = _fit_arm_pitch(m, d, q_imp, (ly, ry), head, profile.tee_height_m + 0.038)
     prev_arm: np.ndarray | None = None
     qpos: list[np.ndarray] = []
     club: list[np.ndarray] = []
