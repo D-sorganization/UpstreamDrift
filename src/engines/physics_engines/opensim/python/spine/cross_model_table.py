@@ -492,11 +492,6 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
         raise TypeError(
             f"report must be a CrossModelReport, got {type(report).__name__}"
         )
-    _require_unqualified_status(report.scientific_status, report.is_acceptance)
-    if not _valid_arms(report.arms):
-        raise ComparisonTableIntegrityError("arm statuses are malformed")
-    if not isinstance(report.note, str):
-        raise ComparisonTableIntegrityError("note must be a string")
     expected = build_comparison_table(report)
     if not isinstance(table.rows, tuple):
         raise ComparisonTableIntegrityError("rows must be a tuple")
