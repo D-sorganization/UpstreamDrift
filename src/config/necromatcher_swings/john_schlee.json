@@ -1,0 +1,71 @@
+{
+  "golfer_slug": "john_schlee",
+  "display_name": "John Schlee",
+  "wave": 2,
+  "era": "c. 1973",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "biomechanics-calibrated",
+  "timing_uncertainty_ms": 40.0,
+  "sources": [
+    "Classic early-1970s persimmon-wood and steel-shaft driver priors",
+    "Published golf biomechanics literature: low-plane bowed-lead-wrist rotary swing kinematics"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.85,
+  "transition_pause_s": 0.04,
+  "downswing_duration_s": 0.28,
+  "follow_through_duration_s": 0.56,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.3,
+  "stance_open_deg": -4.0,
+  "address_spine_tilt_deg": 31.0,
+  "address_knee_flex_deg": 18.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.5,
+  "pelvis_turn_top_deg": 34.0,
+  "thorax_turn_top_deg": 86.0,
+  "lead_heel_lift_top_m": 0.005,
+  "transition_squat_m": 0.038,
+  "pelvis_slide_impact_m": 0.078,
+  "hand_height_top_offset_m": -0.07,
+  "shaft_plane_offset_deg": -20.0,
+  "trail_elbow_flare_top_deg": -10.0,
+  "lead_wrist_flexion_top_deg": 18.0,
+  "downswing_lag_deg": 16.0,
+  "release_rate": 0.76,
+  "finish_pelvis_turn_deg": 82.0,
+  "finish_spine_extension_deg": 2.0,
+  "finish_hand_height_offset_m": -0.06,
+  "tee_height_m": 0.032,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.3,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 3.04,
+      "uncertainty": 0.2
+    },
+    "x_factor_deg": {
+      "target": 52.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 5.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 34.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 86.0,
+      "uncertainty": 6.0
+    }
+  }
+}
