@@ -152,6 +152,35 @@ def _check_peak_arithmetic(
         )
 
 
+def _require_text_cells(row: TableRow, where: str) -> None:
+    for name in (
+        "baseline",
+        "variant",
+        "attribution",
+        "observable",
+        "level",
+        "quantity",
+        "units",
+    ):
+        if not isinstance(getattr(row, name), str):
+            raise ComparisonTableIntegrityError(f"{where}: {name} must be a string")
+    factors = row.differing_factors
+    if not isinstance(factors, tuple) or not all(isinstance(f, str) for f in factors):
+        raise ComparisonTableIntegrityError(
+            f"{where}: differing_factors must be a tuple of strings"
+        )
+
+
+def _require_unique_keys(rows: tuple[TableRow, ...]) -> None:
+    """Refuse two rows for one (pair, observable, level, quantity) cell."""
+    seen: set[tuple[str, str, str, str]] = set()
+    for index, row in enumerate(rows):
+        key = (row.pair, row.observable, row.level, row.quantity)
+        if key in seen:
+            raise ComparisonTableIntegrityError(f"row {index}: duplicate key {key}")
+        seen.add(key)
+
+
 def _require_quotable(table: ComparisonTable) -> None:
     """Refuse a table whose status, containers or row arithmetic are forged.
 
@@ -172,6 +201,8 @@ def _require_quotable(table: ComparisonTable) -> None:
             row.ratio,
             f"row {index}",
         )
+        _require_text_cells(row, f"row {index}")
+    _require_unique_keys(table.rows)
     if not _valid_arms(table.arms):
         raise ComparisonTableIntegrityError("arm statuses are malformed")
     if not isinstance(table.unmatched, tuple) or not all(
@@ -279,7 +310,8 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         ComparisonTableContractError: a peak or ratio is a bool, a non-number,
             NaN or infinite.
         ComparisonTableIntegrityError: a delta or ratio does not equal the
-            arithmetic of the peaks it was given.
+            arithmetic of the peaks it was given, or two deltas share one
+            (pair, observable, level, quantity) key.
 
     Postconditions: rows are ordered by pair, observable, caudal-to-cranial
     level and quantity; every arm of the report is listed with its status
@@ -320,6 +352,7 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         arms=tuple(report.arms),
         note=report.note,
     )
+    _require_unique_keys(table.rows)
     ensure(len(table.rows) == expected, "every delta becomes one row", table)
     return table
 

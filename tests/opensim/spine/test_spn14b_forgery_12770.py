@@ -366,3 +366,78 @@ def test_regime_summarize_and_verify_refuse_non_sequence_samples(
         verify_senteler_regime_summary(
             cast(Any, summary), cast(Any, iter(samples)), _THRESHOLDS
         )
+
+
+def _assert_not_quotable(table: ComparisonTable, pattern: str, target: Path) -> None:
+    with pytest.raises(ComparisonTableIntegrityError, match=pattern):
+        render_markdown(table)
+    with pytest.raises(ComparisonTableIntegrityError, match=pattern):
+        write_table_csv(table, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value", "pattern"),
+    [
+        ("arms", ("not-an-arm",), "arm statuses"),
+        ("arms", [], "arm statuses"),
+        ("unmatched", ("not-an-entry",), "unmatched"),
+        ("unmatched", [], "unmatched"),
+        ("note", 123, "note"),
+    ],
+)
+def test_render_and_csv_refuse_malformed_table_members(
+    tmp_path: Path, field: str, forged_value: Any, pattern: str
+) -> None:
+    table, _ = _unit_peak_table()
+    forged = replace(table, **{field: cast(Any, forged_value)})
+    _assert_not_quotable(forged, pattern, tmp_path / "forged.csv")
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value"),
+    [
+        ("baseline", None),
+        ("variant", None),
+        ("attribution", None),
+        ("observable", None),
+        ("level", 42),
+        ("quantity", None),
+        ("units", None),
+        ("differing_factors", 5),
+        ("differing_factors", ["passive_stiffness"]),
+        ("differing_factors", (5,)),
+    ],
+)
+def test_render_and_csv_refuse_wrong_type_text_cells(
+    tmp_path: Path, field: str, forged_value: Any
+) -> None:
+    table, _ = _unit_peak_table()
+    row = replace(table.rows[0], **{field: cast(Any, forged_value)})
+    _assert_not_quotable(replace(table, rows=(row,)), field, tmp_path / "forged.csv")
+
+
+def test_build_render_and_csv_refuse_a_repeated_row_key(tmp_path: Path) -> None:
+    table, _ = _unit_peak_table()
+    second = replace(table.rows[0], variant_peak=3.0, delta=2.0, ratio=3.0)
+    forged = replace(table, rows=(table.rows[0], second))
+    _assert_not_quotable(forged, "duplicate key", tmp_path / "forged.csv")
+
+    pair = ArmPair(
+        baseline="a",
+        variant="b",
+        differing_factors=("passive_stiffness",),
+        attribution="passive_stiffness",
+        deltas=(_delta(), _delta(variant_peak=900.0, delta=800.0, ratio=9.0)),
+        unmatched=(),
+    )
+    with pytest.raises(ComparisonTableIntegrityError, match="duplicate key"):
+        build_comparison_table(_pair_report(pair))
+
+
+def test_table_verify_refuses_dropped_arms() -> None:
+    arm = ArmRecord("a", "model-a", True, "pass", ())
+    report = CrossModelReport(arms=(arm,), pairs=(_empty_report_pair(),), note="")
+    table = build_comparison_table(report)
+    with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+        verify_comparison_table(replace(table, arms=()), report)
