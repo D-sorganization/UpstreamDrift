@@ -17,9 +17,12 @@ import base64
 import json
 import logging
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from src.api.models.responses import SimulationErrorInfo
 
 from .agent_api import (
     SERVER_NAME,
@@ -32,7 +35,7 @@ from .agent_capability_tools import (
     agent_capability_tool_specs,
 )
 from .fleet_agent_api import CONTRACT_VERSION, client_run_record_v1
-from .models import RunRequest, export_schemas
+from .models import RunRecord, RunRequest, export_schemas
 from .putting_core_tools import core_tool_handlers, core_tool_specs
 from .putting_tools import putting_tool_handlers, putting_tool_specs
 from .store import RunNotFoundError, SimulationRunStore
@@ -106,7 +109,8 @@ class SimulationMcpServer:
         }
         return {"content": [{"type": "text", "text": json.dumps(payload)}]}
 
-    def tool_submit_run(self, arguments: dict[str, Any]) -> dict[str, Any]:
+    def _create_run(self, arguments: dict[str, Any]) -> RunRecord:
+        """Authorize and validate a submission, then store it as queued."""
         self.security.check_auth(arguments.get("auth_token"))
         self.security.check_execution_allowed()
         req_payload = arguments.get("request") or arguments
@@ -116,7 +120,35 @@ class SimulationMcpServer:
         except Exception as exc:
             raise ValueError(f"Invalid RunRequest payload: {exc}") from exc
 
-        record = self.store.create_run(request)
+        return self.store.create_run(request)
+
+    def start_run(self, arguments: dict[str, Any]) -> RunRecord:
+        """Queue a run and execute it on a background thread.
+
+        Poll the returned record's ``run_id`` for progress. A crash outside the
+        worker is stored as a failed run, never lost with the thread.
+        """
+        record = self._create_run(arguments)
+        threading.Thread(
+            target=self._execute_in_background,
+            args=(record,),
+            name=f"sim-run-{record.run_id}",
+            daemon=True,
+        ).start()
+        return record
+
+    def _execute_in_background(self, record: RunRecord) -> None:
+        try:
+            self.worker_pool.execute_run(record)
+        except Exception as exc:  # noqa: BLE001 — recorded on the run
+            _LOG.exception("background run %s crashed", record.run_id)
+            error = SimulationErrorInfo(
+                code="worker_error", stage="execution", message=str(exc), details=None
+            )
+            self.store.fail_run(record.run_id, error=error)
+
+    def tool_submit_run(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        record = self._create_run(arguments)
         try:
             finished = self.worker_pool.execute_run(record)
         except SimulationBusyError as exc:
@@ -189,7 +221,8 @@ class SimulationMcpServer:
             **agent_capability_tool_handlers(self.security.check_auth, self.store),
         }
 
-    def tool_specs(self) -> list[dict[str, Any]]:
+    @staticmethod
+    def tool_specs() -> list[dict[str, Any]]:
         """Pinned MCP tool list shared by JSON-RPC tests and FastMCP ``tools/list``."""
         a = {"auth_token": "string"}
         run_p = {

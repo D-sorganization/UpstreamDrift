@@ -79,8 +79,18 @@ class ChatService:
         from shared.python.ai.sample_tools import register_golf_suite_tools
         from shared.python.ai.tool_registry import ToolRegistry
 
+        from src.sim_run.chat_tools import (
+            RETIRED_STUB_TOOLS,
+            register_sim_run_chat_tools,
+        )
+
+        golf_suite = ToolRegistry()
+        register_golf_suite_tools(golf_suite)
         self._tool_registry = ToolRegistry()
-        register_golf_suite_tools(self._tool_registry)
+        for tool in golf_suite.list_tools():
+            if tool.name not in RETIRED_STUB_TOOLS:
+                self._tool_registry.register_tool(tool)
+        register_sim_run_chat_tools(self._tool_registry)
         self._register_canonical_core_retrieval_tool()
         self._tool_declarations = self._build_tool_declarations()
 
@@ -814,21 +824,26 @@ class _StreamWorker:
                 )
                 continue
             self._queue.put({"type": "tool_call_started", "tool": tc.name})
-            result_str, success = self._execute_tool(tc)
-            self._queue.put(
-                {
-                    "type": "tool_call_result" if success else "tool_error",
-                    "tool": tc.name,
-                    "detail": result_str,
-                }
-            )
+            result_str, success, run = self._execute_tool(tc)
+            event: dict[str, Any] = {
+                "type": "tool_call_result" if success else "tool_error",
+                "tool": tc.name,
+                "detail": result_str,
+            }
+            if run is not None:
+                event["run"] = run
+            self._queue.put(event)
             self._record_tool_result(tc.id, result_str)
 
-    def _execute_tool(self, tc: Any) -> tuple[str, bool]:
-        """Run one tool with the configured timeout; return (text, success)."""
+    def _execute_tool(self, tc: Any) -> tuple[str, bool, dict[str, Any] | None]:
+        """Run one tool with the configured timeout; return (text, success, run).
+
+        ``run`` is the simulation run state when the result names a run.
+        """
         import concurrent.futures
 
         from src.shared.python.ai.config import get_tool_timeout
+        from src.sim_run.chat_tools import run_state
 
         try:
             timeout_sec = get_tool_timeout()
@@ -841,13 +856,13 @@ class _StreamWorker:
                 if tool_result.success
                 else str(tool_result.error)
             )
-            return result_str, tool_result.success
+            return result_str, tool_result.success, run_state(tool_result.result)
         except concurrent.futures.TimeoutError:
-            return f"Tool execution timed out after {timeout_sec}s", False
+            return f"Tool execution timed out after {timeout_sec}s", False, None
         # Tool execution may raise arbitrary exceptions from user-defined
         # tools; catch-all prevents a single tool from crashing the session.
         except Exception as e:  # noqa: BLE001
-            return str(e), False
+            return str(e), False, None
 
 
 def _accumulate_tool_call_delta(

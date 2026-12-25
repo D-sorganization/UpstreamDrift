@@ -234,6 +234,15 @@ class SimulationRunStore:
         os.replace(temp_path, artifact_path)
         return artifact_path
 
+    def list_artifacts(self, run_id: str) -> list[str]:
+        """Sorted relative names of the run's stored artifacts."""
+        root = self.get_run_dir(run_id) / "artifacts"
+        return sorted(
+            path.relative_to(root).as_posix()
+            for path in root.rglob("*")
+            if path.is_file()
+        )
+
     def get_total_disk_usage(self) -> int:
         """Calculate total disk bytes consumed across all runs in results root."""
         if not self.results_root.exists():
