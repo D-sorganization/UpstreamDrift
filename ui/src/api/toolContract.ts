@@ -69,7 +69,7 @@ export interface ToolSection {
 /** Own keys only, so an input named "constructor" is not found by accident. */
 const hasKey = (object: object, key: string): boolean => Object.keys(object).includes(key);
 
-function record(value: unknown, path: string, keys?: readonly string[]): JsonObject {
+export function record(value: unknown, path: string, keys?: readonly string[]): JsonObject {
   if (!isRecord(value)) fail(`${path} must be an object`);
   const unknown = keys && Object.keys(value).find((key) => !keys.includes(key));
   if (unknown !== undefined) fail(`${path} has unknown key "${unknown}"`);
@@ -81,7 +81,7 @@ function list(value: unknown, path: string): unknown[] {
   return value;
 }
 
-function text(value: unknown, path: string): void {
+export function text(value: unknown, path: string): void {
   if (typeof value !== "string" || !value.trim()) fail(`${path} must be a non-blank string`);
 }
 
@@ -89,7 +89,7 @@ function optionalText(value: unknown, path: string): void {
   if (value !== undefined && value !== null) text(value, path);
 }
 
-function oneOf(value: unknown, allowed: readonly unknown[], path: string): void {
+export function oneOf(value: unknown, allowed: readonly unknown[], path: string): void {
   if (!allowed.includes(value)) fail(`${path} must be one of ${allowed.join("|")}`);
 }
 
