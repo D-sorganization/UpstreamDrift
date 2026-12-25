@@ -129,7 +129,8 @@ def solve_golfer_swing(profile: gss.GolferSwingProfileV1, *, model_xml: str, spe
     gap: list[float] = []
     foot: list[float] = []
     for fi, row in enumerate(rows):
-        d.qpos[:], d.qpos[adr], d.qpos[zq] = 0.0, row, d.qpos[zq] - z0
+        d.qpos[:], d.qpos[adr] = 0.0, row
+        d.qpos[zq] -= z0
         wa = float(np.clip(1.0 - max(0.0, fi - i_ah) / max(nb_i * 0.5, 1.0), 0.0, 1.0)) if fi <= i_top else 0.0  # fmt: skip
         dp = wa * dy_a + (1.0 - wa) * float(np.exp(-(((fi - i_imp) / max(nd_i * 0.32, 8.0)) ** 2))) * dy_i  # fmt: skip
         d.qpos[ly], d.qpos[ry] = d.qpos[ly] + dp, d.qpos[ry] + dp
