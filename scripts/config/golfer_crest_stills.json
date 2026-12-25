@@ -1,0 +1,27 @@
+{
+  "_about": "#17211: before and after stills of the crest on the polo's left chest, face-on and close up. Drawn by docs/development/full_body_models/evidence/golfer_attire/render_golfer_attire_stills.py scripts/config/golfer_crest_stills.json.",
+  "output_dir": "docs/development/full_body_models/evidence/golfer_attire",
+  "receipt": "golfer_crest_stills.json",
+  "still_name": "golfer_crest_{view}_before_after.png",
+  "_keyframes": "The keyframes and their meaning are those of golfer_placket_stills.json: synthetic poses, not a fitted swing.",
+  "keyframes": {
+    "address": ["address", 1.0],
+    "mid_backswing": ["top", 0.5],
+    "top": ["top", 1.0],
+    "impact": ["impact", 1.0],
+    "finish": ["finish", 1.0]
+  },
+  "_views": "View -> [camera azimuth, elevation in degrees, and for a close-up its distance in metres]; the close-up azimuth is from the heading of close_up_body.",
+  "views": { "face_on": [0.0, 5.0], "close_up": [30.0, 0.0, 0.55] },
+  "_close_up_body": "The body the placket's close-up looks at, and turns with; the camera stands 30 degrees to the golfer's left, which keeps the crest in view in every keyframe.",
+  "close_up_body": "solid_reference:GolfSwing3D_Kinetic/HubtoRS",
+  "close_up_turns": true,
+  "frame_px": [208, 284],
+  "camera_distance_m": 2.9,
+  "_before": "Before this slice the polo had no crest: the before row leaves the crest and its mark out of today's export.",
+  "before_materials": {},
+  "dropped_skins": {
+    "before": ["body_skin_crest", "body_skin_crest_mark"],
+    "after": []
+  }
+}
