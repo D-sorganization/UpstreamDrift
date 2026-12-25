@@ -174,3 +174,324 @@ def test_main_emits_stale_waivers_to_stderr(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "Stale pip-audit waiver: CVE-2024-0001 for demo" in captured.err
+
+
+def _write_manifest(tmp_path: Path, waivers: list[dict[str, object]]) -> Path:
+    import json
+
+    waiver_file = tmp_path / "waivers.json"
+    waiver_file.write_text(
+        json.dumps({"schema_version": 1, "waivers": waivers}),
+        encoding="utf-8",
+    )
+    return waiver_file
+
+
+def _valid_entry(**overrides: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "vuln": "CVE-2026-137940",
+        "package": "pillow",
+        "reason": "Transitive pillow 13.0.0 has no fixed upstream release.",
+        "tracked_in": "#17056",
+        "expires_on": "2027-01-04",
+    }
+    entry.update(overrides)
+    return entry
+
+
+@pytest.mark.unit
+def test_cli_rejects_expired_waiver_loudly(tmp_path, monkeypatch, capsys):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(expires_on="2027-01-04")])
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_pip_audit_waivers.py",
+            "--waiver-file",
+            str(waiver_file),
+            "--today",
+            "2027-01-04",
+        ],
+    )
+    assert module.main() == 0
+    assert capsys.readouterr().out == "--ignore-vuln\nCVE-2026-137940\n"
+
+    waivers = module.load_waivers(waiver_file)
+    assert module.find_expired_waivers(waivers, today=date(2027, 1, 4)) == []
+    assert module.find_expired_waivers(waivers, today=date(2027, 1, 5)) == waivers
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_pip_audit_waivers.py",
+            "--waiver-file",
+            str(waiver_file),
+            "--today",
+            "2027-01-05",
+        ],
+    )
+    assert module.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Expired pip-audit waiver: CVE-2026-137940 for pillow" in captured.err
+
+
+@pytest.mark.unit
+def test_cli_rejects_stale_unreported_advisory_loudly(tmp_path, monkeypatch, capsys):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry()])
+    audit_report = tmp_path / "audit.json"
+    audit_report.write_text('{"dependencies": []}', encoding="utf-8")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_pip_audit_waivers.py",
+            "--waiver-file",
+            str(waiver_file),
+            "--audit-report",
+            str(audit_report),
+            "--today",
+            "2026-12-25",
+        ],
+    )
+    assert module.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Stale pip-audit waiver: CVE-2026-137940 for pillow" in captured.err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "expires_on",
+    ["MISSING", "2027-02-30", "not-a-date", 20270104, True],
+)
+def test_load_waivers_rejects_missing_and_malformed_expires_on(tmp_path, expires_on):
+    module = _load_script_module("check_pip_audit_waivers")
+    entry = _valid_entry()
+    if expires_on == "MISSING":
+        del entry["expires_on"]
+    else:
+        entry["expires_on"] = expires_on
+    waiver_file = _write_manifest(tmp_path, [entry])
+
+    with pytest.raises(module.WaiverContractError, match="expires_on"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_reason", ["", "   ", 123, None, True])
+def test_load_waivers_rejects_empty_and_nonstring_reason(tmp_path, bad_reason):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(reason=bad_reason)])
+
+    with pytest.raises(module.WaiverContractError, match="reason"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_vuln",
+    [
+        "NOT_AN_ADVISORY_ID",
+        "--fix",
+        "CVE-2026",
+        "cve-2026-137940",
+        "GHSA-",
+        "CVE-2026-137940 --dry-run",
+    ],
+)
+def test_load_waivers_rejects_unknown_advisory_id_vuln(tmp_path, bad_vuln):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(vuln=bad_vuln)])
+
+    with pytest.raises(module.WaiverContractError, match="vuln"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_alias", ["NOT_AN_ADVISORY_ID", "--fix"])
+def test_load_waivers_rejects_unknown_advisory_id_alias(tmp_path, bad_alias):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(aliases=[bad_alias])])
+
+    with pytest.raises(module.WaiverContractError, match="aliases"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+def test_load_waivers_rejects_duplicate_case_and_alias_entries(tmp_path):
+    module = _load_script_module("check_pip_audit_waivers")
+
+    case_dup = _write_manifest(
+        tmp_path,
+        [
+            _valid_entry(vuln="GHSA-rr9w-vmjp-9cg9", expires_on="2027-01-04"),
+            _valid_entry(vuln="GHSA-RR9W-VMJP-9CG9", expires_on="2027-01-05"),
+        ],
+    )
+    with pytest.raises(module.WaiverContractError, match=r"(?s)duplicate.*vuln"):
+        module.load_waivers(case_dup)
+
+    alias_cross_dup = _write_manifest(
+        tmp_path,
+        [
+            _valid_entry(
+                vuln="CVE-2026-137940",
+                aliases=["GHSA-rr9w-vmjp-9cg9"],
+                expires_on="2027-01-04",
+            ),
+            _valid_entry(vuln="GHSA-rr9w-vmjp-9cg9", expires_on="2027-01-05"),
+        ],
+    )
+    with pytest.raises(
+        module.WaiverContractError, match=r"(?s)duplicate.*(vuln|aliases)"
+    ):
+        module.load_waivers(alias_cross_dup)
+
+    self_alias_dup = _write_manifest(
+        tmp_path,
+        [_valid_entry(vuln="CVE-2026-137940", aliases=["CVE-2026-137940"])],
+    )
+    with pytest.raises(module.WaiverContractError, match=r"(?s)duplicate.*aliases"):
+        module.load_waivers(self_alias_dup)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_tracked_in", ["#", "#abc", "#0"])
+def test_load_waivers_rejects_malformed_tracked_in(tmp_path, bad_tracked_in):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(tracked_in=bad_tracked_in)])
+
+    with pytest.raises(module.WaiverContractError, match="tracked_in"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_vuln",
+    [
+        "CVE-٢٠٢٦-١٣٧٩٤٠",
+        "CVE-2026-١٣٧٩٤٠",
+        "GHSA-rr9w-vmjp-9cg٩",
+    ],
+)
+def test_load_waivers_rejects_non_ascii_digit_advisory_id(tmp_path, bad_vuln):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(vuln=bad_vuln)])
+
+    with pytest.raises(module.WaiverContractError, match="vuln"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_tracked_in", ["#1٢٣", "#12٣"])
+def test_load_waivers_rejects_non_ascii_digit_tracked_in(tmp_path, bad_tracked_in):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(tracked_in=bad_tracked_in)])
+
+    with pytest.raises(module.WaiverContractError, match="tracked_in"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+def test_load_waivers_rejects_non_ascii_digit_expires_on(tmp_path):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(expires_on="٢٠٢٧-01-04")])
+
+    with pytest.raises(module.WaiverContractError, match="expires_on"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("first_package", "second_package"),
+    [
+        ("my-pkg", "my_pkg"),
+        ("My.Pkg", "my-pkg"),
+        ("my--pkg", "my_pkg"),
+    ],
+)
+def test_load_waivers_rejects_duplicate_via_pep503_package_variant(
+    tmp_path, first_package, second_package
+):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(
+        tmp_path,
+        [
+            _valid_entry(package=first_package),
+            _valid_entry(package=second_package, expires_on="2027-01-05"),
+        ],
+    )
+
+    with pytest.raises(module.WaiverContractError, match=r"(?s)duplicate.*vuln"):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+def test_load_waivers_rejects_alias_duplicate_via_pep503_package_variant(tmp_path):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(
+        tmp_path,
+        [
+            _valid_entry(
+                package="my-pkg",
+                aliases=["GHSA-rr9w-vmjp-9cg9"],
+            ),
+            _valid_entry(
+                vuln="GHSA-rr9w-vmjp-9cg9",
+                package="My_Pkg",
+                expires_on="2027-01-05",
+            ),
+        ],
+    )
+
+    with pytest.raises(
+        module.WaiverContractError, match=r"(?s)duplicate.*(vuln|aliases)"
+    ):
+        module.load_waivers(waiver_file)
+
+
+@pytest.mark.unit
+def test_find_stale_waivers_matches_pep503_and_case_variants(tmp_path):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(package="My_Pkg")])
+    waivers = module.load_waivers(waiver_file)
+
+    reported = {("my-pkg", "cve-2026-137940")}
+    assert module.find_stale_waivers(waivers, reported) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("overrides", "expected_field"),
+    [
+        ({"vuln": "NOT_AN_ADVISORY_ID"}, "vuln"),
+        ({"reason": ""}, "reason"),
+    ],
+)
+def test_main_fails_loudly_on_contract_error_without_emitting_flags(
+    tmp_path, monkeypatch, capsys, overrides, expected_field
+):
+    module = _load_script_module("check_pip_audit_waivers")
+    waiver_file = _write_manifest(tmp_path, [_valid_entry(**overrides)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_pip_audit_waivers.py",
+            "--waiver-file",
+            str(waiver_file),
+            "--today",
+            "2026-12-25",
+        ],
+    )
+
+    assert module.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert expected_field in captured.err
