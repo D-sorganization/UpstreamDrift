@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -174,8 +174,11 @@ class ChatService:
         """
         if name not in {declared.name for declared in self._tool_declarations}:
             return f"Tool '{name}' is not available in the current chat access mode."
-        tool = self._tool_registry.get_tool(name)
-        if tool is None or not tool.requires_confirmation:
+        lookup = getattr(self._tool_registry, "get_tool", None)
+        tool = lookup(name) if lookup is not None else None
+        # Only an explicit ``True`` gates the call, so a registry without
+        # ``get_tool`` (or a stand-in tool) is never read as gated (#17304).
+        if getattr(tool, "requires_confirmation", False) is not True:
             return None
         if self._tool_approver is None:
             return (
@@ -421,7 +424,7 @@ class ChatService:
         self,
         session_id: str,
         message: str,
-        engine_context: str | None = None,
+        engine_context: str | Mapping[str, Any] | None = None,
     ) -> str:
         """Add a user message to the session and return a message ID."""
         with self._lock:
@@ -429,9 +432,16 @@ class ChatService:
             if not ctx:
                 raise InvalidRequestError(f"Session {session_id} not found")
 
-            # Prepend engine context hint if provided
+            # Store engine and typed host context metadata if provided (#17307)
             content = message
-            if engine_context:
+            if isinstance(engine_context, Mapping):
+                eng = engine_context.get("engine_context")
+                if isinstance(eng, str) and eng:
+                    ctx.metadata["last_engine"] = eng
+                host_ctx = engine_context.get("host_context")
+                if isinstance(host_ctx, Mapping) and host_ctx:
+                    ctx.metadata["host_context"] = dict(host_ctx)
+            elif engine_context:
                 ctx.metadata["last_engine"] = engine_context
 
             ctx.add_user_message(content)
@@ -548,6 +558,14 @@ class ChatService:
                 "Tailor your responses to that context when relevant."
             )
             temp_messages.insert(0, Message(role="system", content=system_hint))
+
+        host_ctx = ctx.metadata.get("host_context")
+        if isinstance(host_ctx, Mapping) and host_ctx:
+            pairs = ", ".join(f"{k}={v}" for k, v in host_ctx.items())
+            temp_messages.insert(
+                0,
+                Message(role="system", content=f"Active host context: {pairs}."),
+            )
 
         # Inject app state context if a provider is configured
         app_state_msg = self._build_app_state_message()

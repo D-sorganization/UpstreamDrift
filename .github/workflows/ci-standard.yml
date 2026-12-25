@@ -1351,17 +1351,19 @@ jobs:
   # test modules hashed to its shard (scripts/ci/pytest_unit_gate_shard.py), so
   # every module runs in exactly one leg. The job key is unchanged, so
   # `needs.unit-test-gate.result` in quality-gate fails if any leg fails.
-  # Three legs since 2026-11-20: with two, leg 2 was cancelled at the 35 minute
-  # limit at 93 % of its tests (30 min of pytest after 6 min of setup) on five
-  # consecutive pull-request and merge-queue runs, so nothing could merge.
+  # Six legs since 2026-12-25: with three, merge_group runs still ran ~30 min
+  # per leg (~19.6k tests) and xdist worker crashes ejected good PRs (e.g.
+  # PR #17347 gw1). Splitting to 6 legs halves per-leg load while keeping the
+  # job key unchanged so `needs.unit-test-gate.result` in quality-gate still
+  # aggregates every leg under the ruleset-required `quality-gate` check.
   unit-test-gate:
-    name: unit-test-gate (${{ matrix.shard }}/3)
+    name: unit-test-gate (${{ matrix.shard }}/6)
     needs: [pick-runner, changed-paths, unit-gate-rust-wheel]
     if: needs.changed-paths.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: >-
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
@@ -1504,7 +1506,7 @@ jobs:
             xvfb-run --auto-servernum python -m pytest
             -p no:xvfb
             -p scripts.ci.pytest_unit_gate_shard
-            --unit-gate-shard=${{ matrix.shard }}/3
+            --unit-gate-shard=${{ matrix.shard }}/6
             --junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"
             -m "unit and not slow and not live_simulation and not requires_gl and not requires_drake and not requires_opensim and not requires_mujoco and not requires_pinocchio and not requires_myosuite and not requires_jaxsim and not requires_nimble and not requires_rerun and not requires_casadi and not requires_crocoddyl and not requires_network and not requires_gpu and not requires_mocap_fixtures"
             -n 4

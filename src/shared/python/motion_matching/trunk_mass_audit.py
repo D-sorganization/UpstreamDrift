@@ -36,6 +36,25 @@ CARRIER_SOLIDS = ("joint",)
 DEFAULT_TOLERANCE_KG = 1e-6
 
 
+#: Relative/absolute slack when checking solid-to-segment sum consistency.
+_SOLID_SEGMENT_CONSISTENCY_TOL = 1e-12
+
+
+def anatomical_solid_key(body_name: Any, solid_name: Any) -> str:
+    """Return ``<body leaf>/<solid leaf>`` matching the trunk volume audit."""
+    if not isinstance(body_name, str) or not body_name.strip():
+        raise ValueError(f"body name must be a non-empty string, got {body_name!r}")
+    if not isinstance(solid_name, str) or not solid_name.strip():
+        raise ValueError(f"solid name must be a non-empty string, got {solid_name!r}")
+    body_leaf = body_name.rsplit("/", 1)[-1].strip()
+    solid_leaf = solid_name.rsplit("/", 1)[-1].strip()
+    if not body_leaf or not solid_leaf:
+        raise ValueError(
+            f"body/solid leaf names must be non-empty, got {body_name!r} / {solid_name!r}"
+        )
+    return f"{body_leaf}/{solid_leaf}"
+
+
 @dataclass(frozen=True)
 class TrunkGirdleMassAudit:
     """Masses of the trunk and girdle solids against the de Leva trunk share."""
@@ -48,6 +67,37 @@ class TrunkGirdleMassAudit:
     table_trunk_mass_kg: float
     tolerance_kg: float
     table_segment_mass_kg: Mapping[str, float] = field(default_factory=dict)
+    solid_mass_kg: Mapping[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.solid_mass_kg:
+            return
+        totals: dict[str, float] = dict.fromkeys(self.segment_mass_kg, 0.0)
+        for key, raw_mass in self.solid_mass_kg.items():
+            if not isinstance(key, str) or "/" not in key:
+                raise ValueError(
+                    f"solid_mass_kg key must be '<body leaf>/<solid leaf>', got {key!r}"
+                )
+            mass = _finite_real(raw_mass, f"solid_mass_kg[{key!r}]")
+            if mass < 0.0:
+                raise ValueError(f"solid_mass_kg[{key!r}] must be >= 0, got {mass!r}")
+            suffix = key.rsplit("/", 1)[-1]
+            if suffix not in totals:
+                raise ValueError(
+                    f"solid_mass_kg key {key!r} does not match any audited segment"
+                )
+            totals[suffix] += mass
+        for suffix, expected in self.segment_mass_kg.items():
+            if not math.isclose(
+                totals[suffix],
+                expected,
+                rel_tol=_SOLID_SEGMENT_CONSISTENCY_TOL,
+                abs_tol=_SOLID_SEGMENT_CONSISTENCY_TOL,
+            ):
+                raise ValueError(
+                    f"solid_mass_kg sum for {suffix!r} ({totals[suffix]!r} kg) "
+                    f"disagrees with segment_mass_kg[{suffix!r}] ({expected!r} kg)"
+                )
 
     @property
     def anatomical_mass_kg(self) -> float:
@@ -71,12 +121,25 @@ class TrunkGirdleMassAudit:
         """True when the anatomical sum matches the table within the setting."""
         return abs(self.excess_kg) <= self.tolerance_kg
 
+    def _segment_report_lines(self) -> list[str]:
+        lines: list[str] = []
+        for suffix, total in self.segment_mass_kg.items():
+            lines.append(f"  {suffix}: {total:.4f} kg")
+            solids = [
+                (key, mass)
+                for key, mass in self.solid_mass_kg.items()
+                if key.rsplit("/", 1)[-1] == suffix
+            ]
+            if len(solids) > 1:
+                lines.extend(f"    {key}: {mass:.4f} kg" for key, mass in solids)
+        return lines
+
     def report(self) -> str:
         """Plain-text audit: per-solid masses, table share and the verdict."""
         lines = [
             f"Trunk and shoulder-girdle mass audit (rule: {self.rule}, "
             f"{self.stature_m:.3f} m, {self.mass_kg:.2f} kg)",
-            *(f"  {k}: {v:.4f} kg" for k, v in self.segment_mass_kg.items()),
+            *self._segment_report_lines(),
             f"  anatomical sum: {self.anatomical_mass_kg:.4f} kg",
             "  de Leva trunk share ("
             + " + ".join(f"{k} {v:.4f}" for k, v in self.table_segment_mass_kg.items())
@@ -115,20 +178,45 @@ def _positive(subject: Mapping[str, Any], key: str) -> float:
     return value
 
 
-def _masses_by_suffix(
-    bodies: Sequence[Mapping[str, Any]], suffixes: Sequence[str]
-) -> dict[str, list[float]]:
-    found: dict[str, list[float]] = {suffix: [] for suffix in suffixes}
+def _collect_masses(
+    bodies: Sequence[Any],
+    anatomical_suffixes: Mapping[str, int],
+    carrier_suffixes: Sequence[str],
+) -> tuple[dict[str, list[tuple[str, float]]], list[float]]:
+    anatomical: dict[str, list[tuple[str, float]]] = {
+        suffix: [] for suffix in anatomical_suffixes
+    }
+    carriers: list[float] = []
+    carrier_set = set(carrier_suffixes)
     for body in bodies:
-        for solid in body.get("solids", ()):
-            suffix = str(solid.get("name", "")).rsplit("/", 1)[-1]
-            if suffix in found:
-                what = f"solid {solid['name']!r} mass_kg"
+        if not isinstance(body, Mapping):
+            raise ValueError(
+                f"document.bodies entries must be mappings, got {type(body).__name__}"
+            )
+        solids = body.get("solids", ())
+        if not isinstance(solids, Sequence) or isinstance(solids, (str, bytes)):
+            raise ValueError("body.solids must be a sequence of solids")
+        for solid in solids:
+            if not isinstance(solid, Mapping):
+                raise ValueError(
+                    f"body.solids entries must be mappings, got {type(solid).__name__}"
+                )
+            raw_name = solid.get("name", "")
+            suffix = raw_name.rsplit("/", 1)[-1] if isinstance(raw_name, str) else ""
+            if suffix in anatomical:
+                key = anatomical_solid_key(body.get("name"), raw_name)
+                what = f"solid {raw_name!r} mass_kg"
                 mass = _finite_real(solid.get("mass_kg"), what)
                 if mass < 0.0:
                     raise ValueError(f"{what} must be >= 0, got {mass!r}")
-                found[suffix].append(mass)
-    return found
+                anatomical[suffix].append((key, mass))
+            elif suffix in carrier_set:
+                what = f"solid {raw_name!r} mass_kg"
+                mass = _finite_real(solid.get("mass_kg"), what)
+                if mass < 0.0:
+                    raise ValueError(f"{what} must be >= 0, got {mass!r}")
+                carriers.append(mass)
+    return anatomical, carriers
 
 
 def audit_trunk_girdle_mass(
@@ -139,11 +227,14 @@ def audit_trunk_girdle_mass(
     Preconditions: ``document`` is a mapping with ``subject.stature_m`` and
     ``subject.mass_kg`` finite and positive, an optional known
     ``subject.shoulder_girdle_mass`` rule, and a ``bodies`` list carrying
-    exactly the solids in ``ANATOMICAL_SOLIDS``; ``tolerance_kg`` is finite and
+    exactly the solids in ``ANATOMICAL_SOLIDS`` with distinct
+    ``<body leaf>/<solid leaf>`` keys; ``tolerance_kg`` is finite and
     non-negative. Raises ``TypeError``/``ValueError`` naming what is wrong.
 
-    Postcondition: every reported mass is finite and non-negative and the table
-    share is the de Leva lower + middle + upper trunk for the subject.
+    Postcondition: every reported mass is finite and non-negative, all five
+    anatomical solids are exposed in ``solid_mass_kg`` under the same keys as
+    the volume audit, and the table share is the de Leva lower + middle + upper
+    trunk for the subject.
     """
     if not isinstance(document, Mapping):
         raise TypeError(f"document must be a mapping, got {type(document).__name__}")
@@ -162,17 +253,23 @@ def audit_trunk_girdle_mass(
     bodies = document.get("bodies")
     if not isinstance(bodies, Sequence) or isinstance(bodies, (str, bytes)):
         raise ValueError("document.bodies must be a list of bodies")
-    found = _masses_by_suffix(bodies, (*ANATOMICAL_SOLIDS, *CARRIER_SOLIDS))
+    anatomical, carriers = _collect_masses(bodies, ANATOMICAL_SOLIDS, CARRIER_SOLIDS)
     wrong = {
-        suffix: len(found[suffix])
+        suffix: len(anatomical[suffix])
         for suffix, count in ANATOMICAL_SOLIDS.items()
-        if len(found[suffix]) != count
+        if len(anatomical[suffix]) != count
     }
     if wrong:
         raise ValueError(
             "trunk/girdle solids missing or duplicated (suffix: found, "
             f"expected {dict(ANATOMICAL_SOLIDS)}): {wrong}"
         )
+    solid_masses: dict[str, float] = {}
+    for suffix in ANATOMICAL_SOLIDS:
+        for key, solid_mass in sorted(anatomical[suffix], key=lambda item: item[0]):
+            if key in solid_masses:
+                raise ValueError(f"duplicate anatomical solid key {key!r}")
+            solid_masses[key] = solid_mass
     table = {
         seg: float(segment_parameters(stature, mass, seg).mass_kg)
         for seg in TRUNK_SEGMENTS
@@ -182,17 +279,22 @@ def audit_trunk_girdle_mass(
         stature_m=stature,
         mass_kg=mass,
         segment_mass_kg=MappingProxyType(
-            {suffix: float(sum(found[suffix])) for suffix in ANATOMICAL_SOLIDS}
+            {
+                suffix: float(sum(m for _, m in anatomical[suffix]))
+                for suffix in ANATOMICAL_SOLIDS
+            }
         ),
-        carrier_mass_kg=float(sum(found["joint"])),
+        carrier_mass_kg=float(sum(carriers)),
         table_trunk_mass_kg=float(sum(table.values())),
         tolerance_kg=float(tolerance_kg),
         table_segment_mass_kg=MappingProxyType(table),
+        solid_mass_kg=MappingProxyType(solid_masses),
     )
     if not (
         math.isfinite(audit.anatomical_mass_kg)
         and math.isfinite(audit.table_trunk_mass_kg)
         and audit.table_trunk_mass_kg > 0.0
+        and len(audit.solid_mass_kg) == sum(ANATOMICAL_SOLIDS.values())
     ):
         raise ValueError("audit masses must be finite with a positive table share")
     return audit
@@ -204,5 +306,6 @@ __all__ = [
     "DEFAULT_TOLERANCE_KG",
     "TRUNK_SEGMENTS",
     "TrunkGirdleMassAudit",
+    "anatomical_solid_key",
     "audit_trunk_girdle_mass",
 ]
