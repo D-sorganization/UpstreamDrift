@@ -347,18 +347,28 @@ def propagate_observable_uncertainty(
     return PropagatedUncertaintyReport(*(_summarize_samples(b) for b in buckets))
 
 
-def _work_status(denominator_j: float, residual_fraction: float, floor_j: float) -> str:
+def _work_status(
+    denominator_j: float,
+    residual_j: float,
+    delta_kinetic_energy_j: float,
+    floor_j: float,
+) -> str:
     """Return the preregistered work-ledger verdict for these audited numbers.
 
     Shared by the builder and the record's guard so the two cannot drift into
     two different definitions of the audited quantity, and so a hand-built
-    audit cannot claim a status its own denominator rules out.
+    audit cannot mask a resolvable closure failure as ``below_resolution_floor``.
     """
-    if denominator_j < floor_j:
-        return "below_resolution_floor"
-    if residual_fraction > _CLOSURE_BUDGET:
+    denom = _validate_finite("denominator_j", denominator_j, positive=False)
+    res = _validate_finite("power_balance_residual_j", residual_j, positive=False)
+    dke = _finite("delta_kinetic_energy_j", delta_kinetic_energy_j)
+    floor = _validate_finite("floor_j", floor_j, positive=True)
+    if denom >= floor:
+        return "closure_violation" if (res / denom) > _CLOSURE_BUDGET else "resolved"
+    abs_dke = abs(dke)
+    if res >= floor or (abs_dke >= floor and (res / abs_dke) > _CLOSURE_BUDGET):
         return "closure_violation"
-    return "resolved"
+    return "below_resolution_floor"
 
 
 @dataclass(frozen=True)
@@ -405,7 +415,12 @@ class InverseDynamicsWorkAudit:
         fraction = (
             derived_residual / derived_denominator if derived_denominator > 0.0 else 1.0
         )
-        expected = _work_status(derived_denominator, fraction, _WORK_FLOOR_J)
+        expected = _work_status(
+            derived_denominator,
+            derived_residual,
+            self.delta_kinetic_energy_j,
+            _WORK_FLOOR_J,
+        )
         if self.status != expected:
             raise ValueError(
                 f"audit status must be {expected!r} for a ledger closing at "
@@ -466,9 +481,12 @@ def audit_inverse_dynamics_work_ledger(
     ww = float(np.sum(0.5 * (p_wrist[:-1] + p_wrist[1:]) * dt))
     dke = float(ke[-1] - ke[0])
     res, denom = float(abs((wh + ww) - dke)), float(abs(wh) + abs(ww))
-    frac = res / denom if denom > 0.0 else 1.0
-    status = _work_status(denom, frac, floor)
-    share = None if status == "below_resolution_floor" else float(wh / denom)
+    status = _work_status(denom, res, dke, floor)
+    share = (
+        None
+        if status == "below_resolution_floor"
+        else (float(wh / denom) if denom > 0.0 else 0.0)
+    )
     return InverseDynamicsWorkAudit(
         wh, ww, dke, res, denom, share, status, "unavailable"
     )

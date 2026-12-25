@@ -8,11 +8,15 @@ Tests follow TDD: written before implementation, covering:
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.fsp_integration import (
     FspResult,
+    _NumpyPlane,
+    _direction_deg,
     compute_swing_fsp,
     detect_md_mf_window,
     extract_clubhead_trajectory,
@@ -228,3 +232,89 @@ class TestComputeSwingFsp:
         assert 0.0 <= result.slope_deg <= 90.0, (
             f"slope should be in [0, 90], got {result.slope_deg}"
         )
+
+
+def test_direction_non_trivial_normals_against_pos_x() -> None:
+    """FC-024b: _direction_deg returns signed strike-line direction vs target."""
+    s, c = math.sin(math.radians(45.0)), math.cos(math.radians(45.0))
+    r30, r75, r15 = (math.radians(a) for a in (30.0, 75.0, 15.0))
+    z, x, y, xy = (
+        np.zeros(3),
+        np.array([1.0, 0.0, 0.0]),
+        np.array([0.0, 1.0, 0.0]),
+        np.array([1.0, 1.0, 0.0]),
+    )
+    n_pos = np.array([s * math.sin(r30), -s * math.cos(r30), c])
+    n_neg = np.array([-s * math.sin(r30), -s * math.cos(r30), c])
+    n_sq = np.array([0.0, -s, c])
+    cases = [
+        (n_pos, x, 30.0),
+        (n_neg, x, -30.0),
+        (-n_pos, x, 30.0),
+        (-n_neg, x, -30.0),
+        (n_sq, x, 0.0),
+        (n_sq, y, 90.0),
+        (np.array([s * math.sin(r75), -s * math.cos(r75), c]), xy, 30.0),
+        (np.array([s * math.sin(r15), -s * math.cos(r15), c]), xy, -30.0),
+        (np.array([0.0, 0.0, 1.0]), x, 0.0),
+    ]
+    for normal, target, expected in cases:
+        assert _direction_deg(_NumpyPlane(normal, z), target) == pytest.approx(
+            expected, abs=1e-6
+        )
+    with pytest.raises(ValueError):
+        _direction_deg(_NumpyPlane(np.array([math.nan, 0.0, 1.0]), z), x)
+    with pytest.raises(ValueError):
+        _direction_deg(_NumpyPlane(n_sq, z), np.array([math.inf, 0.0, 0.0]))
+
+
+def test_extract_clubhead_refuses_hand_copy_and_grip_end() -> None:
+    """FC-024b: missing clubhead raises ValueError, never copies hand or grip_end."""
+    hand_only = [
+        {
+            "lead_hand": np.array([float(i), 0.5 * math.sin(0.1 * i), 0.1 * i]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(10 - abs(5 - i))]),
+        }
+        for i in range(10)
+    ]
+    for fn in (
+        lambda: extract_clubhead_trajectory(hand_only, 0, 9),
+        lambda: compute_swing_fsp(hand_only),
+    ):
+        with pytest.raises(ValueError, match="clubhead"):
+            fn()
+    for bad in (
+        [{"grip_end": np.array([float(i), 0.0, 0.0])} for i in range(6)],
+        [{"clubhead_velocity": np.array([0.0, 0.0, 1.0])} for _ in range(6)],
+    ):
+        with pytest.raises(ValueError, match="clubhead"):
+            extract_clubhead_trajectory(bad, 0, 5)
+
+
+def test_compute_swing_fsp_missing_hand_returns_nan_not_clubhead_copy() -> None:
+    """FC-024b: missing hand key yields NaN hand_deviations instead of copying clubhead."""
+    frames = [
+        {
+            "clubhead": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.0]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(20 - abs(10 - i))]),
+        }
+        for i in range(20)
+    ]
+    result = compute_swing_fsp(frames)
+    assert np.all(np.isfinite(result.clubhead_deviations))
+    assert np.all(np.isnan(result.hand_deviations))
+
+
+def test_compute_swing_fsp_keeps_hand_and_clubhead_distinct() -> None:
+    """FC-024b: clubhead on z=0 and hand at z=0.5 keep distinct deviations."""
+    frames = [
+        {
+            "clubhead": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.0]),
+            "lead_hand": np.array([float(i), 0.5 * math.sin(0.2 * i), 0.5]),
+            "clubhead_velocity": np.array([0.0, 0.0, float(20 - abs(10 - i))]),
+        }
+        for i in range(20)
+    ]
+    result = compute_swing_fsp(frames)
+    assert np.allclose(result.clubhead_deviations, 0.0, atol=1e-6)
+    assert np.allclose(np.abs(result.hand_deviations), 0.5, atol=1e-6)
