@@ -1,10 +1,8 @@
-"""Failing-first tests for the R11b export-to-gate bridge (#16921).
+"""Tests for the R11b export-to-gate bridge (#16921).
 
-The sealed Simscape build export (#17248) and the linearised parity gate
-(#17107) previously had no production connection: the gate only accepted
-hand-built synthetic specs. This bridge linearises the export payload and the
-shared chain document for a self-consistency check, and issues only SKIPPED
-receipts until a native R2025b read-back exists. Deterministic, offline, ``python -O`` safe.
+Linearises the sealed export (#17248) and shared chain for a
+self-consistency check; only SKIPPED receipts until a native R2025b
+read-back exists. Deterministic, offline, ``python -O`` safe.
 Model: muse/muse-ember-1.1
 """
 

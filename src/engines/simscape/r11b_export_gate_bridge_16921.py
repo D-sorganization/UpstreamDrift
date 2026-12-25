@@ -1,26 +1,18 @@
 """R11b export-to-gate bridge: sealed build export -> linearised chains.
 
-Connects the sealed Simscape R6 chain build export (#17248) to the
-linearised parity gate (#17107) (#16921). The export is a build target,
-**not** a native read-back: no Simscape model is built and no MuJoCo is
-run here. So the bridge offers only
+Connects the sealed Simscape R6 export (#17248) to the linearised gate
+(#17107) (#16921). The export is a build target, **not** a native
+read-back (no Simscape build, no MuJoCo run), so this bridge offers only
+a self-consistency check against the shared :class:`ShaftChain` (no gate
+receipt) and the gate's ``SKIPPED_HOST_UNAVAILABLE`` receipt without an
+R2025b host; with a host it fails closed until a native read-back exists.
 
-* a self-consistency check of the export projection against the shared
-  :class:`ShaftChain` document (not parity evidence, no gate receipt), and
-* the gate's ``SKIPPED_HOST_UNAVAILABLE`` receipt without an R2025b host.
-
-With an R2025b host it fails closed until a native read-back exists.
-
-Linearisation (clamped straight shaft, planar bending about the ``Rx``
-bend primitive): DOFs are the per-joint relative bend angles, so
-``K``/``C`` are diagonal. Each link is the composite of its solids at
-their own placements (the tip link carries the head at the span end,
-with the parallel-axis term), giving
-``M[i,j] = sum_{k>=max(i,j)} (m_k * r_ki * r_kj + I_k)`` with ``r_ki``
-the distance from joint ``i`` to link ``k``'s centre of mass. Tip
-deflection is the series-spring deflection under a 1 N transverse tip
-load at the span end. Twist DOFs of torsion chains are outside this
-planar model.
+Linearisation (clamped shaft, planar ``Rx`` bending): DOFs are per-joint
+relative bend angles, so ``K``/``C`` are diagonal. Each link composites
+its solids at their own placements (head at the span end, parallel-axis
+term): ``M[i,j] = sum_{k>=max(i,j)} (m_k * r_ki * r_kj + I_k)``. Tip
+deflection is the series-spring deflection under a 1 N tip load. Twist
+DOFs are outside this planar model.
 Model: muse/muse-ember-1.1
 """
 
