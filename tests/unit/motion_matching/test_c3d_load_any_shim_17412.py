@@ -9,6 +9,8 @@ import pytest
 
 from src.shared.python.motion_matching.loaders import c3d
 
+pytestmark = pytest.mark.unit
+
 
 def test_loaders_c3d_preserves_legacy_and_exposes_load_mocap_payload() -> None:
     """Existing ``load_club_target_c3d`` stays intact alongside ``load_mocap_payload``."""
