@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.shared.python.sidekick.lab.bio import _c3d_io as io_mod
+from sidekick.lab.bio import _c3d_io as io_mod
 
 pytestmark = pytest.mark.unit
 
@@ -42,12 +42,14 @@ def test_importing_c3d_io_does_not_eagerly_import_motion_pipeline() -> None:
         "import sys; "
         "from pathlib import Path; "
         f"root = Path({str(REPO_ROOT)!r}).resolve(); "
+        "sys.path.insert(0, str(root / 'src' / 'shared' / 'python')); "
         "sys.path.insert(0, str(root)); "
-        "from src.shared.python.sidekick.lab.bio import _c3d_io as io_mod; "
+        "from sidekick.lab.bio import _c3d_io as io_mod; "
         "mod_path = Path(io_mod.__file__).resolve(); "
         "assert mod_path.is_relative_to(root), f'{mod_path} outside {root}'; "
         "loaded = [m for m in sys.modules if m == 'src.shared.python.motion_pipeline' "
-        "or m.startswith('src.shared.python.motion_pipeline.')]; "
+        "or m.startswith('src.shared.python.motion_pipeline.') "
+        "or m == 'motion_pipeline' or m.startswith('motion_pipeline.')]; "
         "assert not loaded, f'eagerly imported: {loaded}'"
     )
     proc = subprocess.run(
