@@ -28,6 +28,9 @@ from src.shared.python.motion_matching.trunk_mass_audit import (
     TrunkGirdleMassAudit,
     audit_trunk_girdle_mass,
 )
+from src.shared.python.motion_matching.trunk_volume_audit import (
+    audit_trunk_girdle_volume,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -41,6 +44,12 @@ LOOSE_MARGIN_KG = 1e-6
 BOUNDARY_TOLERANCE_KG = 0.05
 BOUNDARY_INSIDE_FRACTION = 0.5
 BOUNDARY_OUTSIDE_FACTOR = 2.0
+#: Setting: mass transferred from right clavicle to left clavicle (kg).
+CLAVICLE_SHIFT_KG = 0.10
+#: Setting: forged solid-mass mismatch for invariant refusal test (kg).
+FORGED_MASS_OFFSET_KG = 0.05
+LEFT_CLAVICLE_KEY = "HubtoLS/clavicle"
+RIGHT_CLAVICLE_KEY = "HubtoRS/clavicle"
 SPECS = Path(__file__).resolve().parents[3] / "docs/development/full_body_models"
 #: Committed anthropometric reference specs (all still on the default rule).
 REFERENCE_SPECS = (
@@ -248,3 +257,181 @@ def test_a_huge_int_subject_value_raises_value_error() -> None:
     document["subject"]["mass_kg"] = HUGE_INT
     with pytest.raises(ValueError, match="mass_kg"):
         audit_trunk_girdle_mass(document)
+
+
+def _shift_clavicle_mass(document: dict[str, Any], delta_kg: float) -> dict[str, Any]:
+    """Move ``delta_kg`` from the right clavicle solid to the left one."""
+    shifted = copy.deepcopy(document)
+    for body in shifted["bodies"]:
+        for solid in body["solids"]:
+            if solid["name"].endswith(LEFT_CLAVICLE_KEY):
+                solid["mass_kg"] += delta_kg
+            elif solid["name"].endswith(RIGHT_CLAVICLE_KEY):
+                solid["mass_kg"] -= delta_kg
+    return shifted
+
+
+def test_all_five_anatomical_masses_use_volume_audit_keys() -> None:
+    """All five anatomical solids are keyed identically to the volume audit."""
+    document = _compose(GIRDLE_MASS_FROM_UPPER_TRUNK)
+    mass_audit = audit_trunk_girdle_mass(document)
+    volume_audit = audit_trunk_girdle_volume(document)
+    assert list(mass_audit.solid_mass_kg) == list(volume_audit.volume_m3)
+    assert len(mass_audit.solid_mass_kg) == 5
+    assert sum(mass_audit.solid_mass_kg.values()) == pytest.approx(
+        mass_audit.anatomical_mass_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert (
+        mass_audit.solid_mass_kg[LEFT_CLAVICLE_KEY]
+        + mass_audit.solid_mass_kg[RIGHT_CLAVICLE_KEY]
+    ) == pytest.approx(mass_audit.segment_mass_kg["clavicle"], abs=MASS_EQUAL_ABS_KG)
+    assert all(not key.endswith("/joint") for key in mass_audit.solid_mass_kg)
+    assert mass_audit.carrier_mass_kg > 0.0
+
+
+def test_unequal_clavicle_masses_appear_in_audit_and_report() -> None:
+    """Shifting mass between shoulders updates both shoulder values, not totals."""
+    base = _compose(GIRDLE_MASS_FROM_UPPER_TRUNK)
+    shifted = _shift_clavicle_mass(base, CLAVICLE_SHIFT_KG)
+    base_audit = audit_trunk_girdle_mass(base)
+    shifted_audit = audit_trunk_girdle_mass(shifted)
+
+    assert shifted_audit.solid_mass_kg[LEFT_CLAVICLE_KEY] == pytest.approx(
+        base_audit.solid_mass_kg[LEFT_CLAVICLE_KEY] + CLAVICLE_SHIFT_KG,
+        abs=MASS_EQUAL_ABS_KG,
+    )
+    assert shifted_audit.solid_mass_kg[RIGHT_CLAVICLE_KEY] == pytest.approx(
+        base_audit.solid_mass_kg[RIGHT_CLAVICLE_KEY] - CLAVICLE_SHIFT_KG,
+        abs=MASS_EQUAL_ABS_KG,
+    )
+    assert shifted_audit.segment_mass_kg == pytest.approx(
+        dict(base_audit.segment_mass_kg), abs=MASS_EQUAL_ABS_KG
+    )
+    assert shifted_audit.carrier_mass_kg == pytest.approx(
+        base_audit.carrier_mass_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert shifted_audit.table_trunk_mass_kg == pytest.approx(
+        base_audit.table_trunk_mass_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert shifted_audit.excess_kg == pytest.approx(
+        base_audit.excess_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert shifted_audit.tolerance_kg == base_audit.tolerance_kg
+    assert shifted_audit.within_tolerance is True
+
+    base_report = base_audit.report()
+    shifted_report = shifted_audit.report()
+    assert shifted_report != base_report
+    assert (
+        f"{LEFT_CLAVICLE_KEY}: {shifted_audit.solid_mass_kg[LEFT_CLAVICLE_KEY]:.4f} kg"
+        in shifted_report
+    )
+    assert (
+        f"{RIGHT_CLAVICLE_KEY}: {shifted_audit.solid_mass_kg[RIGHT_CLAVICLE_KEY]:.4f} kg"
+        in shifted_report
+    )
+    assert (
+        f"clavicle: {shifted_audit.segment_mass_kg['clavicle']:.4f} kg"
+        in shifted_report
+    )
+
+
+def test_body_order_does_not_alter_solid_masses_or_report() -> None:
+    """Reversing body order preserves per-shoulder attribution, order and report."""
+    shifted = _shift_clavicle_mass(
+        _compose(GIRDLE_MASS_FROM_UPPER_TRUNK), CLAVICLE_SHIFT_KG
+    )
+    reordered = copy.deepcopy(shifted)
+    reordered["bodies"] = list(reversed(reordered["bodies"]))
+
+    original_audit = audit_trunk_girdle_mass(shifted)
+    reordered_audit = audit_trunk_girdle_mass(reordered)
+    reordered_volume = audit_trunk_girdle_volume(reordered)
+
+    assert list(reordered_audit.solid_mass_kg) == list(original_audit.solid_mass_kg)
+    assert set(reordered_audit.solid_mass_kg) == set(reordered_volume.volume_m3)
+    assert reordered_audit.solid_mass_kg == pytest.approx(
+        dict(original_audit.solid_mass_kg), abs=MASS_EQUAL_ABS_KG
+    )
+    assert reordered_audit.segment_mass_kg == pytest.approx(
+        dict(original_audit.segment_mass_kg), abs=MASS_EQUAL_ABS_KG
+    )
+    assert reordered_audit.carrier_mass_kg == pytest.approx(
+        original_audit.carrier_mass_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert reordered_audit.within_tolerance == original_audit.within_tolerance
+    assert reordered_audit.report() == original_audit.report()
+
+
+@pytest.mark.parametrize("name", REFERENCE_SPECS)
+def test_committed_reference_specs_match_volume_keys_and_show_both_shoulders(
+    name: str,
+) -> None:
+    """Every committed reference spec exposes five volume-keyed masses and both shoulders."""
+    document = json.loads((SPECS / name).read_text(encoding="utf-8"))
+    mass_audit = audit_trunk_girdle_mass(document)
+    volume_audit = audit_trunk_girdle_volume(document)
+
+    assert list(mass_audit.solid_mass_kg) == list(volume_audit.volume_m3)
+    assert len(mass_audit.solid_mass_kg) == 5
+    assert sum(mass_audit.solid_mass_kg.values()) == pytest.approx(
+        mass_audit.anatomical_mass_kg, abs=MASS_EQUAL_ABS_KG
+    )
+    assert (
+        mass_audit.solid_mass_kg[LEFT_CLAVICLE_KEY]
+        + mass_audit.solid_mass_kg[RIGHT_CLAVICLE_KEY]
+    ) == pytest.approx(mass_audit.segment_mass_kg["clavicle"], abs=MASS_EQUAL_ABS_KG)
+
+    report = mass_audit.report()
+    for key in (LEFT_CLAVICLE_KEY, RIGHT_CLAVICLE_KEY):
+        assert f"{key}: {mass_audit.solid_mass_kg[key]:.4f} kg" in report
+
+
+@pytest.mark.parametrize("bad_name", [None, "", "   ", 123, True, "prefix/"])
+def test_invalid_anatomical_body_name_is_refused(bad_name: Any) -> None:
+    document = copy.deepcopy(_compose(GIRDLE_MASS_FROM_UPPER_TRUNK))
+    for body in document["bodies"]:
+        if any(s["name"].endswith(LEFT_CLAVICLE_KEY) for s in body["solids"]):
+            body["name"] = bad_name
+            break
+    with pytest.raises(ValueError, match="body name|leaf"):
+        audit_trunk_girdle_mass(document)
+
+
+def test_duplicate_anatomical_solid_key_is_refused() -> None:
+    """Two clavicles on the same body collide on one key and must be refused."""
+    document = copy.deepcopy(_compose(GIRDLE_MASS_FROM_UPPER_TRUNK))
+    left_body = next(
+        b
+        for b in document["bodies"]
+        if any(s["name"].endswith(LEFT_CLAVICLE_KEY) for s in b["solids"])
+    )
+    right_body = next(
+        b
+        for b in document["bodies"]
+        if any(s["name"].endswith(RIGHT_CLAVICLE_KEY) for s in b["solids"])
+    )
+    moved = next(s for s in right_body["solids"] if s["name"].endswith("/clavicle"))
+    right_body["solids"] = [s for s in right_body["solids"] if s is not moved]
+    left_body["solids"].append(moved)
+    with pytest.raises(ValueError, match="duplicate"):
+        audit_trunk_girdle_mass(document)
+
+
+def test_forged_audit_with_mismatched_solid_masses_is_refused() -> None:
+    """Constructing an audit whose solid_mass_kg disagrees with segment_mass_kg fails."""
+    valid = audit_trunk_girdle_mass(_compose(GIRDLE_MASS_FROM_UPPER_TRUNK))
+    forged_solids = dict(valid.solid_mass_kg)
+    forged_solids[LEFT_CLAVICLE_KEY] += FORGED_MASS_OFFSET_KG
+    with pytest.raises(ValueError, match="clavicle"):
+        TrunkGirdleMassAudit(
+            rule=valid.rule,
+            stature_m=valid.stature_m,
+            mass_kg=valid.mass_kg,
+            segment_mass_kg=valid.segment_mass_kg,
+            carrier_mass_kg=valid.carrier_mass_kg,
+            table_trunk_mass_kg=valid.table_trunk_mass_kg,
+            tolerance_kg=valid.tolerance_kg,
+            table_segment_mass_kg=valid.table_segment_mass_kg,
+            solid_mass_kg=forged_solids,
+        )

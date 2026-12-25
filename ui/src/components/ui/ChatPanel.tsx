@@ -17,6 +17,8 @@
  *   Server -> Client:
  *     {"type": "session_info", "session_id": "..."}
  *     {"type": "chunk", "content": "..."}
+ *     {"type": "tool_call_started", "tool": "..."}
+ *     {"type": "tool_call_result" | "tool_error", "tool": "...", "detail": "..."}
  *     {"type": "complete", "session_id": "..."}
  *     {"type": "history", "messages": [...]}
  *     {"type": "error", "detail": "..."}
@@ -25,8 +27,9 @@
  *
  * Connects to {VITE_API_URL || ws://localhost:8000}/ws/chat/new with
  * exponential backoff reconnect (capped at 30 s).
+ * The server refuses attachments with an `error` frame (#17307).
  *
- * See issues #3505, #5491.
+ * See issues #3505, #5491, #17307.
  */
 
 import {
@@ -44,6 +47,20 @@ import {
 import { Send, MessageSquare, Paperclip, RefreshCw, X, RotateCcw } from 'lucide-react';
 import { ChatMarkdown } from './chatMarkdown';
 import { ChatContextChip } from './ChatContextChip';
+import {
+  CHAT_SESSION_STORAGE_KEY,
+  applyToolResult,
+  isValidSessionId,
+  readStoredSessionId,
+  resolveSessionInfo,
+  sanitizeHostContext,
+  writeStoredSessionId,
+  type ChatHostContext,
+  type ChatRole,
+  type ChatToolCall,
+  type SessionLifecycleState,
+  type ToolStatus,
+} from './chatProtocol';
 import { getApiBase } from '../../api/backend';
 import { withLauncherWebSocketToken } from '../../api/websocketToken';
 
@@ -51,7 +68,8 @@ import { withLauncherWebSocketToken } from '../../api/websocketToken';
 // Types
 // ---------------------------------------------------------------------------
 
-export type ChatRole = 'user' | 'assistant' | 'system';
+export { CHAT_SESSION_STORAGE_KEY };
+export type { ChatHostContext, ChatRole, ChatToolCall, ToolStatus };
 
 export interface ChatAttachment {
   /** Stable id for React keys + removal. */
@@ -75,6 +93,8 @@ export interface ChatMessage {
    * leaving a half-rendered message with a stuck typing indicator.
    */
   interrupted?: boolean;
+  /** Set on `tool` messages; `content` then holds the tool's output. */
+  tool?: ChatToolCall;
 }
 
 /** The originating user payload kept per assistant message so retry is exact. */
@@ -99,8 +119,11 @@ interface RunState {
 interface ServerMessage {
   type: string;
   session_id?: string;
+  resumed?: boolean;
+  call_id?: string;
   content?: string;
   detail?: string;
+  tool?: string;
   messages?: Array<{ role: ChatRole; content: string }>;
   run?: RunState;
 }
@@ -179,6 +202,20 @@ export function resolveChatUrl(sessionId: string = 'new'): string {
   return withLauncherWebSocketToken(`${wsBase}/ws/chat/${sessionId}`);
 }
 
+/** Flag the cut-off assistant message and any tool call still running. */
+function markInterrupted(
+  messages: ChatMessage[],
+  assistantId: string | null,
+): ChatMessage[] {
+  return messages.map((m) => {
+    if (m.id === assistantId) return { ...m, interrupted: true };
+    if (m.tool?.status === 'running') {
+      return { ...m, tool: { ...m.tool, status: 'interrupted' } };
+    }
+    return m;
+  });
+}
+
 function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -231,8 +268,12 @@ export async function fileToBase64(file: Blob): Promise<string> {
 interface ChatPanelProps {
   /** Optional engine context tag forwarded with each user message. */
   engineContext?: string;
+  /** Optional typed host context (active tile, selected run, current pose) (#17307). */
+  hostContext?: ChatHostContext;
   /** Override the resolved WebSocket URL (mostly for tests). */
   url?: string;
+  /** Storage key for session resume; pass null to disable persistence. */
+  sessionStorageKey?: string | null;
   /** Replace the default quick-action chips. */
   quickActions?: QuickAction[];
   /** Hide the quick-action row entirely. */
@@ -241,7 +282,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({
   engineContext,
+  hostContext,
   url,
+  sessionStorageKey = CHAT_SESSION_STORAGE_KEY,
   quickActions = DEFAULT_QUICK_ACTIONS,
   hideQuickActions = false,
 }: ChatPanelProps = {}) {
@@ -250,6 +293,7 @@ export function ChatPanel({
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [streaming, setStreaming] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionState, setSessionState] = useState<SessionLifecycleState | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -259,6 +303,10 @@ export function ChatPanel({
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closedByUserRef = useRef(false);
   const assistantIdRef = useRef<string | null>(null);
+  const sessionIdRef = useRef<string | null>(readStoredSessionId(sessionStorageKey));
+  const requestedSessionIdRef = useRef<string | null>(sessionIdRef.current);
+  const messagesCountRef = useRef(0);
+  messagesCountRef.current = messages.length;
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // #7426: the user payload that produced each assistant message, keyed by the
@@ -269,30 +317,28 @@ export function ChatPanel({
   const userPayloadByAssistantRef = useRef<Map<string, UserPayload>>(new Map());
   const pendingUserPayloadRef = useRef<UserPayload | null>(null);
 
-  const targetUrl = useMemo(
-    () => (url ? withLauncherWebSocketToken(url) : resolveChatUrl('new')),
-    [url],
+  const sanitizedHostContext = useMemo(
+    () => sanitizeHostContext(hostContext),
+    [hostContext],
   );
 
   // Append text to the in-flight assistant message (or start a new one).
+  // Ids are assigned outside the state updater so batched frames keep order.
   const appendAssistantChunk = useCallback((chunk: string) => {
-    setMessages((prev) => {
-      const currentId = assistantIdRef.current;
-      if (currentId) {
-        return prev.map((m) =>
-          m.id === currentId ? { ...m, content: m.content + chunk } : m,
-        );
-      }
-      const id = makeId();
+    const id = assistantIdRef.current ?? makeId();
+    if (assistantIdRef.current === null) {
       assistantIdRef.current = id;
       // Associate the turn's originating user payload with this assistant
       // message so a later retry replays exactly it (#7426).
       if (pendingUserPayloadRef.current) {
         userPayloadByAssistantRef.current.set(id, pendingUserPayloadRef.current);
-        pendingUserPayloadRef.current = null;
       }
-      return [...prev, { id, role: 'assistant', content: chunk }];
-    });
+    }
+    setMessages((prev) =>
+      prev.some((m) => m.id === id)
+        ? prev.map((m) => (m.id === id ? { ...m, content: m.content + chunk } : m))
+        : [...prev, { id, role: 'assistant', content: chunk }],
+    );
   }, []);
 
   const handleServerMessage = useCallback(
@@ -305,10 +351,47 @@ export function ChatPanel({
       }
 
       switch (payload.type) {
-        case 'session_info':
+        case 'session_info': {
+          const resolved = resolveSessionInfo(
+            requestedSessionIdRef.current,
+            payload,
+          );
+          if (!resolved) break;
+          sessionIdRef.current = resolved.sessionId;
+          requestedSessionIdRef.current = resolved.sessionId;
+          writeStoredSessionId(resolved.sessionId, sessionStorageKey);
+          setSessionId(resolved.sessionId);
+          setSessionState(resolved.outcome);
+
+          if (resolved.outcome === 'resumed') {
+            if (
+              messagesCountRef.current === 0 &&
+              wsRef.current?.readyState === WebSocket.OPEN
+            ) {
+              wsRef.current.send(JSON.stringify({ action: 'history' }));
+            }
+          } else if (resolved.outcome === 'restarted') {
+            const interruptedId = assistantIdRef.current;
+            setMessages((prev) => [
+              ...markInterrupted(prev, interruptedId),
+              {
+                id: makeId(),
+                role: 'system',
+                content: 'Previous session expired; started a new session.',
+              },
+            ]);
+            setStreaming(false);
+            assistantIdRef.current = null;
+          }
+          break;
+        }
         case 'session_created':
-          if (payload.session_id) {
+          if (isValidSessionId(payload.session_id)) {
+            sessionIdRef.current = payload.session_id;
+            requestedSessionIdRef.current = payload.session_id;
+            writeStoredSessionId(payload.session_id, sessionStorageKey);
             setSessionId(payload.session_id);
+            setSessionState('new');
           }
           break;
         case 'chunk':
@@ -317,11 +400,50 @@ export function ChatPanel({
             appendAssistantChunk(payload.content);
           }
           break;
-        case 'tool_call_result': {
+        case 'tool_call_started': {
+          const name = payload.tool ?? 'tool';
+          const callId =
+            typeof payload.call_id === 'string' && payload.call_id.trim().length > 0
+              ? payload.call_id
+              : undefined;
+          // Text after the call starts a new bubble, below the tool entry.
+          assistantIdRef.current = null;
+          setStreaming(true);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: makeId(),
+              role: 'tool',
+              content: '',
+              tool: callId ? { name, status: 'running', callId } : { name, status: 'running' },
+            },
+          ]);
+          break;
+        }
+        case 'tool_call_result':
+        case 'tool_result':
+        case 'tool_error':
+        case 'tool_call_error': {
+          const toolStatus: ToolStatus =
+            payload.type === 'tool_call_result' || payload.type === 'tool_result'
+              ? 'done'
+              : 'failed';
+          const callId =
+            typeof payload.call_id === 'string' && payload.call_id.trim().length > 0
+              ? payload.call_id
+              : undefined;
           const { run } = payload;
-          if (run) {
-            setMessages((prev) => upsertRunMessage(prev, run));
-          }
+          setMessages((prev) => {
+            const next = applyToolResult(
+              prev,
+              payload.tool ?? 'tool',
+              toolStatus,
+              payload.detail ?? '',
+              (tool, detail) => ({ id: makeId(), role: 'tool', content: detail, tool }),
+              callId,
+            );
+            return run ? upsertRunMessage(next, run) : next;
+          });
           break;
         }
         case 'complete':
@@ -341,7 +463,7 @@ export function ChatPanel({
           break;
         case 'error':
           setMessages((prev) => [
-            ...prev,
+            ...markInterrupted(prev, null),
             {
               id: makeId(),
               role: 'system',
@@ -355,7 +477,7 @@ export function ChatPanel({
           break;
       }
     },
-    [appendAssistantChunk],
+    [appendAssistantChunk, sessionStorageKey],
   );
 
   // Connect (and re-connect with exponential backoff).
@@ -364,9 +486,20 @@ export function ChatPanel({
 
     const connect = () => {
       setStatus('connecting');
+      let connectUrl: string;
+      if (url) {
+        requestedSessionIdRef.current = null;
+        connectUrl = withLauncherWebSocketToken(url);
+      } else {
+        const resumeId =
+          sessionIdRef.current ?? readStoredSessionId(sessionStorageKey);
+        requestedSessionIdRef.current = resumeId;
+        connectUrl = resolveChatUrl(resumeId ?? 'new');
+      }
+
       let socket: WebSocket;
       try {
-        socket = new WebSocket(targetUrl);
+        socket = new WebSocket(connectUrl);
       } catch {
         setStatus('error');
         scheduleReconnect();
@@ -419,7 +552,7 @@ export function ChatPanel({
         wsRef.current = null;
       }
     };
-  }, [targetUrl, handleServerMessage, reconnectNonce]);
+  }, [url, sessionStorageKey, handleServerMessage, reconnectNonce]);
 
   // Auto-scroll to newest message. Guarded for jsdom.
   useEffect(() => {
@@ -527,6 +660,7 @@ export function ChatPanel({
       }
       const payload: Record<string, unknown> = { action: 'send', message: text };
       if (engineContext) payload.engine_context = engineContext;
+      if (sanitizedHostContext) payload.host_context = sanitizedHostContext;
       if (atts.length > 0) {
         payload.attachments = atts.map((a) => ({
           name: a.name,
@@ -540,12 +674,12 @@ export function ChatPanel({
       setStreaming(true);
       return true;
     },
-    [engineContext],
+    [engineContext, sanitizedHostContext],
   );
 
   const sendMessage = useCallback(() => {
     const text = input.trim();
-    if (!text && attachments.length === 0) return;
+    if (!text) return;
     const atts = attachments;
 
     setMessages((prev) => [
@@ -589,8 +723,13 @@ export function ChatPanel({
       // Drop the assistant message we're retrying (and anything after), and
       // forget its stale payload mapping.
       setMessages((prev) => {
-        const idx = prev.findIndex((m) => m.id === assistantId);
-        return idx >= 0 ? prev.slice(0, idx) : prev;
+        let end = prev.findIndex((m) => m.id === assistantId);
+        if (end < 0) return prev;
+        // A turn with tool calls has several entries; drop them all.
+        while (end > 0 && ['assistant', 'tool'].includes(prev[end - 1].role)) {
+          end -= 1;
+        }
+        return prev.slice(0, end);
       });
       userPayloadByAssistantRef.current.delete(assistantId);
       // The replayed turn becomes the pending payload for the new response.
@@ -621,13 +760,7 @@ export function ChatPanel({
     // state and flag the interrupted message before re-running the connect
     // effect (the nonce bump).
     const interruptedId = assistantIdRef.current;
-    if (interruptedId) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === interruptedId ? { ...m, interrupted: true } : m,
-        ),
-      );
-    }
+    setMessages((prev) => markInterrupted(prev, interruptedId));
     setStreaming(false);
     assistantIdRef.current = null;
     reconnectAttemptsRef.current = 0;
@@ -652,8 +785,8 @@ export function ChatPanel({
   };
 
   const showReconnect = status === 'error' || status === 'disconnected';
-  const canSubmit =
-    status === 'connected' && (input.trim().length > 0 || attachments.length > 0);
+  // The server rejects empty messages, so attachments alone cannot be sent.
+  const canSubmit = status === 'connected' && input.trim().length > 0;
 
   return (
     <div
@@ -686,10 +819,12 @@ export function ChatPanel({
           {sessionId && (
             <span
               className="text-xs font-mono"
+              data-testid="chat-session-status"
               style={{ color: 'var(--sidekick-color-text-subtle)' }}
               title={`Session ${sessionId}`}
             >
               {sessionId.slice(0, 8)}
+              {sessionState === 'resumed' ? ' (resumed)' : ''}
             </span>
           )}
           <ChatContextChip />
@@ -770,8 +905,32 @@ export function ChatPanel({
                 data-role={m.role}
                 data-testid={`chat-bubble-${m.role}`}
               >
+                {m.tool && (
+                  <div
+                    className="text-xs font-mono flex items-center gap-1.5"
+                    data-tool-status={m.tool.status}
+                  >
+                    {m.tool.status === 'running' && (
+                      <span
+                        data-testid="chat-tool-running"
+                        aria-label={`${m.tool.name} running`}
+                        className="inline-block w-2 h-2 rounded-full animate-pulse"
+                        style={{ background: 'var(--sidekick-color-accent)' }}
+                      />
+                    )}
+                    <span>
+                      {m.tool.name}: {m.tool.status}
+                    </span>
+                  </div>
+                )}
                 {m.role === 'assistant' ? (
                   <ChatMarkdown source={m.content} data-testid="chat-markdown" />
+                ) : m.role === 'tool' ? (
+                  m.content && (
+                    <pre className="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">
+                      {m.content}
+                    </pre>
+                  )
                 ) : (
                   <span className="whitespace-pre-wrap">{m.content}</span>
                 )}

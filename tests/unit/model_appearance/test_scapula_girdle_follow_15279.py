@@ -1,13 +1,15 @@
-"""Scapula-follow and girdle skin-gap/stretch contract tests (#15279).
+"""Scapula-follow and girdle skin-gap/stretch contract tests (#15279, #17351).
 
 Refs #15150. Offline, float64, no mocks: a closed girdle prism stands in for the
 skinned_cc0 shoulder band so the evaluator's contract is exercised without
-MuJoCo. Every bound is read from the settings JSON.
+MuJoCo. Every bound is read from the settings JSON. A successful sweep must
+include at least one sample strictly above ``min_scapula_disp_m``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +115,49 @@ def test_sweep_follows_without_gap_or_excessive_stretch(
         assert pm.max_edge_stretch_ratio <= settings.max_edge_stretch_ratio
     for pm in moved:
         assert pm.follow_ratio == pytest.approx(0.85)
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [0.5, 1.0],
+    ids=["below-floor", "at-floor"],
+)
+def test_unmeasurable_joint_range_cannot_certify_follow(
+    settings: sgf.ScapulaFollowSettings, scale: float
+) -> None:
+    """Tiny and boundary ranges never exceed the displacement floor."""
+    rig = _closed_girdle_prism(0.0)
+    limit = settings.min_scapula_disp_m * scale
+    rig["jnt_range_m"] = (-limit, limit)
+    with pytest.raises(ValueError, match="min_scapula_disp_m"):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+
+
+def test_neutral_only_sweep_cannot_establish_follow(
+    settings: sgf.ScapulaFollowSettings,
+) -> None:
+    """A rest-pose sample in a normal range never tests skin follow."""
+    neutral = replace(settings, sweep_alphas=(0.5,))
+    with pytest.raises(ValueError, match="min_scapula_disp_m"):
+        sgf.audit_scapula_follow_sweep(_closed_girdle_prism(), neutral)
+
+
+@pytest.mark.parametrize("alphas", [(0.0, 0.5), (0.5, 1.0)])
+def test_one_measurable_pose_is_required_and_must_follow(
+    settings: sgf.ScapulaFollowSettings, alphas: tuple[float, float]
+) -> None:
+    """A mixed sweep succeeds only when the qualifying pose follows."""
+    sweep = replace(settings, sweep_alphas=alphas)
+    report = sgf.audit_scapula_follow_sweep(_closed_girdle_prism(), sweep)
+    assert tuple(pm.alpha for pm in report.pose_metrics) == alphas
+    moved = [
+        pm
+        for pm in report.pose_metrics
+        if pm.scapula_disp_m > settings.min_scapula_disp_m
+    ]
+    assert len(moved) == 1
+    with pytest.raises(ValueError, match="follow_ratio"):
+        sgf.audit_scapula_follow_sweep(_closed_girdle_prism(0.0), sweep)
 
 
 _UPPER = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.float64)
