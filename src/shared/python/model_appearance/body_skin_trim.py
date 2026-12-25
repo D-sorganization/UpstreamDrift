@@ -46,7 +46,8 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
 _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may take
-_REACHES = np.arange(0.0, 0.061, 0.001)  # metres a belt row may stand out
+# metres a belt row may stand out
+_REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
 _EVEN_PASSES = 12  # smoothing passes round a ring
 _LEAF_STEPS = 4  # centre-line steps of the leaf above its tipping stripe
 _BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
@@ -286,7 +287,7 @@ def _least(
             break
     else:
         raise ValueError(f"no trim step clears the garments and body by {gap} m")
-    even = least
+    even: Array = least
     for _ in range(_EVEN_PASSES):
         even = np.maximum(least, _even(even))
     return even
