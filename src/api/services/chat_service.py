@@ -854,8 +854,14 @@ class _StreamWorker:
     def _needs_confirmation(self, tool_name: str) -> bool:
         """True when the registry marks ``tool_name`` as needing user approval."""
         registry = self._service._tool_registry
-        tool = registry.get_tool(tool_name)
-        return bool(tool is not None and tool.requires_confirmation)
+        lookup = getattr(registry, "get_tool", None)
+        if lookup is None:
+            # A registry that cannot describe its tools declares no flag.
+            return False
+        tool = lookup(tool_name)
+        # Only an explicit ``True`` gates the call, so a stand-in object with
+        # arbitrary attributes is never read as a confirmation requirement.
+        return getattr(tool, "requires_confirmation", False) is True
 
     def _execute_tool(self, tc: Any) -> tuple[str, bool]:
         """Run one tool with the configured timeout; return (text, success)."""

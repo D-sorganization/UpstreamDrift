@@ -137,3 +137,15 @@ def test_an_unconfirmed_tool_still_runs_normally_when_not_flagged() -> None:
     kinds = [e["type"] for e in _drain(chunk_queue) if isinstance(e, dict)]
     assert registry.executed[0] == "free"
     assert "tool_call_result" in kinds
+
+
+def test_a_registry_without_get_tool_runs_its_tools() -> None:
+    worker, chunk_queue, registry, _adapter, _ctx = _worker("free")
+    bare = SimpleNamespace(execute=registry.execute)
+    worker._service._tool_registry = bare
+
+    worker.run()
+
+    kinds = [e["type"] for e in _drain(chunk_queue) if isinstance(e, dict)]
+    assert registry.executed[0] == "free"
+    assert "tool_call_result" in kinds
