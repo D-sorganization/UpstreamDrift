@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from src.engines.physics_engines.mujoco.python import (
     necromatcher_compositor as comp,
     necromatcher_stage as stage,
 )
+from src.shared.python.video_codec.mp4_writer import find_ffmpeg
 
 pytestmark = pytest.mark.unit
 _MJCF = """<mujoco model="stub"><worldbody>
@@ -75,9 +78,20 @@ def test_compose_dual_angle_and_qc_sheets() -> None:
     assert cu.shape[1:] == (1536, 3) and float(cu.std()) > 10.0
 
 
+def _probe_video_stream(path: Path) -> tuple[str, int, int]:
+    if ffprobe := shutil.which("ffprobe"):
+        cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries", "stream=codec_name,width,height", str(path)]  # fmt: skip
+        st = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)["streams"][0]  # fmt: skip
+        return (str(st["codec_name"]), int(st["width"]), int(st["height"]))
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg is not None
+    proc = subprocess.run([ffmpeg, "-hide_banner", "-i", str(path)], capture_output=True, text=True, check=False)  # fmt: skip
+    match = re.search(r"Video:\s*(\w+)[^\n]*?,\s*(\d+)x(\d+)", proc.stderr)
+    assert match is not None, proc.stderr
+    return (match.group(1), int(match.group(2)), int(match.group(3)))
+
+
 def test_encode_h264_mp4_roundtrip_ffprobe(tmp_path: Path) -> None:
     frames = [comp.compose_dual_angle_frame(_view(i), _view(i + 9), {"display_name": f"F{i}"}) for i in range(4)]  # fmt: skip
     out = comp.encode_h264_mp4(frames, tmp_path / "clip.mp4", fps=30, crf=20)
-    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries", "stream=codec_name,width,height", str(out)]  # fmt: skip
-    st = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)["streams"][0]  # fmt: skip
-    assert (st["codec_name"], st["width"], st["height"]) == ("h264", 1920, 1080)
+    assert _probe_video_stream(out) == ("h264", 1920, 1080)

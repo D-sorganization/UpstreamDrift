@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -10,6 +9,8 @@ from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from src.shared.python.video_codec.mp4_writer import find_ffmpeg
 
 CANVAS_W, CANVAS_H, HEADER_H, FOOTER_H, VIEW_W, VIEW_H = 1920, 1080, 52, 68, 960, 960
 _BG, _BAR, _DIV, _STRIP = (13, 19, 28), (16, 25, 38), (36, 49, 66), (22, 33, 48)
@@ -144,8 +145,8 @@ def encode_h264_mp4(
     crf: int = 18,
 ) -> Path:
     """Encode RGB24 frames into an H.264 yuv420p faststart MP4 via ffmpeg."""
-    if (ff := shutil.which("ffmpeg")) is None:
-        raise RuntimeError("ffmpeg executable not found on PATH")
+    if (ff := find_ffmpeg()) is None:
+        raise RuntimeError("ffmpeg executable not found on PATH or via imageio-ffmpeg")
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}"]
