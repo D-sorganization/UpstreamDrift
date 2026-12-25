@@ -33,6 +33,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from src.shared.python.analysis import cross_engine as service
 from src.shared.python.analysis.cross_engine import ENGINE_NAMES
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -70,6 +71,7 @@ class CrossEnginePerturbationConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_dt_lt_t_end(self) -> CrossEnginePerturbationConfig:
+        """Pre: the timestep is shorter than the horizon."""
         if self.dt >= self.t_end:
             raise ValueError(
                 f"dt ({self.dt}) must be strictly less than t_end ({self.t_end})"
@@ -125,6 +127,17 @@ def _require_finite_json(result: dict[str, Any]) -> None:
         ) from exc
 
 
+def run_study(request: CrossEngineStudyRequest) -> dict[str, Any]:
+    """Return the study of ``request``; a non-finite result raises ``ValueError``."""
+    result = service.run_cross_engine_study(
+        request.engines,
+        service.CrossEngineSimConfig(**request.config.model_dump()),
+        allow_stub_substitution=request.allow_stub_substitution,
+    )
+    _require_finite_json(result)
+    return result
+
+
 def _run_study_background(
     task_id: str,
     request: CrossEngineStudyRequest,
@@ -133,26 +146,7 @@ def _run_study_background(
     """Execute the cross-engine study and persist results in the task manager."""
     task_manager.update_progress(task_id, 0)
     try:
-        from src.shared.python.analysis.cross_engine import run_cross_engine_study
-        from src.shared.python.pendulum_simulator.cross_engine_perturbation import (
-            CrossEngineSimConfig,
-        )
-
-        cfg = request.config
-        sim_config = CrossEngineSimConfig(
-            t_end=cfg.t_end,
-            dt=cfg.dt,
-            noise_amplitude=cfg.noise_amplitude,
-            n_trials=cfg.n_trials,
-            seed=cfg.seed,
-        )
-        result = run_cross_engine_study(
-            request.engines,
-            sim_config,
-            allow_stub_substitution=request.allow_stub_substitution,
-        )
-        _require_finite_json(result)
-        task_manager.mark_completed(task_id, result)
+        task_manager.mark_completed(task_id, run_study(request))
         logger.info("Cross-engine study %s completed", task_id)
     except (ValueError, RuntimeError, ImportError) as exc:
         logger.exception("Cross-engine study %s failed", task_id)

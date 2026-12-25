@@ -17,11 +17,15 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from src.api.routes.cross_engine_tool_contract import perturbation_contract
+from src.api.routes.cross_engine_tool_contract import (
+    perturbation_contract,
+    run_perturbation_study,
+)
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
     ToolContractRegistry,
+    ToolRunnerRegistry,
     UnknownToolContractError,
     input_digest,
     validate_inputs,
@@ -33,6 +37,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _REGISTRY = ToolContractRegistry([perturbation_contract(), swing_report_contract()])
+RUNNERS = ToolRunnerRegistry(_REGISTRY)
+RUNNERS.register("perturbation_analysis", run_perturbation_study)
 
 
 class ToolContractSummary(BaseModel):
