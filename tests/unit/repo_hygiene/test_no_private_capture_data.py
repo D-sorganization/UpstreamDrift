@@ -8,7 +8,8 @@ policy-approved anonymized C3D copies stay in this public tree.
 Two rules, both evaluated against the git index (``git ls-files -s``), so no
 file is read or hashed:
 
-1. No tracked native capture file or sidecar: ``*.gpcap``, ``Capture.info``
+1. No tracked native capture file or sidecar: ``*.gpcap``, ``*.rw3`` (also
+   compressed, ``*.rw3.gz``), ``Capture.info``
    style session sidecars, ``PlayerInfo.bin``, or anything under a
    ``* Capture Files`` session directory.
 2. No tracked blob may appear in ``private_capture_blob_ids.txt``, which lists
@@ -32,7 +33,8 @@ _BLOB_ID_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 # Native capture sessions: the capture file, its per-capture sidecar, the
 # player sidecar, and any file inside a "<vendor> Capture Files" session tree.
 _PRIVATE_PATH_PATTERN = re.compile(
-    r"(\.gpcap$)|((^|/)([^/]* )?Capture\.info$)|((^|/)PlayerInfo\.bin$)"
+    r"(\.gpcap$)|(\.rw3(\.[^/]*)?$)|((^|/)([^/]* )?Capture\.info$)"
+    r"|((^|/)PlayerInfo\.bin$)"
     r"|((^|/)[^/]* Capture Files/)",
     re.IGNORECASE,
 )
@@ -84,6 +86,7 @@ def test_denylist_is_well_formed() -> None:
         ("a/Vendor Capture Files/notes.txt", True),
         ("a/swing.rw3", True),
         ("a/SWING.RW3", True),
+        ("a/swing.rw3.gz", True),
         ("a/rw3_adapter.py", False),
         ("data/C3D_TA_Driver.c3d", False),
         ("a/Mocap C3D Files/CaptureExport Tour average.c3d", False),
