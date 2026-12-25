@@ -45,6 +45,8 @@ def _walk(menu, out):
 
 @pytest.fixture
 def launcher(qapp_or_skip, monkeypatch):
+    from PyQt6.QtCore import QCoreApplication, QEvent
+
     from src.launchers.launcher_sidekick_sidebar import SidekickSidebarManager
 
     # Sidekick extension activation is process-global and refuses to run once
@@ -55,11 +57,21 @@ def launcher(qapp_or_skip, monkeypatch):
     )
     win = upstream_drift_launcher.UpstreamDriftLauncher()
     yield win
-    pm = getattr(win, "process_manager", None)
-    cleanup = getattr(pm, "cleanup_all", None)
-    if callable(cleanup):
-        cleanup()
-    win.deleteLater()
+    # Issue #17407: ``close()`` runs the launcher's own closeEvent teardown
+    # (stops background threads/timers, terminates managed processes,
+    # shuts down the sidebar); the deferred deletion must then be flushed
+    # with ``sendPostedEvents`` -- ``processEvents()`` alone leaves the
+    # top-level window (and its child event filters) alive on the worker,
+    # slowing every subsequent test. Event-filter children (e.g. the
+    # geometry persisters) are owned by the window, so deleting it
+    # uninstalls them.
+    try:
+        win.close()
+    finally:
+        qapp_or_skip.processEvents()
+        win.deleteLater()
+        QCoreApplication.sendPostedEvents(win, QEvent.Type.DeferredDelete)
+        qapp_or_skip.processEvents()
 
 
 @pytest.mark.unit
@@ -97,3 +109,20 @@ def test_open_settings_every_tab_index(launcher, tab) -> None:
     launcher._open_settings(tab=tab)
     tabs = launcher.workspace_tabs
     assert "Settings" in [tabs.tabText(i) for i in range(tabs.count())]
+
+
+@pytest.mark.unit
+def test_no_launcher_windows_leak_from_prior_tests(qapp_or_skip) -> None:
+    """Issue #17407: prior ``launcher`` tests must not leak windows/filters.
+
+    Runs after the ``launcher``-fixture tests above in file order; their
+    teardown must have closed and deleted every launcher window (which
+    also removes child event filters such as the geometry persisters),
+    leaving no top-level launcher on the shared xdist worker.
+    """
+    leaked = [
+        w
+        for w in qapp_or_skip.topLevelWidgets()
+        if isinstance(w, upstream_drift_launcher.UpstreamDriftLauncher)
+    ]
+    assert leaked == [], f"{len(leaked)} leaked launcher window(s): {leaked!r}"
