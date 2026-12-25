@@ -33,6 +33,7 @@ __all__ = [
 ]
 
 _QT_BACKEND_MODULE = "matplotlib.backends.backend_qt"
+_QTAGG_BACKEND_MODULE = "matplotlib.backends.backend_qtagg"
 _GUARD_ATTR = "_ud_deleted_qtagg_guard"
 _QT_CANVASES: weakref.WeakSet[Any] = weakref.WeakSet()
 _DELETED_CANVAS_PINS: list[Any] = []
@@ -152,39 +153,48 @@ class _ImportGuardFinder:
         return spec
 
 
+def _call_guarded(canvas: Any, fn: Any, *args: Any) -> None:
+    """Invoke ``fn(canvas, *args)`` unless ``canvas``'s C++ peer is deleted."""
+    if _cpp_deleted(canvas):
+        _retire_deleted_canvas(canvas)
+        return
+    try:
+        fn(canvas, *args)
+    except RuntimeError as exc:
+        if _cpp_deleted(canvas) or "deleted" in str(exc):
+            _retire_deleted_canvas(canvas)
+            return
+        raise
+    if _cpp_deleted(canvas):
+        _retire_deleted_canvas(canvas)
+
+
 def _patch_figure_canvas_qt(module: Any) -> None:
     """Wrap idle-draw and construction on ``FigureCanvasQT`` exactly once."""
     cls = module.FigureCanvasQT
     if getattr(cls, _GUARD_ATTR, False):
         return
-    original_init = cls.__init__
-    original_draw_idle = cls._draw_idle
+    orig_init, orig_draw = cls.__init__, cls.draw
+    orig_schedule, orig_idle = cls.draw_idle, cls._draw_idle
 
     def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
-        original_init(self, *args, **kwargs)
+        orig_init(self, *args, **kwargs)
         _QT_CANVASES.add(self)
 
-    def _draw_idle(self: Any) -> None:
-        # The queued timer can fire after Qt has deleted the C++ widget.
-        # Matplotlib's own ``_draw_idle`` also swallows a ``RuntimeError``
-        # raised mid-draw, so a widget that dies inside ``draw()`` must be
-        # pinned on the way out. Otherwise cyclic GC of the wrapper SIGSEGVs
-        # the shard 3 worker inside ``logo_env``.
-        if _cpp_deleted(self):
-            _retire_deleted_canvas(self)
-            return
-        try:
-            original_draw_idle(self)
-        except RuntimeError as exc:
-            if _cpp_deleted(self) or "deleted" in str(exc):
-                _retire_deleted_canvas(self)
-                return
-            raise
-        if _cpp_deleted(self):
-            _retire_deleted_canvas(self)
-
     cls.__init__ = __init__
-    cls._draw_idle = _draw_idle
+    cls.draw = lambda self: _call_guarded(self, orig_draw)
+    cls.draw_idle = lambda self: _call_guarded(self, orig_schedule)
+    cls._draw_idle = lambda self: _call_guarded(self, orig_idle)
+    setattr(cls, _GUARD_ATTR, True)
+
+
+def _patch_figure_canvas_qtagg(module: Any) -> None:
+    """Guard ``FigureCanvasQTAgg.paintEvent`` against mid-draw C++ deletion."""
+    cls = getattr(module, "FigureCanvasQTAgg", None)
+    if cls is None or _GUARD_ATTR in cls.__dict__:
+        return
+    orig_paint = cls.paintEvent
+    cls.paintEvent = lambda self, event: _call_guarded(self, orig_paint, event)
     setattr(cls, _GUARD_ATTR, True)
 
 
@@ -209,6 +219,9 @@ def install_deleted_qtagg_idle_guard() -> None:
         sys.meta_path.insert(
             0, _ImportGuardFinder(_QT_BACKEND_MODULE, _after_qt_backend_import)
         )
+        sys.meta_path.insert(
+            0, _ImportGuardFinder(_QTAGG_BACKEND_MODULE, _patch_figure_canvas_qtagg)
+        )
         _FINDER_INSTALLED = True
     if module is not None:
         # Already imported: ``__init__`` wrapping cannot see existing instances.
@@ -221,6 +234,8 @@ def install_deleted_qtagg_idle_guard() -> None:
                         _QT_CANVASES.add(obj)
                 except (ReferenceError, TypeError):
                     continue
+    if (qtagg := sys.modules.get(_QTAGG_BACKEND_MODULE)) is not None:
+        _patch_figure_canvas_qtagg(qtagg)
     _install_animation_tracker()
 
 
@@ -360,6 +375,13 @@ def close_matplotlib_qt_canvases() -> None:
             continue
         _defuse_qtagg_canvas(canvas)
 
+    _stop_animations_on_figures(
+        [
+            f
+            for c in tuple(_QT_CANVASES)
+            if (f := getattr(c, "figure", None)) is not None
+        ]
+    )
     _close_embedded_mpl_canvases()
 
     try:
@@ -395,6 +417,7 @@ def headless_test_teardown() -> None:
     stop_matplotlib_animations()
     close_matplotlib_qt_canvases()
     settle_qt_event_loop()
+    _prepare_tracked_canvases_for_teardown()
 
 
 class _suppress_all:
