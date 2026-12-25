@@ -146,38 +146,97 @@ def grip_point_in_club(club: cm.ClubSpec) -> np.ndarray:
     )
 
 
+def _validate_repair_inputs(
+    t: np.ndarray, sig: np.ndarray, half: int, k: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Validate inputs to :func:`repair_outliers`."""
+    if isinstance(half, bool) or not isinstance(half, int) or half < 1:
+        raise ValueError(f"half must be a positive integer, got {half!r}")
+    _positive("k", k)
+    t_arr, sig_arr = np.asarray(t), np.asarray(sig)
+    if t_arr.dtype == np.bool_ or sig_arr.dtype == np.bool_:
+        raise ValueError("t (s) and sig (m, unit quaternion) must be numeric, not bool")
+    try:
+        t_f, sig_f = np.asarray(t_arr, dtype=float), np.asarray(sig_arr, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "t (s) and sig (m, unit quaternion) must be numeric arrays"
+        ) from exc
+    if t_f.ndim != 1 or not np.all(np.isfinite(t_f)):
+        raise ValueError("t (s) must be a finite 1-D array")
+    if len(t_f) > 1 and not np.all(np.diff(t_f) > 0):
+        raise ValueError("t (s) must be strictly increasing")
+    if sig_f.shape != (len(t_f), 7) or not np.all(np.isfinite(sig_f)):
+        raise ValueError(
+            "sig must be a finite (n, 7) array of position (m) and unit quaternion"
+        )
+    return t_f, sig_f
+
+
+def _local_loo_prediction(
+    x: np.ndarray, y: np.ndarray, deg: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Leave-one-out polynomial fit at ``x = 0`` and studentized local scale."""
+    xs = x / float(np.max(np.abs(x)))
+    q_mat, r_mat = np.linalg.qr(np.vstack([xs**p for p in range(deg + 1)]).T)
+    qty = q_mat.T @ y
+    coef = np.linalg.solve(r_mat, qty)
+    r_in = y - q_mat @ qty
+    dof = len(x) - (deg + 1)
+    e0 = np.zeros(deg + 1, dtype=float)
+    e0[0] = 1.0
+    lever = np.linalg.solve(r_mat.T, e0)
+    pred_factor = math.sqrt(1.0 + float(lever @ lever))
+    scale = np.array(
+        [
+            math.sqrt(float(np.sum(r_in[:, :3] ** 2)) / dof) * pred_factor,
+            math.sqrt(float(np.sum(r_in[:, 3:] ** 2)) / dof) * pred_factor,
+        ],
+        dtype=float,
+    )
+    return coef[0], scale
+
+
 def repair_outliers(
     t: np.ndarray, sig: np.ndarray, half: int, k: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Replace single-sample outliers by a leave-one-out local quadratic fit.
+    """Replace single-sample outliers by a leave-one-out local polynomial fit.
 
-    A sample is an outlier when its residual from the quadratic through its
-    +-``half`` neighbours (itself excluded) exceeds ``k`` times the median
-    residual in the position block (first 3 columns) or quaternion block, and
-    exceeds :data:`_OUTLIER_RESIDUAL_FLOOR`. On a smooth track the median
-    residual sits at the signal's own float noise, so ``k`` times it is smaller
-    than that noise and alone would report samples that are not outlying.
-    Returns ``(repaired signal, times of repaired samples)``.
+    Fits a local cubic (quadratic if fewer than 5 neighbours) on the nearest
+    contiguous ``2 * half + 1`` window (shifted inward at the ends, ``i``
+    excluded) so asymmetric end windows incur no cubic bias. Flags sample ``i``
+    when the position (m) or quaternion residual exceeds
+    ``max(k * max(global_scale, local_scale[i]), _OUTLIER_RESIDUAL_FLOOR)``,
+    where ``local_scale[i]`` is the studentized in-window RMS residual of the
+    neighbours and ``global_scale`` is the median residual when
+    ``len(t) > 2 * (2 * half + 1)`` (0 on shorter tracks). Returns
+    ``(repaired signal, times of repaired samples)``.
     """
-    n = len(t)
-    fit, res = sig.copy(), np.zeros((n, 2))
+    t_f, sig_f = _validate_repair_inputs(t, sig, half, k)
+    n, win = len(t_f), 2 * half + 1
+    fit = sig_f.copy()
+    res = np.zeros((n, 2), dtype=float)
+    local_scale = np.zeros((n, 2), dtype=float)
     for i in range(n):
-        idx = [j for j in range(max(0, i - half), min(n, i + half + 1)) if j != i]
-        if len(idx) < 4:
+        lo = max(0, min(i - half, n - win)) if n >= win else 0
+        hi = lo + win if n >= win else n
+        idx = [j for j in range(lo, hi) if j != i]
+        m = len(idx)
+        deg = 3 if m >= 5 else 2
+        if m < deg + 2:
             continue
-        x = t[idx] - t[i]
-        coef, *_ = np.linalg.lstsq(
-            np.vstack([np.ones_like(x), x, x**2]).T, sig[idx], None
-        )
-        fit[i] = coef[0]
-        d = sig[i] - coef[0]
+        pred, local_scale[i] = _local_loo_prediction(t_f[idx] - t_f[i], sig_f[idx], deg)
+        fit[i] = pred
+        d = sig_f[i] - pred
         res[i] = np.linalg.norm(d[:3]), np.linalg.norm(d[3:])
-    threshold = np.maximum(k * np.median(res, axis=0), _OUTLIER_RESIDUAL_FLOOR)
+    global_scale = np.median(res, axis=0) if n > 2 * win else np.zeros(2, dtype=float)
+    threshold = np.maximum(
+        k * np.maximum(global_scale, local_scale), _OUTLIER_RESIDUAL_FLOOR
+    )
     bad = np.any(res > threshold, axis=1)
-    bad[:2] = bad[-2:] = False  # keep the window ends
-    out = sig.copy()
+    out = sig_f.copy()
     out[bad] = fit[bad]
-    return out, t[bad]
+    return out, t_f[bad]
 
 
 def _quadratic_pad(sig: np.ndarray, dt: float, pad: int, nfit: int) -> np.ndarray:
