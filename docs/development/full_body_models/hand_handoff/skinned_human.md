@@ -8,23 +8,23 @@ which is also the text for the PR description.
 
 ## Where Things Are
 
-| Path | What it is |
-| --- | --- |
-| `assets/hand_cc0/` | MakeHuman right-hand extract (`hand_cc0.npz`), builder, NOTICE, PROVENANCE |
-| `src/shared/python/model_appearance/hand_backends/skinning.py` | Asset type, hierarchical linear blend skinning, triangle checks |
-| `.../hand_backends/posing.py` | Shared curl-to-contact posing for any backend (`PosableHand`) |
-| `.../hand_backends/pose_kinematics.py` | Forward kinematics and skinning that redo only the bones a pose changed, equal bit for bit to a hand that keeps nothing. The curl search also skips the skin search for points a grid shows to be out of reach, and `build_grip_hands` keeps the last 4 posed pairs in the process (key: grip spec, grip radius, settings) and hands out copies |
-| `.../hand_backends/skinned_human.py` | This backend: `build_hand_visual`, `solve_grip_joint_angles`, settings loader |
-| `.../hand_backends/skinned_pair.py` | Both hands on one club: `build_grip_hands` (trail hand closes up to the lead hand along the grip, then curls round the grip and the lead hand's skin; overlap grip) |
-| `.../hand_backends/correctives.py` | Switchable corrective shapes after skinning: fold relaxation, the palm pad, laying skin pressed into the grip flat on its surface with a small bulge beside it (`press_flat`), and relaxing creases pinched at the knuckles (owner-approved 2026-11-15). The solver closes the joints `squeeze.finger_depth_m` past first touch (#15179, #15180) |
-| `.../hand_backends/subdivision.py` | Loop subdivision of the skin mesh and its weights (`mesh.subdivision_levels`, 0 switches it off), with the nail edges kept sharp (`mesh.creases`); the grip is solved on the original vertices of the subdivided skin |
-| `.../hand_backends/golf_grip.py`, `scripts/config/golf_grip.json` | The real grip: standard taper and butt cap (`grip.shape`: `tapered` or `cylinder`) |
-| `.../hand_backends/rest_shape.py` | Tissue added to the rest mesh before subdivision (`mesh.fullness`; an empty list switches it off). Default: 4 mm on the back of the thumb's base |
-| `.../hand_backends/qa.py` | Contact, penetration, fold, anthropometry, pair and forearm metrics |
-| `scripts/config/skinned_human_hand.json` | Every pose setting |
-| `scripts/config/hand_visual_quality.json` | Every test tolerance and reference |
-| `tests/unit/model_appearance/hand_backends/` | 54 tests |
-| `docs/development/full_body_models/evidence/hand_skinned_human/` | Evidence script, 36 frames, manifest |
+| Path                                                              | What it is                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `assets/hand_cc0/`                                                | MakeHuman right-hand extract (`hand_cc0.npz`), builder, NOTICE, PROVENANCE                                                                                                                                                                                                                                                                       |
+| `src/shared/python/model_appearance/hand_backends/skinning.py`    | Asset type, hierarchical linear blend skinning, triangle checks                                                                                                                                                                                                                                                                                  |
+| `.../hand_backends/posing.py`                                     | Shared curl-to-contact posing for any backend (`PosableHand`)                                                                                                                                                                                                                                                                                    |
+| `.../hand_backends/pose_kinematics.py`                            | Forward kinematics and skinning that redo only the bones a pose changed, equal bit for bit to a hand that keeps nothing. The curl search also skips the skin search for points a grid shows to be out of reach, and `build_grip_hands` keeps the last 4 posed pairs in the process (key: grip spec, grip radius, settings) and hands out copies  |
+| `.../hand_backends/skinned_human.py`                              | This backend: `build_hand_visual`, `solve_grip_joint_angles`, settings loader                                                                                                                                                                                                                                                                    |
+| `.../hand_backends/skinned_pair.py`                               | Both hands on one club: `build_grip_hands` (trail hand closes up to the lead hand along the grip, then curls round the grip and the lead hand's skin; overlap grip)                                                                                                                                                                              |
+| `.../hand_backends/correctives.py`                                | Switchable corrective shapes after skinning: fold relaxation, the palm pad, laying skin pressed into the grip flat on its surface with a small bulge beside it (`press_flat`), and relaxing creases pinched at the knuckles (owner-approved 2026-11-15). The solver closes the joints `squeeze.finger_depth_m` past first touch (#15179, #15180) |
+| `.../hand_backends/subdivision.py`                                | Loop subdivision of the skin mesh and its weights (`mesh.subdivision_levels`, 0 switches it off), with the nail edges kept sharp (`mesh.creases`); the grip is solved on the original vertices of the subdivided skin                                                                                                                            |
+| `.../hand_backends/golf_grip.py`, `scripts/config/golf_grip.json` | The real grip: standard taper and butt cap (`grip.shape`: `tapered` or `cylinder`)                                                                                                                                                                                                                                                               |
+| `.../hand_backends/rest_shape.py`                                 | Tissue added to the rest mesh before subdivision (`mesh.fullness`; an empty list switches it off). Default: 4 mm on the back of the thumb's base                                                                                                                                                                                                 |
+| `.../hand_backends/qa.py`                                         | Contact, penetration, fold, anthropometry, pair and forearm metrics                                                                                                                                                                                                                                                                              |
+| `scripts/config/skinned_human_hand.json`                          | Every pose setting                                                                                                                                                                                                                                                                                                                               |
+| `scripts/config/hand_visual_quality.json`                         | Every test tolerance and reference                                                                                                                                                                                                                                                                                                               |
+| `tests/unit/model_appearance/hand_backends/`                      | 54 tests                                                                                                                                                                                                                                                                                                                                         |
+| `docs/development/full_body_models/evidence/hand_skinned_human/`  | Evidence script, 36 frames, manifest                                                                                                                                                                                                                                                                                                             |
 
 Settings are loaded and validated in `hand_backends/skinned_settings.py`
 (split out of `skinned_human.py` to keep it under the file-size limit).
@@ -199,22 +199,25 @@ with the settings #15278 changed put back, not a checkout of the old code.
   choice. `test_trail_hand_stills_15278.py` fails when the shipped hand
   drifts from the recorded one; draw the stills again then.
 
-| Measure | Before | Shipped |
-| --- | --- | --- |
+| Measure                        | Before       | Shipped      |
+| ------------------------------ | ------------ | ------------ |
 | Trail thumb to the target side | 19.6 degrees | 37.4 degrees |
-| Open space, median | 7.57 mm | 8.06 mm |
-| Open space, share over 5 mm | 0.624 | 0.631 |
-| Hand inside hand | 0.00 mm | 0.00 mm |
+| Open space, median             | 7.57 mm      | 7.07 mm      |
+| Open space, share over 5 mm    | 0.624        | 0.586        |
+| Hand inside hand               | 0.00 mm      | 0.00 mm      |
 
-**The open space is not better than before #15278.** The 8.73 to 8.06 mm gain
-above is measured with the trigger forefinger already on. That finger
-(owner's choice) stands off the grip: with it closed the shipped hand
-measures 7.64 mm. Tried 2026-12-23, one at a time on the shipped hand, none
-of which recovers it: trigger spread 15 or 22 degrees (8.04), `palm_fold`
-`blend_m` 8 mm (8.06), `press_m` 1 mm (8.04) and `below_thumb_m` 9 mm (8.12),
-`palm_pad.reach_m` 22 mm (8.03, but lead skin travel 8.06 mm is over the 8 mm
-limit), `squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm
-(8.40).
+With `curl.proximal_close_fingers` set to `middle` and `little` for
+the trail hand (`skinned_human_hand.json`), `posing.wrap_to_contact` breaks
+equal-contact ties by closing each finger's proximal segment (`prefer_close`)
+before minimizing joint-range share. That closes the open space below both
+the 2026-12-03 baseline (8.73 mm, share 0.640) and the pre-#15278 hand
+(7.57 mm, share 0.624), with 0.00 mm hand-to-hand penetration and unchanged
+7.48 mm skinning residual while keeping the trigger forefinger on. Earlier
+2026-12-23 single-knob trials that did not recover it (all superseded):
+trigger spread 15 or 22 degrees (8.04), `palm_fold` `blend_m` 8 mm (8.06),
+`press_m` 1 mm (8.04) and `below_thumb_m` 9 mm (8.12), `palm_pad.reach_m`
+22 mm (8.03, lead skin travel 8.06 mm over the 8 mm limit),
+`squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm (8.40).
 
 ## Knuckle Sideways Range (#15278)
 
@@ -287,12 +290,12 @@ between 25 mm above and 5 mm below the wrist joint (`cuff_sections_15329` in
 wrist alone extended, the worst edge stretch (allowed 0.82 to 1.22) is what
 decides; the radial and dihedral steps stay inside the gate in every row here.
 
-| Weights | 20 deg | 25 deg | 30 deg | 35 deg |
-| --- | --- | --- | --- | --- |
+| Weights            | 20 deg    | 25 deg    | 30 deg    | 35 deg    |
+| ------------------ | --------- | --------- | --------- | --------- |
 | Authored (default) | 0.93–1.28 | 0.91–1.35 | 0.89–1.41 | 0.86–1.48 |
-| Blend 0.020 | 0.85–1.31 | 0.81–1.38 | 0.77–1.45 | 0.72–1.52 |
-| Blend 0.040 | 0.91–1.17 | 0.89–1.20 | 0.86–1.23 | 0.83–1.27 |
-| Blend 0.050 | 0.92–1.14 | 0.90–1.17 | 0.88–1.19 | 0.85–1.22 |
+| Blend 0.020        | 0.85–1.31 | 0.81–1.38 | 0.77–1.45 | 0.72–1.52 |
+| Blend 0.040        | 0.91–1.17 | 0.89–1.20 | 0.86–1.23 | 0.83–1.27 |
+| Blend 0.050        | 0.92–1.14 | 0.90–1.17 | 0.88–1.19 | 0.85–1.22 |
 
 So 0.020 fails at every bend and 0.050 passes the whole sweep. At 30 degrees
 0.050 moves the palm skin more than 20 mm past the wrist by up to 2.5 mm

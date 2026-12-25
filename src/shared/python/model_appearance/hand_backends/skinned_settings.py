@@ -79,6 +79,7 @@ class SkinnedHumanSettings:
     arch_passes: int
     arch_gain: tuple[tuple[str, float], ...]
     arch_limit_deg: tuple[tuple[str, float], ...]
+    proximal_close_fingers: tuple[tuple[str, tuple[str, ...]], ...]
     thumb_max_swing_deg: float
     thumb_max_twist_deg: float
     thumb_press_range_deg: tuple[float, float]
@@ -203,6 +204,14 @@ class SkinnedHumanSettings:
     def finger_limits_rad(self, finger: str) -> dict[str, tuple[float, float]]:
         """Flexion range of each segment's joint for ``finger``."""
         return {s: self.limit_rad(j, finger) for s, j in JOINT_OF_SEGMENT.items()}
+
+    def proximal_close_for(self, side: str) -> tuple[str, ...]:
+        """Fingers of hand ``side`` whose wrap search prefers closing the first
+        segment once the middle and end segments touch. Precondition: ``side``
+        is lead or trail (``ValueError``)."""
+        if side not in _HANDS:
+            raise ValueError(f"side must be one of {_HANDS}, got {side!r}")
+        return dict(self.proximal_close_fingers)[side]
 
 
 def _check_limit_keys(limits: Mapping) -> None:
@@ -544,8 +553,25 @@ def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
     }
 
 
+def _proximal_close_fingers(
+    raw: Any,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``curl.proximal_close_fingers``: per hand, fingers whose wrap search
+    closes the proximal segment before minimizing joint-range usage."""
+    name = "curl.proximal_close_fingers"
+    if not isinstance(raw, Mapping) or set(raw) != set(_HANDS):
+        raise ValueError(f"{name} must name the hands {_HANDS}")
+    out = []
+    for side in _HANDS:
+        entries = raw[side]
+        if isinstance(entries, (str, bytes)) or not isinstance(entries, Sequence):
+            raise TypeError(f"{name}.{side} must be a sequence of finger names")
+        out.append((side, _fingers(entries)))
+    return tuple(out)
+
+
 def _curl_fields(curl: Mapping) -> dict[str, Any]:
-    """The curl settings: step, limits, synergy and arch passes."""
+    """The curl settings: step, limits, synergy, arch passes and proximal close."""
     return {
         "curl": CurlSettings(
             step_rad=math.radians(float(curl["step_deg"])),
@@ -563,6 +589,9 @@ def _curl_fields(curl: Mapping) -> dict[str, Any]:
         "arch_gain": tuple((k, float(v)) for k, v in curl["arch_gain"].items()),
         "arch_limit_deg": tuple(
             (k, float(v)) for k, v in curl["arch_limit_deg"].items()
+        ),
+        "proximal_close_fingers": _proximal_close_fingers(
+            curl["proximal_close_fingers"]
         ),
     }
 
