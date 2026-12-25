@@ -414,16 +414,12 @@ _PROCESS_CALCULATOR_TESTS = (
     "tests/unit/sidekick/test_ui_modules_importable.py",
     "tests/unit/sidekick/test_wgs_reactor_calculator.py",
 )
-# GUI test modules that import the real Qt stack at module-import time (issue
-# #17354). The scheduled Heavy Integration lanes install neither the ``gui``
-# nor the ``gui-tools`` extra, so each scheduled run aborted with
-# "Interrupted: 67 errors during collection" (pytest exit code 2; latest
-# failing run 50568960667). Gate names stay dotted on purpose: while the
-# root-conftest MagicMock stub is installed ``find_spec`` refuses dotted
-# children (the stub has no ``__path__``), and after
-# tests/unit/launcher/chat_history/conftest.py pops the stub the parent is
-# absent outright — either way the rule fires, while a real PyQt6 / pytest-qt
-# install resolves every gate (#8006).
+# Real-Qt test modules that import PyQt6/pytest-qt at collection time (issue
+# #17354). Scheduled Heavy Integration lanes install neither extra, so these
+# modules aborted every scheduled run with "67 errors during collection"
+# (latest failing run 50568960667). Gate names stay dotted on purpose: when the
+# parent package is absent ``find_spec`` raises instead of returning None, so a
+# dotted name keeps the #8006 resolvable guard meaningful in every venv.
 _GUI_TESTS_NEEDING_PYQT6_QTTEST = (
     "tests/engines/golf_suite_launcher/test_gui_e2e_15522.py",
     "tests/engines/myosuite_gui/test_gui_e2e_15522.py",
@@ -504,22 +500,6 @@ _OPTIONAL_COLLECTION_RULES = (
         modules=(_PROCESS_CALCULATOR_ANCHOR,),
     ),
     OptionalCollectionRule(
-        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTTEST,
-        modules=("PyQt6.QtTest",),
-    ),
-    OptionalCollectionRule(
-        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTSVG,
-        modules=("PyQt6.QtSvg",),
-    ),
-    OptionalCollectionRule(
-        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_CORE,
-        modules=("PyQt6.QtCore",),
-    ),
-    OptionalCollectionRule(
-        path_suffixes=_GUI_TESTS_NEEDING_PYTESTQT,
-        modules=("pytestqt.qtbot",),
-    ),
-    OptionalCollectionRule(
         path_suffixes=(
             "tests/unit/signal_toolkit",
             "tests/unit/shared_python/test_signal_toolkit_calculus.py",
@@ -544,6 +524,22 @@ _OPTIONAL_COLLECTION_RULES = (
             ("src.shared.python.data_processing.processor", "DatasetInfo"),
             ("src.shared.python.data_io.dataset_generator", "SimulationSample"),
         ),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTTEST,
+        modules=("PyQt6.QtTest",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTSVG,
+        modules=("PyQt6.QtSvg",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_CORE,
+        modules=("PyQt6.QtCore",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYTESTQT,
+        modules=("pytestqt.qtbot",),
     ),
     # NOTE (#8006): rules for `c3d_reader`, `setup_golf_suite` and
     # `start_api_server` were removed here. None of those names was importable in

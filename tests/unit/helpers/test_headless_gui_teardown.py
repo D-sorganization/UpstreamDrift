@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import time
 import weakref
+from typing import Any
 
 import pytest
 
@@ -77,7 +78,10 @@ def test_stop_matplotlib_animations_halts_pyplot_funcanimation() -> None:
         plt.close(fig)
 
 
-def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
+@pytest.mark.parametrize("raw_qtagg", [False, True])
+def test_headless_teardown_stops_embedded_mplcanvas_animation(
+    raw_qtagg: bool,
+) -> None:
     """Embedded canvases are absent from ``Gcf`` but their timers must still halt."""
     pytest.importorskip("PyQt6")
     pytest.importorskip("matplotlib")
@@ -91,9 +95,15 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
     matplotlib.use("QtAgg", force=True)
     from matplotlib._pylab_helpers import Gcf
     from matplotlib.animation import FuncAnimation
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
     from src.shared.python.plotting.mpl_canvas import MplCanvas
 
-    canvas = MplCanvas(width=4, height=3, dpi=80)
+    canvas: Any = (
+        FigureCanvasQTAgg(Figure())
+        if raw_qtagg
+        else MplCanvas(width=4, height=3, dpi=80)
+    )
     ticks = {"n": 0}
 
     from matplotlib.artist import Artist
@@ -103,7 +113,7 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
         return []
 
     anim = FuncAnimation(
-        canvas.fig,
+        canvas.figure,
         _tick,
         interval=30,
         save_count=50,
@@ -124,7 +134,9 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
         app.processEvents()
         assert ticks["n"] == count_after_teardown
     finally:
-        if not canvas._canvas_closed:
+        if raw_qtagg:
+            canvas.close()
+        elif not canvas._canvas_closed:
             canvas.close_canvas()
 
 
@@ -282,3 +294,56 @@ def test_stop_animations_does_not_scan_the_heap() -> None:
     finally:
         gc.get_objects = original_get_objects  # type: ignore[method-assign,assignment]
         canvas.close()
+
+
+def test_idle_draw_and_paint_survive_mid_draw_cpp_deletion(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Mid-draw C++ deletion must not raise or print ``FigureCanvasQTAgg`` errors."""
+    pytest.importorskip("PyQt6")
+    pytest.importorskip("matplotlib")
+    import matplotlib
+    from PyQt6 import sip
+    from PyQt6.QtGui import QPaintEvent
+    from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
+    app = QApplication.instance() or QApplication([])
+    matplotlib.use("QtAgg", force=True)
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
+    from tests.helpers.headless_gui_teardown import _PINNED_CANVAS_IDS
+
+    def _hook(fig: Figure, fn: Any) -> None:
+        orig = fig.draw
+
+        def _wrapped(renderer: Any) -> None:
+            orig(renderer)
+            fn()
+
+        fig.draw = _wrapped  # type: ignore[method-assign]
+
+    def _make_cyclic() -> FigureCanvasQTAgg:
+        parent, fig = QWidget(), Figure()
+        parent._cycle = parent  # type: ignore[attr-defined]
+        fig.add_subplot(111).plot([0, 1], [0, 1])
+        canvas = FigureCanvasQTAgg(fig)
+        QVBoxLayout(parent).addWidget(canvas)
+        _hook(fig, gc.collect)
+        canvas.draw_idle()
+        return canvas
+
+    canvas = _make_cyclic()
+    capsys.readouterr()
+    app.processEvents()
+    stderr = capsys.readouterr().err
+    assert sip.isdeleted(canvas) and id(canvas) in _PINNED_CANVAS_IDS
+    assert "FigureCanvasQTAgg has been deleted" not in stderr
+    assert "RuntimeError" not in stderr
+
+    fig2 = Figure()
+    c2 = FigureCanvasQTAgg(fig2)
+    c2.draw()
+    c2._draw_pending = True
+    _hook(fig2, lambda: sip.delete(c2))
+    c2.paintEvent(QPaintEvent(c2.rect()))
+    assert sip.isdeleted(c2) and id(c2) in _PINNED_CANVAS_IDS
