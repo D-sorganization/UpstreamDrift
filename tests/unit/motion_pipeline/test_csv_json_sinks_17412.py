@@ -1,0 +1,162 @@
+"""Unit tests for Lane A CSV and JSON mocap sink adapters (Refs #17412)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.motion_pipeline.contracts import (
+    Calibration,
+    Marker,
+    MarkerFrame,
+    MarkerTrajectory,
+)
+from src.shared.python.motion_pipeline.sinks import (
+    LossyConversionError,
+    get_sink,
+    list_sinks,
+    write_any,
+)
+from src.shared.python.motion_pipeline.sources import load_any
+
+pytestmark = pytest.mark.unit
+
+
+def _sample_trajectory(*, with_calibration: bool = False) -> MarkerTrajectory:
+    """Build a small deterministic MarkerTrajectory in SI meters."""
+    calibration = (
+        Calibration(fps=100.0, unit_system="meters", up_axis="+Z")
+        if with_calibration
+        else None
+    )
+    frames = [
+        MarkerFrame(
+            timestamp=0.0,
+            frame_index=1,
+            markers={
+                "HIP": Marker(name="HIP", x=0.1, y=0.2, z=0.9),
+                "CLUB": Marker(name="CLUB", x=0.4, y=-0.1, z=0.5),
+            },
+        ),
+        MarkerFrame(
+            timestamp=0.01,
+            frame_index=2,
+            markers={
+                "HIP": Marker(name="HIP", x=0.11, y=0.21, z=0.91),
+                "CLUB": Marker(name="CLUB", x=0.42, y=-0.08, z=0.52),
+            },
+        ),
+    ]
+    return MarkerTrajectory(
+        id="csv_json_test",
+        frames=frames,
+        calibration=calibration,
+        subject_id="subj_01",
+        metadata={"fps": 100.0, "note": "synthetic"},
+    )
+
+
+def test_csv_and_json_sinks_are_registered() -> None:
+    """Both csv and json sinks register automatically with the sink registry."""
+    sinks = list_sinks()
+    assert "csv" in sinks
+    assert "json" in sinks
+    assert get_sink("csv").format_name == "csv"
+    assert get_sink(Path("out.csv")).format_name == "csv"
+    assert get_sink("json").format_name == "json"
+    assert get_sink(Path("out.json")).format_name == "json"
+
+
+def test_csv_sink_round_trips_through_csv_adapter(tmp_path: Path) -> None:
+    """CSVSinkAdapter emits frame,timestamp,x_*/y_*/z_* readable by CSVAdapter."""
+    traj = _sample_trajectory()
+    out = tmp_path / "markers.csv"
+
+    receipt = write_any(traj, out)
+    assert receipt.format_name == "csv"
+    assert receipt.frame_count == 2
+    assert receipt.lossy is False
+    assert receipt.dropped_fields == ()
+
+    loaded = load_any(out)
+    assert loaded.format_name == "csv"
+    seq = loaded.payload
+    assert len(seq.frames) == 2
+    assert math.isclose(seq.frames[0].timestamp, 0.0, abs_tol=1e-6)
+    assert math.isclose(seq.frames[1].timestamp, 0.01, abs_tol=1e-6)
+    hip_0 = next(kp for kp in seq.frames[0].keypoints if kp.name == "HIP")
+    assert math.isclose(hip_0.x, 0.1, abs_tol=1e-6)
+    assert math.isclose(hip_0.y, 0.2, abs_tol=1e-6)
+    assert math.isclose(hip_0.z, 0.9, abs_tol=1e-6)
+
+
+def test_csv_sink_fails_closed_on_calibration_and_non_finite(tmp_path: Path) -> None:
+    """CSVSinkAdapter refuses silent calibration drops and non-finite coordinates."""
+    cal_traj = _sample_trajectory(with_calibration=True)
+    out = tmp_path / "cal.csv"
+    with pytest.raises(LossyConversionError, match="calibration"):
+        write_any(cal_traj, out)
+    assert not out.exists()
+
+    receipt = write_any(cal_traj, out, allow_lossy=True)
+    assert receipt.lossy is True
+    assert "calibration" in receipt.dropped_fields
+
+    bad_traj = MarkerTrajectory(
+        id="bad_csv",
+        frames=[
+            MarkerFrame(
+                timestamp=0.0,
+                frame_index=1,
+                markers={"HIP": Marker(name="HIP", x=float("nan"), y=0.0, z=0.0)},
+            )
+        ],
+    )
+    bad_out = tmp_path / "bad.csv"
+    with pytest.raises(ValueError, match="Non-finite"):
+        write_any(bad_traj, bad_out)
+    assert not bad_out.exists()
+
+
+def test_json_sink_round_trips_losslessly_with_calibration(tmp_path: Path) -> None:
+    """JSONSinkAdapter preserves calibration, subject_id, and metadata losslessly."""
+    traj = _sample_trajectory(with_calibration=True)
+    out = tmp_path / "markers.json"
+
+    receipt = write_any(traj, out)
+    assert receipt.format_name == "json"
+    assert receipt.frame_count == 2
+    assert receipt.lossy is False
+    assert receipt.dropped_fields == ()
+
+    raw = json.loads(out.read_text(encoding="utf-8"))
+    reloaded = MarkerTrajectory.model_validate(raw)
+    assert reloaded.id == traj.id
+    assert reloaded.subject_id == "subj_01"
+    assert reloaded.metadata == {"fps": 100.0, "note": "synthetic"}
+    assert reloaded.calibration is not None
+    assert reloaded.calibration.fps == 100.0
+    assert reloaded.calibration.up_axis == "+Z"
+    assert reloaded.frames[1].markers["CLUB"].x == pytest.approx(0.42)
+
+
+def test_json_sink_rejects_non_finite_and_unsupported_payload(tmp_path: Path) -> None:
+    """JSONSinkAdapter refuses non-finite values and unknown payload types."""
+    bad_traj = MarkerTrajectory(
+        id="bad_json",
+        frames=[
+            MarkerFrame(
+                timestamp=0.0,
+                frame_index=1,
+                markers={"HIP": Marker(name="HIP", x=float("inf"), y=0.0, z=0.0)},
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="Non-finite|Out of range"):
+        write_any(bad_traj, tmp_path / "bad.json")
+
+    with pytest.raises(LossyConversionError):
+        write_any(object(), tmp_path / "obj.json")
