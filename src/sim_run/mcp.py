@@ -140,8 +140,10 @@ class SimulationMcpServer:
     def _execute_in_background(self, record: RunRecord) -> None:
         try:
             self.worker_pool.execute_run(record)
-        except Exception as exc:  # noqa: BLE001 — recorded on the run
-            _LOG.exception("background run %s crashed", record.run_id)
+        except Exception as exc:
+            logging.getLogger(__name__).exception(
+                "background run %s crashed", record.run_id
+            )
             error = SimulationErrorInfo(
                 code="worker_error", stage="execution", message=str(exc), details=None
             )
