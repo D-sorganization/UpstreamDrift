@@ -294,8 +294,11 @@ def test_render_and_csv_refuse_forged_row_arithmetic_and_bad_rows(
     tmp_path: Path,
 ) -> None:
     table, _ = _unit_peak_table()
-    for field, value in (("delta", 999.0), ("ratio", 99.0)):
-        forged = replace(table, rows=(replace(table.rows[0], **{field: value}),))
+    for field, forged_row in (
+        ("delta", replace(table.rows[0], delta=999.0)),
+        ("ratio", replace(table.rows[0], ratio=99.0)),
+    ):
+        forged = replace(table, rows=(forged_row,))
         with pytest.raises(ComparisonTableIntegrityError, match=field):
             render_markdown(forged)
         target = tmp_path / f"forged_{field}.csv"
@@ -361,7 +364,5 @@ def test_regime_summarize_and_verify_refuse_non_sequence_samples(
         summarize_senteler_regimes(cast(Any, iter(samples)), _THRESHOLDS)
     with pytest.raises(SentelerRegimeContractError, match="Sequence"):
         verify_senteler_regime_summary(
-            summary,
-            cast(Any, iter(samples)),  # type: ignore[arg-type]
-            _THRESHOLDS,
+            cast(Any, summary), cast(Any, iter(samples)), _THRESHOLDS
         )

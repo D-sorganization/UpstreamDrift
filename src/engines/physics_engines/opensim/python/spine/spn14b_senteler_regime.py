@@ -184,6 +184,10 @@ def summarize_senteler_regimes(
         isinstance(thresholds, SentelerRegimeThresholds),
         "thresholds must be SentelerRegimeThresholds",
     )
+    _check(
+        isinstance(samples, Sequence) and not isinstance(samples, (str, bytes)),
+        "samples must be a Sequence",
+    )
     _check(len(samples) > 0, "samples must be non-empty")
     counts = dict.fromkeys(REGIMES, 0)
     first_ext: int | None = None
