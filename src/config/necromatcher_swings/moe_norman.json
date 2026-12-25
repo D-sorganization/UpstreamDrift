@@ -7,8 +7,8 @@
   "evidence_tier": "biomechanics-calibrated",
   "timing_uncertainty_ms": 45.0,
   "sources": [
-    "Classic persimmon-wood and steel-shaft driver priors",
-    "Published golf biomechanics literature: single-plane wide-stance extended-arm swing kinematics"
+    "Authored estimates: no swing was measured, fitted or calibrated for this golfer; evidence_tier is the closest schema value, not a calibration claim",
+    "Intended style, uncited: single-plane wide-stance extended-arm swing kinematics; reference_benchmarks restate these inputs and are not independent evidence"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

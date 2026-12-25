@@ -2,13 +2,13 @@
   "golfer_slug": "george_knudson",
   "display_name": "George Knudson",
   "wave": 2,
-  "era": "c. 1968",
+  "era": "c. 1971-1973",
   "club_id": "classic_persimmon_steel",
   "evidence_tier": "biomechanics-calibrated",
   "timing_uncertainty_ms": 40.0,
   "sources": [
-    "Classic late-1960s persimmon-wood and steel-shaft driver priors",
-    "Published golf biomechanics literature: balanced smooth-tempo lateral-shift swing kinematics"
+    "Authored estimates: no swing was measured, fitted or calibrated for this golfer; evidence_tier is the closest schema value, not a calibration claim",
+    "Intended style, uncited: balanced smooth-tempo lateral-shift swing kinematics; reference_benchmarks restate these inputs and are not independent evidence"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
