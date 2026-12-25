@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .full_body_v2 import neutral_body_poses
-from .trunk_mass_audit import ANATOMICAL_SOLIDS, _finite_real
+from .trunk_mass_audit import ANATOMICAL_SOLIDS, _finite_real, _solid_key
 from .visual_skeleton import Capsule, Shape, VisualSkeleton, derive_visual_skeleton
 
 Array = NDArray[np.float64]
@@ -151,7 +151,7 @@ def _primitives(document: Mapping[str, Any]) -> dict[str, _Primitive]:
             if leaf not in counts:
                 continue
             counts[leaf] += 1
-            key = f"{body['name'].rsplit('/', 1)[-1]}/{leaf}"
+            key = _solid_key(body["name"], leaf)
             found[key] = _primitive(name, body["name"], skeleton, poses[body["name"]])
     if counts != dict(ANATOMICAL_SOLIDS) or len(found) != sum(counts.values()):
         raise ValueError(

@@ -30,6 +30,12 @@ $$T_{\text{child}} = T_{\text{parent}}\, T_{\text{parent-to-base}}\, T_{\text{ch
 Comparing centres without this step overstates the pelvis and middle-trunk
 overlap.
 
+The mass audit reports `solid_mass_kg` with the same body and solid names
+as `volume_m3`. For example, `HubtoLS/clavicle` and `HubtoRS/clavicle` give
+the left and right masses in kilograms. Their sum is the existing
+`segment_mass_kg["clavicle"]` subtotal. The anatomical total counts this
+subtotal once and excludes joint carriers.
+
 ## Equations and Numerical Method
 
 Body volumes are analytic, with half axes $a, b, c$, capsule radius $r$ and
