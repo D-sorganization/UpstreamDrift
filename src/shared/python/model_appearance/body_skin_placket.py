@@ -82,7 +82,7 @@ class PlacketSettings:
         return (*(min(1.0, self.shade * v) for v in (red, green, blue)), alpha)
 
 
-def _slab(sheet: Array, faces: Faces, normal: Array, thickness: float) -> Layer:
+def closed_slab(sheet: Array, faces: Faces, normal: Array, thickness: float) -> Layer:
     """Closed solid of ``thickness`` about an open ``sheet``, without weights.
 
     ``faces`` turn towards ``normal``. The front vertices come first, then the back's.
@@ -97,11 +97,11 @@ def _slab(sheet: Array, faces: Faces, normal: Array, thickness: float) -> Layer:
     return Layer(points, np.empty((0, 0)), np.vstack(solid))
 
 
-def _front(shirt: Layer, across_and_up: Array) -> Array:
-    """The shirt's front-most depth at each (y, z); ``ValueError`` off its front."""
+def shirt_front(shirt: Layer, across_and_up: Array, piece: str) -> Array:
+    """The shirt's front-most depth at each (y, z); ``ValueError`` if ``piece`` is off."""
     depth = front_depth(Mesh(shirt.vertices, shirt.faces), across_and_up)
     if not np.isfinite(depth).all():
-        raise ValueError("the placket runs off the shirt's front")
+        raise ValueError(f"the {piece} runs off the shirt's front")
     return depth
 
 
@@ -111,12 +111,14 @@ def _front_line(shirt: Layer, settings: PlacketSettings) -> Array:
     rows = settings.start_m + settings.length_m * np.linspace(0.0, 1.0, _ROWS)
     below = np.arange(0.0, rows[-1] + _LINE_STEP, _LINE_STEP)
     heights = neck[neck[:, 0].argmax(), 2] - below - 1e-6  # just under the edge
-    depth = _front(shirt, np.column_stack([np.zeros_like(heights), heights]))
+    depth = shirt_front(
+        shirt, np.column_stack([np.zeros_like(heights), heights]), "placket"
+    )
     along = np.cumsum(np.hypot(np.diff(depth, prepend=depth[0]), _LINE_STEP))
     return np.asarray(np.interp(rows, along - _LINE_STEP, heights))
 
 
-def _worn(shirt: Layer, slab: Layer, under: Array) -> tuple[Layer, Ints]:
+def bound_to_shirt(shirt: Layer, slab: Layer, under: Array) -> tuple[Layer, Ints]:
     """``slab`` with the shirt's weights at ``under``, and each one's main vertex."""
     bound = bind_to_surface(Mesh(shirt.vertices, shirt.faces), under)
     weights = np.einsum("nc,ncb->nb", bound.weights, shirt.weights[bound.vertices])
@@ -134,7 +136,7 @@ def _button(centre: Array, normal: Array, settings: PlacketSettings) -> Layer:
     side = side / np.linalg.norm(side)
     sheet = centre + flat @ np.stack([side, np.cross(normal, side)])
     faces = Delaunay(flat).simplices.astype(np.int64)
-    return _slab(sheet, faces, normal, settings.button_thickness_m)
+    return closed_slab(sheet, faces, normal, settings.button_thickness_m)
 
 
 def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
@@ -149,12 +151,12 @@ def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
     rows = _front_line(shirt, settings)
     across = np.linspace(-0.5, 0.5, _COLUMNS) * settings.width_m
     flat = np.stack(np.meshgrid(across, rows), axis=-1).reshape(-1, 2)
-    foot = np.column_stack([_front(shirt, flat), flat])
+    foot = np.column_stack([shirt_front(shirt, flat, "placket"), flat])
     faces = Delaunay(flat).simplices.astype(np.int64)  # y to z turns about +x
     normal = vertex_normals(foot, faces)
     sheet = foot + settings.gap_m * normal
-    strip = _slab(sheet, faces, normal, settings.thickness_m)
-    placket, source = _worn(shirt, strip, np.vstack([foot, foot]))
+    strip = closed_slab(sheet, faces, normal, settings.thickness_m)
+    placket, source = bound_to_shirt(shirt, strip, np.vstack([foot, foot]))
 
     down = np.linspace(0.0, settings.length_m, _ROWS)
     middle = np.arange(_ROWS) * _COLUMNS + _COLUMNS // 2
@@ -171,5 +173,5 @@ def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
     points = np.vstack([disc.vertices for disc in discs])
     faces = np.vstack([discs[0].faces, discs[1].faces + len(unders[0])])
     pair = Layer(points, np.empty((0, 0)), faces)
-    buttons, held = _worn(shirt, pair, np.vstack(unders))
+    buttons, held = bound_to_shirt(shirt, pair, np.vstack(unders))
     return {"placket": Trim(placket, source), "buttons": Trim(buttons, held)}

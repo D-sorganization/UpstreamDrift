@@ -49,12 +49,22 @@
         "button_gap_m": 0.0011,
         "button_drop_m": 0.075,
         "button_spacing_m": 0.04
+      },
+      "crest": {
+        "shield_rgba": [0.9, 0.9, 0.89, 1.0],
+        "mark_rgba": [0.1, 0.26, 0.72, 1.0],
+        "width_m": 0.028,
+        "left_m": 0.08,
+        "drop_m": 0.1,
+        "gap_m": 0.0016,
+        "thickness_m": 0.001,
+        "mark_gap_m": 0.0008
       }
     }
   },
   "sources": {
     "default": "Attire the skinned golfer wears when the spec's subject.body_attire is absent. subject.body_attire \"none\" keeps the appearance document's garment colours; either way the shirt and trouser skins are drawn in a plain colour without a texture (#17211).",
-    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. trim is the collar and the sleeve cuffs, null for none. belt is the belt and its buckle, null for none. placket is the front placket and its buttons, null for none.",
+    "attires": "Plain RGBA per garment layer; null keeps the appearance document's colour for that layer. A colour the document sets itself (one that differs from the library's stock material) is kept over the attire. trim is the collar and the sleeve cuffs, null for none. belt is the belt and its buckle, null for none. placket is the front placket and its buttons, null for none. crest is the chest crest and its mark, null for none.",
     "tipped_polo.shirt_rgba": "Owner directive 2026-12-23 (#17211): the best-fit golfer wears a deep navy polo, clearly darker than the library polo_navy (0.16, 0.27, 0.55).",
     "tipped_polo.trousers_rgba": "null: trousers stay the library trousers_charcoal (owner ruling #12685).",
     "tipped_polo.trim.rgba": "Owner directive (#17211): deep navy collar with white tipping, white sleeve-cuff band. collar_rgba null: the collar takes the shirt's drawn colour, so a document's own shirt colour keeps a matching collar. The white is off-white (0.93, 0.93, 0.92) so lit cloth does not clip.",
@@ -68,6 +78,9 @@
     "tipped_polo.placket.sizes": "Design values chosen by eye 2026-12-24 for the look of a two-button polo, not taken from a garment. The strip starts start_m (8 mm) below the neck edge along the shirt's front, under the collar, and is length_m (125 mm) long and width_m (26 mm) wide: at 30 mm its edge came within 0.2 mm of the collar's tipping, at 26 mm it keeps 0.9 mm. The buttons are discs button_m (11 mm) across and button_thickness_m (1.6 mm) thick.",
     "tipped_polo.placket.buttons": "Fitted to the tests' swing keyframes. The upper button's centre is button_drop_m (75 mm) below the strip's top and the lower button_spacing_m (40 mm) further. A button moves as one piece while the strip bends with the neck's share of the shirt's weights, which fades out about 70 mm down: at 45 mm the upper button sank into the strip at every keyframe, at 75 mm both keep over 0.2 mm.",
     "tipped_polo.placket.gaps": "Fitted to the same keyframes. gap_m is the distance of the strip's centre plane from the shirt at rest and thickness_m the cloth's; button_gap_m is the distance of a button's centre plane from the strip's front, which leaves 0.3 mm under the button.",
+    "tipped_polo.crest.outline": "The shield is the outline of the logo in assets/branding/logo.png, read off that raster image and simplified; the mark is a plain golf flag after the logo's (body_skin_crest).",
+    "tipped_polo.crest.sizes": "Design values chosen by eye 2026-12-24 (#17211), not measured on a garment: width_m (28 mm) across, which makes the shield 43 mm high, with its middle left_m (80 mm) to the golfer's left of the midline and drop_m (100 mm) below the front of the neck edge. shield_rgba is an off-white and mark_rgba a blue near the branding guide's #2563eb, darker so it reads on the shield in lit frames.",
+    "tipped_polo.crest.gaps": "Fitted to the tests' swing keyframes. gap_m is the distance of the shield's centre plane from the shirt at rest and thickness_m that of the shield and of the mark; mark_gap_m is the distance of the mark's centre plane from the shield's front, which leaves 0.3 mm under the mark.",
     "texture": "A MuJoCo skin has no texture coordinates. The library garments carry a cube noise texture that MuJoCo 3.8 drew as blotches on the skins and newer MuJoCo as turf green, so garment skins wear their own plain material (#17211)."
   }
 }
