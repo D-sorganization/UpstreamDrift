@@ -18,7 +18,9 @@ without you pasting it in.
 
 - A chat message as plain text, sent as
   `{"action": "send", "message": "..."}` over the WebSocket.
-- Optional `engine_context` string, for example `"mujoco"`.
+- Optional `engine_context` string, for example `"mujoco"`, and optional
+  typed `host_context` (`active_tile_id`, `selected_run_id`,
+  `current_pose_ref`).
 - Attachments are not supported yet. The composer can pick, drop, or
   paste files, but the server refuses a message that carries them with an
   `error` frame, and the page shows it.
@@ -38,7 +40,7 @@ Server-to-client frames on the same socket:
 
 | Frame               | Payload                                       |
 | ------------------- | --------------------------------------------- |
-| `session_info`      | `session_id`                                  |
+| `session_info`      | `session_id` and `resumed` flag               |
 | `session_created`   | `session_id`, after `new_session`             |
 | `chunk`             | `content`, one streamed fragment of the reply |
 | `tool_call_started` | `tool`, the tool now running                  |
@@ -54,10 +56,12 @@ message, so they can be shared across processes.
 
 ## Method
 
-The page is `ui/src/pages/Chat.tsx`, a 20-line wrapper that centres
-`ui/src/components/ui/ChatPanel.tsx`. `ChatPanel` opens a WebSocket to
-`{VITE_API_URL || ws://localhost:8000}/ws/chat/new` and reconnects with
-exponential backoff capped at 30 s.
+The page is `ui/src/pages/Chat.tsx`, a thin wrapper that centres
+`ui/src/components/ui/ChatPanel.tsx`. `ChatPanel` resumes a stored
+session id via `/ws/chat/{session_id}` when available (falling back to a
+new session while preserving any typed draft if expired), opens
+`{VITE_API_URL || ws://localhost:8000}/ws/chat/new` on first load, and
+reconnects with exponential backoff capped at 30 s.
 
 The server side is
 [`src/api/routes/chat_ws.py`](../../src/api/routes/chat_ws.py), which
@@ -80,7 +84,7 @@ credentials reach the assistant.
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): *Core Theses Registry*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): _Core Theses Registry_.
 
 ## Limitations
 

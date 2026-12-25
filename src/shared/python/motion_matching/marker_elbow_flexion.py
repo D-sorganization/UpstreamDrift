@@ -191,18 +191,23 @@ def elbow_flexion_receipt_rows(
 
     Pairs each event's model angle with the marker-derived angle; the error is
     model minus marker. Preconditions: both mappings hold ``address`` and
-    ``impact`` and every model angle is finite in ``[0, pi]`` (``ValueError``
-    naming the event otherwise). The rows carry no tolerance verdict; the
-    receipt gate applies the named tolerances.
+    ``impact``, both events observe the same arm, and every model angle is
+    finite in ``[0, pi]``. Invalid inputs raise ``ValueError``. The receipt gate
+    applies the named tolerances.
     """
     rows: dict[str, dict[str, float]] = {}
     for event in ELBOW_EVENTS:
         if event not in marker or event not in model_angle_rad:
             raise ValueError(f"{event} angle missing")
+        observation = marker[event]
+        if observation.side not in SIDES or observation.side != marker["address"].side:
+            raise ValueError("address and impact must observe the same lead arm")
+        if type(observation.frames_used) is not int or observation.frames_used < 1:
+            raise ValueError(f"{event} frames_used must be a positive integer")
         model = float(model_angle_rad[event])
         if not (math.isfinite(model) and 0.0 <= model <= math.pi):
             raise ValueError(f"{event} model angle must be finite in [0, pi]")
-        derived = marker[event].angle_rad
+        derived = observation.angle_rad
         rows[event] = {
             "model_angle_rad": model,
             "marker_derived_angle_rad": derived,
