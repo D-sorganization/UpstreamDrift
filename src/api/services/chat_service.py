@@ -683,6 +683,18 @@ class ChatService:
             self._timestamps.pop(oldest_sid, None)
 
 
+#: Adapter turns one user message may take. Each turn that requests tools is
+#: followed by another, so this bounds tool use per message (#17304).
+MAX_TOOL_ROUNDS = 8
+
+#: Returned to the model in place of a result. There is no approval channel on
+#: the chat socket yet, so a tool that needs confirmation fails closed.
+_CONFIRMATION_REFUSAL = (
+    "Tool '{tool}' requires user confirmation and was not executed. "
+    "Tell the user what it would do and ask them to run it themselves."
+)
+
+
 class _StreamWorker:
     """Thread body that pumps adapter output (and tool calls) into a queue.
 
@@ -714,9 +726,21 @@ class _StreamWorker:
     def run(self) -> None:
         """Thread target: stream turns until done, always emit the sentinel."""
         try:
-            while not self._stop.is_set():
-                if not self._run_turn():
+            for _round in range(MAX_TOOL_ROUNDS):
+                if self._stop.is_set() or not self._run_turn():
                     break
+            else:
+                # Every round asked for more tools; a model that never answers
+                # would otherwise run tools without end (#17304).
+                self._queue.put(
+                    {
+                        "type": "error",
+                        "detail": (
+                            f"Stopped after {MAX_TOOL_ROUNDS} tool rounds "
+                            "without a final answer."
+                        ),
+                    }
+                )
         # Worker thread must survive any error to send the sentinel and avoid
         # hanging the queue consumer.
         except Exception as e:  # noqa: BLE001
@@ -814,7 +838,10 @@ class _StreamWorker:
                 )
                 continue
             self._queue.put({"type": "tool_call_started", "tool": tc.name})
-            result_str, success = self._execute_tool(tc)
+            if self._needs_confirmation(tc.name):
+                result_str, success = _CONFIRMATION_REFUSAL.format(tool=tc.name), False
+            else:
+                result_str, success = self._execute_tool(tc)
             self._queue.put(
                 {
                     "type": "tool_call_result" if success else "tool_error",
@@ -823,6 +850,11 @@ class _StreamWorker:
                 }
             )
             self._record_tool_result(tc.id, result_str)
+
+    def _needs_confirmation(self, tool_name: str) -> bool:
+        """True when the registry marks ``tool_name`` as needing user approval."""
+        tool = self._service._tool_registry.get_tool(tool_name)
+        return bool(tool is not None and tool.requires_confirmation)
 
     def _execute_tool(self, tc: Any) -> tuple[str, bool]:
         """Run one tool with the configured timeout; return (text, success)."""

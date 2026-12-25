@@ -42,6 +42,10 @@ from src.shared.python.sidekick.agent.host_adapter import (
     HostInvocationResult,
 )
 
+from src.launchers.sidekick_action_guard import (
+    default_action_policy,
+    default_audit_sink,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -479,14 +483,22 @@ def create_launcher_action_service(
         Mapping[str, Callable[[Mapping[str, Any]], CalculatorRun]] | None
     ) = None,
     profile_path: str | Path | None = None,
+    policy: object | None = None,
+    audit_sink: Callable[[Any], None] | None = None,
 ) -> SidekickActionService:
     """Create the launcher window's Sidekick action service.
+
+    The service always has an access policy and an audit sink (#17305);
+    ``policy`` and ``audit_sink`` replace the defaults.
 
     The subtab namespace is registered only when an embedded host is
     available. Host actions remain available either way so older launcher
     layouts that do not yet construct ``EmbeddedHostWidget`` keep working.
     """
-    service = SidekickActionService()
+    service = SidekickActionService(
+        policy=policy if policy is not None else default_action_policy(),
+        audit_sink=audit_sink if audit_sink is not None else default_audit_sink(),
+    )
     if embedded_host is not None:
         service.register(
             create_launcher_subtab_adapter(
