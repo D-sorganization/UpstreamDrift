@@ -40,6 +40,7 @@ class TRCSinkAdapter(MocapSinkAdapter):
         *,
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
+        """Write *payload* as a TRC v4 file, failing closed on lossy drops."""
         dropped: list[str] = []
         if isinstance(payload, MarkerTrajectory):
             traj = payload
