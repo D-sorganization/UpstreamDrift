@@ -17,6 +17,16 @@ REQUIRED_FIELDS = ("vuln", "package", "reason", "tracked_in", "expires_on")
 MAX_WAIVER_BYTES = 1_048_576
 MAX_STRUCTURE_DEPTH = 64
 _EXPIRY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ADVISORY_ID_RE = re.compile(
+    r"^(?:"
+    r"CVE-\d{4}-\d{4,}"
+    r"|GHSA-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
+    r"|PYSEC-\d{4}-\d+"
+    r"|RUSTSEC-\d{4}-\d{4,}"
+    r"|OSV-\d{4}-\d+"
+    r")$"
+)
+_ISSUE_REF_RE = re.compile(r"^#[1-9]\d*$")
 
 
 class WaiverContractError(ValueError):
@@ -89,6 +99,12 @@ def _require_key_string(item: dict[str, Any], field_name: str) -> str:
     return value
 
 
+def _validate_advisory_id(value: str, field_name: str) -> str:
+    if not _ADVISORY_ID_RE.fullmatch(value):
+        raise WaiverContractError(f"unknown advisory id in {field_name}: {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class Waiver:
     """Structured representation of one pip-audit waiver."""
@@ -146,7 +162,7 @@ def _parse_aliases(item: dict[str, Any]) -> tuple[str, ...]:
         cleaned = alias.strip()
         if _is_wildcard_token(cleaned):
             raise WaiverContractError("wildcard waiver field refused: aliases")
-        aliases.append(cleaned)
+        aliases.append(_validate_advisory_id(cleaned, "aliases"))
     return tuple(aliases)
 
 
@@ -156,7 +172,7 @@ def _parse_waiver(item: object) -> Waiver:
         raise ValueError("each waiver entry must be a mapping")
     missing_fields = [field for field in REQUIRED_FIELDS if field not in item]
     if missing_fields:
-        raise ValueError(f"missing waiver field: {missing_fields[0]}")
+        raise WaiverContractError(f"missing waiver field: {missing_fields[0]}")
     package_version_raw = item.get("package_version")
     if package_version_raw is None:
         package_version = None
@@ -169,7 +185,7 @@ def _parse_waiver(item: object) -> Waiver:
         if _is_wildcard_token(package_version):
             raise WaiverContractError("wildcard waiver field refused: package_version")
     waiver = Waiver(
-        vuln=_require_key_string(item, "vuln"),
+        vuln=_validate_advisory_id(_require_key_string(item, "vuln"), "vuln"),
         package=_require_key_string(item, "package"),
         reason=_require_exact_string(item, "reason"),
         tracked_in=_require_exact_string(item, "tracked_in"),
@@ -183,15 +199,13 @@ def _parse_waiver(item: object) -> Waiver:
 
 def _validate_waiver_metadata(waiver: Waiver) -> None:
     """Validate required waiver metadata after parsing."""
-    if (
-        not waiver.vuln
-        or not waiver.package
-        or not waiver.reason
-        or not waiver.tracked_in
-    ):
-        raise ValueError("waiver vuln, package, reason, and tracked_in are required")
-    if not waiver.tracked_in.startswith("#"):
-        raise ValueError("tracked_in must reference a GitHub issue")
+    for field_name in ("vuln", "package", "reason", "tracked_in"):
+        if not getattr(waiver, field_name):
+            raise WaiverContractError(f"waiver field is required: {field_name}")
+    if not _ISSUE_REF_RE.fullmatch(waiver.tracked_in):
+        raise WaiverContractError(
+            "tracked_in must reference a GitHub issue (#<number>)"
+        )
 
 
 def load_waivers(path: Path) -> list[Waiver]:
@@ -211,12 +225,18 @@ def load_waivers(path: Path) -> list[Waiver]:
     parsed = [_parse_waiver(item) for item in items]
     seen: set[tuple[str, str]] = set()
     for waiver in parsed:
-        key = (waiver.vuln, waiver.package.lower())
-        if key in seen:
-            raise WaiverContractError(
-                f"duplicate waiver for {waiver.vuln} in {waiver.package}"
-            )
-        seen.add(key)
+        pkg_key = waiver.package.lower()
+        entries = [
+            (waiver.vuln, "vuln"),
+            *((alias, "aliases") for alias in waiver.aliases),
+        ]
+        for identifier, field_name in entries:
+            key = (identifier.lower(), pkg_key)
+            if key in seen:
+                raise WaiverContractError(
+                    f"duplicate waiver field {field_name} for {identifier} in {waiver.package}"
+                )
+            seen.add(key)
     return parsed
 
 
@@ -326,7 +346,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     """Validate waivers and print ignore flags for shell consumption."""
     args = parse_args()
-    waivers = load_waivers(args.waiver_file)
+    try:
+        waivers = load_waivers(args.waiver_file)
+    except (OSError, ValueError) as exc:
+        print(f"Invalid pip-audit waiver input: {exc}", file=sys.stderr)
+        return 1
     expired = find_expired_waivers(waivers, today=args.today)
     if expired:
         for waiver in expired:
@@ -338,7 +362,12 @@ def main() -> int:
         return 1
 
     if args.audit_report is not None:
-        stale = find_stale_waivers(waivers, load_reported_vulns(args.audit_report))
+        try:
+            reported = load_reported_vulns(args.audit_report)
+        except (OSError, ValueError) as exc:
+            print(f"Invalid pip-audit waiver input: {exc}", file=sys.stderr)
+            return 1
+        stale = find_stale_waivers(waivers, reported)
         if stale:
             for waiver in stale:
                 print(
