@@ -1,10 +1,8 @@
 """Run a contracted tool without FastAPI or Qt (Issue #17332 / Epic #17252).
 
-A runner turns the inputs ``validate_inputs`` accepted into one result per result
-kind its contract declares. Registration fails closed: only a contracted tool
-gets a runner, only one per tool, and only one declaring exactly its contract's
-kinds in that order. A run always rests terminal: a result that misses a kind,
-adds one, holds a non-finite number, or never came back is a *failed* record.
+A runner turns validated inputs into one result per declared kind. Registration
+fails closed (one per contracted tool, exactly its contract's kinds, in order).
+Every run rests terminal: a bad or missing result or a raise is *failed*.
 """
 
 from __future__ import annotations
@@ -33,7 +31,6 @@ _RUNNER_ERRORS: tuple[type[Exception], ...] = (
     LookupError,
     OSError,
 )
-"""What a runner may raise that counts as a failed run, not a defect here."""
 
 
 class UnknownToolRunnerError(LookupError):
@@ -66,7 +63,14 @@ class ToolRunner:
                 f"runner {self.runner_id!r} needs a non-blank id and a callable invoke"
             )
         kinds = tuple(self.result_kinds)
-        if len(set(kinds)) != len(kinds) or "" in [str(kind).strip() for kind in kinds]:
+        if (
+            isinstance(self.result_kinds, (str, bytes))
+            or any(
+                not isinstance(kind, str) or isinstance(kind, bool) for kind in kinds
+            )
+            or len(set(kinds)) != len(kinds)
+            or "" in [kind.strip() for kind in kinds]
+        ):
             raise ValueError(
                 f"result kinds must be non-blank and unique: {list(kinds)}"
             )
@@ -101,15 +105,18 @@ class ToolRunRecord:
             raise ValueError("a completed run must carry results for every kind")
         if self.reason is not None:
             raise ValueError("a completed run carries no reason, only its results")
+        if not isinstance(self.results, Mapping):
+            raise ValueError("a completed run results must be a mapping of kinds")
         if tuple(self.results) != tuple(self.result_kinds):
             odd = sorted(map(repr, set(self.results) ^ set(self.result_kinds)))
             raise ValueError(
                 f"a completed run holds {list(self.result_kinds)}, not {odd}"
             )
+        if any(not _is_json(v) for v in self.results.values()):
+            raise ValueError("a completed run holds only strict JSON results")
 
 
 def _mismatch(runner: ToolRunner, produced: Mapping[str, JsonValue]) -> str | None:
-    """Return why ``produced`` is not a complete typed mapping, or ``None``."""
     given, declared = set(produced), set(runner.result_kinds)
     if missing := sorted(declared - given):
         return f"runner {runner.runner_id!r} returned no {missing}"
@@ -133,18 +140,11 @@ class ToolRunnerRegistry:
         self._runners: dict[str, tuple[ToolRunner, ToolContract]] = {}
 
     def register(self, tool_id: str, build: Callable[[], ToolRunner]) -> ToolRunner:
-        """Give ``tool_id`` the runner ``build`` returns, and return that runner.
+        """Build and register ``tool_id``'s runner (deferred import).
 
-        The runner is built here rather than passed in so a tool whose runner
-        needs a heavy engine import does not cost one at module import.
-
-        Raises:
-            UnknownToolContractError: ``tool_id`` has no contract.
-            DuplicateToolRunnerError: it already has a runner, which is kept.
-            ToolRunnerRegistrationError: ``build`` raised; it is the cause.
-            ToolRunnerKindsError: the runner declares other kinds, or the same
-                ones in another order, than the contract. The last two leave it
-                with no runner.
+        Raises: ``UnknownToolContractError``, ``DuplicateToolRunnerError``
+        (first kept), ``ToolRunnerRegistrationError`` (cause chained), or
+        ``ToolRunnerKindsError``; failures leave no runner registered.
         """
         contract = self._contracts.get(tool_id)
         if tool_id in self._runners:
@@ -155,6 +155,10 @@ class ToolRunnerRegistry:
             raise ToolRunnerRegistrationError(
                 f"tool {tool_id!r}: its runner could not be built: {exc}"
             ) from exc
+        if not isinstance(runner, ToolRunner):
+            raise ToolRunnerRegistrationError(
+                f"tool {tool_id!r}: build returned {type(runner).__name__}, not a runner"
+            )
         declared = tuple(runner.result_kinds)
         expected = tuple(result.kind for result in contract.results)
         if declared != expected:
@@ -167,11 +171,9 @@ class ToolRunnerRegistry:
         return runner
 
     def get(self, tool_id: str) -> ToolRunner:
-        """Return the runner of ``tool_id``; ``UnknownToolRunnerError`` if none."""
         return self._resolve(tool_id)[0]
 
     def tools(self) -> tuple[str, ...]:
-        """Return every tool id that has a runner, sorted."""
         return tuple(sorted(self._runners))
 
     def run(
@@ -181,19 +183,10 @@ class ToolRunnerRegistry:
         *,
         created_at: datetime | None = None,
     ) -> ToolRunRecord:
-        """Run ``tool_id`` on ``inputs`` and return the record of the attempt.
+        """Run ``tool_id`` on validated ``inputs``; always a terminal record.
 
-        Pre: ``inputs`` are the ones ``validate_inputs`` returned for the
-        contract of ``tool_id``; they are not checked against it again. Post:
-        the record rests terminal — ``completed`` with one value per declared
-        kind, or ``failed`` naming why — no exception a runner is allowed to
-        raise escapes, and the record shares no data with ``inputs``, the
-        runner's argument or the value it returned.
-
-        Raises:
-            UnknownToolRunnerError: the tool has no runner.
-            TypeError: ``inputs`` is not a mapping.
-            ValueError: ``inputs`` are not strict JSON, so no record names them.
+        Raises: ``UnknownToolRunnerError``, ``TypeError`` (non-mapping
+        inputs), ``ValueError`` (non-strict-JSON inputs).
         """
         runner, contract = self._resolve(tool_id)
         if not isinstance(inputs, Mapping):

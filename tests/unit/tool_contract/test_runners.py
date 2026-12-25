@@ -150,6 +150,7 @@ def test_running_a_contract_without_a_runner_is_refused_before_any_work() -> Non
         (("study",), lambda inputs, contract: ["study"], "mapping"),
         (("study",), lambda inputs, contract: {"study": float("nan")}, "study"),
         (("study",), lambda inputs, contract: {"study": float("inf")}, "study"),
+        (("study",), lambda inputs, contract: {"study": object()}, "study"),
     ],
 )
 def test_a_result_that_is_not_the_declared_mapping_is_a_failed_run(
@@ -203,6 +204,9 @@ def test_a_run_shares_no_state_with_the_caller_or_the_runner() -> None:
         ({"status": "failed", "results": {"study": 1}, "reason": "x"}, "results"),
         ({"status": "failed", "results": None, "reason": "   "}, "reason"),
         ({"status": "completed", "results": {"ghost": 1}}, "ghost"),
+        ({"results": {"study": float("nan")}}, "JSON"),
+        ({"results": {"study": object()}}, "JSON"),
+        ({"results": ("study",)}, "mapping"),
     ],
 )
 def test_a_forged_record_is_refused(
