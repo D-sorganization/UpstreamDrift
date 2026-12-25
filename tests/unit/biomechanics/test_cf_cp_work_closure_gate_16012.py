@@ -951,3 +951,52 @@ def test_numpy_integer_counts_are_accepted_and_floats_are_not() -> None:
             max_golfer_imbalance=1.0,
             status="golfer_imbalance_exceeds_budget",
         )
+
+
+def test_200j_work_closure_failure_with_zero_work_never_masks_as_below_floor() -> None:
+    """FC-024b: a 200 J work-closure failure with zero work must fail loudly."""
+    t3 = np.array([0.0, 0.5, 1.0])
+    rep = audit_inverse_dynamics_work_ledger(
+        t3, np.zeros(3), np.zeros(3), np.array([0.0, 100.0, 200.0])
+    )
+    assert rep.status == "closure_violation" and not rep.qualifies
+    assert rep.power_balance_residual_j == pytest.approx(200.0)
+    assert rep.work_share_hub == pytest.approx(0.0)
+
+
+def test_200j_work_closure_failure_with_subfloor_work_never_masks_as_below_floor() -> (
+    None
+):
+    """FC-024b: sub-floor work with a 200 J miss must be closure_violation."""
+    t3 = np.array([0.0, 0.5, 1.0])
+    rep = audit_inverse_dynamics_work_ledger(
+        t3, np.full(3, 0.2), np.full(3, 0.2), np.array([0.0, 100.2, 200.4])
+    )
+    assert rep.denominator_j == pytest.approx(0.4)
+    assert rep.power_balance_residual_j == pytest.approx(200.0)
+    assert rep.status == "closure_violation" and not rep.qualifies
+    assert rep.work_share_hub == pytest.approx(0.5)
+
+
+def test_hand_built_200j_failure_cannot_claim_below_resolution_floor() -> None:
+    """FC-024b DbC: hand-built 200 J closure failure cannot claim floor status."""
+    with pytest.raises(ValueError, match="closure_violation"):
+        InverseDynamicsWorkAudit(
+            0.0, 0.0, 200.0, 200.0, 0.0, None, "below_resolution_floor"
+        )
+
+
+def test_subfloor_work_with_resolvable_dke_violation_fails_closed() -> None:
+    """FC-024b: sub-floor work denominator cannot mask a resolvable dKE miss."""
+    t3 = np.array([0.0, 0.5, 1.0])
+    rep_dke = audit_inverse_dynamics_work_ledger(
+        t3, np.full(3, 0.4), np.full(3, 0.4), np.array([0.0, 0.6, 1.2])
+    )
+    assert rep_dke.denominator_j == pytest.approx(0.8)
+    assert rep_dke.status == "closure_violation" and not rep_dke.qualifies
+    rep_res = audit_inverse_dynamics_work_ledger(
+        t3, np.full(3, 0.4), np.full(3, 0.4), np.array([0.0, -0.4, -0.8])
+    )
+    assert rep_res.denominator_j == pytest.approx(0.8)
+    assert rep_res.power_balance_residual_j == pytest.approx(1.6)
+    assert rep_res.status == "closure_violation" and not rep_res.qualifies
