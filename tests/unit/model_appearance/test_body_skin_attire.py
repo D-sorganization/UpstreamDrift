@@ -16,6 +16,17 @@ pytestmark = pytest.mark.unit
 RAW = json.loads((attire.ASSET_DIR / "attire_settings.json").read_text())
 WHITE = library.MATERIALS["polo_white"].rgba
 CHARCOAL = library.MATERIALS["trousers_charcoal"].rgba
+POLO = RAW["attires"]["tipped_polo"]
+
+
+def _polo(**changes: object) -> dict[str, object]:
+    """Settings change: the shipped polo with ``changes``; ``...`` drops a key."""
+    entry = {k: v for k, v in {**POLO, **changes}.items() if v is not ...}
+    return {"attires": {"tipped_polo": entry}}
+
+
+def _trim(**changes: object) -> dict[str, object]:
+    return _polo(trim={**POLO.get("trim", {}), **changes})
 
 
 def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
@@ -38,12 +49,18 @@ def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
     "changes",
     [
         {"default": "kilt"},
-        {"attires": {"tipped_polo": {"shirt_rgba": [0, 0, 1.5, 1]}}},
-        {"attires": {"tipped_polo": {"shirt_rgba": [0, 0, 0.2, 0.5]}}},
-        {"attires": {"tipped_polo": {"shirt_rgba": [0, 0, 0.2]}}},
-        {"attires": {"tipped_polo": {"shirt_rgba": [0, 0, float("nan"), 1]}}},
-        {"attires": {"tipped_polo": {"shirt_rgba": None}}},  # trousers key missing
-        {"attires": {"none": {"shirt_rgba": None, "trousers_rgba": None}}},
+        _polo(shirt_rgba=[0, 0, 1.5, 1]),
+        _polo(shirt_rgba=[0, 0, 0.2, 0.5]),
+        _polo(shirt_rgba=[0, 0, 0.2]),
+        _polo(shirt_rgba=[0, 0, float("nan"), 1]),
+        _polo(trousers_rgba=...),
+        _polo(trim=...),
+        _trim(stand_m="tall"),
+        _trim(leaf_m=-0.01),
+        _trim(tip_rgba=[1, 1, 2, 1]),
+        _trim(cuff_rgba=None),  # only the collar may follow the shirt
+        _trim(piping_m=0.01),  # unknown value
+        {"attires": {"none": POLO, "tipped_polo": POLO}},
         {"default": None},  # written without the key
     ],
 )
@@ -56,3 +73,14 @@ def test_bad_settings_raise(tmp_path: Path, changes: dict[str, object]) -> None:
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError):
         attire.load_attire_settings(path)
+
+
+def test_the_polo_has_a_collar_in_the_shirts_colour_and_white_trim() -> None:
+    settings = attire.load_attire_settings()
+    navy, trim = (0.05, 0.09, 0.22, 1.0), settings.worn_trim(None)
+    assert trim is not None and trim.rgba("collar", navy) == navy
+    for name in ("collar_tip", "cuff_l", "cuff_r"):
+        assert min(trim.rgba(name, navy)[:3]) > 0.85, name
+    assert settings.worn_trim(attire.NO_ATTIRE) is None
+    with pytest.raises(ValueError, match="trim"):
+        trim.rgba("belt", navy)

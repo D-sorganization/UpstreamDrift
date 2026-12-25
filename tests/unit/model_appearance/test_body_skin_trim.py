@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
 import numpy as np
 import pytest
 
+from src.shared.python.model_appearance import body_skin_attire as attire
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_fit as fit
 from src.shared.python.model_appearance import body_skin_mesh as mesh
@@ -21,8 +21,9 @@ SKIN = fit.load_body_skin()
 FITTED = fit.fit_body_skin(SKIN, _subject(), fit.load_fit_settings())
 LAYERS = dress.dress_skin(SKIN, FITTED, SKIN.weights, dress.load_dress_settings())
 SHIRT, BARE = LAYERS["shirt"], LAYERS["skin"]
-_RAW = json.loads((fit.ASSET_DIR / "attire_settings.json").read_text())
-SETTINGS = trim.TrimSettings(**_RAW["attires"][_RAW["default"]]["trim"])
+_ATTIRES = attire.load_attire_settings()
+SETTINGS = _ATTIRES.attires[_ATTIRES.default].trim
+assert SETTINGS is not None
 TRIMS = trim.shirt_trims(SHIRT, BARE, SETTINGS)
 
 

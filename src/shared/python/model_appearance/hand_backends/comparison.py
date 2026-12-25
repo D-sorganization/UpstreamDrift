@@ -6,6 +6,7 @@ the shared registry (ADR-0057 A3), in registry order.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 from src.shared.python.grip_spec.types import GripSpec
@@ -85,21 +86,34 @@ def club_under_hand(
 ) -> list[tuple[Mesh, tuple[float, float, float], float]]:
     """The club ``result`` was solved on, in that hand's own frame (#15185).
 
-    A hand solved on a plain cylinder gets the uniform club; a tapered one gets
-    the grip of ``golf_grip.json``, butt cap included. ``ValueError`` when the
-    result's taper is not that grip's, since the picture would then show a
+    The grip the hand carries is the grip drawn: a carried profile (with its
+    station) is drawn as-is, a plain taper (the shipped ``grip.butt_cap``
+    off) is drawn without the butt-cap flare it was not solved on, and a
+    plain cylinder keeps today's uniform club. ``ValueError`` when a plain
+    taper is not ``golf_grip.json``'s, since the picture would then show a
     grip the hand was not solved on.
     """
-    if result.grip_taper == 0.0:
+    taper = result.grip_taper
+    if isinstance(taper, bool) or not isinstance(taper, (int, float)):
+        raise TypeError("grip_taper must be a number")
+    if not math.isfinite(taper):
+        raise ValueError("grip_taper must be finite")
+    if result.grip_profile is not None:
+        below_butt_m = result.grip_below_butt_m
+        if below_butt_m is None:  # the type pairs them; fail closed anyway
+            raise ValueError("grip profile without its station")
+        return tapered_club_drawables(
+            result.grip_profile, result.grip_radius_m, float(below_butt_m)
+        )
+    if taper == 0.0:
         return club_context_drawables(result.grip_radius_m)
     grip = load_golf_grip()
-    if not math.isclose(result.grip_taper, grip.taper, rel_tol=1e-9):
-        raise ValueError(
-            f"hand solved on taper {result.grip_taper}, golf grip has {grip.taper}"
-        )
+    if not math.isclose(taper, grip.taper, rel_tol=1e-9):
+        raise ValueError(f"hand solved on taper {taper}, golf grip has {grip.taper}")
     hand = Hand.LEAD if result.side == "lead" else Hand.TRAIL
+    plain = dataclasses.replace(grip.to_tapered_profile(), butt_cap_flare_m=0.0)
     return tapered_club_drawables(
-        grip.to_tapered_profile(),
+        plain,
         result.grip_radius_m,
         grip_spec.to_grip_pose().distance_below_butt_m(hand),
     )

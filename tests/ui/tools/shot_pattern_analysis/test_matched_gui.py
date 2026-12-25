@@ -310,6 +310,46 @@ def test_invalid_correlation_prevents_worker_start(qapp, tmp_path, monkeypatch) 
     assert widget.cleanup()
 
 
+def test_completed_window_labels_carry_the_headless_result_text(
+    qapp, tmp_path: Path
+) -> None:  # noqa: ANN001
+    """The window shows the headless builder's result, status and scoring verbatim."""
+    from dataclasses import asdict
+
+    from src.tools.shot_pattern_analysis.matched_config import matched_preset
+    from src.tools.shot_pattern_analysis.matched_result_text import (
+        build_matched_result_text,
+    )
+
+    widget = _study(qapp)
+    nominal = {
+        "face_deg": 0.5,
+        "path_deg": -0.25,
+        "speed_mps": 31.0,
+        "residual_m": 0.02,
+    }
+    payload = {
+        "status": "completed",
+        "config": {"club": asdict(matched_preset("seven_iron")), "target_x_m": 150.0},
+        "target_x_m": 150.0,
+        "nominals": dict.fromkeys(("Straight", "Draw", "Fade"), nominal),
+        "summary": {
+            name: {"total_n": 6, "supported_n": 6, "unsupported_reasons": {}}
+            for name in ("Straight", "Draw", "Fade")
+        },
+        "course_scoring": {"status": "unavailable", "reason": "fewer_pairs"},
+    }
+    (tmp_path / "summary.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    widget._completed({"output_dir": tmp_path})
+
+    expected = build_matched_result_text(payload, tmp_path)
+    assert widget.result_label.text() == expected.result
+    assert widget.status_label.text() == expected.status
+    assert widget.scoring_label.text() == expected.scoring
+    assert widget.cleanup()
+
+
 def test_unavailable_nominal_report_does_not_show_density_or_fake_shots(
     qapp, tmp_path: Path
 ) -> None:  # noqa: ANN001
