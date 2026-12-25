@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import copy
+import importlib
+import json
 import re
+import socket
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -133,3 +137,81 @@ def test_scorecard_markdown_digest_and_freshness() -> None:
     coverage["mujoco"] = np.nan
     with pytest.raises(gate.ScorecardSchemaError):
         render(card)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+
+def _init_baseline_registry_repo(repo: Path, baseline: dict) -> None:
+    (repo / "parity_registry.json").write_text(json.dumps(baseline), encoding="utf-8")
+    for cmd in (
+        ("init",),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Test"),
+        ("add", "parity_registry.json"),
+        ("commit", "-m", "baseline"),
+        ("update-ref", "refs/remotes/origin/main", "HEAD"),
+    ):
+        _git(repo, *cmd)
+
+
+def _validate_git(reg: dict, date: str, repo: Path) -> dict[str, gate.ToleranceEntry]:
+    return gate.validate_tolerance_registry(
+        reg,
+        reference_date_utc=date,
+        baseline_git_ref="origin/main",
+        registry_rel_path="parity_registry.json",
+        repo_root=repo,
+    )
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"atol": 1e6, "baseline_atol": 1e6},
+        {"rtol": 1e6, "baseline_rtol": 1e6},
+        {"baseline_atol": 1e6},
+    ],
+)
+def test_raising_both_tolerance_and_ceiling_fails_against_origin_main_baseline(
+    tmp_path: Path, over: dict
+) -> None:
+    """FC-032: PR cannot relax tolerance and ceiling together above origin/main."""
+    base_reg = _registry()
+    _init_baseline_registry_repo(tmp_path, base_reg)
+    pr_reg = _registry(**over)
+    with pytest.raises(gate.ToleranceWideningError):
+        gate.validate_tolerance_registry(
+            pr_reg, reference_date_utc="2026-12-25", baseline_registry=base_reg
+        )
+    with pytest.raises(gate.ToleranceWideningError):
+        _validate_git(pr_reg, "2026-12-25", tmp_path)
+
+
+def test_baseline_waiver_tightening_and_deletion_rules(tmp_path: Path) -> None:
+    """Waived relaxation works until expiry; tightening passes; deletion fails."""
+    _init_baseline_registry_repo(tmp_path, _registry())
+    waived = _registry(atol=1e6, baseline_atol=1e6, waiver=WAIVER)
+    assert _validate_git(waived, "2027-01-31", tmp_path)["rnea_torque"].atol == 1e6
+    with pytest.raises(gate.ExpiredToleranceWaiverError):
+        _validate_git(waived, "2027-02-01", tmp_path)
+    tight = _registry(atol=5e-10, baseline_atol=5e-10)
+    assert _validate_git(tight, "2026-12-25", tmp_path)["rnea_torque"].atol == 5e-10
+    deleted = _registry()
+    del deleted["tolerances"]["rnea_torque"]
+    with pytest.raises(gate.ToleranceWideningError):
+        _validate_git(deleted, "2026-12-25", tmp_path)
+
+
+def test_import_makes_no_subprocess_or_network_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing parity_scorecard_gate performs zero subprocess or network calls."""
+
+    def _forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"unexpected call at import time: {args} {kwargs}")
+
+    monkeypatch.setattr(subprocess, "run", _forbid)
+    monkeypatch.setattr(socket, "create_connection", _forbid)
+    importlib.reload(gate)

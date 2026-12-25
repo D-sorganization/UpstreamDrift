@@ -246,8 +246,51 @@ def test_cli_rejects_cap_override_for_render_existing_before_writes(tmp_path):
     assert not output.exists()
 
 
-def test_skin_preserves_native_physics_and_joint_order():
-    """Check compiled dynamics and forward kinematics with both player skins."""
+def test_skin_physics_check_is_one_player_per_item_within_unit_budget():
+    """Each player skin is its own item under the unit gate's 60 s timeout (#17380).
+
+    Looping ``tiger_woods`` and ``ben_hogan`` in one item measured 66.6 s of
+    skinned appearance export at main ``77ed5b1cc``, and the thread-method
+    timeout's ``os._exit`` killed the xdist worker, surfacing only
+    ``worker 'gw3' crashed``. One player per item lets xdist spread the cost;
+    the budget itself must not be raised.
+    """
+    marks = {
+        mark.name: mark
+        for mark in getattr(
+            test_skin_preserves_native_physics_and_joint_order, "pytestmark", []
+        )
+    }
+    assert "timeout" not in marks
+    assert "parametrize" in marks
+    argnames, cases = marks["parametrize"].args[:2]
+    assert argnames == "player"
+    players = [case[0] if isinstance(case, (tuple, list)) else case for case in cases]
+    assert len(players) == len(set(players)) == 2
+    assert set(players) == {"tiger_woods", "ben_hogan"}
+
+
+_SKIN_PHYSICS_MODEL_FIELDS = (
+    "body_mass",
+    "body_inertia",
+    "body_pos",
+    "body_quat",
+    "jnt_type",
+    "jnt_qposadr",
+    "jnt_dofadr",
+    "jnt_range",
+    "qpos0",
+)
+_SKIN_PHYSICS_STATE_FIELDS = ("qM", "qfrc_bias", "qacc", "xpos", "xmat")
+
+
+@pytest.mark.parametrize("player", ["tiger_woods", "ben_hogan"])
+def test_skin_preserves_native_physics_and_joint_order(player):
+    """Check compiled dynamics and forward kinematics for one player skin.
+
+    One player per item keeps the item to a single skinned appearance export
+    inside the unit gate's 60 s thread timeout (#17380).
+    """
     mujoco = pytest.importorskip("mujoco")
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
         export_full_body_mjcf,
@@ -257,40 +300,27 @@ def test_skin_preserves_native_physics_and_joint_order():
     )
 
     raw = json.dumps(reference_spec("driver")).encode()
-    models = [
-        mujoco.MjModel.from_xml_string(export_full_body_mjcf(raw, appearance=doc)[0])
-        for doc in (
-            None,
-            player_appearance("tiger_woods"),
-            player_appearance("ben_hogan"),
-        )
+    base = mujoco.MjModel.from_xml_string(
+        export_full_body_mjcf(raw, appearance=None)[0]
+    )
+    other = mujoco.MjModel.from_xml_string(
+        export_full_body_mjcf(raw, appearance=player_appearance(player))[0]
+    )
+
+    for attr in _SKIN_PHYSICS_MODEL_FIELDS:
+        np.testing.assert_array_equal(getattr(base, attr), getattr(other, attr))
+    assert [base.joint(i).name for i in range(base.njnt)] == [
+        other.joint(i).name for i in range(other.njnt)
     ]
-    base = models[0]
-    for other in models[1:]:
-        for attr in (
-            "body_mass",
-            "body_inertia",
-            "body_pos",
-            "body_quat",
-            "jnt_type",
-            "jnt_qposadr",
-            "jnt_dofadr",
-            "jnt_range",
-            "qpos0",
-        ):
-            np.testing.assert_array_equal(getattr(base, attr), getattr(other, attr))
-        assert [base.joint(i).name for i in range(base.njnt)] == [
-            other.joint(i).name for i in range(other.njnt)
-        ]
-        for phase in (0.0, 0.03, -0.04):
-            states = []
-            for model in (base, other):
-                data = mujoco.MjData(model)
-                data.qpos[:] += phase
-                data.qvel[:] = phase
-                mujoco.mj_forward(model, data)
-                states.append(data)
-            for attr in ("qM", "qfrc_bias", "qacc", "xpos", "xmat"):
-                np.testing.assert_array_equal(
-                    getattr(states[0], attr), getattr(states[1], attr)
-                )
+    for phase in (0.0, 0.03, -0.04):
+        states = []
+        for model in (base, other):
+            data = mujoco.MjData(model)
+            data.qpos[:] += phase
+            data.qvel[:] = phase
+            mujoco.mj_forward(model, data)
+            states.append(data)
+        for attr in _SKIN_PHYSICS_STATE_FIELDS:
+            np.testing.assert_array_equal(
+                getattr(states[0], attr), getattr(states[1], attr)
+            )
