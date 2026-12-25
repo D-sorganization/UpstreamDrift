@@ -40,6 +40,7 @@ GARMENTS = {"shirt": "polo_white", "trousers": "trousers_charcoal"}
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
 BELT = ("belt", "buckle")
 PLACKET = ("placket", "buttons")
+CREST = ("crest", "crest_mark")
 RED = (0.6, 0.1, 0.1, 1.0)
 CUSTOM = {"materials": {"polo_white": {"base_color": list(RED), "roughness": 0.85}}}
 
@@ -114,7 +115,7 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
     xml = _xml(None)
     model = mujoco.MjModel.from_xml_string(xml)
     names = [model.skin(i).name for i in range(model.nskin)]
-    assert names[3:] == [f"body_skin_{name}" for name in TRIMS + BELT + PLACKET]
+    assert names[3:] == [f"body_skin_{name}" for name in TRIMS + BELT + PLACKET + CREST]
     shirt = _skin_weights(model, "body_skin_shirt")
     sources = _export(None)[1]["visual_layer"]["body_skin"]["trim_sources"]
     for name in TRIMS:
@@ -177,6 +178,35 @@ def test_the_placket_and_buttons_stay_on_the_shirt_in_a_swing(
     assert _apart(buttons, posed["body_skin_placket"]).min() >= 0.0
 
 
+@pytest.mark.parametrize(("name", "share"), KEYFRAMES)
+def test_the_crest_stays_on_the_left_chest_in_a_swing(name: str, share: float) -> None:
+    """No vertex sinks into the shirt or the body or lifts off, the mark stays on
+    the shield, and the crest is nearer the left sleeve than the right."""
+    posed = _swung(name, share)
+    shield, mark = (posed[f"body_skin_{part}"][0] for part in CREST)
+    for points in (shield, mark):
+        shirt = _apart(points, posed["body_skin_shirt"])
+        assert shirt.min() >= 0.0 and shirt.max() < 0.005, (shirt.min(), shirt.max())
+        assert _apart(points, posed["body_skin_skin"]).min() >= 0.0
+        assert _apart(points, posed["body_skin_placket"]).min() > 0.015
+    assert _apart(mark, posed["body_skin_crest"]).min() >= 0.0
+    left, right = (
+        np.linalg.norm(posed[f"body_skin_cuff_{side}"][0].mean(0) - shield.mean(0))
+        for side in "lr"
+    )
+    assert left < right
+
+
+def test_the_crest_is_an_off_white_shield_with_a_blue_mark_in_plain_cloth() -> None:
+    xml = _xml(None)
+    for name in CREST:
+        material = _materials(xml)[f"body_skin_{name}"]
+        assert not {"texture", "texrepeat", "texuniform"} & set(material), name
+    assert min(_rgba(xml, "crest")[:3]) > 0.8
+    red, _, blue, _ = _rgba(xml, "crest_mark")
+    assert blue > 3.0 * red
+
+
 def test_the_placket_is_plain_shirt_cloth_with_off_white_buttons() -> None:
     xml = _xml(None)
     model = mujoco.MjModel.from_xml_string(xml)
@@ -202,8 +232,10 @@ def test_no_garment_comes_through_the_belt_in_a_swing(name: str) -> None:
         assert apart.min() >= -0.001, garment
 
 
-@pytest.mark.parametrize(("part", "skins"), [("belt", BELT), ("placket", PLACKET)])
-def test_the_belt_or_placket_alone_changes_no_physics(
+@pytest.mark.parametrize(
+    ("part", "skins"), [("belt", BELT), ("placket", PLACKET), ("crest", CREST)]
+)
+def test_the_belt_placket_or_crest_alone_changes_no_physics(
     monkeypatch: pytest.MonkeyPatch, part: str, skins: tuple[str, ...]
 ) -> None:
     """Bit-identical mass, inertia and rollout with the part taken off; a skin is
@@ -244,7 +276,7 @@ def test_the_attire_changes_no_physics_and_adds_no_colliding_geom() -> None:
     for name in ("body_mass", "body_inertia"):
         for model in (loft, dressed, bare):
             assert np.array_equal(getattr(model, name), getattr(plain, name)), name
-    assert (dressed.nskin, bare.nskin) == (3 + len(TRIMS + BELT + PLACKET), 3)
+    assert (dressed.nskin, bare.nskin) == (3 + len(TRIMS + BELT + PLACKET + CREST), 3)
     digests = {layer.seeded_rollout_digest(m) for m in (plain, loft, dressed, bare)}
     assert len(digests) == 1, digests
     baseline = {plain.geom(i).name for i in range(plain.ngeom)} - {""}
