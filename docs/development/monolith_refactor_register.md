@@ -66,6 +66,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1146 | `src/engines/physics_engines/myosuite/python/myohand_bilateral_adapter.py` |
 | 1146 | `src/engines/physics_engines/myosuite/python/native_direct_model_replay.py` |
 | 1146 | `src/tools/model_explorer/model_loader_dialog.py` |
+| 1143 | `src/shared/python/spine/data_extraction_provenance.py` |
 | 1136 | `src/engines/feedback_native_execution.py` |
 | 1136 | `src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py` |
 | 1135 | `src/shared/python/force_overlay/glyphs.py` |
