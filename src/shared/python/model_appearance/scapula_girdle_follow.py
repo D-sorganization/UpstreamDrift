@@ -227,7 +227,8 @@ def _rig_weights(
     return np.sum([weights[b] for b in scapula_bones], axis=0), err
 
 
-def _check_pose(pm: GirdlePoseMetrics, s: ScapulaFollowSettings) -> None:
+def _check_pose(pm: GirdlePoseMetrics, s: ScapulaFollowSettings) -> bool:
+    """Validate all surface bounds and return whether follow was tested."""
     failures = []
     if pm.boundary_edges or pm.nonmanifold_edges:
         failures.append(
@@ -246,6 +247,7 @@ def _check_pose(pm: GirdlePoseMetrics, s: ScapulaFollowSettings) -> None:
         )
     if failures:
         raise ValueError(f"girdle skin at alpha={pm.alpha}: " + "; ".join(failures))
+    return moved
 
 
 def audit_scapula_follow_sweep(
@@ -253,8 +255,9 @@ def audit_scapula_follow_sweep(
 ) -> ScapulaFollowReport:
     """Sweep the scapula across ``jnt_range_m`` and enforce every bound.
 
-    Raises ``ValueError`` naming the first failing pose and metric; on success
-    returns one metric record per ``settings.sweep_alphas`` entry.
+    At least one sampled displacement must exceed ``min_scapula_disp_m``.
+    Raise ``ValueError`` for an unmeasurable sweep or the first failing pose.
+    Return one metric record per ``settings.sweep_alphas`` entry on success.
     """
     verts, faces, seams, girdle = _rig_arrays(rig)
     lo, hi = (float(v) for v in rig["jnt_range_m"])
@@ -263,14 +266,21 @@ def audit_scapula_follow_sweep(
     scap_w, err = _rig_weights(rig, len(verts), settings.weight_sum_tol)
     axis = np.asarray(settings.scapula_axis, dtype=np.float64)
     metrics = []
+    follow_checked = False
     for alpha in settings.sweep_alphas:
         disp_vec = (lo + alpha * (hi - lo)) * axis
         posed = verts + scap_w[:, None] * disp_vec[None, :]
         pm = evaluate_girdle_surface_at_pose(
             verts, posed, faces, seams, girdle, disp_vec, alpha
         )
-        _check_pose(pm, settings)
+        if _check_pose(pm, settings):
+            follow_checked = True
         metrics.append(pm)
+    if not follow_checked:
+        raise ValueError(
+            "no sampled scapula displacement exceeded "
+            f"min_scapula_disp_m={settings.min_scapula_disp_m:g} m"
+        )
     return ScapulaFollowReport(pose_metrics=tuple(metrics), max_weight_sum_err=err)
 
 

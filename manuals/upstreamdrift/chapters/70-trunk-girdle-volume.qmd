@@ -77,3 +77,19 @@ capsule and ellipsoid sizes are drawing conventions and do not qualify anatomy.
 ```bash
 python3 -m pytest tests/unit/motion_matching/test_trunk_volume_audit_15279.py -q
 ```
+
+## Scapula Follow During Motion
+
+The separate skin audit translates the scapula along its unit axis by
+$d = d_{lo} + \alpha (d_{hi} - d_{lo})$ metres at each configured sample.
+It measures how far the shoulder band centroid moves along the displacement
+as a fraction of its magnitude. At least one sample must have
+$|d|$ strictly above `min_scapula_disp_m` (0.0001 m by default). Each such
+sample must meet `min_scapula_follow_ratio`. Every sample still undergoes
+the topology, seam and stretch checks.
+
+A frozen band previously passed a sweep from −0.0001 m to +0.0001 m
+because no sample qualified. The audit now rejects that sweep. Reproduce
+with `python3 -m pytest tests/unit/model_appearance/test_scapula_girdle_follow_15279.py`.
+The synthetic prism tests exercise the translation model only. They cannot
+establish how a rendered shoulder fits a particular golfer.
