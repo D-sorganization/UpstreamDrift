@@ -808,3 +808,88 @@ def test_scheduled_workflow_names_need_a_real_schedule_and_cron(
     mod = _load_module()
     (tmp_path / "lane.yml").write_text(text, encoding="utf-8")
     assert mod.scheduled_workflow_names(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("event", None),
+        ("event", 7),
+        ("event", []),
+        ("event", ""),
+        ("event", "Schedule"),
+        ("event", "schedule "),
+        ("status", None),
+        ("status", 1),
+        ("status", ""),
+        ("status", "Completed"),
+        ("status", "completed "),
+    ],
+)
+def test_wrong_type_or_non_canonical_event_or_status_fails_closed(
+    tmp_path: Path, field: str, bad_value: Any
+) -> None:
+    """Wrong-type or non-canonical event/status must exit 2, never all-clear."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "failure", run_id=2),
+    )
+    for row in runs:
+        row[field] = bad_value
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    sweep_path = tmp_path / "sweep.json"
+    sweep_path.write_text("", encoding="utf-8")
+    status_path = tmp_path / "status.json"
+    rc = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 2
+    assert not status_path.exists()
+
+
+def test_valid_two_failed_scheduled_runs_alert_and_block_close(tmp_path: Path) -> None:
+    """Control case: two valid failed scheduled runs exit 0 with alert=True."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "failure", run_id=2),
+    )
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    sweep_path = tmp_path / "sweep.json"
+    sweep_path.write_text("", encoding="utf-8")
+    status_path = tmp_path / "status.json"
+    rc = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 0
+    doc = json.loads(status_path.read_text(encoding="utf-8"))
+    assert doc["alert"] is True
+    assert doc["close_allowed"] is False
+
+
+@pytest.mark.parametrize(("field", "other"), [("event", "push"), ("status", "in_progress")])
+def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
+    field: str, other: str
+) -> None:
+    """Valid non-scheduled or in-progress runs remain ignored cleanly."""
+    mod = _load_module()
+    run = _run("Weekly Lane", "failure", run_id=1)
+    run[field] = other
+    assert mod.scheduled_failure_streaks([run], min_streak=1) == []
