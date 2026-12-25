@@ -8,6 +8,7 @@ MuJoCo. Every bound is read from the settings JSON.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,36 @@ def test_sweep_follows_without_gap_or_excessive_stretch(
         assert pm.max_edge_stretch_ratio <= settings.max_edge_stretch_ratio
     for pm in moved:
         assert pm.follow_ratio == pytest.approx(0.85)
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0], ids=["below", "at-floor"])
+def test_small_joint_range_cannot_certify_a_frozen_band(
+    settings: sgf.ScapulaFollowSettings, scale: float
+) -> None:
+    rig = _closed_girdle_prism(0.0)
+    limit = settings.min_scapula_disp_m * scale
+    rig["jnt_range_m"] = (-limit, limit)
+    with pytest.raises(ValueError, match="min_scapula_disp_m"):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+
+
+def test_neutral_sample_alone_cannot_establish_follow(
+    settings: sgf.ScapulaFollowSettings,
+) -> None:
+    neutral = replace(settings, sweep_alphas=(0.5,))
+    with pytest.raises(ValueError, match="min_scapula_disp_m"):
+        sgf.audit_scapula_follow_sweep(_closed_girdle_prism(), neutral)
+
+
+@pytest.mark.parametrize("alphas", [(0.0, 0.5), (0.5, 1.0)])
+def test_one_moving_sample_suffices_and_must_follow(
+    settings: sgf.ScapulaFollowSettings, alphas: tuple[float, float]
+) -> None:
+    sweep = replace(settings, sweep_alphas=alphas)
+    report = sgf.audit_scapula_follow_sweep(_closed_girdle_prism(), sweep)
+    assert tuple(p.alpha for p in report.pose_metrics) == alphas
+    with pytest.raises(ValueError, match="follow_ratio"):
+        sgf.audit_scapula_follow_sweep(_closed_girdle_prism(0.0), sweep)
 
 
 _UPPER = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.float64)
