@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -103,10 +104,21 @@ def _record_all() -> dict[str, Any]:
 
 
 def test_core_runs_headless_without_pyqt6() -> None:
-    """Running shot_pattern_analysis.core never imports PyQt6."""
-    assert not any(mod == "PyQt6" or mod.startswith("PyQt6.") for mod in sys.modules)
+    """Running shot_pattern_analysis.core in a clean process never imports PyQt6."""
+    probe = (
+        "import sys; "
+        "from src.tools.shot_pattern_analysis.core import AnalysisConfig, run_analysis; "
+        "run_analysis(AnalysisConfig(n_shots=4)); "
+        "assert not any(m == 'PyQt6' or m.startswith('PyQt6.') for m in sys.modules)"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
     actual = _record_all()
-    assert not any(mod == "PyQt6" or mod.startswith("PyQt6.") for mod in sys.modules)
     assert FIXTURE.is_file(), f"Missing golden fixture {FIXTURE}"
     expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
     assert actual == expected
