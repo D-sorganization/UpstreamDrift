@@ -68,19 +68,26 @@ class TabHost(Protocol):
     importable in headless environments where PyQt6 is unavailable.
     """
 
-    def open_tool_ids(self) -> list[str]: ...
+    def open_tool_ids(self) -> list[str]:
+        """Return the ids of the open tool tabs."""
 
-    def active_tool_id(self) -> str | None: ...
+    def active_tool_id(self) -> str | None:
+        """Return the id of the focused tab, or ``None``."""
 
-    def focus_tab(self, tool_id: str) -> None: ...
+    def focus_tab(self, tool_id: str) -> None:
+        """Bring the tab for ``tool_id`` to the front."""
 
-    def open_tab(self, tool_id: str) -> int: ...
+    def open_tab(self, tool_id: str) -> int:
+        """Open ``tool_id`` in a tab and return its index."""
 
-    def close_tab(self, target: int | str, *, destroy: bool = True) -> bool: ...
+    def close_tab(self, target: int | str, *, destroy: bool = True) -> bool:
+        """Close a tab; return whether one was closed."""
 
-    def backgrounded_tools(self) -> set[str]: ...
+    def backgrounded_tools(self) -> set[str]:
+        """Return the ids of tools running without a visible tab."""
 
-    def popped_out_tools(self) -> set[str]: ...
+    def popped_out_tools(self) -> set[str]:
+        """Return the ids of tools shown in their own window."""
 
 
 class _DictWorkspace:
@@ -90,12 +97,15 @@ class _DictWorkspace:
         self._values: dict[str, Any] = {}
 
     def list(self) -> list[str]:
+        """Return the variable names, sorted."""
         return sorted(self._values)
 
     def get(self, name: str, default: Any = None) -> Any:
+        """Return the value of ``name``, or ``default``."""
         return self._values.get(name, default)
 
     def set(self, name: str, value: Any) -> None:
+        """Store ``value`` under ``name``."""
         self._values[name] = value
 
 
@@ -147,12 +157,15 @@ class LauncherSubtabPort:
         return [*open_ids, *extras]
 
     def active_tab(self) -> str | None:
+        """Return the id of the focused tab, or ``None``."""
         return self._host.active_tool_id()
 
     def focus(self, tab_id: str) -> None:
+        """Focus the tab ``tab_id``."""
         self._host.focus_tab(tab_id)
 
     def set_visible(self, tab_id: str, visible: bool) -> None:
+        """Show or hide the tab ``tab_id``."""
         if visible:
             if (
                 tab_id
@@ -176,10 +189,12 @@ class LauncherSubtabPort:
     # ---- Workspace --------------------------------------------------------
 
     def workspace_snapshot(self) -> WorkspaceSnapshot:
+        """Return every workspace variable as a snapshot."""
         values = {name: self._workspace.get(name) for name in self._workspace.list()}
         return WorkspaceSnapshot(values=values)
 
     def workspace_set_variable(self, name: str, value: Any) -> Any:
+        """Set a workspace variable and return its prior value."""
         prior = self._workspace.get(name)
         self._workspace.set(name, value)
         return prior
@@ -203,6 +218,7 @@ class LauncherSubtabPort:
     def calculator_run(
         self, calculator_id: str, inputs: Mapping[str, Any]
     ) -> CalculatorRun:
+        """Run the registered calculator ``calculator_id``."""
         fn = self._calculators.get(calculator_id)
         if fn is None:
             raise KeyError(calculator_id)
@@ -211,15 +227,18 @@ class LauncherSubtabPort:
     # ---- State profiles -----------------------------------------------------
 
     def state_profile_save(self, name: str, payload: Mapping[str, Any]) -> None:
+        """Save ``payload`` as the state profile ``name``."""
         self._profiles[name] = dict(payload)
         self._persist_profiles()
 
     def state_profile_load(self, name: str) -> StateProfile:
+        """Return the state profile ``name``."""
         if name not in self._profiles:
             raise KeyError(name)
         return StateProfile(name=name, payload=dict(self._profiles[name]))
 
     def state_profile_delete(self, name: str) -> None:
+        """Delete the state profile ``name`` if it exists."""
         self._profiles.pop(name, None)
         self._persist_profiles()
 
@@ -278,6 +297,7 @@ class LauncherHostActionPort:
         self._launcher = launcher
 
     def list_capabilities(self) -> Sequence[HostCapability]:
+        """Return the host capabilities this port offers."""
         return (
             HostCapability(
                 capability_id="host.launcher.list_tiles",
@@ -331,6 +351,7 @@ class LauncherHostActionPort:
     def invoke(
         self, capability_id: str, params: Mapping[str, Any]
     ) -> HostInvocationResult:
+        """Run one host capability with ``params``."""
         if capability_id == "host.launcher.list_tiles":
             return HostInvocationResult(ok=True, value=self._list_tiles())
         if capability_id == "host.launcher.open_tile":
