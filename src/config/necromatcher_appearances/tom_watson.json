@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "tom_watson",
+  "era_theme": "tour",
+  "body_attire": "classic_tour_polo",
+  "club_id": "classic_persimmon_steel",
+  "club_finish": "persimmon_mahogany",
+  "glove": "lead",
+  "cap_style": "none",
+  "cap_material": "cap_white",
+  "hair_style": "side_swept",
+  "shoe_material": "shoe_leather",
+  "shirt_rgb": [0.42, 0.68, 0.88],
+  "trousers_rgb": [0.68, 0.60, 0.45]
+}
