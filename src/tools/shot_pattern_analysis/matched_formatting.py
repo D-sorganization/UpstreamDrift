@@ -131,3 +131,19 @@ def format_sg_interval_record(
         return unavailable_text
 
     return format_sg_interval(est, low, high, check_reversed=check_reversed)
+
+
+def require_finite(value: int | float, field: str) -> None:
+    """Refuse a non-finite or float-overflowing number.
+
+    Preconditions: value is a non-bool int or float.
+    Postconditions: raises ValueError naming field, or value is finite.
+    """
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        raise ValueError(
+            f"{field} must be finite and float-representable, got an oversized integer"
+        ) from None
+    if not finite:
+        raise ValueError(f"{field} must be finite, got {value!r}")
