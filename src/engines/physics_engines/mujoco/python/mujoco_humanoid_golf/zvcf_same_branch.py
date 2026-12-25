@@ -35,7 +35,10 @@ import mujoco
 import numpy as np
 
 from src.shared.python.core.contracts import check_finite, require
-from src.shared.python.engine_core.mujoco_compat import actuation_disabled
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    require_strict_float64_vector,
+)
 from src.shared.python.simulation_backends.zvcf_v2 import (
     UnsupportedCounterfactualError,
 )
@@ -155,7 +158,12 @@ def same_branch_zvcf(
             "same_branch zvcf/2: the constraint branch changed between "
             "a(q, v, 0) and a(q, v, tau)"
         )
-    return a_tau - a_zero
+    result = a_tau - a_zero
+    if not (check_finite(a_zero) and check_finite(a_tau) and check_finite(result)):
+        raise UnsupportedCounterfactualError(
+            "same_branch zvcf/2: non-finite acceleration encountered (fail-closed)"
+        )
+    return result
 
 
 def actuator_zvcf(
@@ -174,10 +182,13 @@ def actuator_zvcf(
     ``data`` is scratch: it is left at the given state with actuation disabled.
     Raises ``UnsupportedCounterfactualError`` as :func:`same_branch_zvcf` does.
     """
-    data.qpos[:] = qpos
-    data.qvel[:] = qvel
-    data.ctrl[:] = ctrl
+    qpos_v = require_strict_float64_vector(qpos, "qpos", length=model.nq)
+    qvel_v = require_strict_float64_vector(qvel, "qvel", length=model.nv)
+    ctrl_v = require_strict_float64_vector(ctrl, "ctrl", length=model.nu)
+    data.qpos[:] = qpos_v
+    data.qvel[:] = qvel_v
+    data.ctrl[:] = ctrl_v
     mujoco.mj_forward(model, data)
     tau = data.qfrc_actuator.copy()
     with actuation_disabled(model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
-        return same_branch_zvcf(model, data, qpos, qvel, tau)
+        return same_branch_zvcf(model, data, qpos_v, qvel_v, tau)

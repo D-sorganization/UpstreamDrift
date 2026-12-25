@@ -206,6 +206,15 @@ class DriftControlDecomposer:
             raise ValueError("qacc_full must be provided")
         qacc_reconstructed = qacc_drift + qacc_control
         residual = float(np.linalg.norm(qacc_full - qacc_reconstructed))
+        if not (
+            np.all(np.isfinite(qacc_full))
+            and np.all(np.isfinite(qacc_drift))
+            and np.all(np.isfinite(qacc_control))
+            and np.isfinite(residual)
+        ):
+            raise ValueError(
+                "Drift-control superposition produced non-finite acceleration or residual."
+            )
 
         if residual > 1e-5:
             logger.warning(
@@ -257,6 +266,12 @@ class DriftControlDecomposer:
 
         qacc_control = self._compute_control_acceleration(qpos, qvel, ctrl)
         qacc_control_actuation = self._direct_actuation_acceleration()
+        control_constraint = qacc_control - qacc_control_actuation
+        if not (
+            np.all(np.isfinite(qacc_control_actuation))
+            and np.all(np.isfinite(control_constraint))
+        ):
+            raise ValueError("Non-finite control decomposition component.")
 
         residual = self._validate_superposition(qacc_full, qacc_drift, qacc_control)
 
@@ -269,7 +284,7 @@ class DriftControlDecomposer:
             drift_gravity_component=qacc_drift_gravity,
             drift_constraint_component=None,
             control_actuation_component=qacc_control_actuation,
-            control_constraint_component=qacc_control - qacc_control_actuation,
+            control_constraint_component=control_constraint,
         )
 
     def analyze_trajectory(

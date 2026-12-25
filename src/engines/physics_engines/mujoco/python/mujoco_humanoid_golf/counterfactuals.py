@@ -359,6 +359,15 @@ class CounterfactualAnalyzer:
         qacc_observed = self._validated_observed_acceleration(qpos, qvel, ctrl)
         qacc_counterfactual = self._control_acceleration(qpos, qvel, ctrl)
         delta_qacc = qacc_observed - qacc_counterfactual
+        residual = self._oracle_residual(
+            qacc_counterfactual + delta_qacc, qpos, qvel, ctrl
+        )
+        if not (
+            np.all(np.isfinite(qacc_counterfactual))
+            and np.all(np.isfinite(delta_qacc))
+            and np.isfinite(residual)
+        ):
+            raise ValueError("ZVCF produced non-finite acceleration or residual.")
 
         qpos_obs = None
         qpos_cf = None
@@ -387,9 +396,7 @@ class CounterfactualAnalyzer:
             delta_position=delta_qpos,
             torque_attributed_effect=qacc_counterfactual,
             velocity_attributed_effect=None,
-            residual=self._oracle_residual(
-                qacc_counterfactual + delta_qacc, qpos, qvel, ctrl
-            ),
+            residual=residual,
         )
 
     def zero_velocity_zero_torque(
