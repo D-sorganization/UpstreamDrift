@@ -16,17 +16,27 @@ SCHEMA_VERSION = 1
 REQUIRED_FIELDS = ("vuln", "package", "reason", "tracked_in", "expires_on")
 MAX_WAIVER_BYTES = 1_048_576
 MAX_STRUCTURE_DEPTH = 64
-_EXPIRY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_EXPIRY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _ADVISORY_ID_RE = re.compile(
     r"^(?:"
-    r"CVE-\d{4}-\d{4,}"
+    r"CVE-[0-9]{4}-[0-9]{4,}"
     r"|GHSA-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"
-    r"|PYSEC-\d{4}-\d+"
-    r"|RUSTSEC-\d{4}-\d{4,}"
-    r"|OSV-\d{4}-\d+"
+    r"|PYSEC-[0-9]{4}-[0-9]+"
+    r"|RUSTSEC-[0-9]{4}-[0-9]{4,}"
+    r"|OSV-[0-9]{4}-[0-9]+"
     r")$"
 )
-_ISSUE_REF_RE = re.compile(r"^#[1-9]\d*$")
+_ISSUE_REF_RE = re.compile(r"^#[1-9][0-9]*$")
+_PACKAGE_SEPARATOR_RE = re.compile(r"[-_.]+")
+
+
+def _canonical_package_name(name: str) -> str:
+    """Return the PEP 503 canonical form of a distribution name.
+
+    ``my-pkg``, ``My_Pkg`` and ``my.pkg`` are one distribution, so waiver
+    identity must not treat their spellings as distinct packages.
+    """
+    return _PACKAGE_SEPARATOR_RE.sub("-", name.strip()).lower()
 
 
 class WaiverContractError(ValueError):
@@ -225,7 +235,7 @@ def load_waivers(path: Path) -> list[Waiver]:
     parsed = [_parse_waiver(item) for item in items]
     seen: set[tuple[str, str]] = set()
     for waiver in parsed:
-        pkg_key = waiver.package.lower()
+        pkg_key = _canonical_package_name(waiver.package)
         entries = [
             (waiver.vuln, "vuln"),
             *((alias, "aliases") for alias in waiver.aliases),
@@ -290,7 +300,7 @@ def load_reported_vulns(path: Path) -> set[tuple[str, str]]:
             if isinstance(vuln, dict):
                 vuln_id = str(vuln.get("id", "")).strip()
                 if vuln_id:
-                    reported.add((package.lower(), vuln_id))
+                    reported.add((_canonical_package_name(package), vuln_id))
     return reported
 
 
@@ -298,10 +308,15 @@ def find_stale_waivers(
     waivers: list[Waiver], reported_vulns: set[tuple[str, str]]
 ) -> list[Waiver]:
     """Return waivers that no longer match pip-audit findings."""
+    reported_keys = {
+        (_canonical_package_name(package), vuln.lower())
+        for package, vuln in reported_vulns
+    }
     return [
         waiver
         for waiver in waivers
-        if (waiver.package.lower(), waiver.vuln) not in reported_vulns
+        if (_canonical_package_name(waiver.package), waiver.vuln.lower())
+        not in reported_keys
     ]
 
 
