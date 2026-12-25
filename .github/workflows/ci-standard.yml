@@ -537,7 +537,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
             python3 scripts/validate_parity_capability_matrix.py \
-              --baseline-ref "origin/${{ github.base_ref }}"
+              --base-ref "origin/${{ github.base_ref }}"
           else
             python3 scripts/validate_parity_capability_matrix.py
           fi

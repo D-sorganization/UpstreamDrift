@@ -9,8 +9,6 @@ the qualification profile. This gate reads the hand-authored schema v2 files:
 - ``src/config/parity_capability_changelog.yaml``
 
 Precondition: each document is a mapping with ``schema_version`` ``2.0.0``.
-With ``--baseline-ref`` the matrix and tolerances are additionally read at that
-git ref; a ref that cannot be read is a ``baseline`` finding, never a skip.
 Postcondition: the return value is a list of ``code:detail`` strings, empty
 when the package meets the epic gate.
 """
@@ -19,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +30,7 @@ CONFIG_DIR = REPO_ROOT / "src" / "config"
 MATRIX_PATH = CONFIG_DIR / "engine_capability_matrix.v2.json"
 TOLERANCES_PATH = CONFIG_DIR / "parity_tolerances.yaml"
 CHANGELOG_PATH = CONFIG_DIR / "parity_capability_changelog.yaml"
+DEFAULT_BASE_REF = "origin/main"
 
 SCHEMA_VERSION = "2.0.0"
 PARITY_ENGINES = frozenset(
@@ -63,74 +63,17 @@ def _require_schema(document: Mapping[str, Any], label: str) -> list[str]:
 def _load_yaml(path: Path) -> tuple[Any, list[str]]:
     """Load YAML from a path, returning an unreadable finding on failure."""
     try:
-        return _parse_yaml_text(path.read_text(encoding="utf-8"), path.name)
-    except OSError as exc:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), []
+    except (OSError, yaml.YAMLError) as exc:
         return None, [_finding("unreadable", f"{path.name}: {exc}")]
 
 
 def _load_json(path: Path) -> tuple[Any, list[str]]:
     """Load JSON from a path, returning an unreadable finding on failure."""
     try:
-        return _parse_json_text(path.read_text(encoding="utf-8"), path.name)
-    except OSError as exc:
+        return json.loads(path.read_text(encoding="utf-8")), []
+    except (OSError, json.JSONDecodeError) as exc:
         return None, [_finding("unreadable", f"{path.name}: {exc}")]
-
-
-def _parse_yaml_text(text: str, label: str) -> tuple[Any, list[str]]:
-    """Parse YAML text, returning an unreadable finding on failure."""
-    try:
-        return yaml.safe_load(text), []
-    except yaml.YAMLError as exc:
-        return None, [_finding("unreadable", f"{label}: {exc}")]
-
-
-def _parse_json_text(text: str, label: str) -> tuple[Any, list[str]]:
-    """Parse JSON text, returning an unreadable finding on failure."""
-    try:
-        return json.loads(text), []
-    except json.JSONDecodeError as exc:
-        return None, [_finding("unreadable", f"{label}: {exc}")]
-
-
-def _baseline_documents(
-    ref: str, matrix_path: Path, tolerances_path: Path
-) -> tuple[Any, Any, list[str]]:
-    """Return the matrix and tolerances committed at ``ref``.
-
-    Postcondition: either both documents are returned with no findings, or
-    both are ``None`` and at least one ``baseline`` finding explains why the
-    comparison could not run. A missing ref never silently skips the check.
-    """
-    documents: list[Any] = []
-    findings: list[str] = []
-    for path, parse in (
-        (matrix_path, _parse_json_text),
-        (tolerances_path, _parse_yaml_text),
-    ):
-        try:
-            relative = path.resolve().relative_to(REPO_ROOT.resolve())
-        except ValueError:
-            findings.append(
-                _finding("baseline", f"{ref}: {path.name} is outside the repository")
-            )
-            continue
-        try:
-            completed = subprocess.run(
-                ["git", "show", f"{ref}:{relative.as_posix()}"],
-                cwd=REPO_ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        except (OSError, subprocess.CalledProcessError) as exc:
-            findings.append(_finding("baseline", f"{ref}:{path.name}: {exc}"))
-            continue
-        document, parse_findings = parse(completed.stdout, f"{ref}:{path.name}")
-        findings.extend(parse_findings)
-        documents.append(document)
-    if findings:
-        return None, None, findings
-    return documents[0], documents[1], []
 
 
 def _approved(entries: Any, **need: object) -> bool:
@@ -164,8 +107,15 @@ def _bounds(tolerances: Mapping[str, Any]) -> dict[str, dict[str, float]]:
             continue
         maxima: dict[str, float] = {}
         for name, spec in body["bounds"].items():
-            if isinstance(spec, dict) and isinstance(spec.get("max"), (int, float)):
-                maxima[str(name)] = float(spec["max"])
+            if not isinstance(spec, dict):
+                continue
+            val = spec.get("max")
+            if (
+                not isinstance(val, bool)
+                and isinstance(val, (int, float))
+                and math.isfinite(float(val))
+            ):
+                maxima[str(name)] = float(val)
         parsed[str(regime)] = maxima
     return parsed
 
@@ -419,38 +369,121 @@ def validate_matrix(
     return findings
 
 
+def _safe_git_arg(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.startswith("-")
+        and "\x00" not in value
+    )
+
+
+def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=repo_root, check=False, capture_output=True, text=True
+    )
+
+
+def _detect_git_root(path: Path) -> Path | None:
+    resolved, repo_root = path.resolve(), REPO_ROOT.resolve()
+    if resolved.is_relative_to(repo_root):
+        return repo_root
+    parent = resolved if resolved.is_dir() else resolved.parent
+    proc = _git(parent, "rev-parse", "--show-toplevel")
+    return (
+        Path(proc.stdout.strip()).resolve()
+        if proc.returncode == 0 and proc.stdout.strip()
+        else None
+    )
+
+
+def _resolve_git_ref(base_ref: str, repo_root: Path) -> str | None:
+    if not _safe_git_arg(base_ref):
+        return None
+    candidates = (base_ref, "main") if base_ref == DEFAULT_BASE_REF else (base_ref,)
+    return next(
+        (
+            c
+            for c in candidates
+            if _git(
+                repo_root, "rev-parse", "--verify", "--quiet", f"{c}^{{commit}}"
+            ).returncode
+            == 0
+        ),
+        None,
+    )
+
+
+def load_git_baseline_document(
+    rel_path: str,
+    *,
+    base_ref: str = DEFAULT_BASE_REF,
+    repo_root: Path = REPO_ROOT,
+    is_json: bool = False,
+) -> tuple[Any, list[str]]:
+    """Read a baseline matrix or tolerances document from local git (no network)."""
+    if not _safe_git_arg(rel_path):
+        return None, [_finding("baseline_unavailable", f"invalid path {rel_path!r}")]
+    if (resolved := _resolve_git_ref(base_ref, repo_root)) is None:
+        return None, [
+            _finding("baseline_unavailable", f"{base_ref} not found in git repository")
+        ]
+    if (proc := _git(repo_root, "show", f"{resolved}:{rel_path}")).returncode != 0:
+        return None, [
+            _finding("baseline_unavailable", f"{resolved}:{rel_path} unreadable")
+        ]
+    try:
+        return (json.loads(proc.stdout) if is_json else yaml.safe_load(proc.stdout)), []
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        return None, [_finding("baseline_unavailable", f"{resolved}:{rel_path}: {exc}")]
+
+
 def validate_paths(
     matrix_path: Path = MATRIX_PATH,
     tolerances_path: Path = TOLERANCES_PATH,
     changelog_path: Path = CHANGELOG_PATH,
     *,
-    baseline_ref: str | None = None,
+    base_ref: str | None = DEFAULT_BASE_REF,
+    repo_root: Path | None = None,
 ) -> list[str]:
-    """Load the three committed documents and validate them.
-
-    With ``baseline_ref`` the matrix and tolerances are also read at that git
-    ref, so a loosened ceiling is reported as ``tolerance_loosened`` unless the
-    changelog approves it (#17397 FC-032).
-    """
+    """Load the three documents and validate them against the baseline ref."""
     matrix, matrix_errors = _load_json(matrix_path)
     tolerances, tolerance_errors = _load_yaml(tolerances_path)
     changelog, changelog_errors = _load_yaml(changelog_path)
-    findings = matrix_errors + tolerance_errors + changelog_errors
-    if findings:
+    if findings := matrix_errors + tolerance_errors + changelog_errors:
         return findings
-    if baseline_ref is None:
+    if base_ref is None:
         return validate_matrix(matrix, tolerances, changelog)
-    baseline_matrix, baseline_tolerances, baseline_findings = _baseline_documents(
-        baseline_ref, matrix_path, tolerances_path
+    root = (
+        repo_root.resolve()
+        if repo_root is not None
+        else _detect_git_root(tolerances_path)
     )
-    if baseline_findings:
-        return baseline_findings
+    if root is None:
+        return validate_matrix(matrix, tolerances, changelog) + [
+            _finding("baseline_unavailable", f"{base_ref} has no git repository")
+        ]
+    try:
+        rel_matrix = matrix_path.resolve().relative_to(root).as_posix()
+        rel_tol = tolerances_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return validate_matrix(matrix, tolerances, changelog) + [
+            _finding("baseline_unavailable", f"paths lie outside {root.name}")
+        ]
+    base_matrix, m_err = load_git_baseline_document(
+        rel_matrix, base_ref=base_ref, repo_root=root, is_json=True
+    )
+    base_tol, t_err = load_git_baseline_document(
+        rel_tol, base_ref=base_ref, repo_root=root, is_json=False
+    )
+    if base_errors := m_err + t_err:
+        return validate_matrix(matrix, tolerances, changelog) + base_errors
     return validate_matrix(
         matrix,
         tolerances,
         changelog,
-        baseline_matrix=baseline_matrix,
-        baseline_tolerances=baseline_tolerances,
+        baseline_matrix=base_matrix,
+        baseline_tolerances=base_tol,
     )
 
 
@@ -460,20 +493,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--matrix", type=Path, default=MATRIX_PATH)
     parser.add_argument("--tolerances", type=Path, default=TOLERANCES_PATH)
     parser.add_argument("--changelog", type=Path, default=CHANGELOG_PATH)
-    parser.add_argument(
-        "--baseline-ref",
-        default=None,
-        help=(
-            "git ref to compare ceilings and statuses against, e.g. origin/main. "
-            "Required on pull requests; an unreadable ref fails the gate."
-        ),
-    )
+    parser.add_argument("--base-ref", default=DEFAULT_BASE_REF)
+    parser.add_argument("--repo-root", type=Path, default=None)
+    parser.add_argument("--no-baseline", action="store_true")
     args = parser.parse_args(argv)
     findings = validate_paths(
         args.matrix,
         args.tolerances,
         args.changelog,
-        baseline_ref=args.baseline_ref,
+        base_ref=None if args.no_baseline else args.base_ref,
+        repo_root=args.repo_root,
     )
     for finding in findings:
         print(finding, file=sys.stderr)

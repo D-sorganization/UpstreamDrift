@@ -285,9 +285,18 @@ class Inertia:
         }
 
     def is_positive_definite(self) -> bool:
-        """Check if inertia matrix is positive definite."""
+        """Check if inertia matrix is positive definite.
+
+        Preconditions:
+            Inertia components are convertible to float64.
+        Postconditions:
+            Returns False for non-finite tensors or LinAlgError instead of raising.
+        """
+        matrix = self.to_matrix()
+        if not np.all(np.isfinite(matrix)):
+            return False
         try:
-            np.linalg.cholesky(self.to_matrix())
+            np.linalg.cholesky(matrix)
             return True
         except np.linalg.LinAlgError:
             return False
@@ -297,14 +306,30 @@ class Inertia:
         return abs(self.ixy) < 1e-10 and abs(self.ixz) < 1e-10 and abs(self.iyz) < 1e-10
 
     def satisfies_triangle_inequality(self) -> bool:
-        """
-        Check triangle inequality for principal moments.
+        """Check triangle inequality for principal moments.
 
         For a physical rigid body: |Ia - Ib| <= Ic <= Ia + Ib on the eigenvalues
         of the tensor; diagonal entries of a rotated tensor are not principal
         moments. With ascending moments this reduces to I1 + I2 >= I3.
+
+        Preconditions:
+            Inertia components are convertible to float64.
+        Postconditions:
+            Returns False for non-finite tensors, overflow, or LinAlgError
+            instead of raising.
         """
-        i1, i2, i3 = np.linalg.eigvalsh(self.to_matrix())
+        matrix = self.to_matrix()
+        if not np.all(np.isfinite(matrix)):
+            return False
+        scale = float(np.max(np.abs(matrix)))
+        scaled = matrix / scale if scale > 0.0 else matrix
+        try:
+            with np.errstate(over="ignore", invalid="ignore"):
+                i1, i2, i3 = np.linalg.eigvalsh(scaled)
+        except np.linalg.LinAlgError:
+            return False
+        if not np.all(np.isfinite((i1, i2, i3))):
+            return False
         return bool(i1 + i2 >= i3 - TRIANGLE_INEQUALITY_RTOL * abs(i3))
 
     def scale_to_mass(self, new_mass: float) -> Inertia:
