@@ -139,79 +139,49 @@ pub fn fsp_slope_deg(plane: &Plane) -> f64 {
     plane.normal[2].abs().acos().to_degrees()
 }
 
+/// Horizontal components shorter than this carry no azimuth.
+const MIN_HORIZONTAL: f64 = 1e-9;
+
 /// Azimuth direction of the FSP in degrees.
 ///
-/// Projects `target_line` onto the plane, then measures the signed angle
-/// (in degrees) from the `+X` axis to the projected vector, measured
-/// counter-clockwise when viewed from the direction of the plane normal.
+/// Measures the angle, in the ground plane, from `target_line` to the plane's
+/// ground trace (`z × normal`, where the plane meets the ground). Positive is
+/// counter-clockwise seen from above. The trace is an undirected line, so the
+/// result does not depend on the sign of the fitted normal.
 ///
-/// Returns a value in `(-180, 180]`.
+/// Returns a value in `(-90, 90]`.
 ///
 /// # Arguments
 /// * `plane` — output of [`calculate_fsp`].
 /// * `target_line` — a reference direction vector (need not be a unit
-///   vector, but must not be the zero vector).
+///   vector); only its horizontal part is used.
 ///
 /// # Notes
-/// If `target_line` is parallel to the plane normal (i.e. the projection
-/// is the zero vector), the function returns `0.0` as a safe fallback.
+/// A horizontal plane has no ground trace, so `+X` stands in for it. A
+/// `target_line` with no horizontal part has no azimuth and returns `NaN`.
 pub fn fsp_direction_deg(plane: &Plane, target_line: &[f64; 3]) -> f64 {
-    let n = plane.normal;
-
-    // Dot product of target_line and normal
-    let dot = target_line[0] * n[0] + target_line[1] * n[1] + target_line[2] * n[2];
-
-    // Project target_line onto the plane: proj = target - (target·n)n
-    let proj = [
-        target_line[0] - dot * n[0],
-        target_line[1] - dot * n[1],
-        target_line[2] - dot * n[2],
-    ];
-
-    let proj_mag = (proj[0] * proj[0] + proj[1] * proj[1] + proj[2] * proj[2]).sqrt();
-    if proj_mag < 1e-12 {
-        // target_line is parallel to the normal — azimuth undefined, return 0
-        return 0.0;
+    let (tx, ty) = (target_line[0], target_line[1]);
+    if tx.hypot(ty) < MIN_HORIZONTAL {
+        return f64::NAN;
     }
 
-    // Reference direction for azimuth: +X projected onto the plane
-    let ref_vec = [1.0_f64, 0.0, 0.0];
-    let ref_dot = ref_vec[0] * n[0] + ref_vec[1] * n[1] + ref_vec[2] * n[2];
-    let ref_proj = [
-        ref_vec[0] - ref_dot * n[0],
-        ref_vec[1] - ref_dot * n[1],
-        ref_vec[2] - ref_dot * n[2],
-    ];
-    let ref_mag =
-        (ref_proj[0] * ref_proj[0] + ref_proj[1] * ref_proj[1] + ref_proj[2] * ref_proj[2]).sqrt();
-
-    if ref_mag < 1e-12 {
-        // Normal is along X; use Y as reference instead
-        return proj[1].atan2(proj[0]).to_degrees();
+    let (mut trace_x, mut trace_y) = (-plane.normal[1], plane.normal[0]);
+    if trace_x.hypot(trace_y) < MIN_HORIZONTAL {
+        (trace_x, trace_y) = (1.0, 0.0);
     }
 
-    let ref_unit = [
-        ref_proj[0] / ref_mag,
-        ref_proj[1] / ref_mag,
-        ref_proj[2] / ref_mag,
-    ];
-    let proj_unit = [proj[0] / proj_mag, proj[1] / proj_mag, proj[2] / proj_mag];
+    let cross = tx * trace_y - ty * trace_x;
+    let dot = tx * trace_x + ty * trace_y;
+    let angle = cross.atan2(dot).to_degrees();
 
-    // cos θ = ref_unit · proj_unit
-    let cos_theta =
-        (ref_unit[0] * proj_unit[0] + ref_unit[1] * proj_unit[1] + ref_unit[2] * proj_unit[2])
-            .clamp(-1.0, 1.0);
-
-    // sin θ via cross product (ref_unit × proj_unit) · normal → sign of rotation
-    let cross = [
-        ref_unit[1] * proj_unit[2] - ref_unit[2] * proj_unit[1],
-        ref_unit[2] * proj_unit[0] - ref_unit[0] * proj_unit[2],
-        ref_unit[0] * proj_unit[1] - ref_unit[1] * proj_unit[0],
-    ];
-    let sign = (cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2]).signum();
-
-    let angle_rad = cos_theta.acos();
-    (sign * angle_rad).to_degrees()
+    // Fold the undirected trace into (-90, 90].
+    if angle > 90.0 {
+        angle - 180.0
+    } else if angle <= -90.0 {
+        angle + 180.0
+    } else {
+        angle
+    }
 }
 
 /// Signed perpendicular distance from `point` to the plane.
@@ -286,16 +256,15 @@ pub mod python {
 
     /// Azimuth direction of the FSP in degrees.
     ///
-    /// Projects *target_line* onto the plane and measures its signed angle
-    /// from the ``+X`` axis (counter-clockwise when viewed from the normal
-    /// direction).
+    /// Measures the angle from *target_line* to the plane's ground trace,
+    /// counter-clockwise seen from above.
     ///
     /// Args:
     ///     plane:       A :class:`Plane` returned by :func:`calculate_fsp`.
     ///     target_line: Reference direction ``[x, y, z]``.
     ///
     /// Returns:
-    ///     Azimuth angle in degrees ``(-180, 180]``.
+    ///     Azimuth angle in degrees ``(-90, 90]``; NaN for a vertical target.
     #[pyfunction]
     pub fn fsp_direction_deg(plane: &Plane, target_line: [f64; 3]) -> f64 {
         super::fsp_direction_deg(plane, &target_line)
@@ -568,5 +537,42 @@ mod tests {
             (dir.abs() - 90.0).abs() < 0.01,
             "direction along +Y should be ≈ 90°, got {dir}"
         );
+    }
+
+    /// Plane of the given slope whose ground trace has azimuth `trace_deg`.
+    fn sloped_plane(slope_deg: f64, trace_deg: f64, sign: f64) -> Plane {
+        let (s, a) = (slope_deg.to_radians(), trace_deg.to_radians());
+        Plane {
+            normal: [
+                sign * s.sin() * a.sin(),
+                -sign * s.sin() * a.cos(),
+                sign * s.cos(),
+            ],
+            centroid: [0.0; 3],
+        }
+    }
+
+    /// Direction against +X must follow the normal, not collapse to 0° (#17396).
+    #[test]
+    fn test_direction_follows_plane_normal() {
+        for slope in [30.0, 60.0, 90.0] {
+            for trace in [-75.0, -10.0, 0.0, 25.0, 90.0] {
+                for sign in [1.0, -1.0] {
+                    let plane = sloped_plane(slope, trace, sign);
+                    let dir = fsp_direction_deg(&plane, &[1.0, 0.0, 0.0]);
+                    assert!(
+                        (dir - trace).abs() < TOL,
+                        "slope {slope}, sign {sign}: expected {trace}°, got {dir}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A vertical target has no azimuth, so the result is NaN, never 0° (#17396).
+    #[test]
+    fn test_direction_undefined_for_vertical_target() {
+        let plane = sloped_plane(60.0, 25.0, 1.0);
+        assert!(fsp_direction_deg(&plane, &[0.0, 0.0, 1.0]).is_nan());
     }
 }

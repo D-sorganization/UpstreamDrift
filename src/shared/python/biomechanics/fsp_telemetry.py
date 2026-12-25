@@ -21,6 +21,7 @@ Usage::
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -65,9 +66,12 @@ def _build_payload(fsp_result: Any) -> dict[str, float]:
         if value is None:
             continue
         try:
-            payload[key] = float(value)
+            number = float(value)
         except (TypeError, ValueError):
             continue
+        # An undefined direction is NaN, which JSON cannot carry.
+        if math.isfinite(number):
+            payload[key] = number
     return payload
 
 
