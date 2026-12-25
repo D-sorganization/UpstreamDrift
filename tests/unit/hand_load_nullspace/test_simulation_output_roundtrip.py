@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 import json
-import math
 import pytest
 import numpy as np
 
@@ -212,14 +211,14 @@ def test_dynamics_query_preconditions():
         dq.bias_forces(np.array([0.0, 0.0]), np.array([np.inf, 1.0]))
 
 
-def test_flight_builder_yields_nan_cop_and_no_valid_bos():
+def test_flight_builder_yields_unavailable_cop_and_no_valid_bos():
     """Flight has no ground contact, so the builder must not publish a CoP position or a valid BOS (#15859)."""
     out = _built(contact_state="flight", bos_valid=True)
     assert out.contact_state == "flight"
     assert out.bos_valid is False
-    assert out.cop_m.availability == "available"
-    assert out.cop_m.values is not None
-    assert all(math.isnan(value) for value in out.cop_m.values)
+    # "available" with a NaN payload was the hole #17395 closed: undefined means UNAVAILABLE.
+    assert out.cop_m.availability == "UNAVAILABLE"
+    assert out.cop_m.values is None
 
     # Non-flight behaviour is untouched: the same ground wrench keeps the solved, finite CoP.
     stance = _built(contact_state="left_only", bos_valid=True)
