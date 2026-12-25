@@ -1105,6 +1105,9 @@ def load_model(json_path: str | Path, model_class: type) -> BaseModel:
         return deserialize_model(f.read(), model_class)
 
 
+from src.shared.python.motion_pipeline.sixdof import RigidBody6DOFTrajectory  # noqa: E402
+
+
 # =============================================================================
 # Backward Compatibility Shims (Deprecated)
 # =============================================================================
@@ -1141,6 +1144,8 @@ __all__ = [
     "TorqueTrajectory",
     "MuscleActivationFrame",
     "MuscleActivationTrajectory",
+    # 6DOF rigid-body trajectory
+    "RigidBody6DOFTrajectory",
     # High-level types
     "MotionTrajectory",
     "MotionMatchingRequest",
