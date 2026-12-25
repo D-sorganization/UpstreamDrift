@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[3]
 SWING_DIR = ROOT / "src/config/necromatcher_swings"
 APP_DIR = ROOT / "src/config/necromatcher_appearances"
+PRESETS = ROOT / "src/config/player_appearance_presets.json"
 SLUGS = ("sam_snead", "byron_nelson")
 FORBIDDEN_TOKENS = ("footage", "historic", "photo", "reference", "screenshot")
 REQUIRED_BENCHMARKS = {
@@ -21,6 +23,60 @@ REQUIRED_BENCHMARKS = {
     "pelvis_turn_top_deg",
     "thorax_turn_top_deg",
 }
+SWING_TEXT_KEYS = {"golfer_slug", "display_name", "era", "club_id", "evidence_tier"}
+SWING_LIST_KEYS = {"sources", "unscored_observables"}
+SWING_NUMBER_KEYS = {
+    "wave",
+    "timing_uncertainty_ms",
+    "address_hold_s",
+    "backswing_duration_s",
+    "transition_pause_s",
+    "downswing_duration_s",
+    "follow_through_duration_s",
+    "dt_s",
+    "stance_width_shoulder_ratio",
+    "stance_open_deg",
+    "address_spine_tilt_deg",
+    "address_knee_flex_deg",
+    "scapula_relax_offset_rad",
+    "arm_extension_bias",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg",
+    "lead_heel_lift_top_m",
+    "transition_squat_m",
+    "pelvis_slide_impact_m",
+    "hand_height_top_offset_m",
+    "shaft_plane_offset_deg",
+    "trail_elbow_flare_top_deg",
+    "lead_wrist_flexion_top_deg",
+    "downswing_lag_deg",
+    "release_rate",
+    "finish_pelvis_turn_deg",
+    "finish_spine_extension_deg",
+    "finish_hand_height_offset_m",
+    "tee_height_m",
+}
+APP_TEXT_KEYS = {
+    "golfer_slug",
+    "era_theme",
+    "body_attire",
+    "club_id",
+    "club_finish",
+    "glove",
+    "cap_style",
+    "cap_material",
+    "hair_style",
+    "shoe_material",
+}
+APP_RGB_KEYS = {"shirt_rgb": "polo_white", "trousers_rgb": "trousers_charcoal"}
+
+
+def _is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _load(slug: str) -> tuple[dict, dict]:
@@ -73,3 +129,37 @@ def test_wave_a2_signature_distinctness() -> None:
     assert bn["pelvis_slide_impact_m"] > ss["pelvis_slide_impact_m"]
     assert ss["shaft_plane_offset_deg"] < 0 < bn["shaft_plane_offset_deg"]
     assert ss_app["cap_style"] == "straw_hat" and bn_app["cap_style"] == "none"
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_a2_full_key_set_and_value_types(slug: str) -> None:
+    s, a = _load(slug)
+    assert set(s) == (
+        SWING_TEXT_KEYS | SWING_LIST_KEYS | SWING_NUMBER_KEYS | {"reference_benchmarks"}
+    )
+    assert set(a) == APP_TEXT_KEYS | set(APP_RGB_KEYS)
+    for record, keys in ((s, SWING_TEXT_KEYS), (a, APP_TEXT_KEYS)):
+        for key in keys:
+            assert isinstance(record[key], str) and record[key].strip(), key
+    for key in SWING_LIST_KEYS:
+        assert s[key] and all(isinstance(v, str) and v.strip() for v in s[key]), key
+    for key in SWING_NUMBER_KEYS:
+        assert _is_finite_number(s[key]), key
+    for name, benchmark in s["reference_benchmarks"].items():
+        assert set(benchmark) == {"target", "uncertainty"}, name
+        assert all(_is_finite_number(v) for v in benchmark.values()), name
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_a2_colors_match_player_presets(slug: str) -> None:
+    _, a = _load(slug)
+    presets = json.loads(PRESETS.read_text(encoding="utf-8"))
+    materials = presets["players"][slug]["appearance"]["materials"]
+    for key, material in APP_RGB_KEYS.items():
+        assert a[key] == materials[material]["base_color"][:3], key
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_a2_values_are_labelled_authored_estimates(slug: str) -> None:
+    s, _ = _load(slug)
+    assert s["sources"][0].startswith("Authored estimate:")

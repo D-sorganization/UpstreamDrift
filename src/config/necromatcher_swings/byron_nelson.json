@@ -7,8 +7,8 @@
   "evidence_tier": "biomechanics-calibrated",
   "timing_uncertainty_ms": 40.0,
   "sources": [
-    "Published golf biomechanics literature: modern steel-shaft era lateral leg drive and compact turn priors",
-    "Mid-1940s persimmon-and-steel driver kinematic phase ratios"
+    "Authored estimate: every swing value and benchmark target is a hand-chosen prior for a lateral leg drive and compact turn; none is measured, fitted or taken from a cited publication or dataset",
+    "The evidence_tier label is the schema category for non-video-fitted records; it does not mean these values were calibrated against data"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

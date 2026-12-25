@@ -9,6 +9,6 @@
   "cap_material": "cap_white",
   "hair_style": "slick_part",
   "shoe_material": "shoe_leather",
-  "shirt_rgb": [0.95, 0.94, 0.9],
-  "trousers_rgb": [0.4, 0.41, 0.44]
+  "shirt_rgb": [0.43, 0.66, 0.73],
+  "trousers_rgb": [0.12, 0.21, 0.31]
 }
