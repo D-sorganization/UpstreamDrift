@@ -35,11 +35,12 @@ import mujoco
 import numpy as np
 
 from src.shared.python.core.contracts import check_finite, require
+from src.shared.python.engine_core.mujoco_compat import actuation_disabled
 from src.shared.python.simulation_backends.zvcf_v2 import (
     UnsupportedCounterfactualError,
 )
 
-__all__ = ["ConstraintBranch", "same_branch_zvcf"]
+__all__ = ["ConstraintBranch", "actuator_zvcf", "same_branch_zvcf"]
 
 # Inputs a solve overwrites; restored afterwards so the caller's state is intact.
 _SAVED_FIELDS = ("qpos", "qvel", "ctrl", "qfrc_applied", "xfrc_applied")
@@ -155,3 +156,28 @@ def same_branch_zvcf(
             "a(q, v, 0) and a(q, v, tau)"
         )
     return a_tau - a_zero
+
+
+def actuator_zvcf(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    ctrl: np.ndarray,
+) -> np.ndarray:
+    """``zvcf/2`` for the actuator torque applied at ``(qpos, qvel, ctrl)``.
+
+    The torque is read at the observed state, because servo and damper forces
+    depend on velocity. Actuation is then disabled, so the zero-torque solve is
+    exactly the ZTCF drift and ``ztcf + zvcf`` is the observed acceleration.
+
+    ``data`` is scratch: it is left at the given state with actuation disabled.
+    Raises ``UnsupportedCounterfactualError`` as :func:`same_branch_zvcf` does.
+    """
+    data.qpos[:] = qpos
+    data.qvel[:] = qvel
+    data.ctrl[:] = ctrl
+    mujoco.mj_forward(model, data)
+    tau = data.qfrc_actuator.copy()
+    with actuation_disabled(model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+        return same_branch_zvcf(model, data, qpos, qvel, tau)

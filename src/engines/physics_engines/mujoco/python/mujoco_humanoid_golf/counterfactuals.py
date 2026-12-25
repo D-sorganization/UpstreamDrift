@@ -19,7 +19,7 @@ import mujoco
 import numpy as np
 
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (  # noqa: E501
-    same_branch_zvcf,
+    actuator_zvcf,
 )
 from src.shared.python.engine_core.counterfactual_contract import (
     COUNTERFACTUAL_DEFINITION_VERSION,
@@ -312,20 +312,8 @@ class CounterfactualAnalyzer:
     def _control_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
     ) -> np.ndarray:
-        """ADR-0062 ``zvcf/2`` for the actuator torque applied at the state.
-
-        The torque is read at the observed ``(qpos, qvel, ctrl)``, because servo
-        and damper forces depend on velocity. Actuation is then disabled so the
-        zero-torque solve is exactly the one :meth:`ztcf` publishes.
-        """
-        data = self._data_counterfactual
-        data.qpos[:] = qpos
-        data.qvel[:] = qvel
-        data.ctrl[:] = ctrl
-        mujoco.mj_forward(self.model, data)
-        tau = data.qfrc_actuator.copy()
-        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
-            return same_branch_zvcf(self.model, data, qpos, qvel, tau)
+        """ADR-0062 ``zvcf/2``, the complement of what :meth:`ztcf` publishes."""
+        return actuator_zvcf(self.model, self._data_counterfactual, qpos, qvel, ctrl)
 
     def zvcf(
         self,
