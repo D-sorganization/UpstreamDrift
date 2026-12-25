@@ -236,6 +236,45 @@ def test_dwell_time_suppresses_rapid_threshold_oscillations():
     )
 
 
+def test_chatter_detection_is_bounded_in_time():
+    """FC-022 (#17395): two transitions a second apart are not chatter.
+
+    Counting transitions over the whole run flags a single slow liftoff/reload pair;
+    chatter is repeated oscillation inside a bounded window.
+    """
+    slow = [("f0", 0.0, "stance->flight"), ("f1", 1.0, "flight->stance")]
+    assert detect_chatter(slow) is False
+    fast = [("f0", 0.0, "stance->flight"), ("f1", 0.02, "flight->stance")]
+    assert detect_chatter(fast) is True
+
+
+def test_replay_harness_chatter_window_excludes_slow_transitions():
+    """FC-022 (#17395): the committed chatter window is bounded, not the whole run."""
+    harness = ReplayHarness(
+        foot_hulls={"left": [(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.0, 0.1)]},
+        engage_threshold_n=20.0,
+        release_threshold_n=10.0,
+        dwell_time_s=0.015,
+    )
+
+    def _frame(idx: int, t: float, fz: float) -> None:
+        c = [ContactPointRecord(f"c{idx}", "calcn_l", "left", (0.1, 0.05, 0.0), (0.0, 0.0, fz))]
+        harness.record_frame(f"f{idx:04d}", t, "test:17395", c)
+
+    idx = 0
+    for _ in range(10):  # quiet stance
+        _frame(idx, idx * 0.01, 300.0)
+        idx += 1
+    for _ in range(150):  # 1.5 s of flight
+        _frame(idx, idx * 0.01, 0.0)
+        idx += 1
+    for _ in range(10):  # re-load
+        _frame(idx, idx * 0.01, 300.0)
+        idx += 1
+
+    assert harness.get_first_chatter_window() is None
+
+
 def test_split_foot_load_keeps_foot_in_support_hull():
     """FC-016a review: a foot loaded across sub-threshold contacts must stay in the hull.
 

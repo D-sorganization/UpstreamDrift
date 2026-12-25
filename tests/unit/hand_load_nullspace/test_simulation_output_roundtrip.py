@@ -212,19 +212,28 @@ def test_dynamics_query_preconditions():
         dq.bias_forces(np.array([0.0, 0.0]), np.array([np.inf, 1.0]))
 
 
-def test_flight_builder_yields_nan_cop_and_no_valid_bos():
-    """Flight has no ground contact, so the builder must not publish a CoP position or a valid BOS (#15859)."""
+def test_flight_builder_yields_unavailable_cop_and_closed_gate():
+    """Flight has no ground contact: CoP is UNAVAILABLE (never available-as-NaN) and the gate is closed (#17395 FC-016)."""
     out = _built(contact_state="flight", bos_valid=True)
     assert out.contact_state == "flight"
     assert out.bos_valid is False
-    assert out.cop_m.availability == "available"
-    assert out.cop_m.values is not None
-    assert all(math.isnan(value) for value in out.cop_m.values)
+    assert out.cop_m.availability == "UNAVAILABLE"
+    assert out.cop_m.values is None
+    assert "flight" in out.cop_m.reason.lower()
+    assert out.gate_alpha == 0.0
 
     # Non-flight behaviour is untouched: the same ground wrench keeps the solved, finite CoP.
     stance = _built(contact_state="left_only", bos_valid=True)
     assert stance.bos_valid is True
     assert stance.cop_m.values == pytest.approx((2.0 / 60.0, 0.0, 0.0))
+    assert stance.gate_alpha == 1.0
+
+
+def test_channel_refuses_non_finite_available_values():
+    """An available channel is a measurement: NaN (like inf) is not a value it may carry (#17395 FC-016)."""
+    for bad in (math.nan, math.inf, -math.inf):
+        with pytest.raises(ValueError, match="finite"):
+            Channel("available", "m", (0.0, bad, 0.0))
 
 
 def test_non_flight_builder_keeps_reported_bos_valid():

@@ -198,3 +198,53 @@ def test_wrench_shape_contract() -> None:
         filter_wrench_per_stance(t, w[:, :5], mask, effective_cutoff_hz=CUTOFF_HZ)
     with pytest.raises(GrfCopContractError):
         stance_intervals(np.ones((2, 2), dtype=bool))
+
+
+def test_liftoff_moment_smear_does_not_report_a_false_bos_excursion() -> None:
+    """FC-022 (#17395): an unloaded foot must not smear its moment into a false excursion.
+
+    The left foot keeps a residual contact torque while its normal load decays through
+    the release threshold. The zero-phase filter attenuates that force faster than the
+    low-frequency moment, so the filtered CoP jumps left of the still-loaded right foot
+    exactly when the raw contacts drop the left foot from the support hull. BoS follows
+    the measured (raw) CoP, which stays inside the right foot's hull.
+    """
+    hulls = {
+        "left": [(-0.05, -0.08), (0.05, -0.08), (0.05, 0.08), (-0.05, 0.08)],
+        "right": [(0.08, -0.08), (0.22, -0.08), (0.22, 0.08), (0.08, 0.08)],
+    }
+    fs = 1000.0
+    n_stance, n_decay, n_tail = 300, 40, 100
+    left = np.concatenate(
+        [
+            np.full(n_stance, 300.0),
+            np.linspace(300.0, 0.0, n_decay, endpoint=False),
+            np.zeros(n_tail),
+        ]
+    )
+    right = np.concatenate([np.full(n_stance + n_decay, 300.0), np.zeros(n_tail)])
+    t = np.arange(left.size) / fs
+    frames = [
+        [
+            ContactPointRecord(
+                "l",
+                "foot_l",
+                "left",
+                (0.0, 0.0, 0.0),
+                (0.0, 0.0, float(lf)),
+                (0.0, 12.0, 0.0),
+            ),
+            ContactPointRecord(
+                "r", "foot_r", "right", (0.15, 0.0, 0.0), (0.0, 0.0, float(rf))
+            ),
+        ]
+        for lf, rf in zip(left, right, strict=True)
+    ]
+    stream = process_grf_cop_stream(t, frames, foot_hulls=hulls, cutoff_hz=CUTOFF_HZ)
+    assert isinstance(stream, FilteredGrfCopStream)
+    margins = np.asarray(stream.bos_margin_m)
+    worst = int(np.argmin(margins))
+    assert margins.min() >= 0.0, (
+        f"false BoS excursion {margins[worst]:.4f} m at frame {worst} "
+        f"(filtered CoP {stream.filtered_cop_m[worst]}, state {stream.contact_state[worst]})"
+    )

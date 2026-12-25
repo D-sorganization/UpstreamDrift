@@ -57,10 +57,11 @@ class Channel:
         _pre(self.availability == "available", "availability must be available or UNAVAILABLE")
         if self.values is None:
             raise ValueError("available channel requires values (no zero-fill)")
-        # NaN marks a quantity computed as undefined (flight CoP, #15859); infinity is a
-        # numerical blow-up and is never a measurement, so only the latter is refused here.
-        if any(math.isinf(item) for item in self.values):
-            raise ValueError("available channel must not carry infinite values")
+        # An available channel is a measurement: NaN and infinity are both non-values, so
+        # neither is carried here. A quantity that could not be computed is UNAVAILABLE
+        # with a reason instead (#17395 FC-016, superseding the NaN-as-undefined allowance).
+        if not all(math.isfinite(item) for item in self.values):
+            raise ValueError("available channel must carry only finite values")
         if self.reason:
             raise ValueError("available channel must not carry a reason")
 
@@ -392,11 +393,13 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
         ground_f, ground_m = _channel(ground_force_n, "N"), _channel(ground_moment_nm, "N*m")
         cop = cop_channel(ground_force_n, ground_moment_nm, ground_point_m, min_fz_n=cop_min_fz_n)
     if contact_state == "flight":
-        # No ground contact means no base of support, and a ground CoP derived from a wrench the
-        # flight state denies is not a position: publish NaN instead of it (#15859).
+        # No ground contact means no base of support and a closed gate. A CoP derived from a
+        # wrench the flight state denies is not a position, so it is UNAVAILABLE with a
+        # reason rather than an available channel filled with NaN (#17395 FC-016).
         bos_valid = False
+        gate_alpha = 0.0
         if cop.availability == "available":
-            cop = _channel([math.nan, math.nan, math.nan], "m")
+            cop = _missing("CoP UNAVAILABLE: flight (no ground contact)", "m")
     match_id, model_def_hash, subj_hash, artifact_hash = lineage
     return SimulationOutput(
         SCHEMA_VERSION, frame, float(time_s), solution.load_kind, solution.replay_badge,

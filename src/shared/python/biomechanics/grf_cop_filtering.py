@@ -479,9 +479,14 @@ def process_grf_cop_stream(
         ff, fm = filt_w[idx, :3], filt_w[idx, 3:]
         cop_arr = center_of_pressure(ff, fm + np.cross(orig_arr, ff), ground_height_m=ground_z, min_fz=rel) if ok else None
         f_cop = None if cop_arr is None else (float(cop_arr[0]), float(cop_arr[1]), float(cop_arr[2]))
-        g_raw_cops.append(raw_cops[idx] if ok else None)
+        raw_cop = raw_cops[idx] if ok else None
+        g_raw_cops.append(raw_cop)
         filt_cops.append(f_cop)
-        valid, margin, state = _evaluate_frame_bos(fc, f_cop, gate.in_contact[idx], foot_hulls, rel)
+        # BoS is a statement about where the measured reaction acts, and the support hull is
+        # built from the raw contacts, so the CoP must come from the same raw wrench. A
+        # zero-phase-filtered CoP attenuates a foot's force faster than its moment and can
+        # report a false liftoff excursion once that foot leaves the hull (#17395 FC-022).
+        valid, margin, state = _evaluate_frame_bos(fc, raw_cop, gate.in_contact[idx], foot_hulls, rel)
         bos_v.append(valid)
         bos_m.append(margin)
         states.append(state)
