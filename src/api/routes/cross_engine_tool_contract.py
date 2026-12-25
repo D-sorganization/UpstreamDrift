@@ -14,12 +14,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.api.routes.cross_engine import (
-    ENGINE_NAMES,
     CrossEnginePerturbationConfig,
     CrossEngineStudyRequest,
     run_study,
 )
 from src.config.launcher_manifest_loader import LauncherManifest
+from src.shared.python.analysis.cross_engine import ENGINE_NAMES
 from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
 
 TOOL_ID = "perturbation_analysis"
