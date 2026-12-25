@@ -11,7 +11,12 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 import numpy as np
 
+#: Longest span [s] over which contact transitions count as chatter. A real jump
+#: (liftoff then landing) lasts longer; threshold chatter re-switches within it.
+DEFAULT_CHATTER_WINDOW_S = 0.1
+
 __all__ = [
+    "DEFAULT_CHATTER_WINDOW_S",
     "ContactPointRecord",
     "FrameReplayRecord",
     "ReplayHarness",
@@ -183,11 +188,28 @@ def _convex_hull_2d(points: list[tuple[float, float]]) -> list[tuple[float, floa
     return lower[:-1] + upper[:-1]
 
 
+def _first_chatter_burst(
+    transitions: Sequence[tuple[str, float, str]], min_oscillations: int, window_s: float
+) -> list[tuple[str, float, str]]:
+    """Return the first ``min_oscillations``+ transitions inside one ``window_s`` span, else []."""
+    if min_oscillations < 1:
+        raise ValueError(f"min_oscillations must be >= 1, got {min_oscillations}")
+    if not math.isfinite(window_s) or window_s <= 0.0:
+        raise ValueError(f"window_s must be finite and > 0, got {window_s}")
+    for i, (_, start_s, _) in enumerate(transitions):
+        burst = [tr for tr in transitions[i:] if tr[1] - start_s <= window_s]
+        if len(burst) >= min_oscillations:
+            return burst
+    return []
+
+
 def detect_chatter(
-    transitions: Sequence[tuple[str, float, str]], min_oscillations: int = 2
+    transitions: Sequence[tuple[str, float, str]],
+    min_oscillations: int = 2,
+    window_s: float = DEFAULT_CHATTER_WINDOW_S,
 ) -> bool:
-    """Detect rapid state oscillation across contact thresholds."""
-    return len(transitions) >= min_oscillations
+    """Detect ``min_oscillations`` time-ordered state transitions within ``window_s`` seconds."""
+    return bool(_first_chatter_burst(transitions, min_oscillations, window_s))
 
 
 class ReplayHarness:
@@ -329,13 +351,12 @@ class ReplayHarness:
                 }
         return None
 
-    def get_first_chatter_window(self) -> dict[str, Any] | None:
-        """Return the first chatter window spanning recorded state transitions, or None."""
-        if len(self._transitions) >= 2:
-            return {
-                "start_frame": self._transitions[0][0],
-                "end_frame": self._transitions[-1][0],
-                "transitions": self._transitions,
-            }
-        return None
+    def get_first_chatter_window(
+        self, window_s: float = DEFAULT_CHATTER_WINDOW_S
+    ) -> dict[str, Any] | None:
+        """Return the first burst of 2+ transitions within ``window_s`` seconds, or None."""
+        burst = _first_chatter_burst(self._transitions, 2, window_s)
+        if not burst:
+            return None
+        return {"start_frame": burst[0][0], "end_frame": burst[-1][0], "transitions": burst}
 # fmt: on

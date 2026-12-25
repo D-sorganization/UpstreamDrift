@@ -2,9 +2,9 @@
 # ruff: noqa: E301, E302, E305, E306
 """Versioned immutable serializable SimulationOutput and DynamicsQuery interface (#15794 B2 / #15731).
 
-Unavailable channels carry no payload. CoP threshold is 5 N. An available channel may carry
-NaN only where the quantity is computed as undefined (the ground CoP in flight, #15859);
-infinite values and placeholder zero-fills are refused.
+Unavailable channels carry no payload. CoP threshold is 5 N. An available channel carries
+finite values only: an undefined quantity (the ground CoP in flight, #15859) is UNAVAILABLE
+with a reason, never NaN (#17395), and placeholder zero-fills are refused.
 """
 from __future__ import annotations
 from abc import abstractmethod
@@ -57,10 +57,8 @@ class Channel:
         _pre(self.availability == "available", "availability must be available or UNAVAILABLE")
         if self.values is None:
             raise ValueError("available channel requires values (no zero-fill)")
-        # NaN marks a quantity computed as undefined (flight CoP, #15859); infinity is a
-        # numerical blow-up and is never a measurement, so only the latter is refused here.
-        if any(math.isinf(item) for item in self.values):
-            raise ValueError("available channel must not carry infinite values")
+        if not all(math.isfinite(item) for item in self.values):
+            raise ValueError("available channel requires finite values (NaN/inf are UNAVAILABLE)")
         if self.reason:
             raise ValueError("available channel must not carry a reason")
 
@@ -260,7 +258,7 @@ class SimulationOutput:
             bos_margin_m=float(data.get("bos_margin_m", 0.0)),
             contact_state=contact_state,
             cop_segment_id=int(data.get("cop_segment_id", 0)),
-            gate_alpha=float(data.get("gate_alpha", 1.0)),
+            gate_alpha=float(data.get("gate_alpha", 0.0 if contact_state == "flight" else 1.0)),
             filter_provenance=str(data.get("filter_provenance", "raw")),
             com_body_m=_maybe_ch("com_body_m"),
             com_body_club_m=_maybe_ch("com_body_club_m"),
@@ -393,10 +391,12 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
         cop = cop_channel(ground_force_n, ground_moment_nm, ground_point_m, min_fz_n=cop_min_fz_n)
     if contact_state == "flight":
         # No ground contact means no base of support, and a ground CoP derived from a wrench the
-        # flight state denies is not a position: publish NaN instead of it (#15859).
-        bos_valid = False
+        # flight state denies is not a position: report it UNAVAILABLE, gate closed (#17395).
+        bos_valid, gate_alpha = False, 0.0
         if cop.availability == "available":
-            cop = _channel([math.nan, math.nan, math.nan], "m")
+            cop = _missing("CoP UNAVAILABLE: no ground contact in flight", "m")
+        cop_wrench_m = cop
+        cop_pressure_centroid_m = _missing("pressure centroid UNAVAILABLE: no ground contact in flight", "m")
     match_id, model_def_hash, subj_hash, artifact_hash = lineage
     return SimulationOutput(
         SCHEMA_VERSION, frame, float(time_s), solution.load_kind, solution.replay_badge,
