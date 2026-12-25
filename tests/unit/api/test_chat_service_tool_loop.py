@@ -65,6 +65,7 @@ def test_tool_call_loop_executes_tool_then_continues(tmp_path) -> None:
     svc = _make_service(tmp_path)
     ctx = _session(svc)
     svc._tool_registry = MagicMock()
+    svc._tool_registry.get_tool.return_value = None
     svc._tool_registry.execute.return_value = SimpleNamespace(
         success=True, result="42", error=None
     )
@@ -101,6 +102,7 @@ def test_tool_failure_and_exception_emit_tool_error(tmp_path) -> None:
     svc = _make_service(tmp_path)
     ctx = _session(svc)
     svc._tool_registry = MagicMock()
+    svc._tool_registry.get_tool.return_value = None
     svc._tool_registry.execute.side_effect = RuntimeError("boom")
     delta = {
         "tool_calls": [
