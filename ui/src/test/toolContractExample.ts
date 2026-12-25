@@ -90,3 +90,10 @@ export function listContract() {
     },
   };
 }
+
+/** A pending run of the example tool as the server reports it; `undefined` drops a key. */
+export const exampleRun = (change: Record<string, unknown> = {}): Record<string, unknown> =>
+  JSON.parse(JSON.stringify({
+    run_id: "run-1", tool_id: "example_tool", status: "pending", progress_percent: 0,
+    input_digest: "d1", error: null, results: null, ...change,
+  }));
