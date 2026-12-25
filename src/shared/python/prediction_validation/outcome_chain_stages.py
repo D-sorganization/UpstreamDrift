@@ -182,12 +182,12 @@ def build_chain(case: GripDrivenCase, shaft: ShaftSettings) -> ShaftChain:
 def _require_settled_start(run: ShaftRun) -> None:
     """Refuse a run that starts from a static bend that was not found.
 
-    The simulation looks for the bend, and for the two bends that give its rate,
-    with a fixed-point iteration that stops without an error when it fails. That
-    happens for a soft shaft when the club already turns fast at the start of a
-    short lead-in. The acceleration of the first records cannot replace the
-    residual: a soft shaft from an exact bend accelerates as much as a stiffer
-    one from a wrong bend.
+    The simulation verifies every bend it hands back against its joint load
+    and raises when none verifies, and the residual it records is recomputed
+    from the returned bend. This check is the gate for records that arrive
+    without that verification. The acceleration of the first records cannot
+    replace the residual: a soft shaft from an exact bend accelerates as
+    much as a stiffer one from a wrong bend.
     """
     residual = run.static_bend_residual_rad
     if residual is None or not residual <= _MAX_START_BEND_RESIDUAL_RAD:

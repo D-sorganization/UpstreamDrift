@@ -170,14 +170,19 @@ def test_shaft_too_heavy_for_the_generic_tube_is_refused() -> None:
         )
 
 
-def test_unsettled_starting_bend_is_refused() -> None:
-    """A 0.06 s lead-in starts at 24 rad/s, where the start does not converge."""
+def test_hard_starting_bend_is_found_by_the_root_solve() -> None:
+    """A 0.06 s lead-in starts at 24 rad/s, past the fixed-point edge.
+
+    The root solve returns the verified bend, so the run is accepted and its
+    disclosed residual is recomputed from that bend.
+    """
     pytest.importorskip("mujoco")
     case = make_case()
     shaft = stages.ShaftSettings(1.0, 1.0, DRIVER.shaft_mass_kg)
     settings = dataclasses.replace(FAST, lead_in_s=0.06)
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        stages.run_shaft(case, stages.build_chain(case, shaft), 0.0, settings)
+    run = stages.run_shaft(case, stages.build_chain(case, shaft), 0.0, settings)
+    assert run.static_bend_residual_rad is not None
+    assert run.static_bend_residual_rad < 1e-9
 
 
 def _settle_gate(residual: float | None) -> None:

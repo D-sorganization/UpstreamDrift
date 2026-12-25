@@ -102,9 +102,9 @@ class ShaftRun:
     ``max_grip_deviation_m`` is the largest distance between the simulated
     club-body origin and its prescribed position over the run (``None`` when
     not recorded). The hands are prescribed, so anything but 0.0 is a defect.
-    ``static_bend_residual_rad`` is the largest final fixed-point step, rad,
-    over the quasi-static bends that set the start (``None`` when not
-    recorded); a converged start reports one below the caller's limit.
+    ``static_bend_residual_rad`` is the largest load mismatch, rad,
+    recomputed for the quasi-static bends that set the start (``None`` when
+    not recorded); a verified start reports one below the caller's limit.
     ``step_stability_number`` is the integration step times the fastest rate of
     the chain, linearised at the start (``None`` when not recorded). RK4 is
     unstable from about 2.6 to 2.9, depending on the kind of motion.
@@ -229,15 +229,16 @@ class _ChainSim:
     def quasi_static_with_residual(self, t: float) -> tuple[np.ndarray, float]:
         """Chain deflection at rest relative to the grip, with its residual.
 
-        The residual is the largest component of the last fixed-point step,
-        in rad: below ``_QUASI_STATIC_TOL`` the iteration converged, and a
-        start judged unconverged after ``_QUASI_STATIC_ITERATIONS`` steps
-        keeps the step it stopped at as the disclosed residual (#17197).
-        Every bend handed back is verified against the joint load first
-        (#17343): a step-based stopping criterion alone cannot certify
-        equilibrium, so an unverified iterate restarts the same equations
-        from the straight shaft with Powell's hybrid method, and a start
-        with no verifiable equilibrium raises rather than being integrated.
+        The residual is the largest load mismatch of the bend handed back,
+        in rad, recomputed from that bend's joint load: below
+        ``_QUASI_STATIC_TOL`` the bend is in equilibrium. Every bend is
+        verified before it is returned (#17343): a step-based stopping
+        criterion alone cannot certify equilibrium, so an unverified
+        iterate restarts the same equations from the straight shaft with
+        Powell's hybrid method, and a start with no verifiable equilibrium
+        raises rather than being integrated (#17197). Disclosing the last
+        fixed-point step instead would refuse starts whose returned bend
+        is exact but whose iteration budget was not met.
         """
         vc = np.zeros(self.nc)
 
@@ -252,25 +253,26 @@ class _ChainSim:
             return step
 
         qc = np.zeros(self.nc)
-        residual = math.inf
         settled = False
         for _ in range(_QUASI_STATIC_ITERATIONS):
             step = correction(qc)
             qc = qc + step
-            residual = float(np.max(np.abs(step))) if step.size else 0.0
-            if residual < _QUASI_STATIC_TOL:
+            if step.size and float(np.max(np.abs(step))) < _QUASI_STATIC_TOL:
                 settled = np.max(np.abs(correction(qc))) < _QUASI_STATIC_TOL
                 break
 
         if not settled:
             # Soft shafts can oscillate between iterates. Powell's hybrid
-            # method certifies the load of the bend it returns but says
-            # nothing about the fixed-point budget, so the stopped step
-            # stays disclosed and the start check can still refuse it.
+            # method solves the same load equations from the straight shaft
+            # and the bend it returns is verified below like any other.
             solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
-            if np.max(np.abs(correction(solution.x))) >= _QUASI_STATIC_TOL:
-                raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
             qc = np.asarray(solution.x)
+
+        # Recompute the disclosed residual from the bend being handed back,
+        # never from the last step of an abandoned iteration.
+        residual = float(np.max(np.abs(correction(qc)))) if qc.size else 0.0
+        if residual >= _QUASI_STATIC_TOL:
+            raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
 
         if self._tracking_start_residual:
             current = self.start_bend_residual_rad

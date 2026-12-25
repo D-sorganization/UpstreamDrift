@@ -172,24 +172,32 @@ def test_converged_start_is_accepted(
         (DRIVER, "Stiff", 2, 0.6, 0.15),
     ],
 )
-def test_start_that_did_not_converge_is_refused(
+def test_hard_start_found_by_the_root_solve_is_accepted(
     club: Any, flex: str, links: int, scale: float, lead_in_s: float
 ) -> None:
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        _run(
-            scale, club=club, flex=flex, lead_in_s=lead_in_s, chain_links=links, **FINE
-        )
+    """Past the fixed-point edge the root solve returns a verified bend.
+
+    The returned bend is exact, so the run is accepted and its disclosed
+    residual is the recomputed load mismatch of that bend, not the last step
+    of the abandoned iteration.
+    """
+    run, _ = _run(
+        scale, club=club, flex=flex, lead_in_s=lead_in_s, chain_links=links, **FINE
+    )
+    assert run.static_bend_residual_rad is not None
+    assert run.static_bend_residual_rad < 1e-9
 
 
 @pytest.mark.parametrize("iterations", [1, 3])
-def test_only_convergence_separates_a_refused_start(
+def test_cut_short_iteration_is_rescued_by_the_root_solve(
     iterations: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The accepted case is refused once its fixed-point iteration is cut short."""
+    """Cutting the fixed-point budget short does not refuse a verified bend."""
     _run()
     monkeypatch.setattr(simulation, "_QUASI_STATIC_ITERATIONS", iterations)
-    with pytest.raises(PredictionValidationError, match="not settled"):
-        _run()
+    run, _ = _run()
+    assert run.static_bend_residual_rad is not None
+    assert run.static_bend_residual_rad <= stages._MAX_START_BEND_RESIDUAL_RAD
 
 
 @pytest.mark.parametrize(
@@ -203,7 +211,7 @@ def test_converged_start_of_a_very_soft_shaft_equals_the_exact_bend(
     lead_in_s: float,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The second shaft is refused at a 0.25 s lead-in, where it does not converge."""
+    """Both shafts keep the outcomes of the bend followed from the slow end."""
     changes = {"flex": flex, "lead_in_s": lead_in_s, "chain_links": links, **FINE}
     outcomes = _delivery(_run(scale, **changes)[0])
     monkeypatch.setattr(simulation._ChainSim, "quasi_static_with_residual", _exact_bend)
@@ -227,7 +235,7 @@ def _hardest(stiffness: np.ndarray, lead_ins: np.ndarray) -> list[int]:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(("links", "not_found"), [(4, 0), (2, 1)])
+@pytest.mark.parametrize(("links", "not_found"), [(4, 0), (2, 0)])
 def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
     links: int, not_found: int
 ) -> None:
@@ -236,7 +244,8 @@ def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
     Each draw runs with its own stiffness, damping, impact offset and lead-in, as
     the plant runs it. A bend is harder to find for a softer shaft and a shorter
     lead-in, so only the hardest draws are run; when one is refused, the next
-    hardest take its place. With 2 links one draw of the 12000 is refused.
+    hardest take its place. The root solve verifies every bend, so no draw of
+    the 12000 is refused for an unfound start.
     """
     prior = declared_prior()
     draws = np.vstack(
@@ -408,9 +417,11 @@ def test_residual_limit_is_below_any_measurable_outcome_change(
 ) -> None:
     """A start just above the limit is within 0.001 deg of the converged one.
 
-    At 200 iterations this start stops at a residual of 1.1e-6 rad and is
-    refused. Angles move about 500 deg per radian of residual, so starts that
-    the limit accepts differ from converged ones by less than that.
+    At 200 iterations this start's last fixed-point step was 1.1e-6 rad; the
+    root solve still returns its verified bend, so the disclosed residual is
+    recomputed and small. Angles move about 500 deg per radian of residual,
+    so starts that the limit accepts differ from converged ones by less than
+    that. A record claiming a residual above the limit is still refused.
     """
     deliveries = []
     with monkeypatch.context() as patch:
@@ -421,8 +432,9 @@ def test_residual_limit_is_below_any_measurable_outcome_change(
             delivery = stages.delivery_at_impact(case, run, 0.0)
             deliveries.append((run, delivery.parameters))
     (cut, near), (full, settled) = deliveries
+    forged = dataclasses.replace(cut, static_bend_residual_rad=1.1e-6)
     with pytest.raises(PredictionValidationError, match="residual"):
-        stages._require_settled_start(cut)
+        stages._require_settled_start(forged)
     stages._require_settled_start(full)
     assert near.clubhead_speed_mps == pytest.approx(
         settled.clubhead_speed_mps, abs=1e-4

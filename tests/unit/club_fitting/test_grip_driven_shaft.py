@@ -228,14 +228,21 @@ def arc_sim(links: int) -> g._ChainSim:
     return g._ChainSim(g.chain_model(chain, FAST.integration_dt_s), motion)
 
 
-def test_start_residual_shows_an_iteration_cut_short(
+def test_start_residual_is_recomputed_for_the_returned_bend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A cut-short iteration rescued by the root solve reports the true residual.
+
+    The disclosed residual must describe the bend that is returned, recomputed
+    from its joint load, not the last step of the abandoned fixed-point
+    iteration: the root solve verifies that bend, so the start is settled even
+    though the iteration budget was not met.
+    """
     monkeypatch.setattr(g, "_QUASI_STATIC_ITERATIONS", 2)
     sim = moving_bend_sim()
     sim.run(T0_S, T0_S, 1e-4, 1)
     assert sim.start_bend_residual_rad is not None
-    assert sim.start_bend_residual_rad > 1e-6
+    assert sim.start_bend_residual_rad < g._QUASI_STATIC_TOL
 
 
 @pytest.mark.parametrize("offset_s", [-1e-3, 0.0, 1e-3])
