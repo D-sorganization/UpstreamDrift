@@ -173,16 +173,16 @@ def compute_stage_cameras(
     raw = bp[:2] - pel[:2] - float(np.dot(bp[:2] - pel[:2], t)) * t
     fr = _nxy(raw if np.linalg.norm(raw) >= 1e-4 else [t[1], -t[0]], "front")
     ht = max(1.6, float(hd[2]) + 0.14)
-    lk = np.array([*(0.5 * (pel[:2] + bp[:2])), 0.57 * ht])
-    dist = max(3.45, ht / (0.62 * 2.0 * math.tan(math.radians(22.5))))
-    at = 0.78 * thx + 0.22 * np.array([bp[0], bp[1], thx[2] - 0.12])
+    lk = np.array([*(0.5 * (pel[:2] + bp[:2])), 0.62 * ht])
+    dist = max(4.3, ht / (0.48 * 2.0 * math.tan(math.radians(22.5))))
+    at = 0.80 * thx + 0.20 * np.array([bp[0], bp[1], thx[2] + 0.02])
     hc = hd + [0.0, 0.0, 0.06]
     return {
         "face_on": _cam(lk, fr, -5, dist),
         "dtl": _cam(lk, -t + 0.18 * fr, -4, dist * 1.08),
         "head_threequarter": _cam(hc, fr + 0.65 * t, -4, 0.72),
         "head_profile": _cam(hc, t, -2, 0.72),
-        "attire_closeup": _cam(at, fr + 0.35 * t, -6, 1.55),
+        "attire_closeup": _cam(at, fr + 0.35 * t, -4, 2.05),
     }
 
 

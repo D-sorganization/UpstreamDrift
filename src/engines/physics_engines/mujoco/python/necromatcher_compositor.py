@@ -47,15 +47,15 @@ def _pill(d: Any, x: int, y: int, txt: str, bg: Any, f: _Font, h: int = 24) -> N
 
 def _hdr(d: Any, w: int, h: int, title: str, right: str = "") -> None:
     d.rectangle((0, 0, w, h), fill=_BAR)
-    ft = _font(19 if len(title) > 48 else 22, True)
-    max_t = w - 270 if right else w - 36
+    ft = _font(17 if len(title) > 46 else 21, True)
+    fr = _font(13, True)
+    rw = d.textbbox((0, 0), right, font=fr)[2] if right else 0
+    max_t = w - rw - 42 if right else w - 36
     shown = title
     while len(shown) > 12 and d.textbbox((18, 0), shown, font=ft)[2] > max_t:
         shown = shown[:-2].rstrip() + "…"
-    d.text((18, (h - 22) // 2), shown, _WHITE, ft)
+    d.text((18, (h - 20) // 2), shown, _WHITE, ft)
     if right:
-        fr = _font(13, True)
-        rw = d.textbbox((0, 0), right, font=fr)[2]
         d.text((w - rw - 18, (h - 14) // 2), right, _MUTED, fr)
 
 
@@ -78,7 +78,8 @@ def compose_dual_angle_frame(
     tier = str(hud.get("tier") or hud.get("evidence_tier") or "TIER --").upper()
     tc = (34, 139, 94) if ("1" in tier or tier == "A") else (180, 124, 28)
     tc = tc if ("1" in tier or "2" in tier or tier == "A") else (54, 96, 144)
-    _pill(d, CANVAS_W - 148, 13, tier, tc, fp, 26)
+    tw = int(d.textbbox((0, 0), tier, font=fp)[2]) + 22
+    _pill(d, CANVAS_W - tw - 18, 13, tier, tc, fp, 26)
     _pill(d, 14, HEADER_H + 12, "FACE-ON", (20, 30, 44), fp)
     _pill(d, VIEW_W + 14, HEADER_H + 12, "DOWN-THE-LINE", (20, 30, 44), fp)
     pidx = max(1, min(10, int(hud.get("phase") or 1)))
