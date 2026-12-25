@@ -195,6 +195,37 @@ TIGER_2000_975D_PROVENANCE: dict[str, Any] = {
         },
     ],
 }
+#: Era-authentic drivers (#16432); outside ``CLUBS`` so canonical specs stay untouched.
+HICKORY_PERSIMMON_1920S = replace(
+    DRIVER,
+    length_m=43.0 * INCH_TO_M,
+    head_mass_kg=0.205,
+    shaft_mass_kg=0.130,
+    grip_mass_kg=0.055,
+    shaft_radius_m=0.0085,
+    head_half_size_m=(0.044, 0.025, 0.036),
+    head_gyration_m=(0.030, 0.034, 0.034),
+)
+CLASSIC_PERSIMMON_STEEL = replace(
+    DRIVER,
+    length_m=43.5 * INCH_TO_M,
+    head_mass_kg=0.210,
+    shaft_mass_kg=x100_shaft_mass_kg(43.5 * INCH_TO_M, DRIVER.grip_length_m),
+    shaft_radius_m=0.0068,
+    head_half_size_m=(0.046, 0.026, 0.038),
+    head_gyration_m=(0.032, 0.036, 0.036),
+)
+MODERN_TOUR_DRIVER = replace(
+    DRIVER,
+    shaft_mass_kg=0.060,
+    head_half_size_m=(0.062, 0.033, 0.052),
+    head_gyration_m=(0.042, 0.047, 0.047),
+)
+ERA_CLUBS: dict[str, ClubSpec] = {
+    "hickory_persimmon_1920s": HICKORY_PERSIMMON_1920S,
+    "classic_persimmon_steel": CLASSIC_PERSIMMON_STEEL,
+    "modern_tour_driver": MODERN_TOUR_DRIVER,
+}
 # Shape hints per catalogue club type; masses and lengths come from the club
 # database so there is one source of club numbers in the repository.
 HEAD_SHAPES: dict[str, tuple[str, tuple[float, float, float]]] = {
