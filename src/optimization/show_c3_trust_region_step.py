@@ -37,6 +37,13 @@ def _scalar(value: object, name: str, *, allow_nonfinite: bool = False) -> float
     return out
 
 
+def _positive(value: object, name: str) -> float:
+    out = _scalar(value, name)
+    if out <= 0.0:
+        _fail(f"{name} must be > 0", value)
+    return out
+
+
 def _strict_int(value: object, name: str) -> int:
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, int):
         _fail(f"{name} must be a strict int", value)
@@ -167,6 +174,27 @@ class TrustRegionConfig:
             _fail("boundary_ratio must be in (0, 1]")
         if float(self.binding_tol_nm) < 0.0:
             _fail("binding_tol_nm must be >= 0")
+
+
+@dataclass(frozen=True, slots=True)
+class SplineTorqueBounds:
+    """Spline-torque box bounds and trust-region radius (N*m)."""
+
+    tau_min_nm: np.ndarray
+    tau_max_nm: np.ndarray
+    trust_radius_nm: float
+
+    def __post_init__(self) -> None:
+        lo = _array(self.tau_min_nm, "tau_min_nm")
+        hi = _array(self.tau_max_nm, "tau_max_nm")
+        if lo.size != hi.size:
+            _fail("tau_min_nm and tau_max_nm must have equal length")
+        if not np.all(lo < hi):
+            _fail("tau_min_nm must be strictly below tau_max_nm elementwise")
+        radius = _positive(self.trust_radius_nm, "trust_radius_nm")
+        object.__setattr__(self, "tau_min_nm", lo)
+        object.__setattr__(self, "tau_max_nm", hi)
+        object.__setattr__(self, "trust_radius_nm", radius)
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,13 +387,6 @@ def _config(value: object) -> TrustRegionConfig:
     return value
 
 
-def _positive(value: object, name: str) -> float:
-    out = _scalar(value, name)
-    if out <= 0.0:
-        _fail(f"{name} must be > 0", value)
-    return out
-
-
 def evaluate_trust_region_step(
     theta_curr_nm: object,
     current_obj: object,
@@ -373,23 +394,23 @@ def evaluate_trust_region_step(
     predicted_reduction: object,
     delta_theta_nm: object,
     *,
-    tau_min_nm: object,
-    tau_max_nm: object,
-    trust_radius_nm: object,
+    bounds: SplineTorqueBounds,
     config: TrustRegionConfig | None = None,
 ) -> StepAcceptanceResult:
     """Rho acceptance: expand/keep on success, reject-shrink with rollback otherwise."""
+    if not isinstance(bounds, SplineTorqueBounds):
+        _fail("bounds must be SplineTorqueBounds", bounds)
     cfg = _config(config)
     curr = _array(theta_curr_nm, "theta_curr_nm")
     curr_obj = _scalar(current_obj, "current_obj")
     cand_obj = _scalar(candidate_obj, "candidate_obj", allow_nonfinite=True)
     pred = _positive(predicted_reduction, "predicted_reduction")
-    radius = _positive(trust_radius_nm, "trust_radius_nm")
+    radius = bounds.trust_radius_nm
     cand, step_norm, binding = apply_spline_torque_perturbation(
         curr,
         delta_theta_nm,
-        tau_min_nm=tau_min_nm,
-        tau_max_nm=tau_max_nm,
+        tau_min_nm=bounds.tau_min_nm,
+        tau_max_nm=bounds.tau_max_nm,
         trust_radius_nm=radius,
         binding_tol_nm=cfg.binding_tol_nm,
     )
@@ -519,9 +540,11 @@ def _solve_reduced(
             actual_obj,
             pred_red,
             delta,
-            tau_min_nm=lo,
-            tau_max_nm=hi,
-            trust_radius_nm=radius,
+            bounds=SplineTorqueBounds(
+                tau_min_nm=lo,
+                tau_max_nm=hi,
+                trust_radius_nm=radius,
+            ),
             config=cfg,
         )
         iterations += 1

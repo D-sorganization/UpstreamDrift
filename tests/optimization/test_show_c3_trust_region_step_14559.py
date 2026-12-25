@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import ast
+import json
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from scripts.ci.check_architecture_budget import analyze_python_file
 from src.optimization.show_c3_trust_region_step import (
     DECOMPOSITION_CONTRACT_14497,
     ImpactMetrics,
     ImpactTargetSpec,
     ShowC3TrustRegionError,
+    SplineTorqueBounds,
     TrustRegionConfig,
     apply_spline_torque_perturbation,
     check_impact_tolerances,
@@ -62,15 +65,15 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
     lo = np.array([-5.0, -5.0], dtype=np.float64)
     hi = np.array([5.0, 5.0], dtype=np.float64)
     cfg = TrustRegionConfig(min_radius_nm=0.1, max_radius_nm=4.0)
+    bounds_1 = SplineTorqueBounds(tau_min_nm=lo, tau_max_nm=hi, trust_radius_nm=1.0)
+    bounds_flr = SplineTorqueBounds(tau_min_nm=lo, tau_max_nm=hi, trust_radius_nm=0.2)
     r_exp = evaluate_trust_region_step(
         curr,
         10.0,
         7.3,
         3.0,
         delta,
-        tau_min_nm=lo,
-        tau_max_nm=hi,
-        trust_radius_nm=1.0,
+        bounds=bounds_1,
         config=cfg,
     )
     _check(
@@ -91,9 +94,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
         8.5,
         3.0,
         delta,
-        tau_min_nm=lo,
-        tau_max_nm=hi,
-        trust_radius_nm=1.0,
+        bounds=bounds_1,
         config=cfg,
     )
     _check(r_keep.accepted and r_keep.decision == "ACCEPT_KEEP", "Expected keep")
@@ -107,9 +108,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
         9.7,
         3.0,
         delta,
-        tau_min_nm=lo,
-        tau_max_nm=hi,
-        trust_radius_nm=1.0,
+        bounds=bounds_1,
         config=cfg,
     )
     _check(not r_rej.accepted and r_rej.decision == "REJECT_SHRINK", "Expected reject")
@@ -127,9 +126,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
         float("nan"),
         3.0,
         delta,
-        tau_min_nm=lo,
-        tau_max_nm=hi,
-        trust_radius_nm=1.0,
+        bounds=bounds_1,
         config=cfg,
     )
     _check(
@@ -142,9 +139,7 @@ def test_ac02_rho_accept_expand_keep_reject_and_floor() -> None:
         10.5,
         1.0,
         delta,
-        tau_min_nm=lo,
-        tau_max_nm=hi,
-        trust_radius_nm=0.2,
+        bounds=bounds_flr,
         config=cfg,
     )
     _check(
@@ -317,3 +312,69 @@ def test_ac06_ast_purity_no_assert_no_print() -> None:
         not asserts and not prints,
         f"Found asserts={len(asserts)}, prints={len(prints)}",
     )
+
+
+def test_spline_torque_bounds_validation_and_type_gate() -> None:
+    lo = np.array([-2.0, -3.0], dtype=np.float64)
+    hi = np.array([2.0, 3.0], dtype=np.float64)
+    bounds = SplineTorqueBounds(tau_min_nm=lo, tau_max_nm=hi, trust_radius_nm=1.0)
+    _check(
+        not bounds.tau_min_nm.flags.writeable
+        and not bounds.tau_max_nm.flags.writeable
+        and bounds.trust_radius_nm == 1.0,
+        "SplineTorqueBounds must freeze arrays and preserve radius",
+    )
+    with pytest.raises(ShowC3TrustRegionError):
+        SplineTorqueBounds(tau_min_nm=hi, tau_max_nm=lo, trust_radius_nm=1.0)
+    with pytest.raises(ShowC3TrustRegionError):
+        SplineTorqueBounds(
+            tau_min_nm=lo,
+            tau_max_nm=np.array([1.0, 2.0, 3.0], dtype=np.float64),
+            trust_radius_nm=1.0,
+        )
+    for bad_radius in (0.0, -1.0, float("nan"), True):
+        with pytest.raises(ShowC3TrustRegionError):
+            SplineTorqueBounds(
+                tau_min_nm=lo,
+                tau_max_nm=hi,
+                trust_radius_nm=bad_radius,  # type: ignore[arg-type]
+            )
+    with pytest.raises(ShowC3TrustRegionError):
+        SplineTorqueBounds(
+            tau_min_nm=np.array([0.0, True], dtype=object),  # type: ignore[arg-type]
+            tau_max_nm=hi,
+            trust_radius_nm=1.0,
+        )
+    curr = np.zeros(2, dtype=np.float64)
+    delta = np.array([0.5, 0.5], dtype=np.float64)
+    with pytest.raises(ShowC3TrustRegionError):
+        evaluate_trust_region_step(
+            curr,
+            10.0,
+            8.0,
+            2.0,
+            delta,
+            bounds=object(),  # type: ignore[arg-type]
+        )
+
+
+def test_ac07_architecture_budget_zero_violations_and_no_waiver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg = json.loads(
+        (repo_root / "scripts/config/architecture_budget.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    src_path = repo_root / "src/optimization/show_c3_trust_region_step.py"
+    findings = analyze_python_file(
+        src_path,
+        max_function_lines=int(cfg["max_function_lines"]),
+        max_parameters=int(cfg["max_parameters"]),
+    )
+    _check(findings == [], f"Unexpected architecture budget findings: {findings}")
+    waivers = [
+        entry
+        for entry in cfg["exceptions"]
+        if entry.get("path") == "src/optimization/show_c3_trust_region_step.py"
+    ]
+    _check(waivers == [], f"Unexpected architecture budget waivers: {waivers}")

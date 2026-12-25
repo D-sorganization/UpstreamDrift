@@ -217,15 +217,6 @@
       "issue": 15029,
       "reason": "Issue #11767 (GCV-20): split_time_s is one explicit optional keyword added to the existing public computed-torque tracking API so the reference rates can be differentiated on each side of the ball impact. It is threaded through several callers (pipeline/dynamics.py, same_input/reference.py) as the same named keyword, so folding it into an options object is a wider call-site migration than this acceptance change; track that consolidation before this exception expires (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/optimization/show_c3_trust_region_step.py",
-      "symbol": "evaluate_trust_region_step",
-      "rule": "parameters",
-      "owner": "@D-sorganization/core-maintainers",
-      "issue": 14559,
-      "reason": "Issue #14559: spec-prescribed public signature (theta, current/candidate objective, predicted reduction, delta, tau bounds, trust radius, config) cannot fold into an options object without breaking the AC-02 call contract (9 > 8 budget).",
-      "expires_on": "2027-06-30"
     }
   ]
 }
