@@ -414,10 +414,110 @@ _PROCESS_CALCULATOR_TESTS = (
     "tests/unit/sidekick/test_ui_modules_importable.py",
     "tests/unit/sidekick/test_wgs_reactor_calculator.py",
 )
+# GUI test modules that import the real Qt stack at module-import time (issue
+# #17354). The scheduled Heavy Integration lanes install neither the ``gui``
+# nor the ``gui-tools`` extra, so each scheduled run aborted with
+# "Interrupted: 67 errors during collection" (pytest exit code 2; latest
+# failing run 50568960667). Gate names stay dotted on purpose: while the
+# root-conftest MagicMock stub is installed ``find_spec`` refuses dotted
+# children (the stub has no ``__path__``), and after
+# tests/unit/launcher/chat_history/conftest.py pops the stub the parent is
+# absent outright — either way the rule fires, while a real PyQt6 / pytest-qt
+# install resolves every gate (#8006).
+_GUI_TESTS_NEEDING_PYQT6_QTTEST = (
+    "tests/engines/golf_suite_launcher/test_gui_e2e_15522.py",
+    "tests/engines/myosuite_gui/test_gui_e2e_15522.py",
+    "tests/engines/pinocchio_golf_gui/test_gui_e2e_15522.py",
+    "tests/launchers/exercise_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/golf_suite_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/swing_objective_e2e/test_gui_e2e_15522.py",
+    "tests/launchers/test_startup_session.py",
+    "tests/tools/anatomical_event_table/test_gui_e2e_15522.py",
+    "tests/tools/ball_flight_gui/test_gui_e2e_15522.py",
+    "tests/tools/bunker_shot_gui/test_gui_e2e_15522.py",
+    "tests/tools/capture_rig/test_camera_setup_actions.py",
+    "tests/tools/capture_rig/test_camera_setup_dialog.py",
+    "tests/tools/capture_rig/test_coaching_dialog.py",
+    "tests/tools/capture_rig/test_gui_e2e_15522.py",
+    "tests/tools/capture_rig/test_guided_capture_acceptance.py",
+    "tests/tools/capture_rig/test_reference_library_dialog.py",
+    "tests/tools/capture_rig/test_wizard_actions.py",
+    "tests/tools/grip_wrench_plots/test_gui_e2e_15522.py",
+    "tests/tools/ground_reaction_plots/test_gui_e2e_15522.py",
+    "tests/tools/impact_parameters_panel/test_gui_e2e_15522.py",
+    "tests/tools/model_explorer/test_gui_e2e_15522.py",
+    "tests/tools/motion_matching/test_motion_matching_gui_e2e_15522.py",
+    "tests/tools/pose_subscriber_demo/test_pose_subscriber_gui_e2e_15522.py",
+    "tests/tools/putting_analytics_gui/test_gui_e2e_15522.py",
+    "tests/tools/shadow_tracker/test_shadow_tracker_qtest_e2e.py",
+    "tests/tools/shot_pattern_analysis/test_gui_e2e_15522.py",
+    "tests/tools/swing_flight_pipeline/test_gui_e2e_15522.py",
+    "tests/ui/engines/opensim/test_opensim_gui_e2e_15522.py",
+    "tests/ui/explorer/test_best_match_feature_row.py",
+    "tests/ui/tools/launch_monitor/test_launch_monitor_gui_e2e_15522.py",
+)
+_GUI_TESTS_NEEDING_PYQT6_QTSVG = (
+    "tests/heavy_integration/test_phase1_security_integration.py",
+    "tests/integration/test_phase1_security_integration.py",
+    "tests/launchers/test_golf_launcher.py",
+    "tests/launchers/test_golf_launcher_startup_timeout.py",
+    "tests/launchers/test_launcher_dialogs.py",
+    "tests/launchers/test_launcher_orchestrator.py",
+    "tests/launchers/test_matlab_suite_dialog.py",
+    "tests/launchers/test_settings_dialog.py",
+    "tests/launchers/test_settings_dialog_decomposition.py",
+    "tests/launchers/test_workspace_tabs.py",
+)
+_GUI_TESTS_NEEDING_PYQT6_CORE = (
+    "tests/unit/launcher/test_custom_title_bar_drag.py",
+    "tests/unit/launcher/test_layout_hierarchy.py",
+    "tests/unit/launcher/test_sidebar_icons.py",
+    "tests/unit/launcher/test_sidekick_not_floating.py",
+    "tests/unit/launcher/test_sidekick_startup_coordination.py",
+    "tests/unit/launcher/test_sidekick_tab_dispatch.py",
+    "tests/unit/launchers/test_animated_components.py",
+    "tests/unit/launchers/test_custom_title_bar.py",
+    "tests/unit/launchers/test_dbc_dry_contracts.py",
+    "tests/unit/launchers/test_engine_status_reset_12962.py",
+    "tests/unit/launchers/test_frameless_window.py",
+    "tests/unit/launchers/test_launcher_robustness_12886.py",
+    "tests/unit/launchers/test_launcher_sidebar_resizing.py",
+    "tests/unit/launchers/test_model_card_skeleton.py",
+    "tests/unit/pendulum_simulator/test_responsive.py",
+    "tests/unit/plot_style/widgets/test_color_picker.py",
+    "tests/unit/plot_style/widgets/test_colormap_picker.py",
+    "tests/unit/plot_style/widgets/test_data_channel_editor.py",
+    "tests/unit/plot_style/widgets/test_marker_style_picker.py",
+    "tests/unit/shared_python/test_advanced_analysis_features.py",
+    "tests/unit/shared_python/test_dashboard_advanced_analysis.py",
+    "tests/unit/shared_python/test_launcher_integration.py",
+    "tests/unit/sidekick/test_ui_modules_importable.py",
+    "tests/unit/sidekick/test_unit_preferences_manager.py",
+)
+_GUI_TESTS_NEEDING_PYTESTQT = (
+    "tests/tools/capture_rig/test_simple_panel.py",
+    "tests/tools/capture_rig/test_simple_steps.py",
+)
 _OPTIONAL_COLLECTION_RULES = (
     OptionalCollectionRule(
         path_suffixes=_PROCESS_CALCULATOR_TESTS,
         modules=(_PROCESS_CALCULATOR_ANCHOR,),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTTEST,
+        modules=("PyQt6.QtTest",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_QTSVG,
+        modules=("PyQt6.QtSvg",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYQT6_CORE,
+        modules=("PyQt6.QtCore",),
+    ),
+    OptionalCollectionRule(
+        path_suffixes=_GUI_TESTS_NEEDING_PYTESTQT,
+        modules=("pytestqt.qtbot",),
     ),
     OptionalCollectionRule(
         path_suffixes=(
@@ -532,14 +632,22 @@ def _rule_missing_requirements(
 
 
 def _should_ignore_optional_collection_path(path: object) -> bool:
-    """Return True if the path matches a rule whose optional requirements are missing."""
+    """Return True if any rule matching the path has missing optional requirements.
+
+    A path can be guarded by several rules (for example the sidekick UI module
+    is guarded both by the process-calculator rule and the #17354 real-Qt
+    rule). Returning on the first path match would make every later rule dead
+    configuration, so the scan continues until a rule with missing
+    requirements is found.
+    """
     path_text = _normalized_collection_path(path)
     for rule in _OPTIONAL_COLLECTION_RULES:
         if any(
             _matches_collection_suffix(path_text, suffix)
             for suffix in rule.path_suffixes
         ):
-            return _rule_requirement_missing(rule)
+            if _rule_requirement_missing(rule):
+                return True
     return False
 
 
@@ -559,7 +667,7 @@ def _warn_optional_collection_skip(path: object) -> None:
         missing_modules, missing_symbols = _rule_missing_requirements(rule)
         missing_parts = [*missing_modules, *missing_symbols]
         if not missing_parts:
-            return
+            continue
 
         warnings.warn(
             pytest.PytestWarning(
