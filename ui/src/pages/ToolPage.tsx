@@ -71,8 +71,12 @@ function FieldControl({ field, id, describedBy }: ControlProps) {
   switch (control) {
     case "select":
       return (
-        <Select {...common} defaultValue={initial ?? ""}>
-          <option value="">Select…</option>
+        <Select
+          {...common}
+          multiple={field.multiple}
+          defaultValue={field.multiple ? [defaultValue ?? []].flat().map(String) : (initial ?? "")}
+        >
+          {!field.multiple && <option value="">Select…</option>}
           {field.options.map((option) => (
             <option key={String(option)} value={String(option)}>
               {String(option)}
