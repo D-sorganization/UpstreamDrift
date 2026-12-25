@@ -82,6 +82,9 @@ def test_denylist_is_well_formed() -> None:
         ("a/Capture.info", True),
         ("a/PlayerInfo.bin", True),
         ("a/Vendor Capture Files/notes.txt", True),
+        ("a/swing.rw3", True),
+        ("a/SWING.RW3", True),
+        ("a/rw3_adapter.py", False),
         ("data/C3D_TA_Driver.c3d", False),
         ("a/Mocap C3D Files/CaptureExport Tour average.c3d", False),
         ("a/model.info.json", False),
@@ -90,6 +93,20 @@ def test_denylist_is_well_formed() -> None:
 )
 def test_private_path_pattern(path: str, private: bool) -> None:
     assert bool(_PRIVATE_PATH_PATTERN.search(path)) is private
+
+
+@pytest.mark.parametrize("name", ["swing.rw3", "SWING.RW3", "a/b/Swing.Rw3"])
+def test_rw3_captures_are_gitignored(name: str) -> None:
+    git = shutil.which("git")
+    if git is None or not (_REPO_ROOT / ".git").exists():
+        pytest.skip("git checkout not available")
+    result = subprocess.run(  # nosec B603 - fixed argv, no shell
+        [git, "check-ignore", "--no-index", "--quiet", name],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"{name} is not covered by .gitignore"
 
 
 def test_no_tracked_native_capture_files() -> None:
