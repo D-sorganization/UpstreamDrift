@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from .core import PATTERN_NAMES
+from .matched_formatting import require_finite
 
 SUMMARY_HEADERS: tuple[str, ...] = (
     "Pattern",
@@ -42,14 +43,7 @@ def _finite_real(value: Any, field: str) -> float:
         raise TypeError(f"{field} must be a real number, not bool")
     if not isinstance(value, (int, float)):
         raise TypeError(f"{field} must be a real number, got {type(value).__name__}")
-    try:
-        finite = math.isfinite(value)
-    except OverflowError:
-        raise ValueError(
-            f"{field} must be finite and float-representable, got an oversized integer"
-        ) from None
-    if not finite:
-        raise ValueError(f"{field} must be finite, got {value!r}")
+    require_finite(value, field)
     return float(value)
 
 

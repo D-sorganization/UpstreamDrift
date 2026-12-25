@@ -387,6 +387,7 @@ class MainWidget(QtWidgets.QWidget):
         )
 
     def run_analysis(self) -> None:
+        """Start the analysis for the current inputs in the output folder."""
         output_text = self.output_edit.text().strip()
         if not output_text:
             self.status_label.setText("Choose an output folder first.")
@@ -571,6 +572,7 @@ class MainWidget(QtWidgets.QWidget):
             self.deleteLater()
 
     def resizeEvent(self, event: QtGui.QResizeEvent | None) -> None:
+        """Rescale figure previews to the new widget size."""
         super().resizeEvent(event)
         self._scale_previews()
 
@@ -578,6 +580,7 @@ class MainWidget(QtWidgets.QWidget):
         scale_previews(self.figure_labels.values())
 
     def is_dirty(self) -> bool:
+        """Report that the widget holds no unsaved state."""
         return False
 
 
