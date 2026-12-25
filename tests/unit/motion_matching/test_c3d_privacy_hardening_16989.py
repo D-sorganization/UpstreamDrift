@@ -349,6 +349,26 @@ def test_marker_label_naming_a_raw_capture_file_is_refused(label: str) -> None:
         mod._clean_marker(label)
 
 
+@pytest.mark.parametrize("slot", (0, 15))
+@pytest.mark.parametrize("delta", (5e-10, -9e-10))
+def test_partition_verifier_checks_each_end_slot_alone(slot: int, delta: float) -> None:
+    """Each end slot (0 and 15) must be checked individually against exact mass."""
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    forged = list(base.segment_masses_kg)
+    forged[slot] += delta
+    with pytest.raises(mod.C3DMetadataContractError, match=rf"\[{slot}\]"):
+        replace(base, segment_masses_kg=tuple(forged))
+
+
+@pytest.mark.parametrize("count", (0, 1, 15, 17))
+def test_named_partition_rejects_a_wrong_slot_count(count: int) -> None:
+    """A 16-segment named partition must reject wrong slot counts at both ends."""
+    base = mod.normalize_anthropometry(1.82, 82.5, "capture-A")
+    segments = (*base.segment_masses_kg, 1e-12)[:count]
+    with pytest.raises(mod.C3DMetadataContractError, match="declares 16 segments"):
+        replace(base, segment_masses_kg=segments)
+
+
 def test_privacy_test_modules_carry_no_bare_asserts() -> None:
     """#16989 item 9 residual: bare asserts vanish under ``python -O``.
 
