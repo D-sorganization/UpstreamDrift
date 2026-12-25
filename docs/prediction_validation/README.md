@@ -561,8 +561,14 @@ receipt: with the declared prior, a Ladies driver shaft at stiffness scale 0.8 a
 this happened in 1 of 12 studies of 1000 draws, and in none with 4 links. In the second,
 the integration step is too long for the shaft: a run with 4 links at 0.556 ms ends with
 145 m of carry instead of 185 m. Use a shorter `integration_dt_s` or fewer `chain_links`;
-the default step suits up to 4 links. In the third, the nominal step is above 1 ms, which
-is too coarse with any number of links.
+the default step suits up to 4 links. A receipt needs a margin below the limit of a single
+run, because the prior's draws of damping and stiffness raise the stability number to 1.9
+times its nominal value in 1000 draws: with 4 links and a Stiff driver shaft the nominal
+step must stay below about 0.26 ms, where a single run allows 0.49 ms. In the third, the
+nominal step is above 1 ms, which is too coarse with any number of links. This ceiling is
+on the nominal step only. A sampled lead-in stretches the step by at most half a record
+spacing over the lead-in: 0.04 percent at the default settings, but 1.25 ms from a nominal
+1 ms with one record every 350 steps.
 
 At the default settings (0.1 ms, 4 links) halving the step moves no outcome by more than
 2e-7 of its change from stiffness scale 1.0 to 0.8 (driver, Stiff and Ladies, both scales,

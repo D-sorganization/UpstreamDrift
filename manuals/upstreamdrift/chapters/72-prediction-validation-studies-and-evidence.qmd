@@ -159,12 +159,18 @@ at that bend's rate (#17197). The plant refuses three cases
 
 - *A start whose static bend was not found.* The search is an iteration that can fail
   without an error when a soft shaft meets a short lead-in. The plant accepts a
-  residual of at most $10^{-6}$ rad, where no outcome differs from a start at the exact
-  bend by more than a hundredth of the change from stiffness scale 1.0 to 0.8.
+  residual of at most $10^{-6}$ rad. Against a start at the exact bend, eight of the
+  ten outcomes then differ by at most 0.005 of their change from stiffness scale 1.0
+  to 0.8 (57 starts at $9 \times 10^{-7}$ rad, 1 to 4 links). Ball speed and carry
+  hardly change with stiffness for some shafts; there the share reaches 0.1 and 1.7,
+  and the sizes looked up are 0.0001 m/s and 0.0005 m.
 - *An integration step too long for the shaft.* The step times the fastest rate of the
   linearised chain must be at most 2.5; the integrator becomes unstable between 2.6
   and 2.9. With 4 links this is a step of about 0.49 ms for a driver with a Stiff
   shaft; with 6 links it is about 0.05 ms, so the default step of 0.1 ms is refused.
+  A receipt needs a margin below this: the prior's draws of damping and stiffness
+  raise the number to 1.9 times its nominal value in 1000 draws, so with 4 links the
+  nominal step must stay below about 0.26 ms.
 - *A nominal step above 1 ms.* With 1 to 3 links such a step is stable, but it can shift
   an outcome by more than the shaft change.
 

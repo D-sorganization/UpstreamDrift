@@ -56,7 +56,13 @@ FINE = {"integration_dt_s": 2.5e-4, "record_every": 2}
 
 
 def _run(
-    scale: float = 1.0, *, club: Any = DRIVER, flex: str = "Stiff", **changes: Any
+    scale: float = 1.0,
+    *,
+    club: Any = DRIVER,
+    flex: str = "Stiff",
+    damping: float = 1.0,
+    impact_time_s: float = 0.0,
+    **changes: Any,
 ) -> tuple[Any, Any]:
     """Return the checked run and its chain with ``changes`` to the settings."""
     pytest.importorskip("mujoco")
@@ -69,9 +75,9 @@ def _run(
             settings, lead_in_s=0.25, integration_dt_s=2.5e-4, record_every=2
         ),
     )
-    shaft = stages.ShaftSettings(scale, 1.0, club.shaft_mass_kg)
+    shaft = stages.ShaftSettings(scale, damping, club.shaft_mass_kg)
     chain = stages.build_chain(case, shaft)
-    return stages.run_shaft(case, chain, 0.0, settings), chain
+    return stages.run_shaft(case, chain, impact_time_s, settings), chain
 
 
 def _exact_bend(self: Any, t: float) -> tuple[np.ndarray, float]:
@@ -205,6 +211,11 @@ def test_converged_start_of_a_very_soft_shaft_equals_the_exact_bend(
     assert outcomes == pytest.approx(exact, rel=1e-8)
 
 
+#: Step of the study runs. The prior's draws of damping raise the stability number
+#: to 1.9 times its nominal value, which 0.5 ms with 4 links does not allow.
+STUDY_STEP_S = 2.5e-4
+
+
 def _hardest(stiffness: np.ndarray, lead_ins: np.ndarray) -> list[int]:
     """Return the draws for which no other is both softer and shorter in lead-in."""
     hardest, shortest = [], math.inf
@@ -222,9 +233,10 @@ def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
 ) -> None:
     """12 studies of 1000 draws from the declared prior at stiffness scale 0.8.
 
-    A bend is harder to find for a softer shaft and a shorter lead-in, so only the
-    hardest draws are run; when one is refused, the next hardest take its place.
-    With 2 links one draw of the 12000 stops at a residual of 3e-5 rad.
+    Each draw runs with its own stiffness, damping, impact offset and lead-in, as
+    the plant runs it. A bend is harder to find for a softer shaft and a shorter
+    lead-in, so only the hardest draws are run; when one is refused, the next
+    hardest take its place. With 2 links one draw of the 12000 is refused.
     """
     prior = declared_prior()
     draws = np.vstack(
@@ -232,16 +244,25 @@ def test_softer_ladies_study_refuses_only_starts_that_were_not_found(
     )
     settings = dataclasses.replace(load_settings(), chain_links=links)
     stiffness = 0.8 * draws[:, prior.names.index("stiffness_calibration_factor")]
+    dampings = draws[:, prior.names.index("damping_scale")]
+    offsets = draws[:, prior.names.index("impact_time_offset_s")]
     scores = draws[:, prior.names.index("lead_in_score")]
     lead_ins = np.array([_with_lead_in(settings, x).lead_in_s for x in scores])
     accepted: set[int] = set()
     refused: list[int] = []
     while pending := [i for i in _hardest(stiffness, lead_ins) if i not in accepted]:
         for index in pending:
-            step = lead_ins[index] / round(lead_ins[index] / 5e-4)
+            step = lead_ins[index] / round(lead_ins[index] / STUDY_STEP_S)
             changes = {"lead_in_s": lead_ins[index], "integration_dt_s": step}
+            draw = {"damping": dampings[index], "impact_time_s": offsets[index]}
             try:
-                _run(stiffness[index], flex="Ladies", chain_links=links, **changes)
+                _run(
+                    stiffness[index],
+                    flex="Ladies",
+                    chain_links=links,
+                    **draw,
+                    **changes,
+                )
                 accepted.add(index)
             except PredictionValidationError as error:
                 assert "static bend was not found" in str(error)

@@ -69,6 +69,10 @@ RAD_S_PER_RPM: Final = 2.0 * math.pi / 60.0
 #: convergence: driver and 7-iron, Ladies to X-Stiff, 2 and 4 links (driver also 1),
 #: scales 0.5 to 1.0. As a share of the change from stiffness scale 1.0 to 0.8 in the
 #: same outcome, the largest difference is 0.009 at 1e-6, 0.08 at 1e-5 and 5 at 1e-3.
+#: A second scan of 57 starts at 9e-7 (1 to 4 links) found at most 0.005 for eight of
+#: the ten outcomes. Ball speed and carry reach 0.1 and 1.7 where their own change is
+#: near zero; the sizes looked up there are 0.0001 m/s and 0.0005 m. The bend itself
+#: is off by up to half the residual.
 _MAX_START_BEND_RESIDUAL_RAD: Final = 1e-6
 #: Largest accepted integration step times the fastest rate of the chain. RK4 loses
 #: stability between 2.62 and 2.95, depending on how the motion decays. Measured
@@ -213,9 +217,13 @@ def _require_stable_step(run: ShaftRun) -> None:
 def require_allowed_step(settings: FittingSettings) -> None:
     """Refuse nominal settings whose integration step is too coarse.
 
-    The case checks its nominal step here, not the step of each sampled lead-in:
-    the sampling stretches the step a little so that impact stays a record, and
-    that must not refuse single draws of an allowed case.
+    The case checks its nominal step here, not the step of each sampled lead-in.
+    Sampling stretches the step so that impact stays a record, by at most half a
+    record spacing over the lead-in, and that must not refuse single draws of an
+    allowed case. The stretch is 0.04 percent at the default settings. With records
+    hundreds of steps apart it is large: 1.25 ms from a nominal 1 ms at one record
+    every 350 steps. The stability check sees the stretched step; this ceiling
+    does not.
     """
     step = settings.integration_dt_s
     if not step <= _MAX_INTEGRATION_STEP_S:
