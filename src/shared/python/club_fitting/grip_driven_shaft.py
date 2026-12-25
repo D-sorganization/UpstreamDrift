@@ -21,6 +21,7 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.optimize import root
 from scipy.spatial.transform import Rotation
 
 from src.shared.python.club_fitting.grip_motion import (
@@ -202,14 +203,35 @@ class _ChainSim:
         return np.linalg.solve(self.M[6:, 6:], f[6:] - self.M[6:, :6] @ a_root)
 
     def quasi_static(self, t: float) -> np.ndarray:
-        """Chain deflection at rest relative to the grip (zero chain accel)."""
-        qc, vc = np.zeros(self.nc), np.zeros(self.nc)
+        """Balance the chain load at zero relative velocity or refuse the start."""
+        vc = np.zeros(self.nc)
+
+        def correction(q: np.ndarray) -> np.ndarray:
+            """Net joint torque divided by stiffness, in radians."""
+            if not np.all(np.isfinite(q)):
+                raise FloatingPointError(f"nonfinite static bend at t={t:.6f} s")
+            acceleration = self.accel(t, q, vc)  # refreshes M for this trial pose
+            step = (self.M[6:, 6:] @ acceleration) / self.stiff
+            if not np.all(np.isfinite(step)):
+                raise FloatingPointError(f"nonfinite static bend load at t={t:.6f} s")
+            return step
+
+        qc = np.zeros(self.nc)
         for _ in range(_QUASI_STATIC_ITERATIONS):
-            step = (self.M[6:, 6:] @ self.accel(t, qc, vc)) / self.stiff
+            step = correction(qc)
             qc = qc + step
             if np.max(np.abs(step)) < _QUASI_STATIC_TOL:
+                if np.max(np.abs(correction(qc))) < _QUASI_STATIC_TOL:
+                    return qc
                 break
-        return qc
+
+        # Soft shafts can oscillate between iterates. Restart from the straight
+        # shaft and solve the same equilibrium equations with Powell's hybrid
+        # method. Its step-based stopping criterion alone cannot certify load.
+        solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
+        if np.max(np.abs(correction(solution.x))) >= _QUASI_STATIC_TOL:
+            raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
+        return np.asarray(solution.x)
 
     def static_bend_rate(self, t: float) -> np.ndarray:
         """Rate of the quasi-static bend at ``t``, by central difference (#17197).
@@ -339,6 +361,8 @@ def simulate_grip_driven_shaft(
     Raises:
         ValueError: the track does not cover the lead-in, a non-finite
             impact time, or a target direction that is not horizontal.
+        FloatingPointError: the initial bend or either bend used for its rate
+            cannot be verified, or the chain diverges during integration.
     """
     cfg = settings or load_settings()
     if not math.isfinite(impact_time_s):

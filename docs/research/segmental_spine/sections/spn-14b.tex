@@ -62,9 +62,15 @@ and receipts that are not \texttt{pass} are listed and never compared.
 A forged record cannot upgrade itself: \texttt{render\_markdown} and
 \texttt{write\_table\_csv} refuse any table whose scientific status is not
 \texttt{unqualified} or whose acceptance flag is not exactly \texttt{False},
-\texttt{verify\_comparison\_table} also recomputes the note, the regime
+\texttt{verify\_comparison\_table} also recomputes the note, rejects
+\texttt{bool}/\texttt{numpy.bool\_} or non-numeric row fields, non-\texttt{TableRow}
+or non-\texttt{tuple} row containers, and non-\texttt{bool} acceptance flags
+(such as \texttt{0}), \texttt{build\_comparison\_table} refuses
+\texttt{numpy.bool\_} peaks and ratios, the regime
 verifier requires exact \texttt{int} counts and first-entry indexes (a
 \texttt{bool} or \texttt{float} equal to the recomputed value does not pass),
+\texttt{validate\_same\_swing\_arm\_cohort} refuses asset receipts carrying the
+empty-file SHA-256 (\texttt{OWNER\_ASSETS\_UNVERIFIED}),
 and \texttt{ComparisonArm} rejects a non-string reason or a non-\texttt{Path}
 receipt path instead of leaking an attribute error. No new numeric claim is
 made; every verdict stays \texttt{unqualified}.

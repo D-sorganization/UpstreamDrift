@@ -58,6 +58,10 @@ def _chat_service_from(holder: Any) -> Any:
 
 
 _INTERNAL_ERROR_DETAIL = "Internal server error"
+_ATTACHMENTS_REFUSED_DETAIL = (
+    "Attachments are not supported by this chat yet. "
+    "The message was not sent; send it again without attachments."
+)
 
 # ── Chat-context injection helpers ───────────────────────────────────
 
@@ -149,6 +153,21 @@ def _maybe_inject_chat_context(session: Any) -> str | None:
     return section_text
 
 
+def _message_context(message: dict[str, Any]) -> Any:
+    """Return the message's app context, refusing attachments.
+
+    The chat service has no attachment input, so accepting the message would
+    drop the files without telling the user (#17307). The protocol loop turns
+    the ``ValueError`` into an ``error`` frame and does not add the message.
+
+    Raises:
+        ValueError: If *message* carries attachments.
+    """
+    if message.get("attachments"):
+        raise ValueError(_ATTACHMENTS_REFUSED_DETAIL)
+    return message.get("engine_context") or message.get("app_context")
+
+
 @router.websocket("/ws/chat/{session_id}")
 async def chat_stream(websocket: WebSocket, session_id: str = "new") -> None:
     """Stream AI chat over WebSocket.
@@ -164,11 +183,15 @@ async def chat_stream(websocket: WebSocket, session_id: str = "new") -> None:
         Server -> Client:
             {"type": "session_info", "session_id": "..."}
             {"type": "chunk", "content": "..."}
+            {"type": "tool_call_started", "tool": "..."}
+            {"type": "tool_call_result"|"tool_error", "tool": "...", "detail": "..."}
             {"type": "complete", "session_id": "..."}
             {"type": "history", "messages": [...]}
             {"type": "model_list", "models": [...], "refreshed_at": "..."}
             {"type": "index_status", "state": "running"|"complete"|"error", ...}
             {"type": "error", "detail": "..."}
+
+        A send with a non-empty "attachments" list is refused with an error.
     """
     await run_chat_websocket_protocol(
         websocket,
@@ -176,6 +199,7 @@ async def chat_stream(websocket: WebSocket, session_id: str = "new") -> None:
         authorize_fn=_authorize_chat_websocket,
         chat_service_getter=_chat_service_from,
         before_send=_maybe_inject_chat_context,
+        message_context_getter=_message_context,
         action_handlers={
             "refresh_models": _handle_refresh_models,
             "index_codebase": _handle_index_codebase,

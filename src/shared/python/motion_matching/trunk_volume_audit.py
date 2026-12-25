@@ -15,7 +15,7 @@ and no mass is derived from a volume. Reference: design manual chapter
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import combinations
 from types import MappingProxyType
@@ -25,7 +25,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .full_body_v2 import neutral_body_poses
-from .trunk_mass_audit import ANATOMICAL_SOLIDS, _finite_real, _validate_clavicles
+from .trunk_mass_audit import (
+    ANATOMICAL_SOLIDS,
+    _finite_real,
+    _validate_clavicles,
+    anatomical_solid_key,
+)
 from .visual_skeleton import Capsule, Shape, VisualSkeleton, derive_visual_skeleton
 
 Array = NDArray[np.float64]
@@ -34,8 +39,10 @@ Array = NDArray[np.float64]
 DEFAULT_GRID_SPACING_M = 0.004
 #: Setting: largest gridded-against-analytic volume error of any single body.
 MAX_QUADRATURE_RELATIVE_ERROR = 0.01
-#: Setting: largest number of cells, which bounds memory for a tiny spacing.
+#: Setting: largest number of cells, which bounds total quadrature work.
 MAX_GRID_CELLS = 20_000_000
+#: Setting: bound temporary point and membership arrays independently of spacing.
+MAX_BATCH_CELLS = 65_536
 
 
 @dataclass(frozen=True)
@@ -152,7 +159,7 @@ def _primitives(document: Mapping[str, Any]) -> dict[str, _Primitive]:
             if leaf not in counts:
                 continue
             counts[leaf] += 1
-            key = f"{body['name'].rsplit('/', 1)[-1]}/{leaf}"
+            key = anatomical_solid_key(body.get("name"), name)
             found[key] = _primitive(name, body["name"], skeleton, poses[body["name"]])
     if counts != dict(ANATOMICAL_SOLIDS) or len(found) != sum(counts.values()):
         raise ValueError(
@@ -161,8 +168,10 @@ def _primitives(document: Mapping[str, Any]) -> dict[str, _Primitive]:
     return found
 
 
-def _cell_centres(primitives: Mapping[str, _Primitive], spacing: float) -> Array:
-    """Centres of the cubic cells that cover every primitive."""
+def _cell_batches(
+    primitives: Mapping[str, _Primitive], spacing: float
+) -> Iterator[Array]:
+    """Yield the original ij-indexed midpoint grid in bounded, contiguous batches."""
     lower = np.min([p.lower_m for p in primitives.values()], axis=0)
     upper = np.max([p.upper_m for p in primitives.values()], axis=0)
     counts = np.ceil((upper - lower) / spacing)
@@ -170,11 +179,12 @@ def _cell_centres(primitives: Mapping[str, _Primitive], spacing: float) -> Array
         raise ValueError(
             f"grid_spacing_m={spacing!r} needs more than {MAX_GRID_CELLS} cells"
         )
-    axes = [
-        lo + spacing * (np.arange(int(n)) + 0.5)
-        for lo, n in zip(lower, counts, strict=True)
-    ]
-    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    shape = tuple(int(n) for n in counts)
+    total = math.prod(shape)
+    for start in range(0, total, MAX_BATCH_CELLS):
+        indices = np.arange(start, min(start + MAX_BATCH_CELLS, total))
+        offsets = np.column_stack(np.unravel_index(indices, shape))
+        yield lower + spacing * (offsets + 0.5)
 
 
 def audit_trunk_girdle_volume(
@@ -197,14 +207,20 @@ def audit_trunk_girdle_volume(
     if spacing <= 0.0:
         raise ValueError(f"grid_spacing_m must be > 0, got {spacing!r}")
     primitives = _primitives(document)
-    points = _cell_centres(primitives, spacing)
-    inside = {name: p.contains(points) for name, p in primitives.items()}
+    counts = dict.fromkeys(primitives, 0)
+    overlaps = dict.fromkeys(combinations(primitives, 2), 0)
+    union = 0
+    for points in _cell_batches(primitives, spacing):
+        inside = {name: p.contains(points) for name, p in primitives.items()}
+        for name, mask in inside.items():
+            counts[name] += int(np.count_nonzero(mask))
+        for a, b in overlaps:
+            overlaps[a, b] += int(np.count_nonzero(inside[a] & inside[b]))
+        union += int(np.count_nonzero(np.any(list(inside.values()), axis=0)))
 
-    def measure(cells: NDArray[np.bool_]) -> float:
-        return float(np.count_nonzero(cells)) * spacing**3
-
+    cell = spacing**3
     error = max(
-        abs(measure(inside[name]) / p.volume_m3 - 1.0) for name, p in primitives.items()
+        abs(counts[name] * cell / p.volume_m3 - 1.0) for name, p in primitives.items()
     )
     if error > MAX_QUADRATURE_RELATIVE_ERROR:
         raise ValueError(
@@ -213,10 +229,8 @@ def audit_trunk_girdle_volume(
         )
     return TrunkGirdleVolumeAudit(
         volume_m3=MappingProxyType({n: p.volume_m3 for n, p in primitives.items()}),
-        overlap_m3=MappingProxyType(
-            {(a, b): measure(inside[a] & inside[b]) for a, b in combinations(inside, 2)}
-        ),
-        union_volume_m3=measure(np.any(list(inside.values()), axis=0)),
+        overlap_m3=MappingProxyType({pair: n * cell for pair, n in overlaps.items()}),
+        union_volume_m3=union * cell,
         quadrature_relative_error=error,
         grid_spacing_m=spacing,
     )
