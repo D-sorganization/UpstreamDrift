@@ -216,6 +216,31 @@ describe('ChatPanel', () => {
     });
   });
 
+  it('shows run progress in place, then its artifacts (#17306)', async () => {
+    render(<ChatPanel />);
+    const socket = await waitForSocket();
+    const emitRun = (status: string, artifacts: string[]) =>
+      act(() => {
+        socket.emit({
+          type: 'tool_call_result',
+          tool: 'get_run',
+          detail: '{}',
+          run: { run_id: 'run_1', status, artifacts },
+        });
+      });
+
+    emitRun('RUNNING', []);
+    expect(await screen.findByText('Run run_1: RUNNING')).toBeInTheDocument();
+
+    emitRun('SUCCEEDED', ['plot.csv', 'result_data.json']);
+    expect(
+      await screen.findByText(
+        'Run run_1: SUCCEEDED. Artifacts: plot.csv, result_data.json',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Run run_1: RUNNING')).toBeNull();
+  });
+
   it('forwards engine_context when provided', async () => {
     render(<ChatPanel engineContext="mujoco" />);
     const socket = await waitForSocket();

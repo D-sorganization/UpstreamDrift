@@ -58,3 +58,42 @@ export function withValue(path: (string | number)[], value: unknown): unknown {
   target[path[path.length - 1]] = value;
   return root;
 }
+
+/** The example with the two list inputs the server really serves, with their hints. */
+export function listContract() {
+  const checked = [
+    "case_ztcf", "case_zvcf", "case_total", "tip_to_tail", "midhands_ztcf", "midhands_zvcf", "midhands_total",
+    "case_grid", "midhands_grid", "phase_sheet", "midhands_phase_sheet", "report_charts", "swing_summary",
+  ];
+  return {
+    ...exampleContract(),
+    input_schema: {
+      type: "object",
+      properties: {
+        engines: { // perturbation_analysis
+          description: "Engine names to compare; each must be a recognised engine.",
+          items: { type: "string", enum: ["mujoco", "drake", "pinocchio", "pendulum_stub"] },
+          minItems: 1, title: "Engines", type: "array", default: ["pendulum_stub"],
+        },
+        checked: { items: { type: "string", enum: checked }, title: "Items", type: "array" }, // swing_report_package
+        package: { title: "Package", type: "string", enum: ["default", "midhands", "full"], default: "default" },
+      },
+      required: ["package", "checked"],
+    },
+    ui_hints: {
+      groups: [{ id: "contents", title: "Contents" }],
+      fields: {
+        engines: { control: "select", unit: null, group: "contents", order: 0 },
+        package: { control: "select", unit: null, group: "contents", order: 2, help: "Named starting set of catalog items." },
+        checked: { control: "select", unit: null, group: "contents", order: 3, help: "Items to produce." },
+      },
+    },
+  };
+}
+
+/** A pending run of the example tool as the server reports it; `undefined` drops a key. */
+export const exampleRun = (change: Record<string, unknown> = {}): Record<string, unknown> =>
+  JSON.parse(JSON.stringify({
+    run_id: "run-1", tool_id: "example_tool", status: "pending", progress_percent: 0,
+    input_digest: "d1", error: null, results: null, ...change,
+  }));

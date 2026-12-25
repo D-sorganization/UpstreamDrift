@@ -6,6 +6,7 @@ import functools
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from src.shared.python.model_appearance import body_skin_attire as attire
@@ -27,6 +28,14 @@ def _polo(**changes: object) -> dict[str, object]:
 
 def _trim(**changes: object) -> dict[str, object]:
     return _polo(trim={**POLO.get("trim", {}), **changes})
+
+
+def _belt(**changes: object) -> dict[str, object]:
+    return _polo(belt={**POLO.get("belt", {}), **changes})
+
+
+def _placket(**changes: object) -> dict[str, object]:
+    return _polo(placket={**POLO.get("placket", {}), **changes})
 
 
 def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
@@ -60,6 +69,18 @@ def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
         _trim(tip_rgba=[1, 1, 2, 1]),
         _trim(cuff_rgba=None),  # only the collar may follow the shirt
         _trim(piping_m=0.01),  # unknown value
+        _polo(belt=...),
+        _belt(height_m="wide"),
+        _belt(gap_m=0.001),  # thinner than half the belt
+        _belt(above_m=0.05),  # the waist edge would hang out under the belt
+        _belt(buckle_rim_m=0.03),  # no opening left
+        _belt(buckle_specular=1.5),
+        _belt(buckle_rgba=None),
+        _belt(loops=5),  # unknown value
+        _polo(placket=...),
+        _placket(width_m="wide"),
+        _placket(button_rgba=[1, 1, 2, 1]),
+        _placket(zip_m=0.1),  # unknown value
         {"attires": {"none": POLO, "tipped_polo": POLO}},
         {"default": None},  # written without the key
     ],
@@ -84,3 +105,38 @@ def test_the_polo_has_a_collar_in_the_shirts_colour_and_white_trim() -> None:
     assert settings.worn_trim(attire.NO_ATTIRE) is None
     with pytest.raises(ValueError, match="trim"):
         trim.rgba("belt", navy)
+
+
+def test_the_belt_is_black_and_an_attire_may_have_none(tmp_path: Path) -> None:
+    settings = attire.load_attire_settings()
+    belt = settings.worn_belt(None)
+    assert belt is not None and max(belt.belt_rgba[:3]) < 0.05
+    assert max(belt.buckle_rgba[:3]) - min(belt.buckle_rgba[:3]) < 0.05  # grey
+    assert settings.worn_belt(attire.NO_ATTIRE) is None
+    path = tmp_path / "attire_settings.json"
+    path.write_text(json.dumps({**RAW, **_polo(belt=None)}))
+    assert attire.load_attire_settings(path).worn_belt(None) is None
+
+
+def test_the_placket_takes_the_shirts_colour_and_may_be_left_out(
+    tmp_path: Path,
+) -> None:
+    settings = attire.load_attire_settings()
+    placket, navy = settings.worn_placket(None), (0.05, 0.09, 0.22, 1.0)
+    assert placket is not None
+    cloth = placket.rgba("placket", navy)
+    assert cloth[3] == 1.0 and max(cloth[:3]) < 0.4  # still a deep navy
+    assert np.array(cloth[:3]) == pytest.approx(placket.shade * np.array(navy[:3]))
+    assert placket.rgba("placket", (1.0, 1.0, 1.0, 1.0)) == (1.0, 1.0, 1.0, 1.0)
+    assert min(placket.rgba("buttons", navy)[:3]) > 0.8  # off-white
+    with pytest.raises(ValueError, match="placket"):
+        placket.rgba("collar", navy)
+    assert settings.worn_placket(attire.NO_ATTIRE) is None
+    path = tmp_path / "attire_settings.json"
+    path.write_text(json.dumps({**RAW, **_polo(placket=None)}))
+    assert attire.load_attire_settings(path).worn_placket(None) is None
+
+
+def test_every_placket_value_has_a_source() -> None:
+    text = " ".join(v for k, v in RAW["sources"].items() if ".placket." in k)
+    assert [key for key in POLO["placket"] if key not in text] == []

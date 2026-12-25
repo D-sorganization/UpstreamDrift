@@ -5,7 +5,8 @@ Run from the repository root with ``MUJOCO_GL=egl PYTHONPATH=.`` and,
 optionally, a settings file. Top row: before the slice the settings describe;
 bottom row: after it. ``scripts/config/golfer_attire_stills.json`` (the
 default) shows the plain garments against the library's noise-textured ones;
-``scripts/config/golfer_trim_stills.json`` the collar and cuffs against none.
+``scripts/config/golfer_trim_stills.json`` the collar and cuffs against none;
+``scripts/config/golfer_belt_stills.json`` the belt and buckle against none.
 """
 
 from __future__ import annotations
@@ -76,12 +77,16 @@ def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
             for joint, value in pose.items():
                 data.qpos[model.joint(joint).qposadr[0]] = value
             mujoco.mj_forward(model, data)
-            if close:  # a close-up follows the collar
-                cam.lookat[:] = data.xpos[model.body(cfg["close_up_body"]).id]
+            turn = 0.0
+            if close:  # a close-up follows its body, and turns with it if asked to
+                body = data.body(cfg["close_up_body"])
+                cam.lookat[:] = body.xpos
+                if cfg.get("close_up_turns"):  # the heading of the body's x axis
+                    turn = np.degrees(np.arctan2(body.xmat[3], body.xmat[0]))
             elif not row:  # every keyframe framed on the address pose
                 cam.lookat[:] = data.subtree_com[1]
             cam.distance = close[0] if close else cfg["camera_distance_m"]
-            cam.azimuth, cam.elevation = angles
+            cam.azimuth, cam.elevation = angles[0] + turn, angles[1]
             renderer.update_scene(data, cam)
             row.append(renderer.render())
     return np.hstack(row)

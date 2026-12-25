@@ -34,11 +34,34 @@ on `main`, so the sweep-level acceptance stays open on the issue (`Refs`).
     qc <- qc + (M_cc @ accel(t, qc, 0)) / k
 
 with `M_cc` the chain block of `mj_fullM`, `k` the joint stiffnesses, and
-`accel` the chain acceleration with the root pose prescribed at `t`. Iteration
-stops at `max|step| < 1e-12 rad` or after 200 iterations
-(`_QUASI_STATIC_ITERATIONS`, `_QUASI_STATIC_TOL`). The residual joint
-acceleration at the fixed point is therefore of order 1e-12 rad/s², which is why
-the *bend* was never the source of the transient — only its rate was.
+`accel` the chain acceleration with the root pose prescribed at `t`. The correction
+has units of radians. Its magnitude alone does not bound acceleration without
+the stiffnesses and mass matrix.
+
+### Checking Equilibrium at All Three Samples (#17343)
+
+After a step below 1e-12 rad, the solver recomputes the correction at the
+updated pose. If that check fails or 200 iterations elapse, SciPy’s Powell
+hybrid solver restarts from the straight shaft and solves for zero correction.
+Both paths require a finite pose and a maximum absolute correction below
+1e-12 rad. The solver’s termination flag alone cannot establish equilibrium.
+A nonfinite trial or load, or a failed final check at any of the three samples,
+raises `FloatingPointError` before RK4 starts.
+
+To reproduce the oscillation, use the moving-bend fixture described below
+with two Stiff links and stiffness scale 0.4. At −201, −200 and −199 ms the
+old iteration returned bends requiring corrections of 0.543, 0.509 and
+0.473 rad. Differencing those bends gave a peak absolute joint rate of
+17.34 rad/s. With the fallback, the largest correction across the three
+samples was 3.44e-15 rad or less and the rate was 3.85 rad/s (MuJoCo 3.8.0,
+NumPy 2.2.6, SciPy 1.13.1). The four-link fixture retained its 1.0572 rad/s
+rate. These checks establish local torque balance. Multiple equilibria,
+dynamic stability and agreement with a measured shaft remain untested.
+
+Run `python3 -m pytest tests/unit/club_fitting/test_grip_driven_shaft.py -m unit`.
+The soft-shaft cases reconstruct the net torque from the prescribed root
+acceleration, passive forces and bias. A constant unbalanced load at each
+sample and a nonfinite load exercise the failure paths.
 
 ## Start State
 
@@ -67,17 +90,56 @@ tens of milliseconds still carry a residual of the order of that acceleration,
 and a club-speed difference across a lead-in sweep keeps a small dependence on
 `lead_in_s`. That residual is disclosed, not claimed away.
 
-## Outlier Floor
+## Outlier Criterion and Residual Floor (#17197, #17353)
 
-`repair_outliers` compares each sample's residual from a local quadratic
-against `k` times the **median** residual of its block. On a smooth synthetic
-arc that median is the signal's own float noise, so `k` times it reports samples
-that are not outlying. The threshold is now
+`repair_outliers` previously fitted a local quadratic on a truncated window
+`[max(0, i - half), min(n, i + half + 1)] \ {i}` against `max(k * median(res), 1e-6)`.
+That passed a quadratic translation with constant orientation, but falsely
+repaired smooth rotating and accelerating arcs: asymmetric end windows incurred
+`O(dt³)` cubic error, and sustained downswing curvature exceeded `k` times a
+global median dominated by the slower early swing.
 
-    threshold = max(k * median(residual), 1e-6)
+### Decision Rule
 
-applied per block (metres, unit quaternion). A planted 0.5 m excursion is still
-repaired; a smooth arc reports none.
+Keeping `outlier_half_window = 4`, `outlier_threshold_k = 6.0`,
+`_OUTLIER_RESIDUAL_FLOOR = 1e-6`, the low-pass filter, and shaft dynamics
+unchanged, for each sample `i`:
+
+1. Take the nearest contiguous `w = 2 * half + 1` window clamped to `[0, n - 1]`,
+   excluding `i` (`m = w - 1` when `n >= w`), and fit degree `deg = 3`
+   (`deg = 2` if `m == 4`) on scaled offsets `xs = (t[idx] - t[i]) / max|x|` via
+   reduced QR `X = Q R`. Interior predictions match the quadratic fit;
+   asymmetric end windows cancel cubic error exactly.
+2. Compute the studentized in-window scale (`r_in = y - Q (Qᵀ y)`,
+   `dof = m - deg - 1`, `v_0 = ||R⁻ᵀ e_0||_2²`, `pf = sqrt(1 + v_0)`):
+
+       local_scale[i] = (sqrt(||r_in[:, :3]||_F² / dof),
+                         sqrt(||r_in[:, 3:]||_F² / dof)) * pf
+
+   Excluding `i` prevents self-contamination on isolated spikes while tracking
+   sustained curvature and absorbing neighbour spillover without false repairs.
+3. Combine with `global_scale = median(res, axis=0)` when `n > 2 * w` (0 on
+   shorter tracks so one spike cannot contaminate the median):
+
+       threshold[i] = max(k * max(global_scale, local_scale[i]), 1e-6)
+
+### Numerical Evidence (#17353)
+
+On `tests/unit/club_fitting/test_grip_motion.py::_accelerating_grip_track`
+(`angle(t) = 5.5 exp(5 t)`, 27.5 rad/s at `t = 0`, 500 Hz, standard settings,
+before the low-pass filter and through `GripMotion`):
+
+| Lead-In (s) | Samples | False Repairs Before | False Repairs After |
+| --- | --- | --- | --- |
+| 0.20 / 0.25 / 0.30 | 225 / 250 / 275 | 82 / 83 / 84 | 0 / 0 / 0 |
+| 0.35 / 0.40 / 0.45 | 300 / 325 / 350 | 86 / 86 / 86 | 0 / 0 / 0 |
+
+On `lead_in_s = 0.35` (`n = 300`) at `i in {0, 1, 2, 3, 120, -4, -3, -2, -1}`:
+5 mm position spikes repair exactly 1 frame (`<= 0.054 mm` error); 3 deg
+orientation spikes repair exactly 1 frame (`<= 0.001 deg` error); `n = 12`
+repairs a 0.5 m spike at `i = 6` to `< 1e-9 m`. For `half = 4, deg = 3`,
+quartic ratio `<= 1.397` on `1 .. n - 2` (`3.000` at `0, n - 1`) and impulse
+spillover `<= 1.079` on `2 .. n - 3` (`4.619` between `0` and `1`), all `< 6.0`.
 
 ## Fixture and Provenance
 
@@ -137,6 +199,16 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
   `FloatingPointError: chain diverged at t=-0.1780 s`; 2e-4 is the working step,
   and it is the value the reference table in #17197 was produced with (its
   0.1 ms and 0.2 ms runs agree to four decimals).
+- **A naive local median over `±half` masks single outliers (#17353).** An
+  isolated spike of size `E` at `i` pulls the least-squares predictions of all
+  `2 * half` neighbours by weights `0.081 .. 0.314`, giving a neighbour median
+  of `0.175 E`; with `k = 6.0`, `6 * 0.175 E = 1.05 E > E`, masking the spike.
+  Computing `local_scale[i]` from the in-window residuals of `idx` (with `i`
+  excluded) avoids self-contamination.
+- **Degree-4 local fits cause endpoint impulse spillover (#17353).** For
+  `half = 4` (`m = 8`) and `deg = 4`, the worst-case impulse spillover ratio at
+  `i = 0, 1` is `6.934 > k = 6.0`, so a large spike at `i = 1` falsely repairs
+  `i = 0` (and vice versa). Degree 3 keeps the spillover ratio at `4.619 < 6.0`.
 - **The reference-arc table is not reproducible here.** The reproducer in
   #17197 imports `reference_grip_track` and `reference_head_geometry` from
   `src/shared/python/prediction_validation/outcome_chain.py`, which lives on an
@@ -150,6 +222,15 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
   0.20-0.45 s) but is **not** bounded by a test here; the number is the
   issue's, on an arc this branch does not carry. #17197 stays open (`Refs`)
   until a regression on the reference arc pins the spread and the sign.
+- **Single-sample outlier scope (#17353):** `repair_outliers` targets isolated
+  bad frames. Two corrupted samples inside the same `2 * half + 1` window
+  inflate each other's in-window `local_scale` and can mask each other.
+- **Outermost extrapolated endpoints (#17353):** indices `0` and `n - 1` are
+  one-sided extrapolations (`sqrt(1 + v_0) = 2.659`, vs `<= 1.261` for all
+  interpolated indices `1 .. n - 2`). Smooth golf arcs up to 45 rad/s and
+  stationary sinusoids up to 30 Hz stay below `0.67` of threshold, whereas a
+  rapidly modulated near-cutoff (~20 Hz) oscillation with an inflection inside
+  the final window can exceed threshold at the extrapolated boundary sample.
 - Elastic damping, aerodynamic loads, and grip adaptation are unchanged by this
   slice; the sweep remains open-loop with one prescribed hand motion.
 - The 30 ms bound is a test tolerance chosen about 2.8 times the measured

@@ -32,6 +32,14 @@ logger = get_logger(__name__)
 
 UTC = timezone.utc
 
+#: Decides whether a confirmation-gated tool may run:
+#: ``(session_id, tool_name, arguments) -> approved``.
+ToolApprover = Callable[[str, str, dict[str, Any]], bool]
+
+#: Tools that spawn external processes but whose Tools-side registrars do not
+#: set ``requires_confirmation``; the chat host gates them itself (#17304).
+_PROCESS_SPAWNING_TOOLS = frozenset({"start_engine", "claude_ask"})
+
 
 def _assert_json_serialisable(metadata: dict[str, Any]) -> None:
     """Raise ``ValueError`` naming the first metadata key that is not JSON-safe."""
@@ -57,11 +65,28 @@ class ChatService:
     MAX_SESSIONS = 50
     SESSION_TTL_SECONDS = 7200  # 2 hours
     PERSIST_DIR = Path.home() / ".golf_modeling_suite" / "chat_sessions"
+    #: Adapter turns that may request tools for a single user message (#17304).
+    MAX_TOOL_ROUNDS = 10
 
     def __init__(
         self,
         app_state_provider: Callable[[], dict[str, Any]] | None = None,
+        tool_approver: ToolApprover | None = None,
     ) -> None:
+        """Create the service.
+
+        Args:
+            app_state_provider: Returns the app state injected into each chat.
+            tool_approver: Approves tools flagged ``requires_confirmation``.
+                Without one, those tools are refused (fail closed). It is
+                called on the stream worker thread.
+
+        Raises:
+            TypeError: If either argument is neither callable nor ``None``.
+        """
+        if tool_approver is not None and not callable(tool_approver):
+            raise TypeError("tool_approver must be a callable returning a bool")
+        self._tool_approver = tool_approver
         if app_state_provider is not None and not callable(app_state_provider):
             raise TypeError(
                 "app_state_provider must be a callable returning a dict, or None"
@@ -80,9 +105,22 @@ class ChatService:
         from shared.python.ai.sample_tools import register_golf_suite_tools
         from shared.python.ai.tool_registry import ToolRegistry
 
+        from src.sim_run.chat_tools import (
+            RETIRED_STUB_TOOLS,
+            register_sim_run_chat_tools,
+        )
+
+        golf_suite = ToolRegistry()
+        register_golf_suite_tools(golf_suite)
         self._tool_registry = ToolRegistry()
-        register_golf_suite_tools(self._tool_registry)
+        for tool in golf_suite.list_tools():
+            if tool.name not in RETIRED_STUB_TOOLS:
+                self._tool_registry.register_tool(tool)
+        register_sim_run_chat_tools(self._tool_registry)
         self._register_canonical_core_retrieval_tool()
+        for tool in self._tool_registry.list_tools():
+            if tool.name in _PROCESS_SPAWNING_TOOLS:
+                tool.requires_confirmation = True
         self._tool_declarations = self._build_tool_declarations()
 
         self._load_adapter()
@@ -103,11 +141,60 @@ class ChatService:
             expertise_level=1,
         )(answer_canonical_core_question)
 
+    def _allowed_tools(self) -> list[Any]:
+        """Return the registered tools the persisted access mode exposes.
+
+        Unreadable settings (e.g. no Qt) expose no tools (fail closed).
+        """
+        from shared.python.ai.access_policy import allowed_tools_for_access_mode
+        from src.shared.python.ai._settings_model import AISettings
+
+        try:
+            settings = AISettings.load()
+        except ImportError as exc:
+            logger.warning(
+                "ChatService: AI settings unavailable (%s); exposing no tools", exc
+            )
+            return []
+        return list(
+            allowed_tools_for_access_mode(
+                self._tool_registry,
+                settings.access_mode,
+                rag_enabled=settings.rag_enabled,
+            )
+        )
+
+    def _tool_refusal(
+        self, session_id: str, name: str, arguments: dict[str, Any]
+    ) -> str | None:
+        """Return why tool ``name`` must not run, or ``None`` when it may.
+
+        A model can request a tool it was never offered, so the access mode is
+        enforced here as well as in the declarations.
+        """
+        if name not in {declared.name for declared in self._tool_declarations}:
+            return f"Tool '{name}' is not available in the current chat access mode."
+        lookup = getattr(self._tool_registry, "get_tool", None)
+        tool = lookup(name) if lookup is not None else None
+        # Only an explicit ``True`` gates the call, so a registry without
+        # ``get_tool`` (or a stand-in tool) is never read as gated (#17304).
+        if getattr(tool, "requires_confirmation", False) is not True:
+            return None
+        if self._tool_approver is None:
+            return (
+                f"Tool '{name}' requires confirmation, but this chat has no way "
+                "to approve it; it was not executed."
+            )
+        if not self._tool_approver(session_id, name, arguments):
+            return f"Tool '{name}' requires confirmation and was declined."
+        return None
+
     def _build_tool_declarations(self) -> list[Any]:
+        """Build adapter declarations for the tools the access mode exposes."""
         from src.shared.python.ai.adapters.base import ToolDeclaration
 
         tool_declarations = []
-        for t in self._tool_registry.list_tools():
+        for t in self._allowed_tools():
             props = {p.name: p.to_json_schema() for p in t.parameters}
             reqs = [p.name for p in t.parameters if p.required]
             tool_declarations.append(
@@ -722,9 +809,11 @@ class _StreamWorker:
     def run(self) -> None:
         """Thread target: stream turns until done, always emit the sentinel."""
         try:
-            while not self._stop.is_set():
-                if not self._run_turn():
+            for _ in range(self._service.MAX_TOOL_ROUNDS):
+                if self._stop.is_set() or not self._run_turn():
                     break
+            else:
+                self._finish_at_tool_limit()
         # Worker thread must survive any error to send the sentinel and avoid
         # hanging the queue consumer.
         except Exception as e:  # noqa: BLE001
@@ -732,6 +821,21 @@ class _StreamWorker:
             get_state_logger().log_exception(e, context="ChatService.stream_response")
         finally:
             self._queue.put(None)  # Sentinel
+
+    def _finish_at_tool_limit(self) -> None:
+        """End a turn that kept requesting tools with a visible final message."""
+        if self._stop.is_set():
+            return
+        limit = self._service.MAX_TOOL_ROUNDS
+        logger.warning("ChatService: stopped a chat turn after %d tool rounds", limit)
+        message = (
+            f"[Stopped: reached the tool-call limit of {limit} rounds for one "
+            "message. Send another message to continue.]"
+        )
+        self._queue.put(f"\n{message}")
+        with self._service._lock:
+            self._ctx.add_assistant_message(message)
+            self._service._persist_session(self._session_id)
 
     def _run_turn(self) -> bool:
         """Run one adapter turn; return True if another turn should follow."""
@@ -823,23 +927,34 @@ class _StreamWorker:
                 )
                 continue
             self._queue.put({"type": "tool_call_started", "tool": tc.name})
-            result_str, success = self._execute_tool(tc)
-            self._queue.put(
-                {
-                    "type": "tool_call_result" if success else "tool_error",
-                    "tool": tc.name,
-                    "detail": result_str,
-                }
-            )
+            result_str, success, run = self._execute_tool(tc)
+            event: dict[str, Any] = {
+                "type": "tool_call_result" if success else "tool_error",
+                "tool": tc.name,
+                "detail": result_str,
+            }
+            if run is not None:
+                event["run"] = run
+            self._queue.put(event)
             self._record_tool_result(tc.id, result_str)
 
-    def _execute_tool(self, tc: Any) -> tuple[str, bool]:
-        """Run one tool with the configured timeout; return (text, success)."""
+    def _execute_tool(self, tc: Any) -> tuple[str, bool, dict[str, Any] | None]:
+        """Run one permitted tool with the timeout; return (text, success, run).
+
+        ``run`` is the simulation run state when the result names a run.
+        """
         import concurrent.futures
 
         from src.shared.python.ai.config import get_tool_timeout
+        from src.sim_run.chat_tools import run_state
 
         try:
+            refusal = self._service._tool_refusal(
+                self._session_id, tc.name, tc.arguments
+            )
+            if refusal is not None:
+                logger.warning("ChatService: %s", refusal)
+                return refusal, False, None
             timeout_sec = get_tool_timeout()
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                 registry = self._service._tool_registry
@@ -850,13 +965,13 @@ class _StreamWorker:
                 if tool_result.success
                 else str(tool_result.error)
             )
-            return result_str, tool_result.success
+            return result_str, tool_result.success, run_state(tool_result.result)
         except concurrent.futures.TimeoutError:
-            return f"Tool execution timed out after {timeout_sec}s", False
+            return f"Tool execution timed out after {timeout_sec}s", False, None
         # Tool execution may raise arbitrary exceptions from user-defined
         # tools; catch-all prevents a single tool from crashing the session.
         except Exception as e:  # noqa: BLE001
-            return str(e), False
+            return str(e), False, None
 
 
 def _adapter_turn_input(
