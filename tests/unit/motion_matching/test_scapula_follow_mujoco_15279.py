@@ -1,13 +1,9 @@
 """Real-MuJoCo scapula placement/range invariance and shoulder-mesh follow (#15279).
 
-Refs #15150. Verifies on the compiled full-body golfer models that:
-1. Adding the loft or skinned_cc0 appearance layer leaves every scapula joint
-   (LScapInputX/Y, RScapInputX/Y) and all analytic mass/inertia/joint arrays
-   unchanged, certified through ``verify_analytic_only_mass_guardrail``.
-2. Sweeping each real scapula joint across its evidence-based ROM
-   (``wrist_scapula_range_rad``) moves the skinned shoulder-girdle shirt mesh
-   with the clavicle/upper-arm body without opening a gap at the sleeve/skin
-   seam or introducing non-manifold edges.
+Refs #15150. Verifies on compiled full-body golfer specs that appearance layers
+preserve every scapula joint (placement, axis, range) and analytic physics, and
+that sweeping each real scapula joint across its evidence-based ROM moves the
+skinned shoulder-girdle shirt mesh without opening a sleeve/skin seam gap.
 """
 
 from __future__ import annotations
@@ -25,10 +21,12 @@ from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
 from src.engines.physics_engines.mujoco.python import full_body_mjcf as exporter
-from src.shared.python.model_appearance import body_skin_export as export
-from src.shared.python.model_appearance import body_skin_mesh as mesh
-from src.shared.python.model_appearance import document_from_dict
-from src.shared.python.model_appearance import scapula_girdle_follow as sgf
+from src.shared.python.model_appearance import (
+    body_skin_export as export,
+    body_skin_mesh as mesh,
+    document_from_dict,
+    scapula_girdle_follow as sgf,
+)
 from src.shared.python.motion_matching.wrist_scapula_rom import wrist_scapula_range_rad
 
 mujoco = pytest.importorskip("mujoco")
@@ -38,29 +36,17 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SPECS_DIR = REPO_ROOT / "docs" / "development" / "full_body_models"
 SETTINGS_PATH = REPO_ROOT / "assets" / "body_skin_cc0" / "scapula_follow_settings.json"
 APPEARANCE_DOC = document_from_dict({"schema_version": "appearance-v1"})
-
 SPEC_FILES = (
     "full_body_spec_anthro_driver.json",
     "full_body_spec_anthro_driver_v2.json",
 )
+_P = "solid_reference:GolfSwing3D_Kinetic/"
 SCAPULA_SIDES = (
-    (
-        "L",
-        "solid_reference:GolfSwing3D_Kinetic/HubtoLS",
-        "solid_reference:GolfSwing3D_Kinetic/LUpperArm",
-        ("LScapInputX", "LScapInputY"),
-    ),
-    (
-        "R",
-        "solid_reference:GolfSwing3D_Kinetic/HubtoRS",
-        "solid_reference:GolfSwing3D_Kinetic/RUpperArm",
-        ("RScapInputX", "RScapInputY"),
-    ),
+    ("L", f"{_P}HubtoLS", f"{_P}LUpperArm", ("LScapInputX", "LScapInputY")),
+    ("R", f"{_P}HubtoRS", f"{_P}RUpperArm", ("RScapInputX", "RScapInputY")),
 )
-#: Setting: minimum clavicle + upper-arm weight for a shirt vertex in the girdle band.
 GIRDLE_CLAVICLE_MIN_WEIGHT = 0.05
 GIRDLE_COMBINED_MIN_WEIGHT = 0.50
-#: Setting: rest-pose distance below which a shirt boundary vertex meets the skin mesh.
 SEAM_REST_PROXIMITY_M = 0.015
 
 
@@ -99,46 +85,40 @@ def _physics_snapshot(model: Any) -> dict[str, Any]:
 
 
 def _skin_world_vertices(model: Any, data: Any, skin_id: int) -> NDArray[np.float64]:
-    v0 = int(model.skin_vertadr[skin_id])
-    nv = int(model.skin_vertnum[skin_id])
+    v0, nv = int(model.skin_vertadr[skin_id]), int(model.skin_vertnum[skin_id])
     verts = np.asarray(model.skin_vert[v0 : v0 + nv], dtype=np.float64)
-    b0 = int(model.skin_boneadr[skin_id])
-    nb = int(model.skin_bonenum[skin_id])
-    world = np.zeros((nv, 3), dtype=np.float64)
-    rot_buf = np.zeros(9, dtype=np.float64)
+    b0, nb = int(model.skin_boneadr[skin_id]), int(model.skin_bonenum[skin_id])
+    world, rot_buf = np.zeros((nv, 3), dtype=np.float64), np.zeros(9, dtype=np.float64)
     for k in range(nb):
         bid = int(model.skin_bonebodyid[b0 + k])
-        bind_pos = np.asarray(model.skin_bonebindpos[b0 + k], dtype=np.float64)
-        bind_quat = np.asarray(model.skin_bonebindquat[b0 + k], dtype=np.float64)
-        mujoco.mju_quat2Mat(rot_buf, bind_quat)
-        r_bind = rot_buf.reshape(3, 3)
-        r_cur = np.asarray(data.xmat[bid], dtype=np.float64).reshape(3, 3)
-        p_cur = np.asarray(data.xpos[bid], dtype=np.float64)
-        bv0 = int(model.skin_bonevertadr[b0 + k])
-        bnv = int(model.skin_bonevertnum[b0 + k])
-        vids = model.skin_bonevertid[bv0 : bv0 + bnv]
-        weights = np.asarray(
-            model.skin_bonevertweight[bv0 : bv0 + bnv], dtype=np.float64
+        mujoco.mju_quat2Mat(rot_buf, model.skin_bonebindquat[b0 + k])
+        bv0, bnv = (
+            int(model.skin_bonevertadr[b0 + k]),
+            int(model.skin_bonevertnum[b0 + k]),
         )
-        local = (verts[vids] - bind_pos) @ r_bind
-        world[vids] += weights[:, None] * (local @ r_cur.T + p_cur)
+        vids = model.skin_bonevertid[bv0 : bv0 + bnv]
+        w = np.asarray(model.skin_bonevertweight[bv0 : bv0 + bnv], dtype=np.float64)
+        local = (verts[vids] - model.skin_bonebindpos[b0 + k]) @ rot_buf.reshape(3, 3)
+        world[vids] += w[:, None] * (
+            local @ data.xmat[bid].reshape(3, 3).T + data.xpos[bid]
+        )
     return world
 
 
-def _bone_weight_vector(
-    model: Any, skin_id: int, body_name: str
-) -> NDArray[np.float64]:
-    nv = int(model.skin_vertnum[skin_id])
-    weights = np.zeros(nv, dtype=np.float64)
+def _bone_weights(model: Any, skin_id: int, body_name: str) -> NDArray[np.float64]:
+    weights = np.zeros(int(model.skin_vertnum[skin_id]), dtype=np.float64)
     bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
     assert bid >= 0, f"missing body {body_name}"
     b0 = int(model.skin_boneadr[skin_id])
     for k in range(int(model.skin_bonenum[skin_id])):
         if int(model.skin_bonebodyid[b0 + k]) == bid:
-            bv0 = int(model.skin_bonevertadr[b0 + k])
-            bnv = int(model.skin_bonevertnum[b0 + k])
-            vids = model.skin_bonevertid[bv0 : bv0 + bnv]
-            weights[vids] = model.skin_bonevertweight[bv0 : bv0 + bnv]
+            bv0, bnv = (
+                int(model.skin_bonevertadr[b0 + k]),
+                int(model.skin_bonevertnum[b0 + k]),
+            )
+            weights[model.skin_bonevertid[bv0 : bv0 + bnv]] = model.skin_bonevertweight[
+                bv0 : bv0 + bnv
+            ]
     return weights
 
 
@@ -148,32 +128,27 @@ def test_appearance_leaves_scapula_joints_and_physics_unchanged(
     spec_name: str, backend: str
 ) -> None:
     """Loft and skinned_cc0 preserve scapula joint placement, axis, range and mass."""
-    plain = _compiled_model(spec_name, None)
-    candidate = _compiled_model(spec_name, backend)
+    plain, candidate = (
+        _compiled_model(spec_name, None),
+        _compiled_model(spec_name, backend),
+    )
     settings = replace(_load_settings(), expected_nq=int(plain.nq))
-
-    base_snap = _physics_snapshot(plain)
-    cand_snap = _physics_snapshot(candidate)
+    base_snap, cand_snap = _physics_snapshot(plain), _physics_snapshot(candidate)
     sgf.verify_analytic_only_mass_guardrail(base_snap, cand_snap, settings)
-
     assert np.array_equal(plain.jnt_limited, candidate.jnt_limited)
+
     for _, _, _, jnames in SCAPULA_SIDES:
         for jname in jnames:
             jp = mujoco.mj_name2id(plain, mujoco.mjtObj.mjOBJ_JOINT, jname)
             jc = mujoco.mj_name2id(candidate, mujoco.mjtObj.mjOBJ_JOINT, jname)
-            assert jp == jc >= 0
-            assert plain.jnt_type[jp] == candidate.jnt_type[jc]
-            assert np.allclose(
-                plain.jnt_pos[jp], candidate.jnt_pos[jc], atol=settings.physics_atol
-            )
-            assert np.allclose(
-                plain.jnt_axis[jp], candidate.jnt_axis[jc], atol=settings.physics_atol
-            )
-            assert np.allclose(
-                plain.jnt_range[jp], candidate.jnt_range[jc], atol=settings.physics_atol
-            )
+            assert jp == jc >= 0 and plain.jnt_type[jp] == candidate.jnt_type[jc]
+            for attr in ("jnt_pos", "jnt_axis", "jnt_range"):
+                assert np.allclose(
+                    getattr(plain, attr)[jp],
+                    getattr(candidate, attr)[jc],
+                    atol=settings.physics_atol,
+                )
 
-    # Negative control: shifting one scapula joint position must trip the guardrail.
     tampered = copy.deepcopy(cand_snap)
     first_scap = mujoco.mj_name2id(plain, mujoco.mjtObj.mjOBJ_JOINT, "LScapInputX")
     tampered["jnt_pos"][first_scap, 0] += 1e-3
@@ -197,29 +172,23 @@ def test_moving_real_scapula_joints_moves_shoulder_mesh_without_gap(
     v0_shirt = _skin_world_vertices(model, data0, shirt_sid)
     v0_skin = _skin_world_vertices(model, data0, skin_sid)
 
-    f0 = int(model.skin_faceadr[shirt_sid])
-    nf = int(model.skin_facenum[shirt_sid])
-    faces_shirt = np.asarray(model.skin_face[f0 : f0 + nf], dtype=np.int64).reshape(
-        -1, 3
-    )
-    edges = np.vstack(
-        [faces_shirt[:, [0, 1]], faces_shirt[:, [1, 2]], faces_shirt[:, [2, 0]]]
-    )
-    _, edge_counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    assert int(np.count_nonzero(edge_counts > 2)) == 0
+    f0, nf = int(model.skin_faceadr[shirt_sid]), int(model.skin_facenum[shirt_sid])
+    faces = np.asarray(model.skin_face[f0 : f0 + nf], dtype=np.int64).reshape(-1, 3)
+    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    assert int(np.count_nonzero(counts > 2)) == 0
 
     be_verts = np.unique(
-        np.asarray(list(mesh.boundary_edges(faces_shirt)), dtype=np.int64).ravel()
+        np.asarray(list(mesh.boundary_edges(faces)), dtype=np.int64).ravel()
     )
-    rest_seam_dist = cKDTree(v0_skin).query(v0_shirt[be_verts])[0]
-    seam_mask = rest_seam_dist < SEAM_REST_PROXIMITY_M
-    seam_verts = be_verts[seam_mask]
-    seam_bind_dist = rest_seam_dist[seam_mask]
+    rest_dist = cKDTree(v0_skin).query(v0_shirt[be_verts])[0]
+    seam_verts = be_verts[rest_dist < SEAM_REST_PROXIMITY_M]
+    seam_bind_dist = rest_dist[rest_dist < SEAM_REST_PROXIMITY_M]
     assert len(seam_verts) > 0
 
     for side, hub_body, arm_body, jnames in SCAPULA_SIDES:
-        w_hub = _bone_weight_vector(model, shirt_sid, hub_body)
-        w_arm = _bone_weight_vector(model, shirt_sid, arm_body)
+        w_hub = _bone_weights(model, shirt_sid, hub_body)
+        w_arm = _bone_weights(model, shirt_sid, arm_body)
         girdle_ids = np.where(
             (w_hub > GIRDLE_CLAVICLE_MIN_WEIGHT)
             & ((w_hub + w_arm) >= GIRDLE_COMBINED_MIN_WEIGHT)
@@ -229,14 +198,16 @@ def test_moving_real_scapula_joints_moves_shoulder_mesh_without_gap(
 
         for jname in jnames:
             lo, hi = wrist_scapula_range_rad(jname)
-            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jname)
-            qadr = int(model.jnt_qposadr[jid])
-            measurable_poses = 0
+            qadr = int(
+                model.jnt_qposadr[
+                    mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jname)
+                ]
+            )
+            measurable = 0
             for alpha in settings.sweep_alphas:
                 data = mujoco.MjData(model)
                 data.qpos[qadr] = lo + alpha * (hi - lo)
                 mujoco.mj_forward(model, data)
-
                 v1_shirt = _skin_world_vertices(model, data, shirt_sid)
                 v1_skin = _skin_world_vertices(model, data, skin_sid)
                 disp_vec = np.asarray(
@@ -244,21 +215,17 @@ def test_moving_real_scapula_joints_moves_shoulder_mesh_without_gap(
                 )
                 disp = float(np.linalg.norm(disp_vec))
                 if disp > settings.min_scapula_disp_m:
-                    measurable_poses += 1
+                    measurable += 1
                     shift = v1_shirt[girdle_ids].mean(axis=0) - v0_shirt[
                         girdle_ids
                     ].mean(axis=0)
-                    follow = float(shift @ disp_vec) / (disp**2)
-                    assert follow >= settings.min_scapula_follow_ratio, (
-                        f"{spec_name} {jname} alpha={alpha}: follow {follow:.3f} < "
-                        f"{settings.min_scapula_follow_ratio}"
+                    assert (
+                        float(shift @ disp_vec) / (disp**2)
+                        >= settings.min_scapula_follow_ratio
                     )
                 seam_dist = cKDTree(v1_skin).query(v1_shirt[seam_verts])[0]
-                seam_gap = float(np.maximum(seam_dist - seam_bind_dist, 0.0).max())
-                assert seam_gap <= settings.max_seam_gap_m, (
-                    f"{spec_name} {jname} alpha={alpha}: seam gap {seam_gap:.4g} m > "
-                    f"{settings.max_seam_gap_m}"
+                assert (
+                    float(np.maximum(seam_dist - seam_bind_dist, 0.0).max())
+                    <= settings.max_seam_gap_m
                 )
-            assert measurable_poses > 0, (
-                f"{jname} sweep had no measurable scapula motion"
-            )
+            assert measurable > 0, f"{jname} sweep had no measurable scapula motion"
