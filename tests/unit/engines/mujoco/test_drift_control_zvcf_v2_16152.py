@@ -18,6 +18,9 @@ from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.counterfactu
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.drift_control import (  # noqa: E402, E501
     DriftControlDecomposer,
 )
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (  # noqa: E402, E501
+    actuator_zvcf,
+)
 from src.shared.python.engine_core.mujoco_compat import (  # noqa: E402
     full_mass_matrix,
 )
@@ -124,4 +127,72 @@ def test_decompose_refuses_a_changed_contact_branch() -> None:
     with pytest.raises(UnsupportedCounterfactualError, match="branch changed"):
         DriftControlDecomposer(model).decompose(
             np.zeros(1), np.zeros(1), np.array([60.0])
+        )
+
+
+def test_near_zero_mass_overflow_fails_closed() -> None:
+    """Valid XML near-zero M + huge gear must raise rather than return inf/NaN."""
+    xml = (
+        '<mujoco><option solver="Newton"/><worldbody>'
+        '<body name="b" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/>'
+        '<inertial pos="0 0 0" mass="2e-15" diaginertia="2e-15 2e-15 2e-15"/>'
+        '<geom type="sphere" size=".01" mass="0"/></body></worldbody>'
+        '<actuator><motor joint="j1" gear="1e295"/></actuator></mujoco>'
+    )
+    model = mujoco.MjModel.from_xml_string(xml)
+    model.opt.gravity[:] = 0.0
+    z = np.zeros(1)
+    c = np.array([1.0])
+    with pytest.raises((UnsupportedCounterfactualError, ValueError)):
+        DriftControlDecomposer(model).decompose(z, z, c)
+    with pytest.raises((UnsupportedCounterfactualError, ValueError)):
+        actuator_zvcf(model, mujoco.MjData(model), z, z, c)
+    with pytest.raises((UnsupportedCounterfactualError, ValueError)):
+        CounterfactualAnalyzer(model).zvcf(z, z, c)
+
+
+def test_singular_mass_matrix_fails_closed() -> None:
+    """Post-load singular M must raise in actuator_zvcf and CounterfactualAnalyzer.zvcf."""
+    xml = (
+        '<mujoco><option solver="Newton"/><worldbody>'
+        '<body name="a" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/>'
+        '<geom type="sphere" size=".05" mass="1"/>'
+        '<body name="b" pos="0.2 0 0"><joint name="j2" type="hinge" axis="0 1 0"/>'
+        '<geom type="sphere" size=".05" mass="1"/></body></body></worldbody>'
+        '<actuator><motor joint="j1"/><motor joint="j2"/></actuator></mujoco>'
+    )
+    model = mujoco.MjModel.from_xml_string(xml)
+    model.body_mass[2] = 0.0
+    model.body_inertia[2, :] = 0.0
+    mujoco.mj_setConst(model, mujoco.MjData(model))
+    z, c = np.zeros(2), np.array([1.0, 1.0])
+    with pytest.raises((UnsupportedCounterfactualError, ValueError)):
+        actuator_zvcf(model, mujoco.MjData(model), z, z, c)
+    with pytest.raises((UnsupportedCounterfactualError, ValueError)):
+        CounterfactualAnalyzer(model).zvcf(z, z, c)
+
+
+def test_actuator_zvcf_rejects_broadcast_and_non_finite_ctrl() -> None:
+    """actuator_zvcf must reject length-1 broadcast and NaN ctrl before write."""
+    xml2 = (
+        '<mujoco><option solver="Newton"/><worldbody>'
+        '<body name="a" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/>'
+        '<geom type="sphere" size=".05" mass="1"/>'
+        '<body name="b" pos="0.2 0 0"><joint name="j2" type="hinge" axis="0 1 0"/>'
+        '<geom type="sphere" size=".05" mass="1"/></body></body></worldbody>'
+        '<actuator><motor joint="j1"/><motor joint="j2"/></actuator></mujoco>'
+    )
+    m2 = mujoco.MjModel.from_xml_string(xml2)
+    with pytest.raises(ValueError):
+        actuator_zvcf(m2, mujoco.MjData(m2), np.zeros(2), np.zeros(2), np.array([1.0]))
+    xml0 = (
+        '<mujoco><option solver="Newton"/><worldbody>'
+        '<body name="a" pos="0 0 1"><joint name="j1" type="hinge" axis="0 1 0"/>'
+        '<geom type="sphere" size=".05" mass="1"/></body></worldbody>'
+        '<actuator><motor joint="j1" gear="0"/></actuator></mujoco>'
+    )
+    m0 = mujoco.MjModel.from_xml_string(xml0)
+    with pytest.raises(ValueError):
+        actuator_zvcf(
+            m0, mujoco.MjData(m0), np.zeros(1), np.zeros(1), np.array([np.nan])
         )
