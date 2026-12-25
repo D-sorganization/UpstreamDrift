@@ -57,6 +57,17 @@ never carries video. The result is badged `model_scenario` and is not
 authoritative (ADR 0041). A contract violation, including a fit that does not
 converge, returns 422 with the typed error name in `detail.code`.
 
+### Estimating Swing Tempo from Club Keypoints
+
+`POST /api/v1/tools/motion-capture/club-tempo` turns per-frame `grip_px` and
+`head_px` pixels, detector `confidence` and `fps` into backswing and downswing
+times and their ratio (issue #16390). Use `null` for an unobserved coordinate;
+a request holds at most 2400 frames and never carries video. Unobserved frames
+are masked, never bridged, so a swing without an observed backswing, top pause
+and impact returns 422. The backswing is timed from the frame where shaft speed
+passes 20 % of its peak, which is later than the true takeaway. The result is an image-plane `model_scenario`, not an
+authoritative timing measurement (ADR 0041).
+
 ---
 
 ## When to Choose Each Engine
