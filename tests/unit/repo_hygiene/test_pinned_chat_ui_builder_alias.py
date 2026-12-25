@@ -109,7 +109,7 @@ try:
     importlib.import_module("shared.python.chat._qt.ui_builder")
 except ModuleNotFoundError as error:
     assert error.name == "shared.python.chat._qt.ui_builder"
-    assert "no vendored or installed Tools chat UI builder" in str(error)
+    assert "no vendored or installed Tools module" in str(error)
 else:
     raise AssertionError("missing provider fell back to UpstreamDrift's copy")
 """
