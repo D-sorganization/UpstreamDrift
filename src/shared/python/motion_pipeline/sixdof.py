@@ -168,7 +168,8 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
             dq[s] = np.gradient(quat[s], t, axis=0) if n > 1 else np.zeros((1, 4))
         jframes = []
         for i in range(n):
-            qv, qdv = [], []
+            qv: list[float] = []
+            qdv: list[float] = []
             for s in segs:
                 qv.extend((*pos[s][i], *quat_log(quat[s][i])))
                 qdv.extend((*dp[s][i], *_quat_omega(quat[s][i], dq[s][i])))
