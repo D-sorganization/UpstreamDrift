@@ -12,11 +12,13 @@ import pytest
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
+    JointDef,
     JointStateFrame,
     JointTrajectory,
     Marker,
     MarkerFrame,
     MarkerTrajectory,
+    SkeletonRig,
 )
 from src.shared.python.motion_pipeline.sources import load_any
 
@@ -41,7 +43,7 @@ def _sample_markers(*, with_calibration: bool = False) -> MarkerTrajectory:
         )
         for i in range(4)
     ]
-    cal = Calibration(camera_ids=["cam0"]) if with_calibration else None
+    cal = Calibration(id="cal0", source_fps=100.0) if with_calibration else None
     return MarkerTrajectory(id="syn-1", frames=frames, calibration=cal)
 
 
@@ -131,10 +133,15 @@ def test_trc_refuses_unsupported_joint_trajectory(tmp_path: Path) -> None:
         write_any,
     )
 
+    rig = SkeletonRig(
+        id="rig0",
+        root_joint="hip",
+        joints={"hip": JointDef(name="hip", axes=["X"])},
+    )
     jt = JointTrajectory(
         id="j1",
-        joint_names=["hip"],
-        frames=[JointStateFrame(timestamp=0.0, positions=[0.1])],
+        skeleton=rig,
+        frames=[JointStateFrame(timestamp=0.0, q=[0.1])],
     )
     with pytest.raises(LossyConversionError):
         write_any(jt, tmp_path / "j.trc", allow_lossy=True)
