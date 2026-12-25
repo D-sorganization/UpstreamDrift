@@ -1,0 +1,1 @@
+{"issue": 17211, "keyframes": {"address": ["address", 1.0], "finish": ["finish", 1.0], "impact": ["impact", 1.0], "mid_backswing": ["top", 0.5], "top": ["top", 1.0]}, "mujoco": "3.8.0", "rows": ["before", "after"], "stills": ["golfer_placket_face_on_before_after.png", "golfer_placket_close_up_before_after.png"], "views": {"close_up": [0.0, -20.0, 0.55], "face_on": [0.0, 5.0]}}
