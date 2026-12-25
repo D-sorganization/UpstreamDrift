@@ -71,6 +71,11 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 
 if TYPE_CHECKING:
     from shared.python.ai.adapters.base import BaseAgentAdapter
+    from src.shared.python.sidekick.agent.action_service import (
+        ActionResult,
+        SidekickActionService,
+    )
+    from src.shared.python.sidekick.agent.planner import SidekickAgentPlanner
 
 from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
 
@@ -133,6 +138,11 @@ class AIAssistantPanel(QWidget):
         # so it shares the panel's (GUI) thread affinity.
         self._main_thread_dispatcher = MainThreadToolDispatcher(self)
         self._tools_registry.set_main_thread_dispatcher(self._main_thread_dispatcher)
+        # Launcher-owned Sidekick action bridge (#17305). Both stay None until
+        # set_action_service() attaches a service, so a host that never calls
+        # it keeps the plain-chat behaviour.
+        self._sidekick_action_service: SidekickActionService | None = None
+        self._sidekick_planner: SidekickAgentPlanner | None = None
         self._rag_store = SimpleRAGStore()
         self._memory_manager = MemoryManager()
         self._refresh_prompt_memory()
@@ -583,6 +593,20 @@ class AIAssistantPanel(QWidget):
             self._memory_manager.build_prompt_memory()
         )
         self._context.metadata["project_root"] = str(self._project_root)
+        # The Sidekick system prompt is derived from the attached service, so
+        # it is rebuilt here rather than cached: detaching the service must
+        # remove it, or the model keeps being told about actions it can no
+        # longer invoke.
+        if self._sidekick_action_service is None:
+            self._context.metadata.pop("sidekick_system_prompt", None)
+        else:
+            from src.shared.python.sidekick.agent.planner import (
+                build_sidekick_system_prompt,
+            )
+
+            self._context.metadata["sidekick_system_prompt"] = (
+                build_sidekick_system_prompt(service=self._sidekick_action_service)
+            )
 
     def _on_memory_sync_requested(self) -> None:
         archived_contexts: list[ConversationContext] = []
@@ -752,6 +776,54 @@ class AIAssistantPanel(QWidget):
             rag_enabled=self._rag_enabled,
             max_expertise=self._context.user_expertise.value,
         )
+        declarations.extend(self._sidekick_tool_declarations())
+        return declarations
+
+    def _sidekick_tool_declarations(self) -> list[dict[str, Any]]:
+        """Declare the attached action service to the provider.
+
+        Returns an empty list when no service is attached, so a host that
+        never calls :meth:`set_action_service` sees the registry tools
+        alone. The catalogue is gated by the service's own default-deny
+        policy rather than by the repository ``_access_mode``, which only
+        governs file and codebase tools.
+        """
+        if self._sidekick_planner is None:
+            return []
+
+        provider_format = self._provider_tool_format()
+        declarations: list[dict[str, Any]] = []
+        for exported in self._sidekick_planner.export_for_tool_registry():
+            name = str(exported["name"])
+            description = str(exported["description"])
+            parameters = dict(exported["parameters"])
+            if provider_format == "anthropic":
+                declarations.append(
+                    {
+                        "name": name,
+                        "description": description,
+                        "input_schema": parameters,
+                    }
+                )
+            elif provider_format == "openai":
+                declarations.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "description": description,
+                            "parameters": parameters,
+                        },
+                    }
+                )
+            else:
+                declarations.append(
+                    {
+                        "name": name,
+                        "description": description,
+                        "parameters": parameters,
+                    }
+                )
         return declarations
 
     # ------------------------------------------------------------------
@@ -768,6 +840,67 @@ class AIAssistantPanel(QWidget):
         """
         self._mcp_pool = pool
         self._refresh_mcp_status()
+
+    def set_action_service(self, service: SidekickActionService | None) -> None:
+        """Attach the launcher-owned Sidekick action service (#17305).
+
+        Passing ``None`` detaches it and restores plain-chat behaviour,
+        which is what a host that never calls this method gets.
+
+        Args:
+            service: A service built with a policy and an audit sink, or
+                ``None`` to detach.
+
+        Raises:
+            TypeError: If ``service`` is neither a
+                :class:`SidekickActionService` nor ``None``. The panel is
+                left unattached in that case, so a wrong-typed host never
+                ends up advertising actions it cannot dispatch.
+        """
+        if service is None:
+            if self._sidekick_action_service is not None:
+                self._sidekick_action_service.set_main_thread_dispatcher(None)
+            self._sidekick_action_service = None
+            self._sidekick_planner = None
+            self._refresh_prompt_memory()
+            return
+
+        from src.shared.python.sidekick.agent.action_service import (
+            SidekickActionService as _Service,
+        )
+        from src.shared.python.sidekick.agent.planner import SidekickAgentPlanner
+
+        if not isinstance(service, _Service):
+            raise TypeError(
+                "service must be a SidekickActionService or None, "
+                f"got {type(service).__name__}"
+            )
+        self._sidekick_action_service = service
+        # Route every dispatch through the GUI thread so a tool call raised
+        # from the background StreamWorker cannot touch Qt widgets off-thread.
+        service.set_main_thread_dispatcher(self._main_thread_dispatcher)
+        self._sidekick_planner = SidekickAgentPlanner(service=service)
+        self._refresh_prompt_memory()
+
+    def invoke_sidekick_action(
+        self,
+        action_id: str,
+        params: dict[str, Any] | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> ActionResult:
+        """Dispatch one action through the attached service.
+
+        The service owns the policy verdict and the audit record, so this
+        is the only action entry point a chat surface needs.
+
+        Raises:
+            RuntimeError: If no action service is attached.
+        """
+        service = self._sidekick_action_service
+        if service is None or self._sidekick_planner is None:
+            raise RuntimeError("no Sidekick action service is attached")
+        return service.invoke(action_id, dict(params or {}), dry_run=dry_run)
 
     def _refresh_mcp_status(self) -> None:
         """Query the pool for connected-server count and update the indicator."""

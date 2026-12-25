@@ -1,9 +1,11 @@
-"""AIAssistantPanel wiring for launcher-owned Sidekick actions (#7209)."""
+"""AIAssistantPanel wiring for launcher-owned Sidekick actions (#7209, #17305)."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+import types
 from typing import Any
 
 import pytest
@@ -125,3 +127,157 @@ def test_panel_invokes_sidekick_actions_on_gui_thread(
 
     assert result.ok is True
     assert host.focused == ["workspace"]
+
+
+def _action_names(declarations: list[dict[str, Any]]) -> list[str]:
+    """Extract the provider-facing tool names from one declaration list."""
+    return [str(entry["function"]["name"]) for entry in declarations]
+
+
+def test_attached_actions_reach_the_real_send_path(qapp, tmp_path, monkeypatch) -> None:
+    """The declarations come from the path ``_process_message`` uses.
+
+    Asserting on ``_build_tool_declarations`` instead of the Sidekick
+    helper alone kills the false pass where a panel declares actions in
+    a test harness but the shipped send path never includes them.
+    """
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=_Host(),
+        )
+    )
+
+    send_path = _action_names(panel._build_tool_declarations())
+
+    assert set(_action_names(panel._sidekick_tool_declarations())) <= set(send_path)
+    assert "sidekick.action.subtab.focus" in send_path
+
+
+def test_detaching_the_service_clears_prompt_and_declarations(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A detached service must stop advertising actions the model cannot run."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=_Host(),
+        )
+    )
+    assert "sidekick_system_prompt" in panel._context.metadata
+
+    panel.set_action_service(None)
+
+    assert "sidekick_system_prompt" not in panel._context.metadata
+    assert panel._sidekick_tool_declarations() == []
+
+
+@pytest.mark.parametrize("rejected", [object(), "subtab.focus", 7, ["subtab.list"]])
+def test_set_action_service_rejects_non_service_without_attaching(
+    qapp, tmp_path, monkeypatch, rejected: Any
+) -> None:
+    """Wrong-typed input is refused at the seam, leaving the panel unchanged."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(TypeError, match="SidekickActionService"):
+        panel.set_action_service(rejected)
+
+    assert panel._sidekick_tool_declarations() == []
+    assert "sidekick_system_prompt" not in panel._context.metadata
+
+
+def test_invoke_without_an_attached_service_runs_nothing(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The refusal is typed and precedes any dispatch."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="no Sidekick action service is attached"):
+        panel.invoke_sidekick_action("subtab.focus", {"tab_id": "workspace"})
+
+
+def test_panel_denied_action_is_audited_and_never_reaches_the_host(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A policy denial through the surface still leaves an audit record."""
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=host,
+        )
+    )
+
+    denied = panel.invoke_sidekick_action(
+        "subtab.workspace.set_variable",
+        {"name": "x", "value": 1},
+    )
+
+    assert denied.ok is False
+    assert "forbidden by policy" in (denied.error or "")
+    assert host.focused == []
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "sidekick_action_audit.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [(r["action_id"], r["ok"]) for r in records] == [
+        ("subtab.workspace.set_variable", False)
+    ]
+
+
+def test_panel_reports_unbacked_simulation_action_as_not_implemented(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The surface forwards the honest stub instead of a fabricated success."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+
+    result = panel.invoke_sidekick_action(
+        "host.simulation.run",
+        {"_confirmed": True},
+    )
+
+    assert result.ok is False
+    assert "not implemented" in (result.error or "")
+
+
+def test_embed_adapter_setter_seam_exists_on_the_shipped_panel(
+    qapp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook ``_SidekickEmbedAdapter`` calls is defined, not assumed.
+
+    The adapter used to reach for a ``set_action_service`` that
+    ``AIAssistantPanel`` never defined, so the launcher's gated service
+    never reached a chat surface. Pin the seam here at construction time
+    instead of discovering it on the first message.
+    """
+    from PyQt6.QtWidgets import QWidget
+
+    from src.shared.python.ai.gui.assistant_panel import AIAssistantPanel
+    from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+
+    setter = getattr(AIAssistantPanel, "set_action_service", None)
+    assert callable(setter)
+
+    service = create_launcher_action_service(
+        launcher=_Launcher(),
+        embedded_host=_Host(),
+    )
+    monkeypatch.setattr(AIAssistantPanel, "_load_history", lambda self: None)
+
+    class _Parent(QWidget):
+        sidekick_action_service = service
+
+    widget = _SidekickEmbedAdapter().create_main_widget(_Parent())
+
+    assert isinstance(widget, AIAssistantPanel)
+    assert widget._sidekick_action_service is service
