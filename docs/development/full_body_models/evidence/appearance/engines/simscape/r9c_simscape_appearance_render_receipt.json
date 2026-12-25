@@ -1,0 +1,39 @@
+{
+  "schema_version": "simscape-appearance-render-receipt/v1",
+  "issue": 12690,
+  "epic": 12678,
+  "matlab_release": "2025b",
+  "matlab_version": "25.2.0.3177638 (R2025b) Update 5",
+  "python_version": "3.12",
+  "model": "GS3DX_Human",
+  "renderer": "gs3dx_render.m",
+  "appearance_file": "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/appearance/gs3dx_appearance.v1.json",
+  "appearance_sha256": "efe2e15bf2861122fef90e2d00d56af43e4359ba8412bf95a36d2b784d7818ad",
+  "chest_ml_over_ap": 1.4428,
+  "pelvis_ml_over_ap": 1.3043,
+  "generated_utc": "2026-12-25T16:15:14Z",
+  "views": [
+    {
+      "view": "face_on",
+      "simscape_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_face_on_address.png",
+      "simscape_sha256": "c58171ba9beb1b02f4359466e48247750841df99d4ac3e45b6b040c8af6739ea",
+      "width_px": 960,
+      "height_px": 720,
+      "mujoco_still": "docs/development/full_body_models/evidence/appearance/shared_appearance_spec/r8_driver_face_on_address.png",
+      "mujoco_sha256": "3fb01da43abf81821704c903c87dc274d28c705ada19d148bd14931c01e5f5de",
+      "comparison_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_vs_mujoco_face_on_address.png",
+      "comparison_sha256": "454775b01d736770085950a7a91155f71e05f304180f19173521ca4a9a597563"
+    },
+    {
+      "view": "down_the_line",
+      "simscape_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_down_the_line_address.png",
+      "simscape_sha256": "dccbc3b205997a8fdaa220ae3d33229d4747a3fa32a65a7e6399fce889441dc1",
+      "width_px": 960,
+      "height_px": 720,
+      "mujoco_still": "docs/development/full_body_models/evidence/appearance/shared_appearance_spec/r8_driver_down_the_line_address.png",
+      "mujoco_sha256": "23c07ac653ee7e6ceb80882135be1950b5aba4c6c80eaef7c1ee159d1341c786",
+      "comparison_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_vs_mujoco_down_the_line_address.png",
+      "comparison_sha256": "7a254b663ea86e8472109ed36e31a2b7563925bd5d35195554152e0de9da5cef"
+    }
+  ]
+}

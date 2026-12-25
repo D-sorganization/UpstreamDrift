@@ -35,6 +35,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from typing import Any
 
 SCHEMA_VERSION = "simscape-appearance/v1"
 RECEIPT_SCHEMA_VERSION = "simscape-appearance-receipt/v1"
+RENDER_RECEIPT_SCHEMA_VERSION = "simscape-appearance-render-receipt/v1"
 # Every case of exploratory_gs3dx/tests/test_gs3dx_appearance.m; the receipt
 # must show each one passed in R2025b.
 REQUIRED_MATLAB_TESTS = (
@@ -51,6 +53,10 @@ REQUIRED_MATLAB_TESTS = (
     "applied_model_equals_the_file_and_the_dynamics_are_unchanged",
     "pelvis_wears_the_trousers_and_trunk_is_wider_than_deep_in_the_world",
 )
+REQUIRED_RENDER_VIEWS = ("face_on", "down_the_line")
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_BANNER_HEIGHT_PX = 44
+_PANEL_GAP_PX = 16
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SPEC = (
     REPO_ROOT / "docs/development/full_body_models/full_body_spec_anthro_driver.json"
@@ -61,6 +67,13 @@ DEFAULT_APPEARANCE = (
 DEFAULT_OUTPUT = (
     REPO_ROOT / "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab"
     "/exploratory_gs3dx/appearance/gs3dx_appearance.v1.json"
+)
+DEFAULT_EVIDENCE_DIR = (
+    REPO_ROOT / "docs/development/full_body_models/evidence/appearance/engines/simscape"
+)
+DEFAULT_MUJOCO_DIR = (
+    REPO_ROOT
+    / "docs/development/full_body_models/evidence/appearance/shared_appearance_spec"
 )
 
 ROLES = ("skin", "top", "pants", "shoe", "hand_left", "hand_right")
@@ -316,6 +329,200 @@ def appearance_sha256(text: str) -> str:
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
 
+def file_sha256(path: Path) -> str:
+    """Return the lowercase SHA-256 hex digest of an existing file."""
+    if not path.is_file():
+        raise ValueError(f"missing file for sha256: {path}")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_png_dimensions(path: Path) -> tuple[int, int]:
+    """Read ``(width, height)`` from a PNG IHDR header, failing closed."""
+    if not path.is_file():
+        raise ValueError(f"missing PNG file: {path}")
+    hdr = path.read_bytes()[:24]
+    if len(hdr) < 24 or hdr[:8] != _PNG_SIG or hdr[12:16] != b"IHDR":
+        raise ValueError(f"not a valid PNG header: {path}")
+    w, h = struct.unpack(">II", hdr[16:24])
+    if w <= 0 or h <= 0:
+        raise ValueError(f"non-positive PNG dimensions {w}x{h}: {path}")
+    return int(w), int(h)
+
+
+def _assert_non_blank_png(path: Path) -> None:
+    """Reject a solid-colour or blank PNG image."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        extrema = [b.getextrema() for b in img.convert("RGB").split()]
+    if all(lo == hi for lo, hi in extrema):
+        raise ValueError(f"rendered PNG is blank (solid colour): {path}")
+
+
+def compose_side_by_side(
+    left_path: Path,
+    right_path: Path,
+    output_path: Path,
+    left_label: str,
+    right_label: str,
+) -> tuple[int, int]:
+    """Compose two PNG stills side by side with a header banner (DbC)."""
+    for label, p in (("left", left_path), ("right", right_path)):
+        if not p.is_file():
+            raise ValueError(f"missing {label} PNG: {p}")
+    for name, txt in (("left_label", left_label), ("right_label", right_label)):
+        if not isinstance(txt, str) or not txt.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    from PIL import Image, ImageDraw, ImageFont
+
+    with Image.open(left_path) as lr, Image.open(right_path) as rr:
+        left_img, right_img = lr.convert("RGB"), rr.convert("RGB")
+        if right_img.height != left_img.height:
+            w2 = max(1, round(right_img.width * left_img.height / right_img.height))
+            right_img = right_img.resize(
+                (w2, left_img.height), Image.Resampling.LANCZOS
+            )
+        total_w = left_img.width + _PANEL_GAP_PX + right_img.width
+        total_h = _BANNER_HEIGHT_PX + left_img.height
+        canvas = Image.new("RGB", (total_w, total_h), (255, 255, 255))
+        canvas.paste(left_img, (0, _BANNER_HEIGHT_PX))
+        canvas.paste(right_img, (left_img.width + _PANEL_GAP_PX, _BANNER_HEIGHT_PX))
+    draw, font = ImageDraw.Draw(canvas), ImageFont.load_default()
+    draw.rectangle([(0, 0), (total_w, _BANNER_HEIGHT_PX - 1)], fill=(30, 36, 46))
+    for x, lbl in (
+        (16, left_label),
+        (left_img.width + _PANEL_GAP_PX + 16, right_label),
+    ):
+        draw.text((x, 14), lbl.strip(), fill=(255, 255, 255), font=font)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(output_path, format="PNG")
+    return total_w, total_h
+
+
+def _check_positive_ratio(receipt: Mapping[str, Any], key: str) -> float:
+    """Validate a trunk ML/AP ratio field is a finite real number > 1.0."""
+    raw = receipt.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"{key} must be a real number > 1.0, got {raw!r}")
+    val = float(raw)
+    if not math.isfinite(val) or val <= 1.0:
+        raise ValueError(f"{key} must exceed 1.0 (ML > AP), got {val!r}")
+    return val
+
+
+def _resolve_under_root(repo_root: Path, rel: Any, label: str) -> Path:
+    """Resolve a repository-relative path and prevent traversal outside root."""
+    if not isinstance(rel, str) or not rel.strip():
+        raise ValueError(f"{label} must be a non-empty path string")
+    root = repo_root.resolve()
+    target = (root / rel).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{label} escapes repo root: {rel!r}") from exc
+    if not target.is_file():
+        raise ValueError(f"missing {label}: {rel}")
+    return target
+
+
+def _validate_render_view(item: Mapping[str, Any], repo_root: Path) -> None:
+    """Validate one view entry of an R9c render receipt (DbC)."""
+    sim = _resolve_under_root(repo_root, item.get("simscape_still"), "simscape_still")
+    mj = _resolve_under_root(repo_root, item.get("mujoco_still"), "mujoco_still")
+    cmp_p = _resolve_under_root(
+        repo_root, item.get("comparison_still"), "comparison_still"
+    )
+    w, h = read_png_dimensions(sim)
+    if item.get("width_px") != w or item.get("height_px") != h:
+        raise ValueError(f"dimensions mismatch for {item.get('view')}: {w}x{h}")
+    read_png_dimensions(mj)
+    if read_png_dimensions(cmp_p)[0] <= w:
+        raise ValueError(f"comparison still is not side-by-side wider than {w}px")
+    for p, key in (
+        (sim, "simscape_sha256"),
+        (mj, "mujoco_sha256"),
+        (cmp_p, "comparison_sha256"),
+    ):
+        if item.get(key) != file_sha256(p):
+            raise ValueError(f"{key} mismatch for {item.get('view')}")
+    _assert_non_blank_png(sim)
+    _assert_non_blank_png(cmp_p)
+
+
+def _validate_receipt_header(
+    receipt: Mapping[str, Any], expected_schema: str, appearance_text: str
+) -> None:
+    """Validate common R2025b receipt header fields (DRY across receipt types)."""
+    if not isinstance(receipt, Mapping):
+        raise ValueError("receipt must be a mapping")
+    if receipt.get("schema_version") != expected_schema:
+        raise ValueError(
+            f"unknown receipt schema {receipt.get('schema_version')!r}, "
+            f"want {expected_schema}"
+        )
+    if receipt.get("matlab_release") != "2025b":
+        raise ValueError(
+            f"receipt release {receipt.get('matlab_release')!r}: acceptance needs R2025b"
+        )
+    if receipt.get("appearance_sha256") != appearance_sha256(appearance_text):
+        raise ValueError("receipt is stale: appearance file changed since the run")
+
+
+def validate_render_receipt(
+    receipt: Mapping[str, Any], appearance_text: str, repo_root: Path = REPO_ROOT
+) -> None:
+    """Accept only an R2025b native-render receipt bound to this appearance (DbC)."""
+    _validate_receipt_header(receipt, RENDER_RECEIPT_SCHEMA_VERSION, appearance_text)
+    _check_positive_ratio(receipt, "chest_ml_over_ap")
+    _check_positive_ratio(receipt, "pelvis_ml_over_ap")
+    views = receipt.get("views")
+    if not isinstance(views, list):
+        raise ValueError("render receipt is missing 'views'")
+    by_view = {v.get("view"): v for v in views if isinstance(v, Mapping)}
+    for view in REQUIRED_RENDER_VIEWS:
+        if view not in by_view:
+            raise ValueError(f"render receipt is missing view {view!r}")
+        _validate_render_view(by_view[view], repo_root)
+
+
+def compose_comparison_evidence(
+    receipt_path: Path,
+    repo_root: Path = REPO_ROOT,
+    mujoco_dir: Path = DEFAULT_MUJOCO_DIR,
+) -> dict[str, Any]:
+    """Compose Simscape-vs-MuJoCo comparison PNGs and update the render receipt."""
+    if not receipt_path.is_file():
+        raise ValueError(f"missing render receipt: {receipt_path}")
+    receipt: dict[str, Any] = json.loads(receipt_path.read_text(encoding="utf-8"))
+    root = repo_root.resolve()
+    for entry in receipt.get("views", []):
+        view = entry["view"]
+        sim = _resolve_under_root(root, entry["simscape_still"], "simscape_still")
+        mj = mujoco_dir / f"r8_driver_{view}_address.png"
+        if not mj.is_file():
+            raise ValueError(f"missing MuJoCo reference still: {mj}")
+        cmp_p = sim.parent / f"r9c_driver_simscape_vs_mujoco_{view}_address.png"
+        tview = view.replace("_", " ").title()
+        compose_side_by_side(
+            sim,
+            mj,
+            cmp_p,
+            f"Simscape GS3DX (R2025b, Shared Spec) - {tview}",
+            f"MuJoCo (R8 Shared Spec) - {tview}",
+        )
+        entry.update(
+            mujoco_still=mj.resolve().relative_to(root).as_posix(),
+            mujoco_sha256=file_sha256(mj),
+            comparison_still=cmp_p.resolve().relative_to(root).as_posix(),
+            comparison_sha256=file_sha256(cmp_p),
+        )
+    validate_render_receipt(
+        receipt, DEFAULT_OUTPUT.read_bytes().decode("utf-8"), repo_root=root
+    )
+    receipt_path.write_bytes(render_json(receipt).encode("utf-8"))
+    return receipt
+
+
 def validate_receipt(receipt: Mapping[str, Any], appearance_text: str) -> None:
     """Accept only an R2025b receipt of every required case against this file (DbC).
 
@@ -325,16 +532,7 @@ def validate_receipt(receipt: Mapping[str, Any], appearance_text: str) -> None:
     ``appearance_text`` (the file was re-exported after the MATLAB run), or a
     required case that is missing, failed or incomplete.
     """
-    version = receipt.get("schema_version")
-    if version != RECEIPT_SCHEMA_VERSION:
-        raise ValueError(
-            f"unknown receipt schema {version!r}, want {RECEIPT_SCHEMA_VERSION}"
-        )
-    release = receipt.get("matlab_release")
-    if release != "2025b":
-        raise ValueError(f"receipt release {release!r}: acceptance needs R2025b")
-    if receipt.get("appearance_sha256") != appearance_sha256(appearance_text):
-        raise ValueError("receipt is stale: appearance file changed since the run")
+    _validate_receipt_header(receipt, RECEIPT_SCHEMA_VERSION, appearance_text)
     if "tests" not in receipt:
         raise ValueError("receipt is missing 'tests'")
     by_name = {t["name"]: t for t in receipt["tests"]}
@@ -396,7 +594,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--check", action="store_true", help="fail if the committed file is stale"
     )
+    parser.add_argument(
+        "--compose-comparison",
+        type=Path,
+        default=None,
+        help="compose Simscape vs MuJoCo side-by-side stills for a render receipt",
+    )
     args = parser.parse_args(argv)
+    if args.compose_comparison is not None:
+        compose_comparison_evidence(args.compose_comparison)
+        return 0
     text = render_json(export(args.spec, args.appearance))
     if args.check:
         current = (

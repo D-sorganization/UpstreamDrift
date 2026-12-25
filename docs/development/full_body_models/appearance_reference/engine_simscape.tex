@@ -50,13 +50,19 @@ python -m pytest -o addopts="" tests/unit/scripts/test_export_simscape_appearanc
 "C:/Program Files/MATLAB/R2025b/bin/matlab.exe" -batch \
   "pyenv('Version','<python312 with ezc3d>'); addpath(pwd, 'tools'); \
    gs3dx_appearance_receipt"   % from exploratory_gs3dx/
+"C:/Program Files/MATLAB/R2025b/bin/matlab.exe" -batch \
+  "pyenv('Version','<python312 with ezc3d>'); addpath(pwd, 'tools'); \
+   gs3dx_appearance_render('<path to C3D_TA_Driver.c3d>')"   % from exploratory_gs3dx/
+PYTHONPATH=.:vendor/ud-tools/src python3 scripts/export_simscape_appearance.py \
+  --compose-comparison docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_simscape_appearance_render_receipt.json
 python -m pytest -o addopts="" tests/unit/scripts/test_simscape_appearance_receipt.py
 \end{verbatim}
-\texttt{gs3dx\_appearance\_receipt} runs every case of
-\texttt{test\_gs3dx\_appearance.m} and writes
-\texttt{evidence/appearance/engines/simscape/r9c\_test\_gs3dx\_appearance\_receipt.json}.
-\texttt{validate\_receipt} accepts it only when the release is R2025b, every
-case passed and its SHA-256 of the appearance file (CRLF folded to LF) matches
-the committed file; re-exporting the appearance invalidates the receipt until
-MATLAB is re-run. The receipt proves the unittest ran, not the native render
-or human visual sign-off, which stay deferred.
+\texttt{gs3dx\_appearance\_receipt} runs \texttt{test\_gs3dx\_appearance.m} and writes
+\texttt{r9c\_test\_gs3dx\_appearance\_receipt.json}. \texttt{gs3dx\_appearance\_render}
+renders \texttt{GS3DX\_Human} at address (face-on and down-the-line, $960\times 720$)
+via \texttt{gs3dx\_render.m} in MATLAB R2025b and writes
+\texttt{r9c\_simscape\_appearance\_render\_receipt.json};
+\texttt{--compose-comparison} pairs each still side by side with the R8 MuJoCo
+still. \texttt{validate\_receipt} and \texttt{validate\_render\_receipt} enforce
+R2025b, trunk ML $>$ AP, and the appearance SHA-256. Human visual sign-off and
+re-saving \texttt{GS3DX\_Human.slx} remain open.
