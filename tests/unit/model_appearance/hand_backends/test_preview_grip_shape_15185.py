@@ -229,3 +229,28 @@ def test_a_hand_on_another_taper_is_refused() -> None:
     hand = harness.build(spec, "lead", grip_radius_m=_RADIUS_M, backend="stub")
     with pytest.raises(ValueError, match="taper"):
         comparison.club_under_hand(hand, spec)
+
+
+@pytest.mark.parametrize(
+    ("taper", "error", "message"),
+    [
+        pytest.param(True, TypeError, "grip_taper must be a number", id="bool"),
+        pytest.param("0.015", TypeError, "grip_taper must be a number", id="str"),
+        pytest.param([0.015], TypeError, "grip_taper must be a number", id="list"),
+        pytest.param(float("nan"), ValueError, "grip_taper must be finite", id="nan"),
+        pytest.param(float("inf"), ValueError, "grip_taper must be finite", id="inf"),
+        pytest.param(
+            float("-inf"), ValueError, "grip_taper must be finite", id="minus-inf"
+        ),
+    ],
+)
+def test_an_invalid_taper_is_refused_by_the_contract_guard(
+    taper: object, error: type[Exception], message: str
+) -> None:
+    """The guard names the broken field, not a downstream comparison (#17302)."""
+    spec = GripSpec.legacy()
+    hand = _Harness(taper).build(  # type: ignore[arg-type]
+        spec, "lead", grip_radius_m=_RADIUS_M, backend="stub"
+    )
+    with pytest.raises(error, match=message):
+        comparison.club_under_hand(hand, spec)
