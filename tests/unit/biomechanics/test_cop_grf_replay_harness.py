@@ -248,6 +248,15 @@ def test_chatter_detection_is_bounded_in_time():
     assert detect_chatter(fast) is True
 
 
+def test_detect_chatter_rejects_non_finite_transition_times():
+    """DbC: non-finite or bool transition timestamps fail closed instead of returning False."""
+    for bad_time in (math.nan, math.inf, -math.inf, True):
+        with pytest.raises(ValueError, match="finite"):
+            detect_chatter(
+                [("f0", bad_time, "stance->flight"), ("f1", 0.01, "flight->stance")]
+            )
+
+
 def test_replay_harness_chatter_window_excludes_slow_transitions():
     """FC-022 (#17395): the committed chatter window is bounded, not the whole run."""
     harness = ReplayHarness(
@@ -273,6 +282,46 @@ def test_replay_harness_chatter_window_excludes_slow_transitions():
         idx += 1
 
     assert harness.get_first_chatter_window() is None
+
+
+def test_replay_harness_chatter_window_stops_at_end_bound():
+    """FC-022 (#17395): a burst followed by a late transition keeps only the bounded window."""
+    harness = ReplayHarness(
+        foot_hulls={"left": [(0.0, 0.0), (0.2, 0.0), (0.2, 0.1), (0.0, 0.1)]},
+        engage_threshold_n=20.0,
+        release_threshold_n=10.0,
+        dwell_time_s=0.015,
+        chatter_window_s=0.5,
+    )
+
+    def _frame(idx: int, t: float, fz: float) -> None:
+        c = [ContactPointRecord(f"c{idx}", "calcn_l", "left", (0.1, 0.05, 0.0), (0.0, 0.0, fz))]
+        harness.record_frame(f"f{idx:04d}", t, "test:17395", c)
+
+    idx = 0
+    for _ in range(5):  # initial stance
+        _frame(idx, idx * 0.01, 300.0)
+        idx += 1
+    for _ in range(4):  # drop to flight (commits transition 1)
+        _frame(idx, idx * 0.01, 0.0)
+        idx += 1
+    for _ in range(4):  # reload quickly inside chatter_window_s (commits transition 2)
+        _frame(idx, idx * 0.01, 300.0)
+        idx += 1
+    for _ in range(120):  # 1.2 s quiet stance, well beyond chatter_window_s
+        _frame(idx, idx * 0.01, 300.0)
+        idx += 1
+    for _ in range(5):  # late liftoff outside chatter_window_s (commits transition 3)
+        _frame(idx, idx * 0.01, 0.0)
+        idx += 1
+
+    assert len(harness._transitions) == 3
+    window = harness.get_first_chatter_window()
+    assert window is not None
+    assert len(window["transitions"]) == 2
+    assert window["start_frame"] == harness._transitions[0][0]
+    assert window["end_frame"] == harness._transitions[1][0]
+    assert window["transitions"][-1][1] - window["transitions"][0][1] <= harness.chatter_window_s
 
 
 def test_split_foot_load_keeps_foot_in_support_hull():

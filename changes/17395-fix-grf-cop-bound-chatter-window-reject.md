@@ -1,4 +1,4 @@
 ---
 issue: 17395
-summary: "fix(grf,cop): bound chatter window, reject NaN channels, raw-CoP BoS at liftoff"
+summary: "fix(grf,cop): filter contacts per-foot stance, bound chatter window, reject NaN channels"
 ---

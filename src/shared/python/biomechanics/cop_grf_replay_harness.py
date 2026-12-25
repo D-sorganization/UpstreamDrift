@@ -197,7 +197,16 @@ def detect_chatter(
         raise ValueError(f"min_oscillations must be an int >= 2, got {min_oscillations!r}")
     if isinstance(max_window_s, bool) or not math.isfinite(max_window_s) or max_window_s <= 0.0:
         raise ValueError(f"max_window_s must be finite > 0, got {max_window_s!r}")
-    times = [float(entry[1]) for entry in transitions]
+    times: list[float] = []
+    for entry in transitions:
+        raw_t = entry[1]
+        if (
+            isinstance(raw_t, (bool, np.bool_))
+            or not isinstance(raw_t, (int, float, np.integer, np.floating))
+            or not math.isfinite(float(raw_t))
+        ):
+            raise ValueError(f"transition time must be finite, got {raw_t!r}")
+        times.append(float(raw_t))
     return any(
         times[i + min_oscillations - 1] - times[i] <= max_window_s
         for i in range(len(times) - min_oscillations + 1)

@@ -14,7 +14,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from src.shared.python.biomechanics.cop_grf_replay_harness import ContactPointRecord
+from src.shared.python.biomechanics.cop_grf_replay_harness import (
+    ContactPointRecord,
+    signed_distance_to_polygon_2d,
+)
 from src.shared.python.biomechanics.grf_cop_filtering import (
     FilteredGrfCopStream,
     RawWrenchCopStream,
@@ -25,6 +28,10 @@ from src.shared.python.biomechanics.grf_cop_filtering import (
     zero_phase_filter_wrench_6d,
 )
 from src.shared.python.biomechanics.grf_cop_physics import GrfCopContractError
+from src.shared.python.biomechanics.simulation_output import (
+    OutputMeta,
+    SimulationOutput,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -204,10 +211,9 @@ def test_liftoff_moment_smear_does_not_report_a_false_bos_excursion() -> None:
     """FC-022 (#17395): an unloaded foot must not smear its moment into a false excursion.
 
     The left foot keeps a residual contact torque while its normal load decays through
-    the release threshold. The zero-phase filter attenuates that force faster than the
-    low-frequency moment, so the filtered CoP jumps left of the still-loaded right foot
-    exactly when the raw contacts drop the left foot from the support hull. BoS follows
-    the measured (raw) CoP, which stays inside the right foot's hull.
+    the release threshold. Filtering each foot over its own active stance prevents the
+    unloaded foot's prior load from smearing into the single-support frames, so both
+    the published filtered CoP and the BoS flag stay inside the right foot's hull.
     """
     hulls = {
         "left": [(-0.05, -0.08), (0.05, -0.08), (0.05, 0.08), (-0.05, 0.08)],
@@ -248,3 +254,102 @@ def test_liftoff_moment_smear_does_not_report_a_false_bos_excursion() -> None:
         f"false BoS excursion {margins[worst]:.4f} m at frame {worst} "
         f"(filtered CoP {stream.filtered_cop_m[worst]}, state {stream.contact_state[worst]})"
     )
+    for idx, state in enumerate(stream.contact_state):
+        f_cop = stream.filtered_cop_m[idx]
+        if state == "right_only" and f_cop is not None:
+            assert signed_distance_to_polygon_2d(f_cop[:2], hulls["right"]) >= 0.0
+
+
+def test_bilateral_liftoff_publishes_unsmearing_filtered_wrench_cop_and_canonical_bos() -> (
+    None
+):
+    """FC-022 (#17395): published filtered wrench/CoP and canonical SimulationOutput must not carry the -0.0603 m liftoff smear."""
+    hulls = {
+        "left": [(-0.25, -0.05), (-0.15, -0.05), (-0.15, 0.05), (-0.25, 0.05)],
+        "right": [(0.15, -0.05), (0.25, -0.05), (0.25, 0.05), (0.15, 0.05)],
+    }
+    n_double, n_single = 80, 80
+    n_total = n_double + n_single
+    t = np.arange(n_total, dtype=float) / FS_HZ
+    frames = [
+        [
+            ContactPointRecord(
+                "l",
+                "foot_l",
+                "left",
+                (-0.2, 0.0, 0.0),
+                (0.0, 0.0, 400.0 if i < n_double else 0.0),
+            ),
+            ContactPointRecord(
+                "r", "foot_r", "right", (0.2, 0.0, 0.0), (0.0, 0.0, 400.0)
+            ),
+        ]
+        for i in range(n_total)
+    ]
+    stream = process_grf_cop_stream(t, frames, foot_hulls=hulls, cutoff_hz=CUTOFF_HZ)
+    assert isinstance(stream, FilteredGrfCopStream)
+
+    first_liftoff = n_double
+    assert stream.contact_state[first_liftoff] == "right_only"
+    ff, fm = stream.filtered_wrench_o[first_liftoff]
+    assert ff[2] == pytest.approx(400.0, abs=1e-6)
+    f_cop = stream.filtered_cop_m[first_liftoff]
+    assert f_cop is not None
+    assert f_cop[0] == pytest.approx(0.2, abs=1e-6)
+    assert signed_distance_to_polygon_2d(f_cop[:2], hulls["right"]) == pytest.approx(
+        0.05, abs=1e-6
+    )
+    assert stream.bos_valid[first_liftoff] is True
+    assert stream.bos_margin_m[first_liftoff] == pytest.approx(0.05, abs=1e-6)
+
+    canonical = SimulationOutput.build(
+        time_s=float(t[first_liftoff]),
+        filtered_wrench_6d=(*ff, *fm),
+        foot_hull=hulls["right"],
+        meta=OutputMeta(
+            contact_state=stream.contact_state[first_liftoff],
+            gate_alpha=stream.gate_alpha[first_liftoff],
+        ),
+    )
+    assert canonical.bos_valid is True
+    assert canonical.bos_margin_m == pytest.approx(0.05, abs=1e-6)
+
+
+def test_bos_uses_denoised_filtered_cop_and_rejects_high_frequency_stance_noise() -> (
+    None
+):
+    """FC-022 (#17395): BoS must evaluate the denoised filtered CoP so stance noise does not cause false excursions."""
+    hull = [(0.0, -0.05), (0.20, -0.05), (0.20, 0.05), (0.0, 0.05)]
+    fs = 1000.0
+    n_frames = 600
+    t = np.arange(n_frames, dtype=float) / fs
+    fz = 600.0
+    true_x = 0.010  # 10 mm inside left edge at x = 0.0
+    false_invalid = 0
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        noisy_x = true_x + rng.normal(0.0, 0.005, size=n_frames)
+        frames = [
+            [
+                ContactPointRecord(
+                    f"l_{i}",
+                    "foot_l",
+                    "left",
+                    (0.10, 0.0, 0.0),
+                    (0.0, 0.0, fz),
+                    (0.0, (0.10 - float(noisy_x[i])) * fz, 0.0),
+                )
+            ]
+            for i in range(n_frames)
+        ]
+        stream = process_grf_cop_stream(
+            t, frames, foot_hulls={"left": hull}, cutoff_hz=CUTOFF_HZ
+        )
+        assert isinstance(stream, FilteredGrfCopStream)
+        false_invalid += sum(not ok for ok in stream.bos_valid)
+        for idx, f_cop in enumerate(stream.filtered_cop_m):
+            assert f_cop is not None
+            assert stream.bos_margin_m[idx] == pytest.approx(
+                signed_distance_to_polygon_2d(f_cop[:2], hull), abs=1e-12
+            )
+    assert false_invalid == 0

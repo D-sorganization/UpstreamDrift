@@ -214,12 +214,19 @@ def test_dynamics_query_preconditions():
 
 def test_flight_builder_yields_unavailable_cop_and_closed_gate():
     """Flight has no ground contact: CoP is UNAVAILABLE (never available-as-NaN) and the gate is closed (#17395 FC-016)."""
-    out = _built(contact_state="flight", bos_valid=True)
+    out = _built(
+        contact_state="flight",
+        bos_valid=True,
+        cop_wrench_m=Channel("available", "m", (0.1, 0.0, 0.0)),
+    )
     assert out.contact_state == "flight"
     assert out.bos_valid is False
     assert out.cop_m.availability == "UNAVAILABLE"
     assert out.cop_m.values is None
     assert "flight" in out.cop_m.reason.lower()
+    assert out.cop_wrench_m is not None
+    assert out.cop_wrench_m.availability == "UNAVAILABLE"
+    assert out.cop_wrench_m.values is None
     assert out.gate_alpha == 0.0
 
     # Non-flight behaviour is untouched: the same ground wrench keeps the solved, finite CoP.

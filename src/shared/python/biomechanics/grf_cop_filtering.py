@@ -298,6 +298,47 @@ def stance_intervals(in_contact: ArrayLike) -> tuple[tuple[int, int], ...]:
     return tuple((int(a), int(b)) for a, b in zip(starts, stops, strict=True))
 
 
+def _filter_runs_in_place(
+    times_s: Array,
+    wrench_6d: Array,
+    runs: tuple[tuple[int, int], ...],
+    *,
+    sample_rate_hz: float,
+    effective_cutoff_hz: float,
+    fallbacks: dict[str, int],
+) -> Array:
+    """Filter each half-open ``(start, stop)`` run of ``wrench_6d`` independently."""
+    out = wrench_6d.copy()
+    for start, stop in runs:
+        seg, prov = zero_phase_filter_wrench_6d(
+            times_s[start:stop],
+            wrench_6d[start:stop],
+            fs_hz=sample_rate_hz,
+            effective_cutoff_hz=effective_cutoff_hz,
+        )
+        out[start:stop] = seg
+        if not prov.applied:
+            fallbacks[prov.fallback_reason] = fallbacks.get(prov.fallback_reason, 0) + 1
+    return out
+
+
+def _summarize_per_stance_provenance(
+    base: FilterProvenance, total_runs: int, fallbacks: dict[str, int]
+) -> FilterProvenance:
+    """Aggregate per-stance run fallbacks into a single ``FilterProvenance`` record."""
+    if total_runs == 0 or base.sample_rate_hz <= 0.0:
+        reason = "no_stance" if total_runs == 0 else base.fallback_reason
+        return replace(
+            base, mode=_RAW_FALLBACK_MODE, applied=False, fallback_reason=reason
+        )
+    applied = sum(fallbacks.values()) < total_runs
+    reason = "; ".join(
+        f"{why}:{count}/{total_runs}" for why, count in sorted(fallbacks.items())
+    )
+    mode = _PER_STANCE_MODE if applied else _RAW_FALLBACK_MODE
+    return replace(base, mode=mode, applied=applied, fallback_reason=reason)
+
+
 def filter_wrench_per_stance(
     times_s: ArrayLike,
     wrench_6d: ArrayLike,
@@ -330,30 +371,83 @@ def filter_wrench_per_stance(
     _, base = zero_phase_filter_wrench_6d(
         t, w, fs_hz=fs_hz, effective_cutoff_hz=effective_cutoff_hz
     )
-    out = w.copy()
     runs = stance_intervals(mask)
     if not runs or base.sample_rate_hz <= 0.0:
-        reason = "no_stance" if not runs else base.fallback_reason
-        return out, replace(
-            base, mode=_RAW_FALLBACK_MODE, applied=False, fallback_reason=reason
-        )
+        return w.copy(), _summarize_per_stance_provenance(base, len(runs), {})
     fallbacks: dict[str, int] = {}
-    for start, stop in runs:
-        seg, prov = zero_phase_filter_wrench_6d(
-            t[start:stop],
-            w[start:stop],
-            fs_hz=base.sample_rate_hz,
-            effective_cutoff_hz=effective_cutoff_hz,
-        )
-        out[start:stop] = seg
-        if not prov.applied:
-            fallbacks[prov.fallback_reason] = fallbacks.get(prov.fallback_reason, 0) + 1
-    applied = sum(fallbacks.values()) < len(runs)
-    reason = "; ".join(
-        f"{why}:{count}/{len(runs)}" for why, count in sorted(fallbacks.items())
+    out = _filter_runs_in_place(
+        t,
+        w,
+        runs,
+        sample_rate_hz=base.sample_rate_hz,
+        effective_cutoff_hz=effective_cutoff_hz,
+        fallbacks=fallbacks,
     )
-    mode = _PER_STANCE_MODE if applied else _RAW_FALLBACK_MODE
-    return out, replace(base, mode=mode, applied=applied, fallback_reason=reason)
+    return out, _summarize_per_stance_provenance(base, len(runs), fallbacks)
+
+
+def _filter_contacts_per_foot_stance(
+    times_s: Array,
+    contacts_by_frame: Sequence[Sequence[ContactPointRecord]],
+    whole_stance: NDArray[np.bool_],
+    *,
+    origin: Vec3,
+    ground_z: float,
+    release_n: float,
+    cutoff_hz: float,
+    raw_total_w: Array,
+) -> tuple[Array, FilterProvenance]:
+    """Filter each foot's 6-D contact wrench over its own active stance intervals.
+
+    Filtering the summed bilateral wrench across a single-foot liftoff smears the
+    lifted foot's prior load and moment into post-liftoff single-support frames,
+    pulling the published filtered wrench and CoP outside the remaining foot's hull
+    (#17395 FC-022). Filtering per foot over ``whole_stance & (foot_fz >= release_n)``
+    eliminates cross-liftoff smear while preserving stance denoising and exact raw
+    flight frames.
+    """
+    feet = sorted({c.foot for fc in contacts_by_frame for c in fc})
+    if not feet:
+        return filter_wrench_per_stance(
+            times_s, raw_total_w, whole_stance, effective_cutoff_hz=cutoff_hz
+        )
+    _, base = zero_phase_filter_wrench_6d(
+        times_s, raw_total_w, effective_cutoff_hz=cutoff_hz
+    )
+    if base.sample_rate_hz <= 0.0:
+        return raw_total_w.copy(), _summarize_per_stance_provenance(base, 0, {})
+
+    foot_wrenches: dict[str, Array] = {
+        foot: np.zeros((times_s.size, 6), dtype=np.float64) for foot in feet
+    }
+    for idx, fc in enumerate(contacts_by_frame):
+        by_foot: dict[str, list[ContactPointRecord]] = {}
+        for c in fc:
+            by_foot.setdefault(c.foot, []).append(c)
+        for foot, foot_contacts in by_foot.items():
+            nf, nm, _ = compute_wrench_cop(
+                foot_contacts, origin=origin, ground_z=ground_z, min_fz=release_n
+            )
+            foot_wrenches[foot][idx, :3] = nf
+            foot_wrenches[foot][idx, 3:] = nm
+
+    filt_total = np.zeros_like(raw_total_w)
+    total_runs = 0
+    fallbacks: dict[str, int] = {}
+    for foot in feet:
+        fw = foot_wrenches[foot]
+        foot_mask = whole_stance & (fw[:, 2] >= release_n)
+        runs = stance_intervals(foot_mask)
+        total_runs += len(runs)
+        filt_total += _filter_runs_in_place(
+            times_s,
+            fw,
+            runs,
+            sample_rate_hz=base.sample_rate_hz,
+            effective_cutoff_hz=cutoff_hz,
+            fallbacks=fallbacks,
+        )
+    return filt_total, _summarize_per_stance_provenance(base, total_runs, fallbacks)
 
 
 # fmt: off
@@ -470,8 +564,17 @@ def process_grf_cop_stream(
         raw_cops.append(r_cop)
         centroids.append(compute_pressure_centroid(fc, ground_z=ground_z))
 
-    stance = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg).in_contact
-    filt_w, prov = filter_wrench_per_stance(t, raw_w, stance, effective_cutoff_hz=cutoff_hz)
+    stance = np.asarray(compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg).in_contact, dtype=np.bool_)
+    filt_w, prov = _filter_contacts_per_foot_stance(
+        t,
+        contacts_by_frame,
+        stance,
+        origin=origin,
+        ground_z=ground_z,
+        release_n=rel,
+        cutoff_hz=cutoff_hz,
+        raw_total_w=raw_w,
+    )
     gate = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     g_raw_cops, filt_cops, bos_v, bos_m, states = [], [], [], [], []
     for idx, fc in enumerate(contacts_by_frame):
@@ -479,14 +582,11 @@ def process_grf_cop_stream(
         ff, fm = filt_w[idx, :3], filt_w[idx, 3:]
         cop_arr = center_of_pressure(ff, fm + np.cross(orig_arr, ff), ground_height_m=ground_z, min_fz=rel) if ok else None
         f_cop = None if cop_arr is None else (float(cop_arr[0]), float(cop_arr[1]), float(cop_arr[2]))
-        raw_cop = raw_cops[idx] if ok else None
-        g_raw_cops.append(raw_cop)
+        g_raw_cops.append(raw_cops[idx] if ok else None)
         filt_cops.append(f_cop)
-        # BoS is a statement about where the measured reaction acts, and the support hull is
-        # built from the raw contacts, so the CoP must come from the same raw wrench. A
-        # zero-phase-filtered CoP attenuates a foot's force faster than its moment and can
-        # report a false liftoff excursion once that foot leaves the hull (#17395 FC-022).
-        valid, margin, state = _evaluate_frame_bos(fc, raw_cop, gate.in_contact[idx], foot_hulls, rel)
+        # BoS evaluates the denoised filtered CoP so stance noise is rejected while per-foot
+        # stance filtering keeps unloaded feet from smearing across liftoff (#17395 FC-022).
+        valid, margin, state = _evaluate_frame_bos(fc, f_cop, gate.in_contact[idx], foot_hulls, rel)
         bos_v.append(valid)
         bos_m.append(margin)
         states.append(state)

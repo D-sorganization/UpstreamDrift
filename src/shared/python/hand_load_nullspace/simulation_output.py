@@ -2,9 +2,9 @@
 # ruff: noqa: E301, E302, E305, E306
 """Versioned immutable serializable SimulationOutput and DynamicsQuery interface (#15794 B2 / #15731).
 
-Unavailable channels carry no payload. CoP threshold is 5 N. An available channel may carry
-NaN only where the quantity is computed as undefined (the ground CoP in flight, #15859);
-infinite values and placeholder zero-fills are refused.
+Unavailable channels carry no payload and require a reason. CoP threshold is 5 N.
+Available channels carry only finite measurements (NaN, infinite values, and placeholder
+zero-fills are refused); undefined quantities such as ground CoP in flight are UNAVAILABLE.
 """
 from __future__ import annotations
 from abc import abstractmethod
@@ -398,8 +398,11 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
         # reason rather than an available channel filled with NaN (#17395 FC-016).
         bos_valid = False
         gate_alpha = 0.0
+        flight_cop = _missing("CoP UNAVAILABLE: flight (no ground contact)", "m")
         if cop.availability == "available":
-            cop = _missing("CoP UNAVAILABLE: flight (no ground contact)", "m")
+            cop = flight_cop
+        if cop_wrench_m is not None and cop_wrench_m.availability == "available":
+            cop_wrench_m = flight_cop
     match_id, model_def_hash, subj_hash, artifact_hash = lineage
     return SimulationOutput(
         SCHEMA_VERSION, frame, float(time_s), solution.load_kind, solution.replay_badge,
