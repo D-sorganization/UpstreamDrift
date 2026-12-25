@@ -364,3 +364,30 @@ def test_baseline_read_performs_no_network_call_at_import_time(
     monkeypatch.setattr(subprocess, "run", _forbid)
     monkeypatch.setattr(socket, "create_connection", _forbid)
     importlib.reload(mod)
+
+
+def test_unreadable_baseline_ref_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unresolvable --base-ref refuses instead of skipping the comparison."""
+    m, t, c = _init_parity_baseline_repo(tmp_path)
+
+    findings = validate_paths(m, t, c, base_ref="origin/absent-branch")
+
+    assert _codes(findings) == {"baseline_unavailable"}
+    assert (
+        main(
+            [
+                "--matrix",
+                str(m),
+                "--tolerances",
+                str(t),
+                "--changelog",
+                str(c),
+                "--base-ref",
+                "origin/absent-branch",
+            ]
+        )
+        == 1
+    )
+    assert "baseline_unavailable" in capsys.readouterr().err
