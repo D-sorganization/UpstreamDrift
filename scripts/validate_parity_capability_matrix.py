@@ -9,6 +9,8 @@ the qualification profile. This gate reads the hand-authored schema v2 files:
 - ``src/config/parity_capability_changelog.yaml``
 
 Precondition: each document is a mapping with ``schema_version`` ``2.0.0``.
+With ``--baseline-ref`` the matrix and tolerances are additionally read at that
+git ref; a ref that cannot be read is a ``baseline`` finding, never a skip.
 Postcondition: the return value is a list of ``code:detail`` strings, empty
 when the package meets the epic gate.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -60,17 +63,74 @@ def _require_schema(document: Mapping[str, Any], label: str) -> list[str]:
 def _load_yaml(path: Path) -> tuple[Any, list[str]]:
     """Load YAML from a path, returning an unreadable finding on failure."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")), []
-    except (OSError, yaml.YAMLError) as exc:
+        return _parse_yaml_text(path.read_text(encoding="utf-8"), path.name)
+    except OSError as exc:
         return None, [_finding("unreadable", f"{path.name}: {exc}")]
 
 
 def _load_json(path: Path) -> tuple[Any, list[str]]:
     """Load JSON from a path, returning an unreadable finding on failure."""
     try:
-        return json.loads(path.read_text(encoding="utf-8")), []
-    except (OSError, json.JSONDecodeError) as exc:
+        return _parse_json_text(path.read_text(encoding="utf-8"), path.name)
+    except OSError as exc:
         return None, [_finding("unreadable", f"{path.name}: {exc}")]
+
+
+def _parse_yaml_text(text: str, label: str) -> tuple[Any, list[str]]:
+    """Parse YAML text, returning an unreadable finding on failure."""
+    try:
+        return yaml.safe_load(text), []
+    except yaml.YAMLError as exc:
+        return None, [_finding("unreadable", f"{label}: {exc}")]
+
+
+def _parse_json_text(text: str, label: str) -> tuple[Any, list[str]]:
+    """Parse JSON text, returning an unreadable finding on failure."""
+    try:
+        return json.loads(text), []
+    except json.JSONDecodeError as exc:
+        return None, [_finding("unreadable", f"{label}: {exc}")]
+
+
+def _baseline_documents(
+    ref: str, matrix_path: Path, tolerances_path: Path
+) -> tuple[Any, Any, list[str]]:
+    """Return the matrix and tolerances committed at ``ref``.
+
+    Postcondition: either both documents are returned with no findings, or
+    both are ``None`` and at least one ``baseline`` finding explains why the
+    comparison could not run. A missing ref never silently skips the check.
+    """
+    documents: list[Any] = []
+    findings: list[str] = []
+    for path, parse in (
+        (matrix_path, _parse_json_text),
+        (tolerances_path, _parse_yaml_text),
+    ):
+        try:
+            relative = path.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            findings.append(
+                _finding("baseline", f"{ref}: {path.name} is outside the repository")
+            )
+            continue
+        try:
+            completed = subprocess.run(
+                ["git", "show", f"{ref}:{relative.as_posix()}"],
+                cwd=REPO_ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            findings.append(_finding("baseline", f"{ref}:{path.name}: {exc}"))
+            continue
+        document, parse_findings = parse(completed.stdout, f"{ref}:{path.name}")
+        findings.extend(parse_findings)
+        documents.append(document)
+    if findings:
+        return None, None, findings
+    return documents[0], documents[1], []
 
 
 def _approved(entries: Any, **need: object) -> bool:
@@ -363,15 +423,35 @@ def validate_paths(
     matrix_path: Path = MATRIX_PATH,
     tolerances_path: Path = TOLERANCES_PATH,
     changelog_path: Path = CHANGELOG_PATH,
+    *,
+    baseline_ref: str | None = None,
 ) -> list[str]:
-    """Load the three committed documents and validate them."""
+    """Load the three committed documents and validate them.
+
+    With ``baseline_ref`` the matrix and tolerances are also read at that git
+    ref, so a loosened ceiling is reported as ``tolerance_loosened`` unless the
+    changelog approves it (#17397 FC-032).
+    """
     matrix, matrix_errors = _load_json(matrix_path)
     tolerances, tolerance_errors = _load_yaml(tolerances_path)
     changelog, changelog_errors = _load_yaml(changelog_path)
     findings = matrix_errors + tolerance_errors + changelog_errors
     if findings:
         return findings
-    return validate_matrix(matrix, tolerances, changelog)
+    if baseline_ref is None:
+        return validate_matrix(matrix, tolerances, changelog)
+    baseline_matrix, baseline_tolerances, baseline_findings = _baseline_documents(
+        baseline_ref, matrix_path, tolerances_path
+    )
+    if baseline_findings:
+        return baseline_findings
+    return validate_matrix(
+        matrix,
+        tolerances,
+        changelog,
+        baseline_matrix=baseline_matrix,
+        baseline_tolerances=baseline_tolerances,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -380,8 +460,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--matrix", type=Path, default=MATRIX_PATH)
     parser.add_argument("--tolerances", type=Path, default=TOLERANCES_PATH)
     parser.add_argument("--changelog", type=Path, default=CHANGELOG_PATH)
+    parser.add_argument(
+        "--baseline-ref",
+        default=None,
+        help=(
+            "git ref to compare ceilings and statuses against, e.g. origin/main. "
+            "Required on pull requests; an unreadable ref fails the gate."
+        ),
+    )
     args = parser.parse_args(argv)
-    findings = validate_paths(args.matrix, args.tolerances, args.changelog)
+    findings = validate_paths(
+        args.matrix,
+        args.tolerances,
+        args.changelog,
+        baseline_ref=args.baseline_ref,
+    )
     for finding in findings:
         print(finding, file=sys.stderr)
     return 1 if findings else 0
