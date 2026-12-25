@@ -217,6 +217,24 @@ jobs:
         run: |
           pip install -e ".[jaxsim]"
 
+      # requires_sdformat tests run on this leg, and UD_REQUIRE_ENGINES turns
+      # their skip into a failure, so the CLI is a lane dependency (#17354).
+      # Ubuntu does not package it; OSRF publishes it for noble and resolute.
+      - name: Install sdformat CLI (jaxsim leg only)
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine) && matrix.engine == 'jaxsim' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          keyring=/usr/share/keyrings/gazebo-archive-keyring.gpg
+          sudo curl -fsSL --retry 3 https://packages.osrfoundation.org/gazebo.gpg -o "$keyring"
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=$keyring] https://packages.osrfoundation.org/gazebo/ubuntu-stable $codename main" \
+            | sudo tee /etc/apt/sources.list.d/gazebo-stable.list
+          sudo apt-get -o DPkg::Lock::Timeout=300 update -qq
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+            gz-tools2 sdformat16-cli
+          gz sdf --versions
+
       - name: Verify heavy dependencies
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
         run: |
