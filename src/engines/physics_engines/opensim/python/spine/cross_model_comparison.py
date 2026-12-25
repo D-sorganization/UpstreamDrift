@@ -94,6 +94,10 @@ class ComparisonArm:
                 raise ValueError(f"{name} must be a non-empty string")
         if not isinstance(self.passive_stiffness, bool):
             raise TypeError("passive_stiffness must be a bool")
+        if not isinstance(self.unavailable_reason, str):
+            raise TypeError("unavailable_reason must be a string")
+        if self.receipt_path is not None and not isinstance(self.receipt_path, Path):
+            raise TypeError("receipt_path must be a Path or None")
         if (self.receipt_path is None) != bool(self.unavailable_reason.strip()):
             raise ValueError("give exactly one of receipt_path, unavailable_reason")
 

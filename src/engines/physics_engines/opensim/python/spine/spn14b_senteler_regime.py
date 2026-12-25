@@ -231,14 +231,30 @@ def verify_senteler_regime_summary(
         "summary must be SentelerRegimeSummary",
     )
     expected = summarize_senteler_regimes(samples, thresholds)
-    if summary.counts != expected.counts:
+    # Strict types first: ``True == 1`` and ``1.0 == 1``, so plain equality
+    # would let a forged record pass with bool/float counts or indexes.
+    if (
+        not isinstance(summary.counts, dict)
+        or set(summary.counts) != set(REGIMES)
+        or any(type(value) is not int for value in summary.counts.values())
+        or summary.counts != expected.counts
+    ):
         raise SentelerRegimeIntegrityError(
             f"counts {summary.counts} != recomputed {expected.counts}"
         )
-    if not math.isclose(
-        summary.degraded_fraction, expected.degraded_fraction, rel_tol=1e-12
+    if (
+        isinstance(summary.degraded_fraction, bool)
+        or not isinstance(summary.degraded_fraction, (int, float))
+        or not math.isfinite(float(summary.degraded_fraction))
+        or not math.isclose(
+            float(summary.degraded_fraction), expected.degraded_fraction, rel_tol=1e-12
+        )
     ):
         raise SentelerRegimeIntegrityError("degraded_fraction does not recompute")
+    for field in ("first_extension_index", "first_heavy_load_index"):
+        value = getattr(summary, field)
+        if value is not None and type(value) is not int:
+            raise SentelerRegimeIntegrityError(f"{field} does not recompute")
     for field in (
         "first_extension_index",
         "first_heavy_load_index",
