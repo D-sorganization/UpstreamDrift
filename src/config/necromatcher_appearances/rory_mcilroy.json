@@ -7,8 +7,8 @@
   "glove": "lead",
   "cap_style": "baseball_cap_structured",
   "cap_material": "cap_white",
-  "hair_style": "short_crop",
+  "hair_style": "side_swept",
   "shoe_material": "shoe_white",
-  "shirt_rgb": [0.08, 0.22, 0.34],
-  "trousers_rgb": [0.66, 0.68, 0.70]
+  "shirt_rgb": [0.10, 0.14, 0.20],
+  "trousers_rgb": [0.10, 0.12, 0.15]
 }

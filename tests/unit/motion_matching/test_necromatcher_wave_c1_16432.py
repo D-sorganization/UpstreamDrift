@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,88 @@ REQUIRED_BENCHMARKS = {
     "pelvis_turn_top_deg",
     "thorax_turn_top_deg",
 }
+TEXT_KEYS = {"golfer_slug", "display_name", "era", "club_id", "evidence_tier"}
+NUMERIC_KEYS = {
+    "address_hold_s",
+    "backswing_duration_s",
+    "transition_pause_s",
+    "downswing_duration_s",
+    "follow_through_duration_s",
+    "dt_s",
+    "stance_width_shoulder_ratio",
+    "stance_open_deg",
+    "address_spine_tilt_deg",
+    "address_knee_flex_deg",
+    "scapula_relax_offset_rad",
+    "arm_extension_bias",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg",
+    "lead_heel_lift_top_m",
+    "transition_squat_m",
+    "pelvis_slide_impact_m",
+    "hand_height_top_offset_m",
+    "shaft_plane_offset_deg",
+    "trail_elbow_flare_top_deg",
+    "lead_wrist_flexion_top_deg",
+    "downswing_lag_deg",
+    "release_rate",
+    "finish_pelvis_turn_deg",
+    "finish_spine_extension_deg",
+    "finish_hand_height_offset_m",
+    "tee_height_m",
+    "timing_uncertainty_ms",
+    "wave",
+}
+OTHER_KEYS = {"sources", "unscored_observables", "reference_benchmarks"}
+COMMON_APPEARANCE = {
+    "era_theme": "tour",
+    "body_attire": "modern_tour_athletic",
+    "club_id": "modern_tour_driver",
+    "club_finish": "modern_carbon",
+    "glove": "lead",
+    "cap_style": "baseball_cap_structured",
+    "cap_material": "cap_white",
+}
+APPEARANCE = {
+    "rory_mcilroy": {"hair_style": "side_swept", "shoe_material": "shoe_white"},
+    "jon_rahm": {"hair_style": "short_crop", "shoe_material": "shoe_black"},
+}
+
+
+def _is_finite_number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_c1_swing_fields_are_exact_and_finite(slug: str) -> None:
+    s = json.loads((SWING_DIR / f"{slug}.json").read_text())
+    assert set(s) == TEXT_KEYS | NUMERIC_KEYS | OTHER_KEYS
+    assert all(isinstance(s[k], str) and s[k].strip() for k in TEXT_KEYS)
+    assert all(_is_finite_number(s[k]) for k in NUMERIC_KEYS)
+    # Metre-valued fields: catches values entered in millimetres.
+    assert all(abs(s[k]) < 1.0 for k in NUMERIC_KEYS if k.endswith("_m"))
+    for bench in s["reference_benchmarks"].values():
+        assert set(bench) == {"target", "uncertainty"}
+        assert all(_is_finite_number(v) for v in bench.values())
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_c1_appearance_matches_recorded_source(slug: str) -> None:
+    a = json.loads((APP_DIR / f"{slug}.json").read_text())
+    presets = json.loads(
+        (ROOT / "src/config/player_appearance_presets.json").read_text()
+    )
+    recorded = presets["players"][slug]["appearance"]
+    head, materials = recorded["head"], recorded["materials"]
+    assert a == {
+        **COMMON_APPEARANCE,
+        **APPEARANCE[slug],
+        "golfer_slug": slug,
+        "shirt_rgb": materials["polo_white"]["base_color"][:3],
+        "trousers_rgb": materials["trousers_charcoal"]["base_color"][:3],
+    }
+    assert a["cap_material"] == head["cap_material"]
+    assert a["hair_style"] == head["hair_style"]
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -63,8 +146,6 @@ def test_wave_c1_configs_valid_and_hygienic(slug: str) -> None:
 def test_wave_c1_signature_biomechanics_distinct() -> None:
     rm = json.loads((SWING_DIR / "rory_mcilroy.json").read_text())
     jr = json.loads((SWING_DIR / "jon_rahm.json").read_text())
-    jr_app = json.loads((APP_DIR / "jon_rahm.json").read_text())
-    assert jr_app["facial_hair"] == "short_beard"
     assert rm["thorax_turn_top_deg"] - jr["thorax_turn_top_deg"] >= 25.0
     assert (rm["thorax_turn_top_deg"] - rm["pelvis_turn_top_deg"]) - (
         jr["thorax_turn_top_deg"] - jr["pelvis_turn_top_deg"]

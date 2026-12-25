@@ -5,10 +5,12 @@
   "era": "Modern Tour",
   "club_id": "modern_tour_driver",
   "evidence_tier": "hybrid",
-  "timing_uncertainty_ms": 20.0,
+  "timing_uncertainty_ms": 45.0,
   "sources": [
-    "Modern Tour 45.5 in carbon-head driver spec (ERA_CLUBS modern_tour_driver)",
-    "Published Modern Tour biomechanics benchmarks: high X-factor elastic stretch, rapid hip clearance, explosive release"
+    "Driver length 45.5 in (1.156 m), modern_tour_driver spec",
+    "Illustrative estimate, not measured or published: all swing angles, durations and offsets (high X-factor, rapid hip clearance, explosive release); timing_uncertainty_ms is an assumed bound",
+    "reference_benchmarks repeat this file's own inputs: internal consistency only, not evidence of agreement with the golfer",
+    "evidence_tier hybrid is a placeholder from the fixed tier list; no video or biomechanics fit was performed"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
