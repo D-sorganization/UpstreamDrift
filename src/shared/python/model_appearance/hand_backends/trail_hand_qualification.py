@@ -7,7 +7,7 @@ existing hand configs and observations; fails closed under python and python -O.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -246,8 +246,26 @@ def validate_declared_constraints(cfg: QualificationConfig) -> tuple[CheckResult
     )
 
 
-def _back_off_ok(bs: Sequence[float], max_deg: float, step: float) -> bool:
-    if not bs or bs[0] > max_deg + _TOL:
+def _ray_names_match(arch: ArchObs) -> bool:
+    """Each measured ray occurs once and only moving rays are active."""
+    active = set(arch.trail_active_rays)
+    measured = dict(arch.ray_angles_deg)
+    return (
+        len(active) == len(arch.trail_active_rays)
+        and len(measured) == len(arch.ray_angles_deg)
+        and active.issubset(joint_angles.FINGERS)
+        and active == {ray for ray, angles in measured.items() if any(angles)}
+    )
+
+
+def _back_off_ok(trigger: TriggerObs, max_deg: float, step: float) -> bool:
+    """The final wrap must be the spread retained by the trigger finger."""
+    bs = trigger.back_off_deg
+    if (
+        not bs
+        or bs[0] > max_deg + _TOL
+        or abs(bs[-1] - trigger.trail_spread_deg) > _TOL
+    ):
         return False
     return all(
         (d := p - c) > 0 and (abs(d - step) <= _TOL or (c == 0 and d < step))
@@ -262,7 +280,7 @@ def _eval_checks(
     (lo, hi), (plo, phi) = cfg.stretch
     (glo, ghi), (alo, ahi) = cfg.trigger_gap_m, cfg.azimuth_deg
     es, ps, tw = a.edge_stretch, a.palm_stretch, a.max_axial_twist_rad
-    g, bo = t.index_middle_gap_m, _back_off_ok(t.back_off_deg, td, cfg.back_off_deg)
+    g, bo = t.index_middle_gap_m, _back_off_ok(t, td, cfg.back_off_deg)
     sw, hands = (
         sorted(m.wrist_bend_deg for m in w.cuff_metrics),
         (
@@ -274,7 +292,11 @@ def _eval_checks(
     rows: list[tuple[str, bool, str]] = [
         ("arch.source_citation", REQUIRED_DOI in a.source_citation, REQUIRED_DOI),
         ("arch.lead_untouched", a.lead_active_rays == (), "empty"),
-        ("arch.ray_names", set(a.trail_active_rays) <= set(joint_angles.FINGERS), "ok"),
+        (
+            "arch.ray_names",
+            _ray_names_match(a),
+            f"active={a.trail_active_rays}, angles={a.ray_angles_deg}",
+        ),
         _gate("arch.limits", lambda: cls_arch(ar.limits_deg, ar.max_step_deg, hands)),
         ("arch.zero_twist", tw <= MAX_TWIST_RAD, f"{tw:.2e}"),
         ("arch.no_flips", a.flipped_faces == 0, f"{a.flipped_faces}"),
@@ -286,7 +308,11 @@ def _eval_checks(
         ("trigger.tip_contact", t.tip_gap_m <= t.tip_tol_m, f"{t.tip_gap_m:.4f}"),
         ("trigger.thumb_past", t.thumb_past_m <= cfg.max_thumb_past_m, "ok"),
         ("trigger.azimuth", alo <= t.azimuth_deg <= ahi, f"{t.azimuth_deg:.2f}"),
-        ("trigger.back_off", bo, f"{list(t.back_off_deg)}"),
+        (
+            "trigger.back_off",
+            bo,
+            f"attempts={t.back_off_deg}, retained={t.trail_spread_deg}",
+        ),
         ("wrist.default_seat", w.default_seat == DEFAULT_SEAT, w.default_seat),
         ("wrist.extension", w.extension_deg >= cfg.min_wrist_ext_deg, "ok"),
         ("wrist.cuff_sweep", sw == sorted(gt.wrist_bend_sweep_deg), f"{sw}"),
