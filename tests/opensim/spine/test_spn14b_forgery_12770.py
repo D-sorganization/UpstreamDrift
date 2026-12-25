@@ -32,6 +32,7 @@ from src.engines.physics_engines.opensim.python.spine.cross_model_table import (
     ComparisonTable,
     ComparisonTableContractError,
     ComparisonTableIntegrityError,
+    UnmatchedRow,
     build_comparison_table,
     render_markdown,
     verify_comparison_table,
@@ -433,6 +434,66 @@ def test_build_render_and_csv_refuse_a_repeated_row_key(tmp_path: Path) -> None:
     )
     with pytest.raises(ComparisonTableIntegrityError, match="duplicate key"):
         build_comparison_table(_pair_report(pair))
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value"),
+    [
+        ("arm_id", None),
+        ("base_model", 42),
+        ("status", 123),
+        ("reasons", "pass"),
+        ("reasons", (123,)),
+        ("law", 123),
+        ("request_sha256", 5),
+    ],
+)
+def test_render_and_csv_refuse_wrong_type_arm_text_cells(
+    tmp_path: Path, field: str, forged_value: Any
+) -> None:
+    table, _ = _unit_peak_table()
+    legit_arm = ArmRecord("a", "model-a", True, "pass", ())
+    arm = replace(legit_arm, **{field: cast(Any, forged_value)})
+    _assert_not_quotable(
+        replace(table, arms=(arm,)), "arm statuses", tmp_path / "forged.csv"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value"),
+    [
+        ("variant", None),
+        ("observable", 42),
+        ("level", 42),
+        ("quantity", None),
+        ("reason", 123),
+    ],
+)
+def test_render_and_csv_refuse_wrong_type_unmatched_text_cells(
+    tmp_path: Path, field: str, forged_value: Any
+) -> None:
+    table, _ = _unit_peak_table()
+    entry = UnmatchedRow("b", "observable", "L5_S1", "peak", "missing")
+    forged_entry = replace(entry, **{field: cast(Any, forged_value)})
+    _assert_not_quotable(
+        replace(table, unmatched=(forged_entry,)),
+        "unmatched",
+        tmp_path / "forged.csv",
+    )
+
+
+def test_build_refuses_wrong_type_arm_and_unmatched_text() -> None:
+    pair = _empty_report_pair()
+    bad_arm = ArmRecord("a", "model-a", True, cast(Any, 123), ())
+    with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+        build_comparison_table(
+            CrossModelReport(arms=(bad_arm,), pairs=(pair,), note="")
+        )
+    forged_pair = replace(
+        pair, unmatched=(("b", "obs", "L5_S1", "peak", cast(Any, 123)),)
+    )
+    with pytest.raises(ComparisonTableIntegrityError, match="unmatched"):
+        build_comparison_table(CrossModelReport(arms=(), pairs=(forged_pair,), note=""))
 
 
 def test_table_verify_refuses_dropped_arms() -> None:

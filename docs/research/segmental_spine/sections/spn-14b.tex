@@ -63,7 +63,7 @@ A forged record cannot upgrade itself: \texttt{render\_markdown} and
 \texttt{write\_table\_csv} refuse any table whose scientific status is not
 \texttt{unqualified}, whose acceptance flag is not exactly \texttt{False},
 whose row arithmetic does not close, or whose rows, arms, unmatched entries or
-note are malformed, or whose rows carry non-string text cells, a
+note are malformed, or whose rows, arms or unmatched entries carry non-string text cells, a
 non-\texttt{tuple} \texttt{differing\_factors} or a repeated (pair, observable,
 level, quantity) key (so CSV writes leave no file on refusal);
 \texttt{build\_comparison\_table} refuses forged report status or acceptance

@@ -120,9 +120,39 @@ def _require_unqualified_status(scientific_status: Any, is_acceptance: Any) -> N
 
 
 def _valid_arms(arms: Any) -> bool:
-    return isinstance(arms, tuple) and all(
-        isinstance(arm, ArmRecord) and isinstance(arm.passive_stiffness, bool)
-        for arm in arms
+    return isinstance(arms, tuple) and all(_valid_arm(arm) for arm in arms)
+
+
+def _valid_arm(arm: Any) -> bool:
+    return (
+        isinstance(arm, ArmRecord)
+        and isinstance(arm.passive_stiffness, bool)
+        and isinstance(arm.arm_id, str)
+        and isinstance(arm.base_model, str)
+        and isinstance(arm.status, str)
+        and isinstance(arm.reasons, tuple)
+        and all(isinstance(reason, str) for reason in arm.reasons)
+        and (arm.law is None or isinstance(arm.law, str))
+        and (arm.request_sha256 is None or isinstance(arm.request_sha256, str))
+    )
+
+
+def _valid_unmatched(entries: Any) -> bool:
+    return isinstance(entries, tuple) and all(
+        _valid_unmatched_entry(e) for e in entries
+    )
+
+
+def _valid_unmatched_entry(entry: Any) -> bool:
+    return isinstance(entry, UnmatchedRow) and all(
+        isinstance(value, str)
+        for value in (
+            entry.variant,
+            entry.observable,
+            entry.level,
+            entry.quantity,
+            entry.reason,
+        )
     )
 
 
@@ -205,9 +235,7 @@ def _require_quotable(table: ComparisonTable) -> None:
     _require_unique_keys(table.rows)
     if not _valid_arms(table.arms):
         raise ComparisonTableIntegrityError("arm statuses are malformed")
-    if not isinstance(table.unmatched, tuple) or not all(
-        isinstance(entry, UnmatchedRow) for entry in table.unmatched
-    ):
+    if not _valid_unmatched(table.unmatched):
         raise ComparisonTableIntegrityError("unmatched entries are malformed")
     if not isinstance(table.note, str):
         raise ComparisonTableIntegrityError("note must be a string")
@@ -341,7 +369,10 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
             rows[first:],
             key=lambda r: _sort_key(r.observable, r.level, r.quantity),
         )
-        unmatched.extend(UnmatchedRow(*entry) for entry in pair.unmatched)
+        for entry in pair.unmatched:
+            if len(entry) != 5 or not all(isinstance(value, str) for value in entry):
+                raise ComparisonTableIntegrityError("unmatched entries are malformed")
+            unmatched.append(UnmatchedRow(*entry))
     unmatched.sort(
         key=lambda u: (u.variant, *_sort_key(u.observable, u.level, u.quantity))
     )
