@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { RoutedContent } from "@/App";
-import { exampleContract, withValue } from "@/test/toolContractExample";
+import { exampleContract, listContract, withValue } from "@/test/toolContractExample";
 
 const fetchMock = vi.fn<typeof fetch>();
 const respond = (body: unknown, status = 200) =>
@@ -66,6 +66,20 @@ describe("ToolPage (#17283)", () => {
       await user.tab();
       expect(control).toHaveFocus();
     }
+  });
+
+  it("offers a list input as a multi-select with its default chosen (#17336)", async () => {
+    fetchMock.mockImplementation(async () => respond(listContract()));
+    renderPage();
+    const engines = await screen.findByRole("listbox", { name: "Engines" });
+    expect(engines).toHaveValue(["pendulum_stub"]);
+    expect(within(engines).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "mujoco", "drake", "pinocchio", "pendulum_stub",
+    ]);
+    await userEvent.selectOptions(engines, "drake");
+    expect(engines).toHaveValue(["drake", "pendulum_stub"]);
+    expect(screen.getByRole("listbox", { name: "Items (required)" })).toHaveValue([]);
+    expect(screen.getByRole("combobox", { name: "Package (required)" })).toHaveValue("default");
   });
 
   it("lists each result with its viewer", async () => {
