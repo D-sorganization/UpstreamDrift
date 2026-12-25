@@ -14,9 +14,10 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from src.shared.python.app_state import get_state_logger
 from src.shared.python.core.contracts import precondition
@@ -201,11 +202,11 @@ class ChatService:
                 ClaudeCodeAdapter,
             )
 
-            return ClaudeCodeAdapter(model=model)
+            return cast("BaseAgentAdapter", ClaudeCodeAdapter(model=model))
         if key in {"codex_cli", "codex"}:
             from src.shared.python.ai.adapters.codex_cli_adapter import CodexCliAdapter
 
-            return CodexCliAdapter(model=model)
+            return cast("BaseAgentAdapter", CodexCliAdapter(model=model))
         if key in {"agy", "antigravity", "antigravity_cli", "gemini_cli"}:
             if key == "gemini_cli":
                 logger.info(
@@ -216,15 +217,15 @@ class ChatService:
                     AntigravityCliAdapter,
                 )
 
-                from typing import cast
-
-                return cast(BaseAgentAdapter, AntigravityCliAdapter(model=model))
+                return cast("BaseAgentAdapter", AntigravityCliAdapter(model=model))
             except ImportError:
                 from src.shared.python.ai.adapters.gemini_cli_adapter import (
                     GeminiCliAdapter,
                 )
 
-                return GeminiCliAdapter(binary="agy", model=model)
+                return cast(
+                    "BaseAgentAdapter", GeminiCliAdapter(binary="agy", model=model)
+                )
         if key in {"cline_cli", "cline"}:
             from src.shared.python.ai.adapters.cline_adapter import ClineAdapter
 
@@ -694,6 +695,12 @@ _CONFIRMATION_REFUSAL = (
     "Tell the user what it would do and ask them to run it themselves."
 )
 
+# Adapters that flatten each turn into a single CLI prompt.
+_CLI_PROVIDER_NAMES = frozenset({"agy", "claude_code", "codex_cli", "gemini_cli"})
+_CLI_CONTINUATION_PROMPT = (
+    "Continue answering my last request using the tool results above."
+)
+
 
 class _StreamWorker:
     """Thread body that pumps adapter output (and tool calls) into a queue.
@@ -788,9 +795,10 @@ class _StreamWorker:
         tool_calls_accumulator: dict[int, dict[str, Any]] = {}
 
         adapter = self._service._adapter
+        message, context = _adapter_turn_input(adapter, self._temp_ctx)
         for chunk in adapter.stream_response(  # type: ignore[union-attr]
-            "",  # message already in context
-            self._temp_ctx,
+            message,
+            context,
             self._service._tool_declarations,
         ):
             if self._stop.is_set():
@@ -889,10 +897,39 @@ class _StreamWorker:
             return str(e), False
 
 
+def _adapter_turn_input(
+    adapter: Any, context: ConversationContext
+) -> tuple[str, ConversationContext]:
+    """Return the ``(message, context)`` pair for one adapter turn.
+
+    API adapters read the whole turn from ``context`` and take a blank message.
+    CLI adapters render one prompt and reject a blank message, so the pending
+    user message moves out of the history, or a continuation prompt follows the
+    tool results (#17303). ``context`` itself is never mutated.
+    """
+    if getattr(adapter, "PROVIDER_NAME", None) not in _CLI_PROVIDER_NAMES:
+        return "", context
+    last = context.messages[-1] if context.messages else None
+    if last is None or last.role != "user" or not last.content.strip():
+        return _CLI_CONTINUATION_PROMPT, context
+    return last.content, replace(context, messages=context.messages[:-1])
+
+
 def _accumulate_tool_call_delta(
     accumulator: dict[int, dict[str, Any]], delta: dict[str, Any]
 ) -> None:
-    """Merge one streamed ``tool_call_delta`` payload into ``accumulator``."""
+    """Merge one ``tool_call_delta`` payload into ``accumulator``.
+
+    API adapters stream OpenAI-style ``tool_calls`` fragments. CLI adapters emit
+    one complete ``ToolCall.to_dict()`` per chunk, with parsed arguments.
+    """
+    if "tool_calls" not in delta and delta.get("name"):
+        accumulator[len(accumulator)] = {
+            "id": delta.get("id"),
+            "name": delta["name"],
+            "arguments": json.dumps(delta.get("arguments") or {}),
+        }
+        return
     for tc in delta.get("tool_calls", []):
         idx = tc.get("index", 0)
         function = tc.get("function", {})

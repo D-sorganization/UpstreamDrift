@@ -7,10 +7,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from src.tools.shot_pattern_analysis.matched_result_text import (
+    MatchedResultText,
+    build_matched_result_text,
     format_matched_course_scoring,
     format_scenario_context,
     format_supported_population,
@@ -242,3 +245,165 @@ def test_large_but_finite_geometry_still_renders() -> None:
         "Scenario: Historical PGA tee shot on a flat hole with a fairway corridor "
         "(420 m hole, 2e+300 m fairway corridor)."
     )
+
+
+MATCHED_AVAILABLE_SUMMARY: dict[str, Any] = {
+    "status": "available",
+    "target_x_m": 250.0,
+    "config": {
+        "club": {
+            "club_id": "driver",
+            "loft_deg": 10.5,
+            "lie_deg": 60.0,
+            "shaft_lean_deg": 5.0,
+        },
+        "target_x_m": 250.0,
+    },
+    "nominals": {
+        "Straight": {
+            "face_deg": 0.0,
+            "path_deg": 0.0,
+            "speed_mps": 44.704,
+            "residual_m": 1.25,
+        },
+        "Draw": {
+            "face_deg": 1.5,
+            "path_deg": 3.0,
+            "speed_mps": 44.0,
+            "residual_m": 0.5,
+        },
+    },
+    "summary": {
+        "Straight": {
+            "supported_n": 9,
+            "total_n": 10,
+            "realized_face_path_correlation": 0.1234,
+            "unsupported_reasons": {},
+        },
+        "Draw": {
+            "supported_n": 4,
+            "total_n": 10,
+            "realized_face_path_correlation": None,
+            "unsupported_reasons": {"terminal_lie": 6},
+        },
+    },
+    "course_scoring": {
+        "status": "unavailable",
+        "reason": "fewer_than_two_common_supported_shots",
+        "paired_n": 1,
+        "total_n": 4,
+    },
+}
+
+
+def test_completed_text_matches_the_window_for_an_available_summary(
+    tmp_path: Path,
+) -> None:
+    """The headless build reproduces the window's exact result text byte for byte."""
+    text = build_matched_result_text(MATCHED_AVAILABLE_SUMMARY, tmp_path)
+    assert isinstance(text, MatchedResultText)
+    assert text.result == (
+        "Target: 250.0 m (fixed user-selected target). Solved nominal deliveries "
+        "(face/path; club speed; delivered loft; residual):\n"
+        "Straight: +0.00°/+0.00°; 100.0 mph; 5.50° loft; 1.250 m residual; "
+        "9/10 supported; empirical face/path ρ=+0.123; unsupported={}\n"
+        "Draw: +1.50°/+3.00°; 98.4 mph; 5.50° loft; 0.500 m residual; "
+        "4/10 supported; empirical face/path ρ=unavailable; "
+        "unsupported={'terminal_lie': 6}\n"
+        f"Results saved in {tmp_path}"
+    )
+    assert text.status == (
+        "Matched study complete. Density is conditional on supported airborne shots "
+        "where any attempts were unsupported."
+    )
+    assert text.scoring == (
+        "Model-conditional strokes gained is unavailable: Insufficient common "
+        "supported shots (1/4 common pairs; minimum 2 required)."
+    )
+
+
+def test_completed_text_names_the_lean_setting_target_protocol(tmp_path: Path) -> None:
+    """A None target means the study matched within its lean setting, not a fixed one."""
+    summary = {
+        **MATCHED_AVAILABLE_SUMMARY,
+        "config": {**MATCHED_AVAILABLE_SUMMARY["config"], "target_x_m": None},
+    }
+    text = build_matched_result_text(summary, tmp_path)
+    assert text.result.startswith(
+        "Target: 250.0 m (matched within this lean setting). Solved nominal deliveries"
+    )
+
+
+def test_completed_text_reports_unavailable_nominal_geometry(tmp_path: Path) -> None:
+    text = build_matched_result_text(
+        {"status": "unavailable", "reason": "nominal_wedge_unresolved"}, tmp_path
+    )
+    assert text.result == (
+        "No matched density was generated because the nominal setup is unavailable. "
+        f"Reason: nominal_wedge_unresolved. Results saved in {tmp_path}"
+    )
+    assert text.status == (
+        "Study completed with unavailable nominal geometry; "
+        "no endpoint figures were fabricated."
+    )
+    assert text.scoring == (
+        "Model-conditional strokes gained is unavailable because the nominal "
+        "delivery could not be solved."
+    )
+
+
+def test_completed_text_defaults_an_absent_reason(tmp_path: Path) -> None:
+    text = build_matched_result_text({"status": "unavailable"}, tmp_path)
+    assert "Reason: unspecified." in text.result
+
+
+def test_completed_text_refuses_a_non_mapping_summary(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="summary must be a Mapping"):
+        build_matched_result_text([], tmp_path)  # type: ignore[arg-type]
+
+
+def test_completed_text_refuses_a_summary_without_the_study_config(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="study config"):
+        build_matched_result_text({"status": "available"}, tmp_path)
+    with pytest.raises(ValueError, match="club delivery config"):
+        build_matched_result_text({"status": "available", "config": {}}, tmp_path)
+
+
+def test_window_delegates_completed_text_to_the_headless_module() -> None:
+    """No result/status/scoring copy stays inline in the PyQt6 window."""
+    root = Path(__file__).resolve().parents[3]
+    source = (root / "src/tools/shot_pattern_analysis/matched_gui.py").read_text(
+        encoding="utf-8"
+    )
+    assert "build_matched_result_text(" in source
+    for inline in (
+        "Solved nominal deliveries",
+        "No matched density was generated",
+        "Matched study complete. Density is conditional",
+        "Study completed with unavailable nominal geometry",
+    ):
+        assert inline not in source, inline
+
+
+def test_completed_text_builds_without_pyqt6() -> None:
+    code = (
+        "import sys; sys.modules['PyQt6'] = None; "
+        "from src.tools.shot_pattern_analysis.matched_result_text import "
+        "build_matched_result_text; "
+        "text = build_matched_result_text({'status': 'unavailable'}, '/tmp/out'); "
+        "assert text.result.startswith('No matched density was generated'); "
+        "assert not any(m.startswith('PyQt6.') for m in sys.modules)"
+    )
+    root = Path(__file__).resolve().parents[3]
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=root,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
