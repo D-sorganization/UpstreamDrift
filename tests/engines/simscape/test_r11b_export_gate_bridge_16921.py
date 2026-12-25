@@ -208,6 +208,41 @@ def test_bridge_tip_floor_discriminates_at_two_mm(
     assert result.consistent is want_consistent
 
 
+@pytest.mark.parametrize(
+    ("param_delta", "want_consistent"), [(9.0e-13, True), (1.1e-12, False)]
+)
+def test_bridge_param_floor_discriminates_at_1e_12(
+    param_delta: float, want_consistent: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = _chain()
+    target, shared = bridge.linearise_r11b_export(_export(chain), chain=chain)
+    masses = (shared.segment_masses_kg[0] + param_delta,) + shared.segment_masses_kg[1:]
+    tweaked = dataclasses.replace(shared, segment_masses_kg=masses)
+    monkeypatch.setattr(
+        bridge, "linearise_r11b_export", lambda payload, *, chain: (target, tweaked)
+    )
+    result = bridge.check_r11b_build_target_consistency(_export(chain), chain=chain)
+    assert result.tip_deflection_err_m == pytest.approx(0.0, abs=1e-12)
+    assert result.freq_rel_err_max == pytest.approx(0.0, abs=1e-12)
+    assert result.param_abs_err == pytest.approx(param_delta)
+    assert result.consistent is want_consistent
+
+
+def test_bridge_freq_floor_trips_at_one_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain = _chain()
+    target, shared = bridge.linearise_r11b_export(_export(chain), chain=chain)
+    stiff = shared.stiffness_matrix * 1.03  # ~1.5% modal-frequency shift
+    tweaked = dataclasses.replace(shared, stiffness_matrix=stiff)
+    monkeypatch.setattr(
+        bridge, "linearise_r11b_export", lambda payload, *, chain: (target, tweaked)
+    )
+    result = bridge.check_r11b_build_target_consistency(_export(chain), chain=chain)
+    assert result.freq_rel_err_max > 1e-2
+    assert result.consistent is False
+
+
 def test_bridge_module_has_no_bare_assert_or_print() -> None:
     tree = ast.parse(inspect.getsource(bridge))
     asserts = [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
