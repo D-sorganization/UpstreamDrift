@@ -153,27 +153,30 @@ def repair_outliers(
 
     A sample is an outlier when its residual from the quadratic through its
     +-``half`` neighbours (itself excluded) exceeds ``k`` times the median
-    residual in the position block (first 3 columns) or quaternion block, and
-    exceeds :data:`_OUTLIER_RESIDUAL_FLOOR`. On a smooth track the median
-    residual sits at the signal's own float noise, so ``k`` times it is smaller
-    than that noise and alone would report samples that are not outlying.
+    residual in the position block (first 3 columns) or quaternion block.
+    In that same block it must also exceed the residual floor and ``k`` times
+    the RMS fit error on the neighbours. This distinguishes an isolated error
+    from smooth motion that a local quadratic only approximates.
     Returns ``(repaired signal, times of repaired samples)``.
     """
     n = len(t)
     fit, res = sig.copy(), np.zeros((n, 2))
+    local_rms = np.zeros_like(res)
     for i in range(n):
         idx = [j for j in range(max(0, i - half), min(n, i + half + 1)) if j != i]
         if len(idx) < 4:
             continue
         x = t[idx] - t[i]
-        coef, *_ = np.linalg.lstsq(
-            np.vstack([np.ones_like(x), x, x**2]).T, sig[idx], None
-        )
+        design = np.column_stack((np.ones_like(x), x, x**2))
+        neighbours = sig[idx]
+        coef, *_ = np.linalg.lstsq(design, neighbours, rcond=None)
+        mse = np.mean((neighbours - design @ coef) ** 2, axis=0)
+        local_rms[i] = np.sqrt([mse[:3].sum(), mse[3:].sum()])
         fit[i] = coef[0]
         d = sig[i] - coef[0]
         res[i] = np.linalg.norm(d[:3]), np.linalg.norm(d[3:])
     threshold = np.maximum(k * np.median(res, axis=0), _OUTLIER_RESIDUAL_FLOOR)
-    bad = np.any(res > threshold, axis=1)
+    bad = np.any((res > threshold) & (res > k * local_rms), axis=1)
     bad[:2] = bad[-2:] = False  # keep the window ends
     out = sig.copy()
     out[bad] = fit[bad]

@@ -67,17 +67,37 @@ tens of milliseconds still carry a residual of the order of that acceleration,
 and a club-speed difference across a lead-in sweep keeps a small dependence on
 `lead_in_s`. That residual is disclosed, not claimed away.
 
-## Outlier Floor
+## Isolated Grip Errors on an Accelerating Arc
 
-`repair_outliers` compares each sample's residual from a local quadratic
-against `k` times the **median** residual of its block. On a smooth synthetic
-arc that median is the signal's own float noise, so `k` times it reports samples
-that are not outlying. The threshold is now
+For each sample, `repair_outliers` fits a quadratic in time to the neighbouring
+samples, excluding the candidate. Position and sign-continuous quaternion
+components share the fit times but use separate Euclidean residual norms.
+For either block, let `r` be the candidate residual and `e` the RMS of the
+neighbour residual norms about that same fit. A frame is replaced by the fit
+only if one block meets all three conditions:
 
-    threshold = max(k * median(residual), 1e-6)
+    r > max(k * median(r), 1e-6, k * e)
 
-applied per block (metres, unit quaternion). A planted 0.5 m excursion is still
-repaired; a smooth arc reports none.
+The median spans the track in that block. The floor is in metres or unit
+quaternion distance. The default half-window is four frames and `k = 6`.
+The first and last two frames remain protected. Neighbours with rapid smooth
+motion can have appreciable quadratic approximation error. An isolated spike
+at the excluded frame cannot raise its own local error estimate.
+
+The synthetic #17197 arc has a 0.70 m grip radius in a plane inclined 0.90 rad
+above horizontal. The shaft points down the plane at impact and turns towards
+world +x. Its angle is `28 t + 30 t²` rad, sampled every 2 ms from −0.75 to
+0.05 s. Each window ends at −0.002 s and begins 0.25 s before the lead-in.
+The previous median and floor test alone flagged 14, 27, 44, 60, 66 and 59
+clean frames for lead-ins of 0.20 through 0.45 s in 0.05 s steps. The local
+check reduced each count to zero. A 10 mm translation or a 0.02 rad rotation
+inserted separately at the third, middle or third-last sample produced exactly
+one repair at that sample.
+
+Reproduce with `python3 -m pytest tests/unit/club_fitting/test_grip_motion.py -q`.
+The check targets single-frame errors. Adjacent bad frames can raise the local
+error and mask one another. These synthetic cases do not establish sensitivity
+on measured swings or bound the club-speed spread.
 
 ## Fixture and Provenance
 
