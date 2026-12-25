@@ -244,6 +244,24 @@ class MuJoCoOffscreenRenderer:
         width = min(self.width, self._model_offwidth)
         return mujoco.Renderer(self._model, height, width)
 
+    def _initialize_loaded_model(self) -> None:
+        """Initialize MuJoCo data, offscreen renderer, camera, options, and FK.
+
+        Precondition: ``self._model`` is loaded.
+        """
+        self._data = mujoco.MjData(self._model)
+        self._renderer = self._create_renderer()
+
+        # Initialize persistent camera for efficiency
+        self._camera = mujoco.MjvCamera()
+
+        # Initialize scene options for visualization toggles
+        self._scene_option = mujoco.MjvOption()
+        self._apply_visualization_flags()
+
+        # Forward kinematics to set initial positions
+        mujoco.mj_forward(self._model, self._data)
+
     def load_urdf_file(self, urdf_path: str) -> bool:
         """Load URDF model from file path.
 
@@ -287,19 +305,7 @@ class MuJoCoOffscreenRenderer:
 
             try:
                 self._model = mujoco.MjModel.from_xml_path(str(temp_urdf))
-                self._data = mujoco.MjData(self._model)
-
-                self._renderer = self._create_renderer()
-
-                # Initialize persistent camera for efficiency
-                self._camera = mujoco.MjvCamera()
-
-                # Initialize scene options for visualization toggles
-                self._scene_option = mujoco.MjvOption()
-                self._apply_visualization_flags()
-
-                # Forward kinematics to set initial positions
-                mujoco.mj_forward(self._model, self._data)
+                self._initialize_loaded_model()
 
                 logger.info(
                     f"MuJoCo model loaded from file: {urdf_path} "
@@ -398,19 +404,7 @@ class MuJoCoOffscreenRenderer:
         self.release()
         try:
             self._model = mujoco.MjModel.from_xml_string(mjcf_content)
-            self._data = mujoco.MjData(self._model)
-
-            self._renderer = self._create_renderer()
-
-            # Initialize persistent camera for efficiency
-            self._camera = mujoco.MjvCamera()
-
-            # Initialize scene options for visualization toggles
-            self._scene_option = mujoco.MjvOption()
-            self._apply_visualization_flags()
-
-            # Forward kinematics to set initial positions
-            mujoco.mj_forward(self._model, self._data)
+            self._initialize_loaded_model()
 
             logger.info("MuJoCo model loaded successfully")
             return True
