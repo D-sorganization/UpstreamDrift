@@ -34,6 +34,10 @@ from src.tools.model_explorer.playback_view import (
     playback_lookat,
 )
 from src.tools.model_explorer.pose_results import PoseFrameSource, ResultsSchemaError
+from src.tools.model_explorer.shaft_summary import (
+    format_shaft_label,
+    summarize_open_swing_shaft,
+)
 
 __all__ = [
     "CLUB_HEAD_SPEED",
@@ -45,6 +49,7 @@ __all__ = [
     "build_golfer_scene_xml",
     "golfer_scene_inputs",
     "results_time_series",
+    "spec_summary",
 ]
 
 DEFAULT_SIZE = (960, 540)
@@ -400,7 +405,22 @@ class GolferPlayback:
 
 
 def spec_summary(source: PoseFrameSource) -> str:
-    """One-line description of the run for the panel header."""
+    """One-line description of the run for the panel header.
+
+    Preconditions:
+        ``source`` must be a :class:`PoseFrameSource` (raises ``TypeError``
+        otherwise, including under ``python -O``). Malformed shaft
+        ``stiffness_scale`` values in ``source.spec`` fail closed with
+        :class:`PreconditionError`.
+
+    Postconditions:
+        Returns a comma-separated summary ending with the canonical formatted
+        open-swing shaft label from :func:`format_shaft_label`.
+    """
+    if not isinstance(source, PoseFrameSource):
+        raise TypeError(
+            f"source must be a PoseFrameSource, got {type(source).__name__}"
+        )
     spec = source.spec
     subject = spec.get("subject", {})
     club = spec.get("club", {})
@@ -413,4 +433,5 @@ def spec_summary(source: PoseFrameSource) -> str:
         parts.append(f"club {club['name']}")
     if isinstance(subject, dict) and subject.get("name"):
         parts.append(str(subject["name"]))
+    parts.append(format_shaft_label(summarize_open_swing_shaft(spec)))
     return ", ".join(parts)
