@@ -23,6 +23,8 @@ from src.shared.python.simulation_backends.jaxsim_urdf_sdf_gate import (
 )
 from src.shared.python.simulation_backends import jaxsim_urdf_sdf_gate as gate
 
+pytestmark = pytest.mark.unit
+
 HEAVY_WORKFLOW = (
     Path(__file__).resolve().parents[2] / ".github/workflows/heavy-tests-opt-in.yml"
 )
