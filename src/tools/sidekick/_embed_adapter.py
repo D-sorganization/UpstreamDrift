@@ -65,7 +65,14 @@ class _SidekickEmbedAdapter:
         widget = AIAssistantPanel(parent)
         service = getattr(parent, "sidekick_action_service", None)
         if service is not None:
-            widget.set_action_service(service)
+            setter = getattr(widget, "set_action_service", None)
+            if callable(setter):
+                setter(service)
+            else:
+                logger.warning(
+                    "Sidekick panel has no set_action_service hook; "
+                    "host actions are unavailable in this chat"
+                )
         self._widgets.append(widget)
         return widget
 

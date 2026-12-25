@@ -29,6 +29,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from src.shared.python.data_io.user_config_root import user_config_dir
+from src.shared.python.sidekick.agent.access_policy import SidekickActionPolicy
+from src.shared.python.sidekick.agent.action_audit import JsonlActionAudit
 from src.shared.python.sidekick.agent.subtab_adapter import (
     CalculatorRun,
     StateProfile,
@@ -54,6 +57,27 @@ __all__ = [
     "create_launcher_host_adapter",
     "create_launcher_subtab_adapter",
 ]
+
+_AUDIT_FILE_NAME = "sidekick_action_audit.jsonl"
+
+# Writes an agent may perform without a further prompt: tab navigation, plus
+# the read-only host capabilities (``HostAdapter`` publishes every
+# unconfirmed capability at the ``write`` tier). Anything absent is denied.
+_ALLOWED_WRITES = frozenset(
+    {
+        "host.launcher.list_tiles",
+        "host.launcher.open_tile",
+        "host.simulation.get_status",
+        "host.simulation.summarize_metrics",
+        "subtab.focus",
+        "subtab.hide",
+        "subtab.show",
+    }
+)
+# Reachable only with ``_confirmed=True``.
+_ALLOWED_WITH_CONFIRMATION = frozenset(
+    {"host.simulation.configure", "host.simulation.run"}
+)
 
 
 @runtime_checkable
@@ -258,6 +282,13 @@ class LauncherSubtabPort:
             )
 
 
+def _not_implemented(capability_id: str) -> HostInvocationResult:
+    """Report a published capability this launcher has no backing for."""
+    return HostInvocationResult(
+        ok=False, error=f"{capability_id} is not implemented by this launcher"
+    )
+
+
 class LauncherHostActionPort:
     """``HostActionPort`` for launcher-wide actions.
 
@@ -311,11 +342,13 @@ class LauncherHostActionPort:
                     },
                     "required": [],
                 },
+                requires_confirmation=True,
             ),
             HostCapability(
                 capability_id="host.simulation.run",
                 summary="Trigger a host-authorized simulation run.",
                 params_schema={"type": "object", "properties": {}, "required": []},
+                requires_confirmation=True,
             ),
             HostCapability(
                 capability_id="host.simulation.summarize_metrics",
@@ -367,11 +400,9 @@ class LauncherHostActionPort:
         target = getattr(self._launcher, "orchestrator", None) or self._launcher
         if capability_id == "host.simulation.get_status":
             getter = getattr(target, "get_simulation_status", None)
-            state = (
-                getter()
-                if callable(getter)
-                else {"engine": getattr(target, "active_engine", "none")}
-            )
+            if not callable(getter):
+                return _not_implemented(capability_id)
+            state = getter()
             return HostInvocationResult(
                 ok=True,
                 value=dict(state) if isinstance(state, Mapping) else {"state": state},
@@ -396,30 +427,23 @@ class LauncherHostActionPort:
                     ok=False, error="duration must be in (0, 600.0]"
                 )
             cfg_fn = getattr(target, "configure_simulation", None)
-            if callable(cfg_fn):
-                cfg_fn(**dict(params))
-            return HostInvocationResult(
-                ok=True,
-                value={
-                    "configured": True,
-                    "timestep": float(timestep),
-                    "duration": float(duration),
-                },
-            )
+            if not callable(cfg_fn):
+                return _not_implemented(capability_id)
+            cfg_fn(**dict(params))
+            return HostInvocationResult(ok=True, value={"configured": True, **params})
         if capability_id == "host.simulation.run":
             run_fn = getattr(target, "run_simulation", None)
             if not callable(run_fn):
-                return HostInvocationResult(
-                    ok=False, error="host does not expose run_simulation"
-                )
+                return _not_implemented(capability_id)
             result = run_fn(**dict(params))
             return HostInvocationResult(
                 ok=True, value={"status": "completed", "result": result}
             )
         if capability_id == "host.simulation.summarize_metrics":
             sum_fn = getattr(target, "summarize_simulation_metrics", None)
-            metrics = sum_fn() if callable(sum_fn) else {}
-            return HostInvocationResult(ok=True, value={"metrics": metrics})
+            if not callable(sum_fn):
+                return _not_implemented(capability_id)
+            return HostInvocationResult(ok=True, value={"metrics": sum_fn()})
         return HostInvocationResult(
             ok=False, error=f"unknown launcher capability: {capability_id!r}"
         )
@@ -485,8 +509,18 @@ def create_launcher_action_service(
     The subtab namespace is registered only when an embedded host is
     available. Host actions remain available either way so older launcher
     layouts that do not yet construct ``EmbeddedHostWidget`` keep working.
+
+    Postcondition: the service is default-deny (only the allowlists above
+    pass, simulation changes only when confirmed) and appends every call,
+    denied ones included, to a JSONL file in the per-user config directory.
     """
-    service = SidekickActionService()
+    service = SidekickActionService(
+        audit_sink=JsonlActionAudit(path=user_config_dir() / _AUDIT_FILE_NAME),
+        policy=SidekickActionPolicy(
+            allow_write=_ALLOWED_WRITES,
+            allow_destructive=_ALLOWED_WITH_CONFIRMATION,
+        ),
+    )
     if embedded_host is not None:
         service.register(
             create_launcher_subtab_adapter(
