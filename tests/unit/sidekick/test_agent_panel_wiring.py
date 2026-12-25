@@ -250,6 +250,35 @@ def test_panel_reports_unbacked_simulation_action_as_not_implemented(
     assert "not implemented" in (result.error or "")
 
 
+def test_panel_tool_mapping_matches_the_planner_export(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The panel derives tool entries itself, so pin it against the planner.
+
+    ``AIAssistantPanel`` builds its ``sidekick.action.*`` declarations from the
+    service descriptors instead of importing the planner's private prefix. If
+    either side renames the namespace or changes which descriptor field becomes
+    the tool description, this fails.
+    """
+    from src.shared.python.ai.gui import assistant_panel as panel_mod
+    from src.shared.python.sidekick.agent import planner as planner_mod
+
+    service = create_launcher_action_service(
+        launcher=_Launcher(),
+        embedded_host=_Host(),
+    )
+
+    assert panel_mod._SIDEKICK_TOOL_PREFIX == planner_mod._SIDEKICK_TOOL_PREFIX
+    assert panel_mod._sidekick_action_tools(service) == [
+        (
+            planner_mod._SIDEKICK_TOOL_PREFIX + descriptor.action_id,
+            str(descriptor.summary),
+            dict(descriptor.params_schema),
+        )
+        for descriptor in service.list_actions()
+    ]
+
+
 def test_embed_adapter_setter_seam_exists_on_the_shipped_panel(
     qapp, monkeypatch: pytest.MonkeyPatch
 ) -> None:

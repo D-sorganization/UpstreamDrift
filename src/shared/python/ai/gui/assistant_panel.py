@@ -75,7 +75,6 @@ if TYPE_CHECKING:
         ActionResult,
         SidekickActionService,
     )
-    from src.shared.python.sidekick.agent.planner import SidekickAgentPlanner
 
 from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
 
@@ -89,6 +88,42 @@ def _discover_project_root(start: Path) -> Path:
         if (candidate / ".git").exists() or (candidate / "AGENTS.md").is_file():
             return candidate
     return current
+
+
+# The operations :meth:`AIAssistantPanel.set_action_service` needs from an
+# attached service. Validated structurally rather than by class identity:
+# ``src.shared.python.*`` and the aliased ``shared.python.*`` tree load the same
+# files under two module names, so each copy owns a distinct
+# ``SidekickActionService`` class object and an ``isinstance`` gate rejects a
+# genuine service depending on which copy the host imported first. The
+# ``sidekick.action.`` tool prefix mirrors
+# :attr:`src.shared.python.sidekick.agent.planner._SIDEKICK_TOOL_PREFIX`; the
+# duplication is deliberate (the planner keeps its own copy private, the same
+# way ``planner._validate_params`` duplicates the service validator) and is
+# pinned by ``test_panel_tool_names_match_the_planner_export``.
+_SIDEKICK_SERVICE_API: tuple[str, ...] = (
+    "invoke",
+    "list_actions",
+    "set_main_thread_dispatcher",
+)
+_SIDEKICK_TOOL_PREFIX = "sidekick.action."
+
+
+def _sidekick_action_tools(service: Any) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return ``(tool_name, summary, params_schema)`` per registered action.
+
+    Mirrors the planner's private ``export_for_tool_registry`` mapping rather
+    than importing a private symbol from it. Pinned against the planner by
+    ``test_panel_tool_names_match_the_planner_export``.
+    """
+    return [
+        (
+            f"{_SIDEKICK_TOOL_PREFIX}{descriptor.action_id}",
+            str(descriptor.summary),
+            dict(descriptor.params_schema),
+        )
+        for descriptor in service.list_actions()
+    ]
 
 
 class AIAssistantPanel(QWidget):
@@ -138,11 +173,10 @@ class AIAssistantPanel(QWidget):
         # so it shares the panel's (GUI) thread affinity.
         self._main_thread_dispatcher = MainThreadToolDispatcher(self)
         self._tools_registry.set_main_thread_dispatcher(self._main_thread_dispatcher)
-        # Launcher-owned Sidekick action bridge (#17305). Both stay None until
+        # Launcher-owned Sidekick action bridge (#17305). Stays None until
         # set_action_service() attaches a service, so a host that never calls
         # it keeps the plain-chat behaviour.
         self._sidekick_action_service: SidekickActionService | None = None
-        self._sidekick_planner: SidekickAgentPlanner | None = None
         self._rag_store = SimpleRAGStore()
         self._memory_manager = MemoryManager()
         self._refresh_prompt_memory()
@@ -788,15 +822,13 @@ class AIAssistantPanel(QWidget):
         policy rather than by the repository ``_access_mode``, which only
         governs file and codebase tools.
         """
-        if self._sidekick_planner is None:
+        service = self._sidekick_action_service
+        if service is None:
             return []
 
         provider_format = self._provider_tool_format()
         declarations: list[dict[str, Any]] = []
-        for exported in self._sidekick_planner.export_for_tool_registry():
-            name = str(exported["name"])
-            description = str(exported["description"])
-            parameters = dict(exported["parameters"])
+        for name, description, parameters in _sidekick_action_tools(service):
             if provider_format == "anthropic":
                 declarations.append(
                     {
@@ -851,35 +883,38 @@ class AIAssistantPanel(QWidget):
             service: A service built with a policy and an audit sink, or
                 ``None`` to detach.
 
+        The service is validated by the operations the panel actually calls
+        rather than by class identity: ``src.shared.python.*`` and the pinned
+        ``shared.python.*`` tree hold the same files under two module names, so
+        each copy owns a distinct ``SidekickActionService`` class object and an
+        ``isinstance`` gate would reject a genuine service whenever a host
+        imported the other copy first.
+
         Raises:
-            TypeError: If ``service`` is neither a
-                :class:`SidekickActionService` nor ``None``. The panel is
-                left unattached in that case, so a wrong-typed host never
-                ends up advertising actions it cannot dispatch.
+            TypeError: If ``service`` is neither ``None`` nor an object with the
+                ``SidekickActionService`` surface. The panel is left unattached
+                in that case, so a wrong-typed host never ends up advertising
+                actions it cannot dispatch.
         """
         if service is None:
             if self._sidekick_action_service is not None:
                 self._sidekick_action_service.set_main_thread_dispatcher(None)
             self._sidekick_action_service = None
-            self._sidekick_planner = None
             self._refresh_prompt_memory()
             return
 
-        from src.shared.python.sidekick.agent.action_service import (
-            SidekickActionService as _Service,
-        )
-        from src.shared.python.sidekick.agent.planner import SidekickAgentPlanner
-
-        if not isinstance(service, _Service):
+        if not all(
+            callable(getattr(service, name, None)) for name in _SIDEKICK_SERVICE_API
+        ):
             raise TypeError(
-                "service must be a SidekickActionService or None, "
-                f"got {type(service).__name__}"
+                "service must be a SidekickActionService or None; got "
+                f"{type(service).__name__} without "
+                f"{', '.join(_SIDEKICK_SERVICE_API)}"
             )
         self._sidekick_action_service = service
         # Route every dispatch through the GUI thread so a tool call raised
         # from the background StreamWorker cannot touch Qt widgets off-thread.
         service.set_main_thread_dispatcher(self._main_thread_dispatcher)
-        self._sidekick_planner = SidekickAgentPlanner(service=service)
         self._refresh_prompt_memory()
 
     def invoke_sidekick_action(
@@ -898,7 +933,7 @@ class AIAssistantPanel(QWidget):
             RuntimeError: If no action service is attached.
         """
         service = self._sidekick_action_service
-        if service is None or self._sidekick_planner is None:
+        if service is None:
             raise RuntimeError("no Sidekick action service is attached")
         return service.invoke(action_id, dict(params or {}), dry_run=dry_run)
 

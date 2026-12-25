@@ -112,3 +112,75 @@ def test_sidekick_embed_adapter_injects_parent_action_service(monkeypatch) -> No
 
     assert isinstance(widget, _Panel)
     assert seen == [service]
+
+
+def test_sidekick_embed_adapter_falls_back_to_the_top_level_launcher(
+    monkeypatch,
+) -> None:
+    """A tab host that never received the attribute still arms the chat.
+
+    ``_ensure_sidekick_action_service`` only assigns the service onto
+    ``embedded_host`` when the launcher has one, so the adapter must reach
+    the launcher's own lazily built service instead of opening a chat that
+    silently has no actions.
+    """
+    from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+
+    service = create_launcher_action_service(
+        launcher=_Launcher(),
+        embedded_host=_Host(),
+    )
+    seen: list[Any] = []
+
+    class _Panel:
+        def __init__(self, parent: Any) -> None:
+            self.parent = parent
+
+        def set_action_service(self, injected: Any) -> None:
+            seen.append(injected)
+
+    module = types.ModuleType("src.shared.python.ai.gui.assistant_panel")
+    module.AIAssistantPanel = _Panel
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    class _TabHost:
+        def __init__(self, launcher: Any) -> None:
+            self._launcher = launcher
+
+        def window(self) -> Any:
+            return self._launcher
+
+    launcher = types.SimpleNamespace(sidekick_action_service=service)
+    widget = _SidekickEmbedAdapter().create_main_widget(_TabHost(launcher))
+
+    assert isinstance(widget, _Panel)
+    assert seen == [service]
+
+
+def test_sidekick_embed_adapter_keeps_plain_chat_without_any_service(
+    monkeypatch,
+) -> None:
+    """A host with no service anywhere degrades the chat instead of crashing."""
+    from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+
+    seen: list[Any] = []
+
+    class _Panel:
+        def __init__(self, parent: Any) -> None:
+            self.parent = parent
+
+        def set_action_service(self, injected: Any) -> None:
+            seen.append(injected)
+
+    module = types.ModuleType("src.shared.python.ai.gui.assistant_panel")
+    module.AIAssistantPanel = _Panel
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    class _DetachedHost:
+        def window(self) -> Any:
+            raise RuntimeError("wrapped C++ object has been deleted")
+
+    widget = _SidekickEmbedAdapter().create_main_widget(_DetachedHost())
+
+    assert isinstance(widget, _Panel)
+    assert seen == []

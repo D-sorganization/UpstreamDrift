@@ -27,12 +27,14 @@ It is the desktop counterpart to the browser AI Assistant page.
   settings dialog.
 - Optionally a codebase index, built by `IndexingController` for RAG
   retrieval.
-- Optionally a `sidekick_action_service`: if the launcher host exposes an
-  attribute of that name, the embed adapter passes it to
-  `AIAssistantPanel.set_action_service`. The panel then declares the service's
-  registered actions to the provider as `sidekick.action.*` tools, adds the
-  derived action catalogue to the system prompt, and dispatches calls back
-  through the service on the GUI thread.
+- Optionally a `sidekick_action_service`: the embed adapter reads that
+  attribute from the host it is given and, when the host does not carry it,
+  falls back to the top-level launcher window, whose
+  `sidekick_action_service` property builds the gated service on demand. The
+  adapter then calls `AIAssistantPanel.set_action_service`, which declares the
+  service's registered actions to the provider as `sidekick.action.*` tools,
+  adds the derived action catalogue to the system prompt, and dispatches calls
+  back through the service on the GUI thread.
 
 ## Outputs
 
