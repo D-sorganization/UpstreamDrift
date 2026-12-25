@@ -853,7 +853,8 @@ class _StreamWorker:
 
     def _needs_confirmation(self, tool_name: str) -> bool:
         """True when the registry marks ``tool_name`` as needing user approval."""
-        tool = self._service._tool_registry.get_tool(tool_name)
+        registry = self._service._tool_registry
+        tool = registry.get_tool(tool_name)
         return bool(tool is not None and tool.requires_confirmation)
 
     def _execute_tool(self, tc: Any) -> tuple[str, bool]:
