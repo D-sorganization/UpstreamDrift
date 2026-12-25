@@ -31,6 +31,7 @@ FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
         ".trc",
         ".bvh",
         ".qtm",
+        ".tsv",
         ".fbx",
         ".sto",
         ".mot",
