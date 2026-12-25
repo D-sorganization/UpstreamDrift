@@ -14,6 +14,30 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 
 `scripts/ci/runner_routing.py` resolves a workflow job's `runs-on` value to the concrete runner label GitHub would pick, for the expression subset the CI routing uses (`!`, `&&`, `||`, `==`, `!=`, string literals, `github.event.repository.private`, `vars.CI_RUNNER_MODE`). Tests assert on the resolved label instead of on the expression text, so a green assertion states which runner a job actually gets; anything outside that subset raises `ExpressionError` rather than passing vacuously. The closed sets of opt-in-hosted, sensitive-local, owner-pinned and vendored jobs are named in `tests/ci/test_fleet_runner_routing_offload.py`. Hosted execution is an explicit `vars.CI_RUNNER_MODE == 'hosted'` opt-in; publication, incident-reporting, credentialed and owner-pinned jobs stay on the local fleet lane.
 
+## Measured Prediction Loop
+
+`src/shared/python/prediction_validation/` (#17175, [ADR-0065](../../adr/0065-measured-prediction-loop-contract.md)) owns the headless contract for predicting the change in measurable outcomes under a declared intervention and scoring it against held-out measurements. `InterventionSpec` (`intervention.py`) declares the baseline and intervention conditions; `predict_intervention` (`prediction.py`) runs them through an injected `PredictionPlant` (`plant.py`) and returns a `PredictionReceipt` (`receipt.py`), which is `blocked` and carries no numbers when a requirement is unmet. `preregistration.py` pins the rules before held-out data is read, `split.py` builds seeded calibration and held-out plans and refuses leaks, and `scorecard.py` applies the gates and emits the tier decision. New what-if or prediction features must emit receipts through this package rather than inventing a parallel format. Engines and data sources are injected; do not import `src.engines` or `src.api` from it. For the paired study, `study_evidence.py` (`PairedStudyInputs`, `StudyEvidence`) holds what a paired scorecard rests on and derives its units from the records; `study_predictions.py` makes the predictions and checks a seal by making them again; `study_baseline.py` fits the sealed kinematic regression; `study_noise.py` takes the noise from the null changes of the repeat blocks; and `bench_conditions.py` checks each shaft's condition against its bench record. `scorecard_gates.py` holds the gates and the result of one quantity, `scoring_records.py` the metric result records, and `open_data/reading_log.py` logs every reading of held-out outcomes by the open-data rung.
+
+Further modules of the paired study:
+
+- `bench_sheet.py`: the CSV sheet from which a shaft bench record is written.
+- `fill_in.py`: the strict reader of the CSV files a person types numbers into.
+- `study_shot_files.py`: the fill-in sheets of a study, one row per planned shot.
+- `study_collection.py`: the data manifest, from the collection log and the raw exports.
+- `study_drafting.py`: the unsigned study plan, from the description a person gives.
+- `study_seal_inputs.py`: the shaft conditions and fit settings that `seal` reads.
+- `signer_names.py`: what a name in a sign-off block must look like.
+- `canonical.py`: rebuilds a record from its own document before anything is decided.
+- `log_lock.py`: lets one process at a time change a log of held-out readings.
+- `noise_ceilings.py`: where the registered noise ceilings come from (pilot or by hand),
+  which of them can never bind, and how they are shown.
+- `sealed_rules.py`: which ceilings and features each seal of a study used, and what was
+  changed between two seals.
+- `noise_basis.py`: what the noise of a paired study is made of, and when it is above
+  the registered ceiling.
+- `plausible_values.py`: registered bounds of what a study file may hold and how noisy
+  it may be.
+
 ## Closed-Form Weld Reference
 
 `src/shared/python/simulation_backends/analytic_weld_reference.py` (`TiltedClubOnHub`) is the independently derived Newton-Euler reference for the ZTCF/ZVCF hand-on-club split (#15685). Test-only software reference, not a golfer or club model.

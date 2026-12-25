@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-sealing-v1.json",
+  "title": "UpstreamDrift Sealed Predictions and Unblinding Log (v1)",
+  "description": "The seal made before held-out data is read, one reading of held-out data, and the log of openings and readings, to which the software only adds, one process at a time (epic #17175). An opening is written before the data is loaded. These documents prove an order only to someone who received the manifest digest before the unblinding.",
+  "type": "object",
+  "required": ["schema"],
+  "oneOf": [
+    {
+      "$ref": "#/$defs/sealedPredictions"
+    },
+    {
+      "$ref": "#/$defs/unblindingRecord"
+    },
+    {
+      "$ref": "#/$defs/unblindingLog"
+    }
+  ],
+  "$defs": {
+    "sealedPredictions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "plan_digest",
+        "preregistration_digest",
+        "software_rung_digest",
+        "data_manifest_digest",
+        "calibration_digest",
+        "plant_identity",
+        "conditions_digest",
+        "settings_digest",
+        "software_versions",
+        "baseline_regressions",
+        "plant_rules_digest",
+        "receipt_digests",
+        "prior_unblinding_digest",
+        "manifest_digest"
+      ],
+      "properties": {
+        "schema": {
+          "const": "ud-sealed-predictions/v1"
+        },
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "plan_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "software_rung_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "data_manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "calibration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "plant_identity": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "conditions_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "settings_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "software_versions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["python", "numpy", "scipy"],
+          "properties": {
+            "python": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            "numpy": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            "scipy": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            }
+          }
+        },
+        "baseline_regressions": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Kinematic regression of each quantity, fitted on calibration shots centred per golfer and shaft.",
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/kinematicRegression"
+          }
+        },
+        "receipt_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "prior_unblinding_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "plant_rules_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "kinematicRegression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_names",
+        "feature_mean",
+        "feature_scale",
+        "coefficients",
+        "intercept",
+        "dropped_features",
+        "ridge_lambda",
+        "n_calibration_rows"
+      ],
+      "properties": {
+        "feature_names": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "feature_mean": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "feature_scale": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "coefficients": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "intercept": {
+          "type": "number"
+        },
+        "dropped_features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "ridge_lambda": {
+          "type": "number",
+          "minimum": 0
+        },
+        "n_calibration_rows": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "unblindingOpening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "study_id",
+        "manifest_digest",
+        "data_manifest_digest",
+        "export_digests"
+      ],
+      "properties": {
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "data_manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "export_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "unblindingRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "study_id",
+        "manifest_digest",
+        "plan_digest",
+        "preregistration_digest",
+        "held_out_digest",
+        "held_out_sources",
+        "evidence_use"
+      ],
+      "properties": {
+        "schema": {
+          "const": "ud-unblinding-record/v1"
+        },
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "plan_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "held_out_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "held_out_sources": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "evidence_use": {
+          "enum": ["confirmatory", "exploratory"]
+        }
+      }
+    },
+    "unblindingLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "seals", "openings", "records"],
+      "properties": {
+        "schema": {
+          "const": "ud-unblinding-log/v1"
+        },
+        "seals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/sealEntry"
+          }
+        },
+        "openings": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "$ref": "#/$defs/unblindingOpening"
+          }
+        },
+        "records": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "$ref": "#/$defs/unblindingRecord"
+          }
+        }
+      }
+    },
+    "ruleChange": {
+      "type": "object",
+      "description": "One difference between the rules of an earlier seal of a study and those of this one.",
+      "additionalProperties": false,
+      "required": ["kind", "name", "before", "after"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "document_changed",
+            "ceiling_raised",
+            "ceiling_lowered",
+            "quantity_removed",
+            "quantity_added",
+            "feature_removed",
+            "feature_added"
+          ]
+        },
+        "name": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "sealEntry": {
+      "type": "object",
+      "description": "Rules that one run of the sealing used. The manifest digest is null if the noise or the fits stopped it.",
+      "additionalProperties": false,
+      "required": [
+        "study_id",
+        "manifest_digest",
+        "preregistration_digest",
+        "export_digests",
+        "max_noise_sd",
+        "noise_ceiling_basis",
+        "kinematic_features",
+        "rule_changes"
+      ],
+      "properties": {
+        "study_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "manifest_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preregistration_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "export_digests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        },
+        "max_noise_sd": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "noise_ceiling_basis": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-preregistration-v1.json#/properties/paired_study/properties/noise_ceiling_basis"
+        },
+        "kinematic_features": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "rule_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ruleChange"
+          }
+        }
+      }
+    }
+  }
+}

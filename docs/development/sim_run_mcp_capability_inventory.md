@@ -50,3 +50,4 @@ records; public docs do not describe that surface.
 | `native_export_run` | available | — |
 | `native_export_status` | available | — |
 | `kinetic_match` | available | — |
+| `predict_intervention` | available | — |

@@ -1,0 +1,500 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-receipt-v1.json",
+  "title": "UpstreamDrift Prediction Receipt (v1)",
+  "type": "object",
+  "description": "Predicted outcome changes, or the blockers that prevent a prediction (epic #17175). A blocked receipt carries no predicted number. A document proves nothing about its tier: a validated claim and its promotion block can be written by hand. Only promote_receipt decides a tier, from the study's own records.",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "intervention",
+    "plant_id",
+    "plant_version",
+    "adaptation_assumption",
+    "parameter_source",
+    "calibration_digest",
+    "changes",
+    "claims",
+    "blockers",
+    "stages",
+    "seed",
+    "n_samples",
+    "interval_level",
+    "noise_model",
+    "promotion"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-prediction-receipt/v1"
+    },
+    "status": {
+      "enum": ["predicted", "blocked"]
+    },
+    "intervention": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-intervention-spec-v1.json"
+    },
+    "plant_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "plant_version": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "adaptation_assumption": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/adaptationAssumption"
+    },
+    "parameter_source": {
+      "enum": ["least_squares_fit", "declared_prior", null]
+    },
+    "calibration_digest": {
+      "anyOf": [
+        {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/change"
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json"
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stage"
+      }
+    },
+    "seed": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "n_samples": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "interval_level": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/intervalLevel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "noise_model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/noiseModel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "promotion": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/promotion"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "n_calibration_units": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reduced_chi_square": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "scale_degrees_of_freedom": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "blocked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "changes": {
+            "maxItems": 0
+          },
+          "claims": {
+            "maxItems": 0
+          },
+          "blockers": {
+            "minItems": 1
+          },
+          "seed": {
+            "type": "null"
+          },
+          "n_samples": {
+            "type": "null"
+          },
+          "interval_level": {
+            "type": "null"
+          },
+          "noise_model": {
+            "type": "null"
+          },
+          "promotion": {
+            "type": "null"
+          },
+          "n_calibration_units": {
+            "type": "null"
+          },
+          "reduced_chi_square": {
+            "type": "null"
+          },
+          "scale_degrees_of_freedom": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "adaptation_assumption": {
+            "const": "fixed_hand_motion"
+          },
+          "parameter_source": {
+            "type": "string"
+          },
+          "changes": {
+            "minItems": 1
+          },
+          "claims": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "tier": {
+                  "enum": ["validated", "experimental"]
+                }
+              }
+            }
+          },
+          "blockers": {
+            "maxItems": 0
+          },
+          "seed": {
+            "type": "integer"
+          },
+          "n_samples": {
+            "type": "integer"
+          },
+          "interval_level": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "parameter_source": {
+            "const": "least_squares_fit"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "calibration_digest": {
+            "type": "string"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "calibration_digest": {
+            "type": "null"
+          },
+          "n_calibration_units": {
+            "type": "null"
+          },
+          "reduced_chi_square": {
+            "type": "null"
+          },
+          "scale_degrees_of_freedom": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "promotion": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "claims": {
+            "items": {
+              "properties": {
+                "tier": {
+                  "const": "experimental"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "claims": {
+            "contains": {
+              "properties": {
+                "tier": {
+                  "const": "validated"
+                }
+              },
+              "required": ["tier"]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "intervalLevel": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "interval": {
+      "description": "(low, high) bounds.",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "model_id",
+        "model_version",
+        "inputs_digest",
+        "notes"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "model_id": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "model_version": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "inputs_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "historicalError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scorecard_digest", "evidence_rung", "rmse", "n_units"],
+      "properties": {
+        "scorecard_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "evidence_rung": {
+          "enum": ["synthetic", "open_data", "bench", "paired_study"]
+        },
+        "rmse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "n_units": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "noiseModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shots_baseline", "shots_intervention", "repeatability_sd"],
+      "properties": {
+        "shots_baseline": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shots_intervention": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "repeatability_sd": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "degrees_of_freedom": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Given when repeatability_sd was estimated; it then covers the same quantities.",
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "promotion": {
+      "type": "object",
+      "description": "Scorecard behind validated claims; only the paired-study rung can promote.",
+      "additionalProperties": false,
+      "required": ["scorecard_digest", "evidence_rung"],
+      "properties": {
+        "scorecard_digest": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        },
+        "evidence_rung": {
+          "const": "paired_study"
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quantity",
+        "unit",
+        "baseline_value",
+        "predicted_value",
+        "change",
+        "expected_interval",
+        "predictive_interval",
+        "interval_level",
+        "historical_error"
+      ],
+      "properties": {
+        "quantity": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+        },
+        "unit": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "baseline_value": {
+          "type": "number"
+        },
+        "predicted_value": {
+          "type": "number"
+        },
+        "change": {
+          "type": "number"
+        },
+        "expected_interval": {
+          "$ref": "#/$defs/interval"
+        },
+        "predictive_interval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/interval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interval_level": {
+          "$ref": "#/$defs/intervalLevel"
+        },
+        "historical_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/historicalError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredUnit"
+        }
+      ]
+    }
+  }
+}

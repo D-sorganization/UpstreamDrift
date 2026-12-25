@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-intervention-spec-v1.json",
+  "title": "UpstreamDrift Prediction Intervention Spec (v1)",
+  "type": "object",
+  "description": "Declared change of equipment condition (epic #17175). Both conditions must name the same parameters; the Python record enforces that rule.",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "intervention_id",
+    "kind",
+    "description",
+    "baseline_condition",
+    "intervention_condition",
+    "adaptation_assumption"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-intervention-spec/v1"
+    },
+    "intervention_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "kind": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "description": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "baseline_condition": {
+      "$ref": "#/$defs/condition"
+    },
+    "intervention_condition": {
+      "$ref": "#/$defs/condition"
+    },
+    "adaptation_assumption": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/adaptationAssumption"
+    }
+  },
+  "$defs": {
+    "condition": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      },
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  }
+}

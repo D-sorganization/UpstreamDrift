@@ -1,0 +1,614 @@
+{
+  "version": "1.0.0",
+  "epic": 17175,
+  "audit_snapshot": "06eb3654b6e3d92c4af002e5fe4f95a20a7621c1",
+  "reconciled_against": "39fc41e0db20cf3f5b9689f7c9c37219b42d6693",
+  "reconciled_on": "2026-12-23",
+  "release_status": "blocked",
+  "queue": [
+    {
+      "key": "M1",
+      "issue": 17176,
+      "priority": "P0",
+      "title": "ADR, Schemas, and Readiness Ledger for the Measured Prediction Loop",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/errors.py",
+        "src/shared/python/prediction_validation/vocabulary.py",
+        "src/shared/python/prediction_validation/claim_record.py",
+        "src/shared/python/prediction_validation/intervention.py",
+        "src/shared/python/prediction_validation/receipt.py",
+        "src/shared/python/prediction_validation/measurement.py",
+        "src/shared/python/prediction_validation/plant.py",
+        "src/shared/python/prediction_validation/schema_validation.py",
+        "src/shared/python/prediction_validation/__init__.py",
+        "schemas/prediction-intervention-spec-v1.json",
+        "schemas/prediction-receipt-v1.json",
+        "schemas/prediction-outcome-measurement-v1.json",
+        "schemas/prediction-claim-record-v1.json",
+        "src/config/industrial_readiness_loader.py",
+        "scripts/generate_industrial_readiness_index.py",
+        "src/config/prediction_validation_readiness.json",
+        "docs/adr/0065-measured-prediction-loop-contract.md"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_vocabulary.py",
+        "tests/unit/prediction_validation/test_claim_record.py",
+        "tests/unit/prediction_validation/test_intervention.py",
+        "tests/unit/prediction_validation/test_receipt.py",
+        "tests/unit/prediction_validation/test_receipt_fit_quality.py",
+        "tests/unit/prediction_validation/test_measurement.py",
+        "tests/unit/prediction_validation/test_plant.py",
+        "tests/unit/prediction_validation/test_headless_imports.py",
+        "tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py",
+        "tests/unit/prediction_validation/test_schemas.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: ADR-0065, the record contracts with their schemas, this ledger, its index and its tests. Remaining: merge. The scoped claim record follows Provenance v1 from #16492."
+    },
+    {
+      "key": "M2",
+      "issue": 17177,
+      "priority": "P0",
+      "title": "Pre-Registration of Outcomes, Metrics, Baselines, Splits, and Threshold Rules",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/preregistration.py",
+        "src/shared/python/prediction_validation/protocol.py",
+        "src/shared/python/prediction_validation/sign_off.py",
+        "src/shared/python/prediction_validation/split.py",
+        "src/shared/python/prediction_validation/repeatability.py",
+        "src/config/prediction_validation_preregistration.json",
+        "schemas/prediction-preregistration-v1.json",
+        "src/sim_run/predict_preregistration_command.py",
+        "src/shared/python/prediction_validation/signer_names.py",
+        "src/shared/python/prediction_validation/plausible_values.py",
+        "src/shared/python/prediction_validation/noise_ceilings.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_preregistration.py",
+        "tests/unit/prediction_validation/test_sign_off.py",
+        "tests/unit/prediction_validation/test_split.py",
+        "tests/unit/prediction_validation/test_repeatability.py",
+        "tests/unit/prediction_validation/test_signer_names.py",
+        "tests/unit/prediction_validation/test_plausible_ranges.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17176],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused."
+    },
+    {
+      "key": "M3",
+      "issue": 17178,
+      "priority": "P0",
+      "title": "Prerequisite Gate on Open Audit Findings",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/prerequisites.py",
+        "src/config/prediction_validation_readiness.json"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_prerequisites.py",
+        "tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py",
+        "tests/unit/prediction_validation/test_prediction_rules.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17176],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the prerequisite block and the gate that returns a blocked receipt with no numbers. Remaining: merge, then close the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 in their own pull requests."
+    },
+    {
+      "key": "M4",
+      "issue": 17179,
+      "priority": "P1",
+      "title": "Zero-Intervention Identity",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/prediction.py",
+        "src/shared/python/prediction_validation/intervention.py"
+      ],
+      "tests": ["tests/unit/prediction_validation/test_prediction.py"],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17176],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the exact no-op identity on the fixed-hand path, taken from the same code path as a real intervention. Remaining: the full-body admitted-baseline replay identity, which waits on the external issues #15493 and #15808."
+    },
+    {
+      "key": "M5",
+      "issue": 17180,
+      "priority": "P1",
+      "title": "Outcome Chain From Rollout to Flight With Stage Provenance",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/outcome_chain.py",
+        "src/shared/python/prediction_validation/outcome_chain_stages.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_outcome_chain.py",
+        "tests/unit/prediction_validation/test_shaft_start_state.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17176],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.034 m/s with the lead-in on the reference arc, so the allowance stays and #17197 is open. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open."
+    },
+    {
+      "key": "M6",
+      "issue": 17181,
+      "priority": "P0",
+      "title": "Synthetic Recovery on a Manufactured Plant",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/manufactured_plant.py",
+        "src/shared/python/prediction_validation/synthetic_study.py",
+        "src/shared/python/prediction_validation/calibration.py",
+        "src/shared/python/prediction_validation/prediction.py",
+        "src/shared/python/prediction_validation/synthetic_validation.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_manufactured_plant.py",
+        "tests/unit/prediction_validation/test_synthetic_study.py",
+        "tests/unit/prediction_validation/test_calibration.py",
+        "tests/unit/prediction_validation/test_prediction_coverage.py",
+        "tests/unit/prediction_validation/test_synthetic_validation.py",
+        "tests/unit/prediction_validation/test_calibration_design.py",
+        "tests/unit/prediction_validation/test_documented_calibration_evidence.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17179, 17180],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the manufactured plant, calibration with misfit and design refusals, recovery, interval coverage and the adaptation negative control, run as the software-rung self-check. Remaining: merge. If recovery fails, no measured data is touched."
+    },
+    {
+      "key": "M7",
+      "issue": 17182,
+      "priority": "P1",
+      "title": "Cross-Engine Comparison of Predicted Changes",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/cross_engine.py"
+      ],
+      "tests": ["tests/unit/prediction_validation/test_cross_engine.py"],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17181],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the comparison of predicted changes, which can never promote a tier. Remaining: the MuJoCo against Pinocchio full-body run, which waits on the external issue #15794."
+    },
+    {
+      "key": "M8",
+      "issue": 17183,
+      "priority": "P1",
+      "title": "MultiSenseGolf Stream Access, Hash Manifest, and Identifiability Audit",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/open_data/__init__.py",
+        "src/shared/python/prediction_validation/open_data/dataset_root.py",
+        "src/shared/python/prediction_validation/open_data/manifest.py",
+        "src/shared/python/prediction_validation/open_data/stream_reader.py",
+        "src/shared/python/prediction_validation/open_data/outcomes.py",
+        "src/shared/python/prediction_validation/open_data/identifiability.py",
+        "src/shared/python/prediction_validation/open_data/kinematic_features.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/open_data/test_dataset_root.py",
+        "tests/unit/prediction_validation/open_data/test_manifest.py",
+        "tests/unit/prediction_validation/open_data/test_stream_reader.py",
+        "tests/unit/prediction_validation/open_data/test_outcomes.py",
+        "tests/unit/prediction_validation/open_data/test_identifiability.py",
+        "tests/unit/prediction_validation/open_data/test_kinematic_features.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17177],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the root resolver, manifest, stream reader, feature extraction and identifiability audit against synthetic fixtures labelled as an assumed layout. Remaining needs data: the MultiSenseGolf per-swing streams must be fetched on a fleet host and their layout confirmed against the real files."
+    },
+    {
+      "key": "M9",
+      "issue": 17184,
+      "priority": "P1",
+      "title": "Per-Participant Fits on Calibration Swings",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/baselines.py",
+        "src/shared/python/prediction_validation/repeatability.py",
+        "src/shared/python/prediction_validation/open_data/rung2_records.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_baselines.py",
+        "tests/unit/prediction_validation/test_repeatability.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17183, 17178],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the calibration-only per-participant baseline fits and the repeatability estimate. Remaining needs data: no participant fit exists until the MultiSenseGolf streams from #17183 are available."
+    },
+    {
+      "key": "M10",
+      "issue": 17185,
+      "priority": "P1",
+      "title": "Scorecard v1 on Open Data",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/scoring.py",
+        "src/shared/python/prediction_validation/scorecard.py",
+        "src/shared/python/prediction_validation/scorecard_inputs.py",
+        "src/shared/python/prediction_validation/gate_statistics.py",
+        "src/shared/python/prediction_validation/report.py",
+        "src/shared/python/prediction_validation/open_data/rung2.py",
+        "src/shared/python/prediction_validation/open_data/rung2_report.py",
+        "schemas/prediction-scorecard-v1.json",
+        "src/shared/python/prediction_validation/scorecard_gates.py",
+        "src/shared/python/prediction_validation/scoring_records.py",
+        "src/shared/python/prediction_validation/open_data/reading_log.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_scoring.py",
+        "tests/unit/prediction_validation/test_scorecard.py",
+        "tests/unit/prediction_validation/test_gate_statistics.py",
+        "tests/unit/prediction_validation/test_report.py",
+        "tests/unit/prediction_validation/open_data/test_rung2.py",
+        "tests/unit/prediction_validation/open_data/test_rung2_ranges.py",
+        "tests/unit/prediction_validation/test_documented_gate_evidence.py",
+        "tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py",
+        "tests/unit/prediction_validation/test_magnitude_comparison.py",
+        "tests/unit/prediction_validation/open_data/test_reading_log.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17177, 17181, 17184],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the scorecard engine and the open-data driver, which seals its predictions before it reads a held-out outcome; tested on synthetic data only. Remaining needs a human and data: the signed pre-registration (#17177) and the MultiSenseGolf streams (#17183). No open-data result exists."
+    },
+    {
+      "key": "M11",
+      "issue": 17186,
+      "priority": "P1",
+      "title": "Shaft Bench Record for the Study Shafts",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/bench_record.py",
+        "schemas/shaft-bench-record-v1.json",
+        "docs/prediction_validation/shaft_bench_record.md",
+        "docs/development/planning/DV-17186.md",
+        "docs/development/planning/source-17186.json",
+        "src/shared/python/prediction_validation/bench_sheet.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_bench_record.py",
+        "tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py",
+        "tests/unit/prediction_validation/test_bench_sheet.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17177],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists."
+    },
+    {
+      "key": "M12",
+      "issue": 17187,
+      "priority": "P1",
+      "title": "Paired Shaft Study Protocol and Data Collection",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/study_design.py",
+        "src/shared/python/prediction_validation/study_plan.py",
+        "src/shared/python/prediction_validation/study_records.py",
+        "schemas/prediction-study-plan-v1.json",
+        "docs/prediction_validation/paired_shaft_study_protocol.md",
+        "docs/development/planning/DV-17187.md",
+        "docs/development/planning/source-17187.json",
+        "docs/prediction_validation/paired_study_runbook.md",
+        "docs/prediction_validation/noise_ceiling_costs.md",
+        "src/shared/python/prediction_validation/fill_in.py",
+        "src/shared/python/prediction_validation/study_shot_files.py",
+        "src/shared/python/prediction_validation/study_collection.py",
+        "src/shared/python/prediction_validation/study_drafting.py",
+        "src/shared/python/prediction_validation/study_seal_inputs.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_study_design.py",
+        "tests/unit/prediction_validation/test_study_plan.py",
+        "tests/unit/prediction_validation/test_study_records.py",
+        "tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py",
+        "tests/unit/prediction_validation/test_study_drafting.py",
+        "tests/unit/prediction_validation/test_study_fill_in.py",
+        "tests/unit/prediction_validation/test_study_seal_inputs.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17177, 17186],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected."
+    },
+    {
+      "key": "M13",
+      "issue": 17188,
+      "priority": "P1",
+      "title": "Scorecard v2 and Tier Decision From the Paired Study",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/paired_study.py",
+        "src/shared/python/prediction_validation/paired_units.py",
+        "src/shared/python/prediction_validation/sealing.py",
+        "src/shared/python/prediction_validation/sealed_rules.py",
+        "src/shared/python/prediction_validation/comparability.py",
+        "src/shared/python/prediction_validation/repeat_blocks.py",
+        "src/shared/python/prediction_validation/study_report.py",
+        "src/shared/python/prediction_validation/study_evidence.py",
+        "src/shared/python/prediction_validation/study_predictions.py",
+        "src/shared/python/prediction_validation/study_baseline.py",
+        "src/shared/python/prediction_validation/study_noise.py",
+        "src/shared/python/prediction_validation/bench_conditions.py",
+        "src/shared/python/prediction_validation/canonical.py",
+        "src/shared/python/prediction_validation/log_lock.py",
+        "src/shared/python/prediction_validation/noise_basis.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_paired_study.py",
+        "tests/unit/prediction_validation/test_sealing.py",
+        "tests/unit/prediction_validation/test_sealed_rules.py",
+        "tests/unit/prediction_validation/test_pilot_ceiling_costs.py",
+        "tests/unit/prediction_validation/test_coarse_feature_rates.py",
+        "tests/unit/sim_run/test_predict_study_rule_changes.py",
+        "tests/unit/prediction_validation/test_comparability.py",
+        "tests/unit/prediction_validation/test_repeat_blocks.py",
+        "tests/unit/prediction_validation/test_study_integrity.py",
+        "tests/unit/prediction_validation/test_study_wiring.py",
+        "tests/unit/prediction_validation/test_study_inputs.py",
+        "tests/unit/prediction_validation/test_null_change_noise.py",
+        "tests/unit/prediction_validation/test_canonical.py",
+        "tests/unit/prediction_validation/test_log_lock.py",
+        "tests/unit/prediction_validation/test_study_ranges.py",
+        "tests/unit/prediction_validation/test_noise_ceiling.py",
+        "tests/unit/prediction_validation/test_one_wrong_shot.py",
+        "tests/unit/prediction_validation/test_misplaced_kinematics.py",
+        "tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py",
+        "tests/unit/prediction_validation/test_noise_ceiling_basis.py",
+        "tests/unit/prediction_validation/test_kinematic_columns.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17185, 17187],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated."
+    },
+    {
+      "key": "M14",
+      "issue": 17189,
+      "priority": "P1",
+      "title": "Headless Prediction Surface: `ud-sim predict`, REST, and MCP",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/sim_run/predict_command.py",
+        "src/sim_run/predict_inputs.py",
+        "src/api/routes/prediction.py",
+        "src/sim_run/agent_capabilities.py",
+        "src/sim_run/agent_capability_tools.py",
+        "src/sim_run/cli.py",
+        "src/sim_run/predict_study_command.py",
+        "src/sim_run/predict_study_inputs.py",
+        "src/sim_run/predict_study_authoring.py"
+      ],
+      "tests": [
+        "tests/unit/sim_run/test_predict_command.py",
+        "tests/unit/api/test_routes_prediction.py",
+        "tests/unit/sim_run/test_predict_study_command.py",
+        "tests/unit/sim_run/test_predict_study_authoring.py",
+        "tests/unit/sim_run/test_predict_study_noise.py",
+        "tests/unit/sim_run/test_predict_study_ceilings.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17185],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the CLI, REST and MCP adapters over the shared package. Remaining: merge, and integration with the external issue #15019."
+    },
+    {
+      "key": "M15",
+      "issue": 17190,
+      "priority": "P1",
+      "title": "DOE Sweep Runner Emits Per-Point Receipts",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "src/shared/python/prediction_validation/prediction.py",
+        "src/sim_run/predict_command.py"
+      ],
+      "tests": [
+        "tests/unit/prediction_validation/test_prediction.py",
+        "tests/unit/sim_run/test_predict_command.py"
+      ],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17189],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: per-point receipts that share one calibration digest and one draw set. Remaining: integration with the DOE sweep runner from #16492, which does not exist yet."
+    },
+    {
+      "key": "M16",
+      "issue": 17191,
+      "priority": "P1",
+      "title": "Design-Manual Chapter and Calculation Registry for Prediction Validation",
+      "status": "open",
+      "merge_shas": [],
+      "implementation": [
+        "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+        "manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd",
+        "manuals/upstreamdrift/calculation-registry.json",
+        "docs/prediction_validation/README.md"
+      ],
+      "tests": [],
+      "acceptance_evidence": null,
+      "owner": "claude-interactive-session",
+      "depends_on": [17188],
+      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188."
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "contract-and-schemas-merged",
+      "criterion": "The Prediction Contract, Schemas and Readiness Ledger Are Merged on Main.",
+      "status": "unmet",
+      "evidence": "Being written on branch claude/inspiring-euler-a53vi3; nothing is merged.",
+      "blockers": [17176]
+    },
+    {
+      "id": "preregistration-signed-and-pinned",
+      "criterion": "The Pre-Registration Is Signed by the Owner and Pinned to Its Body Digest Before Held-Out Data Is Read.",
+      "status": "unmet",
+      "evidence": "No signature exists. Signing is an owner action that no agent may perform.",
+      "blockers": [17177]
+    },
+    {
+      "id": "prerequisites-resolved",
+      "criterion": "Every Audit Finding on the Prediction Path Is Resolved With a Merge SHA and a Passing Regression Test.",
+      "status": "partial",
+      "evidence": "UD-A-02, UD-G-01 and UD-H-02 are resolved. UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 are open; the prerequisites block says what each is missing.",
+      "blockers": [17178]
+    },
+    {
+      "id": "software-rung-recovers-known-effect",
+      "criterion": "The Software Rung Recovers a Known Intervention Effect With Nominal Coverage and Fails the Adaptation Negative Control.",
+      "status": "unmet",
+      "evidence": "Not merged. On the branch the self-check recovers the manufactured effect and the adaptation negative control fails, but no recovery result is recorded as evidence until the code is on main.",
+      "blockers": [17179, 17180, 17181, 17182]
+    },
+    {
+      "id": "open-data-scorecard-published",
+      "criterion": "A Scorecard on Open Data Is Published Against Both Baselines, Pass or Fail.",
+      "status": "unmet",
+      "evidence": "No scorecard exists. The data has not been fetched and the pre-registration is unsigned.",
+      "blockers": [17177, 17183, 17184, 17185]
+    },
+    {
+      "id": "bench-record-filed",
+      "criterion": "A Bench Record With Instrument and Uncertainty Data Is Filed for Every Study Shaft.",
+      "status": "unmet",
+      "evidence": "No bench measurement exists (deferred validation DV-17186).",
+      "blockers": [17186]
+    },
+    {
+      "id": "paired-study-scorecard-published",
+      "criterion": "A Paired-Study Scorecard and Tier Decision Are Published, Pass or Fail.",
+      "status": "unmet",
+      "evidence": "No paired study has been run (deferred validation DV-17187).",
+      "blockers": [17187, 17188]
+    },
+    {
+      "id": "headless-surface-shipped",
+      "criterion": "A Headless CLI, REST and MCP Surface Returns Receipts With Tier and Evidence, Including per Sweep Point.",
+      "status": "unmet",
+      "evidence": "Not merged.",
+      "blockers": [17189, 17190]
+    },
+    {
+      "id": "manual-chapter-approved",
+      "criterion": "The Design-Manual Chapter and Calculation Registry Entries Are Reviewed and Approved.",
+      "status": "unmet",
+      "evidence": "No approved chapter exists; scientific review is outstanding.",
+      "blockers": [17191]
+    }
+  ],
+  "plant_findings": {
+    "grip_driven_shaft_outcome_chain": ["UD-A-02", "UD-L-19"]
+  },
+  "stage_findings": {
+    "physics.impact_model.rigid_body": ["UD-A-02"],
+    "club_fitting.grip_driven_shaft.simulate_grip_driven_shaft": ["UD-L-19"],
+    "physics.ball_simulator.BallFlightSimulator": ["UD-A-10"]
+  },
+  "refused_plants": {
+    "manufactured-test-plant": "a manufactured plant is test equipment with formulas made up for software tests; it describes no golfer and can never support a physical claim"
+  },
+  "prerequisites": [
+    {
+      "finding": "UD-A-02",
+      "title": "Correct the Tenfold Clubhead Moment-of-Inertia Defaults in the Swing-to-Flight Pipeline",
+      "status": "resolved",
+      "fix_reference": "PR #17076 (issue #17073)",
+      "merge_sha": "e48d3776420c83b46412af0220e0672b2f2471b8",
+      "tests": ["tests/unit/physics/test_clubhead_moi_defaults_17073.py"],
+      "note": "Defaults and presets derive from the 4.5e-4 kg m^2 driver constant and the pipeline rejects values above 1e-3 kg m^2; the regression test pins the closed-form off-centre speed loss."
+    },
+    {
+      "finding": "UD-C-01",
+      "title": "Make `InverseDynamicsSolver.compute_required_torques` Use the Requested Acceleration",
+      "status": "open",
+      "fix_reference": "PR #17072 (issue #17071), partial",
+      "merge_sha": null,
+      "tests": ["tests/unit/engines/mujoco/test_inverse_dynamics.py"],
+      "note": "The acceleration and external-force fix is merged (515e7eefa4cd18f569c5f9b998872addf4b62ef8) and its tests pass. Missing: the acceptance criterion that no numeric-method test in test_inverse_dynamics.py assert only shape or finiteness; several still do. decompose_forces also still returns zero inertial, Coriolis and gravity components."
+    },
+    {
+      "finding": "UD-Q-02",
+      "title": "Return the SPEC ZVCF Instead of a Gravity Holding Torque",
+      "status": "open",
+      "fix_reference": null,
+      "merge_sha": null,
+      "tests": [],
+      "note": "PR #17072 states it does not cover this finding. zvcf_torque is still produced by the Drake, Pinocchio and MuJoCo analyzers and named in the engine help pages, so the grep acceptance criterion fails."
+    },
+    {
+      "finding": "UD-G-01",
+      "title": "Fail the Kinetic-Match Verdict When the Allocation Did Not Solve",
+      "status": "resolved",
+      "fix_reference": "PR #17085 (issue #17068)",
+      "merge_sha": "d9ff58e6a79b705cfcee79cc6678554a6d9e505b",
+      "tests": ["tests/unit/motion_matching/test_kinetic_match_15685.py"],
+      "note": "A failed frame raises AllocationFailedError, whose receipt is implausible with allocation_success and failed_frames; max_equilibrium_residual is configured and validated."
+    },
+    {
+      "finding": "UD-H-02",
+      "title": "Read the Receipt's Acceptance Block Instead of Defaulting the Tool Verdict to PASSED",
+      "status": "resolved",
+      "fix_reference": "PR #17069 (issue #17068)",
+      "merge_sha": "c4196184aba134cd530987386a3808a0622f1ce9",
+      "tests": [
+        "tests/tools/motion_matching/test_pipeline.py",
+        "tests/unit/motion_matching/test_pink_pipeline_receipts.py"
+      ],
+      "note": "Across the committed evidence receipts the tool reports no PASSED verdict where the receipt is REJECTED or has no acceptance block; the anthro_driver receipt reads REJECTED."
+    },
+    {
+      "finding": "UD-C-23",
+      "title": "Flexible-Shaft Interface Accepts Configuration but Never Simulates Deflection",
+      "status": "open",
+      "fix_reference": null,
+      "merge_sha": null,
+      "tests": [],
+      "note": "set_shaft_properties still initialises a modal state that nothing integrates, so get_shaft_state reports zero deflection; the API does not report the capability as unsupported and no regression test exists."
+    },
+    {
+      "finding": "UD-L-19",
+      "title": "Wire the Open-Loop Disclosure Gate Into the Flex-Sweep Pipeline or Stop Claiming It",
+      "status": "open",
+      "fix_reference": "PR #17159 (Refs #15684), partial",
+      "merge_sha": null,
+      "tests": [
+        "tests/unit/club_fitting/test_flex_sweep_gate_integration_15684.py"
+      ],
+      "note": "The gate now runs in the flex-sweep CLI on real output (65e91facbee91c624f61cca7d8ab9d56027df397). Missing: disclosure identifiers defined once and shared. The gate keeps its own flag names mapped to repeated key literals, and the EI disclosure is keyed differently by the CLI (ei_profile_disclosure) and the panel (ei_profile). The F2 gate has no production caller."
+    },
+    {
+      "finding": "UD-A-10",
+      "title": "Make the Two Default Ball-Flight Simulators Agree (Viscosity, Landing, Spin Decay)",
+      "status": "open",
+      "fix_reference": null,
+      "merge_sha": null,
+      "tests": [],
+      "note": "No fix is merged and none of the finding's proposed tests exist. ball_simulator.py and the Rust kernel still use a dynamic viscosity of 1.81e-5 Pa s while ball_enhanced_simulator.py uses 1.789e-5, stops on the first below-ground sample and applies spin decay after the step. The outcome chain declares this finding only when the Rust flight model is selected; the SciPy Waterloo-Penner flight path does not cross it."
+    }
+  ]
+}

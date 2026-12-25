@@ -47,6 +47,7 @@ logger = get_logger(__name__)
 CONFIG_DIR = Path(__file__).parent
 LEDGER_PATH = CONFIG_DIR / "industrial_readiness.json"
 IMPACT_ZONE_LEDGER_PATH = CONFIG_DIR / "impact_zone_readiness.json"
+PREDICTION_VALIDATION_LEDGER_PATH = CONFIG_DIR / "prediction_validation_readiness.json"
 REPO_ROOT = CONFIG_DIR.parent.parent
 
 #: A queue entry is either landed on protected ``main`` or still outstanding.
@@ -457,6 +458,7 @@ class IndustrialReadinessLedger:
 __all__ = [
     "IMPACT_ZONE_LEDGER_PATH",
     "LEDGER_PATH",
+    "PREDICTION_VALIDATION_LEDGER_PATH",
     "REPO_ROOT",
     "UNASSIGNED_OWNER",
     "VALID_ACCEPTANCE_STATUSES",

@@ -20,6 +20,7 @@ REQUEST_CAPABILITY_TOOLS: dict[str, CapabilityId] = {
     "native_export_run": "native_export_run",
     "native_export_status": "native_export_status",
     "kinetic_match": "kinetic_match",
+    "predict_intervention": "predict_intervention",
 }
 
 
@@ -35,6 +36,7 @@ def _request_tool(name: str, description: str) -> dict[str, Any]:
 
 
 def agent_capability_tool_specs() -> list[dict[str, Any]]:
+    """Return the MCP tool specifications of the agent capabilities."""
     auth = {"auth_token": {"type": "string"}}
     return [
         {
@@ -106,6 +108,13 @@ def agent_capability_tool_specs() -> list[dict[str, Any]]:
             "request.out, optional request.shaft_source): writes the bundle with "
             "efforts and returns the receipt's verdict, reasons and peaks.",
         ),
+        _request_tool(
+            "predict_intervention",
+            "Experimental prediction receipt for an equipment change "
+            "(request.plant, request.intervention; optional estimate, noise_model, "
+            "samples, seed, population). A blocked receipt has reasons and no "
+            "numbers. Only the manufactured plant is simulated here.",
+        ),
     ]
 
 
@@ -114,7 +123,10 @@ def _capability_handler(
 ) -> ToolHandler:
     def _handler(arguments: dict[str, Any]) -> dict[str, Any]:
         check_auth(arguments.get("auth_token"))
-        req = dict(arguments.get("request") or {})
+        req = arguments.get("request") or {}
+        # A prediction refuses a non-object in its envelope (#17189).
+        if capability_id != "predict_intervention":
+            req = dict(req)
         return _envelope(run_agent_capability(capability_id, req, store))
 
     return _handler
@@ -124,6 +136,8 @@ def agent_capability_tool_handlers(
     check_auth: AuthCheck,
     store: SimulationRunStore,
 ) -> dict[str, ToolHandler]:
+    """Return the handler of each agent-capability tool, keyed by tool name."""
+
     def _ztcf(arguments: dict[str, Any]) -> dict[str, Any]:
         check_auth(arguments.get("auth_token"))
         req = dict(arguments.get("request") or {})

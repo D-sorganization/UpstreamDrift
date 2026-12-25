@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json",
+  "title": "UpstreamDrift Prediction Claim Record (v1)",
+  "type": "object",
+  "description": "Scoped claim: tier, quantity, population, tolerance, evidence and adaptation assumption (epic #17175). Only a verified claim may cover a quantity that is not scored.",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tier",
+    "quantity",
+    "population",
+    "tolerance",
+    "tolerance_unit",
+    "evidence_reference",
+    "adaptation_assumption"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-claim-record/v1"
+    },
+    "tier": {
+      "enum": ["verified", "validated", "experimental"]
+    },
+    "quantity": {
+      "$ref": "#/$defs/text"
+    },
+    "population": {
+      "$ref": "#/$defs/text"
+    },
+    "tolerance": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tolerance_unit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence_reference": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "adaptation_assumption": {
+      "$ref": "#/$defs/adaptationAssumption"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "enum": ["validated", "experimental"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "quantity": {
+            "$ref": "#/$defs/scoredQuantity"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "validated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tolerance": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tier": {
+            "enum": ["validated", "verified"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence_reference": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "tolerance": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tolerance_unit": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "tolerance_unit": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": {
+        "const": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "adaptationAssumption": {
+      "enum": ["fixed_hand_motion", "fixed_joint_torques", "reoptimized"]
+    },
+    "scoredQuantity": {
+      "description": "Measurable outcomes only; names and units follow the Tools launch-monitor METRICS table.",
+      "enum": [
+        "club_speed",
+        "attack_angle",
+        "club_path",
+        "face_angle",
+        "dynamic_loft",
+        "ball_speed",
+        "launch_angle",
+        "launch_direction",
+        "back_spin",
+        "side_spin",
+        "spin_axis",
+        "carry_distance"
+      ]
+    },
+    "scoredUnit": {
+      "description": "Pairs each scored quantity with its canonical SI unit.",
+      "oneOf": [
+        {
+          "properties": {
+            "quantity": {
+              "enum": ["club_speed", "ball_speed"]
+            },
+            "unit": {
+              "const": "m/s"
+            }
+          }
+        },
+        {
+          "properties": {
+            "quantity": {
+              "enum": [
+                "attack_angle",
+                "club_path",
+                "face_angle",
+                "dynamic_loft",
+                "launch_angle",
+                "launch_direction",
+                "spin_axis"
+              ]
+            },
+            "unit": {
+              "const": "rad"
+            }
+          }
+        },
+        {
+          "properties": {
+            "quantity": {
+              "enum": ["back_spin", "side_spin"]
+            },
+            "unit": {
+              "const": "rad/s"
+            }
+          }
+        },
+        {
+          "properties": {
+            "quantity": {
+              "enum": ["carry_distance"]
+            },
+            "unit": {
+              "const": "m"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

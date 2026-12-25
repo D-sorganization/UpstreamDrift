@@ -26,10 +26,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "run_id",
-        "artifact_name"
-      ],
+      "required": ["run_id", "artifact_name"],
       "type": "object"
     },
     "name": "fetch_artifact"
@@ -45,9 +42,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "run_id"
-      ],
+      "required": ["run_id"],
       "type": "object"
     },
     "name": "get_run"
@@ -63,9 +58,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "request"
-      ],
+      "required": ["request"],
       "type": "object"
     },
     "name": "kinetic_match"
@@ -96,9 +89,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "request"
-      ],
+      "required": ["request"],
       "type": "object"
     },
     "name": "native_export_run"
@@ -114,9 +105,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "request"
-      ],
+      "required": ["request"],
       "type": "object"
     },
     "name": "native_export_status"
@@ -132,9 +121,7 @@
           "type": "object"
         }
       },
-      "required": [
-        "request"
-      ],
+      "required": ["request"],
       "type": "object"
     },
     "name": "native_export_validate"
@@ -176,10 +163,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "distances_ft",
-            "expected_putts"
-          ],
+          "required": ["distances_ft", "expected_putts"],
           "type": "object"
         },
         "distance_ft": {
@@ -199,10 +183,7 @@
           "type": "integer"
         },
         "objective": {
-          "enum": [
-            "sg",
-            "must_make"
-          ],
+          "enum": ["sg", "must_make"],
           "type": "string"
         },
         "paces_ft": {
@@ -225,13 +206,26 @@
           "type": "number"
         }
       },
-      "required": [
-        "distance_ft",
-        "baseline"
-      ],
+      "required": ["distance_ft", "baseline"],
       "type": "object"
     },
     "name": "optimize_putt"
+  },
+  {
+    "description": "Experimental prediction receipt for an equipment change (request.plant, request.intervention; optional estimate, noise_model, samples, seed, population). A blocked receipt has reasons and no numbers. Only the manufactured plant is simulated here.",
+    "inputSchema": {
+      "properties": {
+        "auth_token": {
+          "type": "string"
+        },
+        "request": {
+          "type": "object"
+        }
+      },
+      "required": ["request"],
+      "type": "object"
+    },
+    "name": "predict_intervention"
   },
   {
     "description": "Max ball speed the hole can still capture at an offset.",
@@ -285,10 +279,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "distances_ft",
-            "expected_putts"
-          ],
+          "required": ["distances_ft", "expected_putts"],
           "type": "object"
         },
         "classes": {
@@ -321,9 +312,7 @@
                 "type": "number"
               }
             },
-            "required": [
-              "distance_ft"
-            ],
+            "required": ["distance_ft"],
             "type": "object"
           },
           "minItems": 1,
@@ -346,10 +335,7 @@
           "type": "integer"
         },
         "objective": {
-          "enum": [
-            "sg",
-            "must_make"
-          ],
+          "enum": ["sg", "must_make"],
           "type": "string"
         },
         "paces_ft": {
@@ -372,10 +358,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "baseline",
-        "classes"
-      ],
+      "required": ["baseline", "classes"],
       "type": "object"
     },
     "name": "putting_library_study"
@@ -417,10 +400,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "distances_ft",
-            "expected_putts"
-          ],
+          "required": ["distances_ft", "expected_putts"],
           "type": "object"
         },
         "distance_ft": {
@@ -440,10 +420,7 @@
           "type": "integer"
         },
         "objective": {
-          "enum": [
-            "sg",
-            "must_make"
-          ],
+          "enum": ["sg", "must_make"],
           "type": "string"
         },
         "paces_ft": {
@@ -481,11 +458,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "distance_ft",
-        "baseline",
-        "reads"
-      ],
+      "required": ["distance_ft", "baseline", "reads"],
       "type": "object"
     },
     "name": "putting_misread_cost"
@@ -510,9 +483,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "distance_m"
-      ],
+      "required": ["distance_m"],
       "type": "object"
     },
     "name": "putting_read_green"
@@ -543,10 +514,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "putter_speed_mps",
-        "distance_m"
-      ],
+      "required": ["putter_speed_mps", "distance_m"],
       "type": "object"
     },
     "name": "putting_simulate_putt"
@@ -617,10 +585,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "distances_ft",
-            "expected_putts"
-          ],
+          "required": ["distances_ft", "expected_putts"],
           "type": "object"
         },
         "classes": {
@@ -653,9 +618,7 @@
                 "type": "number"
               }
             },
-            "required": [
-              "distance_ft"
-            ],
+            "required": ["distance_ft"],
             "type": "object"
           },
           "minItems": 1,
@@ -714,10 +677,7 @@
           "type": "integer"
         },
         "objective": {
-          "enum": [
-            "sg",
-            "must_make"
-          ],
+          "enum": ["sg", "must_make"],
           "type": "string"
         },
         "pace_ft_past": {
@@ -767,10 +727,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "baseline",
-        "classes"
-      ],
+      "required": ["baseline", "classes"],
       "type": "object"
     },
     "name": "putting_variance_attribution"
@@ -826,9 +783,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "engine_type"
-      ],
+      "required": ["engine_type"],
       "type": "object"
     },
     "name": "submit_run"

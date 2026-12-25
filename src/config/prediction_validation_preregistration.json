@@ -1,0 +1,238 @@
+{
+  "schema": "ud-prediction-preregistration/v1",
+  "protocol_id": "mpl-fixed-hand-equipment-change-v1",
+  "status_note": "The values here are proposals for the repository owner to accept or change before signing. The seven values of paired_study.max_noise_sd are not proposed: they are null, the owner must enter them, and the document cannot be signed before that. The sign_off block alone records whether that has happened; until it is signed, only the synthetic rung may be scored.",
+  "scored_quantities": [
+    "club_speed",
+    "ball_speed",
+    "launch_angle",
+    "back_spin",
+    "carry_distance",
+    "face_angle",
+    "launch_direction"
+  ],
+  "plausible_ranges": {
+    "club_speed": {
+      "lowest": 15.0,
+      "highest": 60.0
+    },
+    "ball_speed": {
+      "lowest": 10.0,
+      "highest": 90.0
+    },
+    "launch_angle": {
+      "lowest": -0.35,
+      "highest": 0.9
+    },
+    "back_spin": {
+      "lowest": 50.0,
+      "highest": 1000.0
+    },
+    "carry_distance": {
+      "lowest": 30.0,
+      "highest": 350.0
+    },
+    "face_angle": {
+      "lowest": -0.35,
+      "highest": 0.35
+    },
+    "launch_direction": {
+      "lowest": -0.5,
+      "highest": 0.5
+    }
+  },
+  "interval_level": 0.9,
+  "metrics": [
+    "rmse",
+    "mae",
+    "bias",
+    "sign_agreement",
+    "interval_coverage",
+    "skill_vs_no_change",
+    "skill_vs_kinematic_regression"
+  ],
+  "baselines": ["no_change", "kinematic_regression"],
+  "kinematic_regression": {
+    "ridge_lambda": 1.0,
+    "fit_on": "calibration_only",
+    "features": [
+      "peak_lead_hand_speed",
+      "lead_hand_speed_at_impact",
+      "peak_pelvis_thorax_separation",
+      "downswing_duration"
+    ],
+    "feature_units": {
+      "peak_lead_hand_speed": "m/s",
+      "lead_hand_speed_at_impact": "m/s",
+      "peak_pelvis_thorax_separation": "rad",
+      "downswing_duration": "s"
+    },
+    "feature_ranges": {
+      "peak_lead_hand_speed": {
+        "lowest": 3.0,
+        "highest": 14.0
+      },
+      "lead_hand_speed_at_impact": {
+        "lowest": 2.0,
+        "highest": 14.0
+      },
+      "peak_pelvis_thorax_separation": {
+        "lowest": 0.15,
+        "highest": 1.6
+      },
+      "downswing_duration": {
+        "lowest": 0.1,
+        "highest": 1.0
+      }
+    },
+    "peak_prominence_fraction": 0.1
+  },
+  "split": {
+    "held_out_fraction": 0.3,
+    "seed": 20261223
+  },
+  "exclusions": [
+    {
+      "id": "missing_quantity",
+      "rule": "A shot whose value for a scored quantity is missing or cannot be parsed is excluded for that quantity only."
+    },
+    {
+      "id": "unregistered_shot",
+      "rule": "A shot that the launch monitor did not register is excluded."
+    },
+    {
+      "id": "capture_not_admitted",
+      "rule": "A swing whose motion capture fails the existing capture admission gates is excluded; the gates are applied without reference to the outcome."
+    },
+    {
+      "id": "no_outcome_trimming",
+      "rule": "No shot is excluded because of its outcome value; there is no outlier trimming."
+    },
+    {
+      "id": "too_few_calibration_values",
+      "rule": "A participant with fewer than two calibration values for a quantity is excluded for that quantity, because neither a reference mean nor a spread can be computed."
+    }
+  ],
+  "thresholds": {
+    "club_speed": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "ball_speed": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "launch_angle": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "back_spin": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "carry_distance": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "face_angle": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    },
+    "launch_direction": {
+      "repeatability_source": "calibration_within_subject_sd",
+      "repeatability_sd": null,
+      "accuracy_multiplier": 2.0
+    }
+  },
+  "gates": {
+    "baseline_test_confidence": 0.95,
+    "coverage_band_confidence": 0.95,
+    "coverage_band_draws": 200000,
+    "coverage_band_seed": 20261223,
+    "max_interval_width_ratio": 3.0,
+    "baseline_test_family": "bonferroni_across_quantities",
+    "min_yield": 0.8,
+    "promotion_rule": "all_quantities",
+    "derived_comparisons": ["doubled_prediction"]
+  },
+  "rungs": {
+    "synthetic": {
+      "scored_unit": "subject_by_held_out_condition",
+      "cluster": "subject",
+      "min_units": 12,
+      "min_clusters": 6,
+      "within_cluster_correlation": 0.5,
+      "split_mode": "declared_by_design",
+      "split_digest": null
+    },
+    "open_data": {
+      "scored_unit": "held_out_swing_against_participant_calibration_mean",
+      "cluster": "subject",
+      "min_units": 200,
+      "min_clusters": 12,
+      "within_cluster_correlation": "shared_calibration_mean",
+      "split_mode": "within_subject",
+      "split_digest": null
+    },
+    "paired_study": {
+      "scored_unit": "block_by_held_out_shaft",
+      "cluster": "block",
+      "min_units": 24,
+      "min_clusters": 12,
+      "within_cluster_correlation": 0.5,
+      "split_mode": "declared_by_design",
+      "split_digest": null
+    }
+  },
+  "paired_study": {
+    "noise_rule": "within_block_null_changes",
+    "min_null_change_degrees_of_freedom": 12,
+    "noise_interval_rule": "student_t",
+    "min_scored_shots": 10,
+    "min_repeat_block_yield": 0.8,
+    "max_noise_sd": {
+      "club_speed": null,
+      "ball_speed": null,
+      "launch_angle": null,
+      "back_spin": null,
+      "carry_distance": null,
+      "face_angle": null,
+      "launch_direction": null
+    },
+    "noise_ceiling_basis": {
+      "source": "undecided",
+      "factor": null,
+      "pilot_noise_sd": null,
+      "pilot_digest": null
+    },
+    "max_feature_distance": 8.0,
+    "min_linearity_probe_sds": 2.0,
+    "max_linearity_design_tolerance": 0.25
+  },
+  "rationale": {
+    "scored_quantities": "Only outcomes a launch monitor reports are scored, because internal loads cannot be checked against a measurement; side spin is left out because the physics plant does not predict it.",
+    "plausible_ranges": "Every value of a shot on the paired-study and open-data rungs, calibration and held-out, must lie in the range registered for its quantity or feature; one that does not is refused by name. In a paired study a wrong entry is corrected, and a calibration shot with a recorded reason can be excluded; an open-data run gives no number. The ranges are proposals for an adult golfer with a driver or an iron, wide on purpose: they catch a zero, a wrong column, a value ten times too large and most values in another unit, and they are no statement about this golfer. They do not cover a long-drive competitor, whose club or ball speed can be higher, or a high-spin wedge shot, whose back spin can be above 1000 rad/s (9549 rpm). A true held-out value outside its range can be neither entered nor excluded after sealing, so it ends the study as a confirmatory one. The owner therefore widens a range that does not hold everything this golfer can do with this club before signing. What they cannot catch: a wrong value inside the range, a zero for an angle, whose range must include it, yards read as metres, and miles per hour read as metres per second below about 27 m/s of club speed, 40 m/s of ball speed or 6.3 m/s of hand speed. The noise ceiling in paired_study limits what such a value can do.",
+    "interval_level": "A 90 percent interval leaves enough expected misses for the coverage gate to detect intervals that are too narrow; at the registered minimum of units that gate cannot detect intervals that are too wide, so a separate gate limits their width.",
+    "metrics": "Error size, bias, direction, interval coverage and skill against both baselines are all reported so that no favourable metric can be picked afterwards.",
+    "baselines": "A physics prediction is useful only if it beats predicting no change and beats a regression on the golfer's kinematics.",
+    "kinematic_regression": "A unit ridge penalty on standardised features is a conventional mild shrinkage, fixed in advance so the baseline is not tuned on held-out data. It is only as strong as the kinematics it is fitted on: rows given to the wrong swing leave it with nothing to explain, so the report states what share of the measured changes it explains, for information and not as a gate. The peak prominence fraction fixes which hand-speed peaks the features are read from. The unit of every feature is registered here and nowhere else, and records in another unit are refused.",
+    "split": "On the open-data rung a seeded hash holds out 30 percent of each subject's swings, which keeps every subject in both roles; the synthetic and paired studies hold out whole conditions by design, and the digest of the paired plan must be entered here before signing.",
+    "exclusions": "Exclusions are meant to be decided from the status of the instrument alone, before anyone looks at a value. Software cannot check that they were, because the values exist when the data manifest is written; the report therefore lists every excluded pair and every repeat block without a null change, and every visit of a repeat block with the shots it lost. The registered yields do not limit what a chosen exclusion can do, because spare shots can be left out without losing a pair or a block; the noise ceiling does, see paired_study.",
+    "thresholds": "The model's RMS error may be at most twice the noise floor of the measured changes, with that noise measured on calibration shots so that no number is invented here. This limit is in units of noise and not of the change, so it cannot tell a right size from a wrong one when the change is small; the doubled-prediction gate does that.",
+    "gates": "A two-sided 95 percent Student t interval on cluster means must exclude zero; it keeps its error rate with few clusters when cluster means are near normal, but not for a model that misses a few clusters grossly. The coverage bands of all scored quantities together have 95 percent confidence so that a calibrated model rarely fails by chance on one of them. Two hundred thousand simulated studies put several hundred in each tail of each band, and the seed makes the bands reproducible. The median interval may be at most three times as wide as shot noise alone requires, so that wide intervals cannot pass by covering everything. The prediction must also beat its own double, which a model fails if it predicts less than about two thirds of the true change. Together with the baselines the accepted range is about 0.67 to 2 times the true change; at changes up to 1.5 noise standard deviations a model that predicts 1.25 times the truth passes more often than a perfect one. In what follows a change is given in standard deviations of one measured change, and the shares are of simulated studies with seven registered quantities, 12 repeat blocks, 24 units, a perfect model and a regression baseline that adds nothing, so real studies pass less often. Three combinations of promotion_rule and baseline_test_family are coherent. A, all_quantities with bonferroni_across_quantities, is the draft. B is all_quantities with per_quantity. C is each_quantity with bonferroni_across_quantities. The fourth is refused, because without the division one of seven worthless quantities passes by chance in 16.1 percent of studies and with it in 2.4 percent. One quantity passes under A and C in 0.5, 12.9, 51.4, 84.4, 95.6 and 97.8 percent at a change of 1, 1.5, 2, 2.5, 3 and 4, and under B in 8.9, 56.1, 89.0, 96.9, 97.7 and 97.8 percent. All seven quantities pass, which A and B need for any claim, under A in 0, 0, 0.9, 30.4, 73.2 and 85.3 percent and under B in 0, 1.7, 44.2, 80.1, 85.1 and 85.4 percent, if the quantities are independent. Planning rule: for one quantity to pass with 80 and 95 percent the true change must be 2.45 and 2.95 under A and C, and 1.85 and 2.3 under B. A quantity whose true change is under about one of these standard deviations cannot be validated by any rule, and one whose true change is near zero can never pass because it cannot beat the prediction of no change; under all_quantities such a quantity stops every claim and should not be registered. The coverage band depends on the number of registered quantities, because together they share one error: however large the change is, a perfect model passes one quantity in at most 97.8 percent of studies if seven are registered, 96.3 percent if four are and 93.8 percent if one is. The coverage gate finds intervals that are too narrow and never those that are too wide: with seven registered quantities it passes 16.9, 41.5, 65.3, 81.6, 90.9, 95.6 and 97.9 percent of studies whose intervals have 0.4, 0.5, 0.6, 0.7, 0.8, 0.9 and 1 times the right width. All gates judge the held-out shafts together and none judges a single shaft: with true changes of 4 and 1, a model that predicts 4 and minus 1, the wrong sign on the smaller shaft, passed 50.9 percent of studies.",
+    "rungs": "Units are counted where predictions are scored and clusters where observations are independent, with minimum counts proposed as floors below which no verdict is given. The paired study asks for 24 units in 12 blocks because with 6 blocks even a perfect model would rarely pass when true changes vary. A within-cluster correlation of 0.5 is what two changes measured from one equally large set of baseline shots share; on the open-data rung it follows from the smallest number of calibration swings behind a participant's mean.",
+    "paired_study": "A repeat block holds two visits to the reference shaft, and the change between them shows what a measured change looks like when the true change is zero. It is formed like a scored change, so an offset that all shots of a block share cancels in both; the earlier rule compared blocks, counted such offsets as noise and so loosened the limits when conditions drifted. Every repeat block with two valid visits gives one degree of freedom. Twelve know the noise to about one fifth, and Student t intervals allow for that: with a normal quantile, 90 percent intervals would cover 87.4 percent at 12 and 88.7 percent at 24 degrees of freedom. The uncertain noise also limits how often a perfect model can pass however large the change is: with seven registered quantities, 97.8 percent for one of them and 85.4 percent for all seven with 12, and 99.1 and 94.1 percent with 24, which is the number recommended if the sessions allow it. Plan spare repeat blocks, because one that loses too many shots gives no degree of freedom. Ten shots per visit do not protect a block mean from one wrong value: one shot of a repeat block entered as 0 moved the mean of its visit by a tenth of the club speed, made the noise of club speed 6.2 times too large and let a model that predicts 1.6 times the true change pass. The noise estimate loosens the accuracy and coverage gates, so it has a ceiling: max_noise_sd is the largest standard deviation of a null change, in the unit of the quantity, with which the quantity is still scored. Above it the quantity is blocked. No value is proposed, because it depends on the instrument and the golfer. The recommended way is a pilot: the software computes the noise of its repeat blocks and multiplies it by a factor between 1 and 3 that the owner chooses, and noise_ceiling_basis records the factor, the noise and the digest of the pilot records. Otherwise the owner enters numbers from the stated repeatability of the instrument together with the golfer's own spread from shot to shot, and noise_ceiling_basis says that they were entered by hand. A ceiling as wide as the plausible range or wider can never be exceeded and cannot be signed. A smaller limit as a share of that width is not registered, because honest noise is a different share for every quantity and no measured noise exists to choose one from: a ceiling typed in rpm instead of rad/s can be 8 percent of the width and one typed in mph 2.2 times the right one. Every ceiling is shown with its unit and its share of the width before and after signing, and the seal shows it beside the noise of the study's own repeat blocks. A pilot only estimates the noise: with 12 repeat blocks within 0.61 to 1.39 times the true noise in 95 percent of pilots, with 24 within 0.72 to 1.28. A factor of 1.5 on it therefore blocks one of seven honest quantities in 47.2 percent of studies with 12 repeat blocks in pilot and study and in 17.0 percent with 24 in both; 2.5 with 12 does so in 1.2 percent and 1.75 with 24 in 2.8 percent, and the ceiling is then 1.5 to 3.5 and 1.3 to 2.2 times the true noise. If instead the ceiling is a known multiple of the true noise, 1.25, 1.5 or 2 times, it costs and leaves this: an honest quantity is blocked in 9.5, 0.8 and 0.0 percent of studies with 12 repeat blocks and 3.9, 0.0 and 0.0 with 24, and one of seven in 50.2, 5.3 and 0.0 and in 24.3, 0.3 and 0.0. A model that is off by 1.5 standard deviations of a measured change passes the accuracy and coverage gates in 38.8 percent of studies with honest noise and 12 repeat blocks and one that is off by 2 in 9.3; if the noise is inflated right up to the ceiling, in at most 88.5, 99.6 and 100 percent and 32.2, 84.7 and 100 percent. So 1.25 stops most, 2 stops only gross errors, and a ceiling far above the true noise is none. The other limits that follow are proposals like every value here. At least 0.8 of the planned repeat blocks must give a null change for a quantity, the same share as for scored pairs, because whoever excludes calibration shots already knows their values and could leave out the calm blocks. Below it the quantity is blocked. Inside it something remains, and more by shots than by blocks. Keeping the noisiest 12 of 15 planned repeat blocks makes the noise 1.11 times too large on average, and a model that is off by 1.5 standard deviations then passes in 56.3 instead of 36.3 percent of studies; with 29 of 36 blocks it is 50.5 instead of 29.5 percent. Whoever enters false exclusions for the two spare shots of every visit, chosen by their values, loses no block and makes the noise 2.04 times too large, and models that are off by 1.5 and 2 pass in 100.0 and 99.8 percent without a ceiling. A ceiling of 1.25 or 1.5 times the true noise blocks every such study, one of 2 times blocks 57.0 percent with 12 repeat blocks and 62.2 with 24. The two comparisons with the baselines do not use this noise and are not weakened. A held-out visit whose mean kinematics lie more than 8 standard deviations of the golfer's calibration shots from their mean has no regression baseline, and the quantity is blocked, because the regression was not fitted for such swings and a file in another unit would disable that baseline. That standard deviation leaves out calibration values more than 5 robust standard deviations from the golfer's median with that shaft, so that one wild value cannot widen the limit. If a feature is recorded so coarsely that more than half of the shots equal the median, the robust standard deviation comes from the 90 percent quantile of the distances instead of their median. If that is more than 1.5 times the smallest distances, the feature has no usable spread and the quantity is blocked before the seal. That happens to an honest feature by chance if it is recorded in coarse steps and a golfer has few calibration shots: with a standard deviation of half a step or more in none of 400 simulated studies with 432 shots of one golfer and in up to 12.0 percent with 36 shots each of twelve. If fewer than one shot in ten differs from the most frequent value of its shaft, the spread is the difference between the shafts, and the quantity is blocked if there is none. A quantity is also blocked if a registered feature has one single value over both visits of each scored pair of a golfer. Miles per hour read as metres per second, or zeros, that lie inside the plausible range are found if the feature varies by less than about 15 and 12 percent from shot to shot; in simulated studies with a feature varying by 1 percent they were blocked in 10 of 10, and none of 10 was blocked when shafts moved the swing by a random 3 standard deviations of a shot or the hand speed followed the club speed. A slip of 5 percent is not found. The design check of the golfer fits must probe at 2 standard deviations or more and tolerate 0.25 or less, which are the defaults of the library."
+  },
+  "sign_off": {
+    "status": "draft",
+    "signed_by": null,
+    "signed_on": null,
+    "pinned_digest": null
+  }
+}

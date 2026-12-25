@@ -1515,3 +1515,11 @@ The linked records preserve peer-reported status and provenance; this index does
 ## Completed Player Skin Foundation (#15815)
 
 - Player skins #15814: visual head morphology #15815; Tiger/Hogan dimension and appearance bundles #15816; calculation reference `docs/development/player-skin-morphology.tex`. Likeness and historical motion remain unqualified.
+
+## Completed Full-Body Model Packages (#10584)
+
+- Epic #10584 and all child packages TB-00 through TB-12 are closed. Full-body models remain under governing programs (#10363, #10378, #10430, #10440).
+
+## Completed Fitting Scope and Delivery Records (#11414)
+
+- Reviewed fitting scope #11414; native fit delivery #11240; source-bound shaft continuation #11318; isolated native hypothesis admission #11376; workspace handoff #11239 (merged).
