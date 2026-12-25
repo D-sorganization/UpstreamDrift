@@ -243,6 +243,30 @@ def test_bridge_freq_floor_trips_at_one_percent(
     assert result.consistent is False
 
 
+@pytest.mark.parametrize(
+    ("freq_scale", "want_consistent"), [(1.0095, True), (1.0105, False)]
+)
+def test_bridge_freq_floor_discriminates_at_one_percent_alone(
+    freq_scale: float, want_consistent: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = _chain()
+    target, shared = bridge.linearise_r11b_export(_export(chain), chain=chain)
+    ref_modes = bridge._modes_hz(target)[:2]
+
+    def fake_modes(side):  # type: ignore[no-untyped-def]
+        return ref_modes * freq_scale if side is shared else ref_modes
+
+    monkeypatch.setattr(bridge, "_modes_hz", fake_modes)
+    monkeypatch.setattr(
+        bridge, "linearise_r11b_export", lambda payload, *, chain: (target, shared)
+    )
+    result = bridge.check_r11b_build_target_consistency(_export(chain), chain=chain)
+    assert result.param_abs_err == pytest.approx(0.0, abs=1e-12)
+    assert result.tip_deflection_err_m == pytest.approx(0.0, abs=1e-12)
+    assert result.freq_rel_err_max == pytest.approx(abs(freq_scale - 1.0) / freq_scale)
+    assert result.consistent is want_consistent
+
+
 def test_bridge_module_has_no_bare_assert_or_print() -> None:
     tree = ast.parse(inspect.getsource(bridge))
     asserts = [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
