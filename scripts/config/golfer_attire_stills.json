@@ -19,5 +19,24 @@
   "before_materials": {
     "body_skin_shirt": "mat_polo_white",
     "body_skin_trousers": "mat_trousers_charcoal"
+  },
+  "_dropped_skins": "The collar and cuffs (golfer_trim_stills.json) and the belt (golfer_belt_stills.json) came with later slices; left out of both rows.",
+  "dropped_skins": {
+    "before": [
+      "body_skin_collar",
+      "body_skin_collar_tip",
+      "body_skin_cuff_l",
+      "body_skin_cuff_r",
+      "body_skin_belt",
+      "body_skin_buckle"
+    ],
+    "after": [
+      "body_skin_collar",
+      "body_skin_collar_tip",
+      "body_skin_cuff_l",
+      "body_skin_cuff_r",
+      "body_skin_belt",
+      "body_skin_buckle"
+    ]
   }
 }

@@ -71,14 +71,62 @@ T0_S = -0.20
 TRANSIENT_S = 0.03
 
 
-def moving_bend_sim(accel: float = MOVING_BEND_ACCEL) -> g._ChainSim:
+def moving_bend_sim(
+    accel: float = MOVING_BEND_ACCEL, *, links: int = 4, scale: float = 1.0
+) -> g._ChainSim:
     """Sim of the moving-static-bend arc, on a wide enough motion window."""
     cfg = dataclasses.replace(load_settings(), integration_dt_s=FAST.integration_dt_s)
     motion = GripMotion(
         arc_track(accel), grip_point_in_club(cm.DRIVER), -0.30, -0.002, cfg
     )
-    chain = build_shaft_chain(cm.DRIVER, 4)
+    chain = build_shaft_chain(cm.DRIVER, links, stiffness_scale=scale)
     return g._ChainSim(g.chain_model(chain, FAST.integration_dt_s), motion)
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_soft_shaft_bend_balances_load_at_each_start_sample(offset: int) -> None:
+    """The old fixed point oscillates on this two-link shaft (#17343)."""
+    sim = moving_bend_sim(links=2, scale=0.4)
+    t = T0_S + offset * g._STATIC_RATE_STEP_S
+    q = sim.quasi_static(t)
+    # Reconstruct the generalized load independently of the acceleration solve.
+    root_accel = sim.set_state(t, q, np.zeros(sim.nc))
+    sim.mujoco.mj_forward(sim.m, sim.d)
+    sim.mujoco.mj_fullM(sim.m, sim.M, sim.d.qM)
+    load = sim.d.qfrc_passive[6:] - sim.d.qfrc_bias[6:] - sim.M[6:, :6] @ root_accel
+    assert np.max(np.abs(load / sim.stiff)) < 1e-12
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_no_equilibrium_stops_run_before_integration(
+    monkeypatch: pytest.MonkeyPatch, offset: int
+) -> None:
+    """A constant nonzero load has no root, even for a rate-only sample."""
+    sim = moving_bend_sim()
+    bad_time = T0_S + offset * g._STATIC_RATE_STEP_S
+    sim.M[:] = np.eye(sim.m.nv)
+
+    def unbalanced(t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return sim.stiff if t == bad_time else np.zeros_like(q)
+
+    monkeypatch.setattr(sim, "accel", unbalanced)
+    with pytest.raises(FloatingPointError, match="static bend"):
+        sim.run(T0_S, T0_S + FAST.integration_dt_s, FAST.integration_dt_s, 1)
+
+
+def test_nonfinite_bend_load_stops_before_another_model_evaluation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never pass a nonfinite trial bend to the dynamics engine."""
+    sim = moving_bend_sim()
+
+    def invalid_load(t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        assert np.all(np.isfinite(q))
+        return np.full_like(q, np.nan)
+
+    monkeypatch.setattr(sim, "accel", invalid_load)
+    with pytest.raises(FloatingPointError, match="static bend"):
+        sim.quasi_static(T0_S)
 
 
 def drift_from_static(sim: g._ChainSim, span: float) -> float:
@@ -209,8 +257,11 @@ def test_start_residual_covers_the_bends_of_the_rate(
         return accel(t, qc, vc)
 
     monkeypatch.setattr(sim, "accel", never_in_balance_at_one_time)
-    sim.run(T0_S, T0_S, 1e-4, 1)
-    assert sim.start_bend_residual_rad > 1e-6
+    # #17343 landed on main while this branch was open: a bend sample with no
+    # verifiable equilibrium now stops the run instead of disclosing itself
+    # through the residual, so the refusal surfaces as an exception.
+    with pytest.raises(FloatingPointError, match="static bend"):
+        sim.run(T0_S, T0_S, 1e-4, 1)
 
 
 def test_fastest_rate_of_one_link_is_its_natural_frequency() -> None:

@@ -146,6 +146,16 @@ class TestTheShotIsTheTraceTheMetricsMeasure:
         np.testing.assert_array_equal(trace.sand_force_N, shot.forces_n)
         np.testing.assert_array_equal(trace.sand_moment_Nm, shot.torques_n_m)
 
+    def test_job_trace_preserves_body_to_world_orientation(
+        self, shot: ShotResult
+    ) -> None:
+        """Recover every solver rotation from the scalar-first result artifact."""
+        from scipy.spatial.transform import Rotation
+
+        wxyz = StrikeTrace.from_shot(shot).head_orientation_quat
+        recovered = Rotation.from_quat(wxyz[:, [1, 2, 3, 0]]).as_matrix()
+        np.testing.assert_allclose(recovered, shot.orientations, atol=1e-12, rtol=0)
+
     def test_the_shot_brackets_both_crossings(
         self, shot: ShotResult, head: HeadModel, scene: StrikeScene
     ) -> None:

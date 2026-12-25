@@ -481,6 +481,16 @@ forward-dynamics matching. Design reference:
     hand's wrist section), `slim_share` mix of the stored slim build.
   - `body_skin_dress` — `dress_skin` cuts skin, shirt and trousers layers;
     `shaped_body` is the evened chest the clothes hang on.
+  - `body_skin_attire` — the attire worn (`subject.body_attire`): plain garment
+    colours, trim and belt settings, all in `attire_settings.json` (#17211).
+  - `body_skin_trim` — closed rings on the garments' open edges with the
+    garments' weights: `shirt_trims` (collar, tipping, cuffs) and `waist_belt`
+    (belt, buckle). Measured at rest and, for the belt, at the synthetic swing
+    poses only; a trim is drawn, with no cloth or contact model behind it.
+  - `body_skin_placket` — `shirt_placket` builds the polo's placket strip and
+    two buttons on the shirt's front from `PlacketSettings`, as thin closed
+    solids carrying the shirt's weights (#17211); geometry only until the
+    export draws it.
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the

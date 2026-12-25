@@ -156,10 +156,15 @@ def test_schema_accepts_the_example_and_rejects_a_non_object_input() -> None:
     assert not validator.is_valid(_with(("input_schema", "type"), "array"))
 
 
-def test_package_works_with_pyqt6_blocked() -> None:
-    probe = "import sys; sys.modules['PyQt6'] = None; "
-    probe += "from src.shared.python.tool_contract import known_tile_ids as ids; ids()"
-    command = [sys.executable, "-c", probe]
+@pytest.mark.parametrize(
+    "use",
+    [
+        "from src.shared.python.tool_contract import known_tile_ids as ids; ids()",
+        "from src.api.routes import tool_contracts as t; assert t.list_tool_contracts()",
+    ],
+)
+def test_package_and_route_work_with_pyqt6_blocked(use: str) -> None:
+    command = [sys.executable, "-c", f"import sys; sys.modules['PyQt6'] = None; {use}"]
     result = subprocess.run(
         command, cwd=_REPO_ROOT, capture_output=True, text=True, timeout=60, check=False
     )

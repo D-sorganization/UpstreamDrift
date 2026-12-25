@@ -1,0 +1,33 @@
+{
+  "_about": "#17211: before and after stills of the polo's collar and sleeve cuffs, face-on and close up. Drawn by docs/development/full_body_models/evidence/golfer_attire/render_golfer_attire_stills.py scripts/config/golfer_trim_stills.json.",
+  "output_dir": "docs/development/full_body_models/evidence/golfer_attire",
+  "receipt": "golfer_trim_stills.json",
+  "still_name": "golfer_trim_{view}_before_after.png",
+  "_keyframes": "Keyframe -> [swing pose of tests/fixtures/model_appearance/swing_poses.json, share of its change from address]. Mid-backswing is half way to the top. Synthetic poses, not a fitted swing.",
+  "keyframes": {
+    "address": ["address", 1.0],
+    "mid_backswing": ["top", 0.5],
+    "top": ["top", 1.0],
+    "impact": ["impact", 1.0],
+    "finish": ["finish", 1.0]
+  },
+  "_views": "View -> [camera azimuth, elevation in degrees, and for a close-up its distance in metres].",
+  "views": { "face_on": [0.0, 5.0], "close_up": [-20.0, 12.0, 1.0] },
+  "_close_up_body": "Body whose origin a close-up looks at in every keyframe.",
+  "close_up_body": "GolfSwing3D_Kinetic/Head",
+  "frame_px": [260, 360],
+  "camera_distance_m": 2.9,
+  "_before": "Before this slice the plain polo had no trim: the before row leaves the trim skins out of today's export. The belt came later (golfer_belt_stills.json) and is left out of both rows.",
+  "before_materials": {},
+  "dropped_skins": {
+    "before": [
+      "body_skin_collar",
+      "body_skin_collar_tip",
+      "body_skin_cuff_l",
+      "body_skin_cuff_r",
+      "body_skin_belt",
+      "body_skin_buckle"
+    ],
+    "after": ["body_skin_belt", "body_skin_buckle"]
+  }
+}

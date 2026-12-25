@@ -22,6 +22,7 @@ import numbers
 from typing import Any
 
 import numpy as np
+from scipy.optimize import root
 from scipy.spatial.transform import Rotation
 
 from src.shared.python.club_fitting.grip_motion import (
@@ -231,16 +232,46 @@ class _ChainSim:
         The residual is the largest component of the last fixed-point step,
         in rad: below ``_QUASI_STATIC_TOL`` the iteration converged, and a
         start judged unconverged after ``_QUASI_STATIC_ITERATIONS`` steps
-        reports the step it stopped at instead of discarding it.
+        keeps the step it stopped at as the disclosed residual (#17197).
+        Every bend handed back is verified against the joint load first
+        (#17343): a step-based stopping criterion alone cannot certify
+        equilibrium, so an unverified iterate restarts the same equations
+        from the straight shaft with Powell's hybrid method, and a start
+        with no verifiable equilibrium raises rather than being integrated.
         """
-        qc, vc = np.zeros(self.nc), np.zeros(self.nc)
+        vc = np.zeros(self.nc)
+
+        def correction(q: np.ndarray) -> np.ndarray:
+            """Net joint torque divided by stiffness, in radians."""
+            if not np.all(np.isfinite(q)):
+                raise FloatingPointError(f"nonfinite static bend at t={t:.6f} s")
+            acceleration = self.accel(t, q, vc)  # refreshes M for this trial pose
+            step = (self.M[6:, 6:] @ acceleration) / self.stiff
+            if not np.all(np.isfinite(step)):
+                raise FloatingPointError(f"nonfinite static bend load at t={t:.6f} s")
+            return step
+
+        qc = np.zeros(self.nc)
         residual = math.inf
+        settled = False
         for _ in range(_QUASI_STATIC_ITERATIONS):
-            step = (self.M[6:, 6:] @ self.accel(t, qc, vc)) / self.stiff
+            step = correction(qc)
             qc = qc + step
             residual = float(np.max(np.abs(step))) if step.size else 0.0
             if residual < _QUASI_STATIC_TOL:
+                settled = np.max(np.abs(correction(qc))) < _QUASI_STATIC_TOL
                 break
+
+        if not settled:
+            # Soft shafts can oscillate between iterates. Powell's hybrid
+            # method certifies the load of the bend it returns but says
+            # nothing about the fixed-point budget, so the stopped step
+            # stays disclosed and the start check can still refuse it.
+            solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
+            if np.max(np.abs(correction(solution.x))) >= _QUASI_STATIC_TOL:
+                raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
+            qc = np.asarray(solution.x)
+
         if self._tracking_start_residual:
             current = self.start_bend_residual_rad
             self.start_bend_residual_rad = (
@@ -403,6 +434,8 @@ def simulate_grip_driven_shaft(
     Raises:
         ValueError: the track does not cover the lead-in, a non-finite
             impact time, or a target direction that is not horizontal.
+        FloatingPointError: the initial bend or either bend used for its rate
+            cannot be verified, or the chain diverges during integration.
     """
     cfg = settings or load_settings()
     if not math.isfinite(impact_time_s):
