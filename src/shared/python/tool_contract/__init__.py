@@ -13,13 +13,16 @@ from .contract import (
     render_tool_contract_schema,
     validate_against_manifest,
 )
+from .registry import ToolContractRegistry, UnknownToolContractError
 
 __all__ = [
     "FieldHint",
     "GroupHint",
     "ResultHint",
     "ToolContract",
+    "ToolContractRegistry",
     "UiHints",
+    "UnknownToolContractError",
     "known_tile_ids",
     "ordered_fields",
     "render_tool_contract_schema",

@@ -131,6 +131,9 @@ const BunkerWorkbenchPage = lazy(() =>
     default: m.BunkerWorkbenchPage,
   })),
 );
+const ToolPage = lazy(() =>
+  import("./pages/ToolPage").then((m) => ({ default: m.ToolPage })),
+);
 /** Themed full-viewport fallback shown while a route chunk loads (#7433). */
 function PageLoadingFallback() {
   return (
@@ -229,6 +232,8 @@ export function RoutedContent() {
           <Route path="/settings" element={<SettingsPage />} />
           {/* Task-oriented workspace destinations (ORG-06, #10516) */}
           <Route path="/workspaces/:slug" element={<WorkspacePage />} />
+          {/* Any other tool, rendered from its served contract (#17283) */}
+          <Route path="/tools/:toolId" element={<ToolPage />} />
           {/* Catch-all 404 (#7430) — must stay last. */}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>

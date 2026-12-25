@@ -1963,6 +1963,17 @@ export interface FeatureReportModel {
 }
 
 /**
+ * How to render one input; ``order`` is unique within its group.
+ */
+export interface FieldHint {
+  control: "number" | "slider" | "select" | "toggle" | "text" | "file" | "vector3";
+  unit?: string | null;
+  group?: string | null;
+  order: number;
+  help?: string | null;
+}
+
+/**
  * Serialized form of one :class:`FilterRule`. ``operator`` is restricted to the operators :class:`FilterRule` accepts; ``value`` is the raw text the desktop filter table's value cell holds (``_filter_rules``), passed through verbatim.
  */
 export interface FilterRulePayload {
@@ -2252,6 +2263,14 @@ export interface GroundReactionResponse {
   measured_uncertainty_source?: string | null;
 }
 
+/**
+ * A titled section of the tool page.
+ */
+export interface GroupHint {
+  id: string;
+  title: string;
+}
+
 export interface GroupSummaryV1 {
   dimension: "player" | "session" | "club";
   group_value: string;
@@ -2470,6 +2489,8 @@ export interface JointInfoResponse {
   /** Currently applied torque */
   current_torque: number;
 }
+
+export type JsonValue = unknown;
 
 /**
  * One rigid parent-to-child segment of the golfer or club.
@@ -3538,6 +3559,16 @@ export interface ResolveUncertainRequest {
 }
 
 /**
+ * One result the tool produces and the shared viewer that shows it.
+ */
+export interface ResultHint {
+  kind: string;
+  media_type: string;
+  viewer: "dispersion_chart" | "kinematics_3d" | "report_preview" | "download";
+  title: string;
+}
+
+/**
  * Request to create or update a custom theme.
  */
 export interface SaveCustomThemeRequest {
@@ -4114,6 +4145,33 @@ export interface ThemeOperationResponse {
 }
 
 /**
+ * Versioned description of one tool: inputs, UI hints and results.
+ */
+export interface ToolContract {
+  schema_version: 1;
+  /** Launcher-manifest tile id */
+  tool_id: string;
+  title: string;
+  input_schema: {
+  type: "object";
+  properties: Record<string, unknown>;
+  [key: string]: unknown;
+};
+  ui_hints: UiHints;
+  results: ResultHint[];
+}
+
+/**
+ * One row of the tool contract list.
+ */
+export interface ToolContractSummary {
+  /** Launcher-manifest tile id */
+  tool_id: string;
+  title: string;
+  schema_version: number;
+}
+
+/**
  * Request model for trajectory recording control. See issue #1202
  */
 export interface TrajectoryRecordRequest {
@@ -4244,6 +4302,14 @@ export interface URDFTreeNode {
   children?: string[];
   /** Node-specific properties */
   properties?: Record<string, unknown>;
+}
+
+/**
+ * Groups in page order, and field hints keyed by input property name.
+ */
+export interface UiHints {
+  groups: GroupHint[];
+  fields?: Record<string, FieldHint>;
 }
 
 export interface UncertaintyV2 {
