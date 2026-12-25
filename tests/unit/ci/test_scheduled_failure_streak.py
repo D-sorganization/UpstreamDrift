@@ -13,6 +13,9 @@ These tests exercise the production entry point
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 from copy import deepcopy
 from importlib import util
@@ -854,6 +857,55 @@ def test_wrong_type_or_non_canonical_event_or_status_fails_closed(
             str(runs_path),
             "--sweep-errors",
             str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 2
+    assert not status_path.exists()
+
+
+def test_valid_two_failed_scheduled_runs_alert_and_block_close(tmp_path: Path) -> None:
+    """Control case: two valid failed scheduled runs exit 0 with alert=True."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "failure", run_id=2),
+    )
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    sweep_path = tmp_path / "sweep.json"
+    sweep_path.write_text("", encoding="utf-8")
+    status_path = tmp_path / "status.json"
+    rc = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 0
+    doc = json.loads(status_path.read_text(encoding="utf-8"))
+    assert doc["alert"] is True
+    assert doc["close_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("field", "other"), [("event", "push"), ("status", "in_progress")]
+)
+def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
+    field: str, other: str
+) -> None:
+    """Valid non-scheduled or in-progress runs remain ignored cleanly."""
+    mod = _load_module()
+    run = _run("Weekly Lane", "failure", run_id=1)
+    run[field] = other
+    assert mod.scheduled_failure_streaks([run], min_streak=1) == []
+
+
 # --- first-error attribution (issue #17354) ---------------------------------
 
 _JOB_BASE: dict[str, Any] = {
@@ -1094,49 +1146,6 @@ def test_main_attributes_the_cause_end_to_end(tmp_path: Path) -> None:
             str(status_path),
         ]
     )
-    assert rc == 2
-    assert not status_path.exists()
-
-
-def test_valid_two_failed_scheduled_runs_alert_and_block_close(tmp_path: Path) -> None:
-    """Control case: two valid failed scheduled runs exit 0 with alert=True."""
-    mod = _load_module()
-    runs = _payload(
-        _run("Weekly Lane", "failure", run_id=1),
-        _run("Weekly Lane", "failure", run_id=2),
-    )
-    runs_path = tmp_path / "runs.json"
-    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
-    sweep_path = tmp_path / "sweep.json"
-    sweep_path.write_text("", encoding="utf-8")
-    status_path = tmp_path / "status.json"
-    rc = mod.main(
-        [
-            "--runs-file",
-            str(runs_path),
-            "--sweep-errors",
-            str(sweep_path),
-            "--status",
-            str(status_path),
-        ]
-    )
-    assert rc == 0
-    doc = json.loads(status_path.read_text(encoding="utf-8"))
-    assert doc["alert"] is True
-    assert doc["close_allowed"] is False
-
-
-@pytest.mark.parametrize(
-    ("field", "other"), [("event", "push"), ("status", "in_progress")]
-)
-def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
-    field: str, other: str
-) -> None:
-    """Valid non-scheduled or in-progress runs remain ignored cleanly."""
-    mod = _load_module()
-    run = _run("Weekly Lane", "failure", run_id=1)
-    run[field] = other
-    assert mod.scheduled_failure_streaks([run], min_streak=1) == []
     assert code == 0
     assert "MyPy Strict (src/api)" in report_path.read_text(encoding="utf-8")
     status = json.loads(status_path.read_text(encoding="utf-8"))
@@ -1221,3 +1230,81 @@ def test_workflow_collects_the_cause_of_each_streaking_run() -> None:
     text = _WORKFLOW_PATH.read_text(encoding="utf-8")
     assert "--jobs-file" in text
     assert "/jobs" in text
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="runs the workflow's bash step",
+)
+def test_a_failed_job_sweep_costs_only_its_own_lane_and_reports_once(
+    tmp_path: Path,
+) -> None:
+    """``gh api`` prints its error body on stdout; it must not reach the payload."""
+    workflow = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["watch-scheduled-failures"]["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "evaluate")
+    runs = [
+        {
+            "id": run_id,
+            "name": name,
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": f"2026-12-{day}T00:00:00Z",
+            "html_url": f"https://example.invalid/runs/{run_id}",
+        }
+        for run_id, name, day in (
+            (11, "Lane A", "01"),
+            (12, "Lane A", "02"),
+            (21, "Lane B", "01"),
+            (22, "Lane B", "02"),
+        )
+    ]
+    (tmp_path / "scheduled_runs.jsonl").write_text(
+        "".join(json.dumps(run) + "\n" for run in runs), encoding="utf-8"
+    )
+    (tmp_path / "sweep_errors.txt").write_text("", encoding="utf-8")
+    (tmp_path / "scripts").symlink_to(_REPO_ROOT / "scripts")
+    job = {
+        "id": 1,
+        "run_id": 12,
+        "html_url": "https://example.invalid/jobs/1",
+        "name": "build",
+        "conclusion": "failure",
+        "steps": [{"number": 1, "name": "compile", "conclusion": "failure"}],
+    }
+    fake_gh = tmp_path / "bin" / "gh"
+    fake_gh.parent.mkdir()
+    fake_gh.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        f"  */runs/12/jobs*) echo '{json.dumps(job)}' ;;\n"
+        """  *) echo '{"message": "Not Found"}'; exit 1 ;;\n"""
+        "esac\n",
+        encoding="utf-8",
+    )
+    fake_gh.chmod(0o755)
+    summary = tmp_path / "summary.md"
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([str(fake_gh.parent), os.environ["PATH"]]),
+        "GITHUB_REPOSITORY": "owner/repo",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(tmp_path / "output.txt"),
+    }
+
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "scheduled_failure_report.md").read_text(encoding="utf-8")
+    assert "`build` / `compile`" in report
+    assert summary.read_text(encoding="utf-8") == report
+    assert result.stdout.count("::warning title=Scheduled failure streak::") == 2

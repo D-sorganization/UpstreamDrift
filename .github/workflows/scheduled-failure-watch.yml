@@ -89,7 +89,9 @@ jobs:
               --report scheduled_failure_report.md \
               --status scheduled_failure_status.json "$@"
           }
-          evaluate
+          # The first pass only names the streaking runs, so it stays silent: the
+          # summary and annotations belong to the single final pass below.
+          GITHUB_STEP_SUMMARY=/dev/null evaluate >/dev/null
           # Name the cause, not just the run id. A table of failing run links still
           # made a reader open the Actions tab and walk the job list before any lane
           # could start: the half of #16701 that the watcher left undone (#17354).
@@ -99,12 +101,19 @@ jobs:
             # Best-effort on purpose. A run whose job list cannot be read is
             # reported as "not attributed"; reddening the watchdog instead would
             # bury the streak it exists to surface.
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
-              --jq '.jobs[]' >> scheduled_jobs.jsonl \
-              || echo "::warning::job sweep failed for run ${run_id}"
+            # Buffered per run: on failure gh prints the error body to stdout,
+            # which would otherwise poison every other lane's attribution.
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+              --jq '.jobs[]' > run_jobs.jsonl; then
+              cat run_jobs.jsonl >> scheduled_jobs.jsonl
+            else
+              echo "::warning::job sweep failed for run ${run_id}"
+            fi
           done
           if [ -s scheduled_jobs.jsonl ]; then
             evaluate --jobs-file scheduled_jobs.jsonl
+          else
+            evaluate
           fi
           alert=$(python3 -c \
             'import json; print(str(json.load(open("scheduled_failure_status.json"))["alert"]).lower())')
