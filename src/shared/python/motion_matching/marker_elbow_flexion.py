@@ -221,9 +221,8 @@ class ModelElbowTrace:
 
     def aligned_angles(self, time_s: Array, name: str) -> Array:
         """Return finite angles for exactly the capture samples, without interpolation."""
-        if self.time_s.dtype.kind not in "fiu" or not np.array_equal(
-            self.time_s, time_s
-        ):
+        own_time_s = self.time_s
+        if own_time_s.dtype.kind not in "fiu" or not np.array_equal(own_time_s, time_s):
             raise ValueError(f"{name} time grid must match capture time_s")
         angles = self.angle_rad
         if angles.shape != time_s.shape or angles.dtype.kind not in "fiu":
