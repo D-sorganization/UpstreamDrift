@@ -19,9 +19,6 @@ TOOL_ID = "bunkershot3d"
 TOOL_TITLE = "BunkerShot3D Designer Workbench"
 
 DEFAULT_DESIGN_NAME = "Baseline 58M"
-DEFAULT_GRIND_PRESET = "sm9_58_m"
-DEFAULT_SAND_PRESET = "firm"
-
 GrindPreset = Literal[
     "acushnet_example_1",
     "acushnet_example_2",
@@ -33,6 +30,12 @@ GrindPreset = Literal[
 SandPreset = Literal["firm", "fluffy", "wet", "plugged"]
 Handedness = Literal["right", "left"]
 ObjectiveUse = Literal["exploratory", "predictive"]
+ResultViewer = Literal[
+    "dispersion_chart", "kinematics_3d", "report_preview", "download"
+]
+
+DEFAULT_GRIND_PRESET: GrindPreset = "sm9_58_m"
+DEFAULT_SAND_PRESET: SandPreset = "firm"
 
 
 def _bounded(key: str, *, default: float | None = None) -> Any:
@@ -184,7 +187,7 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
     ),
 )
 
-_RESULTS = (
+_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     (
         "evaluation",
         "application/json",
