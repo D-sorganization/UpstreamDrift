@@ -39,27 +39,62 @@ Array = NDArray[np.float64]
 _RUN_KEYS = ("time_s", "errors_m", "valid")
 
 
-@dataclass(frozen=True)
+def validate_marker_mask(raw_valid: Any) -> NDArray[np.bool_]:
+    """Validate and normalize a marker validity mask to a Boolean ndarray.
+
+    Preconditions: ``raw_valid`` is a Boolean array or a real numeric
+    (signed/unsigned integer or floating) array whose entries are all finite
+    and binary (``0`` or ``1``); masked, object, complex, string, non-finite,
+    and nonbinary inputs raise ``ValueError`` before any indexing or
+    comparison. Postcondition: returns an independent ``np.bool_`` ndarray
+    selecting only the indicated samples.
+    """
+    if np.ma.isMaskedArray(raw_valid):
+        raise ValueError("valid mask must not be a masked array")
+    try:
+        mask = np.asarray(raw_valid)
+    except ValueError as exc:
+        raise ValueError(
+            "valid mask must be a regular boolean or binary numeric array"
+        ) from exc
+    if mask.dtype == np.bool_:
+        return np.array(mask, dtype=np.bool_, copy=True)
+    if mask.dtype.kind not in ("i", "u", "f"):
+        raise ValueError(
+            f"valid mask must be boolean or binary numeric, got dtype {mask.dtype}"
+        )
+    if not (np.isfinite(mask).all() and np.all((mask == 0) | (mask == 1))):
+        raise ValueError("valid mask must contain only finite binary values (0 or 1)")
+    return np.asarray(mask == 1, dtype=np.bool_)
+
+
+@dataclass(frozen=True, init=False)
 class IkRun:
     """Marker error magnitudes of one inverse-kinematics run.
 
     ``errors_m`` and ``valid`` are ``(frames, markers)`` and ``time_s`` is
-    ``(frames,)``. Every valid error is finite and non-negative
-    (``ValueError`` otherwise); invalid samples may hold ``nan``.
+    ``(frames,)``. ``valid`` must satisfy :func:`validate_marker_mask` and is
+    stored as ``np.bool_`` before any indexing or comparison. Every valid
+    error is finite and non-negative (``ValueError`` otherwise); invalid
+    samples may hold ``nan``.
     """
 
     time_s: Array
     errors_m: Array
     valid: NDArray[np.bool_]
 
-    def __post_init__(self) -> None:
-        if self.errors_m.ndim != 2 or self.valid.shape != self.errors_m.shape:
+    def __init__(self, time_s: Array, errors_m: Array, valid: Any) -> None:
+        normalized_valid = validate_marker_mask(valid)
+        if errors_m.ndim != 2 or normalized_valid.shape != errors_m.shape:
             raise ValueError("errors_m and valid must share shape (frames, markers)")
-        if self.time_s.shape != self.errors_m.shape[:1]:
+        if time_s.shape != errors_m.shape[:1]:
             raise ValueError("time_s must have shape (frames,)")
-        sample = self.errors_m[self.valid]
+        sample = errors_m[normalized_valid]
         if not np.isfinite(sample).all() or (sample < 0.0).any():
             raise ValueError("every valid marker error must be finite and non-negative")
+        object.__setattr__(self, "time_s", time_s)
+        object.__setattr__(self, "errors_m", errors_m)
+        object.__setattr__(self, "valid", normalized_valid)
 
     def covers_same_samples(self, other: IkRun) -> bool:
         """Whether both runs have equal times and equal valid samples."""
@@ -81,7 +116,11 @@ class IkRun:
 
 
 def load_ik_run(path: Path) -> IkRun:
-    """Read a pipeline ``ik_trajectory.npz``; ``ValueError`` if a key is absent."""
+    """Read a pipeline ``ik_trajectory.npz`` under the shared mask contract.
+
+    Raises ``ValueError`` if a required key is absent, the validity mask fails
+    :func:`validate_marker_mask`, or any valid error is non-finite or negative.
+    """
     with np.load(path, allow_pickle=False) as data:
         missing = [key for key in _RUN_KEYS if key not in data]
         if missing:
@@ -89,7 +128,7 @@ def load_ik_run(path: Path) -> IkRun:
         return IkRun(
             time_s=np.asarray(data["time_s"], dtype=float),
             errors_m=np.asarray(data["errors_m"], dtype=float),
-            valid=np.asarray(data["valid"], dtype=bool),
+            valid=data["valid"],
         )
 
 
