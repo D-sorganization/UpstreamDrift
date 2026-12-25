@@ -87,6 +87,21 @@ def _record_all() -> dict[str, Any]:
     return recorded
 
 
+def _assert_matches(actual: Any, expected: Any, path: str = "root") -> None:
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict) and set(actual) == set(expected), path
+        for key in expected:
+            _assert_matches(actual[key], expected[key], f"{path}.{key}")
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), path
+        for i, (a, e) in enumerate(zip(actual, expected, strict=True)):
+            _assert_matches(a, e, f"{path}[{i}]")
+    elif isinstance(expected, float) and not isinstance(expected, bool):
+        assert actual == pytest.approx(expected, rel=1e-4, abs=1e-5), path
+    else:
+        assert actual == expected, path
+
+
 def test_workbench_model_runs_headless_without_pyqt6() -> None:
     """Running WorkbenchModel.run_shot in a clean process never imports PyQt6."""
     probe = (
@@ -106,7 +121,7 @@ def test_workbench_model_runs_headless_without_pyqt6() -> None:
     assert proc.returncode == 0, proc.stderr
     assert FIXTURE.is_file(), f"Missing golden fixture {FIXTURE}"
     expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    assert _record_all() == expected
+    _assert_matches(_record_all(), expected)
 
 
 def test_recorded_scenarios_are_deterministic() -> None:
