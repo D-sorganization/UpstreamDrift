@@ -8,7 +8,7 @@ the shared physics core.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,6 +23,9 @@ from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
 
 TOOL_ID = "putting_green"
 TOOL_TITLE = "Putting Green Simulator"
+ResultViewer = Literal[
+    "dispersion_chart", "kinematics_3d", "report_preview", "download"
+]
 
 
 class PuttingGreenToolInputs(BaseModel):
@@ -98,7 +101,7 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
     ("random_seed", "number", "shot", None, "Deterministic PRNG seed."),
 )
 
-_RESULTS = (
+_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("trajectory_3d", "application/json", "kinematics_3d", "3-D Ball Trajectory"),
     ("aim_solution", "application/json", "report_preview", "Aim and Pace Solution"),
     ("putt_record", "application/json", "download", "Simulation Record"),
