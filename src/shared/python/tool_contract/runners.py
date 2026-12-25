@@ -171,9 +171,11 @@ class ToolRunnerRegistry:
         return runner
 
     def get(self, tool_id: str) -> ToolRunner:
+        """Return the runner of ``tool_id``; ``UnknownToolRunnerError`` if none."""
         return self._resolve(tool_id)[0]
 
     def tools(self) -> tuple[str, ...]:
+        """Return every tool id that has a runner, sorted."""
         return tuple(sorted(self._runners))
 
     def run(
