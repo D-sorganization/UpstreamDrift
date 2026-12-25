@@ -286,3 +286,27 @@ def test_whole_swing_refuses_missing_observations_and_unpaired_samples() -> None
     inputs["valid"] = inputs["valid"][:-1]
     with pytest.raises(ValueError, match="frame"):
         compare_elbow_flexion(**inputs)
+
+
+def test_whole_swing_never_silently_drops_a_corrupt_observation() -> None:
+    inputs = _swing_inputs()
+    inputs["points_m"][1, LABELS.index("RElbowOut"), 0] = math.nan
+    with pytest.raises(ValueError, match="finite"):
+        compare_elbow_flexion(**inputs)
+    inputs["valid"][1, LABELS.index("RElbowOut")] = False
+    assert compare_elbow_flexion(**inputs).frames_used == 3
+
+
+def test_whole_swing_refuses_ambiguous_labels_and_non_boolean_masks() -> None:
+    inputs = _swing_inputs()
+    with pytest.raises(ValueError, match="unique"):
+        compare_elbow_flexion(**{**inputs, "labels": (*LABELS[:-1], LABELS[0])})
+    with pytest.raises(ValueError, match="boolean"):
+        compare_elbow_flexion(**{**inputs, "valid": inputs["valid"].astype(int)})
+
+
+def test_whole_swing_refuses_boolean_model_angles() -> None:
+    inputs = _swing_inputs()
+    inputs["after"] = ModelElbowTrace("R", inputs["time_s"], np.ones(4, dtype=bool))
+    with pytest.raises(ValueError, match="after"):
+        compare_elbow_flexion(**inputs)
