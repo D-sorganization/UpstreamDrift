@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .full_body_v2 import neutral_body_poses
-from .trunk_mass_audit import ANATOMICAL_SOLIDS, _finite_real
+from .trunk_mass_audit import ANATOMICAL_SOLIDS, _finite_real, _validate_clavicles
 from .visual_skeleton import Capsule, Shape, VisualSkeleton, derive_visual_skeleton
 
 Array = NDArray[np.float64]
@@ -141,6 +141,7 @@ def _primitive(
 
 def _primitives(document: Mapping[str, Any]) -> dict[str, _Primitive]:
     """World primitives keyed by ``<body leaf>/<solid leaf>``."""
+    _validate_clavicles(document["bodies"])
     skeleton, poses = derive_visual_skeleton(document), neutral_body_poses(document)
     found: dict[str, _Primitive] = {}
     counts = dict.fromkeys(ANATOMICAL_SOLIDS, 0)

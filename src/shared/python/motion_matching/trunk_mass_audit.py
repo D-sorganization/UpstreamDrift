@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from .anthropometric_candidate import HUB_LINKS
 from .anthropometric_geometry import GIRDLE_MASS_ADDED, GIRDLE_MASS_RULES
 from .anthropometry import segment_parameters
 
@@ -115,6 +116,25 @@ def _positive(subject: Mapping[str, Any], key: str) -> float:
     return value
 
 
+def _validate_clavicles(bodies: Sequence[Mapping[str, Any]]) -> None:
+    """Require one fully qualified clavicle solid on each shoulder link."""
+    missing = set(HUB_LINKS)
+    for body in bodies:
+        for solid in body.get("solids", ()):
+            name = solid.get("name", "")
+            if not isinstance(name, str) or name.rsplit("/", 1)[-1] != "clavicle":
+                continue
+            owner = body.get("name")
+            if not isinstance(owner, str) or name != f"{owner}/clavicle":
+                raise ValueError(f"clavicle {name!r} does not belong to {owner!r}")
+            link = owner.rsplit("/", 1)[-1]
+            if link not in missing:
+                raise ValueError(f"unexpected or duplicate clavicle on {owner!r}")
+            missing.remove(link)
+    if missing:
+        raise ValueError(f"missing clavicle on {sorted(missing)}")
+
+
 def _masses_by_suffix(
     bodies: Sequence[Mapping[str, Any]], suffixes: Sequence[str]
 ) -> dict[str, list[float]]:
@@ -162,6 +182,7 @@ def audit_trunk_girdle_mass(
     bodies = document.get("bodies")
     if not isinstance(bodies, Sequence) or isinstance(bodies, (str, bytes)):
         raise ValueError("document.bodies must be a list of bodies")
+    _validate_clavicles(bodies)
     found = _masses_by_suffix(bodies, (*ANATOMICAL_SOLIDS, *CARRIER_SOLIDS))
     wrong = {
         suffix: len(found[suffix])

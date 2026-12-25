@@ -19,6 +19,11 @@ Segment masses come from the de Leva table, never from these volumes. An
 overlap volume is therefore a geometric finding, not a mass counted twice. The
 mass double count is audited separately in `trunk_mass_audit.py`.
 
+Both audits require one clavicle on each shoulder link (`HubtoLS` and
+`HubtoRS`). Each solid name must match its full body name followed by
+`/clavicle`. Equal left and right masses can hide a duplicate or swapped
+name, so the audits check ownership before summing masses or placing capsules.
+
 ## Frames and Units
 
 Lengths are in metres and volumes in cubic metres. Each primitive is stored in
@@ -76,4 +81,5 @@ capsule and ellipsoid sizes are drawing conventions and do not qualify anatomy.
 
 ```bash
 python3 -m pytest tests/unit/motion_matching/test_trunk_volume_audit_15279.py -q
+python3 -m pytest tests/unit/motion_matching/test_trunk_clavicle_identity_17346.py -q
 ```
