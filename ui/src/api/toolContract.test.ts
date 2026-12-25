@@ -73,6 +73,13 @@ describe("multi-choice select inputs (#17336)", () => {
     expect(shape).toMatchObject({ control: "select", multiple: false, options: ["straight", "draw", "fade"] });
   });
 
+  it("follows a reference in the items of a list input", () => {
+    const list = { type: "array", items: { $ref: "#/$defs/Club" } };
+    const sections = toolSections(parseToolContract(withValue(["input_schema", "properties", "club"], list)));
+    const club = sections[2].fields.find(({ name }) => name === "club");
+    expect(club).toMatchObject({ control: "select", multiple: true, options: ["driver", "7-iron"] });
+  });
+
   it("still refuses a select with neither enum nor items.enum", () => {
     const empty = withValue(["input_schema", "properties", "shape"], {
       type: "array",

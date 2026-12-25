@@ -72,7 +72,8 @@ NECK_PLUG = json.loads((fit.ASSET_DIR / "dress_settings.json").read_text())["lim
 SETTINGS = export.load_export_settings()
 DOCUMENT = document_from_dict({"schema_version": "appearance-v1"})
 LAYERS = ("skin", "shirt", "trousers")
-TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")  # of the default attire (#17211)
+# of the default attire (#17211)
+TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r", "belt", "buckle")
 
 
 def _export(backend: str | None) -> tuple[str, dict[str, Any]]:
@@ -86,11 +87,13 @@ def _export(backend: str | None) -> tuple[str, dict[str, Any]]:
 
 @pytest.fixture(scope="module")
 def loft() -> Any:
+    """The appearance export with the default loft body, compiled."""
     return mujoco.MjModel.from_xml_string(_export(None)[0])
 
 
 @pytest.fixture(scope="module")
 def skinned() -> tuple[Any, dict[str, Any]]:
+    """The skinned export, compiled, and its body-skin summary."""
     xml, summary = _export(export.SKINNED_BACKEND)
     return mujoco.MjModel.from_xml_string(xml), summary["visual_layer"]["body_skin"]
 
@@ -109,6 +112,7 @@ def _plain_xml() -> str:
 
 @pytest.fixture(scope="module")
 def plain() -> Any:
+    """The physics-only export, compiled."""
     return mujoco.MjModel.from_xml_string(_plain_xml())
 
 

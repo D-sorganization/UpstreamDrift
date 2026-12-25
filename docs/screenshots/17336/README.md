@@ -1,12 +1,6 @@
-# #17336: Multi-Choice List Inputs in the Tool Contract Client
+# #17336: Multi-Choice Inputs on the Generic Tool Page
 
-Chromium via Playwright on a local Vite server, with the served
-`swing_report_package` contract (`GET /tool-contracts/swing_report_package`)
-served by a request stub, at a 1280-wide desktop viewport and a 390x844 phone
-viewport.
+Headless Chrome via Playwright on a local Vite server, with `listContract()` from `ui/src/test/toolContractExample.ts` served by a request stub. Its `engines` and `checked` inputs are the list inputs the server really serves.
 
-- `before-*.png`: `origin/main` `1c3be4766` — the page refuses the contract with
-  `input "checked" is a select without options`.
-- `after-*.png`: the same address and contract — the `checked` list renders as a
-  multi-select of its 13 catalog items, and the `package` single-choice select is
-  unchanged.
+- `before-*.png`: the page refused any contract with a list select.
+- `after-*.png`: the same contract, with `drake` chosen beside the default `pendulum_stub`.

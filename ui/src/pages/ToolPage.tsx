@@ -69,16 +69,14 @@ function FieldControl({ field, id, describedBy }: ControlProps) {
     return <SliderControl field={field} id={id} describedBy={describedBy} />;
   }
   switch (control) {
-    case "select": {
-      // A list input preselects its whole default list; a single one its value.
-      const chosen = Array.isArray(defaultValue) ? defaultValue.map(String) : [];
+    case "select":
       return (
         <Select
           {...common}
           multiple={field.multiple}
-          defaultValue={field.multiple ? chosen : initial ?? ""}
+          defaultValue={field.multiple ? [defaultValue ?? []].flat().map(String) : (initial ?? "")}
         >
-          {field.multiple ? null : <option value="">Select…</option>}
+          {!field.multiple && <option value="">Select…</option>}
           {field.options.map((option) => (
             <option key={String(option)} value={String(option)}>
               {String(option)}
@@ -86,7 +84,6 @@ function FieldControl({ field, id, describedBy }: ControlProps) {
           ))}
         </Select>
       );
-    }
     case "number":
     case "slider": // Without both limits a range input would invent them.
       return (

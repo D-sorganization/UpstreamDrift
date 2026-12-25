@@ -21,7 +21,8 @@ face then share one tone. Each garment skin wears its own plain copy of its
 garment material in the attire's colour (``body_skin_attire``, #17211); the
 textured library garment stays as it is for the geoms that share it. The
 attire's collar and sleeve cuffs (``body_skin_trim``) are further skins on the
-shirt's bones, each in a plain material of its own.
+shirt's bones, its belt and buckle on the trousers', each in a plain material
+of its own.
 """
 
 from __future__ import annotations
@@ -119,13 +120,18 @@ def _untextured(root: ET.Element, name: str, rgba: tuple[float, ...]) -> None:
 
 
 def _garment_cloth(
-    root: ET.Element, material: str, layer: str, rgba: tuple[float, ...]
+    root: ET.Element,
+    material: str,
+    layer: str,
+    rgba: tuple[float, ...],
+    shine: tuple[float, float] | None = None,
 ) -> str:
     """Add a plain copy of ``material`` named ``body_skin_<layer>_cloth``.
 
     The library garment stays as it is for the geoms that share it; the copy
     keeps its shading attributes, drops the texture and takes ``rgba``
-    (#17211). Precondition: ``material`` is defined under ``<asset>``.
+    (#17211) and, if given, ``shine`` (specular, shininess).
+    Precondition: ``material`` is defined under ``<asset>``.
     """
     for asset in root.iter("asset"):
         for node in asset.findall("material"):
@@ -133,6 +139,8 @@ def _garment_cloth(
                 attrs = {k: v for k, v in node.attrib.items() if k not in _TEXTURE_KEYS}
                 name = f"body_skin_{layer}_cloth"
                 attrs |= {"name": name, "rgba": _nums(rgba, 6)}
+                if shine is not None:
+                    attrs |= {"specular": str(shine[0]), "shininess": str(shine[1])}
                 asset.append(ET.Element("material", attrs))
                 return name
     raise ValueError(f"no material {material!r} under <asset> to copy")
@@ -178,6 +186,27 @@ def _shirt_trims(
         name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
         for name, ring in rings.items()
     }
+
+
+def _waist_belt(
+    root: ET.Element, spec: Mapping[str, Any], trousers: dress.Layer, material: str
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's belt and buckle by name, each with the plain material it wears.
+
+    ``material`` is the MJCF material of ``trousers``, copied in the belt's and
+    the buckle's colours. Empty when the attire has no belt.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings().worn_belt(worn)
+    if settings is None:
+        return {}
+    shine = (settings.buckle_specular, settings.buckle_shininess)
+    cloth = {
+        "belt": _garment_cloth(root, material, "belt", settings.belt_rgba),
+        "buckle": _garment_cloth(root, material, "buckle", settings.buckle_rgba, shine),
+    }
+    made = trim.waist_belt(trousers, settings)
+    return {name: (ring, cloth[name]) for name, ring in made.items()}
 
 
 def spec_turns(
@@ -310,6 +339,7 @@ def attach_body_skin(
         else:
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
     trims = _shirt_trims(root, spec, layers, materials)
+    trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }
