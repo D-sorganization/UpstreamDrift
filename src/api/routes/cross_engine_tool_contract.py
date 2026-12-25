@@ -16,6 +16,7 @@ from typing import Any
 from src.api.routes.cross_engine import (
     CrossEnginePerturbationConfig,
     CrossEngineStudyRequest,
+    run_study,
 )
 from src.config.launcher_manifest_loader import LauncherManifest
 from src.shared.python.analysis.cross_engine import ENGINE_NAMES
@@ -109,3 +110,9 @@ def study_request(inputs: Mapping[str, Any]) -> dict[str, Any]:
     body = {name: value for name, value in inputs.items() if name in top}
     config = {name: value for name, value in inputs.items() if name in nested}
     return {**body, _CONFIG: config}
+
+
+def run_perturbation_study(inputs: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the study of validated flat ``inputs``: the runner of this tool."""
+    request = CrossEngineStudyRequest.model_validate(study_request(inputs))
+    return {"study": run_study(request)}
