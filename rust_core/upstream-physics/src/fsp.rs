@@ -569,4 +569,41 @@ mod tests {
             "direction along +Y should be ≈ 90°, got {dir}"
         );
     }
+
+    /// Plane of the given slope whose ground trace has azimuth `trace_deg`.
+    fn sloped_plane(slope_deg: f64, trace_deg: f64, sign: f64) -> Plane {
+        let (s, a) = (slope_deg.to_radians(), trace_deg.to_radians());
+        Plane {
+            normal: [
+                sign * s.sin() * a.sin(),
+                -sign * s.sin() * a.cos(),
+                sign * s.cos(),
+            ],
+            centroid: [0.0; 3],
+        }
+    }
+
+    /// Direction against +X must follow the normal, not collapse to 0° (#17396).
+    #[test]
+    fn test_direction_follows_plane_normal() {
+        for slope in [30.0, 60.0, 90.0] {
+            for trace in [-75.0, -10.0, 0.0, 25.0, 90.0] {
+                for sign in [1.0, -1.0] {
+                    let plane = sloped_plane(slope, trace, sign);
+                    let dir = fsp_direction_deg(&plane, &[1.0, 0.0, 0.0]);
+                    assert!(
+                        (dir - trace).abs() < TOL,
+                        "slope {slope}, sign {sign}: expected {trace}°, got {dir}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A vertical target has no azimuth, so the result is NaN, never 0° (#17396).
+    #[test]
+    fn test_direction_undefined_for_vertical_target() {
+        let plane = sloped_plane(60.0, 25.0, 1.0);
+        assert!(fsp_direction_deg(&plane, &[0.0, 0.0, 1.0]).is_nan());
+    }
 }
