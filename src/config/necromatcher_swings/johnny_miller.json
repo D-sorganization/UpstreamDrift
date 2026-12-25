@@ -7,8 +7,8 @@
   "evidence_tier": "biomechanics-calibrated",
   "timing_uncertainty_ms": 35.0,
   "sources": [
-    "Classic mid-1970s persimmon-wood and steel-shaft driver priors",
-    "Published golf biomechanics literature: narrow upright stance, high hand arc, and strong hip-slide priors"
+    "Authored stylized estimates for every swing value and benchmark target",
+    "Not fitted to footage or markers and not traced to a published measurement"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

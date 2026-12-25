@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,28 @@ REQUIRED_BENCHMARKS = {
     "pelvis_turn_top_deg",
     "thorax_turn_top_deg",
 }
+NUMERIC_SWING_KEYS = frozenset(
+    """timing_uncertainty_ms address_hold_s backswing_duration_s transition_pause_s
+    downswing_duration_s follow_through_duration_s dt_s stance_width_shoulder_ratio
+    stance_open_deg address_spine_tilt_deg address_knee_flex_deg
+    scapula_relax_offset_rad arm_extension_bias pelvis_turn_top_deg
+    thorax_turn_top_deg lead_heel_lift_top_m transition_squat_m
+    pelvis_slide_impact_m hand_height_top_offset_m shaft_plane_offset_deg
+    trail_elbow_flare_top_deg lead_wrist_flexion_top_deg downswing_lag_deg
+    release_rate finish_pelvis_turn_deg finish_spine_extension_deg
+    finish_hand_height_offset_m tee_height_m""".split()  # noqa: SIM905
+)
+REQUIRED_SWING_KEYS = NUMERIC_SWING_KEYS | {
+    "golfer_slug",
+    "display_name",
+    "wave",
+    "era",
+    "club_id",
+    "evidence_tier",
+    "sources",
+    "unscored_observables",
+    "reference_benchmarks",
+}
 REQUIRED_APP_KEYS = {
     "golfer_slug",
     "era_theme",
@@ -37,11 +60,37 @@ REQUIRED_APP_KEYS = {
 }
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    keys = [key for key, _ in pairs]
+    assert len(keys) == len(set(keys)), f"duplicate JSON key in {keys}"
+    return dict(pairs)
+
+
 def _load(slug: str) -> tuple[dict, dict]:
-    return (
-        json.loads((SWING_DIR / f"{slug}.json").read_text()),
-        json.loads((APP_DIR / f"{slug}.json").read_text()),
+    swing, appearance = (
+        json.loads(
+            (folder / f"{slug}.json").read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_keys,
+        )
+        for folder in (SWING_DIR, APP_DIR)
     )
+    return swing, appearance
+
+
+def _is_finite_number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_b3_swing_fields_are_complete_finite_numbers(slug: str) -> None:
+    swing, _ = _load(slug)
+    assert set(swing) == REQUIRED_SWING_KEYS
+    for key in NUMERIC_SWING_KEYS:
+        assert _is_finite_number(swing[key]), key
+    for name, benchmark in swing["reference_benchmarks"].items():
+        assert set(benchmark) == {"target", "uncertainty"}, name
+        assert all(_is_finite_number(v) for v in benchmark.values()), name
+    assert 0.0 <= swing["tee_height_m"] <= 0.1
 
 
 @pytest.mark.parametrize("slug", SLUGS)
