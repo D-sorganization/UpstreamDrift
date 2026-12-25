@@ -393,3 +393,35 @@ def _shaft_quaternions(butt: np.ndarray, head: np.ndarray) -> np.ndarray:
         # Bolt: math.hypot is faster than np.linalg.norm for small 1D arrays
         out[i] = q / math.hypot(*q)
     return out
+
+
+def load_mocap_payload(path: Path | str) -> Any:
+    """Load any supported mocap capture lazily via ``motion_pipeline.sources.load_any``.
+
+    Leaves :func:`load_club_target_c3d` and existing cluster-marker helpers
+    untouched while offering a fail-closed entry point onto the universal
+    ingestion hub (#17412).
+
+    Preconditions (fail closed):
+        - ``path`` must be a ``str`` or ``pathlib.Path``.
+        - String paths must be non-empty and non-whitespace.
+        - The resolved path must exist and be a regular file.
+    """
+    if not isinstance(path, (str, Path)):
+        raise TypeError(
+            f"path must be a str or pathlib.Path, got {type(path).__name__}"
+        )
+    if isinstance(path, str) and not path.strip():
+        raise ValueError("path must be a non-empty, non-whitespace string")
+
+    resolved = Path(path)
+    if not resolved.is_file():
+        raise FileNotFoundError(
+            f"Mocap capture file does not exist or is not a file: {resolved}"
+        )
+
+    from src.shared.python.motion_pipeline.sources import (  # noqa: PLC0415 - lazy by design
+        load_any,
+    )
+
+    return load_any(resolved)
