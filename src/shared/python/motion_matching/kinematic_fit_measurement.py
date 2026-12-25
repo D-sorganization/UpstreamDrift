@@ -31,12 +31,17 @@ from numpy.typing import NDArray
 from src.shared.python.motion_matching import kinematic_fit_receipt as gate
 from src.shared.python.motion_matching.marker_elbow_flexion import (
     MarkerElbowFlexion,
+    ModelElbowTrace,
+    elbow_flexion_at_events,
     elbow_flexion_receipt_rows,
 )
 from src.shared.python.motion_matching.tour_capture_contract import MARKER_SEGMENTS
 
 Array = NDArray[np.float64]
 _RUN_KEYS = ("time_s", "errors_m", "valid")
+_NAMED_KEYS = ("q", "marker_labels", "coordinate_names")
+#: Elbow hinge coordinate per side: zero is straight, flexion is negative.
+ELBOW_COORDINATES = {"L": "LEInput", "R": "REInput"}
 
 
 def validate_marker_mask(raw_valid: Any) -> NDArray[np.bool_]:
@@ -130,6 +135,74 @@ def load_ik_run(path: Path) -> IkRun:
             errors_m=np.asarray(data["errors_m"], dtype=float),
             valid=data["valid"],
         )
+
+
+@dataclass(frozen=True)
+class NamedIkRun:
+    """An :class:`IkRun` whose marker and coordinate columns carry their names.
+
+    ``errors`` and ``q_rad`` belong to the same solve; ``q_rad`` is ``(frames,
+    coordinates)`` with angles in radians. Names must be unique, one per
+    column (``ValueError`` otherwise).
+    """
+
+    errors: IkRun
+    q_rad: Array
+    labels: tuple[str, ...]
+    coordinates: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        frames, markers = self.errors.errors_m.shape
+        if self.q_rad.ndim != 2 or len(self.q_rad) != frames:
+            raise ValueError("q must have shape (frames, coordinates)")
+        for names, columns in (
+            (self.labels, markers),
+            (self.coordinates, self.q_rad.shape[1]),
+        ):
+            if len(names) != columns or len(set(names)) != columns:
+                raise ValueError("a run needs exactly one name per column")
+
+    def elbow_trace(self, side: str) -> ModelElbowTrace:
+        """Model elbow bend per frame for ``side``, zero for a straight arm.
+
+        The bend is the size of the hinge angle: three marker positions cannot
+        tell hyperextension from flexion, so the marker angle is unsigned too.
+        """
+        if side not in ELBOW_COORDINATES:
+            raise ValueError(f"side must be one of {tuple(ELBOW_COORDINATES)}")
+        name = ELBOW_COORDINATES[side]
+        if name not in self.coordinates:
+            raise ValueError(f"the run has no {name} coordinate")
+        bend = np.abs(self.q_rad[:, self.coordinates.index(name)])
+        return ModelElbowTrace(side, self.errors.time_s, bend)
+
+
+def load_named_ik_run(path: Path) -> NamedIkRun:
+    """Read a pipeline ``ik_trajectory.npz`` that names its columns.
+
+    Raises ``ValueError`` as :func:`load_ik_run`, and for a file written
+    before the pipeline stored the names.
+    """
+    errors = load_ik_run(path)
+    with np.load(path, allow_pickle=False) as data:
+        missing = [key for key in _NAMED_KEYS if key not in data]
+        if missing:
+            raise ValueError(f"trajectory file lacks {missing}")
+        return NamedIkRun(
+            errors=errors,
+            q_rad=np.asarray(data["q"], dtype=float),
+            labels=tuple(data["marker_labels"].tolist()),
+            coordinates=tuple(data["coordinate_names"].tolist()),
+        )
+
+
+@dataclass(frozen=True)
+class ArmCapture:
+    """Marker positions ``(frames, markers, 3)`` in metres, validity and labels."""
+
+    points_m: Array
+    valid: NDArray[np.bool_]
+    labels: tuple[str, ...]
 
 
 def _check_comparable(before: IkRun, after: IkRun) -> None:
@@ -237,3 +310,38 @@ def build_kinematic_fit_receipt(
         receipt, tolerances or gate.load_kinematic_fit_tolerances()
     )
     return receipt
+
+
+def build_receipt_from_runs(
+    before: NamedIkRun,
+    after: NamedIkRun,
+    capture: ArmCapture,
+    *,
+    preset_id: str,
+    events: Mapping[str, int],
+    lead_side: str,
+) -> dict[str, Any]:
+    """Sealed receipt from two named runs and the capture they were fitted to.
+
+    Marker columns and model elbow angles come from the runs, and the marker
+    elbow angles from ``capture``. ``events`` gives the ``address`` and
+    ``impact`` frames. Raises ``ValueError`` when the runs name different
+    marker columns or the capture has another frame count, and otherwise as
+    :func:`build_kinematic_fit_receipt`.
+    """
+    if before.labels != after.labels:
+        raise ValueError("both runs must name the same marker columns")
+    if len(capture.points_m) != len(after.q_rad):
+        raise ValueError("the capture and the runs must have the same frames")
+    marker = elbow_flexion_at_events(
+        capture.points_m, capture.valid, capture.labels, events, lead_side=lead_side
+    )
+    bend = after.elbow_trace(lead_side).angle_rad
+    return build_kinematic_fit_receipt(
+        before.errors,
+        after.errors,
+        preset_id=preset_id,
+        labels=after.labels,
+        marker_elbow=marker,
+        model_elbow_rad={e: float(bend[row.event_frame]) for e, row in marker.items()},
+    )
