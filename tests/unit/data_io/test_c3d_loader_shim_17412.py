@@ -11,6 +11,8 @@ import pytest
 
 from src.shared.python.data_io import c3d_loader
 
+pytestmark = pytest.mark.unit
+
 
 def test_c3d_loader_exports_preserve_legacy_and_add_load_mocap_any() -> None:
     """Existing lazy helpers remain exported alongside ``load_mocap_any``."""
@@ -70,10 +72,10 @@ def test_load_mocap_any_delegates_to_motion_pipeline_load_any(
 
     monkeypatch.setattr(sources_mod, "load_any", _fake_load_any)
     sample = tmp_path / "trial.c3d"
-    result = c3d_loader.load_mocap_any(sample)
-
-    assert result is sentinel
-    assert captured == [sample]
+    assert c3d_loader.load_mocap_any(sample) is sentinel
+    assert c3d_loader.load_mocap_any(str(sample)) is sentinel
+    assert captured == [sample, sample]
+    assert all(isinstance(p, Path) for p in captured)
 
 
 def test_load_mocap_any_fails_closed_on_rw3_stub(tmp_path: Path) -> None:

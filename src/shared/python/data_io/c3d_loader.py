@@ -138,4 +138,4 @@ def load_mocap_any(path: str | PathLike[str]) -> Any:
         load_any,
     )
 
-    return load_any(path)
+    return load_any(Path(raw))
