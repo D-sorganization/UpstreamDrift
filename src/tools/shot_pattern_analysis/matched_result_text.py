@@ -16,6 +16,7 @@ from .matched_formatting import (
     format_sg_interval,
     format_sg_value,
     is_finite_real,
+    require_finite,
 )
 
 _UNAVAILABLE_STATUS_TEXT = "Study completed with unavailable nominal geometry; no endpoint figures were fabricated."
@@ -127,14 +128,7 @@ def _optional_distance(value: Any, field: str) -> float | None:
         raise TypeError(f"{field} must be a real number, not bool")
     if value is None or not isinstance(value, (int, float)):
         return None
-    try:
-        finite = math.isfinite(value)
-    except OverflowError:
-        raise ValueError(
-            f"{field} must be finite and float-representable, got an oversized integer"
-        ) from None
-    if not finite:
-        raise ValueError(f"{field} must be finite, got {value!r}")
+    require_finite(value, field)
     if value < 0:
         raise ValueError(f"{field} must be non-negative, got {value!r}")
     return float(value)

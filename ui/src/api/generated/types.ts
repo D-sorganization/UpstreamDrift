@@ -4172,6 +4172,13 @@ export interface ToolContractSummary {
 }
 
 /**
+ * Input values to check against a tool's contract.
+ */
+export interface ToolInputsRequest {
+  inputs?: Record<string, JsonValue>;
+}
+
+/**
  * Request model for trajectory recording control. See issue #1202
  */
 export interface TrajectoryRecordRequest {
@@ -4373,6 +4380,17 @@ export interface UserResponse {
  * User roles for role-based access control.
  */
 export type UserRole = "free" | "professional" | "enterprise" | "admin";
+
+/**
+ * Valid inputs with defaults filled in, and the digest that names them.
+ */
+export interface ValidatedToolInputs {
+  tool_id: string;
+  schema_version: number;
+  inputs: Record<string, JsonValue>;
+  /** Hex SHA-256 of the inputs */
+  input_digest: string;
+}
 
 export interface ValidationError {
   loc: (string | number)[];

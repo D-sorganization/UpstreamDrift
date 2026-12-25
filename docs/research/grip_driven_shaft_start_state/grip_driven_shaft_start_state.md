@@ -34,11 +34,34 @@ on `main`, so the sweep-level acceptance stays open on the issue (`Refs`).
     qc <- qc + (M_cc @ accel(t, qc, 0)) / k
 
 with `M_cc` the chain block of `mj_fullM`, `k` the joint stiffnesses, and
-`accel` the chain acceleration with the root pose prescribed at `t`. Iteration
-stops at `max|step| < 1e-12 rad` or after 200 iterations
-(`_QUASI_STATIC_ITERATIONS`, `_QUASI_STATIC_TOL`). The residual joint
-acceleration at the fixed point is therefore of order 1e-12 rad/s², which is why
-the *bend* was never the source of the transient — only its rate was.
+`accel` the chain acceleration with the root pose prescribed at `t`. The correction
+has units of radians. Its magnitude alone does not bound acceleration without
+the stiffnesses and mass matrix.
+
+### Checking Equilibrium at All Three Samples (#17343)
+
+After a step below 1e-12 rad, the solver recomputes the correction at the
+updated pose. If that check fails or 200 iterations elapse, SciPy’s Powell
+hybrid solver restarts from the straight shaft and solves for zero correction.
+Both paths require a finite pose and a maximum absolute correction below
+1e-12 rad. The solver’s termination flag alone cannot establish equilibrium.
+A nonfinite trial or load, or a failed final check at any of the three samples,
+raises `FloatingPointError` before RK4 starts.
+
+To reproduce the oscillation, use the moving-bend fixture described below
+with two Stiff links and stiffness scale 0.4. At −201, −200 and −199 ms the
+old iteration returned bends requiring corrections of 0.543, 0.509 and
+0.473 rad. Differencing those bends gave a peak absolute joint rate of
+17.34 rad/s. With the fallback, the largest correction across the three
+samples was 3.44e-15 rad or less and the rate was 3.85 rad/s (MuJoCo 3.8.0,
+NumPy 2.2.6, SciPy 1.13.1). The four-link fixture retained its 1.0572 rad/s
+rate. These checks establish local torque balance. Multiple equilibria,
+dynamic stability and agreement with a measured shaft remain untested.
+
+Run `python3 -m pytest tests/unit/club_fitting/test_grip_driven_shaft.py -m unit`.
+The soft-shaft cases reconstruct the net torque from the prescribed root
+acceleration, passive forces and bias. A constant unbalanced load at each
+sample and a nonfinite load exercise the failure paths.
 
 ## Start State
 

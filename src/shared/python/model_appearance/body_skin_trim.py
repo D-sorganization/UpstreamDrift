@@ -1,4 +1,4 @@
-"""Polo trim of the skinned CC0 golfer: collar and sleeve-cuff rings (#17211).
+"""Trim of the skinned CC0 golfer: collar, sleeve cuffs, belt, buckle (#17211).
 
 Each trim is a closed tube round one opening of the shirt skin. A station of
 the tube stands on one vertex of the opening's edge loop and carries that
@@ -10,6 +10,12 @@ outward only as far as it must be to stay clear of the shirt and the body
 shirt, shorter at the front opening and longest at the collar points; its last
 ``tip_m`` is a ring of its own, so the tipping stripe lies on no other surface.
 
+The shirt is tucked: its hem hangs inside the trousers, whose waist edge is the
+junction that shows. The belt is a band over that edge, row by row as near the
+cloth as its gap allows; it carries the weights of the trouser vertices nearest
+to its centre line, evened along the ring. The buckle is a flat frame laid on the
+belt's front with one trouser vertex's weights, so it moves as one piece.
+
 Openings are told apart by place, in the fitted rest space (x forward, y to
 the subject's left, z up): one that does not straddle the midplane is a sleeve
 end, and the higher of the two that do is the neck.
@@ -19,12 +25,13 @@ Values are in ``attire_settings.json``. Appearance only; headless.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
 from src.shared.python.model_appearance.body_skin_dress import Layer
 from src.shared.python.model_appearance.body_skin_mesh import (
@@ -39,8 +46,22 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
 _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may take
+# metres a belt row may stand out
+_REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
 _EVEN_PASSES = 12  # smoothing passes round a ring
 _LEAF_STEPS = 4  # centre-line steps of the leaf above its tipping stripe
+_BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
+_BUCKLE_STATIONS = 48
+
+
+def check_sizes(settings: Any, label: str) -> None:
+    """Raise ``ValueError`` for a value of ``settings`` that is not positive."""
+    for name in (f.name for f in fields(settings) if not f.name.endswith("_rgba")):
+        value = getattr(settings, name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{label} {name} must be a number, got {value!r}")
+        if not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"{label} {name} must be positive, got {value}")
 
 
 @dataclass(frozen=True)
@@ -69,12 +90,7 @@ class TrimSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.tip_rgba is None or self.cuff_rgba is None:
             raise ValueError("only collar_rgba may be null (the shirt's colour)")
-        for name in (f.name for f in fields(self) if not f.name.endswith("_rgba")):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"trim {name} must be a number, got {value!r}")
-            if not (math.isfinite(value) and value > 0.0):
-                raise ValueError(f"trim {name} must be positive, got {value}")
+        check_sizes(self, "trim")
         if not self.tip_m < self.front_leaf_m <= self.leaf_m:
             raise ValueError("trim needs tip_m < front_leaf_m <= leaf_m")
         if self.opening_deg >= 60.0:  # the points fade out over three openings
@@ -92,8 +108,37 @@ class TrimSettings:
 
 
 @dataclass(frozen=True)
+class BeltSettings:
+    """Belt and buckle: sizes in metres, MuJoCo shading shares and colours."""
+
+    belt_rgba: tuple[float, ...]
+    buckle_rgba: tuple[float, ...]
+    above_m: float
+    height_m: float
+    gap_m: float
+    thickness_m: float
+    buckle_width_m: float
+    buckle_height_m: float
+    buckle_rim_m: float
+    buckle_specular: float
+    buckle_shininess: float
+
+    def __post_init__(self) -> None:
+        """Raises ``ValueError`` for a size that is not positive or cannot fit."""
+        if self.belt_rgba is None or self.buckle_rgba is None:
+            raise ValueError("the belt and its buckle need a colour each")
+        check_sizes(self, "belt")
+        if self.above_m >= self.height_m or self.thickness_m >= 2.0 * self.gap_m:
+            raise ValueError("belt needs above_m < height_m, thickness_m < 2 gap_m")
+        if 2.0 * self.buckle_rim_m >= min(self.buckle_width_m, self.buckle_height_m):
+            raise ValueError("belt buckle_rim_m leaves no opening in the buckle")
+        if max(self.buckle_specular, self.buckle_shininess) > 1.0:
+            raise ValueError("belt buckle shading shares must not pass 1")
+
+
+@dataclass(frozen=True)
 class Trim:
-    """One trim ring and, per vertex, the shirt vertex it was grown from."""
+    """One trim solid and, per vertex, the garment vertex its weights are from."""
 
     layer: Layer
     source: Ints
@@ -217,11 +262,22 @@ def _lay(
         cos, sin = np.cos(turn)[:, None], np.sin(turn)[:, None]
         return np.asarray(start + reach * (cos * ahead + sin * side))
 
-    least = np.zeros(len(start))
-    left = np.arange(len(start))
-    for turn in _TURNS:  # only the stations no smaller turn has cleared
-        least[left] = turn
-        points = end(least)[left]
+    return end(_least(_TURNS, end, solids, gap))
+
+
+def _least(
+    tries: Array, place: Callable[[Array], Array], solids: Sequence[Mesh], gap: float
+) -> Array:
+    """Per station the first of ``tries`` whose ``place`` is ``gap`` clear.
+
+    ``place`` maps one value per station to points. The values are evened along
+    the ring, never below the least. Raises ``ValueError`` when a station has none.
+    """
+    least = np.zeros(len(place(tries[:1])))
+    left = np.arange(len(least))
+    for value in tries:  # only the stations no smaller value has cleared
+        least[left] = value
+        points = place(least)[left]
         blocked = np.zeros(len(left), dtype=bool)
         for solid in solids:
             free = np.flatnonzero(~blocked)
@@ -230,11 +286,11 @@ def _lay(
         if not len(left):
             break
     else:
-        raise ValueError(f"no trim step clears the shirt and body by {gap} m")
-    turn = least
+        raise ValueError(f"no trim step clears the garments and body by {gap} m")
+    even: Array = least
     for _ in range(_EVEN_PASSES):
-        turn = np.maximum(least, _even(turn))
-    return end(turn)
+        even = np.maximum(least, _even(even))
+    return even
 
 
 def _tube(line: Sequence[Array], ring: _Stations, thickness: float) -> tuple[Any, Any]:
@@ -329,3 +385,74 @@ def shirt_trims(shirt: Layer, skin: Layer, settings: TrimSettings) -> dict[str, 
         source = np.repeat(openings[opening], 2 * len(line))
         trims[name] = Trim(Layer(vertices, shirt.weights[source], faces), source)
     return trims
+
+
+def _band(ring: _Stations, cloth: Mesh, settings: BeltSettings) -> list[Array]:
+    """Rows of the belt's centre line, top first, each as near as ``gap_m`` allows.
+
+    The top row stands straight above the row on the waist edge, which hangs
+    outside the tucked shirt, so the flat face between the two clears that edge.
+    """
+
+    def row(height: float) -> Array:
+        foot = ring.foot + height * ring.up
+
+        def place(reach: Array) -> Array:
+            return np.asarray(foot + reach[:, None] * ring.out)
+
+        return place(_least(_REACHES, place, [cloth], settings.gap_m))
+
+    drop = settings.height_m - settings.above_m
+    rows = [row(height) for height in np.linspace(0.0, -drop, _BELT_STEPS + 1)]
+    return [rows[0] + settings.above_m * ring.up, *rows]
+
+
+def _buckle(belt: Array, settings: BeltSettings) -> tuple[Any, Any]:
+    """A flat rounded frame that stands clear of the belt's front centre."""
+    half = 0.5 * np.array([settings.buckle_width_m, settings.buckle_height_m])
+    front = belt[(belt[:, 0] > 0.0) & (np.abs(belt[:, 1]) < half[0])]
+    centre = 0.5 * (front.min(axis=0) + front.max(axis=0))
+    normal = np.linalg.svd(front - front.mean(axis=0), full_matrices=False)[2][-1]
+    normal = normal * np.sign(normal[0])  # forward
+    centre = centre + (((front - centre) @ normal).max() + settings.gap_m) * normal
+    side = _unit(np.cross([0.0, 0.0, 1.0], normal))
+    turn = np.linspace(0.0, 2.0 * np.pi, _BUCKLE_STATIONS, endpoint=False)
+    round_ = np.column_stack([np.cos(turn), np.sin(turn)])
+    round_ = np.sign(round_) * np.sqrt(np.abs(round_))  # a squared-off ellipse
+    axes = np.stack([side, np.cross(normal, side)])
+    sizes = (half - settings.buckle_rim_m, half)
+    line = [centre + round_ * size @ axes for size in sizes]
+    up = np.broadcast_to(normal, line[1].shape)
+    frame = _Stations(line[1], up, _unit(line[1] - centre))
+    return _tube(line, frame, settings.thickness_m)
+
+
+def waist_belt(trousers: Layer, settings: BeltSettings) -> dict[str, Trim]:
+    """The ``belt`` round the waist of ``trousers`` and its ``buckle``, by name.
+
+    The layer is in the fitted rest pose. Postconditions: belt and buckle are
+    one closed tube each with outward faces; the belt's centre line clears the
+    trousers by ``gap_m``; the buckle has its source vertex's weights and the belt
+    its sources', evened along the ring so that no step shows when posed. Raises
+    ``ValueError`` for a mesh without a waist and two leg ends.
+    """
+    loops = open_loops(trousers.vertices, trousers.faces)
+    if len(loops) != 3 or not all(loop.closed for loop in loops):
+        raise ValueError("trousers have a waist opening and two leg ends")
+    ring = _stations(trousers.vertices, loops[0].vertices)
+    cloth = _solids([trousers], ring, settings.height_m + float(_REACHES[-1]))[0]
+    line = _band(ring, cloth, settings)
+    nearest = cKDTree(trousers.vertices).query
+    near = np.asarray(nearest(np.stack(line, axis=1))[1], dtype=np.int64)
+    belt, faces = _tube(line, ring, settings.thickness_m)
+    weights = trousers.weights[near]
+    for _ in range(_EVEN_PASSES):  # no step where the nearest vertex changes
+        weights = _even(weights)
+    weights = np.concatenate([weights, weights[:, ::-1]], axis=1)
+    source = np.concatenate([near, near[:, ::-1]], axis=1).ravel()
+    frame, sides = _buckle(belt, settings)
+    held = np.full(len(frame), nearest(frame.mean(axis=0))[1], dtype=np.int64)
+    return {
+        "belt": Trim(Layer(belt, weights.reshape(len(belt), -1), faces), source),
+        "buckle": Trim(Layer(frame, trousers.weights[held], sides), held),
+    }

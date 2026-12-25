@@ -209,3 +209,108 @@ def elbow_flexion_receipt_rows(
             "angle_error_rad": model - derived,
         }
     return rows
+
+
+@dataclass(frozen=True)
+class ModelElbowTrace:
+    """Model flexion on its native clock, with zero radians for a straight arm."""
+
+    side: str
+    time_s: Array
+    angle_rad: Array
+
+    def aligned_angles(self, time_s: Array, name: str) -> Array:
+        """Return finite angles for exactly the capture samples, without interpolation."""
+        own_time_s = self.time_s
+        if own_time_s.dtype.kind not in "fiu" or not np.array_equal(own_time_s, time_s):
+            raise ValueError(f"{name} time grid must match capture time_s")
+        angles = self.angle_rad
+        if angles.shape != time_s.shape or angles.dtype.kind not in "fiu":
+            raise ValueError(f"{name} needs one real angle per frame")
+        if not np.all((angles >= 0.0) & (angles <= math.pi)):
+            raise ValueError(f"{name} model angles must be finite in [0, pi]")
+        return angles
+
+
+@dataclass(frozen=True)
+class ElbowFrame:
+    """One time sample. A missing marker leaves both signed errors unavailable."""
+
+    time_s: float
+    marker_rad: float | None
+    before_rad: float
+    after_rad: float
+
+    @property
+    def before_error_rad(self) -> float | None:
+        """Model minus marker before fitting."""
+        return None if self.marker_rad is None else self.before_rad - self.marker_rad
+
+    @property
+    def after_error_rad(self) -> float | None:
+        """Model minus marker after fitting."""
+        return None if self.marker_rad is None else self.after_rad - self.marker_rad
+
+
+@dataclass(frozen=True)
+class ElbowComparison:
+    """Whole-swing errors on common observed frames, without a fit verdict."""
+
+    side: str
+    frames: tuple[ElbowFrame, ...]
+    frames_used: int
+    before_rms_rad: float
+    after_rms_rad: float
+
+
+def compare_elbow_flexion(
+    time_s: Array,
+    points_m: Array,
+    valid: NDArray[np.bool_],
+    labels: Sequence[str],
+    *,
+    before: ModelElbowTrace,
+    after: ModelElbowTrace,
+    settings: ArmMarkerSettings | None = None,
+) -> ElbowComparison:
+    """Compare the same arm before and after fitting on the capture clock.
+
+    Both model traces must share the capture's finite, strictly increasing
+    times and supply flexion in [0, pi] for every frame. Marker gaps retain
+    both model values and contribute to neither RMS. At least one observation
+    is required. Violations raise ValueError. Event windows are unchanged.
+    """
+    if before.side != after.side:
+        raise ValueError("both model traces must use the same side")
+    if (
+        time_s.ndim != 1
+        or time_s.dtype.kind not in "fiu"
+        or not np.isfinite(time_s).all()
+        or not np.all(time_s[1:] > time_s[:-1])
+    ):
+        raise ValueError("capture time_s must be finite and strictly increasing")
+    if valid.shape != (time_s.size, len(labels)) or valid.dtype.kind != "b":
+        raise ValueError("valid must be a boolean mask for each frame and marker")
+    if len(set(labels)) != len(labels):
+        raise ValueError("marker labels must be unique")
+    old = before.aligned_angles(time_s, "before")
+    new = after.aligned_angles(time_s, "after")
+    if points_m.dtype.kind not in "fiu":
+        raise ValueError("marker coordinates must be real numbers")
+    config = settings or ArmMarkerSettings()
+    marker = elbow_flexion_series(points_m, valid, labels, before.side, config)
+    columns = arm_marker_columns(points_m, valid, labels, config)[before.side]
+    observed = np.asarray(valid[:, columns].all(axis=1), dtype=bool)
+    if not np.isfinite(marker[observed]).all():
+        raise ValueError("valid arm observations must yield finite flexion")
+    if not observed.any():
+        raise ValueError("no valid marker frames for elbow comparison")
+
+    def rms(angles: Array) -> float:
+        return float(np.sqrt(np.mean((angles[observed] - marker[observed]) ** 2)))
+
+    frames = tuple(
+        ElbowFrame(float(t), float(m) if seen else None, float(b), float(a))
+        for t, m, seen, b, a in zip(time_s, marker, observed, old, new, strict=True)
+    )
+    return ElbowComparison(before.side, frames, int(observed.sum()), rms(old), rms(new))
