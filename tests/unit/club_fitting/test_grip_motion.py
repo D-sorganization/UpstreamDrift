@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from src.shared.python.club_fitting.grip_motion import (
     ClubPoseTrack,
@@ -43,6 +44,48 @@ def test_outlier_repair_reports_nothing_on_a_smooth_arc() -> None:
     fixed, times = repair_outliers(t, sig, 4, 6.0)
     assert len(times) == 0
     assert np.array_equal(fixed, sig)
+
+
+def _accelerating_arc() -> tuple[np.ndarray, np.ndarray]:
+    """Synthetic #17197 grip: radius 0.70 m, plane 0.90 rad, impact at t=0."""
+    t = np.linspace(-0.75, 0.05, 401)
+    angle = 28.0 * t + 0.5 * 60.0 * t**2
+    rotation = Rotation.from_euler("x", np.pi + 0.90) * Rotation.from_euler("z", -angle)
+    grip = 0.70 * rotation.as_matrix()[:, :, 1]
+    return t, np.column_stack((grip, rotation.as_quat()))
+
+
+@pytest.mark.parametrize("lead_in_s", [0.20, 0.25, 0.30, 0.35, 0.40, 0.45])
+def test_accelerating_arc_needs_no_repairs(lead_in_s: float) -> None:
+    t, signal = _accelerating_arc()
+    cfg = dataclasses.replace(load_settings(), lead_in_s=lead_in_s)
+    motion = GripMotion(
+        ClubPoseTrack(t, signal[:, :3], Rotation.from_quat(signal[:, 3:]).as_matrix()),
+        grip_point_in_club(cm.DRIVER),
+        -lead_in_s - cfg.history_before_start_s,
+        -SAMPLE_DT,
+        cfg,
+    )
+    assert motion.repaired_times_s.size == 0
+
+
+@pytest.mark.parametrize("index", [2, 200, -3])
+@pytest.mark.parametrize("block", ["position", "orientation"])
+def test_only_the_isolated_bad_frame_is_repaired(index: int, block: str) -> None:
+    t, clean = _accelerating_arc()
+    bad = clean.copy()
+    if block == "position":
+        bad[index, 0] += 0.01
+    else:
+        pose = Rotation.from_quat(clean[index, 3:])
+        bad[index, 3:] = (pose * Rotation.from_euler("x", 0.02)).as_quat()
+    cfg = load_settings()
+    fixed, times = repair_outliers(
+        t, bad, cfg.outlier_half_window, cfg.outlier_threshold_k
+    )
+    np.testing.assert_array_equal(times, t[[index]])
+    np.testing.assert_array_equal(fixed[t != t[index]], clean[t != t[index]])
+    assert np.linalg.norm(fixed[index] - clean[index]) < 0.001
 
 
 def test_settings_load_and_validate(tmp_path) -> None:
