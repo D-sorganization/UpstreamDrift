@@ -32,6 +32,15 @@ def _chunk(content: str = "", tool_call_delta: dict | None = None) -> Any:
     return SimpleNamespace(content=content, tool_call_delta=tool_call_delta)
 
 
+def _install_ungated_tool(svc: Any, name: str) -> None:
+    """Mock the registry with one declared tool that needs no confirmation."""
+    svc._tool_registry = MagicMock()
+    svc._tool_registry.get_tool.return_value = SimpleNamespace(
+        requires_confirmation=False
+    )
+    svc._tool_declarations = [SimpleNamespace(name=name)]
+
+
 def _collect(svc: Any, session_id: str) -> list[Any]:
     async def _run() -> list[Any]:
         return [item async for item in svc.stream_response(session_id)]
@@ -64,7 +73,7 @@ def test_plain_response_streams_and_persists(tmp_path) -> None:
 def test_tool_call_loop_executes_tool_then_continues(tmp_path) -> None:
     svc = _make_service(tmp_path)
     ctx = _session(svc)
-    svc._tool_registry = MagicMock()
+    _install_ungated_tool(svc, "t")
     svc._tool_registry.execute.return_value = SimpleNamespace(
         success=True, result="42", error=None
     )
@@ -100,7 +109,7 @@ def test_tool_call_loop_executes_tool_then_continues(tmp_path) -> None:
 def test_tool_failure_and_exception_emit_tool_error(tmp_path) -> None:
     svc = _make_service(tmp_path)
     ctx = _session(svc)
-    svc._tool_registry = MagicMock()
+    _install_ungated_tool(svc, "t")
     svc._tool_registry.execute.side_effect = RuntimeError("boom")
     delta = {
         "tool_calls": [

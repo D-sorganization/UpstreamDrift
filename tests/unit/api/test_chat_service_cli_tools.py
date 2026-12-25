@@ -56,6 +56,9 @@ def _service(tmp_path: Path, adapter: Any) -> tuple[Any, Any]:
         ToolDeclaration("probe", "Probe.", {"a": {"type": "integer"}}, ["a"])
     ]
     svc._tool_registry = MagicMock()
+    svc._tool_registry.get_tool.return_value = SimpleNamespace(
+        requires_confirmation=False
+    )
     svc._tool_registry.execute.return_value = SimpleNamespace(
         success=True, result="42", error=None
     )
