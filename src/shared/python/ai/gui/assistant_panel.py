@@ -833,13 +833,18 @@ class AIAssistantPanel(QWidget):
             return "anthropic"
         return "openai"
 
+    def _tool_expertise_limit(self) -> int:
+        """Use the same expertise threshold for declarations and dispatch."""
+        expertise = self._context.user_expertise
+        return expertise.value
+
     def _build_tool_declarations(self) -> list[ToolDeclaration]:
         declarations: list[dict[str, Any]] = tool_declarations_for_access_mode(
             self._tools_registry,
             self._access_mode,
             provider_format=self._provider_tool_format(),
             rag_enabled=self._rag_enabled,
-            max_expertise=self._context.user_expertise.value,
+            max_expertise=self._tool_expertise_limit(),
         )
         return [
             *(_to_tool_declaration(entry) for entry in declarations),
@@ -1020,7 +1025,7 @@ class AIAssistantPanel(QWidget):
                 self._tools_registry,
                 self._access_mode,
                 rag_enabled=self._rag_enabled,
-                max_expertise=self._context.user_expertise.value,
+                max_expertise=self._tool_expertise_limit(),
             )
             tool = next((t for t in allowed if t.name == tool_call.name), None)
             if tool is None:
