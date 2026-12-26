@@ -7,6 +7,7 @@ from typing import Any
 
 from .base import MocapSinkAdapter, SinkWriteResult, UnsupportedSinkFormatError
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
+from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .trc_sink import TRCSinkAdapter
 
 _BY_FORMAT: dict[str, type[MocapSinkAdapter]] = {}
@@ -70,6 +71,7 @@ def write_any(
     return sink.write_checked(payload, dst, allow_lossy=allow_lossy)
 
 
+register_sink(QTMTSVSinkAdapter)
 register_sink(TRCSinkAdapter)
 register_sink(CSVSinkAdapter)
 register_sink(JSONSinkAdapter)
