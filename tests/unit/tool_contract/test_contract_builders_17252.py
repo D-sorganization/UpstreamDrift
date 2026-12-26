@@ -94,9 +94,7 @@ def test_build_strict_input_schema_sets_defaults_titles_and_enums() -> None:
         title="Sample",
         input_schema=schema,
         ui_hints=hints,
-        results=build_result_hints(
-            (("out", "application/json", "download", "Out"),)
-        ),
+        results=build_result_hints((("out", "application/json", "download", "Out"),)),
     )
     assert ordered_fields(contract) == ("mode", "count", "origin")
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -18,10 +18,15 @@ from pydantic import (
     Field,
     JsonValue,
     StringConstraints,
+    TypeAdapter,
     model_validator,
 )
 
 NonBlank = Annotated[str, StringConstraints(pattern=r"\S")]
+ControlKind = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
+ResultViewer = Literal[
+    "dispersion_chart", "kinematics_3d", "report_preview", "download"
+]
 
 
 def _duplicates(values: Iterable[str]) -> list[str]:
@@ -42,7 +47,7 @@ class GroupHint(_Strict):
 class FieldHint(_Strict):
     """How to render one input; ``order`` is unique within its group."""
 
-    control: Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
+    control: ControlKind
     unit: NonBlank | None = None
     group: NonBlank | None = None
     order: int = Field(ge=0, strict=True)
@@ -78,7 +83,7 @@ class ResultHint(_Strict):
 
     kind: NonBlank
     media_type: NonBlank
-    viewer: Literal["dispersion_chart", "kinematics_3d", "report_preview", "download"]
+    viewer: ResultViewer
     title: NonBlank
 
 
@@ -164,6 +169,75 @@ def _render(value: Any, indent: str = "") -> str:
         rows = [_render(item, inner) for item in value]
     body = ",\n".join(inner + row for row in rows)
     return f"{flat[0]}\n{body}\n{indent}{flat[-1]}"
+
+
+def build_ui_hints(
+    groups: Sequence[tuple[str, str]],
+    fields: Sequence[tuple[str, ControlKind, str, str | None, str]],
+) -> UiHints:
+    """Build validated ``UiHints`` with per-group 0-based field ordering.
+
+    Raises:
+        ValidationError: if groups are duplicate, fields reference an unknown
+            group, or any field tuple fails ``FieldHint`` constraints.
+    """
+    group_hints = tuple(GroupHint(id=gid, title=title) for gid, title in groups)
+    field_hints: dict[str, FieldHint] = {}
+    orders: dict[str, int] = {}
+    for name, control, group, unit, text in fields:
+        order = orders.get(group, 0)
+        orders[group] = order + 1
+        field_hints[name] = FieldHint(
+            control=control,
+            group=group,
+            order=order,
+            unit=unit,
+            help=text,
+        )
+    return UiHints(groups=group_hints, fields=field_hints)
+
+
+def build_result_hints(
+    results: Sequence[tuple[str, str, ResultViewer, str]],
+) -> tuple[ResultHint, ...]:
+    """Build a tuple of validated ``ResultHint`` models in display order."""
+    return tuple(
+        ResultHint(kind=kind, media_type=media_type, viewer=viewer, title=title)
+        for kind, media_type, viewer, title in results
+    )
+
+
+def build_strict_input_schema(
+    model_type: type[Any],
+    *,
+    defaults: Any | None = None,
+    enums: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, Any]:
+    """Build a strict JSON Schema (``additionalProperties=False``) for a tool model.
+
+    When ``defaults`` is given, populates each property's ``default`` (converting
+    tuple defaults to lists for JSON Schema compatibility). Raises
+    ``ValueError`` if any ``enums`` key is absent from ``properties``.
+    """
+    schema = TypeAdapter(model_type).json_schema()
+    schema["additionalProperties"] = False
+    properties = schema["properties"]
+    for name, prop in properties.items():
+        prop["title"] = name.replace("_", " ").title()
+        if defaults is not None:
+            default_val = getattr(defaults, name)
+            prop["default"] = (
+                list(default_val) if isinstance(default_val, tuple) else default_val
+            )
+    if enums:
+        unknown = sorted(set(enums) - set(properties))
+        if unknown:
+            raise ValueError(
+                f"enum target field(s) not in schema properties: {unknown}"
+            )
+        for name, values in enums.items():
+            properties[name]["enum"] = list(values)
+    return schema
 
 
 def render_tool_contract_schema() -> str:
