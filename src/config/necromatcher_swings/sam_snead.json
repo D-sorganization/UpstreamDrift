@@ -1,0 +1,71 @@
+{
+  "golfer_slug": "sam_snead",
+  "display_name": "Sam Snead",
+  "wave": 1,
+  "era": "c. 1950",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "biomechanics-calibrated",
+  "timing_uncertainty_ms": 40.0,
+  "sources": [
+    "Authored estimate: every swing value and benchmark target is a hand-chosen prior for a full hip turn, pronounced transition squat and fluid tempo; none is measured, fitted or taken from a cited publication or dataset",
+    "The evidence_tier label is the schema category for non-video-fitted records; it does not mean these values were calibrated against data"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.95,
+  "transition_pause_s": 0.04,
+  "downswing_duration_s": 0.3,
+  "follow_through_duration_s": 0.66,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.22,
+  "stance_open_deg": 4.0,
+  "address_spine_tilt_deg": 34.0,
+  "address_knee_flex_deg": 29.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.4,
+  "pelvis_turn_top_deg": 68.0,
+  "thorax_turn_top_deg": 116.0,
+  "lead_heel_lift_top_m": 0.068,
+  "transition_squat_m": 0.056,
+  "pelvis_slide_impact_m": 0.09,
+  "hand_height_top_offset_m": 0.06,
+  "shaft_plane_offset_deg": -14.0,
+  "trail_elbow_flare_top_deg": 20.0,
+  "lead_wrist_flexion_top_deg": -10.0,
+  "downswing_lag_deg": 15.0,
+  "release_rate": 1.05,
+  "finish_pelvis_turn_deg": 92.0,
+  "finish_spine_extension_deg": 16.0,
+  "finish_hand_height_offset_m": 0.06,
+  "tee_height_m": 0.034,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.22,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 3.17,
+      "uncertainty": 0.2
+    },
+    "x_factor_deg": {
+      "target": 48.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 68.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 68.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 116.0,
+      "uncertainty": 6.0
+    }
+  }
+}

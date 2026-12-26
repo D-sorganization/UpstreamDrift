@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "sam_snead",
+  "era_theme": "classic_1940s",
+  "body_attire": "classic_1940s_pro",
+  "club_id": "classic_persimmon_steel",
+  "club_finish": "persimmon_mahogany",
+  "glove": "none",
+  "cap_style": "straw_hat",
+  "cap_material": "hat_straw",
+  "hair_style": "short_crop",
+  "shoe_material": "shoe_leather",
+  "shirt_rgb": [0.86, 0.82, 0.69],
+  "trousers_rgb": [0.32, 0.24, 0.17]
+}
