@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 
 from ..contracts import (
+    JointStateFrame,
     JointTrajectory,
     SkeletonRig,
     TorqueFrame,
@@ -54,6 +55,11 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
     """
 
     backend_type = MatchingBackendType.TORQUE_MUJOCO
+
+    #: MuJoCo integration steps per reference frame interval used by the
+    #: open-loop replay. The model timestep is derived from the frame spacing,
+    #: so every reference frame boundary lands on an integer step count.
+    _REPLAY_SUBSTEPS = 5
 
     def __init__(self, cost_weights: CostWeights | None = None):
         """
@@ -214,6 +220,82 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         )
         return tau_all
 
+    @classmethod
+    def _simulate_replay(
+        cls,
+        model: object,
+        data: object,
+        times: np.ndarray,
+        q_all: np.ndarray,
+        qdot_all: np.ndarray,
+        tau_all: np.ndarray,
+    ) -> np.ndarray:
+        """Replay ``tau_all`` open-loop and return the simulated joint positions.
+
+        The reference start state seeds the integration and the solved torque
+        of each interval is held over that interval, so the returned rows share
+        the reference time grid.
+
+        Preconditions: ``model.nq == model.nv == q_all.shape[1]`` and one row
+        per reference frame in ``times``/``q_all``/``qdot_all``/``tau_all``.
+        """
+        import mujoco
+
+        n_frames = len(times)
+        if not (
+            len(q_all) == n_frames
+            and len(qdot_all) == n_frames
+            and len(tau_all) == n_frames
+        ):
+            raise ValueError("replay inputs must carry one row per reference frame")
+
+        tracked = np.empty_like(q_all, dtype=np.float64)
+        data.qpos[:] = q_all[0]  # type: ignore[index, attr-defined]
+        data.qvel[:] = qdot_all[0]  # type: ignore[index, attr-defined]
+        tracked[0] = data.qpos  # type: ignore[attr-defined]
+
+        for index in range(n_frames - 1):
+            dt = float(times[index + 1] - times[index])
+            if not np.isfinite(dt) or dt <= 0.0:
+                raise ValueError(
+                    "reference frame spacing must be finite and positive, "
+                    f"got {dt!r} at frame {index}"
+                )
+            model.opt.timestep = dt / cls._REPLAY_SUBSTEPS  # type: ignore[attr-defined]
+            data.qfrc_applied[:] = tau_all[index]  # type: ignore[index, attr-defined]
+            for _ in range(cls._REPLAY_SUBSTEPS):
+                mujoco.mj_step(model, data)  # type: ignore[arg-type]
+            tracked[index + 1] = data.qpos  # type: ignore[attr-defined]
+
+        if not np.all(np.isfinite(tracked)):
+            raise RuntimeError("MuJoCo replay produced non-finite joint positions")
+        return tracked
+
+    @staticmethod
+    def _build_tracked_trajectory(
+        reference: JointTrajectory,
+        tracked_q: np.ndarray,
+    ) -> JointTrajectory:
+        """Wrap replayed joint positions on the reference time grid."""
+        return JointTrajectory(
+            id=f"{reference.id}-mujoco-replay",
+            skeleton=reference.skeleton,
+            frames=[
+                JointStateFrame(
+                    timestamp=frame.timestamp,
+                    q=row.tolist(),
+                    frame_index=index,
+                )
+                for index, (frame, row) in enumerate(
+                    zip(reference.frames, tracked_q, strict=True)
+                )
+            ],
+            metadata={
+                "source": "mujoco_open_loop_replay",
+                "reference_id": reference.id,
+            },
+        )
+
     def match(
         self,
         reference: JointTrajectory,
@@ -313,12 +395,22 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
 
         torque_traj = self._build_torque_trajectory(reference, rig, torque_frames)
 
-        residual_report = self._compute_residual_report(reference, reference)
-        # Compute fit metrics from real residuals rather than hardcoding 0
-        # (#7047). The tracked trajectory is the reference itself, so the
-        # joint-tracking RMSE is genuinely near zero; the max torque
-        # magnitude is reported as a non-trivial finite diagnostic.
-        rmse = self._compute_rmse(reference, reference)
+        # Track the reference by replaying the solved torques open-loop. The
+        # replay - not the reference - is what the fit metrics measure, so
+        # rmse/max_error report the real tracking error (#17484). Without a
+        # model there is no replay, and a fabricated zero metric would hide
+        # every failure, so the metric fields stay empty in that case.
+        tracked: JointTrajectory | None = None
+        residual_report: dict | None = None
+        rmse: float | None = None
+        if model_error is None and model is not None and data is not None:
+            tracked_q = self._simulate_replay(
+                model, data, times, q_all, qdot_all, tau_all
+            )
+            tracked = self._build_tracked_trajectory(reference, tracked_q)
+            residual_report = self._compute_residual_report(reference, tracked)
+            rmse = self._compute_rmse(reference, tracked)
+
         max_tau = float(np.max(np.abs(tau_all))) if tau_all.size else 0.0
         solve_time = time.perf_counter() - t_start
 
@@ -344,14 +436,18 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         return MotionMatchingResult(
             request_id=request_id,
             success=success,
-            tracked_trajectory=reference,
+            tracked_trajectory=tracked,
             torque_trajectory=torque_traj,
             residual_report=residual_report,
-            fit_metrics={
-                "rmse": float(rmse),
-                "max_error": float(residual_report["max_residual"]),
-                "max_torque": max_tau,
-            },
+            fit_metrics=(
+                None
+                if tracked is None or residual_report is None or rmse is None
+                else {
+                    "rmse": float(rmse),
+                    "max_error": float(residual_report["max_residual"]),
+                    "max_torque": max_tau,
+                }
+            ),
             solve_time=float(solve_time),
             message=message,
             metadata={
@@ -363,6 +459,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 "model_nq": model_nq,
                 "model_nv": model_nv,
                 "placeholder_model": False,
+                "replayed": tracked is not None,
                 "production_ready": mujoco_available and model_error is None,
             },
         )
