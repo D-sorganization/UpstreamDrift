@@ -2,15 +2,24 @@
 
 Defines ``launch_monitor_analytics_contract()`` without importing PyQt6 or
 ``src.api``. Categorical enums come directly from ``src.tools.launch_monitor_model``.
+
+The ``dispersion`` viewer is intentionally omitted until the contract exposes
+explicit forward and lateral dispersion columns.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    FieldHint,
+    GroupHint,
+    ResultHint,
+    ToolContract,
+    UiHints,
+)
 from src.tools.launch_monitor_model import (
     AnalysisMode,
     CorrelationMethod,
@@ -19,6 +28,7 @@ from src.tools.launch_monitor_model import (
 
 TOOL_ID = "launch_monitor_analytics"
 TOOL_TITLE = "Launch Monitor Analytics"
+ControlName = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
 ResultViewer = Literal[
     "dispersion_chart", "kinematics_3d", "report_preview", "download"
 ]
@@ -29,7 +39,11 @@ class LaunchMonitorAnalyticsToolInputs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    outcome: str = Field(default="carry_m", min_length=1, max_length=128)
+    outcome: str = Field(default="carry_distance", min_length=1, max_length=128)
+    predictors: list[str] = Field(
+        default_factory=lambda: ["club_speed"],
+        min_length=1,
+    )
     analysis_mode: AnalysisMode = "comprehensive"
     correlation_method: CorrelationMethod = "pearson"
     missing_policy: MissingPolicy = "pairwise"
@@ -38,15 +52,35 @@ class LaunchMonitorAnalyticsToolInputs(BaseModel):
     min_samples: int = Field(default=10, ge=3, strict=True)
     allow_aggregate: bool = False
 
+    @field_validator("predictors")
+    @classmethod
+    def _validate_predictors(cls, values: list[str]) -> list[str]:
+        """Require unique non-empty predictor names matching ``FlexibleAnalysisRequest``."""
+        if not values:
+            raise ValueError("At least one predictor is required")
+        cleaned = [v.strip() for v in values]
+        if any(not v for v in cleaned):
+            raise ValueError("predictors must contain non-empty column names")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("predictors must be unique")
+        return cleaned
 
-_GROUPS = (
+
+_GROUPS: tuple[tuple[str, str], ...] = (
     ("analysis", "Analysis Setup"),
     ("statistics", "Statistical Options"),
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlName, str, str | None, str], ...] = (
     ("outcome", "text", "analysis", None, "Target numeric metric column to analyze."),
+    (
+        "predictors",
+        "text",
+        "analysis",
+        None,
+        "Non-empty list of unique predictor metric column names.",
+    ),
     ("analysis_mode", "select", "analysis", None, "Statistical analysis mode."),
     (
         "group_by",
@@ -94,7 +128,6 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
 
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("analysis_report", "application/json", "report_preview", "Analysis Report"),
-    ("dispersion", "application/json", "dispersion_chart", "Shot Dispersion Summary"),
     (
         "reproducibility_manifest",
         "application/json",
@@ -105,33 +138,32 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 
 def _input_schema() -> dict[str, Any]:
-    """Build JSON Schema with explicit enum order from ``launch_monitor_model``."""
+    """Build strict JSON Schema with explicit enum order and predictor constraints."""
     schema = LaunchMonitorAnalyticsToolInputs.model_json_schema()
+    schema["additionalProperties"] = False
     properties = schema["properties"]
     properties["analysis_mode"]["enum"] = list(get_args(AnalysisMode))
     properties["correlation_method"]["enum"] = list(get_args(CorrelationMethod))
     properties["missing_policy"]["enum"] = list(get_args(MissingPolicy))
+    properties["predictors"]["default"] = ["club_speed"]
+    properties["predictors"]["minItems"] = 1
+    properties["predictors"]["uniqueItems"] = True
+    properties["predictors"]["items"] = {"type": "string", "minLength": 1}
     return schema
 
 
-def _ui_hints() -> UiHints:
-    """Build ordered UI hints for the Launch Monitor Analytics groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
+def _build_hints() -> UiHints:
+    """Build typed ``UiHints`` with per-group page ordering."""
+    grouped = {gid: [f for f in _FIELDS if f[2] == gid] for gid, _ in _GROUPS}
+    hints = {
+        name: FieldHint(control=ctrl, group=grp, order=idx, unit=unit, help=text)
+        for gid, items in grouped.items()
+        for idx, (name, ctrl, grp, unit, text) in enumerate(items)
+    }
+    return UiHints(
+        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
+        fields=hints,
+    )
 
 
 def launch_monitor_analytics_contract() -> ToolContract:
@@ -141,7 +173,7 @@ def launch_monitor_analytics_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
+        ui_hints=_build_hints(),
         results=tuple(
             ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
             for kind, media, viewer, title in _RESULTS
@@ -150,8 +182,10 @@ def launch_monitor_analytics_contract() -> ToolContract:
 
 
 __all__ = [
-    "LaunchMonitorAnalyticsToolInputs",
     "TOOL_ID",
     "TOOL_TITLE",
+    "ControlName",
+    "LaunchMonitorAnalyticsToolInputs",
+    "ResultViewer",
     "launch_monitor_analytics_contract",
 ]

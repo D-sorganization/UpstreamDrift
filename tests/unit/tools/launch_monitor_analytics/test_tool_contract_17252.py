@@ -10,7 +10,9 @@ from typing import get_args
 
 import pytest
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
+from shared.python.launch_monitor.flexible_analysis import FlexibleAnalysisRequest
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
@@ -79,28 +81,42 @@ def test_launch_monitor_analytics_contract_matches_manifest_and_schema() -> None
 
     assert tuple(r.kind for r in contract.results) == (
         "analysis_report",
-        "dispersion",
         "reproducibility_manifest",
     )
 
 
 def test_launch_monitor_analytics_contract_defaults_and_validation() -> None:
-    """Defaults validate cleanly and invalid options or unknown fields fail closed."""
+    """Defaults construct FlexibleAnalysisRequest cleanly and bad inputs fail closed."""
     mod = _load_contract_module()
     contract = mod.launch_monitor_analytics_contract()
 
     resolved = validate_inputs(contract, {})
+    assert resolved["outcome"] == "carry_distance"
+    assert resolved["predictors"] == ["club_speed"]
     assert resolved["analysis_mode"] == "comprehensive"
     assert resolved["correlation_method"] == "pearson"
     assert resolved["missing_policy"] == "pairwise"
     assert resolved["confidence_level"] == 0.95
     assert resolved["min_samples"] == 10
     assert resolved["allow_aggregate"] is False
-    assert resolved["outcome"] == "carry_m"
     assert resolved["group_by"] is None
     assert set(resolved) == set(ordered_fields(contract))
 
+    req = FlexibleAnalysisRequest(
+        **(resolved | {"predictors": tuple(resolved["predictors"])})
+    )
+    assert req.outcome == "carry_distance"
+    assert req.predictors == ("club_speed",)
+
+    with pytest.raises(ValidationError, match="unique"):
+        mod.LaunchMonitorAnalyticsToolInputs(predictors=["club_speed", "club_speed"])
+    with pytest.raises(ValidationError, match="non-empty"):
+        mod.LaunchMonitorAnalyticsToolInputs(predictors=["  "])
+
     for bad_input, match in (
+        ({"predictors": []}, "predictors"),
+        ({"predictors": ["club_speed", "club_speed"]}, "predictors"),
+        ({"predictors": [""]}, "predictors"),
         ({"analysis_mode": "guess"}, "analysis_mode"),
         ({"correlation_method": "cosine"}, "correlation_method"),
         ({"missing_policy": "impute"}, "missing_policy"),
