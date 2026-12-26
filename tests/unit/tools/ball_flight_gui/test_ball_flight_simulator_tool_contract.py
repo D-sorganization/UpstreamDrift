@@ -111,6 +111,16 @@ def test_bounds_align_with_launch_and_environment_models() -> None:
         with pytest.raises(ValueError):
             EnvironmentalConditions.from_altitude(temperature_c=bad_temp)
 
+    simulator = BallFlightSimulator(env=EnvironmentalConditions())
+    for name, limit in (("launch_angle_deg", 90.0), ("azimuth_deg", 180.0)):
+        for bad_angle in (-limit - 0.1, limit + 0.1):
+            with pytest.raises(InvalidToolInputsError):
+                validate_inputs(contract, {name: bad_angle})
+            angles = {"launch_angle_deg": 11.0, name: bad_angle}
+            launch = LaunchConditions.from_user_units(velocity=70.0, **angles)
+            with pytest.raises(ValueError, match="launch."):
+                simulator.simulate_trajectory(launch)
+
 
 def test_defaults_and_edge_payloads_round_trip_through_simulator() -> None:
     contract = ball_flight_simulator_contract()
@@ -123,6 +133,7 @@ def test_defaults_and_edge_payloads_round_trip_through_simulator() -> None:
         {"altitude_m": MIN_VALID_ALTITUDE_M, "temperature_c": MIN_VALID_TEMPERATURE_C},
         {"altitude_m": MAX_VALID_ALTITUDE_M, "temperature_c": MAX_VALID_TEMPERATURE_C},
         {"launch_angle_deg": -5.0, "azimuth_deg": 12.0},
+        {"launch_angle_deg": 90.0, "azimuth_deg": -180.0},
     ]
     for payload in payloads:
         filled = validate_inputs(contract, payload)

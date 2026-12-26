@@ -24,6 +24,9 @@ from src.shared.python.tool_contract import (
 SCHEMA_VERSION: Literal[1] = 1
 TOOL_ID = "ball_flight_simulator"
 TITLE = "Ball Flight Simulator"
+# ``BallFlightSimulator`` refuses a launch direction outside these limits.
+_MAX_LAUNCH_ANGLE_DEG = 90.0
+_MAX_AZIMUTH_DEG = 180.0
 
 _FLIGHT_SECTIONS: tuple[tuple[str, str], ...] = (
     ("launch", "Launch Conditions"),
@@ -32,7 +35,13 @@ _FLIGHT_SECTIONS: tuple[tuple[str, str], ...] = (
 _FLIGHT_CONTROLS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("ball_speed_ms", "number", "launch", "m/s", "Initial ball speed (>= 0 m/s)."),
     ("launch_angle_deg", "number", "launch", "deg", "Vertical launch angle."),
-    ("azimuth_deg", "number", "launch", "deg", "Horizontal launch azimuth."),
+    (
+        "azimuth_deg",
+        "number",
+        "launch",
+        "deg",
+        "Horizontal launch direction (0 = at the target, positive = left).",
+    ),
     ("backspin_rpm", "number", "launch", "rpm", "Backspin magnitude (>= 0 rpm)."),
     (
         "sidespin_rpm",
@@ -47,7 +56,7 @@ _FLIGHT_CONTROLS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         "number",
         "environment",
         "deg",
-        "Direction wind blows toward (0 = tailwind, 180 = headwind).",
+        "Direction wind blows toward (0 = tailwind, 90 = to the left, 180 = headwind).",
     ),
     ("altitude_m", "number", "environment", "m", "Altitude above sea level (ISA)."),
     ("temperature_c", "number", "environment", "C", "Reference air temperature (ISA)."),
@@ -61,9 +70,10 @@ _FLIGHT_OUTPUTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 class BallFlightSimulatorContractInputs(BaseModel):
     """Input model aligned with ``LaunchConditions`` and ISA environment bounds.
 
-    Bounds mirror ``LaunchConditions.from_user_units``,
-    ``EnvironmentalConditions.from_altitude`` (via ``atmosphere`` constants),
-    and ``build_wind_vector`` / ``combine_spins`` with no invented caps.
+    Bounds mirror ``LaunchConditions.from_user_units``, the launch contract of
+    ``BallFlightSimulator``, ``EnvironmentalConditions.from_altitude`` (via
+    ``atmosphere`` constants), and ``build_wind_vector`` / ``combine_spins`` with
+    no invented caps.
     """
 
     ball_speed_ms: float = Field(
@@ -73,11 +83,15 @@ class BallFlightSimulatorContractInputs(BaseModel):
     )
     launch_angle_deg: float = Field(
         default=11.0,
+        ge=-_MAX_LAUNCH_ANGLE_DEG,
+        le=_MAX_LAUNCH_ANGLE_DEG,
         description="Vertical launch angle [degrees].",
     )
     azimuth_deg: float = Field(
         default=0.0,
-        description="Horizontal launch azimuth [degrees].",
+        ge=-_MAX_AZIMUTH_DEG,
+        le=_MAX_AZIMUTH_DEG,
+        description="Horizontal launch direction [degrees]; positive = left.",
     )
     backspin_rpm: float = Field(
         default=2500.0,
