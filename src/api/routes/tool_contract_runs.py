@@ -136,7 +136,8 @@ def _preflight_errors(
     contract: ToolContract, exc: ValidationError
 ) -> list[dict[str, Any]]:
     """Name the contract's own input, or ``""`` for the inputs as a whole."""
-    names = contract.input_schema["properties"]
+    props = contract.input_schema["properties"]
+    names = props if isinstance(props, Mapping) else {}
     return [
         {
             "field": next((p for p in reversed(e["loc"]) if p in names), ""),
