@@ -148,18 +148,21 @@ def test_csv_sink_refuses_to_drop_a_field_unless_opted_in(
     assert len(load_any(out).frames) == 2
 
 
-@pytest.mark.parametrize("name", ["", "L,SHO", "L;SHO", 'L"SHO', "L\nSHO"])
+@pytest.mark.parametrize(
+    "name", ["", "L,SHO", "L;SHO", 'L"SHO', "L\nSHO", "HIP\n", "HIP\r", "HIP\r\n"]
+)
 def test_csv_sink_refuses_marker_names_its_reader_cannot_reopen(
     tmp_path: Path, name: str
 ) -> None:
-    """A name that breaks the header is refused before any file is written."""
+    """A name that breaks the header is refused without overwriting existing files."""
     traj = _sample_trajectory()
     traj.frames[0].markers[name] = Marker(name=name, x=0.5, y=0.2, z=1.0)
     out = tmp_path / "names.csv"
+    out.write_text("KEEP", encoding="utf-8")
 
     with pytest.raises(ValueError, match="marker name"):
         write_any(traj, out)
-    assert not out.exists()
+    assert out.read_text(encoding="utf-8") == "KEEP"
 
 
 def test_csv_sink_keeps_ordinary_marker_names(tmp_path: Path) -> None:
