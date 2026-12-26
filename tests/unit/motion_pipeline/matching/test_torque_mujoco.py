@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
+from src.shared.python.motion_pipeline.contracts import (
+    Axis,
+    JointDef,
+    JointStateFrame,
+    JointTrajectory,
+    SkeletonRig,
+)
 from src.shared.python.motion_pipeline.matching.base import MotionMatchingResult
 from src.shared.python.motion_pipeline.matching.torque_mujoco import (
     MuJoCoTorqueMatchingSolver,
@@ -24,8 +33,11 @@ def test_mujoco_torque_solver_match_returns_result_with_invariants() -> None:
     result = s.match(ref, rig)
     assert isinstance(result, MotionMatchingResult)
     assert result.metadata.get("backend") == "mujoco_torque"
-    assert result.residual_report is not None
-    assert result.residual_report["num_frames"] == ref.num_frames
+    if result.metadata["simulation_ran"]:
+        assert result.residual_report is not None
+        assert result.residual_report["num_frames"] == ref.num_frames
+    else:
+        assert result.residual_report is None
 
 
 def test_mujoco_torque_success_reflects_real_execution() -> None:
@@ -96,8 +108,7 @@ def test_mujoco_torque_refuses_dimension_mismatch(
 
 def test_mujoco_torque_metrics_are_finite_not_hardcoded() -> None:
     """fit_metrics must be computed from real residuals and be finite (#7047)."""
-    import math
-
+    pytest.importorskip("mujoco")
     s = MuJoCoTorqueMatchingSolver()
     ref = make_pendulum_reference_trajectory(num_frames=20)
     rig = make_simple_rig(num_joints=1)
@@ -139,11 +150,6 @@ def test_mujoco_torque_detects_large_error_on_inconsistent_derivatives() -> None
     pytest.importorskip("mujoco")
     import numpy as np
 
-    from src.shared.python.motion_pipeline.contracts import (
-        JointStateFrame,
-        JointTrajectory,
-    )
-
     rig = make_simple_rig(num_joints=1)
     t = np.arange(30, dtype=float) / 100.0
     q_vals = 1.5 * np.sin(2.0 * np.pi * t)
@@ -162,8 +168,10 @@ def test_mujoco_torque_detects_large_error_on_inconsistent_derivatives() -> None
     result = solver.match(ref, rig)
 
     assert result.fit_metrics is not None and result.residual_report is not None
-    assert result.fit_metrics["rmse"] > 0.5
-    assert result.fit_metrics["max_error"] > 1.0
+    assert result.fit_metrics["rmse"] > 0.3
+    assert result.fit_metrics["max_error"] > 0.5
+    assert math.isfinite(result.fit_metrics["max_feedback_torque"])
+    assert result.fit_metrics["max_feedback_torque"] > 0.0
     assert (
         result.tracked_trajectory is not None and result.tracked_trajectory is not ref
     )
@@ -229,7 +237,7 @@ def test_mujoco_torque_metrics_compare_reference_against_simulated_trajectory() 
 def test_mujoco_torque_unavailable_does_not_report_zero_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When MuJoCo cannot run, rmse/max_error must not pretend to be 0 (#17484)."""
+    """Without a rollout there is no tracking error to report (#17484)."""
     import sys
 
     monkeypatch.setitem(sys.modules, "mujoco", None)
@@ -237,8 +245,77 @@ def test_mujoco_torque_unavailable_does_not_report_zero_error(
         make_pendulum_reference_trajectory(num_frames=15), make_simple_rig(num_joints=1)
     )
     assert result.success is False and result.tracked_trajectory is None
+    assert result.residual_report is None
     assert result.fit_metrics is not None
-    assert result.fit_metrics["rmse"] > 0.1 and result.fit_metrics["max_error"] > 0.1
+    assert "rmse" not in result.fit_metrics and "max_error" not in result.fit_metrics
+
+
+def _arm_rig() -> SkeletonRig:
+    """Spine, shoulder, elbow and wrist: nine hinges in one chain."""
+    chain: dict[str, tuple[list[float], list[Axis]]] = {
+        "spine": ([0.0, 0.0, 1.0], ["X", "Y", "Z"]),
+        "shoulder": ([0.0, 0.2, 0.5], ["X", "Y", "Z"]),
+        "elbow": ([0.0, 0.3, 0.0], ["X"]),
+        "wrist": ([0.0, 0.25, -0.1], ["X", "Z"]),
+    }
+    names = list(chain)
+    return SkeletonRig(
+        id="arm",
+        root_joint="spine",
+        joints={
+            name: JointDef(
+                name=name,
+                parent=names[i - 1] if i else None,
+                children=names[i + 1 : i + 2],
+                tpose_offset=chain[name][0],
+                axes=chain[name][1],
+            )
+            for i, name in enumerate(names)
+        },
+    )
+
+
+def _sine_reference(rig: SkeletonRig, frames: int, amplitude: float) -> JointTrajectory:
+    return JointTrajectory(
+        id="sine",
+        skeleton=rig,
+        frames=[
+            JointStateFrame(
+                timestamp=i / 100.0,
+                q=[
+                    amplitude * math.sin(2.0 * math.pi * i / 100.0 + dof)
+                    for dof in range(rig.num_dofs)
+                ],
+                frame_index=i,
+            )
+            for i in range(frames)
+        ],
+    )
+
+
+@pytest.mark.unit
+def test_mujoco_torque_tracks_a_one_second_multi_joint_motion() -> None:
+    """An ordinary swing-length motion must not fail through open-loop drift."""
+    pytest.importorskip("mujoco")
+    rig = _arm_rig()
+    result = MuJoCoTorqueMatchingSolver().match(_sine_reference(rig, 101, 0.5), rig)
+    assert result.success is True, result.message
+    assert result.fit_metrics is not None
+    assert 0.0 < result.fit_metrics["rmse"] < 0.05
+    feedback = result.fit_metrics["max_feedback_torque"]
+    assert 0.0 < feedback < 0.5 * result.fit_metrics["max_torque"]
+
+
+@pytest.mark.unit
+def test_mujoco_torque_refuses_a_rollout_that_mujoco_reset() -> None:
+    """MuJoCo resets a bad state to the rest pose; that is not a tracked motion."""
+    pytest.importorskip("mujoco")
+    rig = make_simple_rig(num_joints=1)
+    result = MuJoCoTorqueMatchingSolver().match(_sine_reference(rig, 30, 1e12), rig)
+    assert result.success is False
+    assert result.tracked_trajectory is None
+    assert "reset" in (result.message or "")
+    assert result.fit_metrics is not None and "rmse" not in result.fit_metrics
 
 
 @pytest.mark.unit
