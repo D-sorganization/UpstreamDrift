@@ -205,6 +205,91 @@ def _star_rig(traj: c.MarkerTrajectory, up: c.UpAxis) -> c.SkeletonRig:
     )
 
 
+def _scale_segments(
+    model: BodyModelSpec,
+    traj: c.MarkerTrajectory,
+    av: list[str],
+) -> (
+    tuple[dict[str, float], dict[str, float], dict[str, list[str]]] | InferredRigResult
+):
+    lens: dict[str, float] = {}
+    sfs: dict[str, float] = {}
+    mode, min_s, max_s = model.scale_policy
+    kids: dict[str, list[str]] = {s[0]: [] for s in model.segments}
+    for seg_id, pid, nom_len, _, pair, _, _ in model.segments:
+        if pid is not None:
+            kids[pid].append(seg_id)
+        if nom_len <= 0.0:
+            continue
+        meas = _med_dist(traj.frames, pair) if pair else None
+        ln = meas if (meas and mode != "fixed") else nom_len
+        sf = ln / nom_len
+        if not (min_s <= sf <= max_s):
+            return _fail(
+                "SCALE_OUT_OF_RANGE",
+                f"{seg_id}={sf:.3f}",
+                av,
+                schema_id=model.schema_id,
+            )
+        lens[seg_id], sfs[seg_id] = ln, sf
+    return lens, sfs, kids
+
+
+def _assemble_rig(
+    model: BodyModelSpec,
+    traj: c.MarkerTrajectory,
+    up: c.UpAxis,
+    lens: dict[str, float],
+    sfs: dict[str, float],
+    kids: dict[str, list[str]],
+) -> c.SkeletonRig:
+    first = traj.frames[0].markers
+    rseg = next(s for s in model.segments if s[1] is None)
+    rm = (
+        rseg[0]
+        if rseg[0] in first
+        else (rseg[4][0] if rseg[4] and rseg[4][0] in first else None)
+    )
+    r0 = [first[rm].x, first[rm].y, first[rm].z] if rm else [0.0, 0.0, 0.0]
+    joints: dict[str, c.JointDef] = {}
+    for seg_id, pid, nom_len, ndir, pair, axes, _ in model.segments:
+        if pid is None:
+            off = list(r0)
+        else:
+            d = np.asarray(ndir, float)
+            nrm = float(np.linalg.norm(d))
+            u = d / nrm if nrm > 0 else np.array([1.0, 0.0, 0.0])
+            off = (u * lens.get(seg_id, nom_len)).tolist()
+        lims = [c.JointLimit(lower=-math.pi, upper=math.pi) for _ in axes]
+        jkw: dict[str, Any] = {
+            "name": seg_id,
+            "parent": pid,
+            "children": kids[seg_id],
+            "tpose_offset": off,
+            "axes": list(axes),
+            "limits": lims,
+            "semantic_label": pair[1] if pair else seg_id,
+        }
+        joints[seg_id] = c.JointDef(**jkw)
+    fc = sum(1 for s in model.segments if s[6] == "free")
+    meta = {
+        "schema_id": model.schema_id,
+        "model_id": model.model_id,
+        "fallback_used": False,
+        "free_root_count": fc,
+        "root_marker": rm,
+        "segment_lengths": lens,
+        "scale_factors": sfs,
+    }
+    return c.SkeletonRig(
+        id=f"{traj.id}-{model.schema_id}",
+        joints=joints,
+        root_joint=rseg[0],
+        up_axis=up,
+        metadata=meta,
+    )
+
+
 def build_inferred_rig(
     observations: c.MarkerTrajectory,
     *,
@@ -231,8 +316,7 @@ def build_inferred_rig(
     if cc is None:
         return _fail("INVALID_COORDINATE_CONTRACT", "Missing units/up_axis", av)
     traj, up = _to_m(observations, cc[0]), cc[1]
-    first = traj.frames[0].markers
-    obs = set(first)
+    obs = set(traj.frames[0].markers)
     if schema_id is not None:
         model = BODY_MODELS.get(schema_id.strip().lower())
     else:
@@ -240,13 +324,14 @@ def build_inferred_rig(
         model = hits[0] if len(hits) == 1 else None
     if model is None:
         if allow_star_fallback:
-            kw: dict[str, Any] = {"rig": _star_rig(traj, up), "model_id": _STAR_ID}
-            kw.update(
-                model_version="0.0.0",
-                fallback_used=True,
-                fallback_reason=_STAR_WHY,
-                available_models=av,
-            )
+            kw: dict[str, Any] = {
+                "rig": _star_rig(traj, up),
+                "model_id": _STAR_ID,
+                "model_version": "0.0.0",
+                "fallback_used": True,
+                "fallback_reason": _STAR_WHY,
+                "available_models": av,
+            }
             return InferredRigResult("ok", **kw)
         return _fail("UNMATCHED_MARKER_SCHEMA", f"No model for {schema_id!r}", av)
 
@@ -266,77 +351,21 @@ def build_inferred_rig(
             "UNMAPPED_EXTRA_MARKERS", f"{ign}", av, schema_id=sid, ignored_markers=ign
         )
 
-    lens: dict[str, float] = {}
-    sfs: dict[str, float] = {}
-    mode, min_s, max_s = model.scale_policy
-    kids: dict[str, list[str]] = {s[0]: [] for s in model.segments}
-    for seg_id, pid, nom_len, _, pair, _, _ in model.segments:
-        if pid is not None:
-            kids[pid].append(seg_id)
-        if nom_len <= 0.0:
-            continue
-        meas = _med_dist(traj.frames, pair) if pair else None
-        ln = meas if (meas and mode != "fixed") else nom_len
-        sf = ln / nom_len
-        if not (min_s <= sf <= max_s):
-            return _fail("SCALE_OUT_OF_RANGE", f"{seg_id}={sf:.3f}", av, schema_id=sid)
-        lens[seg_id], sfs[seg_id] = ln, sf
-
-    rseg = next(s for s in model.segments if s[1] is None)
-    rm = (
-        rseg[0]
-        if rseg[0] in first
-        else (rseg[4][0] if rseg[4] and rseg[4][0] in first else None)
-    )
-    r0 = [first[rm].x, first[rm].y, first[rm].z] if rm else [0.0, 0.0, 0.0]
-    joints: dict[str, c.JointDef] = {}
-    for seg_id, pid, nom_len, ndir, pair, axes, _ in model.segments:
-        if pid is None:
-            off = list(r0)
-        else:
-            d = np.asarray(ndir, float)
-            nrm = float(np.linalg.norm(d))
-            u = d / nrm if nrm > 0 else np.array([1.0, 0.0, 0.0])
-            off = (u * lens.get(seg_id, nom_len)).tolist()
-        lims = [c.JointLimit(lower=-math.pi, upper=math.pi) for _ in axes]
-        jkw: dict[str, Any] = {
-            "name": seg_id,
-            "parent": pid,
-            "children": kids[seg_id],
-            "tpose_offset": off,
-        }
-        jkw.update(
-            axes=list(axes), limits=lims, semantic_label=pair[1] if pair else seg_id
-        )
-        joints[seg_id] = c.JointDef(**jkw)
-
-    fc = sum(1 for s in model.segments if s[6] == "free")
-    meta = {
-        "schema_id": sid,
-        "model_id": model.model_id,
-        "fallback_used": False,
-        "free_root_count": fc,
-    }
-    meta.update(root_marker=rm, segment_lengths=lens, scale_factors=sfs)
-    rig = c.SkeletonRig(
-        id=f"{traj.id}-{sid}",
-        joints=joints,
-        root_joint=rseg[0],
-        up_axis=up,
-        metadata=meta,
-    )
+    scaled = _scale_segments(model, traj, av)
+    if isinstance(scaled, InferredRigResult):
+        return scaled
+    lens, sfs, kids = scaled
+    rig = _assemble_rig(model, traj, up, lens, sfs, kids)
     rkw: dict[str, Any] = {
         "rig": rig,
         "schema_id": sid,
         "model_id": model.model_id,
         "model_version": model.model_version,
+        "available_models": av,
+        "ignored_markers": ign,
+        "segment_lengths": lens,
+        "scale_factors": sfs,
     }
-    rkw.update(
-        available_models=av,
-        ignored_markers=ign,
-        segment_lengths=lens,
-        scale_factors=sfs,
-    )
     return InferredRigResult("ok", **rkw)
 
 
