@@ -19,6 +19,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import re
+import shutil
+import subprocess
 from types import ModuleType
 
 import pytest
@@ -235,3 +237,83 @@ def test_coverage_shard_upload_includes_hidden_files_and_fails_if_missing() -> N
     assert with_cfg.get("if-no-files-found") == "error", (
         "Upload coverage shard must set if-no-files-found: error so missing coverage fails loudly"
     )
+
+
+def test_manual_python_defaults_to_the_engine_matrix() -> None:
+    """Manual dispatch must not force the 3.11 lanes' version onto Drake."""
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    dispatch = doc[True]["workflow_dispatch"]  # YAML 1.1 reads "on" as True.
+    version = dispatch["inputs"]["python_version"]
+    assert version["default"] == "matrix"
+    assert set(version["options"]) == {"matrix", "3.11", "3.12"}
+    job = doc["jobs"]["run-heavy-tests"]
+    steps = job["steps"]
+    resolver = next(step for step in steps if step.get("id") == "engine_python")
+    setup = next(
+        step for step in steps if "actions/setup-python@" in step.get("uses", "")
+    )
+    assert steps.index(resolver) < steps.index(setup)
+    assert resolver["if"] == setup["if"]
+    assert "inputs.engine == 'all' || inputs.engine == matrix.engine" in resolver["if"]
+    assert resolver["env"] == {
+        "ENGINE": "${{ matrix.engine }}",
+        "DEFAULT_VERSION": "${{ matrix.python-version }}",
+        "REQUESTED_VERSION": "${{ inputs.python_version }}",
+    }
+    resolved = "${{ steps.engine_python.outputs.version }}"
+    assert setup["with"]["python-version"] == resolved
+    summary = next(
+        step for step in steps if step["name"] == "Summarize heavy test results"
+    )
+    assert resolved in summary["run"]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="Workflow step needs Bash")
+@pytest.mark.parametrize(
+    ("engine", "requested", "expected"),
+    [
+        ("drake", "", "3.12"),
+        ("drake", "matrix", "3.12"),
+        ("drake", "3.11", None),
+        ("drake", "3.12", "3.12"),
+        ("pinocchio", "matrix", "3.11"),
+        ("mujoco", "", "3.11"),
+        ("jaxsim", "3.11", "3.11"),
+        ("pinocchio", "3.12", "3.12"),
+        ("mujoco", "3.10", None),
+    ],
+)
+def test_heavy_engine_python_selection(
+    tmp_path: Path, engine: str, requested: str, expected: str | None
+) -> None:
+    """Exercise the actual resolver without starting a runner or installing engines."""
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][
+        "run-heavy-tests"
+    ]
+    defaults = {
+        r["engine"]: r["python-version"] for r in job["strategy"]["matrix"]["include"]
+    }
+    resolver = next((s for s in job["steps"] if s.get("id") == "engine_python"), None)
+    assert resolver is not None, "Engine versions must be validated before setup"
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", resolver["run"]],
+        env={
+            "ENGINE": engine,
+            "DEFAULT_VERSION": defaults[engine],
+            "REQUESTED_VERSION": requested,
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if expected is None:
+        assert result.returncode != 0
+        assert not output.exists()
+        assert requested in result.stdout
+        assert engine in result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert output.read_text(encoding="utf-8").strip() == f"version={expected}"
