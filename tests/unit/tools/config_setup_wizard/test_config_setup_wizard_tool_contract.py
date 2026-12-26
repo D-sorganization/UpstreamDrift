@@ -87,10 +87,14 @@ def test_config_setup_wizard_contract_schema_and_headless_import() -> None:
 def test_select_hints_declare_non_empty_enums() -> None:
     contract = config_setup_wizard_contract()
     props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
     for name, hint in contract.ui_hints.fields.items():
         if hint.control == "select":
-            enum_vals = props[name].get("enum")
+            prop = props[name]
+            assert isinstance(prop, dict), name
+            enum_vals = prop.get("enum")
             assert isinstance(enum_vals, list) and len(enum_vals) > 0, name
+    assert contract.ui_hints.fields["gravity"].unit == "m/s^2"
 
 
 def test_invalid_schema_inputs_rejected() -> None:
