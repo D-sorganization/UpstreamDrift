@@ -190,8 +190,17 @@ def scale_skeleton(
         Scaled SkeletonRig with adjusted segment lengths
 
     Raises:
+        TypeError: If rig or calibration_markers has an unsupported type
         ValueError: If insufficient markers for scaling
     """
+    if not isinstance(rig, SkeletonRig):
+        raise TypeError(f"rig must be a SkeletonRig, got {type(rig).__name__}")
+    if not isinstance(calibration_markers, (MarkerFrame, MarkerTrajectory)):
+        raise TypeError(
+            "calibration_markers must be a MarkerFrame or MarkerTrajectory, "
+            f"got {type(calibration_markers).__name__}"
+        )
+
     # Get marker data
     if isinstance(calibration_markers, MarkerTrajectory):
         # Use first frame for calibration
@@ -204,8 +213,16 @@ def scale_skeleton(
     # Build marker map
     if marker_to_segment is None:
         marker_to_segment = {}
+    elif not isinstance(marker_to_segment, dict):
+        raise TypeError(
+            f"marker_to_segment must be a dict, got {type(marker_to_segment).__name__}"
+        )
     if segment_pairs is None:
         segment_pairs = []
+    elif not isinstance(segment_pairs, list):
+        raise TypeError(
+            f"segment_pairs must be a list, got {type(segment_pairs).__name__}"
+        )
 
     marker_map = MarkerMap(
         marker_to_segment=marker_to_segment,
@@ -244,9 +261,9 @@ def scale_skeleton(
     valid_scales = [s for s in scale_factors.values() if s > 0]
     global_scale = float(np.mean(valid_scales)) if valid_scales else 1.0
 
-    # DbC postcondition: all scale factors should be positive and reasonable
-    if global_scale <= 0:
-        raise ValueError("Computed scale factor is non-positive")
+    # DbC postcondition: all scale factors should be positive and finite
+    if not math.isfinite(global_scale) or global_scale <= 0:
+        raise ValueError("Computed scale factor must be finite and positive")
     if global_scale < 0.5 or global_scale > 2.0:
         logger.warning(f"Unusual scale factor: {global_scale:.2f}")
 

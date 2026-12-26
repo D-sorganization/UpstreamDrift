@@ -36,6 +36,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import (
+    JointTrajectory,
     KeypointSequence,
     MarkerTrajectory,
     MotionMatchingResult,
@@ -306,7 +307,12 @@ class MotionPipeline:
     # -------------------------------------------------------------------------
 
     def _run_adapter(
-        self, source: Path | KeypointSequence | MarkerTrajectory
+        self,
+        source: Path
+        | KeypointSequence
+        | MarkerTrajectory
+        | JointTrajectory
+        | MotionTrajectory,
     ) -> StageResult:
         """
         Run adapter stage: convert source to canonical format.
@@ -316,7 +322,10 @@ class MotionPipeline:
         from .sources.base import UnsupportedFormatError
         from .sources.loader import load_source
 
-        if isinstance(source, (KeypointSequence, MarkerTrajectory)):
+        if isinstance(
+            source,
+            (KeypointSequence, MarkerTrajectory, JointTrajectory, MotionTrajectory),
+        ):
             # Already in canonical format
             return StageResult(
                 success=True,
@@ -399,19 +408,58 @@ class MotionPipeline:
         """
         Run scaling stage: scale skeleton to subject.
 
-        Uses marker map from config to scale the skeleton.
+        Uses marker map from config to scale the skeleton. Joint-space
+        payloads (BVH, OpenSim STO/MOT) already carry a native skeleton and
+        have no calibration markers unless ``marker_reference`` is attached.
         """
-        from .scaling import scale_skeleton
+        from .scaling import keypoints_to_marker_trajectory, scale_skeleton
 
         try:
-            scaled_skeleton = scale_skeleton(skeleton, data, **self.config.scaling)
+            if isinstance(data, MotionTrajectory) and data.marker_reference is not None:
+                marker_ref = data.marker_reference
+                scaled_skeleton = scale_skeleton(
+                    skeleton, marker_ref, **self.config.scaling
+                )
+                scaled_traj = data.trajectory.model_copy(
+                    update={"skeleton": scaled_skeleton}
+                )
+                scaled_data = data.model_copy(
+                    update={"skeleton": scaled_skeleton, "trajectory": scaled_traj}
+                )
+                return StageResult(
+                    success=True,
+                    data=(scaled_data, scaled_skeleton),
+                    metadata={
+                        "scale_factor": getattr(scaled_skeleton, "scale", 1.0),
+                        "markers_used": len(getattr(marker_ref, "marker_names", [])),
+                    },
+                )
+            if isinstance(data, (JointTrajectory, MotionTrajectory)):
+                return StageResult(
+                    success=True,
+                    data=(data, skeleton),
+                    metadata={
+                        "scale_factor": getattr(skeleton, "scale", 1.0),
+                        "markers_used": 0,
+                        "skipped": True,
+                    },
+                )
+
+            scaling_data = (
+                keypoints_to_marker_trajectory(data)
+                if isinstance(data, KeypointSequence)
+                else data
+            )
+            scaled_skeleton = scale_skeleton(
+                skeleton, scaling_data, **self.config.scaling
+            )
 
             return StageResult(
                 success=True,
-                data=(data, scaled_skeleton),
+                data=(scaling_data, scaled_skeleton),
                 metadata={
                     "scale_factor": getattr(scaled_skeleton, "scale", 1.0),
-                    "markers_used": len(getattr(data, "marker_names", [])),
+                    "markers_used": len(getattr(scaling_data, "marker_names", [])),
                 },
             )
 
@@ -425,9 +473,9 @@ class MotionPipeline:
         """
         Run IK stage: compute joint angles from markers/keypoints.
 
-        Uses the ``make_ik_solver`` factory rather than a per-backend
-        ``run_ik`` function (the latter was removed in #4566 but the
-        orchestrator was not updated; tracked under #5911 follow-ups).
+        Joint-space payloads (``JointTrajectory`` / ``MotionTrajectory``) pass
+        their existing joint trajectory through directly. Marker/keypoint
+        payloads run through ``make_ik_solver``.
         """
         backend = self.config.ik_backend
         if backend not in {"mujoco", "drake", "pinocchio", "opensim", "geometric"}:
@@ -439,14 +487,35 @@ class MotionPipeline:
                 error_kind="invalid_input",
             )
 
+        if isinstance(data, (JointTrajectory, MotionTrajectory)):
+            joint_traj = data.trajectory if isinstance(data, MotionTrajectory) else data
+            num_frames = len(joint_traj.frames)
+            num_dofs = len(joint_traj.frames[0].q) if joint_traj.frames else 0
+            return StageResult(
+                success=True,
+                data=joint_traj,
+                metadata={
+                    "backend": "passthrough",
+                    "skipped": True,
+                    "num_frames": num_frames,
+                    "num_dofs": num_dofs,
+                },
+            )
+
         try:
             from .ik.base import MarkerWeights, make_ik_solver
+            from .scaling import keypoints_to_marker_trajectory
 
+            ik_input = (
+                keypoints_to_marker_trajectory(data)
+                if isinstance(data, KeypointSequence)
+                else data
+            )
             solver = make_ik_solver(backend)
             weights = MarkerWeights(
                 marker_weights=dict(self.config.cost_weights),
             )
-            trajectory = solver.solve(data, skeleton, weights=weights)
+            trajectory = solver.solve(ik_input, skeleton, weights=weights)
 
             num_frames = len(trajectory.frames) if trajectory else 0
             num_dofs = (
@@ -586,7 +655,12 @@ class MotionPipeline:
     # -------------------------------------------------------------------------
 
     def run(
-        self, source: Path | KeypointSequence | MarkerTrajectory
+        self,
+        source: Path
+        | KeypointSequence
+        | MarkerTrajectory
+        | JointTrajectory
+        | MotionTrajectory,
     ) -> MotionMatchingResult:
         """
         Run the full pipeline.
@@ -631,11 +705,7 @@ class MotionPipeline:
         data = preprocess_result.data
 
         # Stage 3: Scaling (requires skeleton)
-        # Use an explicit sentinel so adapter-provided skeletons do not trigger
-        # the default loader/error path before getattr can return.
-        skeleton = getattr(data, "skeleton", None)
-        if skeleton is None:
-            skeleton = self._get_default_skeleton()
+        skeleton = self._resolve_skeleton(data)
 
         scaling_result = self._run_scaling(data, skeleton)
         if not scaling_result.success:
@@ -704,6 +774,27 @@ class MotionPipeline:
         if result.error_kind == "invalid_input":
             raise InvalidInputError(message)
         raise RuntimeError(message)
+
+    def _resolve_skeleton(self, data: Any) -> SkeletonRig:
+        """Resolve the skeleton rig for ``data`` without triggering unnecessary fallbacks."""
+        skeleton = getattr(data, "skeleton", None)
+        if skeleton is not None:
+            return skeleton
+
+        has_custom_default = (
+            "_get_default_skeleton" in self.__dict__
+            or type(self)._get_default_skeleton
+            is not MotionPipeline._get_default_skeleton
+        )
+        if has_custom_default:
+            return self._get_default_skeleton()
+
+        if isinstance(data, (MarkerTrajectory, KeypointSequence)):
+            from .scaling import build_default_skeleton
+
+            return build_default_skeleton(data)
+
+        return self._get_default_skeleton()
 
     def _get_default_skeleton(self) -> SkeletonRig:
         """Get default skeleton for pipeline."""
