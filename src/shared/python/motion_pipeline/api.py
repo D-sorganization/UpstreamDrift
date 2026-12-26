@@ -38,6 +38,13 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 
+_SOURCE_FORMAT_DESCRIPTION = (
+    "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
+    "hrnet_json, mediapipe_json, mvnx, opencap_session, openpose_json, "
+    "opensim_sto_mot, qtm_tsv, rw3, trc, auto, passthrough)"
+)
+
+
 class PipelineRequest(BaseModel):
     """
     Pydantic-validated request model for motion pipeline API.
@@ -48,11 +55,7 @@ class PipelineRequest(BaseModel):
     # Adapter configuration
     source_format: str = Field(
         ...,
-        description=(
-            "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
-            "hrnet_json, mediapipe_json, opencap_session, openpose_json, "
-            "opensim_sto_mot, trc, auto, passthrough)"
-        ),
+        description=_SOURCE_FORMAT_DESCRIPTION,
     )
     adapter_options: dict[str, Any] = Field(
         default_factory=dict, description="Format-specific adapter options"
@@ -165,7 +168,7 @@ def _validate_source_format(source_format: str) -> None:
     accepted. Any other value must name a registered adapter, otherwise a
     400 is raised rather than silently auto-detecting (issue #6930).
     """
-    from .sources import registered_adapters
+    from .sources.registry import registered_adapters
 
     if source_format.lower() in ("auto", "passthrough"):
         return
@@ -179,12 +182,6 @@ def _validate_source_format(source_format: str) -> None:
             ),
         )
 
-
-_SOURCE_FORMAT_DESCRIPTION = (
-    "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
-    "hrnet_json, mediapipe_json, opencap_session, openpose_json, "
-    "opensim_sto_mot, rw3, trc, auto, passthrough)"
-)
 
 _RUN_DESCRIPTION = """
 Process motion capture data through the full pipeline:

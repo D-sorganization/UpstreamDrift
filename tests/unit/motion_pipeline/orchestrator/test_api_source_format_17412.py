@@ -49,7 +49,13 @@ def test_run_endpoint_returns_422_for_rw3_upload(source_format: str) -> None:
     client = TestClient(api_mod.create_app())
     resp = client.post(
         "/api/v1/motion-pipeline/run",
-        files={"file": ("sample.rw3", b"SYNTHETIC_RW3_PLACEHOLDER", "application/octet-stream")},
+        files={
+            "file": (
+                "sample.rw3",
+                b"SYNTHETIC_RW3_PLACEHOLDER",
+                "application/octet-stream",
+            )
+        },
         data={"source_format": source_format},
     )
     assert resp.status_code == 422, f"body={resp.text}"
@@ -61,7 +67,13 @@ def test_run_config_endpoint_returns_422_for_rw3_upload(source_format: str) -> N
     client = TestClient(api_mod.create_app())
     resp = client.post(
         "/api/v1/motion-pipeline/run-config",
-        files={"file": ("sample.rw3", b"SYNTHETIC_RW3_PLACEHOLDER", "application/octet-stream")},
+        files={
+            "file": (
+                "sample.rw3",
+                b"SYNTHETIC_RW3_PLACEHOLDER",
+                "application/octet-stream",
+            )
+        },
         data={"config": json.dumps({"source_format": source_format})},
     )
     assert resp.status_code == 422, f"body={resp.text}"

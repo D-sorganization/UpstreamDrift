@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "055b2661846a5be36cbad6f8e3362140d96daecd74ea02042f2666a6c0bbe9ca",
+      "fingerprint": "d80b8efdd370505a1922fdf912cb26244e494d6fba8e1f81179861bb7b7b9310",
       "inputs": {
-        "docs/agent_context/contracts/pipeline-api.md": "e089d761374af880f13327f13e2d5d0ccd7d925adafba2caf023e083461edbea",
-        "src/shared/python/motion_pipeline/api.py": "d35618847e7824cdcd7d16b521c4c1ca1a82506a7c581e1618265399ab79edfb",
+        "docs/agent_context/contracts/pipeline-api.md": "c77b60c037de56a0eed0b9878c3034d131261fe70b8a782df2e59deb37e72818",
+        "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
         "src/shared/python/motion_pipeline/contracts.py": "66aec02408cb104caecc0a25076f314c465e592adcba573d0eb356907163657a",
-        "src/shared/python/motion_pipeline/orchestrator.py": "4565e37ffd502cd75a89fc9cbc8a50f707688b8baf1afeab0a9d139b0b872f38",
+        "src/shared/python/motion_pipeline/orchestrator.py": "9dcfd4aba3b277914d40c6889e8273c5a5120b3e40946810b86e67289771e033",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #17412 API changes: _validate_source_format imports motion_pipeline.sources so built-in adapters (including c3d and rw3) register on cold import; _SOURCE_FORMAT_DESCRIPTION lists rw3; _raise_http_for_pipeline_error maps UnverifiedRW3SchemaError to HTTP 422 before ValueError -> 400 and RuntimeError -> 500. Verified with test_api_source_format_17412.py, test_api.py, and test_lod.py."
+      "rationale": "Reviewed #17412 end-to-end RW3 HTTP 422 propagation: orchestrator._run_adapter preserves UnverifiedRW3SchemaError via StageResult(error_kind='unverified_schema') and _raise_stage_failure re-raises UnverifiedRW3SchemaError so api._raise_http_for_pipeline_error returns HTTP 422 on both /run and /run-config (for both source_format=rw3 and auto), keeping ValueError->400 and RuntimeError->500; api._SOURCE_FORMAT_DESCRIPTION is unified with PipelineRequest.source_format and lists all 15 registered formats including mvnx, qtm_tsv, and rw3. Verified with test_api_source_format_17412.py, test_api.py, and test_lod.py (78/78 passed)."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",

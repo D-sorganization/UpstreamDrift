@@ -112,8 +112,9 @@ class StageResult:
     """Result of a pipeline stage.
 
     ``error_kind`` classifies a failure as ``"invalid_input"`` (a caller
-    contract violation -> HTTP 4xx) or ``"internal"`` (a server-side fault
-    -> HTTP 5xx); see issue #6932.
+    contract violation -> HTTP 400), ``"unverified_schema"`` (fail-closed
+    unverified input schema such as ``.rw3`` -> HTTP 422), or ``"internal"``
+    (a server-side fault -> HTTP 5xx); see issue #6932 and #17412.
     """
 
     success: bool
@@ -315,6 +316,7 @@ class MotionPipeline:
         """
         from .sources.base import UnsupportedFormatError
         from .sources.loader import load_source
+        from .sources.rw3_adapter import UnverifiedRW3SchemaError
 
         if isinstance(source, (KeypointSequence, MarkerTrajectory)):
             # Already in canonical format
@@ -347,6 +349,16 @@ class MotionPipeline:
                     "adapter": self.config.adapter.format,
                     "source_path": str(source),
                 },
+            )
+        except UnverifiedRW3SchemaError as e:
+            # Preserve fail-closed schema refusal so the API maps it to 422
+            # instead of flattening it into InvalidInputError (400) (#17412).
+            return StageResult(
+                success=False,
+                data=None,
+                metadata={},
+                error=f"Adapter failed: {e}",
+                error_kind="unverified_schema",
             )
         except (ValueError, FileNotFoundError, UnsupportedFormatError) as e:
             # Caller-supplied contract violations: bad format hint,
@@ -701,6 +713,10 @@ class MotionPipeline:
         for internal faults (issue #6932). Always raises.
         """
         message = f"{stage_label} failed: {result.error}"
+        if result.error_kind == "unverified_schema":
+            from .sources.rw3_adapter import UnverifiedRW3SchemaError
+
+            raise UnverifiedRW3SchemaError(message)
         if result.error_kind == "invalid_input":
             raise InvalidInputError(message)
         raise RuntimeError(message)

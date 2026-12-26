@@ -20,11 +20,12 @@ experimental backend declarations are not proof of supported execution.
 
 The request creates pipeline configuration and runs the ordered stages.
 `InvalidInputError` identifies caller contract violations; internal stage faults
-must remain distinguishable from HTTP client errors. `UnverifiedRW3SchemaError`
-maps to HTTP `422` (distinct from generic `ValueError -> 400` and
-`RuntimeError -> 500`), and `_validate_source_format` imports
-`motion_pipeline.sources` so built-in adapters including `c3d` and `rw3` are
-registered even on a cold import of `api.py`. Strict hook failures use
+must remain distinguishable from HTTP client errors. `UnverifiedRW3SchemaError` is preserved through `StageResult(error_kind="unverified_schema")`
+and `_raise_stage_failure`, and `_raise_http_for_pipeline_error` maps it to HTTP `422`
+on both `/run` and `/run-config` (distinct from generic `ValueError -> 400` and
+`RuntimeError -> 500`). `_SOURCE_FORMAT_DESCRIPTION` is shared by `PipelineRequest`
+and `run_pipeline` and lists all registered source formats (including `mvnx`,
+`qtm_tsv`, and `rw3`). Strict hook failures use
 `HookExecutionError`. Inspect the API response mapping when changing stage
 failure classification; do not flatten failures into successful empty results.
 
