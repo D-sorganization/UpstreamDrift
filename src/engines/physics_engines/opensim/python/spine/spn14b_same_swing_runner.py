@@ -359,6 +359,7 @@ def _receipts_qualified(
         if (
             not isinstance(found.model_sha256, str)
             or _SHA_RE.fullmatch(found.model_sha256) is None
+            or found.model_sha256 == _EMPTY
         ):
             return False
     return True

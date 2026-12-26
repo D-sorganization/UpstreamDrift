@@ -268,6 +268,13 @@ def test_agreeing_string_trial_identifiers_still_agree_after_stripping() -> None
         raise AssertionError(f"tour trial was not made opaque: {record.trial_tag!r}")
 
 
+@pytest.mark.parametrize("label", ["swing.rw3", "SWING.RW3", "swing.c3d"])
+def test_marker_label_naming_a_raw_capture_file_is_refused(label: str) -> None:
+    """An RW3 file name is a source-path leak exactly like a C3D one (#17412)."""
+    with pytest.raises(mod.MarkerSchemaError, match="forbidden PII/path token"):
+        mod._clean_marker(label)
+
+
 def test_privacy_test_modules_carry_no_bare_asserts() -> None:
     """#16989 item 9 residual: bare asserts vanish under ``python -O``.
 

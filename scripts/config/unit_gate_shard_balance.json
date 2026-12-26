@@ -3,8 +3,8 @@
   "commit": "288dfdd6fd861926a0b7250d7c50911bee80732c",
   "jobs": [145067007757, 145067007785, 145067007711],
   "workers": 4,
-  "shard_count": 3,
-  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. The gate packs these files longest-first across shard_count legs. workers is the xdist width of that run; these sums are not wall-clock.",
+  "shard_count": 6,
+  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited 3-shard merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. The gate packs these per-file sums longest-first across shard_count (6) legs. workers is the xdist width of that run; these sums are not wall-clock.",
   "files": {
     "src/engines/lower_body_model/tests/test_simulator.py": 0.01,
     "src/shared/python/chat/tests/test_attachment_upload_rejection.py": 0.02,

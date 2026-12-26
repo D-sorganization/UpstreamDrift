@@ -23,6 +23,7 @@ repository, so it is edited here (see
 
 from __future__ import annotations
 
+import sys
 import weakref
 from typing import Any, Iterator
 
@@ -49,6 +50,17 @@ _LIVE_MPL_CANVASES: weakref.WeakSet[MplCanvas] = weakref.WeakSet()
 def iter_live_mpl_canvases() -> Iterator[MplCanvas]:
     """Yield live :class:`MplCanvas` instances without a full-GC scan."""
     return iter(tuple(_LIVE_MPL_CANVASES))
+
+
+def _is_cpp_deleted(canvas: Any) -> bool:
+    """Return whether Qt has destroyed ``canvas``'s C++ object."""
+    fn = getattr(sys.modules.get("matplotlib.backends.qt_compat"), "_isdeleted", None)
+    if not callable(fn):
+        return False
+    try:
+        return bool(fn(canvas))
+    except (RuntimeError, TypeError, ReferenceError):
+        return True
 
 
 class MplCanvas(FigureCanvasQTAgg):
@@ -105,6 +117,35 @@ class MplCanvas(FigureCanvasQTAgg):
         """Add a subplot to the figure and return the new axes."""
         return self.fig.add_subplot(*args, **kwargs)
 
+    def _is_inactive(self) -> bool:
+        if getattr(self, "_canvas_closed", False) or _is_cpp_deleted(self):
+            self._draw_pending = False
+            return True
+        return False
+
+    def draw_idle(self) -> None:
+        """Schedule an idle redraw unless closed or deleted."""
+        if not self._is_inactive():
+            super().draw_idle()
+
+    def draw(self) -> None:
+        """Render unless closed or deleted before/during drawing."""
+        if self._is_inactive():
+            return
+        try:
+            super().draw()
+        except RuntimeError as exc:
+            if _is_cpp_deleted(self) or "deleted" in str(exc):
+                self._draw_pending = self._is_drawing = False
+                return
+            raise
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Defuse queued idle draws before Qt closes the widget."""
+        self.close_canvas()
+        if not _is_cpp_deleted(self):
+            super().closeEvent(event)
+
     def clear_axes(self) -> None:
         """Clear every axes from the figure and repaint.
 
@@ -112,6 +153,8 @@ class MplCanvas(FigureCanvasQTAgg):
         the pre-consolidation behaviour of the engine-local canvas, whose
         callers replot immediately after clearing.
         """
+        if self._is_inactive():
+            return
         self.fig.clear()
         self.draw()
 

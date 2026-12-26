@@ -4,7 +4,7 @@
  * the contract to fetch.
  */
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type AriaAttributes, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { ApiHttpError, describeApiError } from "@/api/fetch";
 import {
@@ -14,9 +14,13 @@ import {
   type ToolField,
   type ViewerKind,
 } from "@/api/toolContract";
+import { collectInputs } from "@/api/toolInputs";
+import { inputErrors, type ToolRun } from "@/api/toolRuns";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { Button, Input, Select } from "@/components/ui";
 import { NotFoundPage } from "./NotFound";
+import { ToolResult } from "./ToolResult";
+import { useToolRun } from "./useToolRun";
 import { usePageTitle } from "@/utils/usePageTitle";
 
 const VIEWER_LABELS: Record<ViewerKind, string> = {
@@ -26,6 +30,7 @@ const VIEWER_LABELS: Record<ViewerKind, string> = {
   download: "Download",
 };
 const PANEL = "min-w-0 rounded-md border border-token-border bg-surface p-4";
+const ERROR_TEXT = "text-[color:var(--sidekick-color-error)]";
 
 function labelText({ label, unit, required }: ToolField): string {
   return `${label}${unit ? ` (${unit})` : ""}${required ? " (required)" : ""}`;
@@ -34,10 +39,10 @@ function labelText({ label, unit, required }: ToolField): string {
 interface ControlProps {
   field: ToolField;
   id: string;
-  describedBy?: string;
+  aria: Pick<AriaAttributes, "aria-describedby" | "aria-invalid">;
 }
 
-function SliderControl({ field, id, describedBy }: ControlProps) {
+function SliderControl({ field, id, aria }: ControlProps) {
   const [value, setValue] = useState(Number(field.defaultValue ?? field.minimum));
   return (
     <div className="flex items-center gap-3">
@@ -45,7 +50,7 @@ function SliderControl({ field, id, describedBy }: ControlProps) {
         type="range"
         id={id}
         name={field.name}
-        aria-describedby={describedBy}
+        {...aria}
         min={field.minimum}
         max={field.maximum}
         step={field.integer ? 1 : "any"}
@@ -60,13 +65,13 @@ function SliderControl({ field, id, describedBy }: ControlProps) {
   );
 }
 
-function FieldControl({ field, id, describedBy }: ControlProps) {
+function FieldControl({ field, id, aria }: ControlProps) {
   const { control, name, required, defaultValue } = field;
-  const common = { id, name, required, "aria-describedby": describedBy, className: "w-full" };
+  const common = { id, name, required, ...aria, className: "w-full" };
   const initial = defaultValue === undefined ? undefined : String(defaultValue);
   const bounded = field.minimum !== undefined && field.maximum !== undefined;
   if (control === "slider" && bounded) {
-    return <SliderControl field={field} id={id} describedBy={describedBy} />;
+    return <SliderControl field={field} id={id} aria={aria} />;
   }
   switch (control) {
     case "select":
@@ -103,15 +108,18 @@ function FieldControl({ field, id, describedBy }: ControlProps) {
   }
 }
 
-function FieldRow({ field }: { field: ToolField }) {
+function FieldRow({ field, error }: { field: ToolField; error?: string }) {
   const id = useId();
-  const helpId = field.help ? `${id}-help` : undefined;
+  const helpId = field.help && `${id}-help`;
+  const errorId = error && `${id}-error`;
+  const aria = {
+    "aria-describedby": [helpId, errorId].filter(Boolean).join(" ") || undefined,
+    "aria-invalid": error ? true : undefined,
+  };
   const label = labelText(field);
-  const help = field.help && (
-    <p id={helpId} className="mt-1 text-xs text-token-muted">
-      {field.help}
-    </p>
-  );
+  const note = (noteId?: string, content?: string, color = "text-token-muted") =>
+    content && <p id={noteId} className={`mt-1 break-words text-xs ${color}`}>{content}</p>;
+  const help = <>{note(helpId, field.help)}{note(errorId, error, ERROR_TEXT)}</>;
   if (field.control === "vector3") {
     const start = Array.isArray(field.defaultValue) ? field.defaultValue : [];
     return (
@@ -126,6 +134,8 @@ function FieldRow({ field }: { field: ToolField }) {
                 step="any"
                 name={`${field.name}.${index}`}
                 required={field.required}
+                {...aria}
+                aria-describedby={errorId}
                 defaultValue={start[index]}
                 className="w-full min-w-0"
               />
@@ -143,7 +153,7 @@ function FieldRow({ field }: { field: ToolField }) {
           <input
             type="checkbox"
             name={field.name}
-            aria-describedby={helpId}
+            {...aria}
             defaultChecked={field.defaultValue === true}
             className="h-4 w-4 accent-primary"
           />
@@ -158,7 +168,7 @@ function FieldRow({ field }: { field: ToolField }) {
       <label htmlFor={id} className="mb-1 block text-sm">
         {label}
       </label>
-      <FieldControl field={field} id={id} describedBy={helpId} />
+      <FieldControl field={field} id={id} aria={aria} />
       {help}
     </div>
   );
@@ -177,29 +187,67 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
+function runProblem(run: ToolRun | null, error: unknown, fieldNames: string[]): string {
+  if (run?.status === "failed") return `Run failed: ${run.error}`;
+  if (!error) return "";
+  const elsewhere = inputErrors(error)?.filter(({ field }) => !fieldNames.includes(field));
+  if (elsewhere) return elsewhere.map(({ field, message }) => (field ? `${field}: ${message}` : message)).join("; ");
+  const reason = describeApiError(error, "Tool run", "The tool could not be run.");
+  return error instanceof ApiHttpError && error.status === 409 ? `This tool cannot be run from here yet: ${reason}` : reason;
+}
+
 function ContractView({ contract }: { contract: ToolContract }) {
   usePageTitle(contract.title);
   const resultsId = useId();
+  const formId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  const { run, error, active, start, cancel } = useToolRun(contract.tool_id);
+  const sections = toolSections(contract);
+  const names = sections.flatMap(({ fields }) => fields.map(({ name }) => name));
+  const problem = runProblem(run, error, names);
+  const errorAt = (name: string) =>
+    inputErrors(error)?.filter(({ field }) => field === name).map(({ message }) => message).join("; ");
+  const results = run?.status === "completed" && new Map(Object.entries(run.results ?? {}));
+
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
+  }, [error]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void start(collectInputs(contract, event.currentTarget));
+  };
   return (
     <>
       <h1 className="text-xl font-semibold">{contract.title}</h1>
       <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
-        <form aria-label="Inputs" onSubmit={(event) => event.preventDefault()} className="min-w-0 space-y-4">
-          {toolSections(contract).map(({ title, fields }, index) => (
+        <form ref={form} id={formId} aria-label="Inputs" onSubmit={submit} className="min-w-0 space-y-4">
+          {sections.map(({ title, fields }, index) => (
             <section key={index} className={PANEL}>
               <h2 className="mb-3 text-base font-semibold">{title}</h2>
               <div className="space-y-4">
                 {fields.map((field) => (
-                  <FieldRow key={field.name} field={field} />
+                  <FieldRow key={field.name} field={field} error={errorAt(field.name)} />
                 ))}
               </div>
             </section>
           ))}
         </form>
-        <section className={PANEL}>
+        <section aria-labelledby={resultsId} className={`${PANEL} lg:sticky lg:top-0`}>
           <h2 id={resultsId} className="mb-3 text-base font-semibold">
             Results
           </h2>
+          <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+            <Button type="submit" form={formId} disabled={active}>Run</Button>
+            {active && run && (
+              <>
+                <Button variant="secondary" onClick={() => void cancel()}>Cancel</Button>
+                <progress aria-label="Run Progress" max={100} value={run.progress_percent} className="min-w-0 flex-1" />
+              </>
+            )}
+            <p role="status">{run ? `Run ${run.status}` : active && "Starting run…"}</p>
+            {problem && <p role="alert" className={`w-full break-words ${ERROR_TEXT}`}>{problem}</p>}
+          </div>
           <ul aria-labelledby={resultsId} className="space-y-2">
             {contract.results.map((result) => (
               <li key={result.kind} className="rounded-md border border-token-border p-3 text-sm">
@@ -207,6 +255,7 @@ function ContractView({ contract }: { contract: ToolContract }) {
                 <p className="text-token-muted">
                   {VIEWER_LABELS[result.viewer]} · {result.media_type}
                 </p>
+                {results && <ToolResult toolId={contract.tool_id} hint={result} value={results.get(result.kind)} />}
               </li>
             ))}
           </ul>

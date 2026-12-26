@@ -13,19 +13,33 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
+import numpy as np
 import pytest
 
+from src.engines.physics_engines.opensim.python.spine.assets import (
+    SpineAssetReceipt,
+    SpineAssetStatus,
+)
 from src.engines.physics_engines.opensim.python.spine.cross_model_comparison import (
+    ArmPair,
     ComparisonArm,
+    CrossModelReport,
 )
 from src.engines.physics_engines.opensim.python.spine.cross_model_table import (
     ComparisonTable,
+    ComparisonTableContractError,
     ComparisonTableIntegrityError,
     build_comparison_table,
     render_markdown,
     verify_comparison_table,
     write_table_csv,
+)
+from src.engines.physics_engines.opensim.python.spine.spn14b_same_swing_runner import (
+    REQUIRED_ASSET_IDS,
+    SameSwingArmTrace,
+    validate_same_swing_arm_cohort,
 )
 from src.engines.physics_engines.opensim.python.spine.spn14b_senteler_regime import (
     SentelerRegimeIntegrityError,
@@ -133,3 +147,116 @@ def test_comparison_arm_rejects_wrong_types() -> None:
         ComparisonArm("a", "model-a", True, unavailable_reason=123)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="receipt_path"):
         ComparisonArm("a", "model-a", True, receipt_path="receipt.json")  # type: ignore[arg-type]
+
+
+def _unit_peak_table() -> tuple[ComparisonTable, CrossModelReport]:
+    pair = ArmPair(
+        baseline="a",
+        variant="b",
+        differing_factors=("passive_stiffness",),
+        attribution="passive_stiffness",
+        deltas=(_delta(baseline_peak=1.0, variant_peak=1.0, delta=0.0, ratio=1.0),),
+        unmatched=(),
+    )
+    report = _pair_report(pair)
+    return build_comparison_table(report), report
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value"),
+    [
+        ("baseline_peak", True),
+        ("variant_peak", True),
+        ("delta", False),
+        ("ratio", True),
+        ("baseline_peak", np.bool_(True)),
+        ("delta", np.bool_(False)),
+        ("ratio", np.bool_(True)),
+    ],
+)
+def test_table_verify_refuses_bool_and_numpy_bool_row_numbers(
+    field: str, forged_value: Any
+) -> None:
+    table, report = _unit_peak_table()
+    verify_comparison_table(table, report)
+    forged_row = replace(table.rows[0], **{field: cast(Any, forged_value)})
+    with pytest.raises(ComparisonTableIntegrityError, match=field):
+        verify_comparison_table(replace(table, rows=(forged_row,)), report)
+
+
+def test_table_verify_refuses_non_bool_is_acceptance_and_malformed_rows() -> None:
+    table, report = _unit_peak_table()
+    for bad_flag in (0, 0.0, np.bool_(False)):
+        with pytest.raises(ComparisonTableIntegrityError, match="scientific status"):
+            verify_comparison_table(
+                replace(table, is_acceptance=cast(Any, bad_flag)), report
+            )
+    bad_str_row = replace(table.rows[0], baseline_peak=cast(Any, "1.0"))
+    with pytest.raises(ComparisonTableIntegrityError, match="baseline_peak"):
+        verify_comparison_table(replace(table, rows=(bad_str_row,)), report)
+    with pytest.raises(ComparisonTableIntegrityError, match="row 0"):
+        verify_comparison_table(replace(table, rows=cast(Any, ("not-a-row",))), report)
+    with pytest.raises(ComparisonTableIntegrityError, match="rows"):
+        verify_comparison_table(
+            replace(table, rows=cast(Any, list(table.rows))), report
+        )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"baseline_peak": np.bool_(True)},
+        {"variant_peak": np.bool_(True)},
+        {"delta": np.bool_(False)},
+        {"ratio": np.bool_(True)},
+    ],
+)
+def test_build_table_refuses_numpy_bool_peaks_and_ratio(
+    overrides: dict[str, Any],
+) -> None:
+    fields: dict[str, Any] = {
+        "baseline_peak": 1.0,
+        "variant_peak": 1.0,
+        "delta": 0.0,
+        "ratio": 1.0,
+        **overrides,
+    }
+    pair = ArmPair(
+        baseline="a",
+        variant="b",
+        differing_factors=("passive_stiffness",),
+        attribution="passive_stiffness",
+        deltas=(_delta(**fields),),
+        unmatched=(),
+    )
+    with pytest.raises(ComparisonTableContractError, match="real number"):
+        build_comparison_table(_pair_report(pair))
+
+
+def test_same_swing_cohort_refuses_empty_file_asset_sha256() -> None:
+    empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    receipts = {
+        asset_id: SpineAssetReceipt(
+            asset_id=asset_id,
+            status=SpineAssetStatus.QUALIFIED,
+            model_basename=f"{asset_id}.osim",
+            model_sha256=empty_sha,
+            resources=(),
+            licence_id="simtk-mit-use-agreement-unverified",
+            message="qualified: empty-file hash forgery test",
+        )
+        for asset_id in REQUIRED_ASSET_IDS.values()
+    }
+    t = np.linspace(0.0, 0.5, 6)
+    ax = np.broadcast_to(np.eye(3), (5, 3, 3)).copy()
+    u = np.zeros((6, 5, 3))
+    w = np.zeros((6, 5, 6))
+    sha = "a1" * 32
+    verdict = validate_same_swing_arm_cohort(
+        SameSwingArmTrace("bruno_2015_3dof", 3, sha, t, ax, u, w, 0.01),
+        SameSwingArmTrace("senteler_2016_3dof", 3, sha, t, ax, u, w, 0.01),
+        SameSwingArmTrace("senteler_2016_30dof", 6, sha, t, ax, u, w, 0.01),
+        asset_receipts=receipts,
+    )
+    assert not verdict.cohort_qualified
+    assert "OWNER_ASSETS_UNVERIFIED" in verdict.disqualification_reasons
