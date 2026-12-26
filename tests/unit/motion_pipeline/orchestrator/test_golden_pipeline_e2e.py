@@ -72,9 +72,8 @@ _LOADABLE_GOLDENS = _discover_loadable_goldens()
 
 
 def test_required_golden_files_are_loadable() -> None:
-    loaded_names = {p.name for p in _LOADABLE_GOLDENS}
-    missing = [name for name in REQUIRED_GOLDEN_FILES if name not in loaded_names]
-    assert not missing, f"Required golden files not loadable: {missing}"
+    missing = set(REQUIRED_GOLDEN_FILES) - {p.name for p in _LOADABLE_GOLDENS}
+    assert not missing, f"Required golden files not loadable: {sorted(missing)}"
 
 
 @pytest.mark.parametrize(
@@ -85,38 +84,35 @@ def test_real_pipeline_runs_end_to_end_on_loadable_golden_file(
 ) -> None:
     """Real MotionPipeline (no stage mocks) succeeds end-to-end on each golden file."""
     pytest.importorskip("mujoco")
-    config = PipelineConfig(
+    cfg = PipelineConfig(
         adapter=AdapterOverride(format="auto"),
         ik_backend="geometric",
         matching_backend="mujoco",
     )
-    result = MotionPipeline(config).run(golden_path)
+    result = MotionPipeline(cfg).run(golden_path)
 
     assert isinstance(result, MotionMatchingResult)
     assert result.success is True, f"{golden_path.name} failed: {result.message}"
     assert result.matched_trajectory is not None
 
     matched = result.matched_trajectory
-    expected_dofs = matched.skeleton.num_dofs
-    assert expected_dofs >= 1
-    assert matched.trajectory.frames
-
-    prev_ts: float | None = None
-    for frame in matched.trajectory.frames:
-        assert frame.num_dofs == expected_dofs
-        assert all(math.isfinite(val) for val in frame.q)
-        if prev_ts is not None:
-            assert frame.timestamp >= prev_ts
-        prev_ts = frame.timestamp
-
-    assert result.error_metrics
-    assert all(math.isfinite(v) for v in result.error_metrics.values())
+    dofs = matched.skeleton.num_dofs
+    assert dofs >= 1 and matched.trajectory.frames
+    timestamps = [f.timestamp for f in matched.trajectory.frames]
+    assert timestamps == sorted(timestamps)
+    assert all(
+        f.num_dofs == dofs and all(math.isfinite(v) for v in f.q)
+        for f in matched.trajectory.frames
+    )
+    assert result.error_metrics and all(
+        math.isfinite(v) for v in result.error_metrics.values()
+    )
     assert result.torques is not None and result.torques.frames
     assert any(abs(t) > 0.0 for f in result.torques.frames for t in f.tau)
 
-    audit_log = result.metadata.get("audit_log", [])
-    assert [e["stage"] for e in audit_log] == [s.value for s in Stage]
-    assert all(e["success"] is True for e in audit_log)
+    audit = result.metadata.get("audit_log", [])
+    assert [e["stage"] for e in audit] == [s.value for s in Stage]
+    assert all(e["success"] is True for e in audit)
 
 
 def test_scale_skeleton_rejects_invalid_types_with_type_error() -> None:
@@ -125,28 +121,20 @@ def test_scale_skeleton_rejects_invalid_types_with_type_error() -> None:
         joints={"root": JointDef(name="root", parent=None, axes=["X"])},
         root_joint="root",
     )
-    joint_traj = JointTrajectory(
-        id="dbc-joint-traj",
-        skeleton=rig,
-        frames=[JointStateFrame(timestamp=0.0, q=[0.0])],
+    jtraj = JointTrajectory(
+        id="dbc-j", skeleton=rig, frames=[JointStateFrame(timestamp=0.0, q=[0.0])]
     )
     frame = MarkerFrame(
         timestamp=0.0, markers={"RASI": Marker(name="RASI", x=0.1, y=0.2, z=0.3)}
     )
     with pytest.raises(TypeError, match="MarkerFrame or MarkerTrajectory"):
-        scale_skeleton(rig, joint_traj)  # type: ignore[arg-type]
+        scale_skeleton(rig, jtraj)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="SkeletonRig"):
-        scale_skeleton(True, joint_traj)  # type: ignore[arg-type]
+        scale_skeleton(True, jtraj)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="marker_to_segment"):
         scale_skeleton(rig, frame, marker_to_segment="bad")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="segment_pairs"):
         scale_skeleton(rig, frame, segment_pairs="bad")  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("bad_seq", ["not-a-sequence", True, 123])
-def test_keypoints_to_marker_trajectory_rejects_wrong_types(bad_seq: object) -> None:
-    with pytest.raises(TypeError, match="KeypointSequence"):
-        keypoints_to_marker_trajectory(bad_seq)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -171,7 +159,10 @@ def test_keypoints_to_marker_trajectory_rejects_bad_coords(
         keypoints_to_marker_trajectory(seq)
 
 
-def test_build_default_skeleton_dbc_and_root_collision() -> None:
+def test_default_skeleton_dbc_and_root_collision() -> None:
+    for bad in ("bad", True, 123):
+        with pytest.raises(TypeError, match="KeypointSequence"):
+            keypoints_to_marker_trajectory(bad)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="MarkerTrajectory or KeypointSequence"):
         build_default_skeleton(False)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="empty trajectory"):

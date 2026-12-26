@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "cc12855b1d5c45440b234ac650f68797d5465397e2d6b2e9c3c9e30aeb030cb6",
+      "fingerprint": "ce343dacda141bf49827d6041a8ac345e5224fa484e8033709b750ea8264e3db",
       "inputs": {
         "docs/agent_context/contracts/pipeline-api.md": "f9402d270806ae313e121d36387e396302ffd5484a593f071ed3b0f042921079",
         "src/shared/python/motion_pipeline/api.py": "b59c3943cad230dab987b033b97b1957c39fd6019a03186a6c807b71518b1a83",
         "src/shared/python/motion_pipeline/contracts.py": "66aec02408cb104caecc0a25076f314c465e592adcba573d0eb356907163657a",
-        "src/shared/python/motion_pipeline/orchestrator.py": "4565e37ffd502cd75a89fc9cbc8a50f707688b8baf1afeab0a9d139b0b872f38",
+        "src/shared/python/motion_pipeline/orchestrator.py": "8523877a7033ccd80828b1452aeb97867978ea0e1a5312e991fb5c8b1aa302e6",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #16609: contracts.py adds StrictPhysicalModel (extra=forbid) and derives JointLimit, JointDef, SkeletonRig, JointStateFrame, JointTrajectory, MotionTrajectory, MotionMatchingRequest, TorqueFrame, TorqueTrajectory, MuscleActivationFrame, MuscleActivationTrajectory and MotionMatchingResult from it; orchestrator.py derives AdapterOverride, PreprocessingStep and PipelineConfig from it, replacing PipelineConfig's class-based Config with ConfigDict(arbitrary_types_allowed=True). JointStateFrame keeps its #16522 forbid semantics; no field, type, unit, default or serialization alias changed, so the only behavior change is that undeclared constructor fields now raise instead of being dropped. Boundary impact: PipelineRequest.to_pipeline_config (api.py:96) and run_pipeline (api.py:296) pass only declared PipelineConfig/AdapterOverride/PreprocessingStep fields, api.py does not construct stage payloads, and response translation reads MotionMatchingResult attributes; HTTP validation, error classification and response mapping are unchanged. Ran tests/unit/motion_pipeline/orchestrator/test_api.py, tests/unit/motion_pipeline/test_contracts.py, tests/unit/motion_pipeline/test_strict_physical_model.py, tests/unit/motion_pipeline/orchestrator/test_pipeline_config.py and tests/integration/motion_pipeline/adversarial (all pass). No scientific approval is implied."
+      "rationale": "Reviewed orchestrator.py and api.py against pipeline-api.md for #17476: PipelineConfig/PipelineRequest fields and InvalidInputError(400)/RuntimeError(500) classification are unchanged; default skeleton inference and joint-space scaling/IK passthrough enable real end-to-end execution across all loadable bundled golden files; verified by test_api.py, test_api_routes_characterization.py, test_orchestrator_skeleton_contract.py, and test_golden_pipeline_e2e.py."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",
