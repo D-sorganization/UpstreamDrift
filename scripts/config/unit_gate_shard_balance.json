@@ -3467,7 +3467,6 @@
     "tests/unit/physics/test_swing_state_providers.py": 1.59,
     "tests/unit/physics/test_terrain_energy_split_7055.py": 0.73,
     "tests/unit/physics/test_terrain_representation.py": 2.87,
-    "tests/unit/physics/test_terrain_sample_cap.py": 5.1,
     "tests/unit/physics/test_trackman_benchmarks.py": 4.38,
     "tests/unit/physics/test_transverse_spin_lift_python_models.py": 1.27,
     "tests/unit/physics/test_unlanded_flight_validity_15443.py": 0.32,
