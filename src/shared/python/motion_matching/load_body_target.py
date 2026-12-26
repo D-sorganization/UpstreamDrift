@@ -12,17 +12,23 @@ Public API:
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
 from pathlib import Path
 
 from .body_target import BodyTarget
 from .club_target import AlignOptions, ClubTarget
 from .loaders.body_json import load_body_target_json
-from .loaders.c3d_body import load_body_target_c3d
+from .loaders.c3d_body import (
+    ALL_MARKERS,
+    MarkerSetSpec,
+    load_body_target_c3d,
+    validate_marker_set_spec,
+)
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ALL_MARKERS",
+    "MarkerSetSpec",
     "load_body_target",
     "load_body_target_c3d",
     "load_body_target_json",
@@ -36,7 +42,7 @@ def load_body_target(
     path: Path | str,
     *,
     opts: AlignOptions | None = None,
-    marker_set: Sequence[str] | None = None,
+    marker_set: MarkerSetSpec = None,
     impact_source: ClubTarget | None = None,
 ) -> BodyTarget:
     """Load a :class:`BodyTarget` from any supported source file format.
@@ -56,6 +62,7 @@ def load_body_target(
                            validation fails.
         FileNotFoundError: Propagated from the underlying loader.
     """
+    validate_marker_set_spec(marker_set)
     p = Path(path)
     suffix = p.suffix.lower()
     options = opts if opts is not None else AlignOptions()

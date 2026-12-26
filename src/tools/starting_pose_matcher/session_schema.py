@@ -47,6 +47,14 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from src.shared.python.motion_matching.loaders.c3d_body import (
+    ALL_MARKERS,
+    MarkerSetSpec,
+    default_anatomical_marker_set,
+    lower_body_marker_set,
+    upper_body_marker_set,
+)
+
 # v6 adds the ``plot_styles`` block. Pre-v6 sessions remain loadable
 # because the loader treats a missing block as the matcher defaults.
 SESSION_SCHEMA_VERSION: int = 6
@@ -65,6 +73,29 @@ DEFAULT_BODY_MARKER_SETS: tuple[str, ...] = (
     "All markers",
 )
 DEFAULT_BODY_MARKER_SET: str = "Anatomical 28"
+
+# Mapping from UI marker-set label to loader ``marker_set`` specification.
+BODY_MARKER_SETS: dict[str, MarkerSetSpec] = {
+    "Anatomical 28": default_anatomical_marker_set(),
+    "Lower body only": lower_body_marker_set(),
+    "Upper body only": upper_body_marker_set(),
+    "All markers": ALL_MARKERS,
+}
+
+if tuple(BODY_MARKER_SETS) != DEFAULT_BODY_MARKER_SETS:
+    raise RuntimeError("BODY_MARKER_SETS must match DEFAULT_BODY_MARKER_SETS")
+
+
+def resolve_body_marker_set(label: str) -> MarkerSetSpec:
+    """Translate a UI marker-set label into a loader ``marker_set`` spec."""
+    if not isinstance(label, str):
+        raise TypeError(f"marker_set label must be str, got {type(label).__name__}")
+    if label not in BODY_MARKER_SETS:
+        raise ValueError(
+            f"Unknown body marker set label {label!r}; allowed: {list(DEFAULT_BODY_MARKER_SETS)}"
+        )
+    return BODY_MARKER_SETS[label]
+
 
 # Time-alignment radio.  Mirrors ``AlignOptions.time_alignment`` literals.
 TimeAlignmentLiteral = Literal["impact", "address"]
@@ -321,6 +352,7 @@ def parse_plot_styles(d: dict[str, Any] | None) -> PlotStylesBlock:
 
 __all__ = [
     "ALLOWED_SPEEDS",
+    "BODY_MARKER_SETS",
     "BODY_SKELETON_STYLES",
     "DEFAULT_BODY_MARKER_SET",
     "DEFAULT_BODY_MARKER_SETS",
@@ -342,6 +374,7 @@ __all__ = [
     "parse_body_skeleton",
     "parse_data_sources",
     "parse_plot_styles",
+    "resolve_body_marker_set",
     "serialize_body_skeleton",
     "serialize_data_sources",
     "serialize_plot_styles",

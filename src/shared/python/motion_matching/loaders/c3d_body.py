@@ -12,9 +12,12 @@ duplicate under ``src/engines``, which is being deprecated by a separate
 issue).
 
 Public API:
+    ALL_MARKERS, MarkerSetSpec          -- marker-set sentinel and type alias.
     DEFAULT_BODY_MARKER_EXCLUDES        -- markers always excluded by default.
     default_anatomical_marker_set       -- canonical 28-marker default subset.
+    lower_body_marker_set, upper_body_marker_set -- anatomical partitions.
     canonical_body_marker_names         -- every canonical anatomical name.
+    validate_marker_set_spec            -- DbC validator for marker_set args.
     file_sha256                         -- hex sha256 of a source file.
     read_c3d_marker_arrays              -- raw named-marker arrays of a C3D.
     assemble_body_target_on_own_clock   -- resample Z-up arrays to a BodyTarget.
@@ -27,7 +30,7 @@ import hashlib
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 import pandas as pd
@@ -86,6 +89,45 @@ _DEFAULT_ANATOMICAL_MARKERS: tuple[str, ...] = (
     "RShoulderTop",  # included by name but excluded-by-default; see below.
 )
 
+
+class _AllMarkersSentinel:
+    """Sentinel passed as ``marker_set`` to request every marker in the file."""
+
+    def __repr__(self) -> str:
+        return "ALL_MARKERS"
+
+
+ALL_MARKERS: Final[_AllMarkersSentinel] = _AllMarkersSentinel()
+MarkerSetSpec = Sequence[str] | _AllMarkersSentinel | None
+
+_LOWER_BODY_ANATOMICAL_MARKERS: tuple[str, ...] = (
+    "WaistLeft",
+    "WaistRight",
+    "WaistLBack",
+    "WaistRBack",
+    "LKneeOut",
+    "LToeIn",
+    "LToeOut",
+    "LAnkleOut",
+    "RKneeOut",
+    "RToeIn",
+    "RToeOut",
+    "RAnkleOut",
+)
+_UPPER_BODY_ANATOMICAL_MARKERS: tuple[str, ...] = tuple(
+    m
+    for m in _DEFAULT_ANATOMICAL_MARKERS
+    if m not in DEFAULT_BODY_MARKER_EXCLUDES and m not in _LOWER_BODY_ANATOMICAL_MARKERS
+)
+
+_LOWER_BODY_SET = frozenset(_LOWER_BODY_ANATOMICAL_MARKERS)
+_UPPER_BODY_SET = frozenset(_UPPER_BODY_ANATOMICAL_MARKERS)
+_DEFAULT_SET = frozenset(_DEFAULT_ANATOMICAL_MARKERS) - DEFAULT_BODY_MARKER_EXCLUDES
+if (_LOWER_BODY_SET & _UPPER_BODY_SET) or (
+    (_LOWER_BODY_SET | _UPPER_BODY_SET) != _DEFAULT_SET
+):
+    raise RuntimeError("Lower/upper markers must partition default anatomical set")
+
 # Wrist-marker candidates used by the kinematic-peak heuristic when no
 # ``impact_source`` is supplied. The lead wrist (right for right-handed
 # players, left for left-handed) carries the largest speed peak around impact;
@@ -104,6 +146,36 @@ def default_anatomical_marker_set() -> tuple[str, ...]:
     return tuple(
         m for m in _DEFAULT_ANATOMICAL_MARKERS if m not in DEFAULT_BODY_MARKER_EXCLUDES
     )
+
+
+def lower_body_marker_set() -> tuple[str, ...]:
+    """Return the lower-body partition of :func:`default_anatomical_marker_set`."""
+    return _LOWER_BODY_ANATOMICAL_MARKERS
+
+
+def upper_body_marker_set() -> tuple[str, ...]:
+    """Return the upper-body partition of :func:`default_anatomical_marker_set`."""
+    return _UPPER_BODY_ANATOMICAL_MARKERS
+
+
+def validate_marker_set_spec(marker_set: MarkerSetSpec) -> MarkerSetSpec:
+    """Validate ``marker_set`` (``None``, ``ALL_MARKERS``, or ``Sequence[str]``)."""
+    if marker_set is None or marker_set is ALL_MARKERS:
+        return marker_set
+    if isinstance(marker_set, (str, bytes)):
+        raise TypeError("marker_set must be a sequence of marker names, not a string")
+    if not isinstance(marker_set, Sequence):
+        raise TypeError(
+            f"marker_set must be a sequence, got {type(marker_set).__name__}"
+        )
+    for item in marker_set:
+        if not isinstance(item, str):
+            raise TypeError(
+                f"marker_set entries must be str, got {type(item).__name__}"
+            )
+        if not item.strip():
+            raise ValueError("marker_set entries must be non-empty strings")
+    return marker_set
 
 
 def canonical_body_marker_names() -> tuple[str, ...]:
@@ -334,12 +406,18 @@ def _build_sim_grid(opts: AlignOptions) -> np.ndarray:
 
 
 def _resolve_marker_set(
-    requested: Sequence[str] | None, available: list[str]
+    requested: MarkerSetSpec, available: list[str]
 ) -> tuple[str, ...]:
     """Resolve the effective marker set, validating against availability."""
+    validate_marker_set_spec(requested)
     if requested is None:
         chosen = default_anatomical_marker_set()
+    elif requested is ALL_MARKERS:
+        chosen = tuple(available)
+        if not chosen:
+            raise ValueError("C3D file contains no marker labels")
     else:
+        assert isinstance(requested, Sequence)
         chosen = tuple(requested)
         if not chosen:
             raise ValueError("marker_set must be non-empty when provided explicitly")
@@ -350,20 +428,40 @@ def _resolve_marker_set(
     return chosen
 
 
-def _read_z_up_markers(
-    p: Path, marker_set: Sequence[str] | None
-) -> tuple[Any, list[str], np.ndarray, dict[str, np.ndarray], tuple[int, int]]:
-    """Read, pivot, gap-fill and Z-up-convert the chosen markers of ``p``.
+def _pivot_wrist_fallback(
+    df: pd.DataFrame,
+    frame_count: int,
+    available_labels: Sequence[str],
+    z_up: dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    """Return Z-up wrist markers for impact detection when absent from ``z_up``."""
+    if any(m in z_up for m in _WRIST_HEURISTIC_MARKERS):
+        return z_up
+    available_wrists = [m for m in _WRIST_HEURISTIC_MARKERS if m in available_labels]
+    if not available_wrists:
+        return z_up
+    wrist_raw, _ = _pivot_marker_dict(df, frame_count, available_wrists)
+    return {name: y_up_to_z_up(fill_short_gaps(arr)) for name, arr in wrist_raw.items()}
 
-    Returns ``(metadata, chosen, raw_time, z_up, (pre_nan, post_nan))`` where
-    the NaN counts are frames with any missing coordinate before and after
-    short-gap filling.
-    """
+
+def _read_z_up_markers(
+    p: Path, marker_set: MarkerSetSpec
+) -> tuple[
+    Any,
+    list[str],
+    np.ndarray,
+    dict[str, np.ndarray],
+    dict[str, np.ndarray],
+    tuple[int, int],
+]:
+    """Read, pivot, gap-fill and Z-up-convert chosen markers plus wrist fallback."""
     reader = _import_c3d_reader_class()(p)
     metadata = reader.get_metadata()
     df = reader.points_dataframe(include_time=True, target_units="m")
-    chosen = list(_resolve_marker_set(marker_set, list(metadata.marker_labels)))
-    raw_dict, raw_time = _pivot_marker_dict(df, int(metadata.frame_count), chosen)
+    available_labels = list(metadata.marker_labels)
+    chosen = list(_resolve_marker_set(marker_set, available_labels))
+    frame_count = int(metadata.frame_count)
+    raw_dict, raw_time = _pivot_marker_dict(df, frame_count, chosen)
 
     pre_nan_total = int(
         sum(np.isnan(arr).any(axis=-1).sum() for arr in raw_dict.values())
@@ -373,7 +471,15 @@ def _read_z_up_markers(
         sum(np.isnan(arr).any(axis=-1).sum() for arr in filled.values())
     )
     z_up = {name: y_up_to_z_up(arr) for name, arr in filled.items()}
-    return metadata, chosen, raw_time, z_up, (pre_nan_total, post_nan_total)
+    impact_z_up = _pivot_wrist_fallback(df, frame_count, available_labels, z_up)
+    return (
+        metadata,
+        chosen,
+        raw_time,
+        z_up,
+        impact_z_up,
+        (pre_nan_total, post_nan_total),
+    )
 
 
 def _align_to_club_clock(
@@ -579,7 +685,7 @@ def load_body_target_c3d(
     path: Path | str,
     opts: AlignOptions,
     *,
-    marker_set: Sequence[str] | None = None,
+    marker_set: MarkerSetSpec = None,
     impact_source: ClubTarget | None = None,
     event_label_for_alignment: str | None = None,
 ) -> BodyTarget:
@@ -632,11 +738,12 @@ def load_body_target_c3d(
                            cannot find a usable marker, or if the resulting
                            target fails post-construction validation.
     """
+    validate_marker_set_spec(marker_set)
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"C3D file not found: {p}")
 
-    metadata, chosen, raw_time, z_up, (pre_nan_total, post_nan_total) = (
+    metadata, chosen, raw_time, z_up, impact_z_up, (pre_nan_total, post_nan_total) = (
         _read_z_up_markers(p, marker_set)
     )
 
@@ -646,10 +753,10 @@ def load_body_target_c3d(
     )
     if impact_source is not None:
         clock = _align_to_club_clock(
-            impact_source, opts, raw_time, z_up, chosen, event_raw_idx
+            impact_source, opts, raw_time, impact_z_up, list(impact_z_up), event_raw_idx
         )
     else:
-        clock = _align_to_own_clock(opts, raw_time, z_up, event_raw_idx)
+        clock = _align_to_own_clock(opts, raw_time, impact_z_up, event_raw_idx)
 
     target = _build_body_target(p, metadata, raw_time, z_up, tuple(chosen), clock)
     _log_loaded(p.name, target, pre_nan_total, post_nan_total)
