@@ -25,9 +25,9 @@ from src.shared.python.model_appearance.hand_backends.types import HandSide
 from src.shared.python.model_appearance.hand_backends.metrics import (
     anthropometric_ratios,
     anthropometric_vs_reference,
-    grip_shaft_penetration_fraction,
     inter_finger_penetration_fraction,
     palm_arch_angle_deg,
+    result_grip_penetration_fraction,
 )
 from src.shared.python.model_appearance.hand_backends.preview import (
     render_shaded_scene_rgb,
@@ -126,9 +126,8 @@ def _metrics_for_backend(
         "backend_id": backend_id,
         "role": role,
         "shaft_roll_deg": resolved_shaft_roll_deg(grip_spec, role),
-        "shaft_penetration_fraction": grip_shaft_penetration_fraction(
-            rolled,
-            grip_radius_m=DEFAULT_VISUAL_GRIP_RADIUS_M,
+        "shaft_penetration_fraction": result_grip_penetration_fraction(
+            vis,
             tolerance_m=settings.shaft_penetration_tolerance_m,
         ),
         "finger_penetration_fraction": inter_finger_penetration_fraction(

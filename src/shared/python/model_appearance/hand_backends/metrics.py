@@ -7,6 +7,28 @@ import math
 import numpy as np
 
 from src.shared.python.model_appearance.geometry import Mesh
+from src.shared.python.model_appearance.hand_backends.posing import (
+    cylinder_distance,
+    tapered_grip_obstacle,
+)
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+    require_non_negative_finite,
+    require_positive_finite,
+    require_real_finite,
+    validate_points,
+)
+from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
+
+
+def _validate_mesh_vertices(mesh: object) -> np.ndarray:
+    """Validate that ``mesh`` is a Mesh with finite non-empty ``(N, 3)`` vertices."""
+    if not isinstance(mesh, Mesh):
+        raise TypeError("mesh must be a Mesh")
+    verts = validate_points(mesh.vertices)
+    if len(verts) == 0:
+        raise ValueError("mesh vertices must be non-empty")
+    return verts
 
 
 def grip_shaft_penetration_fraction(
@@ -14,14 +36,53 @@ def grip_shaft_penetration_fraction(
     *,
     grip_radius_m: float,
     tolerance_m: float,
+    grip_taper: float = 0.0,
+    grip_profile: TaperedGripProfile | None = None,
+    grip_below_butt_m: float | None = None,
 ) -> float:
-    """Fraction of vertices inside the grip cylinder minus tolerance."""
-    rho = np.hypot(mesh.vertices[:, 0], mesh.vertices[:, 1])
-    limit = float(grip_radius_m) - float(tolerance_m)
-    if limit <= 0.0:
+    """Fraction of vertices penetrating the grip surface beyond ``tolerance_m``.
+
+    Uses :func:`posing.tapered_grip_obstacle` when ``grip_profile`` and
+    ``grip_below_butt_m`` are provided (#15185), else
+    :func:`posing.cylinder_distance` with ``grip_taper`` (identical to the
+    constant cylinder when ``grip_taper == 0.0``).
+    """
+    verts = _validate_mesh_vertices(mesh)
+    radius = require_positive_finite(grip_radius_m, "grip_radius_m")
+    tol = require_non_negative_finite(tolerance_m, "tolerance_m")
+    if radius - tol <= 0.0:
         raise ValueError("grip_radius_m must exceed shaft_penetration_tolerance_m")
-    inside = rho < limit
-    return float(inside.sum()) / float(len(mesh.vertices))
+    taper = require_real_finite(grip_taper, "grip_taper")
+    if (grip_profile is None) != (grip_below_butt_m is None):
+        raise ValueError("grip_profile and grip_below_butt_m must be given together")
+    if grip_profile is not None and grip_below_butt_m is not None:
+        obstacle = tapered_grip_obstacle(grip_profile, radius, grip_below_butt_m)
+    else:
+        obstacle = cylinder_distance(radius, taper)
+    inside = obstacle(verts) < -tol
+    return float(inside.sum()) / float(len(verts))
+
+
+def result_grip_penetration_fraction(
+    result: HandVisualResult,
+    *,
+    tolerance_m: float,
+) -> float:
+    """Fraction of ``result`` vertices penetrating the grip it was solved on.
+
+    Recomputes signed distances from ``result.mesh.vertices`` against the
+    shared obstacle instead of trusting recorded ``contact_gaps_m``.
+    """
+    if not isinstance(result, HandVisualResult):
+        raise TypeError("result must be a HandVisualResult")
+    return grip_shaft_penetration_fraction(
+        result.mesh,
+        grip_radius_m=result.grip_radius_m,
+        tolerance_m=tolerance_m,
+        grip_taper=result.grip_taper,
+        grip_profile=result.grip_profile,
+        grip_below_butt_m=result.grip_below_butt_m,
+    )
 
 
 def _pairwise_min_distances(
@@ -176,4 +237,5 @@ __all__ = [
     "grip_shaft_penetration_fraction",
     "inter_finger_penetration_fraction",
     "palm_arch_angle_deg",
+    "result_grip_penetration_fraction",
 ]
