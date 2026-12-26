@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -211,3 +212,32 @@ def test_opensim_sink_rejects_repeated_column_names(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="hip_X"):
         write_any(traj, out, allow_lossy=True)
     assert not out.exists()
+
+
+@pytest.mark.parametrize("lost", [{"up_axis": "+Z"}, {"scale": 2.0}])
+def test_opensim_sink_reports_a_lost_up_axis_or_scale(
+    tmp_path: Path, lost: dict[str, Any]
+) -> None:
+    traj = _make_joint_trajectory()
+    traj.skeleton = traj.skeleton.model_copy(update=lost)
+    out = tmp_path / "rig.mot"
+    with pytest.raises(LossyConversionError, match="skeleton"):
+        write_any(traj, out)
+    assert not out.exists()
+
+
+def test_opensim_sink_reports_lost_labels_frame_numbers_and_rig(
+    tmp_path: Path,
+) -> None:
+    traj = _make_joint_trajectory()
+    traj.frames[1].frame_index = 7
+    other_rig = traj.skeleton.model_copy(update={"scale": 1.1})
+    motion = MotionTrajectory(id="motion-1", skeleton=other_rig, trajectory=traj)
+    out = tmp_path / "labels.mot"
+    res = write_any(motion, out, allow_lossy=True)
+    assert res.dropped_fields == ("skeleton", "frame_index")
+
+    labelled = _make_joint_trajectory()
+    labelled.skeleton.joints["pelvis_tilt"].semantic_label = "pelvis"
+    with pytest.raises(LossyConversionError, match="skeleton"):
+        write_any(labelled, out)

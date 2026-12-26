@@ -19,12 +19,15 @@ def _survives_reload(skeleton: SkeletonRig) -> bool:
     """Return whether the STO/MOT reader rebuilds the same joints.
 
     The table holds only column names, so the reader makes one X-axis joint per
-    column, chained in order, with no offsets or limits.
+    column, chained in order, with no offsets, limits or labels.
     """
+    if (skeleton.up_axis, skeleton.scale) != ("+Y", 1.0):
+        return False
     parent = None
     for name, joint in skeleton.joints.items():
         kept = (joint.name, joint.parent, joint.axes) == (name, parent, ["X"])
-        if not kept or any(joint.tpose_offset) or joint.limits:
+        extras = joint.limits or joint.semantic_label or any(joint.tpose_offset)
+        if not kept or extras:
             return False
         parent = name
     return True
@@ -55,8 +58,11 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
             f"or a payload with to_joint_trajectory(), got {type(payload).__name__}"
         )
 
-    if not _survives_reload(traj.skeleton):
+    rig = payload.skeleton if isinstance(payload, MotionTrajectory) else traj.skeleton
+    if rig != traj.skeleton or not _survives_reload(rig):
         dropped.append("skeleton")
+    if any(frame.frame_index not in (None, i) for i, frame in enumerate(traj.frames)):
+        dropped.append("frame_index")
     if any(frame.qdot is not None for frame in traj.frames):
         dropped.append("qdot")
     if any(frame.qddot is not None for frame in traj.frames):
