@@ -387,9 +387,17 @@ class Scheduler:
         progress = self._progress_factory(job_with_run)
         handle = self._driver.start(job_with_run, progress=progress)
         running = job_with_run.with_status(TrainingStatus.RUNNING, now=now)
+        cancelled_during_start = False
         with self._lock:
             self._handles[job_id] = handle
-        self._registry.replace(running)
+            current = self._registry.get(job_id)
+            if current.status is TrainingStatus.CANCELLED:
+                cancelled_during_start = True
+            else:
+                self._registry.replace(running)
+        if cancelled_during_start:
+            self._driver.cancel(handle)
+            return current
         self._notify(job, running, now)
         return running
 
@@ -405,19 +413,19 @@ class Scheduler:
         reconciles the two once the run is finished.
         """
 
-        job = self._registry.get(job_id)
-        if job.status.is_terminal:
-            raise SchedulerError(
-                f"cannot cancel job {job_id.value!r} in terminal status "
-                f"{job.status.value!r}"
-            )
         with self._lock:
+            job = self._registry.get(job_id)
+            if job.status.is_terminal:
+                raise SchedulerError(
+                    f"cannot cancel job {job_id.value!r} in terminal status "
+                    f"{job.status.value!r}"
+                )
             handle = self._handles.get(job_id)
+            now = self._clock()
+            cancelled = job.with_status(TrainingStatus.CANCELLED, now=now)
+            self._registry.replace(cancelled)
         if handle is not None:
             self._driver.cancel(handle)
-        now = self._clock()
-        cancelled = job.with_status(TrainingStatus.CANCELLED, now=now)
-        self._registry.replace(cancelled)
         self._notify(job, cancelled, now)
         return cancelled
 

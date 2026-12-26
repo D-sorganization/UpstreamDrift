@@ -65,7 +65,7 @@ class LocalTrainingController(TrainingDashboardController):
         runners: Adapters that may run the jobs.
     """
 
-    __slots__ = ("_closed", "_waiting")
+    __slots__ = ("_close_lock", "_closed", "_waiting")
 
     def __init__(
         self, dataset_registry: DatasetRegistry, runners: RunnerRegistry
@@ -77,6 +77,7 @@ class LocalTrainingController(TrainingDashboardController):
             progress_sink_factory=lambda job: _MetricFeed(self, job.job_id),
         )
         super().__init__(scheduler, dataset_registry, CompatibilityChecker())
+        self._close_lock = threading.Lock()
         self._closed = threading.Event()
         self._waiting: SimpleQueue[JobId | None] = SimpleQueue()
         threading.Thread(
@@ -94,15 +95,21 @@ class LocalTrainingController(TrainingDashboardController):
     def close(self) -> None:
         """Ask the running job to stop, and start no more. Idempotent."""
         super().close()
-        if self._closed.is_set():
-            return
-        # Close admission before the sweep: a startup that publishes its
-        # handle after this point sees the flag and cancels it itself.
-        self._closed.set()
-        self._waiting.put(None)
+        with self._close_lock:
+            if self._closed.is_set():
+                return
+            # Close admission before the sweep: a startup that publishes its
+            # handle after this point sees the flag and cancels it itself.
+            self._closed.set()
+            self._waiting.put(None)
         for job in self._scheduler.list_jobs():
             if not job.status.is_terminal:
-                self._scheduler.cancel(job.job_id)
+                try:
+                    self._scheduler.cancel(job.job_id)
+                except SchedulerError:
+                    logger.debug(
+                        "job %s ended before close could cancel it", job.job_id.value
+                    )
 
     def _run_jobs(self) -> None:
         while (job_id := self._waiting.get()) is not None:

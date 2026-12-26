@@ -167,6 +167,108 @@ def test_close_during_job_startup_cancels_it_instead_of_running_it(
         runner.gate.set()
 
 
+def test_cancel_job_during_startup_cancels_it_instead_of_running_it(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """cancel_job() landing during InProcessDriver.start must still cancel the run."""
+    controller, runner = rig
+    startup_entered = threading.Event()
+    release_startup = threading.Event()
+    original_start = InProcessDriver.start
+
+    def gated_start(driver, job, *, progress):  # type: ignore[no-untyped-def]
+        startup_entered.set()
+        assert release_startup.wait(5.0), "startup window was never released"
+        return original_start(driver, job, progress=progress)
+
+    monkeypatch.setattr(InProcessDriver, "start", gated_start)
+    starting = _submit(controller, "starting")
+    follower = _submit(controller, "follower")
+    assert startup_entered.wait(5.0), "the worker never reached driver startup"
+    controller.cancel_job(starting.job_id)
+    assert _status(controller, starting) is TrainingStatus.CANCELLED
+    release_startup.set()
+    try:
+        _until(lambda: _status(controller, follower) is TrainingStatus.RUNNING)
+        assert _status(controller, starting) is TrainingStatus.CANCELLED
+        assert all(runner.observed_cancel)
+    finally:
+        runner.gate.set()
+    _until(lambda: _status(controller, follower) is TrainingStatus.COMPLETED)
+
+
+def test_close_during_handle_publication_cancels_handle_and_keeps_cancelled(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancel winning the lock after Driver.start returns must still cancel the handle."""
+    controller, runner = rig
+    handle_returned = threading.Event()
+    cancel_done = threading.Event()
+    original_start = InProcessDriver.start
+    closer_errors: list[Exception] = []
+
+    def pausing_start(driver, job, *, progress):  # type: ignore[no-untyped-def]
+        handle = original_start(driver, job, progress=progress)
+        handle_returned.set()
+        assert cancel_done.wait(5.0), "cancel never ran after driver.start returned"
+        return handle
+
+    def run_close() -> None:
+        from src.shared.python.training import SchedulerError
+
+        try:
+            controller.close()
+        except (SchedulerError, RuntimeError) as exc:
+            closer_errors.append(exc)
+
+    monkeypatch.setattr(InProcessDriver, "start", pausing_start)
+    starting = _submit(controller, "starting")
+    assert handle_returned.wait(5.0), "driver.start never returned a handle"
+    closer = threading.Thread(target=run_close)
+    closer.start()
+    _until(lambda: _status(controller, starting) is TrainingStatus.CANCELLED)
+    cancel_done.set()
+    closer.join(5.0)
+    try:
+        _until(lambda: "training-jobs" not in {t.name for t in threading.enumerate()})
+        assert not closer_errors
+        assert _status(controller, starting) is TrainingStatus.CANCELLED
+        assert runner.observed_cancel
+        assert all(runner.observed_cancel)
+    finally:
+        runner.gate.set()
+
+
+def test_close_cancels_remaining_jobs_when_one_completes_during_sweep(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """close() must keep cancelling remaining queued jobs if one finishes mid-sweep."""
+    from src.shared.python.training import Scheduler, SchedulerError
+
+    controller, runner = rig
+    runner.gate.set()
+    first = _submit(controller, "first")
+    second = _submit(controller, "second")
+    original_cancel = Scheduler.cancel
+    calls = 0
+
+    def flaky_cancel(scheduler, job_id):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        if job_id == first.job_id:
+            raise SchedulerError(f"cannot cancel job {job_id.value!r} (completed)")
+        return original_cancel(scheduler, job_id)
+
+    monkeypatch.setattr(Scheduler, "cancel", flaky_cancel)
+    controller.close()
+    assert calls >= 1
+    assert _status(controller, second) is TrainingStatus.CANCELLED
+    _until(lambda: "training-jobs" not in {t.name for t in threading.enumerate()})
+
+
 def test_the_default_dashboard_can_run_the_job_it_offers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
