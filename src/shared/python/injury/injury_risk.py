@@ -22,6 +22,8 @@ Risk Categories:
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
+from typing import Literal
 
 import numpy as np
 
@@ -31,6 +33,46 @@ from src.shared.python.injury.heuristic_disclaimers import (
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+_IDEAL_TEMPO_RATIO: float = 3.0
+_TEMPO_ERROR_SAFE: float = 0.5
+_TEMPO_ERROR_HIGH: float = 1.5
+_ACWR_SAFE_MIN: float = 0.8
+_ACWR_SAFE_MAX: float = 1.3
+# Low-side ACWR reaches 100 at 0.3 (distance 0.5 below 0.8), so ACWR <= 0.5
+# scores >= 60 (> 50 recommendation threshold) while [0.8, 1.3] scores 0.
+_ACWR_LOW_HIGH_RISK: float = 0.3
+_ACWR_HIGH_RISK: float = 1.5
+_SCORE_MIN: float = 0.0
+_SCORE_MAX: float = 100.0
+_RECOMMENDATION_SCORE_THRESHOLD: float = 50.0
+
+RiskDirection = Literal["low", "high", "in_range"]
+
+
+def _require_finite_number(
+    value: object,
+    name: str,
+    *,
+    min_value: float | None = None,
+) -> float:
+    """Validate that *value* is a real finite number (never bool) within bounds."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    if min_value is not None and numeric < min_value:
+        raise ValueError(f"{name} must be >= {min_value}, got {numeric}")
+    return numeric
+
+
+def _clamp_score(score: float) -> float:
+    """Clamp a finite numeric score into [0.0, 100.0]."""
+    numeric = _require_finite_number(score, "score")
+    return max(_SCORE_MIN, min(_SCORE_MAX, numeric))
 
 
 class RiskLevel(Enum):
@@ -64,6 +106,10 @@ class RiskFactor:
     weight: float = 1.0
     modifiable: bool = True
     description: str = ""
+    score: float | None = None
+    raw_value: float | None = None
+    safe_band: tuple[float, float] | None = None
+    direction: RiskDirection | None = None
 
 
 @dataclass
@@ -235,9 +281,9 @@ class InjuryRiskScorer:
             else 0
         )
 
-        report.region_scores[InjuryType.LOW_BACK] = (
-            compression_score + shear_score + x_factor_score
-        ) / 3
+        report.region_scores[InjuryType.LOW_BACK] = _clamp_score(
+            (compression_score + shear_score + x_factor_score) / 3
+        )
 
     def _score_joint_risks(self, joint_results: dict, report: InjuryRiskReport) -> None:  # noqa: C901
         """Score joint-related risk factors."""
@@ -260,7 +306,9 @@ class InjuryRiskScorer:
                     )
                 )
         if hip_scores:
-            report.region_scores[InjuryType.HIP] = np.mean(hip_scores)
+            report.region_scores[InjuryType.HIP] = _clamp_score(
+                float(np.mean(hip_scores))
+            )
 
         # Shoulder risks
         shoulder_scores = []
@@ -279,7 +327,9 @@ class InjuryRiskScorer:
                     )
                 )
         if shoulder_scores:
-            report.region_scores[InjuryType.SHOULDER] = np.mean(shoulder_scores)
+            report.region_scores[InjuryType.SHOULDER] = _clamp_score(
+                float(np.mean(shoulder_scores))
+            )
 
         # Elbow risks
         elbow_scores = []
@@ -298,7 +348,9 @@ class InjuryRiskScorer:
                     )
                 )
         if elbow_scores:
-            report.region_scores[InjuryType.ELBOW] = np.mean(elbow_scores)
+            report.region_scores[InjuryType.ELBOW] = _clamp_score(
+                float(np.mean(elbow_scores))
+            )
 
         # Wrist risks
         wrist_scores = []
@@ -317,7 +369,31 @@ class InjuryRiskScorer:
                     )
                 )
         if wrist_scores:
-            report.region_scores[InjuryType.WRIST] = np.mean(wrist_scores)
+            report.region_scores[InjuryType.WRIST] = _clamp_score(
+                float(np.mean(wrist_scores))
+            )
+
+    def _score_acwr(self, acwr: float) -> tuple[float, RiskDirection]:
+        """Compute two-sided 0-100 ACWR risk score around the [0.8, 1.3] safe band."""
+        if acwr < _ACWR_SAFE_MIN:
+            score = self._value_to_score(
+                _ACWR_SAFE_MIN - acwr,
+                0.0,
+                _ACWR_SAFE_MIN - _ACWR_LOW_HIGH_RISK,
+            )
+            return score, "low"
+        if acwr > _ACWR_SAFE_MAX:
+            score = self._value_to_score(acwr, _ACWR_SAFE_MAX, _ACWR_HIGH_RISK)
+            return score, "high"
+        return 0.0, "in_range"
+
+    def _factor_score(self, factor: RiskFactor) -> float:
+        """Return a factor's stored 0-100 score, computing and caching it once."""
+        if factor.score is None:
+            factor.score = self._value_to_score(
+                factor.value, factor.threshold_safe, factor.threshold_high
+            )
+        return _clamp_score(factor.score)
 
     def _score_technique_risks(
         self, swing_metrics: dict, report: InjuryRiskReport
@@ -327,7 +403,12 @@ class InjuryRiskScorer:
         if swing_metrics is None:
             raise ValueError("swing_metrics must be provided")
         if "sequence_timing_error" in swing_metrics:
-            error = swing_metrics["sequence_timing_error"]
+            error = _require_finite_number(
+                swing_metrics["sequence_timing_error"],
+                "sequence_timing_error",
+                min_value=0.0,
+            )
+            seq_score = self._value_to_score(error, 0.05, 0.15)
             self.risk_factors.append(
                 RiskFactor(
                     name="kinematic_sequence",
@@ -337,33 +418,45 @@ class InjuryRiskScorer:
                     weight=0.5,
                     modifiable=True,
                     description="Deviation from optimal kinematic sequence",
+                    score=seq_score,
                 )
             )
-            report.technique_risk_score += self._value_to_score(error, 0.05, 0.15) * 0.5
+            report.technique_risk_score += seq_score * 0.5
 
         # Swing tempo
         if "tempo_ratio" in swing_metrics:
-            tempo = swing_metrics["tempo_ratio"]
-            # Optimal is ~3:1 backswing:downswing
-            tempo_error = abs(tempo - 3.0)
+            tempo = _require_finite_number(
+                swing_metrics["tempo_ratio"], "tempo_ratio", min_value=0.0
+            )
+            # Optimal is ~3:1 backswing:downswing; score distance from ideal 3.0.
+            tempo_error = abs(tempo - _IDEAL_TEMPO_RATIO)
+            tempo_score = self._value_to_score(
+                tempo_error, _TEMPO_ERROR_SAFE, _TEMPO_ERROR_HIGH
+            )
             self.risk_factors.append(
                 RiskFactor(
                     name="swing_tempo",
-                    value=tempo,
-                    threshold_safe=0.5,
-                    threshold_high=1.5,
+                    value=tempo_error,
+                    threshold_safe=_TEMPO_ERROR_SAFE,
+                    threshold_high=_TEMPO_ERROR_HIGH,
                     weight=0.4,
                     modifiable=True,
-                    description="Backswing:downswing tempo ratio (coaching heuristic)",
+                    description=(
+                        "Deviation of backswing:downswing tempo from 3:1 "
+                        "(coaching heuristic)"
+                    ),
+                    score=tempo_score,
+                    raw_value=tempo,
                 )
             )
-            report.technique_risk_score += (
-                self._value_to_score(tempo_error, 0.5, 1.5) * 0.4
-            )
+            report.technique_risk_score += tempo_score * 0.4
 
         # Early extension
         if "early_extension" in swing_metrics:
-            extension = swing_metrics["early_extension"]
+            extension = _require_finite_number(
+                swing_metrics["early_extension"], "early_extension", min_value=0.0
+            )
+            extension_score = self._value_to_score(extension, 5.0, 15.0)
             self.risk_factors.append(
                 RiskFactor(
                     name="early_extension",
@@ -373,11 +466,12 @@ class InjuryRiskScorer:
                     weight=0.6,
                     modifiable=True,
                     description="Pelvis movement toward ball in downswing (cm)",
+                    score=extension_score,
                 )
             )
-            report.technique_risk_score += (
-                self._value_to_score(extension, 5.0, 15.0) * 0.6
-            )
+            report.technique_risk_score += extension_score * 0.6
+
+        report.technique_risk_score = _clamp_score(report.technique_risk_score)
 
     def _score_training_load_risks(
         self, training_load: dict, report: InjuryRiskReport
@@ -387,31 +481,30 @@ class InjuryRiskScorer:
         if training_load is None:
             raise ValueError("training_load must be provided")
         if "acwr" in training_load:
-            acwr = training_load["acwr"]
-            # Optimal range is 0.8-1.3
-            if acwr < 0.8:
-                acwr_risk = (0.8 - acwr) * 50
-            elif acwr > 1.3:
-                acwr_risk = (acwr - 1.3) * 100
-            else:
-                acwr_risk = 0
-
+            acwr = _require_finite_number(training_load["acwr"], "acwr", min_value=0.0)
+            acwr_score, direction = self._score_acwr(acwr)
             self.risk_factors.append(
                 RiskFactor(
                     name="acwr",
                     value=acwr,
-                    threshold_safe=0.8,
-                    threshold_high=1.5,
+                    threshold_safe=_ACWR_SAFE_MAX,
+                    threshold_high=_ACWR_HIGH_RISK,
                     weight=1.0,
                     modifiable=True,
-                    description="Acute:Chronic Workload Ratio",
+                    description="Acute:Chronic Workload Ratio (safe band 0.8-1.3)",
+                    score=acwr_score,
+                    safe_band=(_ACWR_SAFE_MIN, _ACWR_SAFE_MAX),
+                    direction=direction,
                 )
             )
-            report.chronic_risk_score += acwr_risk
+            report.chronic_risk_score += acwr_score
 
         # Weekly swing count
         if "weekly_swings" in training_load:
-            swings = training_load["weekly_swings"]
+            swings = _require_finite_number(
+                training_load["weekly_swings"], "weekly_swings", min_value=0.0
+            )
+            swings_score = self._value_to_score(swings, 500.0, 1000.0)
             self.risk_factors.append(
                 RiskFactor(
                     name="weekly_swings",
@@ -421,34 +514,53 @@ class InjuryRiskScorer:
                     weight=0.8,
                     modifiable=True,
                     description="Weekly swing count (uncited screening band)",
+                    score=swings_score,
                 )
             )
-            report.chronic_risk_score += self._value_to_score(swings, 500, 1000) * 0.8
+            report.chronic_risk_score += swings_score * 0.8
+
+        report.chronic_risk_score = _clamp_score(report.chronic_risk_score)
 
     def _value_to_score(self, value: float, safe: float, high: float) -> float:
-        """Convert a value to a 0-100 risk score."""
+        """Convert a finite value to a 0-100 risk score with safe < high."""
         if value is None:
             raise ValueError("value must be provided")
-        if value <= safe:
-            return 0
-        if value >= high:
-            return 100
-        return ((value - safe) / (high - safe)) * 100
+        val = _require_finite_number(value, "value")
+        safe_val = _require_finite_number(safe, "safe")
+        high_val = _require_finite_number(high, "high")
+        if safe_val >= high_val:
+            raise ValueError(
+                f"safe threshold ({safe_val}) must be strictly less than "
+                f"high threshold ({high_val})"
+            )
+        if val <= safe_val:
+            return _SCORE_MIN
+        if val >= high_val:
+            return _SCORE_MAX
+        return ((val - safe_val) / (high_val - safe_val)) * _SCORE_MAX
 
     def _compute_overall_scores(self, report: InjuryRiskReport) -> None:
-        """Compute overall risk scores from individual factors."""
+        """Compute overall risk scores from individual factors, bounded in [0, 100]."""
         # Acute risk from biomechanical loading
         if report is None:
             raise ValueError("report must be provided")
         if report.region_scores:
             weighted_scores = [
-                report.region_scores.get(region, 0) * self.WEIGHTS.get(region, 0.1)
+                _clamp_score(report.region_scores.get(region, 0.0))
+                * self.WEIGHTS.get(region, 0.1)
                 for region in InjuryType
             ]
-            report.acute_risk_score = sum(weighted_scores) / sum(self.WEIGHTS.values())
+            report.acute_risk_score = _clamp_score(
+                sum(weighted_scores) / sum(self.WEIGHTS.values())
+            )
+        else:
+            report.acute_risk_score = _clamp_score(report.acute_risk_score)
 
-        # Overall score
-        report.overall_risk_score = (
+        report.chronic_risk_score = _clamp_score(report.chronic_risk_score)
+        report.technique_risk_score = _clamp_score(report.technique_risk_score)
+
+        # Overall score (guaranteed within [0, 100])
+        report.overall_risk_score = _clamp_score(
             0.5 * report.acute_risk_score
             + 0.3 * report.chronic_risk_score
             + 0.2 * report.technique_risk_score
@@ -464,15 +576,14 @@ class InjuryRiskScorer:
         else:
             report.overall_risk_level = RiskLevel.VERY_HIGH
 
-        # Identify top risks
-        sorted_factors = sorted(
-            self.risk_factors,
-            key=lambda f: self._value_to_score(
-                f.value, f.threshold_safe, f.threshold_high
-            ),
-            reverse=True,
-        )
-        report.top_risks = [f.name for f in sorted_factors[:3]]
+        # Identify top non-zero risks ordered by factor score
+        scored_factors = [
+            (score, factor)
+            for factor in self.risk_factors
+            if (score := self._factor_score(factor)) > 0.0
+        ]
+        scored_factors.sort(key=lambda item: item[0], reverse=True)
+        report.top_risks = [factor.name for _, factor in scored_factors[:3]]
 
     def _generate_recommendations(self, report: InjuryRiskReport) -> None:  # noqa: C901
         """Generate actionable recommendations based on risk factors."""
@@ -482,10 +593,8 @@ class InjuryRiskScorer:
 
         # Find high-risk modifiable factors
         for factor in self.risk_factors:
-            score = self._value_to_score(
-                factor.value, factor.threshold_safe, factor.threshold_high
-            )
-            if score > 50 and factor.modifiable:
+            score = self._factor_score(factor)
+            if score > _RECOMMENDATION_SCORE_THRESHOLD and factor.modifiable:
                 if "compression" in factor.name:
                     recommendations.append(
                         "Reduce spinal compression: Maintain more neutral spine angle, "
@@ -522,7 +631,12 @@ class InjuryRiskScorer:
                         "wrist and forearm, consider padded grips."
                     )
                 elif "acwr" in factor.name:
-                    if factor.value > 1.3:
+                    is_high = (
+                        factor.direction == "high"
+                        if factor.direction is not None
+                        else factor.value > _ACWR_SAFE_MAX
+                    )
+                    if is_high:
                         recommendations.append(
                             "Training load spike detected: Gradually increase practice volume, "
                             "avoid sudden increases in swing count."
