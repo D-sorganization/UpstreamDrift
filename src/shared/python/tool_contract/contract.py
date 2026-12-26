@@ -219,11 +219,20 @@ def _to_json_default(value: Any) -> Any:
 
 
 def _attach_enum(prop: dict[str, Any], values: Sequence[str]) -> None:
-    """Attach ``enum`` inside the string branch of ``anyOf`` when nullable."""
+    """Attach ``enum`` inside the string branch only for strict ``str | None``.
+
+    Mixed unions (e.g. ``str | int`` or ``str | int | None``) keep a top-level
+    ``enum`` so non-string branches cannot bypass the restriction.
+    """
     any_of = prop.get("anyOf")
-    if isinstance(any_of, list):
+    if (
+        isinstance(any_of, list)
+        and len(any_of) == 2
+        and all(isinstance(branch, dict) for branch in any_of)
+        and {branch.get("type") for branch in any_of} == {"string", "null"}
+    ):
         for branch in any_of:
-            if isinstance(branch, dict) and branch.get("type") == "string":
+            if branch.get("type") == "string":
                 branch["enum"] = list(values)
                 return
     prop["enum"] = list(values)
