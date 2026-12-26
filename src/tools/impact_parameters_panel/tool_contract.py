@@ -4,13 +4,18 @@ Describes the launch-monitor target-frame and display inputs as strict JSON
 Schema with UI hints and result viewers without importing PyQt6 or ``src.api``,
 so the contract can be served over HTTP and rendered by the schema-driven
 React/Tauri client.
+
+``target_dir`` is the single canonical target-line direction vector matching
+:class:`src.shared.python.impact_parameters.target_frame.TargetFrame`; the
+redundant ``heading_deg`` field is intentionally omitted to avoid conflicting
+orientation inputs.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.impact_parameters.panel_model import UNITS
 from src.shared.python.impact_parameters.target_frame import (
@@ -19,14 +24,18 @@ from src.shared.python.impact_parameters.target_frame import (
     UD_DEFAULT_TARGET_DIR,
     UD_DEFAULT_UP,
 )
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    ControlKind,
+    ResultViewer,
+    ToolContract,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
+)
 
 TOOL_ID = "impact_parameters"
 TOOL_TITLE = "Impact Parameters"
 
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
 Handedness = Literal["right", "left"]
 SpeedUnit = Literal["mph", "m/s"]
 
@@ -39,7 +48,7 @@ _GROUPS: tuple[tuple[str, str], ...] = (
     ("display", "Display"),
 )
 # (input, control, group, unit, help), in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     (
         "source_path",
         "file",
@@ -60,13 +69,6 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
         "frame",
         None,
         "Golfer handedness; left mirrors lateral sign conventions only.",
-    ),
-    (
-        "heading_deg",
-        "number",
-        "frame",
-        "deg",
-        "Counter-clockwise rotation of the default target line about up.",
     ),
     (
         "target_dir",
@@ -144,7 +146,6 @@ class ImpactParametersToolInputs(BaseModel):
     source_path: str = ""
     impact_time_s: float | None = Field(default=None, ge=0.0)
     handedness: Handedness = DEFAULT_HANDEDNESS
-    heading_deg: float = Field(default=0.0, ge=-180.0, le=180.0)
     target_dir: tuple[float, float, float] = UD_DEFAULT_TARGET_DIR
     up: tuple[float, float, float] = UD_DEFAULT_UP
     ball_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -155,52 +156,19 @@ class ImpactParametersToolInputs(BaseModel):
     include_unavailable_reasons: bool = True
 
 
-def _ui_hints() -> UiHints:
-    """Return UI groups and ordered field hints for ``ImpactParametersToolInputs``."""
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    fields: dict[str, dict[str, Any]] = {}
-    orders: dict[str, int] = {}
-    for name, control, group, unit, text in _FIELDS:
-        order = orders.get(group, 0)
-        orders[group] = order + 1
-        hint: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": text,
-        }
-        if unit is not None:
-            hint["unit"] = unit
-        fields[name] = hint
-    return UiHints.model_validate({"groups": groups, "fields": fields})
-
-
 def _input_schema() -> dict[str, Any]:
     """Return strict JSON Schema for ``ImpactParametersToolInputs`` with defaults."""
-    schema = TypeAdapter(ImpactParametersToolInputs).json_schema()
-    schema["additionalProperties"] = False
-    properties = schema["properties"]
-    defaults = ImpactParametersToolInputs()
-    for name, prop in properties.items():
-        prop["title"] = name.replace("_", " ").title()
-        default_val = getattr(defaults, name)
-        prop["default"] = (
-            list(default_val) if isinstance(default_val, tuple) else default_val
-        )
     if tuple(HANDEDNESS) != ("right", "left"):
         raise ValueError(f"target_frame.HANDEDNESS drifted: {HANDEDNESS!r}")
     if tuple(UNITS) != ("mph", "m/s"):
         raise ValueError(f"panel_model.UNITS drifted: {UNITS!r}")
-    properties["handedness"]["enum"] = list(HANDEDNESS)
-    properties["units"]["enum"] = list(UNITS)
-    return schema
-
-
-def _result_hints() -> tuple[ResultHint, ...]:
-    """Return the ordered result viewer hints for ``impact_parameters``."""
-    return tuple(
-        ResultHint(kind=kind, media_type=media_type, viewer=viewer, title=title)
-        for kind, media_type, viewer, title in _RESULTS
+    return build_strict_input_schema(
+        ImpactParametersToolInputs,
+        defaults=ImpactParametersToolInputs(),
+        enums={
+            "handedness": HANDEDNESS,
+            "units": UNITS,
+        },
     )
 
 
@@ -211,8 +179,8 @@ def impact_parameters_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
-        results=_result_hints(),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
@@ -223,7 +191,6 @@ __all__ = [
     "TOOL_TITLE",
     "Handedness",
     "ImpactParametersToolInputs",
-    "ResultViewer",
     "SpeedUnit",
     "impact_parameters_contract",
 ]
