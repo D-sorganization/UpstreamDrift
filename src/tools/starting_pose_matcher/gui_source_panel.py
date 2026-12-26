@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -45,7 +45,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.shared.python.motion_matching.load_club_target import load_club_target
+from src.shared.python.motion_matching.load_club_target import (
+    ALLOWED_SHEETS,
+    EXCEL_SUFFIXES,
+    load_club_target,
+)
 from src.shared.python.motion_matching.multi_source_target import MultiSourceTarget
 from src.shared.python.motion_matching.target import AlignOptions, ClubTarget
 from src.tools.starting_pose_matcher.session_schema import (
@@ -56,6 +60,7 @@ from src.tools.starting_pose_matcher.session_schema import (
     ClubSourceBlock,
     DataSourcesBlock,
     default_data_sources,
+    resolve_body_marker_set,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +69,57 @@ logger = logging.getLogger(__name__)
 # Generic file-dialog filters (no vendor / lab / person names per #4480).
 CLUB_FILE_FILTER = "Mocap club data (*.xlsx *.xlsm *.mat *.c3d)"
 BODY_FILE_FILTER = "Mocap body data (*.c3d)"
+
+
+def _read_excel_sheet_names(path: Path) -> list[str]:
+    """Read sheet names from an Excel workbook without keeping the handle open."""
+    if path.suffix.lower() in {".xlsx", ".xlsm"}:
+        import openpyxl
+
+        wb = openpyxl.load_workbook(path, read_only=True)
+        try:
+            return list(wb.sheetnames)
+        finally:
+            wb.close()
+    import pandas as pd
+
+    with pd.ExcelFile(path) as excel_file:
+        return [str(name) for name in excel_file.sheet_names]
+
+
+def resolve_club_excel_sheet(
+    path: Path | str, *, preferred: str | None = None, explicit: bool = False
+) -> str:
+    """Resolve an ``ALLOWED_SHEETS`` name for an Excel club workbook."""
+    if not isinstance(path, (str, Path)) or not str(path).strip():
+        raise TypeError("path must be a non-empty str or Path")
+    if preferred is not None and (not isinstance(preferred, str) or not preferred):
+        raise TypeError("preferred sheet must be a non-empty string or None")
+    if explicit and preferred not in ALLOWED_SHEETS:
+        raise ValueError(
+            f"sheet must be in {sorted(ALLOWED_SHEETS)}, got {preferred!r}"
+        )
+    p = Path(path)
+    if not p.is_file():
+        if preferred in ALLOWED_SHEETS and preferred is not None:
+            return preferred
+        raise ValueError(
+            f"sheet must be in {sorted(ALLOWED_SHEETS)}, got {preferred!r}"
+        )
+    sheets = _read_excel_sheet_names(p)
+    if explicit:
+        assert preferred is not None
+        if preferred not in sheets:
+            raise ValueError(
+                f"Sheet {preferred!r} not in {p.name}; available: {sheets}"
+            )
+        return preferred
+    matching = [name for name in sheets if name in ALLOWED_SHEETS]
+    if preferred in matching and preferred is not None:
+        return preferred
+    if matching:
+        return matching[0]
+    raise ValueError(f"Workbook {p.name} has no allowed sheets; found: {sheets}")
 
 
 def _safe_load_body_target(
@@ -171,6 +227,14 @@ class DataSourcesPanel(QGroupBox):
         sub.setContentsMargins(20, 0, 0, 0)
         sub.addWidget(self.rb_club_only)
         sub.addWidget(self.rb_club_ball)
+        sub.addWidget(QLabel("Sheet:"))
+        self.combo_club_sheet = QComboBox()
+        self.combo_club_sheet.setObjectName("combo_club_sheet")
+        self.combo_club_sheet.addItems(sorted(ALLOWED_SHEETS))
+        self.combo_club_sheet.setToolTip(
+            "Workbook sheet used when loading a club Excel (.xlsx/.xlsm) file."
+        )
+        sub.addWidget(self.combo_club_sheet)
         sub.addStretch(1)
         club_grid.addLayout(sub, 1, 0, 1, 3)
         outer.addLayout(club_grid)
@@ -250,6 +314,7 @@ class DataSourcesPanel(QGroupBox):
         self.cb_body.toggled.connect(self._on_body_enabled)
         self.rb_club_only.toggled.connect(self._on_club_mode_changed)
         self.rb_club_ball.toggled.connect(self._on_club_mode_changed)
+        self.combo_club_sheet.currentTextChanged.connect(self._on_club_sheet_changed)
         # Re-emit when align spinboxes change so callers can refresh
         self.spin_sample_rate.valueChanged.connect(self._emit_targets)
         self.spin_duration.valueChanged.connect(self._emit_targets)
@@ -346,6 +411,13 @@ class DataSourcesPanel(QGroupBox):
             return
         self._emit_targets()
 
+    def _on_club_sheet_changed(self, sheet: str) -> None:
+        if self._club_target is None or self._club_path is None:
+            return
+        if Path(self._club_path).suffix.lower() not in EXCEL_SUFFIXES:
+            return
+        self._load_club(self._club_path, sheet=sheet)
+
     def _on_browse_club(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -370,31 +442,44 @@ class DataSourcesPanel(QGroupBox):
 
     # ----------------------------------------------------------- loaders ---
 
-    def _load_club(self, path: str) -> None:
+    def _load_club(self, path: str, *, sheet: str | None = None) -> None:
+        p = Path(path)
         try:
-            ct = load_club_target(Path(path), opts=self.align_options())
+            if p.suffix.lower() in EXCEL_SUFFIXES:
+                pref = (
+                    sheet if sheet is not None else self.combo_club_sheet.currentText()
+                )
+                resolved = resolve_club_excel_sheet(
+                    p, preferred=pref, explicit=sheet is not None
+                )
+                ct = load_club_target(p, sheet=resolved, opts=self.align_options())
+                with QSignalBlocker(self.combo_club_sheet):
+                    self.combo_club_sheet.setCurrentText(resolved)
+            else:
+                ct = load_club_target(p, opts=self.align_options())
         except Exception as exc:  # noqa: BLE001 — surfaced as a Qt warning.
             QMessageBox.warning(
                 self,
                 "Failed to load club source",
-                f"Could not parse {Path(path).name}:\n{exc}",
+                f"Could not parse {p.name}:\n{exc}",
             )
             logger.warning("Club load failed: %s", exc)
             return
         self._club_target = ct
         self._club_path = path
-        self.lbl_club_path.setText(Path(path).name)
+        self.lbl_club_path.setText(p.name)
         if not self.cb_club.isChecked():
             self.cb_club.setChecked(True)  # auto-enable the row
         self._emit_targets()
 
     def _load_body(self, path: str) -> None:
         try:
+            marker_set = resolve_body_marker_set(self.combo_marker_set.currentText())
             body = _safe_load_body_target(
                 path,
                 opts=self.align_options(),
                 impact_source=self._club_target,
-                marker_set=self.combo_marker_set.currentText(),
+                marker_set=marker_set,
             )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(
