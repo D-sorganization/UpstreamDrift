@@ -1,9 +1,11 @@
 """Headless versioned tool contract for the Swing Optimizer tile (Refs #17252).
 
 Defines ``swing_optimizer_contract()`` without importing PyQt6, OpenCV, or
-heavy optimization backends at module import time. Bounds and enum options
-track ``src.shared.python.optimization._swing_models`` and the registered
-solver names in ``swing_optimizer``.
+heavy optimization backends at module import time. Defaults come from
+``_swing_models``. Only inputs that change the optimization are offered: the
+objectives that ``compute_objective`` scores, the constraints that
+``build_constraints`` adds, and the solvers that can honor them. The joint
+limits bound every solve, so they are not a choice.
 """
 
 from __future__ import annotations
@@ -31,45 +33,18 @@ from src.shared.python.tool_contract import (
 TOOL_ID = "swing_optimizer"
 TOOL_TITLE = "Swing Optimizer"
 
-ShaftFlex = Literal["ladies", "senior", "regular", "stiff", "x-stiff"]
-KickPoint = Literal["low", "mid", "high"]
 SolverName = Literal[
     "SLSQP",
-    "L-BFGS-B",
     "trust-constr",
-    "scipy",
     "casadi-multiple-shooting",
     "crocoddyl",
     "bioptim",
 ]
 
-ObjectiveName = Literal[
-    "clubhead_velocity",
-    "ball_distance",
-    "accuracy",
-    "energy_efficiency",
-    "injury_risk",
-    "consistency",
-]
-ConstraintName = Literal[
-    "joint_limits",
-    "torque_limits",
-    "velocity_limits",
-    "contact_constraints",
-    "kinematic_chain",
-]
+ObjectiveName = Literal["clubhead_velocity", "energy_efficiency", "injury_risk"]
+ConstraintName = Literal["torque_limits", "kinematic_chain"]
 
-
-def _default_objectives() -> list[ObjectiveName]:
-    return ["clubhead_velocity", "injury_risk"]
-
-
-def _default_constraints() -> list[ConstraintName]:
-    return ["joint_limits", "torque_limits"]
-
-
-OBJECTIVE_OPTIONS: tuple[str, ...] = tuple(o.value for o in OptimizationObjective)
-CONSTRAINT_OPTIONS: tuple[str, ...] = tuple(c.value for c in OptimizationConstraint)
+_CONFIG = OptimizationConfig()
 
 
 class SwingOptimizerToolInputs(BaseModel):
@@ -78,35 +53,35 @@ class SwingOptimizerToolInputs(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     # Golfer anthropometry & strength
-    height: float = Field(default=1.75, gt=0.5, le=2.5)
-    mass: float = Field(default=75.0, gt=20.0, le=250.0)
-    arm_length: float = Field(default=0.60, gt=0.2, le=1.2)
-    trunk_length: float = Field(default=0.50, gt=0.2, le=1.0)
+    height: float = Field(default=1.75, ge=0.5, le=2.5)
+    mass: float = Field(default=75.0, ge=20.0, le=250.0)
+    arm_length: float = Field(default=0.60, ge=0.2, le=1.2)
+    trunk_length: float = Field(default=0.50, ge=0.2, le=1.0)
     flexibility_factor: float = Field(default=1.0, ge=0.2, le=2.0)
 
     # Club specification
-    total_length: float = Field(default=1.15, gt=0.5, le=1.5)
-    shaft_length: float = Field(default=1.05, gt=0.4, le=1.4)
-    head_mass: float = Field(default=0.20, gt=0.05, le=0.6)
-    shaft_mass: float = Field(default=0.07, gt=0.02, le=0.3)
-    grip_mass: float = Field(default=0.05, gt=0.01, le=0.2)
-    shaft_flex: ShaftFlex = "regular"
-    kick_point: KickPoint = "mid"
+    total_length: float = Field(default=1.15, ge=0.5, le=1.5)
+    shaft_length: float = Field(default=1.05, ge=0.4, le=1.4)
+    head_mass: float = Field(default=0.20, ge=0.05, le=0.6)
+    shaft_mass: float = Field(default=0.07, ge=0.02, le=0.3)
+    grip_mass: float = Field(default=0.05, ge=0.01, le=0.2)
     loft_angle: float = Field(default=10.5, ge=0.0, le=70.0)
-    face_angle: float = Field(default=0.0, ge=-15.0, le=15.0)
-    lie_angle: float = Field(default=56.0, ge=40.0, le=80.0)
 
     # Problem & solver configuration
+    # Lists need a literal default: a default_factory is left out of the schema,
+    # and the web page then submits an empty selection.
     objectives: list[ObjectiveName] = Field(
-        default_factory=_default_objectives,
+        default=["clubhead_velocity", "injury_risk"],
         min_length=1,
+        json_schema_extra={"uniqueItems": True},
     )
     constraints: list[ConstraintName] = Field(
-        default_factory=_default_constraints,
+        default=["torque_limits"],
+        json_schema_extra={"uniqueItems": True},
     )
     n_nodes: int = Field(default=50, ge=2, le=500, strict=True)
-    swing_duration: float = Field(default=1.2, gt=0.1, le=5.0)
-    backswing_fraction: float = Field(default=0.4, gt=0.05, lt=0.95)
+    swing_duration: float = Field(default=1.2, ge=0.1, le=5.0)
+    backswing_fraction: float = Field(default=0.4, ge=0.05, le=0.95)
     max_iterations: int = Field(default=500, ge=1, le=5000, strict=True)
     tolerance: float = Field(default=1e-6, gt=0.0, le=1e-1)
     solver: SolverName = "SLSQP"
@@ -129,13 +104,9 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("head_mass", "number", "club", "kg", "Clubhead mass."),
     ("shaft_mass", "number", "club", "kg", "Shaft mass."),
     ("grip_mass", "number", "club", "kg", "Grip mass."),
-    ("shaft_flex", "select", "club", None, "Nominal shaft flex class."),
-    ("kick_point", "select", "club", None, "Shaft bend/kick point profile."),
     ("loft_angle", "number", "club", "deg", "Static clubface loft angle."),
-    ("face_angle", "number", "club", "deg", "Static clubface angle."),
-    ("lie_angle", "number", "club", "deg", "Static club lie angle."),
     ("objectives", "select", "solver", None, "Active optimization objectives."),
-    ("constraints", "select", "solver", None, "Enforced problem constraints."),
+    ("constraints", "select", "solver", None, "Constraints besides joint limits."),
     ("n_nodes", "number", "solver", None, "Collocation node count (>= 2)."),
     ("swing_duration", "number", "solver", "s", "Total swing duration."),
     ("backswing_fraction", "slider", "solver", None, "Fraction spent in backswing."),
@@ -178,23 +149,14 @@ def build_optimizer_models(
         head_mass=parsed.head_mass,
         shaft_mass=parsed.shaft_mass,
         grip_mass=parsed.grip_mass,
-        shaft_flex=parsed.shaft_flex,
-        kick_point=parsed.kick_point,
         loft_angle=parsed.loft_angle,
-        face_angle=parsed.face_angle,
-        lie_angle=parsed.lie_angle,
     )
-    default_weights = {
-        OptimizationObjective.CLUBHEAD_VELOCITY: 1.0,
-        OptimizationObjective.INJURY_RISK: 0.3,
-    }
-    objectives = {
-        OptimizationObjective(name): default_weights.get(
-            OptimizationObjective(name), 1.0
-        )
-        for name in parsed.objectives
-    }
-    constraints = [OptimizationConstraint(name) for name in parsed.constraints]
+    chosen = [OptimizationObjective(name) for name in parsed.objectives]
+    objectives = {name: _CONFIG.objectives.get(name, 1.0) for name in chosen}
+    constraints = [
+        OptimizationConstraint.JOINT_LIMITS,
+        *(OptimizationConstraint(name) for name in parsed.constraints),
+    ]
     config = OptimizationConfig(
         objectives=objectives,
         constraints=constraints,
@@ -221,8 +183,6 @@ def swing_optimizer_contract() -> ToolContract:
 
 
 __all__ = [
-    "CONSTRAINT_OPTIONS",
-    "OBJECTIVE_OPTIONS",
     "SwingOptimizerToolInputs",
     "TOOL_ID",
     "TOOL_TITLE",

@@ -9,12 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+import numpy as np
 import pytest
 
+from src.shared.python.optimization._swing_constraints import build_constraints
 from src.shared.python.optimization._swing_models import (
+    ClubModel,
+    GolferModel,
+    OptimizationConfig,
     OptimizationConstraint,
     OptimizationObjective,
 )
+from src.shared.python.optimization._swing_objectives import compute_objective
 from src.shared.python.optimization.swing_optimizer import SwingOptimizer
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
@@ -104,32 +110,49 @@ def test_swing_optimizer_defaults_and_all_enums_round_trip_domain_models() -> No
     assert optimizer.config.n_nodes == config.n_nodes
 
     props = contract.input_schema["properties"]
-    # Every declared objective enum value round-trips
-    obj_enum = props["objectives"]["items"]["enum"]
-    assert set(obj_enum) == {o.value for o in OptimizationObjective}
-    for obj in obj_enum:
+    # Every offered objective is one the optimizer scores
+    swing = np.linspace(0.0, 25.0, 14 * 50)  # fast enough to strain
+    for obj in props["objectives"]["items"]["enum"]:
         payload = {**defaults, "objectives": [obj]}
         g, c, cfg = build_optimizer_models(validate_inputs(contract, payload))
-        assert OptimizationObjective(obj) in cfg.objectives
-        SwingOptimizer(g, c, cfg)
+        assert set(cfg.objectives) == {OptimizationObjective(obj)}
+        opt = SwingOptimizer(g, c, cfg)
+        assert compute_objective(swing, cfg, opt.torque_limits, g, c, opt.system_moi)
 
-    # Every declared constraint enum value round-trips
-    con_enum = props["constraints"]["items"]["enum"]
-    assert set(con_enum) == {c.value for c in OptimizationConstraint}
-    for con in con_enum:
+    # Every offered constraint is one the optimizer enforces
+    for con in props["constraints"]["items"]["enum"]:
         payload = {**defaults, "constraints": [con]}
         g, c, cfg = build_optimizer_models(validate_inputs(contract, payload))
         assert OptimizationConstraint(con) in cfg.constraints
+        opt = SwingOptimizer(g, c, cfg)
+        assert build_constraints(cfg, g, c, opt.torque_limits, opt.system_moi)
+
+    for value in props["solver"]["enum"]:
+        payload = {**defaults, "solver": value}
+        g, c, cfg = build_optimizer_models(validate_inputs(contract, payload))
         SwingOptimizer(g, c, cfg)
 
-    # Every shaft_flex, kick_point, and solver enum value round-trips
-    for key in ("shaft_flex", "kick_point", "solver"):
-        values = props[key]["enum"]
-        assert len(values) >= 3
-        for value in values:
-            payload = {**defaults, key: value}
-            g, c, cfg = build_optimizer_models(validate_inputs(contract, payload))
-            SwingOptimizer(g, c, cfg)
+
+def test_untouched_page_runs_the_optimizer_defaults() -> None:
+    from src.tools.swing_optimizer.tool_contract import (
+        build_optimizer_models,
+        swing_optimizer_contract,
+    )
+
+    contract = swing_optimizer_contract()
+    # The page can only preselect a value that the schema states.
+    assert set(_defaults(contract)) == set(contract.input_schema["properties"])
+    models = build_optimizer_models(validate_inputs(contract, {}))
+    assert models == (GolferModel(), ClubModel(), OptimizationConfig())
+
+
+def test_page_can_show_every_limit() -> None:
+    """The web page reads ``minimum`` and ``maximum``, not the exclusive forms."""
+    from src.tools.swing_optimizer.tool_contract import swing_optimizer_contract
+
+    for name, prop in swing_optimizer_contract().input_schema["properties"].items():
+        if prop["type"] in ("number", "integer") and name != "tolerance":
+            assert {"minimum", "maximum"} <= set(prop), name
 
 
 @pytest.mark.parametrize(
@@ -137,9 +160,11 @@ def test_swing_optimizer_defaults_and_all_enums_round_trip_domain_models() -> No
     [
         {"objectives": []},
         {"objectives": ["not_an_objective"]},
+        {"objectives": ["accuracy"]},
+        {"objectives": ["injury_risk", "injury_risk"]},
         {"constraints": ["not_a_constraint"]},
-        {"shaft_flex": "titanium_noodle"},
-        {"kick_point": "ultra_low"},
+        {"shaft_flex": "regular"},
+        {"solver": "L-BFGS-B"},
         {"solver": "bogus_solver"},
         {"n_nodes": 1},
         {"swing_duration": 0.0},
