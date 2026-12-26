@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ from src.shared.python.tool_contract import (  # noqa: E402
 )
 
 pytestmark = pytest.mark.unit
-_SCHEMA_PATH = Path(__file__).resolve().parents[3] / "schemas" / "tool-contract-v1.json"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
 def test_swing_objective_lab_contract_schema_no_router_and_qt_free() -> None:
@@ -38,7 +40,12 @@ def test_swing_objective_lab_contract_schema_no_router_and_qt_free() -> None:
         "assert swing_objective_lab_contract().tool_id == 'swing_objective_lab'"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        [sys.executable, "-c", script],
+        cwd=str(_REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr
 
