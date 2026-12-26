@@ -155,7 +155,7 @@ def _collect_metrics(engine_manager: EngineManager) -> dict[str, Any]:
 
     metrics: dict[str, Any] = {}
 
-    sim_time = getattr(engine, "time", 0.0)
+    sim_time = engine.get_time()
     metrics["sim_time"] = sim_time
 
     try:
@@ -484,7 +484,7 @@ async def get_analysis_statistics(
             _compute_statistics, snapshots, total - len(snapshots), since, limit
         )
         return AnalysisStatisticsResponse(
-            sim_time=getattr(engine, "time", 0.0),
+            sim_time=engine.get_time(),
             sample_count=len(snapshots),
             metrics=summaries,
             time_series=time_series,
