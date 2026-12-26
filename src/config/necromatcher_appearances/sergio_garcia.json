@@ -9,6 +9,14 @@
   "cap_material": "cap_white",
   "hair_style": "short_crop",
   "shoe_material": "shoe_white",
-  "shirt_rgb": [0.12, 0.34, 0.78],
-  "trousers_rgb": [0.22, 0.23, 0.26]
+  "shirt_rgb": [
+    0.36,
+    0.08,
+    0.12
+  ],
+  "trousers_rgb": [
+    0.1,
+    0.12,
+    0.15
+  ]
 }

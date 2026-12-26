@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -28,6 +30,7 @@ CONFIG_DIR = REPO_ROOT / "src" / "config"
 MATRIX_PATH = CONFIG_DIR / "engine_capability_matrix.v2.json"
 TOLERANCES_PATH = CONFIG_DIR / "parity_tolerances.yaml"
 CHANGELOG_PATH = CONFIG_DIR / "parity_capability_changelog.yaml"
+DEFAULT_BASE_REF = "origin/main"
 
 SCHEMA_VERSION = "2.0.0"
 PARITY_ENGINES = frozenset(
@@ -104,8 +107,15 @@ def _bounds(tolerances: Mapping[str, Any]) -> dict[str, dict[str, float]]:
             continue
         maxima: dict[str, float] = {}
         for name, spec in body["bounds"].items():
-            if isinstance(spec, dict) and isinstance(spec.get("max"), (int, float)):
-                maxima[str(name)] = float(spec["max"])
+            if not isinstance(spec, dict):
+                continue
+            val = spec.get("max")
+            if (
+                not isinstance(val, bool)
+                and isinstance(val, (int, float))
+                and math.isfinite(float(val))
+            ):
+                maxima[str(name)] = float(val)
         parsed[str(regime)] = maxima
     return parsed
 
@@ -359,19 +369,122 @@ def validate_matrix(
     return findings
 
 
+def _safe_git_arg(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.startswith("-")
+        and "\x00" not in value
+    )
+
+
+def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=repo_root, check=False, capture_output=True, text=True
+    )
+
+
+def _detect_git_root(path: Path) -> Path | None:
+    resolved, repo_root = path.resolve(), REPO_ROOT.resolve()
+    if resolved.is_relative_to(repo_root):
+        return repo_root
+    parent = resolved if resolved.is_dir() else resolved.parent
+    proc = _git(parent, "rev-parse", "--show-toplevel")
+    return (
+        Path(proc.stdout.strip()).resolve()
+        if proc.returncode == 0 and proc.stdout.strip()
+        else None
+    )
+
+
+def _resolve_git_ref(base_ref: str, repo_root: Path) -> str | None:
+    if not _safe_git_arg(base_ref):
+        return None
+    candidates = (base_ref, "main") if base_ref == DEFAULT_BASE_REF else (base_ref,)
+    return next(
+        (
+            c
+            for c in candidates
+            if _git(
+                repo_root, "rev-parse", "--verify", "--quiet", f"{c}^{{commit}}"
+            ).returncode
+            == 0
+        ),
+        None,
+    )
+
+
+def load_git_baseline_document(
+    rel_path: str,
+    *,
+    base_ref: str = DEFAULT_BASE_REF,
+    repo_root: Path = REPO_ROOT,
+    is_json: bool = False,
+) -> tuple[Any, list[str]]:
+    """Read a baseline matrix or tolerances document from local git (no network)."""
+    if not _safe_git_arg(rel_path):
+        return None, [_finding("baseline_unavailable", f"invalid path {rel_path!r}")]
+    if (resolved := _resolve_git_ref(base_ref, repo_root)) is None:
+        return None, [
+            _finding("baseline_unavailable", f"{base_ref} not found in git repository")
+        ]
+    if (proc := _git(repo_root, "show", f"{resolved}:{rel_path}")).returncode != 0:
+        return None, [
+            _finding("baseline_unavailable", f"{resolved}:{rel_path} unreadable")
+        ]
+    try:
+        return (json.loads(proc.stdout) if is_json else yaml.safe_load(proc.stdout)), []
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        return None, [_finding("baseline_unavailable", f"{resolved}:{rel_path}: {exc}")]
+
+
 def validate_paths(
     matrix_path: Path = MATRIX_PATH,
     tolerances_path: Path = TOLERANCES_PATH,
     changelog_path: Path = CHANGELOG_PATH,
+    *,
+    base_ref: str | None = DEFAULT_BASE_REF,
+    repo_root: Path | None = None,
 ) -> list[str]:
-    """Load the three committed documents and validate them."""
+    """Load the three documents and validate them against the baseline ref."""
     matrix, matrix_errors = _load_json(matrix_path)
     tolerances, tolerance_errors = _load_yaml(tolerances_path)
     changelog, changelog_errors = _load_yaml(changelog_path)
-    findings = matrix_errors + tolerance_errors + changelog_errors
-    if findings:
+    if findings := matrix_errors + tolerance_errors + changelog_errors:
         return findings
-    return validate_matrix(matrix, tolerances, changelog)
+    if base_ref is None:
+        return validate_matrix(matrix, tolerances, changelog)
+    root = (
+        repo_root.resolve()
+        if repo_root is not None
+        else _detect_git_root(tolerances_path)
+    )
+    if root is None:
+        return validate_matrix(matrix, tolerances, changelog) + [
+            _finding("baseline_unavailable", f"{base_ref} has no git repository")
+        ]
+    try:
+        rel_matrix = matrix_path.resolve().relative_to(root).as_posix()
+        rel_tol = tolerances_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return validate_matrix(matrix, tolerances, changelog) + [
+            _finding("baseline_unavailable", f"paths lie outside {root.name}")
+        ]
+    base_matrix, m_err = load_git_baseline_document(
+        rel_matrix, base_ref=base_ref, repo_root=root, is_json=True
+    )
+    base_tol, t_err = load_git_baseline_document(
+        rel_tol, base_ref=base_ref, repo_root=root, is_json=False
+    )
+    if base_errors := m_err + t_err:
+        return validate_matrix(matrix, tolerances, changelog) + base_errors
+    return validate_matrix(
+        matrix,
+        tolerances,
+        changelog,
+        baseline_matrix=base_matrix,
+        baseline_tolerances=base_tol,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -380,8 +493,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--matrix", type=Path, default=MATRIX_PATH)
     parser.add_argument("--tolerances", type=Path, default=TOLERANCES_PATH)
     parser.add_argument("--changelog", type=Path, default=CHANGELOG_PATH)
+    parser.add_argument("--base-ref", default=DEFAULT_BASE_REF)
+    parser.add_argument("--repo-root", type=Path, default=None)
+    parser.add_argument("--no-baseline", action="store_true")
     args = parser.parse_args(argv)
-    findings = validate_paths(args.matrix, args.tolerances, args.changelog)
+    findings = validate_paths(
+        args.matrix,
+        args.tolerances,
+        args.changelog,
+        base_ref=None if args.no_baseline else args.base_ref,
+        repo_root=args.repo_root,
+    )
     for finding in findings:
         print(finding, file=sys.stderr)
     return 1 if findings else 0

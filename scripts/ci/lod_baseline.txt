@@ -407,7 +407,6 @@ src/unreal_integration/vr_interaction.py	self.gesture.name.lower	1
 src/unreal_integration/vr_interaction.py	self.hand.name.lower	1
 src/unreal_integration/vr_interaction.py	self.interaction_mode.name.lower	1
 src/unreal_integration/vr_interaction.py	self.locomotion_mode.name.lower	1
-src/shared/python/chat/websocket_protocol.py	websocket.app.state.chat_service	1
 src/shared/python/data_processing/processor.py	self._df.dtypes.items	1
 src/shared/python/humanoid_character_builder/interfaces/api.py	self.mesh_result.mesh_paths.values	1
 src/shared/python/humanoid_character_builder/interfaces/api.py	self.mesh_result.collision_paths.values	1

@@ -7,12 +7,18 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 20.0,
   "sources": [
-    "Modern Tour 45.5 in carbon-head driver spec (ERA_CLUBS modern_tour_driver)",
-    "Published Modern Tour biomechanics benchmarks: extreme bowed lead wrist at top, wide athletic stance, deep hip turn"
+    "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
+    "Hybrid combines the modern_tour_driver equipment preset with an illustrative motion profile. The era describes styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
-    "muscle_activation_emg"
+    "muscle_activation_emg",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.76,
@@ -41,30 +47,5 @@
   "finish_spine_extension_deg": 10.0,
   "finish_hand_height_offset_m": 0.04,
   "tee_height_m": 0.044,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {
-      "target": 1.42,
-      "uncertainty": 0.08
-    },
-    "tempo_ratio": {
-      "target": 2.92,
-      "uncertainty": 0.18
-    },
-    "x_factor_deg": {
-      "target": 54.0,
-      "uncertainty": 5.0
-    },
-    "lead_heel_lift_top_mm": {
-      "target": 0.0,
-      "uncertainty": 10.0
-    },
-    "pelvis_turn_top_deg": {
-      "target": 48.0,
-      "uncertainty": 6.0
-    },
-    "thorax_turn_top_deg": {
-      "target": 102.0,
-      "uncertainty": 6.0
-    }
-  }
+  "reference_benchmarks": {}
 }
