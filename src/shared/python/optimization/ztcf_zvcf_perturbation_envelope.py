@@ -292,63 +292,32 @@ def _canon_floats(value: object) -> object:
     return value
 
 
-def _input_fingerprint(
-    *,
-    ztcf_id: str,
-    zvcf_id: str,
-    frame_id: str,
-    units: str,
-    seed: int,
-    a_ztcf: NDArray[np.float64],
-    a_zvcf: NDArray[np.float64],
-    a_full: NDArray[np.float64],
-    hb: NDArray[np.float64],
-    delta_tau: NDArray[np.float64],
-    matched: tuple,
-    candidate: tuple,
-    target: tuple,
-    radius: float,
-    actual: float,
-    predicted: float,
-    cfg: PerturbationEnvelopeConfig,
-) -> str:
-    """SHA-256 over the validated inputs and config (not just the verdict)."""
-    payload = _canon_floats(
-        {
-            "schema": SCHEMA,
-            "ztcf_id": ztcf_id,
-            "zvcf_id": zvcf_id,
-            "frame_id": frame_id,
-            "units": units,
-            "seed": seed,
-            "a_ztcf_rad_s2": a_ztcf,
-            "a_zvcf_base_rad_s2": a_zvcf,
-            "a_full_base_rad_s2": a_full,
-            "control_operator_hb": list(hb),
-            "delta_tau_nm": delta_tau,
-            "matched_delivery": list(matched),
-            "candidate_delivery": list(candidate),
-            "target_delivery": list(target),
-            "trust_radius_nm": radius,
-            "actual_reduction": actual,
-            "predicted_reduction": predicted,
-            "config": asdict(cfg),
-        }
-    )
-    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+@dataclass(frozen=True, slots=True)
+class _ValidatedStep:
+    """Shape-checked arrays and finite scalars of one caller step."""
+
+    a_ztcf: NDArray[np.float64]
+    a_zvcf: NDArray[np.float64]
+    a_full: NDArray[np.float64]
+    hb: NDArray[np.float64]
+    delta_tau: NDArray[np.float64]
+    radius: float
+    actual: float
+    predicted: float
+    seed: int
 
 
-def evaluate_perturbation_envelope(
-    inp: PerturbationEnvelopeInput,
-    config: PerturbationEnvelopeConfig | None = None,
-) -> PerturbationEnvelopeReportV1:
-    """Evaluate one ZTCF/ZVCF torque step against trust region and delivery gate."""
-    cfg = _validated_config(PerturbationEnvelopeConfig() if config is None else config)
-    _check(inp.frame_id == FRAME_ID, _HYG, "frame_id must be z_up_rh", inp.frame_id)
-    _check(inp.units == UNITS, _HYG, "units must be SI", inp.units)
-    _check(inp.ztcf_id == ZTCF_TAG, _ZVC, "ztcf_id must be ztcf/1", inp.ztcf_id)
-    _check(inp.zvcf_id == ZVCF_TAG, _ZVC, "zvcf_id must be zvcf/2", inp.zvcf_id)
+@dataclass(frozen=True, slots=True)
+class _Deliveries:
+    """Validated matched/candidate/target scalars, each in field order."""
+
+    matched: tuple
+    candidate: tuple
+    target: tuple
+
+
+def _validated_step(inp: PerturbationEnvelopeInput) -> _ValidatedStep:
+    """Return every array and scalar of ``inp`` once its rank and shape hold."""
     seed = _seed_value(inp.seed)
     radius = _raw_scalar(inp.trust_radius_nm, "trust_radius_nm")
     _check(radius > 0.0, _HYG, "trust_radius_nm must be > 0", radius)
@@ -367,56 +336,109 @@ def evaluate_perturbation_envelope(
     _check(nu >= 1, _HYG, "delta_tau_nm must be non-empty", nu)
     hb = _finite_array(inp.control_operator_hb, 2, "control_operator_hb")
     _check(hb.shape == (nv, nu), _HYG, "control_operator_hb must be (nv, nu)")
+    return _ValidatedStep(
+        a_ztcf, a_zvcf, a_full, hb, delta_tau, radius, actual, predicted, seed
+    )
 
-    closure_err = float(np.max(np.abs((a_ztcf + a_zvcf) - a_full)))
-    scale = max(1.0, float(np.max(np.abs(a_full))))
+
+def _deliveries(inp: PerturbationEnvelopeInput) -> _Deliveries:
+    """Return the matched, candidate and target scalars, each rank-checked."""
+    return _Deliveries(
+        _scalars(inp.matched_delivery, "matched"),
+        _scalars(inp.candidate_delivery, "cand"),
+        _scalars(inp.target_delivery, "target"),
+    )
+
+
+def _closure_and_ball(step: _ValidatedStep) -> tuple:
+    """Return the affine-closure error and the step's l2 norm, or raise."""
+    closure_err = float(np.max(np.abs((step.a_ztcf + step.a_zvcf) - step.a_full)))
+    scale = max(1.0, float(np.max(np.abs(step.a_full))))
     _check(closure_err <= ZERO_TOL * scale, _ZVC, "closure breach", closure_err)
-    step_l2 = float(np.linalg.norm(delta_tau))
+    step_l2 = float(np.linalg.norm(step.delta_tau))
     _check(
-        step_l2 <= radius + ZERO_TOL * max(1.0, radius),
+        step_l2 <= step.radius + ZERO_TOL * max(1.0, step.radius),
         _TRV,
         "step leaves the ball",
         step_l2,
     )
+    return closure_err, step_l2
 
-    delta_a = np.asarray(hb @ delta_tau, dtype=np.float64)
-    delta_a.setflags(write=False)
-    denom = float(np.linalg.norm(a_ztcf)) + float(np.linalg.norm(a_zvcf)) + 1e-12
-    ratio = float(np.linalg.norm(delta_a)) / denom
-    probes = _ball_probes(nu, radius, int(cfg.n_probes), seed)
-    probe_max = float(np.max(np.linalg.norm(probes @ hb.T, axis=1)))
-    rho = actual / predicted
-    decision, next_radius = _decide(rho, cfg, radius, step_l2)
 
-    m_face, m_path, m_aoa, m_speed = _scalars(inp.matched_delivery, "matched")
-    c_face, c_path, c_aoa, c_speed = _scalars(inp.candidate_delivery, "cand")
-    t_face, t_path, t_aoa = _scalars(inp.target_delivery, "target")
-    met = (
+def _delivery_met(deliveries: _Deliveries, cfg: PerturbationEnvelopeConfig) -> bool:
+    """Return whether the candidate still hits the target inside every tolerance."""
+    m_face, _m_path, _m_aoa, m_speed = deliveries.matched
+    c_face, c_path, c_aoa, c_speed = deliveries.candidate
+    t_face, t_path, t_aoa = deliveries.target
+    return (
         abs(c_face - t_face) <= cfg.face_atol_deg
         and abs(c_path - t_path) <= cfg.path_atol_deg
         and abs(c_aoa - t_aoa) <= cfg.aoa_atol_deg
         and abs(c_speed - m_speed) <= cfg.speed_atol_mps
     )
 
-    fingerprint = _input_fingerprint(
-        ztcf_id=inp.ztcf_id,
-        zvcf_id=inp.zvcf_id,
-        frame_id=inp.frame_id,
-        units=inp.units,
-        seed=seed,
-        a_ztcf=a_ztcf,
-        a_zvcf=a_zvcf,
-        a_full=a_full,
-        hb=hb,
-        delta_tau=delta_tau,
-        matched=(m_face, m_path, m_aoa, m_speed),
-        candidate=(c_face, c_path, c_aoa, c_speed),
-        target=(t_face, t_path, t_aoa),
-        radius=radius,
-        actual=actual,
-        predicted=predicted,
-        cfg=cfg,
+
+def _input_fingerprint(
+    inp: PerturbationEnvelopeInput,
+    step: _ValidatedStep,
+    deliveries: _Deliveries,
+    cfg: PerturbationEnvelopeConfig,
+) -> str:
+    """SHA-256 over the validated inputs and config (not just the verdict)."""
+    payload = _canon_floats(
+        {
+            "schema": SCHEMA,
+            "ztcf_id": inp.ztcf_id,
+            "zvcf_id": inp.zvcf_id,
+            "frame_id": inp.frame_id,
+            "units": inp.units,
+            "seed": step.seed,
+            "a_ztcf_rad_s2": step.a_ztcf,
+            "a_zvcf_base_rad_s2": step.a_zvcf,
+            "a_full_base_rad_s2": step.a_full,
+            "control_operator_hb": list(step.hb),
+            "delta_tau_nm": step.delta_tau,
+            "matched_delivery": list(deliveries.matched),
+            "candidate_delivery": list(deliveries.candidate),
+            "target_delivery": list(deliveries.target),
+            "trust_radius_nm": step.radius,
+            "actual_reduction": step.actual,
+            "predicted_reduction": step.predicted,
+            "config": asdict(cfg),
+        }
     )
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def evaluate_perturbation_envelope(
+    inp: PerturbationEnvelopeInput,
+    config: PerturbationEnvelopeConfig | None = None,
+) -> PerturbationEnvelopeReportV1:
+    """Evaluate one ZTCF/ZVCF torque step against trust region and delivery gate."""
+    cfg = _validated_config(PerturbationEnvelopeConfig() if config is None else config)
+    _check(inp.frame_id == FRAME_ID, _HYG, "frame_id must be z_up_rh", inp.frame_id)
+    _check(inp.units == UNITS, _HYG, "units must be SI", inp.units)
+    _check(inp.ztcf_id == ZTCF_TAG, _ZVC, "ztcf_id must be ztcf/1", inp.ztcf_id)
+    _check(inp.zvcf_id == ZVCF_TAG, _ZVC, "zvcf_id must be zvcf/2", inp.zvcf_id)
+    step = _validated_step(inp)
+    closure_err, step_l2 = _closure_and_ball(step)
+
+    delta_a = np.asarray(step.hb @ step.delta_tau, dtype=np.float64)
+    delta_a.setflags(write=False)
+    denom = (
+        float(np.linalg.norm(step.a_ztcf)) + float(np.linalg.norm(step.a_zvcf)) + 1e-12
+    )
+    ratio = float(np.linalg.norm(delta_a)) / denom
+    nu = step.delta_tau.shape[0]
+    probes = _ball_probes(nu, step.radius, int(cfg.n_probes), step.seed)
+    probe_max = float(np.max(np.linalg.norm(probes @ step.hb.T, axis=1)))
+    rho = step.actual / step.predicted
+    decision, next_radius = _decide(rho, cfg, step.radius, step_l2)
+
+    deliveries = _deliveries(inp)
+    met = _delivery_met(deliveries, cfg)
+    fingerprint = _input_fingerprint(inp, step, deliveries, cfg)
 
     # Field order mirrors PerturbationEnvelopeReportV1; the digest is added below.
     draft = PerturbationEnvelopeReportV1(
@@ -424,7 +446,7 @@ def evaluate_perturbation_envelope(
         inp.zvcf_id,
         inp.frame_id,
         inp.units,
-        seed,
+        step.seed,
         closure_err,
         step_l2,
         delta_a,
