@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 
-from shared.python.shadow_tracker._validation import (
+from src.shared.python.shadow_tracker._validation import (
     FRAME_SCHEMA_VERSION,
     MASK_SCHEMA_VERSION,
 )
-from shared.python.shadow_tracker.mask_records import MaskFrame
-from shared.python.shadow_tracker.segmentation import ManualMaskProvider
-from shared.python.shadow_tracker.source_records import FrameIdentity
+from src.shared.python.shadow_tracker.mask_records import MaskFrame
+from src.shared.python.shadow_tracker.segmentation import ManualMaskProvider
+from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
 pytestmark = pytest.mark.unit
 

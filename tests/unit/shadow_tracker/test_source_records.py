@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from shared.python.shadow_tracker.source_records import (
+from src.shared.python.shadow_tracker.source_records import (
     FrameIdentity,
     SourceAsset,
     validate_frame_sequence,

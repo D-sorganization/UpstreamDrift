@@ -5,14 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     CandidateResult,
     FitRequest,
     FrameObservation,
     ReplayAudit,
     ResultBundle,
 )
-from shared.python.shadow_tracker.evaluation import (
+from src.shared.python.shadow_tracker.evaluation import (
     AblationResult,
     AmbiguityReport,
     CoverageMetric,
