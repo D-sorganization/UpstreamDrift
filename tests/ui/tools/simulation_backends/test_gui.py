@@ -68,13 +68,16 @@ def test_untouched_window_matches_the_tool_contract(widget) -> None:  # noqa: AN
     contract = simulation_backends_contract()
     page = validate_inputs(contract, {})
     props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
     for spin, name in (
         (widget.horizon_spin, "horizon_steps"),
         (widget.dt_spin, "timestep_s"),
     ):
+        field_schema = props[name]
+        assert isinstance(field_schema, dict)
         assert spin.value() == pytest.approx(page[name])
-        assert spin.minimum() == pytest.approx(props[name]["minimum"])
-        assert spin.maximum() == pytest.approx(props[name]["maximum"])
+        assert spin.minimum() == pytest.approx(field_schema["minimum"])
+        assert spin.maximum() == pytest.approx(field_schema["maximum"])
     assert widget.current_backend_name() == page["backend"]
     assert widget.current_params() == GolfModelParams.default()
 
