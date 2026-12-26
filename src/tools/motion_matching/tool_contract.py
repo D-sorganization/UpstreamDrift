@@ -25,11 +25,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.shared.python.tool_contract import (
-    FieldHint,
-    GroupHint,
-    ResultHint,
+    ControlKind,
+    ResultViewer,
     ToolContract,
-    UiHints,
+    build_result_hints,
+    build_ui_hints,
 )
 from src.tools.motion_matching import request_model
 
@@ -44,10 +44,7 @@ TrackingBackendName = Literal["kkt", "mj-inverse"]
 StepModeName = Literal["physical", "projection"]
 SolverName = Literal["quadprog"]
 NeuralModeName = Literal["classical", "preview", "verified"]
-ControlName = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
+ControlName = ControlKind
 
 OMITTED_MATCH_REQUEST_FIELDS: frozenset[str] = frozenset(
     {
@@ -172,20 +169,6 @@ def _input_schema() -> dict[str, Any]:
     return schema
 
 
-def _build_hints() -> UiHints:
-    """Build typed ``UiHints`` with per-group page ordering."""
-    grouped = {gid: [f for f in _FIELDS if f[2] == gid] for gid, _ in _GROUPS}
-    hints = {
-        name: FieldHint(control=ctrl, group=grp, order=idx, unit=unit, help=text)
-        for gid, items in grouped.items()
-        for idx, (name, ctrl, grp, unit, text) in enumerate(items)
-    }
-    return UiHints(
-        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
-        fields=hints,
-    )
-
-
 def motion_matching_contract() -> ToolContract:
     """Return the versioned headless contract for the ``motion_matching`` tile."""
     return ToolContract(
@@ -193,11 +176,8 @@ def motion_matching_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_build_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
