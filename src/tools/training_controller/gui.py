@@ -875,6 +875,7 @@ def build_default_controller() -> TrainingDashboardController:
 
 
 def main() -> int:
+    """Run the training dashboard and return the Qt event loop's exit code."""
     import sys
     from PyQt6.QtWidgets import QApplication
 

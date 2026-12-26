@@ -34,11 +34,13 @@ class _MetricFeed:
         self._job_id = job_id
 
     def emit_metric(self, metric: TrainingMetric) -> None:
+        """Forward the metric to the dashboard for this job."""
         self._controller.ingest_metric(self._job_id, metric)
 
     def emit_status(
         self, status: TrainingStatus, *, message: str | None = None
     ) -> None:
+        """Log the runner's status while the scheduler owns state transitions."""
         logger.info("job %s: %s %s", self._job_id.value, status.value, message or "")
 
 
