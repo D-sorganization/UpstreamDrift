@@ -110,6 +110,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1035 | `src/api/services/chat_service.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
+| 1028 | `src/shared/python/workspace/necromatcher_roster_replay_readiness.py` |
 | 1027 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
 | 1021 | `src/tools/bunker_shot_gui/slices.py` |
