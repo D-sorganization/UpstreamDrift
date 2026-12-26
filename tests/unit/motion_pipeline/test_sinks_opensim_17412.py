@@ -1,0 +1,148 @@
+"""Unit tests for the OpenSim STO/MOT mocap sink adapter (#17412)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.motion_pipeline.contracts import (
+    JointDef,
+    JointStateFrame,
+    JointTrajectory,
+    MarkerFrame,
+    MarkerTrajectory,
+    MotionTrajectory,
+    SkeletonRig,
+)
+from src.shared.python.motion_pipeline.sinks import (
+    LossyConversionError,
+    get_sink,
+    list_sinks,
+    write_any,
+)
+from src.shared.python.motion_pipeline.sources.sto_mot_adapter import (
+    OpenSimSTOMOTAdapter,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _make_skeleton() -> SkeletonRig:
+    return SkeletonRig(
+        id="test-rig",
+        joints={
+            "pelvis_tilt": JointDef(name="pelvis_tilt", parent=None, axes=["X"], children=["hip_flexion_r"]),
+            "hip_flexion_r": JointDef(name="hip_flexion_r", parent="pelvis_tilt", axes=["X"]),
+        },
+        root_joint="pelvis_tilt",
+    )
+
+
+def _make_joint_trajectory(*, with_qdot: bool = False) -> JointTrajectory:
+    skel = _make_skeleton()
+    frames = [
+        JointStateFrame(
+            timestamp=0.0,
+            q=[0.123456789012345, -0.987654321098765],
+            qdot=[1.0, -0.5] if with_qdot else None,
+            frame_index=0,
+        ),
+        JointStateFrame(
+            timestamp=0.01,
+            q=[0.234567890123456, -0.876543210987654],
+            qdot=[1.1, -0.4] if with_qdot else None,
+            frame_index=1,
+        ),
+    ]
+    return JointTrajectory(id="traj-1", skeleton=skel, frames=frames)
+
+
+class _DummyProjectable:
+    def to_joint_trajectory(self) -> JointTrajectory:
+        return _make_joint_trajectory()
+
+
+@pytest.mark.parametrize("ext", [".sto", ".mot"])
+def test_opensim_sink_registered_and_exact_binary64_round_trip(
+    tmp_path: Path, ext: str
+) -> None:
+    assert "opensim_sto_mot" in list_sinks()
+    sink = get_sink(f"trial{ext}")
+    assert sink.format_name == "opensim_sto_mot"
+
+    traj = _make_joint_trajectory()
+    out = tmp_path / f"roundtrip{ext}"
+    res = write_any(traj, out)
+    assert res.path == out
+    assert res.format_name == "opensim_sto_mot"
+    assert res.frame_count == 2
+    assert res.lossy is False
+    assert res.dropped_fields == ()
+
+    loaded = OpenSimSTOMOTAdapter().load(out)
+    assert isinstance(loaded, MotionTrajectory)
+    assert list(loaded.skeleton.joints.keys()) == ["pelvis_tilt", "hip_flexion_r"]
+    for src_f, dst_f in zip(traj.frames, loaded.trajectory.frames, strict=True):
+        assert math.isclose(src_f.timestamp, dst_f.timestamp, abs_tol=1e-12, rel_tol=0.0)
+        for sv, dv in zip(src_f.q, dst_f.q, strict=True):
+            assert math.isclose(sv, dv, abs_tol=1e-12, rel_tol=0.0)
+
+
+def test_opensim_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
+    tmp_path: Path,
+) -> None:
+    # 1. qdot dropped when writing JointTrajectory
+    traj_with_qdot = _make_joint_trajectory(with_qdot=True)
+    out_qdot = tmp_path / "with_qdot.mot"
+    with pytest.raises(LossyConversionError):
+        write_any(traj_with_qdot, out_qdot)
+    assert not out_qdot.exists()
+
+    res_qdot = write_any(traj_with_qdot, out_qdot, allow_lossy=True)
+    assert res_qdot.lossy is True
+    assert "qdot" in res_qdot.dropped_fields
+
+    # 2. marker_reference dropped when writing MotionTrajectory
+    traj = _make_joint_trajectory()
+    motion = MotionTrajectory(
+        id="motion-1",
+        skeleton=traj.skeleton,
+        trajectory=traj,
+        marker_reference=MarkerTrajectory(
+            id="m-1",
+            markers=["LASI"],
+            frames=[MarkerFrame(timestamp=0.0, positions={"LASI": [0.1, 0.2, 0.3]})],
+        ),
+    )
+    out_mot = tmp_path / "with_markers.sto"
+    with pytest.raises(LossyConversionError):
+        write_any(motion, out_mot)
+    res_mot = write_any(motion, out_mot, allow_lossy=True)
+    assert res_mot.lossy is True
+    assert "marker_reference" in res_mot.dropped_fields
+
+    # 3. projectable payload via to_joint_trajectory()
+    out_proj = tmp_path / "projected.mot"
+    with pytest.raises(LossyConversionError):
+        write_any(_DummyProjectable(), out_proj)
+    res_proj = write_any(_DummyProjectable(), out_proj, allow_lossy=True)
+    assert res_proj.lossy is True
+    assert "projected_to_joints" in res_proj.dropped_fields
+
+
+def test_opensim_sink_rejects_unsupported_payload_and_bad_column_width(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(TypeError):
+        write_any("not-a-trajectory", tmp_path / "bad.mot")
+
+    skel = _make_skeleton()
+    bad_traj = JointTrajectory(
+        id="bad-width",
+        skeleton=skel,
+        frames=[JointStateFrame(timestamp=0.0, q=[0.1, 0.2, 0.3], frame_index=0)],
+    )
+    with pytest.raises(ValueError, match="column"):
+        write_any(bad_traj, tmp_path / "bad_width.sto")
