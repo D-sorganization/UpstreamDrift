@@ -20,6 +20,22 @@ from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
 
 
+def _build_write_result(
+    dst: Path,
+    format_name: str,
+    frame_count: int,
+    dropped: list[str],
+) -> SinkWriteResult:
+    """Construct an immutable :class:`SinkWriteResult` from dropped-field tracking."""
+    return SinkWriteResult(
+        path=dst,
+        format_name=format_name,
+        frame_count=frame_count,
+        lossy=bool(dropped),
+        dropped_fields=tuple(dropped),
+    )
+
+
 def _resolve_marker_trajectory(
     payload: Any,
     *,
@@ -129,13 +145,7 @@ class CSVSinkAdapter(MocapSinkAdapter):
                         )
                 writer.writerow(row)
 
-        return SinkWriteResult(
-            path=dst,
-            format_name=self.format_name,
-            frame_count=len(traj.frames),
-            lossy=bool(dropped),
-            dropped_fields=tuple(dropped),
-        )
+        return _build_write_result(dst, self.format_name, len(traj.frames), dropped)
 
 
 class JSONSinkAdapter(MocapSinkAdapter):
@@ -164,13 +174,7 @@ class JSONSinkAdapter(MocapSinkAdapter):
         )
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(serialized + "\n", encoding="utf-8")
-        return SinkWriteResult(
-            path=dst,
-            format_name=self.format_name,
-            frame_count=len(traj.frames),
-            lossy=bool(dropped),
-            dropped_fields=tuple(dropped),
-        )
+        return _build_write_result(dst, self.format_name, len(traj.frames), dropped)
 
 
 __all__ = ["CSVSinkAdapter", "JSONSinkAdapter"]
