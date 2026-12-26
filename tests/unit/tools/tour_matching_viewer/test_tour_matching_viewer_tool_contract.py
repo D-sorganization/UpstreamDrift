@@ -100,13 +100,15 @@ def test_removed_inputs_are_refused_by_the_model_and_the_schema() -> None:
     contract = tour_matching_viewer_contract()
     for removed_name in ("engine_name", "show_residual_vectors"):
         with pytest.raises(ValidationError, match=removed_name):
-            TourMatchingViewerContractInputs(
-                replay_file="swing.npz", **{removed_name: "default"}
+            TourMatchingViewerContractInputs.model_validate(
+                {"replay_file": "swing.npz", removed_name: "default"}
             )
         with pytest.raises(InvalidToolInputsError):
             validate_inputs(contract, {"replay_file": "swing.npz", removed_name: 1})
-    assert "engine_name" not in contract.input_schema["properties"]
-    assert "show_residual_vectors" not in contract.input_schema["properties"]
+    props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
+    assert "engine_name" not in props
+    assert "show_residual_vectors" not in props
 
 
 def test_bounds_and_enums_reject_invalid_inputs() -> None:
