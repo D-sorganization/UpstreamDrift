@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from shared.python.launch_monitor.flexible_analysis import FlexibleAnalysisRequest
+from shared.python.launch_monitor.schema import METRICS
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
@@ -139,3 +140,53 @@ def test_launch_monitor_analytics_contract_enum_parity() -> None:
     assert props["analysis_mode"]["enum"] == list(get_args(AnalysisMode))
     assert props["correlation_method"]["enum"] == list(get_args(CorrelationMethod))
     assert props["missing_policy"]["enum"] == list(get_args(MissingPolicy))
+
+    expected_metrics = sorted(METRICS)
+    assert contract.ui_hints.fields["outcome"].control == "select"
+    assert contract.ui_hints.fields["predictors"].control == "select"
+    assert props["outcome"]["enum"] == expected_metrics
+    assert props["predictors"]["items"]["enum"] == expected_metrics
+
+
+def test_launch_monitor_analytics_multiselect_and_every_enum_round_trip() -> None:
+    """Web-shaped multi-select predictors and every enum value build FlexibleAnalysisRequest."""
+    mod = _load_contract_module()
+    contract = mod.launch_monitor_analytics_contract()
+    props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
+
+    web_multi = validate_inputs(
+        contract, {"predictors": ["club_speed", "ball_speed"], "outcome": "total_distance"}
+    )
+    req_multi = FlexibleAnalysisRequest(
+        **(web_multi | {"predictors": tuple(web_multi["predictors"])})
+    )
+    assert req_multi.predictors == ("club_speed", "ball_speed")
+    assert req_multi.outcome == "total_distance"
+
+    for metric in props["outcome"]["enum"]:
+        resolved = validate_inputs(contract, {"outcome": metric})
+        assert FlexibleAnalysisRequest(
+            **(resolved | {"predictors": tuple(resolved["predictors"])})
+        ).outcome == metric
+
+    for metric in props["predictors"]["items"]["enum"]:
+        resolved = validate_inputs(contract, {"predictors": [metric]})
+        assert FlexibleAnalysisRequest(
+            **(resolved | {"predictors": tuple(resolved["predictors"])})
+        ).predictors == (metric,)
+
+    for field_name in ("analysis_mode", "correlation_method", "missing_policy"):
+        for value in props[field_name]["enum"]:
+            resolved = validate_inputs(contract, {field_name: value})
+            req = FlexibleAnalysisRequest(
+                **(resolved | {"predictors": tuple(resolved["predictors"])})
+            )
+            assert getattr(req, field_name) == value
+
+    for bad_input, match in (
+        ({"outcome": "not_a_metric"}, "outcome"),
+        ({"predictors": ["not_a_metric"]}, "predictors"),
+    ):
+        with pytest.raises(InvalidToolInputsError, match=match):
+            validate_inputs(contract, bad_input)
