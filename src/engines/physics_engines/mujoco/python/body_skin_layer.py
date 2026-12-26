@@ -40,6 +40,7 @@ from src.shared.python.model_appearance import body_skin_attire as attire
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
+from src.shared.python.model_appearance import body_skin_period as period
 from src.shared.python.model_appearance import body_skin_pose as pose
 from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import library
@@ -323,7 +324,7 @@ def attach_body_skin(
     fitted = fit.match_wrists(skin, fitted, rings, fitting)
     hands = hand_binds(spec, club, roles, binds, turns, fitted.joints)
     weights = pose.smooth_shoulder_weights(skin, fitted, posing)
-    layers = dress.dress_skin(skin, fitted, weights, dress.load_dress_settings())
+    layers = dress.dress_skin(skin, fitted, weights, period.dress_for(spec))
     shares = export.group_shares(skin.groups, posing, settings)
     deformable = ET.SubElement(root, "deformable")
     summary: dict[str, Any] = {"bodies": roles, "bones": {}, "vertices": {}}
@@ -340,6 +341,14 @@ def attach_body_skin(
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
     trims = _shirt_trims(root, spec, layers, materials)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
+    trims |= period.attach_period_trims(
+        root,
+        spec,
+        layers,
+        materials,
+        _garment_cloth,
+        dress.Layer(fitted.vertices, weights, skin.faces),
+    )
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }

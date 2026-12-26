@@ -118,6 +118,7 @@ MATERIALS: dict[str, Material] = {
     "shoe_saddle": Material((0.50, 0.48, 0.45, 1.0), 0.5),
     "shoe_sole": Material((0.11, 0.11, 0.12, 1.0), 0.8),
     "shoe_black": Material((0.06, 0.06, 0.07, 1.0), 0.35),
+    "shoe_oxford_twotone": Material((0.52, 0.34, 0.20, 1.0), 0.42),
     "glove_white": Material((0.95, 0.95, 0.94, 1.0), 0.7),
     "grip_rubber": Material((0.08, 0.08, 0.09, 1.0), 0.95),
     "club_face": Material(_MARKING.face_rgba, 0.4, 1.0),
@@ -126,6 +127,10 @@ MATERIALS: dict[str, Material] = {
     "chrome": Material((0.86, 0.88, 0.92, 1.0), 0.08, 1.0),
     "graphite": Material((0.10, 0.11, 0.13, 1.0), 0.35, 0.6),
     "black_pvd": Material((0.05, 0.05, 0.06, 1.0), 0.25, 0.9),
+    "wood_hickory": Material((0.46, 0.30, 0.16, 1.0), 0.48, 0.05),
+    "persimmon_mahogany": Material((0.32, 0.14, 0.08, 1.0), 0.28, 0.08),
+    "titanium_975d": Material((0.34, 0.36, 0.40, 1.0), 0.26, 0.92),
+    "modern_carbon": Material((0.08, 0.09, 0.11, 1.0), 0.22, 0.72),
     "turf": Material(
         (0.30, 0.50, 0.24, 1.0),
         0.95,
@@ -203,7 +208,16 @@ for _skin_name in (*SKIN_TONES, *defaults.skin_aliases()):
             ),
             0.94,
         )
-CLUB_FINISHES = ("satin_steel", "chrome", "graphite", "black_pvd")
+CLUB_FINISHES = (
+    "satin_steel",
+    "chrome",
+    "graphite",
+    "black_pvd",
+    "wood_hickory",
+    "persimmon_mahogany",
+    "titanium_975d",
+    "modern_carbon",
+)
 
 # The lower-body garment is keyed on the thigh; the pelvis always wears it.
 PANTS_PART = "thigh"
