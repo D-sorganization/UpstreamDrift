@@ -161,8 +161,9 @@ def extract_phase_margin_sample(
     """Extract one :class:`SwingPhaseMarginSample` from a phase event or frame.
 
     Preconditions: non-empty ``phase``, valid ``handedness``, finite trail elbow
-    flexion, trail elbow margin ``<side>EInput``, and at least one
-    ``<side>WInput*`` margin. Postcondition: unclamped minimum wrist margin.
+    flexion, trail elbow margin ``<side>EInput``, and both trail wrist axes
+    ``<side>WInputX`` and ``<side>WInputY``. Postcondition: unclamped minimum
+    wrist margin.
     """
     if not isinstance(phase, str) or not phase:
         raise TypeError("phase must be a non-empty string")
@@ -175,11 +176,10 @@ def extract_phase_margin_sample(
     if elbow_key not in margin_map:
         raise ValueError(f"phase {phase!r} {_MARGIN_KEY} is missing {elbow_key!r}")
     elbow_margin = _require_finite_float(f"{phase}.{elbow_key}", margin_map[elbow_key])
-    wrist_keys = sorted(
-        k for k in margin_map if isinstance(k, str) and k.startswith(wrist_prefix)
-    )
-    if not wrist_keys:
-        raise ValueError(f"phase {phase!r} {_MARGIN_KEY} has no {wrist_prefix}* keys")
+    wrist_keys = [f"{wrist_prefix}X", f"{wrist_prefix}Y"]
+    for wrist_key in wrist_keys:
+        if wrist_key not in margin_map:
+            raise ValueError(f"phase {phase!r} {_MARGIN_KEY} is missing {wrist_key!r}")
     wrist_margins = [
         _require_finite_float(f"{phase}.{k}", margin_map[k]) for k in wrist_keys
     ]

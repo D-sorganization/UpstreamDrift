@@ -173,6 +173,12 @@ def test_bad_inputs_are_refused_fail_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="RWInput"):
         extract_phase_margin_sample("address", no_wrist)
 
+    for missing_axis in ("RWInputX", "RWInputY"):
+        one_axis = _passing_events()["address"]
+        one_axis["joint_limit_margin_deg"].pop(missing_axis)
+        with pytest.raises(ValueError, match=missing_axis):
+            extract_phase_margin_sample("address", one_axis)
+
     no_elbow = _passing_events()["address"]
     no_elbow["joint_limit_margin_deg"].pop("REInput")
     with pytest.raises(ValueError, match="REInput"):
