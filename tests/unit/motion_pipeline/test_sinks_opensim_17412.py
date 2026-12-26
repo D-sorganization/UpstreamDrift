@@ -158,7 +158,7 @@ def test_opensim_sink_rejects_unsupported_payload_and_whitespace_names(
         write_any(ws_traj, tmp_path / "bad_ws.sto")
 
 
-def test_opensim_sink_expands_multi_dof_joints_and_round_trips(
+def test_opensim_sink_expands_multi_dof_joints_and_reports_the_lost_skeleton(
     tmp_path: Path,
 ) -> None:
     skel = SkeletonRig(
@@ -174,9 +174,40 @@ def test_opensim_sink_expands_multi_dof_joints_and_round_trips(
         frames=[JointStateFrame(timestamp=0.0, q=[0.3, -0.4], frame_index=0)],
     )
     out = tmp_path / "multi.mot"
-    res = write_any(traj, out)
-    assert res.lossy is False
+    with pytest.raises(LossyConversionError, match="skeleton"):
+        write_any(traj, out)
+    res = write_any(traj, out, allow_lossy=True)
+    assert res.dropped_fields == ("skeleton",)
     loaded = OpenSimSTOMOTAdapter().load(out)
     assert list(loaded.skeleton.joints.keys()) == ["hip_r_X", "hip_r_Y"]
     for sv, dv in zip(traj.frames[0].q, loaded.trajectory.frames[0].q, strict=True):
         assert math.isclose(sv, dv, abs_tol=1e-12, rel_tol=0.0)
+
+
+def test_opensim_sink_reports_dropped_offsets_and_motion_context(
+    tmp_path: Path,
+) -> None:
+    traj = _make_joint_trajectory()
+    motion = MotionTrajectory(
+        id="motion-1", skeleton=traj.skeleton, trajectory=traj, club="driver"
+    )
+    traj.skeleton.joints["hip_flexion_r"].tpose_offset = [0.0, -0.4, 0.0]
+    res = write_any(motion, tmp_path / "context.mot", allow_lossy=True)
+    assert res.dropped_fields == ("club", "skeleton")
+
+
+def test_opensim_sink_rejects_repeated_column_names(tmp_path: Path) -> None:
+    """The reader merges repeated names, so the file could not be loaded again."""
+    joints = {
+        "hip": JointDef(name="hip", parent=None, axes=["X", "Y"]),
+        "hip_X": JointDef(name="hip_X", parent="hip", axes=["X"]),
+    }
+    traj = JointTrajectory(
+        id="repeated",
+        skeleton=SkeletonRig(id="rig", joints=joints, root_joint="hip"),
+        frames=[JointStateFrame(timestamp=0.0, q=[0.1, 0.2, 0.3], frame_index=0)],
+    )
+    out = tmp_path / "repeated.mot"
+    with pytest.raises(ValueError, match="hip_X"):
+        write_any(traj, out, allow_lossy=True)
+    assert not out.exists()

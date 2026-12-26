@@ -9,9 +9,25 @@ from typing import Any, ClassVar
 from src.shared.python.motion_pipeline.contracts import (
     JointTrajectory,
     MotionTrajectory,
+    SkeletonRig,
 )
 
 from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
+
+
+def _survives_reload(skeleton: SkeletonRig) -> bool:
+    """Return whether the STO/MOT reader rebuilds the same joints.
+
+    The table holds only column names, so the reader makes one X-axis joint per
+    column, chained in order, with no offsets or limits.
+    """
+    parent = None
+    for name, joint in skeleton.joints.items():
+        kept = (joint.name, joint.parent, joint.axes) == (name, parent, ["X"])
+        if not kept or any(joint.tpose_offset) or joint.limits:
+            return False
+        parent = name
+    return True
 
 
 def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]:
@@ -19,8 +35,9 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
     dropped: list[str] = []
     if isinstance(payload, MotionTrajectory):
         traj = payload.trajectory
-        if payload.marker_reference is not None:
-            dropped.append("marker_reference")
+        for name in ("marker_reference", "subject", "sport", "club"):
+            if getattr(payload, name) is not None:
+                dropped.append(name)
     elif isinstance(payload, JointTrajectory):
         traj = payload
     elif callable(getattr(payload, "to_joint_trajectory", None)):
@@ -38,6 +55,8 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
             f"or a payload with to_joint_trajectory(), got {type(payload).__name__}"
         )
 
+    if not _survives_reload(traj.skeleton):
+        dropped.append("skeleton")
     if any(frame.qdot is not None for frame in traj.frames):
         dropped.append("qdot")
     if any(frame.qddot is not None for frame in traj.frames):
@@ -63,6 +82,10 @@ def _column_names(traj: JointTrajectory) -> list[str]:
             raise ValueError(
                 f"Joint name {name!r} must be non-empty and contain no whitespace"
             )
+    columns = ["time", *names]
+    repeated = sorted({name for name in columns if columns.count(name) > 1})
+    if repeated:
+        raise ValueError(f"STO/MOT column names must be unique, repeated: {repeated}")
     width = len(names)
     for idx, frame in enumerate(traj.frames):
         if len(frame.q) != width:
