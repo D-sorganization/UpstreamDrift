@@ -9,6 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from src.shared.python.motion_matching.diagnostics.reference_pose import (
+    REFERENCE_GOLFER_FIELDS,
+)
+from src.shared.python.pose_interchange.canonical import canonical_zero_pose
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContractRegistry,
@@ -17,9 +21,9 @@ from src.shared.python.tool_contract import (
     validate_inputs,
 )
 from src.tools.pose_studio.core import JOINT_REGION_LAYOUT, SUPPORTED_ENGINES
-from src.tools.pose_studio.pose_files import ENGINE_FORMATS
+from src.tools.pose_studio.pose_files import ENGINE_FORMATS, load_pose, save_pose
 from src.tools.pose_studio.tool_contract import (
-    JOINT_REGION_OPTIONS,
+    EXPORT_ENGINES,
     TOOL_ID,
     TOOL_TITLE,
     pose_studio_contract,
@@ -68,7 +72,8 @@ def test_contract_registers_against_launcher_manifest_and_schema() -> None:
     assert any(r.viewer == "download" for r in contract.results)
 
     group_ids = [g.id for g in contract.ui_hints.groups]
-    assert group_ids == ["source", "editor", "export"]
+    regions = [region.lower() for region in JOINT_REGION_LAYOUT]
+    assert group_ids == ["source", *regions, "export"]
     fields = ordered_fields(contract)
     assert set(fields) == set(contract.input_schema["properties"])
 
@@ -81,22 +86,38 @@ def test_contract_registers_against_launcher_manifest_and_schema() -> None:
     jsonschema.validate(contract.model_dump(mode="json"), v1_schema)
 
 
-def test_contract_enum_parity_with_pose_studio_core() -> None:
-    """Engine and joint-region enums must match ``pose_studio.core`` and ``pose_files``."""
+def test_contract_edits_every_canonical_joint_in_its_region() -> None:
+    """The desktop accordion's joints are the page's, in degrees and by region."""
     contract = pose_studio_contract()
-    props = contract.input_schema["properties"]
-    assert isinstance(props, dict)
-    engine_prop = props["engine"]
-    export_prop = props["export_engine"]
-    region_prop = props["active_region"]
-    assert isinstance(engine_prop, dict)
-    assert isinstance(export_prop, dict)
-    assert isinstance(region_prop, dict)
-    assert tuple(engine_prop["enum"]) == SUPPORTED_ENGINES
-    assert tuple(export_prop["enum"]) == SUPPORTED_ENGINES
-    assert set(ENGINE_FORMATS) == set(SUPPORTED_ENGINES)
-    assert ("all", *JOINT_REGION_LAYOUT.keys()) == JOINT_REGION_OPTIONS
-    assert tuple(region_prop["enum"]) == JOINT_REGION_OPTIONS
+    hints = contract.ui_hints.fields
+    grouped = {
+        region: tuple(name for name in names if hints[name].group == region.lower())
+        for region, names in JOINT_REGION_LAYOUT.items()
+    }
+    assert grouped == dict(JOINT_REGION_LAYOUT)
+    assert {hints[name].unit for name in REFERENCE_GOLFER_FIELDS} == {"deg"}
+    assert set(contract.input_schema["properties"]) == {
+        "engine",
+        "pose_path",
+        "export_engine",
+        *REFERENCE_GOLFER_FIELDS,
+    }
+
+
+def test_contract_exports_only_what_a_json_result_can_carry(tmp_path: Path) -> None:
+    """Every export engine's file is text that loads again; Pinocchio's is not."""
+    props = pose_studio_contract().input_schema["properties"]
+    assert tuple(props["engine"]["enum"]) == SUPPORTED_ENGINES
+    assert tuple(props["export_engine"]["enum"]) == EXPORT_ENGINES
+    assert set(ENGINE_FORMATS) - set(EXPORT_ENGINES) == {"pinocchio"}
+    for engine in EXPORT_ENGINES:
+        text = save_pose(canonical_zero_pose(), engine, tmp_path / engine).read_text(
+            encoding="utf-8"
+        )
+        # The page saves a text result as .txt, whatever the engine's own suffix.
+        copy = tmp_path / f"{engine}.txt"
+        copy.write_text(json.loads(json.dumps(text)), encoding="utf-8")
+        load_pose(engine, copy)
 
 
 def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
@@ -104,34 +125,21 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     pytest.importorskip("jsonschema")
     contract = pose_studio_contract()
     defaults = validate_inputs(contract, {})
-    assert defaults["engine"] == "mujoco"
-    assert defaults["pose_path"] == ""
-    assert defaults["active_region"] == "all"
-    assert "mirror_left_right" not in contract.input_schema["properties"]
-    assert defaults["angle_units"] == "deg"
-    assert defaults["export_engine"] == "mujoco"
-    assert defaults["output_stem"] == "pose"
+    assert defaults == {
+        "engine": "mujoco",
+        "pose_path": "",
+        **dict.fromkeys(REFERENCE_GOLFER_FIELDS),
+        "export_engine": "mujoco",
+    }
+    # Zero is an angle, not an empty field.
+    assert validate_inputs(contract, {"LEStartPosition": 0})["LEStartPosition"] == 0
 
-    for eng in SUPPORTED_ENGINES:
-        assert validate_inputs(contract, {"engine": eng})["engine"] == eng
-        assert validate_inputs(contract, {"export_engine": eng})["export_engine"] == eng
-    for region in JOINT_REGION_OPTIONS:
-        assert (
-            validate_inputs(contract, {"active_region": region})["active_region"]
-            == region
-        )
-    for unit in ("deg", "rad"):
-        assert validate_inputs(contract, {"angle_units": unit})["angle_units"] == unit
-
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"mirror_left_right": True})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"engine": "unity"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"export_engine": "blender"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"active_region": "ankles"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"angle_units": "gon"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"unknown_param": 42})
+    for bad in (
+        {"mirror_left_right": True},
+        {"engine": "unity"},
+        {"export_engine": "pinocchio"},
+        {"LEStartPosition": "bent"},
+        {"output_stem": "pose"},
+    ):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, bad)

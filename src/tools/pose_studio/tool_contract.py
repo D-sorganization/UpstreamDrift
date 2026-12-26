@@ -1,16 +1,20 @@
 """Headless tool contract for the Pose Studio tile (Epic #17252).
 
-Describes the engine-agnostic pose editing, joint-region filtering, and
-engine-native save/load inputs as strict JSON Schema with UI hints and result
-viewers, without importing PyQt6 or ``src.api``, so the contract can be served
-over HTTP and rendered by the schema-driven React/Tauri client.
+Describes loading a pose, editing its canonical joint angles and exporting it for
+one engine as strict JSON Schema with UI hints and result viewers, without
+importing PyQt6 or ``src.api``, so the contract can be served over HTTP and
+rendered by the schema-driven React/Tauri client.
+
+Every canonical joint angle is one optional input, grouped by body region like
+the desktop accordion. Pinocchio poses can be loaded but not exported, because a
+run result is JSON and that engine's file is a binary ``.npz`` archive.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, create_model
 
 from src.shared.python.tool_contract import (
     ControlKind,
@@ -27,14 +31,17 @@ TOOL_ID = "pose_studio"
 TOOL_TITLE = "Pose Studio"
 
 EngineName = Literal["drake", "mujoco", "pinocchio", "opensim", "simscape"]
-JointRegion = Literal["all", "Pelvis", "Spine", "Shoulders", "Elbows", "Wrists"]
-AngleUnit = Literal["deg", "rad"]
+ExportEngine = Literal["drake", "mujoco", "opensim", "simscape"]
 
 DEFAULT_ENGINE: EngineName = "mujoco"
-DEFAULT_EXPORT_ENGINE: EngineName = "mujoco"
-DEFAULT_JOINT_REGION: JointRegion = "all"
-DEFAULT_ANGLE_UNIT: AngleUnit = "deg"
-JOINT_REGION_OPTIONS: tuple[str, ...] = ("all", *JOINT_REGION_LAYOUT.keys())
+DEFAULT_EXPORT_ENGINE: ExportEngine = "mujoco"
+# (body region, canonical joint field), in accordion order.
+JOINT_FIELDS: tuple[tuple[str, str], ...] = tuple(
+    (region, name) for region, names in JOINT_REGION_LAYOUT.items() for name in names
+)
+EXPORT_ENGINES: tuple[str, ...] = tuple(
+    name for name in SUPPORTED_ENGINES if ENGINE_FORMATS[name].suffix != ".npz"
+)
 
 _EXPECTED_ENGINES: tuple[str, ...] = (
     "drake",
@@ -43,18 +50,9 @@ _EXPECTED_ENGINES: tuple[str, ...] = (
     "opensim",
     "simscape",
 )
-_EXPECTED_REGIONS: tuple[str, ...] = (
-    "all",
-    "Pelvis",
-    "Spine",
-    "Shoulders",
-    "Elbows",
-    "Wrists",
-)
-
 _GROUPS: tuple[tuple[str, str], ...] = (
     ("source", "Input Pose"),
-    ("editor", "Joint Editing"),
+    *((region.lower(), region) for region in JOINT_REGION_LAYOUT),
     ("export", "Engine Export"),
 )
 # (input, control, group, unit, help), in page order.
@@ -64,66 +62,59 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         "select",
         "source",
         None,
-        "Source physics engine whose pose representation is loaded.",
+        "Engine whose format the pose file is in.",
     ),
     (
         "pose_path",
         "file",
         "source",
         None,
-        "Optional path to an engine-native initial-state pose file.",
+        "Optional engine-native pose file; without one the zero pose is edited.",
     ),
-    (
-        "active_region",
-        "select",
-        "editor",
-        None,
-        "Body-region filter for the canonical joint accordion.",
-    ),
-    (
-        "angle_units",
-        "select",
-        "editor",
-        None,
-        "Display unit for manipulated joint angles ('deg' or 'rad').",
+    *(
+        (
+            name,
+            "number",
+            region.lower(),
+            "deg",
+            "Leave empty to keep the angle of the loaded pose.",
+        )
+        for region, name in JOINT_FIELDS
     ),
     (
         "export_engine",
         "select",
         "export",
         None,
-        "Target engine format for retargeted pose export.",
-    ),
-    (
-        "output_stem",
-        "text",
-        "export",
-        None,
-        "Default filename stem used when exporting the pose file.",
+        "Engine that the edited pose is written for.",
     ),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("pose_preview", "application/json", "kinematics_3d", "Pose 3D Preview"),
     ("pose_summary", "application/json", "report_preview", "Pose Summary"),
-    ("pose_export", "application/octet-stream", "download", "Engine-Native Pose File"),
+    ("pose_export", "text/plain", "download", "Engine-Native Pose File"),
 )
 
 
-class PoseStudioToolInputs(BaseModel):
-    """Flat, validated inputs for the headless ``pose_studio`` contract."""
+class _PoseFileInputs(BaseModel):
+    """Inputs of the ``pose_studio`` contract other than the joint angles."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     engine: EngineName = DEFAULT_ENGINE
     pose_path: str = ""
-    active_region: JointRegion = DEFAULT_JOINT_REGION
-    angle_units: AngleUnit = DEFAULT_ANGLE_UNIT
-    export_engine: EngineName = DEFAULT_EXPORT_ENGINE
-    output_stem: str = "pose"
+    export_engine: ExportEngine = DEFAULT_EXPORT_ENGINE
 
 
-def _input_schema() -> dict[str, Any]:
-    """Return strict JSON Schema for ``PoseStudioToolInputs`` with defaults."""
+_ANGLES: dict[str, Any] = {name: (float | None, None) for _, name in JOINT_FIELDS}
+#: Flat, validated inputs, with one optional angle in degrees per joint field.
+PoseStudioToolInputs = create_model(
+    "PoseStudioToolInputs", __base__=_PoseFileInputs, **_ANGLES
+)
+
+
+def pose_studio_contract() -> ToolContract:
+    """Return the version-1 contract of the ``pose_studio`` launcher tile."""
     if SUPPORTED_ENGINES != _EXPECTED_ENGINES:
         raise ValueError(
             f"pose_studio.SUPPORTED_ENGINES drifted: {SUPPORTED_ENGINES!r}"
@@ -133,44 +124,32 @@ def _input_schema() -> dict[str, Any]:
             f"pose_files.ENGINE_FORMATS drifted from SUPPORTED_ENGINES: "
             f"{sorted(ENGINE_FORMATS)!r}"
         )
-    if JOINT_REGION_OPTIONS != _EXPECTED_REGIONS:
-        raise ValueError(
-            f"pose_studio.JOINT_REGION_LAYOUT drifted: {JOINT_REGION_OPTIONS!r}"
-        )
-    return build_strict_input_schema(
+    schema = build_strict_input_schema(
         PoseStudioToolInputs,
         defaults=PoseStudioToolInputs(),
-        enums={
-            "engine": SUPPORTED_ENGINES,
-            "export_engine": SUPPORTED_ENGINES,
-            "active_region": JOINT_REGION_OPTIONS,
-        },
+        enums={"engine": SUPPORTED_ENGINES, "export_engine": EXPORT_ENGINES},
     )
-
-
-def pose_studio_contract() -> ToolContract:
-    """Return the version-1 contract of the ``pose_studio`` launcher tile."""
+    for _, name in JOINT_FIELDS:
+        schema["properties"][name]["title"] = name
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=schema,
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
 
 
 __all__ = [
-    "DEFAULT_ANGLE_UNIT",
     "DEFAULT_ENGINE",
     "DEFAULT_EXPORT_ENGINE",
-    "DEFAULT_JOINT_REGION",
-    "JOINT_REGION_OPTIONS",
+    "EXPORT_ENGINES",
+    "JOINT_FIELDS",
     "TOOL_ID",
     "TOOL_TITLE",
-    "AngleUnit",
     "EngineName",
-    "JointRegion",
+    "ExportEngine",
     "PoseStudioToolInputs",
     "pose_studio_contract",
 ]
