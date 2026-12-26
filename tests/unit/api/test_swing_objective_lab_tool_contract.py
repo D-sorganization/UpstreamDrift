@@ -13,8 +13,10 @@ import pytest
 pytest.importorskip("jsonschema")
 pytest.importorskip("fastapi")
 
+from fastapi import HTTPException  # noqa: E402
 from jsonschema import Draft202012Validator  # noqa: E402
 
+from src.api.routes import swing_objectives  # noqa: E402
 from src.api.routes import swing_objectives_tool_contract as contract_mod  # noqa: E402
 from src.api.routes.swing_objectives import SwingObjectiveCompareRequest  # noqa: E402
 from src.shared.python.tool_contract import (  # noqa: E402
@@ -66,6 +68,31 @@ def test_out_of_bounds_and_unknown_inputs_fail_validation() -> None:
         validate_inputs(contract, {"node_count": 2})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"unknown_param": 1})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"preset_name": "Tour driver"})
+
+
+def test_objectives_can_be_chosen_and_start_with_all_of_them() -> None:
+    """Without a select hint the page sends typed text, which is no array."""
+    contract = contract_mod.swing_objective_lab_contract()
+    keys = list(contract_mod.OBJECTIVE_KEYS)
+    field = contract.input_schema["properties"]["objective_keys"]
+    assert contract.ui_hints.fields["objective_keys"].control == "select"
+    assert field["items"]["enum"] == keys
+
+    filled = validate_inputs(contract, {})
+    assert SwingObjectiveCompareRequest.model_validate(filled).objective_keys == keys
+    for refused in ([], keys[:1], [keys[0], keys[0]], ["clubhead_speed", "luck"]):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, {"objective_keys": refused})
+
+
+def test_objective_keys_match_the_optimizer() -> None:
+    try:
+        optimizer = swing_objectives._get_swing_objectives_module()
+    except HTTPException as exc:
+        pytest.skip(f"swing objective optimizer not installed: {exc.detail}")
+    assert contract_mod.OBJECTIVE_KEYS == tuple(optimizer.SWING_OBJECTIVES)
 
 
 def test_every_select_hint_has_schema_options() -> None:
