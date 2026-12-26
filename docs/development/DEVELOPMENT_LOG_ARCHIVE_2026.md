@@ -1,5 +1,19 @@
 # Development Log Archive — 2026
 
+### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
+
+- **State:** shipped
+- **Shipped:** 2026-12-11
+- **Owner:** unassigned
+- **Issue:** #15765
+- **Branch:** merged via #16385
+- **PR:** #16385, #16404, #16421, #16505, #16409
+- **Paths:** see #16385
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
+- **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
+- **Next step:** Shipped in PR #16385.
+
 ### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
 
 - **State:** shipped
