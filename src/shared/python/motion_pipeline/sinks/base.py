@@ -83,3 +83,22 @@ class MocapSinkAdapter(ABC):
                 f"Sink {self.format_name!r} reported lossy write with allow_lossy=False"
             )
         return result
+
+    def _write_text_result(
+        self,
+        dst: Path,
+        content: str,
+        *,
+        frame_count: int,
+        dropped_fields: tuple[str, ...],
+    ) -> SinkWriteResult:
+        """Write UTF-8 text to ``dst`` (creating parents) and return its receipt."""
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(content, encoding="utf-8")
+        return SinkWriteResult(
+            path=dst,
+            format_name=self.format_name,
+            frame_count=frame_count,
+            lossy=bool(dropped_fields),
+            dropped_fields=dropped_fields,
+        )

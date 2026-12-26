@@ -32,7 +32,10 @@ MAX_HISTORY = 500
 
 
 class _Engine:
-    time = 2.5
+    time = 0.0
+
+    def get_time(self) -> float:
+        return 2.5
 
     def get_state(self) -> tuple[np.ndarray, np.ndarray]:
         return np.array([0.1, 0.2]), np.array([0.01, 0.02])
