@@ -24,6 +24,14 @@ Contract
   about lane health, so they neither extend nor end it.
 * A run repeated across concatenated payloads counts once; two different
   records sharing a run id raise :class:`ValueError`.
+* First-error attribution (#17354): a streak alone does not say why the lane is
+  red, so even a filed alert still made a reader open the Actions tab and walk the
+  job list. ``--jobs-file`` takes the ``/actions/runs/{run}/jobs`` payloads for the
+  streaking runs and the alert names the failing job and step. Attribution is
+  deliberately non-fatal: a garbled job payload degrades to ``not attributed`` in
+  the report plus a warning on the run, because a red watchdog would hide the very
+  streak this script exists to surface. An unreadable *file* is a wiring bug and
+  still exits ``2``.
 * A record the watcher cannot classify raises :class:`ValueError`. The script
   never guesses, because a silently wrong "all clear" is the failure mode this
   exists to prevent.
@@ -54,6 +62,17 @@ Reproduction
         --sweep-errors sweep_errors.txt --min-streak 2 \\
         --report scheduled_failure_report.md \\
         --status scheduled_failure_status.json
+
+    # Then name the cause of every streaking run; the ids come from the status
+    # document written above, so no extra sweep is needed for a healthy repo.
+    : > jobs.jsonl
+    for run in $(python3 -c 'import json;print(*[w["latest_run_id"] for w in json.load(open("scheduled_failure_status.json"))["workflows"]])'); do
+        gh api "repos/OWNER/REPO/actions/runs/$run/jobs" --jq '.jobs[]' >> jobs.jsonl
+    done
+    python3 scripts/ci/check_scheduled_failure_streak.py --runs-file runs.jsonl \\
+        --jobs-file jobs.jsonl --sweep-errors sweep_errors.txt --min-streak 2 \\
+        --report scheduled_failure_report.md \\
+        --status scheduled_failure_status.json
 """
 
 from __future__ import annotations
@@ -64,7 +83,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +96,10 @@ NON_VERDICT_CONCLUSIONS = frozenset(
     {"cancelled", "skipped", "action_required", "stale"}
 )
 _KNOWN_CONCLUSIONS = FAILURE_CONCLUSIONS | CLEAR_CONCLUSIONS | NON_VERDICT_CONCLUSIONS
+# A job or step verdict that is not a failure. Unlike a scheduled *run*, a green
+# job inside a red run is normal (only one job has to fail), so it carries no
+# cause and is skipped rather than classified as evidence.
+_NON_FAILURE_JOB_VERDICTS = CLEAR_CONCLUSIONS | NON_VERDICT_CONCLUSIONS
 
 
 def _require_min_streak(min_streak: int) -> int:
@@ -124,6 +147,8 @@ def _validated_streaks(streaks: Sequence[FailureStreak]) -> tuple[FailureStreak,
         _require_positive_int(streak.latest_run_id, "latest_run_id")
         _require_non_blank_str(streak.latest_html_url, "latest_html_url")
         _require_non_blank_str(streak.earliest_created_at, "earliest_created_at")
+        if streak.cause is not None:
+            _validated_cause(streak.cause)
         validated.append(streak)
     return tuple(validated)
 
@@ -133,6 +158,8 @@ _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
 _SCHEDULE_KEY = re.compile(r"(?:^|[{,])[ \t]*[\"']?schedule[\"']?[ \t]*:")
 _CRON_KEY = re.compile(r"(?:^|[-{\[,])[ \t]*[\"']?cron[\"']?[ \t]*:")
 _COMMENT_LINE = re.compile(r"^[ \t]*#")
+_JOB_REQUIRED_FIELDS = ("id", "run_id", "name", "conclusion", "html_url", "steps")
+_JOB_STEP_REQUIRED_FIELDS = ("number", "name", "conclusion")
 _WORKFLOW_SUFFIXES = (".yml", ".yaml")
 _LANE_NAME_FORBIDDEN = frozenset({"/", "\\", " ", "\t"})
 
@@ -149,6 +176,15 @@ class ScheduledRun:
 
 
 @dataclass(frozen=True)
+class StreakCause:
+    """The first failing step of a streaking run, as the job list records it."""
+
+    job_name: str
+    step_name: str | None
+    job_html_url: str
+
+
+@dataclass(frozen=True)
 class FailureStreak:
     """A scheduled workflow whose newest scheduled runs all failed."""
 
@@ -157,6 +193,18 @@ class FailureStreak:
     latest_run_id: int
     latest_html_url: str
     earliest_created_at: str
+    cause: StreakCause | None = None
+
+
+def _validated_cause(cause: StreakCause) -> StreakCause:
+    """Return *cause* when it names a real job, or fail closed."""
+    if not isinstance(cause, StreakCause):
+        raise TypeError(f"cause must be a StreakCause, got {type(cause).__name__}")
+    _require_non_blank_str(cause.job_name, "cause job_name")
+    _require_non_blank_str(cause.job_html_url, "cause job_html_url")
+    if cause.step_name is not None:
+        _require_non_blank_str(cause.step_name, "cause step_name")
+    return cause
 
 
 def _require_sweep_verdict(sweep: SweepVerdict) -> SweepVerdict:
@@ -363,20 +411,45 @@ def _decode_json_values(payload: str) -> list[Any]:
     return values
 
 
-def _records_from_value(value: Any) -> list[Any]:
-    """Return the run records carried by one decoded JSON value."""
+def _records_from_value(
+    value: Any, *, fields: tuple[str, ...], wrapper: str, shape: str
+) -> list[Any]:
+    """Return the records one decoded JSON value carries for a payload shape.
+
+    *fields* identifies a bare record, *wrapper* the key of a wrapped list, and
+    *shape* names the payload in the refusal, so the run and job sweeps share one
+    reader instead of restating it (#17354).
+    """
     if isinstance(value, list):
         return list(value)
     if isinstance(value, Mapping):
-        wrapped = value.get("workflow_runs")
+        wrapped = value.get(wrapper)
         if isinstance(wrapped, list):
             return list(wrapped)
-        if all(field in value for field in _REQUIRED_FIELDS):
+        if all(field in value for field in fields):
             return [value]
     raise ValueError(
-        "Scheduled run payload must carry run objects, a list of them, "
-        "or a 'workflow_runs' list"
+        f"Scheduled {shape} payload must carry {shape} objects, a list of them, "
+        f"or a '{wrapper}' list"
     )
+
+
+def _load_records(
+    payload: str, *, fields: tuple[str, ...], wrapper: str, shape: str
+) -> list[Any]:
+    """Return every record in a swept REST payload, in stream order.
+
+    Raises:
+        ValueError: the text is not JSON, or carries no records.
+    """
+    records: list[Any] = []
+    for value in _decode_json_values(payload):
+        records.extend(
+            _records_from_value(value, fields=fields, wrapper=wrapper, shape=shape)
+        )
+    if not records:
+        raise ValueError(f"Scheduled {shape} payload carries no {shape} records")
+    return records
 
 
 def load_runs(payload: str) -> list[Any]:
@@ -390,12 +463,9 @@ def load_runs(payload: str) -> list[Any]:
     Raises:
         ValueError: the text is not JSON, or carries no run records.
     """
-    records: list[Any] = []
-    for value in _decode_json_values(payload):
-        records.extend(_records_from_value(value))
-    if not records:
-        raise ValueError("Scheduled run payload carries no run records")
-    return records
+    return _load_records(
+        payload, fields=_REQUIRED_FIELDS, wrapper="workflow_runs", shape="run"
+    )
 
 
 def sweep_error_lanes(payload: str) -> tuple[str, ...]:
@@ -462,6 +532,187 @@ def scheduled_failure_streaks(
     )
 
 
+def _validated_job_conclusion(value: Any, subject: str) -> str | None:
+    """Return a job/step conclusion, rejecting non-strings before set lookup.
+
+    An unhashable verdict (list/dict) would otherwise raise ``TypeError`` on
+    set membership and escape the non-fatal attribution degradation in
+    :func:`_attach_swept_causes`, reddening the watchdog it must not red.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    raise ValueError(f"{subject} has an unrecognised conclusion: {value!r}")
+
+
+def _validated_job_step(record: Any, job_id: int) -> tuple[int, str] | None:
+    """Return ``(number, name)`` for a failing step, ``None`` when it says nothing.
+
+    Raises:
+        ValueError: the step cannot be classified at all.
+    """
+    if not isinstance(record, Mapping):
+        raise ValueError(f"Job {job_id} step record is not an object: {record!r}")
+    for field in _JOB_STEP_REQUIRED_FIELDS:
+        if field not in record:
+            raise ValueError(
+                f"Job {job_id} step record is missing required field "
+                f"'{field}': {record!r}"
+            )
+    number = _require_positive_int(record["number"], f"Job {job_id} step number")
+    conclusion = _validated_job_conclusion(
+        record["conclusion"], f"Job {job_id} step {number}"
+    )
+    if conclusion is None or conclusion in _NON_FAILURE_JOB_VERDICTS:
+        return None
+    if conclusion not in FAILURE_CONCLUSIONS:
+        raise ValueError(
+            f"Job {job_id} step {number} has an unrecognised conclusion: {conclusion!r}"
+        )
+    return number, _require_non_blank_str(
+        record["name"], f"Job {job_id} step {number} name"
+    )
+
+
+def _validated_job(record: Any) -> tuple[int, int, StreakCause] | None:
+    """Return ``(run_id, job_id, cause)`` for a failed job, ``None`` otherwise.
+
+    The cause is the lowest-numbered failing step, which is what the run page
+    shows first and the only part of a multi-step job a reader needs to start
+    diagnosing. A failed job whose steps all say nothing (a runner that died
+    before naming one, or a step-less composite failure) is still attributed at
+    job level rather than dropped.
+
+    Raises:
+        ValueError: the record cannot be classified at all.
+    """
+    if not isinstance(record, Mapping):
+        raise ValueError(f"Job record is not an object: {record!r}")
+    for field in _JOB_REQUIRED_FIELDS:
+        if field not in record:
+            raise ValueError(
+                f"Job record is missing required field '{field}': {record!r}"
+            )
+    job_id = _require_positive_int(record["id"], "Job id")
+    run_id = _require_positive_int(record["run_id"], f"Job {job_id} run_id")
+    steps = record["steps"]
+    if not isinstance(steps, list):
+        raise ValueError(
+            f"Job {job_id} steps must be a list, got {type(steps).__name__}"
+        )
+    conclusion = _validated_job_conclusion(record["conclusion"], f"Job {job_id}")
+    if conclusion is None or conclusion in _NON_FAILURE_JOB_VERDICTS:
+        return None
+    if conclusion not in FAILURE_CONCLUSIONS:
+        raise ValueError(
+            f"Job {job_id} of run {run_id} has an unrecognised conclusion: "
+            f"{conclusion!r}"
+        )
+    failing = sorted(
+        step
+        for step in (_validated_job_step(entry, job_id) for entry in steps)
+        if step is not None
+    )
+    return (
+        run_id,
+        job_id,
+        StreakCause(
+            job_name=_require_non_blank_str(record["name"], f"Job {job_id} name"),
+            step_name=failing[0][1] if failing else None,
+            job_html_url=_require_non_blank_str(
+                record["html_url"], f"Job {job_id} html_url"
+            ),
+        ),
+    )
+
+
+def first_errors(job_records: Iterable[Any]) -> dict[int, StreakCause]:
+    """Return the first failing job of each run, keyed by run id.
+
+    Jobs arrive as one concatenated sweep across runs, so the run id is read from
+    the record rather than assumed from the request. Where a run has more than one
+    failing job, the lowest job id wins: that is the job Actions lists first, and
+    a deterministic pick keeps two sweeps of the same run saying the same thing.
+
+    Raises:
+        ValueError: a job record cannot be classified, or two records describe the
+            same job differently.
+    """
+    best: dict[int, tuple[int, StreakCause]] = {}
+    seen: dict[tuple[int, int], StreakCause] = {}
+    for record in job_records:
+        job = _validated_job(record)
+        if job is None:
+            continue
+        run_id, job_id, cause = job
+        if seen.setdefault((run_id, job_id), cause) != cause:
+            raise ValueError(f"Conflicting records for job id {job_id} of run {run_id}")
+        current = best.get(run_id)
+        if current is None or job_id < current[0]:
+            best[run_id] = (job_id, cause)
+    return {run_id: job_cause for run_id, (_, job_cause) in best.items()}
+
+
+def load_job_records(payload: str) -> list[Any]:
+    """Return the job records carried by a swept ``/actions/runs/{run}/jobs`` payload.
+
+    Accepts the same shapes as :func:`load_runs` -- a bare list, the wrapped
+    ``{"jobs": [...]}`` object, a single job object, and any concatenation of
+    those, which is what one ``gh api --jq '.jobs[]'`` call per streaking run
+    leaves behind. An empty record is rejected so a caller cannot report "no
+    cause" as though it had read the job list.
+
+    Raises:
+        ValueError: the text is not JSON, or carries no job records.
+    """
+    return _load_records(
+        payload, fields=_JOB_REQUIRED_FIELDS, wrapper="jobs", shape="job"
+    )
+
+
+def attach_causes(
+    streaks: Sequence[FailureStreak], causes: Mapping[int, StreakCause]
+) -> tuple[FailureStreak, ...]:
+    """Return *streaks* carrying the cause swept for their linked run.
+
+    A streak whose run is absent from *causes* keeps ``cause is None``, which the
+    reporter renders as ``not attributed`` — the alert says what it could not read
+    instead of leaving the reader to guess whether there was nothing to read.
+
+    Raises:
+        TypeError: *causes* is not a mapping, or carries a non-cause value.
+        ValueError: a streak or cause record is forged or malformed.
+    """
+    if not isinstance(causes, Mapping):
+        raise TypeError(f"causes must be a mapping, got {type(causes).__name__}")
+    for run_id, swept in causes.items():
+        _require_positive_int(run_id, "cause run id")
+        _validated_cause(swept)
+    attached: list[FailureStreak] = []
+    for streak in _validated_streaks(streaks):
+        cause = causes.get(streak.latest_run_id)
+        attached.append(
+            streak if cause is None else replace(streak, cause=_validated_cause(cause))
+        )
+    return tuple(attached)
+
+
+def _cause_cell(streak: FailureStreak) -> str:
+    """Render one streak's cause, naming the gap when there is none."""
+    cause = streak.cause
+    if cause is None:
+        return "not attributed"
+    if cause.step_name is None:
+        return f"`{cause.job_name}` (job level)"
+    return f"`{cause.job_name}` / `{cause.step_name}`"
+
+
+def _first_error_field(streak: FailureStreak) -> dict[str, Any] | None:
+    """The machine-readable cause, or ``None`` when the sweep could not read one."""
+    if streak.cause is None:
+        return None
+    return {"job": streak.cause.job_name, "step": streak.cause.step_name}
+
+
 def render_report(
     streaks: Sequence[FailureStreak],
     *,
@@ -502,14 +753,15 @@ def render_report(
         )
         lines += [
             "",
-            "| Workflow | Consecutive failures | Latest failing run | First failure |",
-            "| --- | ---: | --- | --- |",
+            "| Workflow | Consecutive failures | Latest failing run | First "
+            "failure | First error |",
+            "| --- | ---: | --- | --- | --- |",
         ]
         for streak in streaks:
             lines.append(
                 f"| `{streak.workflow}` | {streak.consecutive_failures} | "
                 f"[{streak.latest_run_id}]({streak.latest_html_url}) | "
-                f"{streak.earliest_created_at} |"
+                f"{streak.earliest_created_at} | {_cause_cell(streak)} |"
             )
     if sweep.missing_lanes:
         lines += [
@@ -555,6 +807,7 @@ def _emit_annotations(
             "::warning title=Scheduled failure streak::"
             f"{streak.workflow} failed {streak.consecutive_failures} consecutive "
             f"scheduled runs (latest {streak.latest_run_id}): {streak.latest_html_url}"
+            f" — first error: {_cause_cell(streak)}"
         )
 
 
@@ -591,6 +844,7 @@ def _status_document(
                 "workflow": streak.workflow,
                 "consecutive_failures": streak.consecutive_failures,
                 "latest_run_id": streak.latest_run_id,
+                "first_error": _first_error_field(streak),
             }
             for streak in streaks
         ],
@@ -614,6 +868,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Newline list of lanes whose API sweep failed; without this record "
         "the verdict cannot authorise closing the tracking issue.",
+    )
+    parser.add_argument(
+        "--jobs-file",
+        type=Path,
+        default=None,
+        help="Job payloads swept for the streaking runs; names the failing job "
+        "and step in the alert. Without it every streak reads 'not attributed'.",
     )
     parser.add_argument(
         "--list-scheduled-workflows",
@@ -681,6 +942,34 @@ def _sweep_verdict(path: Path | None) -> SweepVerdict:
     )
 
 
+def _attach_swept_causes(
+    streaks: Sequence[FailureStreak], path: Path | None
+) -> tuple[FailureStreak, ...]:
+    """Attach the first error of every streaking run named in *path*.
+
+    A missing file is a wiring bug and raises, but unreadable *content* only costs
+    the attribution: the streak verdict is already computed from run evidence, and
+    a red watchdog would bury the streak it exists to report (#17354).
+
+    Raises:
+        OSError: the caller named a job payload that is not there.
+    """
+    if path is None:
+        return tuple(streaks)
+    if not path.is_file():
+        raise OSError(f"Cannot read scheduled job payload from {path}")
+    try:
+        causes = first_errors(load_job_records(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as error:
+        print(
+            f"::warning title=Scheduled failure causes::First-error sweep is "
+            f"unusable ({error}); streaks are reported without a cause",
+            file=sys.stderr,
+        )
+        return tuple(streaks)
+    return attach_causes(streaks, causes)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Evaluate the payload and emit the report, annotations and status file."""
     args = parse_args(argv)
@@ -697,16 +986,17 @@ def main(argv: list[str] | None = None) -> int:
         runs = load_runs(_read_payload(args.runs_file))
         streaks = scheduled_failure_streaks(runs, min_streak=args.min_streak)
         sweep = _sweep_verdict(args.sweep_errors)
+        alerted: Sequence[FailureStreak] = _attach_swept_causes(streaks, args.jobs_file)
     except (OSError, ValueError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 2
-    report = render_report(streaks, min_streak=args.min_streak, sweep=sweep)
+    report = render_report(alerted, min_streak=args.min_streak, sweep=sweep)
     if args.report is not None:
         args.report.write_text(report, encoding="utf-8")
     if args.status is not None:
         args.status.write_text(
             json.dumps(
-                _status_document(streaks, min_streak=args.min_streak, sweep=sweep),
+                _status_document(alerted, min_streak=args.min_streak, sweep=sweep),
                 indent=2,
             )
             + "\n",
@@ -715,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(report)
     _append_step_summary(report)
-    _emit_annotations(streaks, min_streak=args.min_streak, sweep=sweep)
+    _emit_annotations(alerted, min_streak=args.min_streak, sweep=sweep)
     return 0
 
 
