@@ -120,7 +120,9 @@ def test_contract_parity_with_spec_params_and_clubs() -> None:
     assert isinstance(preset_prop, dict)
     assert club_prop["enum"] == sorted(CLUBS)
     assert club_prop["default"] == defaults.club
-    assert preset_prop["enum"] == list_character_presets()
+    str_branches = [b for b in preset_prop["anyOf"] if b.get("type") == "string"]
+    assert len(str_branches) == 1
+    assert str_branches[0]["enum"] == list_character_presets()
 
 
 def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
