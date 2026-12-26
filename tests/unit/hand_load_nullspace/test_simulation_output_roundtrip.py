@@ -213,18 +213,70 @@ def test_dynamics_query_preconditions():
 
 
 def test_flight_builder_yields_nan_cop_and_no_valid_bos():
-    """Flight has no ground contact, so the builder must not publish a CoP position or a valid BOS (#15859)."""
+    """Flight has no ground contact, so CoP is UNAVAILABLE and gate_alpha is 0.0 (#17395)."""
     out = _built(contact_state="flight", bos_valid=True)
     assert out.contact_state == "flight"
     assert out.bos_valid is False
-    assert out.cop_m.availability == "available"
-    assert out.cop_m.values is not None
-    assert all(math.isnan(value) for value in out.cop_m.values)
+    assert out.gate_alpha == 0.0
+    assert out.cop_m.availability == "UNAVAILABLE"
+    assert out.cop_m.values is None
+    assert bool(out.cop_m.reason.strip())
+    assert out.cop_wrench_m is not None
+    assert out.cop_wrench_m.availability == "UNAVAILABLE"
+    assert out.cop_wrench_m.values is None
+
+    # Even if caller passes gate_alpha=1.0 or an available cop_wrench_m, flight closes the gate.
+    forced = _built(
+        contact_state="flight",
+        bos_valid=True,
+        gate_alpha=1.0,
+        cop_wrench_m=Channel("available", "m", (0.1, 0.0, 0.0)),
+    )
+    assert forced.gate_alpha == 0.0
+    assert forced.cop_m.availability == "UNAVAILABLE"
+    assert forced.cop_wrench_m is not None
+    assert forced.cop_wrench_m.availability == "UNAVAILABLE"
+
+    # Direct construction with contradictory flight state fails closed.
+    with pytest.raises(ValueError, match="flight requires gate_alpha == 0.0"):
+        _minimal_output(contact_state="flight", bos_valid=False, gate_alpha=1.0)
+    with pytest.raises(ValueError, match="flight requires cop_m UNAVAILABLE"):
+        _minimal_output(
+            contact_state="flight",
+            bos_valid=False,
+            gate_alpha=0.0,
+            cop_m=Channel("available", "m", (0.1, 0.0, 0.0)),
+        )
+    with pytest.raises(ValueError, match="flight requires cop_wrench_m UNAVAILABLE"):
+        _minimal_output(
+            contact_state="flight",
+            bos_valid=False,
+            gate_alpha=0.0,
+            cop_wrench_m=Channel("available", "m", (0.1, 0.0, 0.0)),
+        )
 
     # Non-flight behaviour is untouched: the same ground wrench keeps the solved, finite CoP.
     stance = _built(contact_state="left_only", bos_valid=True)
     assert stance.bos_valid is True
+    assert stance.gate_alpha == 1.0
     assert stance.cop_m.values == pytest.approx((2.0 / 60.0, 0.0, 0.0))
+
+
+def test_channel_rejects_nan_at_boundary():
+    """Channel must reject NaN, inf, and bool values at construction and from_dict (#17395)."""
+    with pytest.raises(ValueError, match="finite|NaN"):
+        Channel("available", "m", (math.nan, 0.0, 0.0))
+    with pytest.raises(ValueError, match="finite|NaN"):
+        Channel("available", "N", (1.0, float("nan"), 3.0))
+    with pytest.raises(ValueError, match="finite|NaN"):
+        Channel("available", "N", (float("inf"), 0.0, 0.0))
+    with pytest.raises(ValueError, match="finite|NaN"):
+        Channel("available", "N", (True, 0.0, 0.0))
+    with pytest.raises(ValueError, match="finite|NaN"):
+        Channel.from_dict(
+            {"availability": "available", "units": "m", "values": [float("nan"), 0.0, 0.0]}
+        )
+
 
 
 def test_non_flight_builder_keeps_reported_bos_valid():

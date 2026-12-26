@@ -527,6 +527,5 @@ class AgentChunk:
 
     content: str = ""
     tool_call_delta: dict[str, Any] | None = None
-    tool_calls: list[ToolCall] = field(default_factory=list)
     is_final: bool = False
     index: int = 0

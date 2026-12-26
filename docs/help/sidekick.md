@@ -35,7 +35,7 @@ It is the desktop counterpart to the browser AI Assistant page.
   service's registered actions to the provider as `sidekick-action-*` tools,
   adds the derived action catalogue to the system prompt, and offers
   `invoke_sidekick_action`, which runs an action through the service on the GUI
-  thread. The panel does not yet execute tool calls returned by the model.
+  thread. The panel returns each action result to the provider.
 
 ## Outputs
 
@@ -87,11 +87,9 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
 - It needs a configured provider and, for hosted models, network access
   and valid credentials. Without them the panel opens but cannot reply.
 - Maturity is **beta**.
-- The chat panel advertises and dispatches launcher actions (#17305), but the
-  streamed reply is not yet an agent loop: `StreamWorker` sends the tool
-  catalogue and renders text, and does not itself turn a provider tool call
-  into an `invoke_sidekick_action()` round trip. That execution loop is the
-  remaining piece and is tracked separately from #17305.
+- The chat panel limits each turn to five provider passes, including
+  follow-up requests after tool calls (#17305). A provider cannot supply
+  user confirmation for a simulation action.
 - The advertised catalogue currently holds only `host.*` actions in the shipped
   launcher: `UpstreamDriftLauncher` never constructs an `EmbeddedHostWidget`,
   so `_ensure_sidekick_action_service()` passes `embedded_host=None` and the

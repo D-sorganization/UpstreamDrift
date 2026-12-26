@@ -98,6 +98,34 @@ def test_built_receipt_is_sealed_and_passes_the_gate() -> None:
     assert set(receipt["marker_rms_segments"]) == {"head", "left_arm"}
 
 
+@pytest.mark.parametrize("address,impact", [("L", "R"), ("R", "L"), ("X", "X")])
+def test_receipt_requires_one_recognized_lead_arm(address: str, impact: str) -> None:
+    marker = {
+        "address": replace(MARKER_ELBOW["address"], side=address),
+        "impact": replace(MARKER_ELBOW["impact"], side=impact),
+    }
+    with pytest.raises(ValueError, match="same lead arm"):
+        _receipt(marker_elbow=marker)
+
+
+@pytest.mark.parametrize("event", ["address", "impact"])
+@pytest.mark.parametrize("count", [0, -1, True, 1.5])
+def test_receipt_requires_observed_elbow_events(event: str, count: int) -> None:
+    marker = dict(MARKER_ELBOW)
+    marker[event] = replace(marker[event], frames_used=count)
+    with pytest.raises(ValueError, match=rf"{event}.*frames_used"):
+        _receipt(marker_elbow=marker)
+
+
+@pytest.mark.parametrize("side", ["L", "R"])
+def test_either_lead_arm_can_supply_both_observed_events(side: str) -> None:
+    marker = {
+        event: replace(row, side=side, frames_used=1)
+        for event, row in MARKER_ELBOW.items()
+    }
+    assert _receipt(marker_elbow=marker) == _receipt()
+
+
 def test_build_refuses_a_fit_that_is_worse_or_bends_the_elbow() -> None:
     with pytest.raises(KinematicFitReceiptError, match="regression"):
         _receipt(before=AFTER, after=BEFORE)

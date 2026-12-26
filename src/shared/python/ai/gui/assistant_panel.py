@@ -38,11 +38,11 @@ from src.shared.python.ai.gui._indexing import IndexingController
 from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
+from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
 from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
     MessageWidget,
-    StreamWorker,
 )
 from src.shared.python.ai.gui.chat_export import (
     copy_thread_to_clipboard,
@@ -174,7 +174,7 @@ class AIAssistantPanel(QWidget):
         # --- Domain state -------------------------------------------------
         self._context = ConversationContext()
         self._adapter: BaseAgentAdapter | None = None
-        self._current_worker: StreamWorker | None = None
+        self._current_worker: PanelStreamWorker | None = None
         self._current_assistant_message: MessageWidget | None = None
         from shared.python.ai._settings_model import AISettings
 
@@ -552,7 +552,7 @@ class AIAssistantPanel(QWidget):
         self._set_status("Thinking...")
         self._input_container.set_busy(True)
         tools = self._build_tool_declarations()
-        self._current_worker = StreamWorker(
+        self._current_worker = PanelStreamWorker(
             self._adapter,
             message,
             self._context,
@@ -980,11 +980,13 @@ class AIAssistantPanel(QWidget):
                 error="tool call has no name",
             )
         arguments = dict(tool_call.arguments or {})
+        # Only a user action can supply confirmation. Keep the service audit path.
+        arguments.pop("_confirmed", None)
         service = self._sidekick_action_service
         if service is not None and self._is_sidekick_tool_name(tool_call.name, service):
             try:
                 result = self.invoke_sidekick_action(tool_call.name, arguments)
-            except Exception as exc:  # noqa: BLE001 - boundary: report, don't raise
+            except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 return ToolResult(
                     tool_call_id=tool_call.id, success=False, error=str(exc)
                 )
@@ -1005,7 +1007,7 @@ class AIAssistantPanel(QWidget):
             )
         try:
             return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
-        except Exception as exc:  # noqa: BLE001 - boundary: report, don't raise
+        except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _refresh_mcp_status(self) -> None:

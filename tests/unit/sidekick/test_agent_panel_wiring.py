@@ -420,7 +420,7 @@ def test_stream_worker_executes_provider_tool_call_round_trip(
     executor, append the result to the context, and stream a continuation
     pass that can see the tool result.
     """
-    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
 
     host = _Host()
     panel = _panel(qapp, tmp_path, monkeypatch)
@@ -428,7 +428,7 @@ def test_stream_worker_executes_provider_tool_call_round_trip(
         create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
     )
     adapter = _ToolCallAdapter()
-    worker = StreamWorker(
+    worker = PanelStreamWorker(
         adapter,
         "focus workspace",
         panel._context,
@@ -456,11 +456,11 @@ def test_stream_worker_without_executor_does_not_loop(
     qapp, tmp_path, monkeypatch
 ) -> None:
     """No executor keeps the legacy single-pass behaviour."""
-    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
 
     panel = _panel(qapp, tmp_path, monkeypatch)
     adapter = _ToolCallAdapter()
-    worker = StreamWorker(adapter, "hi", panel._context, [])
+    worker = PanelStreamWorker(adapter, "hi", panel._context, [])
 
     worker.run()
 
@@ -469,7 +469,7 @@ def test_stream_worker_without_executor_does_not_loop(
 
 def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None:
     """A provider that always requests tools cannot loop forever."""
-    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
     from src.shared.python.ai.types import AgentChunk
 
     class _AlwaysToolAdapter:
@@ -494,7 +494,7 @@ def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None
         return ToolResult(tool_call_id=tool_call.id, success=True, result="ok")
 
     adapter = _AlwaysToolAdapter()
-    worker = StreamWorker(
+    worker = PanelStreamWorker(
         adapter,
         "hi",
         panel._context,
@@ -507,3 +507,73 @@ def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None
 
     assert adapter.calls == 2
     assert executed == ["sidekick-action-subtab-focus"] * 2
+
+
+@pytest.mark.parametrize("arguments", ["{", "[1]", "false"])
+def test_invalid_direct_arguments_never_dispatch(
+    qapp, tmp_path, monkeypatch, arguments
+):
+    """A broken provider payload must never become a valid no-argument action."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            call = types.SimpleNamespace(id="bad", name="action", arguments=arguments)
+            yield types.SimpleNamespace(content="", tool_calls=[call])
+
+    executed = []
+    errors = []
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    worker = PanelStreamWorker(
+        Adapter(), "hi", panel._context, [], tool_executor=executed.append
+    )
+    worker.error.connect(errors.append)
+    worker.run()
+    assert not executed
+    assert errors
+
+
+def test_direct_tool_round_trip_preserves_shared_chunk_api(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            if message:
+                call = types.SimpleNamespace(
+                    id="direct", name="test", arguments='{"value": 7}'
+                )
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+            else:
+                yield AgentChunk("done", None, True, 1)
+
+    def execute(call):
+        return ToolResult(call.id, True, result=call.arguments["value"])
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    emitted = []
+    worker = PanelStreamWorker(
+        Adapter(), "hi", panel._context, [], tool_executor=execute
+    )
+    worker.chunk_received.connect(emitted.append)
+    worker.run()
+    assert emitted == ["done"]
+    assert panel._context.messages[-1].tool_call_id == "direct"
+    assert panel._context.messages[-1].content == "7"
+    assert AgentChunk("done", None, True, 1).is_final is True
+
+
+def test_provider_cannot_confirm_its_own_simulation(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+    call = ToolCall("model", "host.simulation.run", {"_confirmed": True})
+    result = panel._execute_provider_tool_call(call)
+    assert not result.success
+    assert "confirm" in (result.error or "").lower()
+    assert call.arguments == {"_confirmed": True}
