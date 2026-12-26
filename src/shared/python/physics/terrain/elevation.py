@@ -8,6 +8,29 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+# A sloped map needs about 40 bytes a sample while it is built, so this is about
+# half a gigabyte: 200 m by 600 m at the finest preset resolution of 0.1 m.
+MAX_ELEVATION_SAMPLES = 12_000_000
+
+
+def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int]:
+    """Return the ``(rows, columns)`` of an elevation grid.
+
+    Raises:
+        ValueError: If a size is not positive, or the grid would hold more than
+            ``MAX_ELEVATION_SAMPLES`` samples.
+    """
+    if width <= 0 or length <= 0:
+        raise ValueError("Width and length must be positive")
+    if resolution <= 0:
+        raise ValueError("Resolution must be positive")
+    if not (width / resolution) * (length / resolution) <= MAX_ELEVATION_SAMPLES:
+        raise ValueError(
+            f"{width:g} m by {length:g} m at {resolution:g} m needs more than "
+            f"{MAX_ELEVATION_SAMPLES:,} elevation samples; use a smaller terrain"
+        )
+    return int(length / resolution), int(width / resolution)
+
 
 @dataclass
 class ElevationMap:
@@ -33,13 +56,7 @@ class ElevationMap:
         base_elevation: float = 0.0,
     ) -> "ElevationMap":
         """Create a flat elevation map."""
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
+        n_rows, n_cols = grid_shape(width, length, resolution)
 
         data = np.full((n_rows, n_cols), base_elevation, dtype=np.float64)
 
@@ -61,15 +78,9 @@ class ElevationMap:
         base_elevation: float = 0.0,
     ) -> "ElevationMap":
         """Create a uniformly sloped elevation map."""
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
+        n_rows, n_cols = grid_shape(width, length, resolution)
         if abs(slope_angle_deg) > 89:
             logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
 
         x = np.arange(n_cols) * resolution
         y = np.arange(n_rows) * resolution
