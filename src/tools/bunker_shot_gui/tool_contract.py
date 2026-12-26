@@ -12,7 +12,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    FieldHint,
+    GroupHint,
+    ResultHint,
+    ToolContract,
+    UiHints,
+)
 from src.tools.bunker_shot_gui.input_ranges import INPUT_RANGES
 
 TOOL_ID = "bunkershot3d"
@@ -30,6 +36,7 @@ GrindPreset = Literal[
 SandPreset = Literal["firm", "fluffy", "wet", "plugged"]
 Handedness = Literal["right", "left"]
 ObjectiveUse = Literal["exploratory", "predictive"]
+ControlKind = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
 ResultViewer = Literal[
     "dispersion_chart", "kinematics_3d", "report_preview", "download"
 ]
@@ -89,7 +96,7 @@ _GROUPS = (
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("handedness", "select", "design", None, "Player handedness."),
     ("design_name", "text", "design", None, "Label used in A/B comparisons."),
     ("grind_preset", "select", "design", None, "Base named grind preset."),
@@ -187,46 +194,45 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
     ),
 )
 
-_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
-    (
-        "evaluation",
-        "application/json",
-        "report_preview",
-        "Evaluation Record and Validity Verdict",
+_RESULTS: tuple[ResultHint, ...] = (
+    ResultHint(
+        kind="evaluation",
+        media_type="application/json",
+        viewer="report_preview",
+        title="Evaluation Record and Validity Verdict",
     ),
-    (
-        "sole_load_scene",
-        "application/json",
-        "kinematics_3d",
-        "Sole Load Field and 3D Shot Scene",
+    ResultHint(
+        kind="sole_load_scene",
+        media_type="application/json",
+        viewer="kinematics_3d",
+        title="Sole Load Field and 3D Shot Scene",
     ),
-    (
-        "report_package",
-        "application/json",
-        "download",
-        "Digest-Covered Comparison Record",
+    ResultHint(
+        kind="report_package",
+        media_type="application/json",
+        viewer="download",
+        title="Digest-Covered Comparison Record",
     ),
 )
 
 
 def _ui_hints() -> UiHints:
     """Build ordered UI hints for the BunkerShot3D input groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
+    by_group: dict[str, int] = {}
+    hints: dict[str, FieldHint] = {}
+    for name, ctrl, grp, unit, help_text in _FIELDS:
+        hints[name] = FieldHint(
+            control=ctrl,
+            group=grp,
+            order=by_group.get(grp, 0),
+            unit=unit,
+            help=help_text,
+        )
+        by_group[grp] = hints[name].order + 1
+    return UiHints(
+        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
+        fields=hints,
+    )
 
 
 def bunker_shot_contract() -> ToolContract:
@@ -237,10 +243,7 @@ def bunker_shot_contract() -> ToolContract:
         title=TOOL_TITLE,
         input_schema=BunkerShotToolInputs.model_json_schema(),
         ui_hints=_ui_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        results=_RESULTS,
     )
 
 
