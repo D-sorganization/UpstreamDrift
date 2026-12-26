@@ -12,7 +12,12 @@ pytestmark = pytest.mark.unit
 
 class MockEngine:
     def __init__(self):
-        self.time = 1.0
+        # MuJoCo and Drake keep their clock in the native state and never
+        # update this base attribute, so routes must ask get_time().
+        self.time = 0.0
+
+    def get_time(self):
+        return 1.0
 
     def get_state(self):
         import numpy as np
