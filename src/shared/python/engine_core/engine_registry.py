@@ -26,6 +26,11 @@ class EngineType(Enum):
     GOLF_SWING_PENDULUM = "golf_swing_pendulum"
     PUTTING_GREEN = "putting_green"
 
+    @classmethod
+    def _missing_(cls, value: object) -> "EngineType | None":
+        """Accept ``myosuite``, the name the web app and the API use for MyoSim."""
+        return cls.MYOSIM if value == "myosuite" else None
+
 
 class EngineStatus(Enum):
     """Engine status types."""
