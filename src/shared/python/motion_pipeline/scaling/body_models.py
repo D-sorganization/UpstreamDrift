@@ -117,7 +117,9 @@ _PLUG_IN_GAIT_MODEL = BodyModel(
                 "LASI": PELVIS,
                 "LPSI": PELVIS,
                 "LUPA": _THORAX,
-                "LUPB": _THORAX,
+                # LUPB is an upper-arm marker like LUPA, so it must ride the
+                # shoulder pivot, not stay pinned to the thorax (#17492).
+                "LUPB": "LUPA",
                 "LELB": "LUPA",
                 "LFRM": "LELB",
                 "LWRA": "LELB",
@@ -147,11 +149,19 @@ BODY_MODELS: dict[str, BodyModel] = {
 
 
 def _joint_positions(model: BodyModel, frame: MarkerFrame) -> dict[str, np.ndarray]:
-    """Locate every modelled joint that ``frame`` observes."""
+    """Locate every modelled joint that ``frame`` observes.
+
+    Iteration follows the model's canonical ``parents`` order, never the
+    input marker dict order, so joint/DOF ordering is deterministic for a
+    given schema regardless of how the caller built the frame (#17492).
+    """
     observed = {
-        name: np.array([marker.x, marker.y, marker.z], dtype=float)
-        for name, marker in frame.markers.items()
-        if name in model.parents and not marker.occluded
+        name: np.array(
+            [frame.markers[name].x, frame.markers[name].y, frame.markers[name].z],
+            dtype=float,
+        )
+        for name in model.parents
+        if name in frame.markers and not frame.markers[name].occluded
     }
     centres = {
         centre: np.mean([observed[name] for name in sources], axis=0)
