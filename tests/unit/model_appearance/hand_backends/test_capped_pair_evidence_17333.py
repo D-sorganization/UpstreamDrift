@@ -124,7 +124,8 @@ def test_reject_pair_on_wrong_requested_grip(
 ) -> None:
     """Both hands can agree with one another and still miss the requested grip."""
     spec = owner_grip_spec()
-    radius = float(load_hand_visual_quality()["grip_radius_m"])
+    radius = load_hand_visual_quality()["grip_radius_m"]
+    assert isinstance(radius, float)
     lead = HandVisualResult(
         "skinned_human",
         "lead",
