@@ -1,4 +1,4 @@
 ---
 issue: 17535
-summary: "Load the launcher test's tab widget at collection, so its result no longer depends on which files share its unit-gate shard."
+summary: "Make the launcher tests independent of collection order: a per-test fixture supplies the SUITE_ROOT export that test_access_policy.py's stand-in for src.shared.python lacks, then unloads the gui_pkg it let in, replacing the collection-time load."
 ---
