@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.physics.rust_kernel import is_rust_available
 from src.tools.shot_pattern_analysis.core import (
     PATTERN_NAMES,
     AnalysisCancelled,
@@ -31,6 +32,12 @@ from src.tools.shot_pattern_analysis.core import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+#: The merge-queue ``tests`` lane runs changed test files without the wheel; the
+#: unit gate has it and always runs these.
+needs_rust_wheel = pytest.mark.skipif(
+    not is_rust_available(), reason="Current upstream-physics Rust kernel required"
+)
 
 FIXTURE = Path(__file__).with_name("fixtures") / "recorded_core_outputs_b3.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -104,6 +111,7 @@ def _record_all() -> dict[str, Any]:
     return {name: _record_scenario(cfg) for name, cfg in SCENARIOS.items()}
 
 
+@needs_rust_wheel
 def test_core_runs_headless_without_pyqt6() -> None:
     """Running shot_pattern_analysis.core in this checkout never imports PyQt6."""
     probe = (
@@ -131,6 +139,7 @@ def test_core_runs_headless_without_pyqt6() -> None:
     assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
 
 
+@needs_rust_wheel
 def test_recorded_golden_outputs_match_core() -> None:
     """Recorded 8-field headline summary golden matches core (requires upstream_physics wheel)."""
     actual = _record_all()
@@ -155,6 +164,11 @@ def test_wilson_interval_and_dbc_guards() -> None:
     ):
         with pytest.raises(ValueError):
             AnalysisConfig(**kwargs)
+
+
+@needs_rust_wheel
+def test_a_cancelled_analysis_raises() -> None:
+    """A cancel request stops the run instead of returning partial patterns."""
     with pytest.raises(AnalysisCancelled):
         run_analysis(SCENARIOS["fixed_loft"], cancel_check=lambda: True)
 
