@@ -5,7 +5,13 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from typing import Any, ClassVar
-from xml.sax.saxutils import quoteattr
+from html import escape as _xml_escape
+
+
+def _quote_attr(value: str) -> str:
+    """Return a double-quoted XML 1.0 attribute value with special chars escaped."""
+    return f'"{_xml_escape(value, quote=True)}"'
+
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
@@ -87,14 +93,14 @@ def _format_mvnx_xml(
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<mvnx version="4">',
         (
-            f"  <subject label={quoteattr(subject_label)} "
-            f"frameRate={quoteattr(repr(float(fps)))} "
+            f"  <subject label={_quote_attr(subject_label)} "
+            f"frameRate={_quote_attr(repr(float(fps)))} "
             f'segmentCount="{len(labels)}">'
         ),
         "    <segments>",
     ]
     for seg_id, label in enumerate(labels, start=1):
-        lines.append(f'      <segment id="{seg_id}" label={quoteattr(label)}/>')
+        lines.append(f'      <segment id="{seg_id}" label={_quote_attr(label)}/>')
     lines.extend(["    </segments>", "    <frames>"])
 
     for pos, frame in enumerate(traj.frames):
@@ -107,7 +113,7 @@ def _format_mvnx_xml(
                 [repr(float(marker.x)), repr(float(marker.y)), repr(float(marker.z))]
             )
         frame_idx = frame.frame_index if frame.frame_index is not None else pos
-        ms_attr = quoteattr(repr(ts * 1000.0))
+        ms_attr = _quote_attr(repr(ts * 1000.0))
         lines.append(
             f'      <frame index="{frame_idx}" type="normal" ms={ms_attr}>'
             f"<position>{' '.join(coords)}</position></frame>"
