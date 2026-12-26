@@ -1,7 +1,9 @@
 """ZTCF/ZVCF control sensitivity and l2 trust-region perturbation envelope (#14559).
 
-SHOW-C3 perturbs spline torques only inside an l2 trust-region ball and only
-when the delivery still hits the straight target at the matched speed.
+SHOW-C3 may apply a spline-torque perturbation only when both
+``step_accepted`` and ``delivery_targets_met`` are true. The former reports
+rho-based trust-region acceptance; the latter independently reports whether
+delivery still hits the straight target at the matched speed.
 
 Per ADR-0062 / #14497 ``ztcf/1`` is drift and ``zvcf/2`` control, so
 ``control_operator_hb`` is the caller's same-branch ``H @ B`` (Z-up
@@ -316,11 +318,18 @@ class _Deliveries:
     target: tuple
 
 
-def _validated_step(inp: PerturbationEnvelopeInput) -> _ValidatedStep:
-    """Return every array and scalar of ``inp`` once its rank and shape hold."""
+def _validated_step(
+    inp: PerturbationEnvelopeInput, cfg: PerturbationEnvelopeConfig
+) -> _ValidatedStep:
+    """Return arrays and scalars once shapes and configured radius bounds hold."""
     seed = _seed_value(inp.seed)
     radius = _raw_scalar(inp.trust_radius_nm, "trust_radius_nm")
-    _check(radius > 0.0, _HYG, "trust_radius_nm must be > 0", radius)
+    _check(
+        cfg.min_radius_nm <= radius <= cfg.max_radius_nm,
+        _HYG,
+        "trust_radius_nm outside [min_radius_nm, max_radius_nm]",
+        radius,
+    )
     actual = _raw_scalar(inp.actual_reduction, "actual_reduction")
     predicted = _raw_scalar(inp.predicted_reduction, "predicted_reduction")
     _check(predicted > 0.0, _HYG, "predicted_reduction must be > 0", predicted)
@@ -415,13 +424,18 @@ def evaluate_perturbation_envelope(
     inp: PerturbationEnvelopeInput,
     config: PerturbationEnvelopeConfig | None = None,
 ) -> PerturbationEnvelopeReportV1:
-    """Evaluate one ZTCF/ZVCF torque step against trust region and delivery gate."""
+    """Evaluate one ZTCF/ZVCF torque step against trust region and delivery gate.
+
+    ``step_accepted`` reflects only the rho-based ``step_decision``.
+    ``delivery_targets_met`` independently checks delivery tolerances. Callers
+    must require both flags before applying the perturbation.
+    """
     cfg = _validated_config(PerturbationEnvelopeConfig() if config is None else config)
     _check(inp.frame_id == FRAME_ID, _HYG, "frame_id must be z_up_rh", inp.frame_id)
     _check(inp.units == UNITS, _HYG, "units must be SI", inp.units)
     _check(inp.ztcf_id == ZTCF_TAG, _ZVC, "ztcf_id must be ztcf/1", inp.ztcf_id)
     _check(inp.zvcf_id == ZVCF_TAG, _ZVC, "zvcf_id must be zvcf/2", inp.zvcf_id)
-    step = _validated_step(inp)
+    step = _validated_step(inp, cfg)
     closure_err, step_l2 = _closure_and_ball(step)
 
     delta_a = np.asarray(step.hb @ step.delta_tau, dtype=np.float64)

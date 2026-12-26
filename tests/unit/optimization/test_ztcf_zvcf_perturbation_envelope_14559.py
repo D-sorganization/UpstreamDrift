@@ -97,7 +97,9 @@ def test_ac03_fixed_seed_probe_determinism_and_rng_isolation() -> None:
     r3 = evaluate_perturbation_envelope(_valid_input(seed=14560))
 
     assert random.getstate() == py_before
-    assert np.array_equal(np.random.get_state()[1], np_before[1])
+    np_after = np.random.get_state()
+    assert isinstance(np_before, tuple) and isinstance(np_after, tuple)
+    assert np.array_equal(np_after[1], np_before[1])
     assert r1.probe_max_zvcf_norm == r2.probe_max_zvcf_norm
     assert r1.receipt_sha256 == r2.receipt_sha256
     assert len(r1.receipt_sha256) == 64
@@ -135,6 +137,7 @@ def test_ac05_pre_coercion_hygiene_and_unit_frame_lock(over: dict) -> None:
 def test_ac06_immutability_zero_canon_and_tamper_evident_sha256() -> None:
     """Outputs are frozen, -0.0 canonicalises, and the receipt is tamper-evident."""
     inp = _valid_input(delta_tau_nm=np.array([-0.0, 0.0], dtype=np.float64))
+    assert isinstance(inp.delta_tau_nm, np.ndarray)
     raw = inp.delta_tau_nm.tobytes()
     rep_neg = evaluate_perturbation_envelope(inp)
     rep_pos = evaluate_perturbation_envelope(_valid_input(delta_tau_nm=np.zeros(2)))
@@ -242,3 +245,47 @@ def test_receipt_covers_inputs() -> None:
     again = evaluate_perturbation_envelope(_valid_input(), CFG)
     assert again.input_fingerprint_sha256 == base.input_fingerprint_sha256
     assert again.receipt_sha256 == base.receipt_sha256
+
+
+@pytest.mark.parametrize("cfg", [PerturbationEnvelopeConfig(), CFG])
+@pytest.mark.parametrize("bound", ["below_min", "above_max"])
+def test_trust_radius_outside_configured_bounds_is_refused(
+    cfg: PerturbationEnvelopeConfig, bound: str
+) -> None:
+    """Reject out-of-range radii even when the torque step fits the ball."""
+    radius = cfg.min_radius_nm / 2 if bound == "below_min" else 1000.0
+    inp = _valid_input(trust_radius_nm=radius, delta_tau_nm=np.zeros(2))
+    with pytest.raises(PerturbationEnvelopeHygieneError, match="trust_radius_nm"):
+        evaluate_perturbation_envelope(inp, cfg)
+
+
+@pytest.mark.parametrize("cfg", [PerturbationEnvelopeConfig(), CFG])
+@pytest.mark.parametrize("bound", ["min_radius_nm", "max_radius_nm"])
+def test_trust_radius_at_configured_bounds_is_accepted(
+    cfg: PerturbationEnvelopeConfig, bound: str
+) -> None:
+    """Both endpoints of the configured radius interval remain admissible."""
+    radius = getattr(cfg, bound)
+    report = evaluate_perturbation_envelope(
+        _valid_input(trust_radius_nm=radius, delta_tau_nm=np.zeros(2)), cfg
+    )
+    assert report.step_accepted is True
+    assert report.next_trust_radius_nm == pytest.approx(radius)
+
+
+@pytest.mark.parametrize("actual_reduction, accepted", [(0.85, True), (0.05, False)])
+@pytest.mark.parametrize("face_deg, delivery_met", [(0.3, True), (0.6, False)])
+def test_step_acceptance_and_delivery_are_independent_gates(
+    actual_reduction: float, accepted: bool, face_deg: float, delivery_met: bool
+) -> None:
+    """Rho acceptance and delivery compliance must both pass before use."""
+    report = evaluate_perturbation_envelope(
+        _valid_input(
+            actual_reduction=actual_reduction,
+            candidate_delivery=DeliveryStateDegMps(face_deg, -0.8, -2.4, 44.8),
+        ),
+        CFG,
+    )
+    assert report.step_accepted is accepted
+    assert report.delivery_targets_met is delivery_met
+    assert report.step_accepted == (report.step_decision != "REJECT_SHRINK")
