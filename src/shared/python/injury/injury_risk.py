@@ -20,6 +20,8 @@ Risk Categories:
 - Technique-related risk (modifiable factors)
 """
 
+import math
+import numbers
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -112,12 +114,39 @@ class InjuryRiskReport:
     limitations: str = ""
 
 
+def _require_finite_number(value: object, name: str) -> float:
+    """Return ``value`` as a float.
+
+    Preconditions: ``value`` is a real number and not a bool.
+    Postconditions: the result is finite.
+    Raises:
+        TypeError: ``value`` is a bool or not a real number.
+        ValueError: ``value`` is NaN or infinite.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return numeric
+
+
 def _band_score(value: float, safe: float, high: float) -> float:
     """Map a value onto a 0-100 risk score for a safe/high band.
 
-    Preconditions: ``high > safe``.
+    Preconditions: ``high > safe``; all inputs are finite real numbers.
     Postconditions: 0.0 <= result <= 100.0; ``value <= safe`` scores 0.0.
+    Raises:
+        TypeError: an input is a bool or not a real number.
+        ValueError: an input is non-finite, or ``high <= safe``.
     """
+    value = _require_finite_number(value, "value")
+    safe = _require_finite_number(safe, "threshold_safe")
+    high = _require_finite_number(high, "threshold_high")
+    if high <= safe:
+        raise ValueError(
+            f"threshold_high must exceed threshold_safe, got {high} <= {safe}"
+        )
     if value <= safe:
         return 0.0
     if value >= high:
@@ -370,7 +399,7 @@ class InjuryRiskScorer:
 
         # Swing tempo
         if "tempo_ratio" in swing_metrics:
-            tempo = swing_metrics["tempo_ratio"]
+            tempo = _require_finite_number(swing_metrics["tempo_ratio"], "tempo_ratio")
             # Optimal is ~3:1 backswing:downswing; risk follows the distance
             # from that ideal, so the band applies to the deviation, not the ratio.
             tempo_error = abs(tempo - 3.0)
@@ -413,7 +442,7 @@ class InjuryRiskScorer:
         if training_load is None:
             raise ValueError("training_load must be provided")
         if "acwr" in training_load:
-            acwr = training_load["acwr"]
+            acwr = _require_finite_number(training_load["acwr"], "acwr")
             # Optimal range is 0.8-1.3; risk follows the two-sided distance
             # outside it, so 0.5 beyond the range is a high-risk deviation.
             acwr_deviation = max(0.0, 0.8 - acwr, acwr - 1.3)

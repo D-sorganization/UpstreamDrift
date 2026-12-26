@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from src.shared.python.injury.injury_risk import (
     InjuryRiskReport,
     InjuryRiskScorer,
@@ -154,6 +156,7 @@ class TestInjuryRiskScorer:
         assert 0 < score < 100
 
 
+@pytest.mark.unit
 class TestRiskFollowsDistanceFromIdeal:
     """Risk must follow distance from the ideal, not the raw measurement (#17478)."""
 
@@ -200,3 +203,36 @@ class TestRiskFollowsDistanceFromIdeal:
         )
 
         assert 0.0 <= report.overall_risk_score <= 100.0
+
+    @pytest.mark.parametrize(
+        "swing_metrics",
+        [
+            {"tempo_ratio": float("nan")},
+            {"tempo_ratio": float("inf")},
+            {"tempo_ratio": True},
+            {"tempo_ratio": "3.0"},
+        ],
+    )
+    def test_invalid_tempo_is_rejected(self, swing_metrics: dict) -> None:
+        with pytest.raises((TypeError, ValueError)):
+            InjuryRiskScorer().score(swing_metrics=swing_metrics)
+
+    @pytest.mark.parametrize(
+        "training_load",
+        [
+            {"acwr": float("nan")},
+            {"acwr": float("-inf")},
+            {"acwr": False},
+            {"acwr": "1.0"},
+        ],
+    )
+    def test_invalid_acwr_is_rejected(self, training_load: dict) -> None:
+        with pytest.raises((TypeError, ValueError)):
+            InjuryRiskScorer().score(training_load=training_load)
+
+    def test_band_score_rejects_inverted_band(self) -> None:
+        factor = RiskFactor(
+            name="x", value=5.0, threshold_safe=10.0, threshold_high=10.0
+        )
+        with pytest.raises(ValueError, match="threshold_high"):
+            factor.score()
