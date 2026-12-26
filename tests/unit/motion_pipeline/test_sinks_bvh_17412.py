@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from src.shared.python.motion_pipeline.contracts import (
     JointDef,
+    JointLimit,
     JointStateFrame,
     JointTrajectory,
     MarkerFrame,
@@ -152,3 +154,62 @@ def test_bvh_sink_rejects_unsupported_payload_and_whitespace_names(
     )
     with pytest.raises(ValueError, match="whitespace"):
         write_any(ws_traj, tmp_path / "ws.bvh")
+
+
+def _rig(joints: dict[str, JointDef], q: list[float], **kwargs: Any) -> JointTrajectory:
+    return JointTrajectory(
+        id="rig-traj",
+        skeleton=SkeletonRig(id="rig", joints=joints, root_joint="Hips"),
+        frames=[JointStateFrame(timestamp=0.0, q=q, frame_index=0)],
+        **kwargs,
+    )
+
+
+def test_bvh_sink_keeps_each_value_with_its_joint(tmp_path: Path) -> None:
+    """``q`` follows ``skeleton.joints``; the file follows the hierarchy."""
+    joints = {
+        "Hips": JointDef(name="Hips", axes=["X"]),
+        "LegR": JointDef(name="LegR", parent="Hips", axes=["Z"]),
+        "Spine": JointDef(name="Spine", parent="Hips", axes=["-Y"]),
+        "FootR": JointDef(name="FootR", parent="LegR", axes=["X"]),
+    }
+    out = tmp_path / "branches.bvh"
+    write_any(_rig(joints, [math.radians(v) for v in (1, 2, 3, 4)]), out)
+    lines = [line.split() for line in out.read_text(encoding="utf-8").splitlines()]
+    names = [line[1] for line in lines if line[0] in ("ROOT", "JOINT")]
+    channels = [line[2:] for line in lines if line[0] == "CHANNELS"]
+    assert names == ["Hips", "LegR", "FootR", "Spine"]
+    assert channels == [["Xrotation"], ["Zrotation"], ["Xrotation"], ["Yrotation"]]
+    assert [float(v) for v in lines[-1]] == pytest.approx([1, 2, 4, -3])
+
+
+def test_bvh_sink_refuses_loose_joints_and_translations(tmp_path: Path) -> None:
+    loose = {
+        "Hips": JointDef(name="Hips", axes=["X"]),
+        "Club": JointDef(name="Club", axes=["X"]),
+    }
+    with pytest.raises(ValueError, match="Club"):
+        write_any(_rig(loose, [0.1, 0.2]), tmp_path / "loose.bvh")
+
+    # A pelvis height of 0.9 m must not become a rotation of 51.6 degrees.
+    moved = {"translational_coordinates": ["Hips"]}
+    traj = _rig({"Hips": JointDef(name="Hips", axes=["X"])}, [0.9], metadata=moved)
+    with pytest.raises(ValueError, match="translations"):
+        write_any(traj, tmp_path / "moved.bvh")
+
+
+def test_bvh_sink_reports_lost_timing_limits_and_context(tmp_path: Path) -> None:
+    traj = _make_bvh_trajectory()
+    traj.frames[1].timestamp = 0.02
+    traj.frames[0].timestamp = 0.01
+    traj.skeleton.up_axis = "+Z"
+    joint = traj.skeleton.joints["Spine"]
+    joint.limits = [JointLimit(lower=-1.0, upper=1.0) for _ in range(3)]
+    motion = MotionTrajectory(
+        id="motion", skeleton=traj.skeleton, trajectory=traj, club="driver"
+    )
+    out = tmp_path / "context.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(motion, out)
+    res = write_any(motion, out, allow_lossy=True)
+    assert res.dropped_fields == ("club", "limits", "up_axis_or_scale", "timestamps")
