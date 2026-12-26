@@ -6,12 +6,15 @@ from .base import (
     SinkWriteResult,
     UnsupportedSinkFormatError,
 )
+from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .registry import get_sink, list_sinks, register_sink, write_any
 from .trc_sink import TRCSinkAdapter
 
 __all__ = [
+    "CSVSinkAdapter",
+    "JSONSinkAdapter",
     "LossyConversionError",
     "MocapSinkAdapter",
     "OpenSimSTOMOTSinkAdapter",
