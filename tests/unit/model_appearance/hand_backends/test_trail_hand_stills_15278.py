@@ -62,15 +62,23 @@ def test_a_shaft_that_is_level_or_upright_is_refused(lie: float) -> None:
         stills.grip_view_rotation("face_on", lie)
 
 
-def test_the_thumb_improves_and_the_manifest_says_what_does_not() -> None:
-    """The thumb moves to the target side with the hands no further into each
-    other. The open space is not below the hand before #15278, mostly for the
-    trigger forefinger the owner chose; the manifest must say so, not hide it."""
+def test_the_thumb_and_open_space_both_improve_over_before_stills() -> None:
+    """Acceptance (#15278): the trail thumb moves to the target side and open
+    space (median and share over threshold) both improve over the hand before
+    #15278, with no added hand-to-hand penetration and all three views saved."""
     report = _manifest()
     before, after = report["measures"]["before"], report["measures"]["after"]
     assert report["improved"] == stills.improvements(before, after)
-    assert report["improved"]["thumb_target_side_deg"]
-    assert report["improved"]["pair_penetration_mm"]
+    assert all(report["improved"].values()), (
+        f"not all #15278 measures improved: {report['improved']} "
+        f"(before={before}, after={after})"
+    )
+    live = stills.trail_hand_measures(_pair()["lead"], _pair()["trail"])
+    live_improved = stills.improvements(before, live)
+    assert all(live_improved.values()), (
+        f"live shipped hand does not improve all #15278 measures: {live_improved} "
+        f"(before={before}, live={live})"
+    )
     limit = 1e3 * float(_Q["pair_penetration_tolerance_m"])
     assert after["pair_penetration_mm"] <= limit
     for view in _S["views"]:

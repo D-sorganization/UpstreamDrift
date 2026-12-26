@@ -38,6 +38,7 @@ import numpy as np
 
 from ..body_target import BodyEvent, BodyTarget
 from ..club_target import AlignOptions, ClubTarget, SourceProvenance
+from .c3d_body import ALL_MARKERS, MarkerSetSpec, validate_marker_set_spec
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +172,7 @@ def load_body_target_json(
     path: Path,
     opts: AlignOptions | None = None,  # noqa: ARG001 - dispatcher symmetry
     *,
-    marker_set: Sequence[str] | None = None,
+    marker_set: MarkerSetSpec = None,
     impact_source: ClubTarget | None = None,  # noqa: ARG001 - dispatcher symmetry
 ) -> BodyTarget:
     """Load a :class:`BodyTarget` from a pose-interchange JSON file.
@@ -200,6 +201,7 @@ def load_body_target_json(
         If the JSON schema tag, marker matrix shape, or other invariants
         are not satisfied.
     """
+    validate_marker_set_spec(marker_set)
     p = Path(path)
     raw_bytes, payload = _read_body_target_payload(p)
 
@@ -221,7 +223,10 @@ def load_body_target_json(
             f"marker_xyz marker count {marker_xyz.shape[1]}"
         )
 
-    if marker_set is not None:
+    if marker_set is not None and marker_set is not ALL_MARKERS:
+        assert isinstance(marker_set, Sequence)
+        if not marker_set:
+            raise ValueError("marker_set must be non-empty when provided explicitly")
         keep_set = set(marker_set)
         keep_idx = [i for i, name in enumerate(marker_names) if name in keep_set]
         if not keep_idx:
