@@ -59,6 +59,7 @@ class TieSettings:
             raise ValueError("tie needs thickness_m < 2 gap_m, knot < length_m")
 
     def rgba(self, name: str) -> tuple[float, ...]:
+        """Return the configured colour for the tie blade or knot."""
         if name not in TIE:
             raise ValueError(f"unknown tie piece {name!r}; known: {TIE}")
         return self.tie_rgba if name == "tie" else self.knot_rgba
@@ -83,6 +84,7 @@ class SockSettings:
             raise ValueError("socks need 0 < start_fraction < 1, thickness_m < 2 gap_m")
 
     def rgba(self, name: str) -> tuple[float, ...]:
+        """Return the configured colour for the sock tube or cuff."""
         if name not in SOCKS:
             raise ValueError(f"unknown sock piece {name!r}; known: {SOCKS}")
         return self.sock_rgba if name == "socks" else self.cuff_rgba
