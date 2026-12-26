@@ -11,14 +11,20 @@ joint-hierarchy + Euler-rotation sources.
 
 A BVH file has two sections:
 
-- ``HIERARCHY`` - joint tree with channels (3-rot or 6-channel root)
-- ``MOTION``    - per-frame channel values (degrees for rotations)
+- ``HIERARCHY`` - joint tree; each joint declares its ``OFFSET`` and ``CHANNELS``
+- ``MOTION``    - per-frame channel values in declared order (rotations in degrees)
+
+The header is authoritative (#17477). Rotation channels become ``q`` (radians)
+in file order, matching each joint's ``axes``. Position channels never enter
+``q``: they are kept, unscaled, in the trajectory metadata.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -43,6 +49,12 @@ except ImportError:  # pragma: no cover
     _rust_io = None  # type: ignore[assignment]
     _HAS_RUST = False
 
+#: One ``(joint name, axis, is_rotation)`` entry per motion column.
+ChannelLayout = list[tuple[str, str, bool]]
+
+_CHANNEL_PATTERN = re.compile(r"([XYZ])(position|rotation)", re.IGNORECASE)
+_DEFAULT_FRAME_TIME = 1.0 / 30.0
+
 
 @register_adapter
 class BVHAdapter(MocapSourceAdapter):
@@ -51,9 +63,14 @@ class BVHAdapter(MocapSourceAdapter):
     format_name = "bvh"
     file_extensions = (".bvh",)
 
-    def __init__(self, rotation_order: str = "XYZ", up_axis: str = "+Y") -> None:
-        self.rotation_order = rotation_order
+    def __init__(self, up_axis: str = "+Y", length_unit: str | None = None) -> None:
+        """Configure what a BVH header cannot declare.
+
+        ``length_unit`` only labels offsets and translations; values are never
+        rescaled. ``None`` records the unit as ``"unknown"``.
+        """
         self.up_axis = up_axis
+        self.length_unit = length_unit or "unknown"
 
     @classmethod
     def supports(cls, path: Path) -> bool:
@@ -88,7 +105,7 @@ class BVHAdapter(MocapSourceAdapter):
             unit_system="degrees",
             keypoint_schema=None,
             marker_set_name=None,
-            notes=f"rotation_order={self.rotation_order}, up_axis={self.up_axis}",
+            notes=f"up_axis={self.up_axis}, length_unit={self.length_unit}",
         )
 
     def load(
@@ -106,75 +123,94 @@ class BVHAdapter(MocapSourceAdapter):
                 # Fall through to the pure-Python parser on any Rust error
                 # to preserve the byte-identical canonical-output contract.
                 pass
-        content = p.read_text(encoding="utf-8")
-        hierarchy, motion = self._split_sections(content)
-        skeleton = self._parse_hierarchy(hierarchy)
-        frames = self._parse_motion(motion, skeleton)
-        return JointTrajectory(
-            id=f"bvh-{p.stem}",
-            skeleton=skeleton,
-            frames=frames,
-            metadata={
-                "source_file": str(p),
-                "rotation_order": self.rotation_order,
-                "up_axis": self.up_axis,
-            },
-        )
+        hierarchy, motion_text = self._split_sections(p.read_text(encoding="utf-8"))
+        skeleton, layout = self._parse_hierarchy(hierarchy)
+        motion, frame_time = self._parse_motion(motion_text, len(layout))
+        return self._build_trajectory(p, skeleton, layout, motion, frame_time)
 
     def _load_via_rust(self, p: Path) -> JointTrajectory:
-        """Parse via ``upstream_mocap_io`` and build the canonical pydantic objects.
+        """Parse the motion block via ``upstream_mocap_io``.
 
-        The hierarchy is still constructed via the Python helper so we
-        preserve the existing SkeletonRig serialisation, but the motion
-        block (the per-line ``[float(np.deg2rad(v)) for v in tokens]``
-        hot loop the Rust port replaces) is consumed as a numpy array.
+        The hierarchy still goes through the Python helper, so both paths share
+        one channel layout and one trajectory builder.
         """
-        content = p.read_text(encoding="utf-8")
-        hierarchy_text, _ = self._split_sections(content)
-        skeleton = self._parse_hierarchy(hierarchy_text)
-
+        hierarchy, _ = self._split_sections(p.read_text(encoding="utf-8"))
+        skeleton, layout = self._parse_hierarchy(hierarchy)
         r = _rust_io.parse_bvh(str(p))
-        motion = np.deg2rad(np.asarray(r["motion"], dtype=np.float64))
-        n_frames = int(r["n_frames"])
-        fps = float(r["fps"]) or 30.0
-        frame_time = 1.0 / fps
-        num_dofs = skeleton.num_dofs
-        # ``model_construct`` skips pydantic validation; motion array is
-        # already finite (Rust pass guarantees this) and dimension-checked.
-        state_ctor = JointStateFrame.model_construct
-        frames: list[JointStateFrame] = []
-        # Truncate/pad in numpy once rather than per-frame in Python.
-        if motion.shape[1] < num_dofs:
-            pad = np.zeros((motion.shape[0], num_dofs - motion.shape[1]))
-            motion = np.concatenate([motion, pad], axis=1)
-        elif motion.shape[1] > num_dofs:
-            motion = motion[:, :num_dofs]
-        motion_list = motion.tolist()
-        for idx in range(n_frames):
-            frames.append(
-                state_ctor(
-                    timestamp=idx * frame_time,
-                    q=motion_list[idx],
-                    qdot=None,
-                    qddot=None,
-                    frame_index=idx,
-                )
-            )
-        if not frames:
+        motion = np.asarray(r["motion"], dtype=np.float64)
+        frame_time = 1.0 / (float(r["fps"]) or 30.0)
+        return self._build_trajectory(p, skeleton, layout, motion, frame_time)
+
+    def _build_trajectory(
+        self,
+        p: Path,
+        skeleton: SkeletonRig,
+        layout: ChannelLayout,
+        motion: np.ndarray,
+        frame_time: float,
+    ) -> JointTrajectory:
+        """Split raw motion columns into joint angles and translations.
+
+        Raises ``ValueError`` when *motion* is empty, non-finite, or does not
+        have exactly one column per declared channel.
+        """
+        if motion.shape[0] == 0:
             raise ValueError("BVH file has MOTION section with no frames")
+        if motion.shape[1] != len(layout):
+            raise ValueError(
+                f"BVH motion has {motion.shape[1]} values per row, "
+                f"expected {len(layout)}"
+            )
+        if not np.isfinite(motion).all():
+            raise ValueError("BVH motion contains non-finite values")
+
+        rotation_columns = [i for i, (_, _, rotates) in enumerate(layout) if rotates]
+        q = np.deg2rad(motion[:, rotation_columns]).tolist()
+        # ``model_construct`` skips per-value validation; checked in bulk above.
+        frames = [
+            JointStateFrame.model_construct(
+                timestamp=idx * frame_time,
+                q=row,
+                qdot=None,
+                qddot=None,
+                frame_index=idx,
+            )
+            for idx, row in enumerate(q)
+        ]
+        translations = self._translations(layout, motion)
+        metadata: dict[str, Any] = {
+            "source_file": str(p),
+            "rotation_order_by_joint": skeleton.metadata["rotation_order_by_joint"],
+            "up_axis": self.up_axis,
+            "translation_units": self.length_unit,
+        }
+        root_translation = translations.pop(skeleton.root_joint, None)
+        if root_translation is not None:
+            metadata["root_translation"] = root_translation
+        if translations:
+            metadata["joint_translations"] = translations
         return JointTrajectory(
-            id=f"bvh-{p.stem}",
-            skeleton=skeleton,
-            frames=frames,
-            metadata={
-                "source_file": str(p),
-                "rotation_order": self.rotation_order,
-                "up_axis": self.up_axis,
-            },
+            id=f"bvh-{p.stem}", skeleton=skeleton, frames=frames, metadata=metadata
         )
 
     # ------------------------------------------------------------------
     # Parsing helpers
+
+    @staticmethod
+    def _translations(
+        layout: ChannelLayout, motion: np.ndarray
+    ) -> dict[str, list[list[float]]]:
+        """Return per-frame ``[x, y, z]`` for each joint with position channels.
+
+        An axis the joint does not declare is reported as zero.
+        """
+        by_joint: dict[str, np.ndarray] = {}
+        for column, (joint, axis, rotates) in enumerate(layout):
+            if rotates:
+                continue
+            xyz = by_joint.setdefault(joint, np.zeros((motion.shape[0], 3)))
+            xyz[:, "XYZ".index(axis)] = motion[:, column]
+        return {joint: xyz.tolist() for joint, xyz in by_joint.items()}
 
     @staticmethod
     def _split_sections(content: str) -> tuple[str, str]:
@@ -183,97 +219,125 @@ class BVHAdapter(MocapSourceAdapter):
             raise ValueError("BVH file missing MOTION section")
         return content[: m.start()].strip(), content[m.end() :].strip()
 
-    def _parse_hierarchy(self, hierarchy: str) -> SkeletonRig:
-        joints: dict[str, JointDef] = {}
-        root_joint: str | None = None
-        stack: list[str] = []
+    def _parse_hierarchy(self, hierarchy: str) -> tuple[SkeletonRig, ChannelLayout]:
+        """Build the rig and the motion-column layout declared by the header.
 
-        for raw in hierarchy.splitlines():
-            line = raw.strip()
-            root_match = re.match(r"ROOT\s+(\S+)", line, re.IGNORECASE)
-            if root_match:
-                name = root_match.group(1)
-                root_joint = name
-                joints[name] = JointDef(name=name, parent=None)
-                stack = [name]
+        Raises ``ValueError`` on malformed ``OFFSET``/``CHANNELS`` declarations,
+        duplicate joints, or joints without a rotation channel.
+        """
+        joints: dict[str, JointDef] = {}
+        layout: ChannelLayout = []
+        root_joint: str | None = None
+        # Open braces; ``None`` marks an End Site, which is not a joint.
+        stack: list[str | None] = []
+        opening: str | None = None
+
+        lines = (line.split() for line in hierarchy.splitlines())
+        for tokens in lines:
+            if not tokens:
                 continue
-            joint_match = re.match(r"JOINT\s+(\S+)", line, re.IGNORECASE)
-            if joint_match:
-                name = joint_match.group(1)
+            keyword, args = tokens[0].upper(), tokens[1:]
+            if keyword in ("ROOT", "JOINT") and args:
+                opening = args[0]
+                if opening in joints:
+                    raise ValueError(f"Duplicate BVH joint name {opening!r}")
                 parent = stack[-1] if stack else None
-                joints[name] = JointDef(name=name, parent=parent)
-                if parent and parent in joints:
-                    joints[parent].children.append(name)
-                stack.append(name)
-                continue
-            if re.match(r"END\s+SITE", line, re.IGNORECASE):
-                # End sites are anonymous leaves; skip without altering stack
-                # the closing brace will pop the parent only if pushed.
-                continue
-            if line == "{":
-                continue
-            if line == "}":
-                if stack:
-                    stack.pop()
-                continue
+                if keyword == "ROOT":
+                    root_joint = opening
+                joints[opening] = JointDef(name=opening, parent=parent)
+                if parent is not None:
+                    joints[parent].children.append(opening)
+            elif keyword == "END":
+                opening = None
+            elif keyword == "}" and stack:
+                stack.pop()
+            elif stack and stack[-1] is not None:
+                joint = joints[stack[-1]]
+                if keyword == "OFFSET":
+                    joint.tpose_offset = self._parse_offset(joint.name, args)
+                elif keyword == "CHANNELS":
+                    channels = list(self._parse_channels(joint.name, args))
+                    joint.axes = [axis for _, axis, rot in channels if rot]  # type: ignore[misc]
+                    layout.extend(channels)
+            # K&R-style headers open the block on the declaring line.
+            if tokens[-1] == "{":
+                stack.append(opening)
 
         if not root_joint:
             raise ValueError("BVH file missing ROOT joint")
-        return SkeletonRig(
+        unposed = joints.keys() - {name for name, _, rotates in layout if rotates}
+        if unposed:
+            raise ValueError(f"BVH joints without rotation CHANNELS: {sorted(unposed)}")
+        skeleton = SkeletonRig(
             id="bvh-skeleton",
             joints=joints,
             root_joint=root_joint,
             up_axis=self.up_axis,  # type: ignore[arg-type]
-            metadata={"rotation_order": self.rotation_order},
+            metadata={
+                "rotation_order_by_joint": {
+                    name: "".join(joint.axes) for name, joint in joints.items()
+                },
+                "length_unit": self.length_unit,
+            },
         )
+        return skeleton, layout
 
     @staticmethod
-    def _parse_motion(motion: str, skeleton: SkeletonRig) -> list[JointStateFrame]:
-        lines = motion.splitlines()
-        frame_time = 1.0 / 30.0
-        data_start = 0
-        for i, line in enumerate(lines):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            up = stripped.upper()
-            if up.startswith("FRAMES:"):
-                continue
-            if up.startswith("FRAME TIME:"):
-                try:
-                    frame_time = float(stripped.split(":", 1)[1].strip())
-                except ValueError:
-                    frame_time = 1.0 / 30.0
-                continue
-            data_start = i
-            break
+    def _parse_offset(joint: str, args: list[str]) -> list[float]:
+        """Return the three finite OFFSET components declared for *joint*."""
+        try:
+            offset = [float(v) for v in args]
+        except ValueError as e:
+            raise ValueError(f"BVH joint {joint!r} has non-numeric OFFSET") from e
+        if len(offset) != 3 or not np.isfinite(offset).all():
+            raise ValueError(f"BVH joint {joint!r} OFFSET needs 3 finite values")
+        return offset
 
-        num_dofs = skeleton.num_dofs
-        frames: list[JointStateFrame] = []
-        for idx, raw in enumerate(lines[data_start:]):
-            stripped = raw.strip()
-            if not stripped:
+    @staticmethod
+    def _parse_channels(joint: str, args: list[str]) -> Iterator[tuple[str, str, bool]]:
+        """Yield layout entries for one CHANNELS declaration, in file order."""
+        names = args[1:]
+        if not args or args[0] != str(len(names)):
+            raise ValueError(f"BVH joint {joint!r} CHANNELS count does not match names")
+        if len({name.upper() for name in names}) != len(names):
+            raise ValueError(f"BVH joint {joint!r} CHANNELS repeat a channel")
+        for name in names:
+            match = _CHANNEL_PATTERN.fullmatch(name)
+            if match is None:
+                raise ValueError(f"BVH joint {joint!r} has unknown channel {name!r}")
+            yield joint, match.group(1).upper(), match.group(2).lower() == "rotation"
+
+    @staticmethod
+    def _parse_motion(motion: str, width: int) -> tuple[np.ndarray, float]:
+        """Return the raw ``(frames, width)`` motion matrix and frame time.
+
+        Raises ``ValueError`` for non-numeric rows or rows without *width* values.
+        """
+        frame_time = _DEFAULT_FRAME_TIME
+        rows: list[list[float]] = []
+        for line in motion.splitlines():
+            stripped = line.strip()
+            header = stripped.upper()
+            if not stripped or header.startswith("FRAMES:"):
+                continue
+            if header.startswith("FRAME TIME:"):
+                try:
+                    frame_time = float(stripped.split(":", 1)[1])
+                except ValueError:
+                    frame_time = _DEFAULT_FRAME_TIME
                 continue
             try:
-                values = [float(v) for v in stripped.split()]
+                row = [float(v) for v in stripped.split()]
             except ValueError as e:
                 raise ValueError(
-                    f"BVH motion line {idx + data_start} has non-numeric data: {stripped!r}"
+                    f"BVH motion row {len(rows)} has non-numeric data: {stripped!r}"
                 ) from e
-            if len(values) < num_dofs:
-                values.extend([0.0] * (num_dofs - len(values)))
-            elif len(values) > num_dofs:
-                values = values[:num_dofs]
-            q = [float(np.deg2rad(v)) for v in values]
-            frames.append(
-                JointStateFrame(
-                    timestamp=idx * frame_time,
-                    q=q,
-                    qdot=None,
-                    qddot=None,
-                    frame_index=idx,
+            if len(row) != width:
+                raise ValueError(
+                    f"BVH motion row {len(rows)} has {len(row)} values, "
+                    f"expected {width}"
                 )
-            )
-        if not frames:
-            raise ValueError("BVH file has MOTION section with no frames")
-        return frames
+            rows.append(row)
+        if not frame_time > 0:
+            frame_time = _DEFAULT_FRAME_TIME
+        return np.array(rows, dtype=np.float64).reshape(-1, width), frame_time

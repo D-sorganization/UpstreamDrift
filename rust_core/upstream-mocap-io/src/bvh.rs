@@ -6,12 +6,11 @@
 //!   * `MOTION` — `Frames: N`, `Frame Time: dt`, then N rows of channel
 //!     values (rotations in degrees, translations in source units)
 //!
-//! The Python facade owns construction of the `SkeletonRig` and the
-//! degree→radian conversion of rotational channels (the Python adapter
-//! converts *all* channels via `np.deg2rad`, which is the existing legacy
-//! behaviour we must preserve byte-for-byte). The Rust side therefore
-//! returns the raw motion matrix unchanged (still in degrees) and lets
-//! the facade do the deg→rad pass.
+//! The Python facade owns construction of the `SkeletonRig`, the split of
+//! translation from rotation channels, and the degree→radian conversion of
+//! the latter. The Rust side therefore returns the raw motion matrix
+//! unchanged, one column per declared channel. Rows that do not match the
+//! declared channels are rejected, never padded or truncated.
 
 use std::fs::File;
 use std::io::Read;
@@ -85,18 +84,20 @@ pub fn parse_bvh_text(text: &str) -> Result<JointData, ParseError> {
     let num_dofs_eff = num_dofs.max(1);
     let mut motion_buf = Vec::with_capacity(data_lines.len() * num_dofs_eff);
 
-    for raw in &data_lines {
-        let mut values: Vec<f32> = raw
-            .split_whitespace()
-            .filter_map(|tok| tok.parse::<f32>().ok())
-            .collect();
-        // Python facade pads or truncates to num_dofs; mirror that behavior.
-        if values.len() < num_dofs {
-            values.resize(num_dofs, 0.0);
-        } else if values.len() > num_dofs {
-            values.truncate(num_dofs);
+    for (row, raw) in data_lines.iter().enumerate() {
+        let start = motion_buf.len();
+        for tok in raw.split_whitespace() {
+            let value: f32 = tok.parse().map_err(|_| {
+                ParseError::Format(format!("BVH motion row {row} has non-numeric {tok:?}"))
+            })?;
+            motion_buf.push(value);
         }
-        motion_buf.extend_from_slice(&values);
+        let width = motion_buf.len() - start;
+        if width != num_dofs {
+            return Err(ParseError::Format(format!(
+                "BVH motion row {row} has {width} values, expected {num_dofs}"
+            )));
+        }
     }
 
     let n_frames_actual = if num_dofs == 0 {
