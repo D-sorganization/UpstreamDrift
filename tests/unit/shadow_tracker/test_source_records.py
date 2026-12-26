@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from collections.abc import Callable
 from fractions import Fraction
+from pathlib import Path
+
 import pytest
 
-from shared.python.shadow_tracker.source_records import (
+from src.shared.python.shadow_tracker.source_records import (
     FrameIdentity,
     SourceAsset,
     validate_frame_sequence,
@@ -16,6 +21,22 @@ pytestmark = pytest.mark.unit
 VALID_HASH_A = "a" * 64
 VALID_HASH_B = "b" * 64
 VALID_HASH_C = "c" * 64
+
+
+def test_source_records_import_without_pytest_bootstrap() -> None:
+    """A fresh shard must be able to import this module before conftest sets aliases."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; sys.path.insert(0, '.'); "
+            "import tests.unit.shadow_tracker.test_source_records",
+        ],
+        cwd=Path(__file__).resolve().parents[3],
+        check=True,
+        timeout=30,
+    )
 
 
 def _make_source_asset(**kwargs: object) -> SourceAsset:
@@ -80,8 +101,10 @@ def test_source_asset_immutability() -> None:
 
 
 def test_source_asset_keyword_only() -> None:
+    # Exercise runtime rejection of the deliberately invalid positional call.
+    construct: Callable[..., SourceAsset] = SourceAsset
     with pytest.raises(TypeError):
-        SourceAsset(  # type: ignore[call-arg]
+        construct(
             "shadow-tracker/source/1.0.0",
             "asset-1",
             "https://example.com/v.mp4",
