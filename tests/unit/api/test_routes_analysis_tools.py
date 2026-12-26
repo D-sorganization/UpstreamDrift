@@ -1,11 +1,14 @@
 """Unit tests for the analysis tools API route."""
 
+import asyncio
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.api.routes.analysis_tools import router
 from src.api.dependencies import get_engine_manager
+from src.tools.contraction.verifier import ContractionVerifier
 
 pytestmark = pytest.mark.unit
 
@@ -189,3 +192,46 @@ def test_estimate_contraction_rate(client: TestClient) -> None:
     data = response.json()
     assert data["is_contracting"] is True
     assert data["estimated_rate"] > 1.0
+
+
+def test_contraction_estimate_accepts_its_limits(client: TestClient) -> None:
+    response = client.post(
+        "/analysis/tools/contraction/estimate",
+        json={"dimension": 64, "n_steps": 2000, "n_trials": 100},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["n_trials"] == 100
+
+
+@pytest.mark.parametrize(
+    "too_large", [{"dimension": 65}, {"n_steps": 2001}, {"n_trials": 101}]
+)
+def test_contraction_estimate_refuses_more_than_its_limits(
+    client: TestClient, too_large: dict[str, int]
+) -> None:
+    response = client.post("/analysis/tools/contraction/estimate", json=too_large)
+
+    assert response.status_code == 422
+
+
+def test_contraction_estimate_runs_off_the_event_loop(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_loop: list[bool] = []
+    original = ContractionVerifier.verify
+
+    def _spy(self: ContractionVerifier, *args: float, **kwargs: float) -> object:
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ContractionVerifier, "verify", _spy)
+
+    response = client.post("/analysis/tools/contraction/estimate", json={})
+
+    assert response.status_code == 200
+    assert on_loop == [False]
