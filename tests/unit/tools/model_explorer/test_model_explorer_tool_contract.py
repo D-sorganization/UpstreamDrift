@@ -132,3 +132,23 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
         validate_inputs(contract, {"target_engine": "godot"})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"unknown_param": 123})
+
+
+def test_contract_rejects_bool_non_string_and_non_finite_inputs() -> None:
+    """Bool, numbers, null and non-finite values must not pass as string inputs."""
+    pytest.importorskip("jsonschema")
+    contract = model_explorer_contract()
+    bad_inputs = (
+        {"model_id": True},
+        {"model_id": 123},
+        {"model_id": None},
+        {"model_path": None},
+        {"model_path": float("nan")},
+        {"model_path": float("inf")},
+        {"model_path": 42},
+        {"target_engine": True},
+        {"target_engine": 1},
+    )
+    for bad in bad_inputs:
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, bad)
