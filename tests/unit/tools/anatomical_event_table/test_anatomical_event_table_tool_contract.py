@@ -104,7 +104,12 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     assert defaults["handedness"] is None
     assert validate_inputs(contract, {"handedness": None})["handedness"] is None
     for h in ("right", "left"):
-        assert validate_handedness(str(validate_inputs(contract, {"handedness": h})["handedness"])) == h
+        assert (
+            validate_handedness(
+                str(validate_inputs(contract, {"handedness": h})["handedness"])
+            )
+            == h
+        )
     for p in PHASE_FILTER_OPTIONS:
         assert validate_inputs(contract, {"phase_filter": p})["phase_filter"] == p
     for u in ("deg", "rad"):
