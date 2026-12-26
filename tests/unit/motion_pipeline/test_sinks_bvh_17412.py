@@ -1,0 +1,154 @@
+"""Unit tests for the BVH mocap sink adapter (#17412)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.motion_pipeline.contracts import (
+    JointDef,
+    JointStateFrame,
+    JointTrajectory,
+    MarkerFrame,
+    MarkerTrajectory,
+    MotionTrajectory,
+    SkeletonRig,
+)
+from src.shared.python.motion_pipeline.sinks import (
+    LossyConversionError,
+    get_sink,
+    list_sinks,
+    write_any,
+)
+from src.shared.python.motion_pipeline.sources.bvh_adapter import BVHAdapter
+
+pytestmark = pytest.mark.unit
+
+
+def _make_bvh_skeleton() -> SkeletonRig:
+    return SkeletonRig(
+        id="bvh-test-rig",
+        joints={
+            "Hips": JointDef(
+                name="Hips",
+                parent=None,
+                children=["Spine"],
+                tpose_offset=[0.0, 1.0, 0.0],
+                axes=["X", "Y", "Z"],
+            ),
+            "Spine": JointDef(
+                name="Spine",
+                parent="Hips",
+                children=[],
+                tpose_offset=[0.0, 0.25, 0.0],
+                axes=["X", "Y", "Z"],
+            ),
+        },
+        root_joint="Hips",
+    )
+
+
+def _make_bvh_trajectory(*, with_qdot: bool = False) -> JointTrajectory:
+    skel = _make_bvh_skeleton()
+    frames = [
+        JointStateFrame(
+            timestamp=0.0,
+            q=[0.1, -0.2, 0.3, -0.05, 0.15, -0.25],
+            qdot=[0.0] * 6 if with_qdot else None,
+            frame_index=0,
+        ),
+        JointStateFrame(
+            timestamp=0.01,
+            q=[0.12, -0.18, 0.31, -0.04, 0.16, -0.22],
+            qdot=[0.1] * 6 if with_qdot else None,
+            frame_index=1,
+        ),
+    ]
+    return JointTrajectory(id="bvh-traj", skeleton=skel, frames=frames)
+
+
+class _DummyProjectable:
+    def to_joint_trajectory(self) -> JointTrajectory:
+        return _make_bvh_trajectory()
+
+
+def test_bvh_sink_registered_and_round_trips_within_tolerance(tmp_path: Path) -> None:
+    assert "bvh" in list_sinks()
+    sink = get_sink("swing.bvh")
+    assert sink.format_name == "bvh"
+
+    traj = _make_bvh_trajectory()
+    out = tmp_path / "swing.bvh"
+    res = write_any(traj, out)
+    assert res.path == out
+    assert res.format_name == "bvh"
+    assert res.frame_count == 2
+    assert res.lossy is False
+    assert res.dropped_fields == ()
+
+    loaded = BVHAdapter().load(out)
+    assert list(loaded.skeleton.joints.keys()) == ["Hips", "Spine"]
+    assert len(loaded.frames) == 2
+    for src_f, dst_f in zip(traj.frames, loaded.frames, strict=True):
+        assert math.isclose(src_f.timestamp, dst_f.timestamp, abs_tol=1e-9, rel_tol=0.0)
+        for sv, dv in zip(src_f.q, dst_f.q, strict=True):
+            assert math.isclose(sv, dv, abs_tol=1e-6, rel_tol=0.0)
+
+
+def test_bvh_sink_fails_closed_on_lossy_drops_and_allows_opt_in(tmp_path: Path) -> None:
+    traj_qdot = _make_bvh_trajectory(with_qdot=True)
+    out_qdot = tmp_path / "qdot.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(traj_qdot, out_qdot)
+    assert not out_qdot.exists()
+
+    res_qdot = write_any(traj_qdot, out_qdot, allow_lossy=True)
+    assert res_qdot.lossy is True
+    assert "qdot" in res_qdot.dropped_fields
+
+    traj = _make_bvh_trajectory()
+    motion = MotionTrajectory(
+        id="motion-bvh",
+        skeleton=traj.skeleton,
+        trajectory=traj,
+        marker_reference=MarkerTrajectory(
+            id="m-1",
+            markers=["LASI"],
+            frames=[MarkerFrame(timestamp=0.0, positions={"LASI": [0.1, 0.2, 0.3]})],
+        ),
+    )
+    out_mot = tmp_path / "mot.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(motion, out_mot)
+    res_mot = write_any(motion, out_mot, allow_lossy=True)
+    assert res_mot.lossy is True
+    assert "marker_reference" in res_mot.dropped_fields
+
+    out_proj = tmp_path / "proj.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(_DummyProjectable(), out_proj)
+    res_proj = write_any(_DummyProjectable(), out_proj, allow_lossy=True)
+    assert res_proj.lossy is True
+    assert "projected_to_joints" in res_proj.dropped_fields
+
+
+def test_bvh_sink_rejects_unsupported_payload_and_whitespace_names(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(TypeError):
+        write_any("not-a-trajectory", tmp_path / "bad.bvh")
+
+    ws_skel = SkeletonRig(
+        id="ws-bvh",
+        joints={"Bad Joint": JointDef(name="Bad Joint", parent=None)},
+        root_joint="Bad Joint",
+    )
+    ws_traj = JointTrajectory(
+        id="ws-bvh-traj",
+        skeleton=ws_skel,
+        frames=[JointStateFrame(timestamp=0.0, q=[0.1, 0.2, 0.3], frame_index=0)],
+    )
+    with pytest.raises(ValueError, match="whitespace"):
+        write_any(ws_traj, tmp_path / "ws.bvh")
