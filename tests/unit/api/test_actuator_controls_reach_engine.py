@@ -10,6 +10,8 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from fastapi import HTTPException  # noqa: E402
+
 from src.api.models.requests import ActuatorCommandRequest  # noqa: E402
 from src.api.routes.actuator_controls import (  # noqa: E402
     get_actuator_panel,
@@ -44,8 +46,9 @@ def test_a_command_reaches_the_loaded_engine_and_keeps_the_others() -> None:
 
 def test_a_command_without_an_engine_is_not_reported_as_applied() -> None:
     command = ActuatorCommandRequest(actuator_index=1, value=1.5)
-    reply = asyncio.run(send_actuator_command(command, _manager(None), None))
-    assert reply.status != "ok"
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(send_actuator_command(command, _manager(None), None))
+    assert exc.value.status_code == 400
 
 
 def test_the_control_type_and_its_parameters_matter() -> None:
@@ -54,6 +57,8 @@ def test_the_control_type_and_its_parameters_matter() -> None:
     command = ActuatorCommandRequest(
         actuator_index=1, value=1.5, control_type="pd_gains", parameters={"kp": 3.0}
     )
-    reply = asyncio.run(send_actuator_command(command, _manager(engine), None))
-    applied = float(engine.get_applied_control()[1])
-    assert not (reply.status == "ok" and applied in (0.0, 1.5))
+    before = engine.get_applied_control()
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(send_actuator_command(command, _manager(engine), None))
+    assert exc.value.status_code == 501
+    np.testing.assert_array_equal(engine.get_applied_control(), before)

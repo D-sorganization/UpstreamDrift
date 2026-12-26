@@ -75,6 +75,11 @@ def _require_control(engine_manager: EngineManager) -> ControlInterface:
             status_code=400,
             detail="No physics engine loaded. Load an engine first.",
         )
+    # Engines may already have controls before this route creates its interface.
+    # Preserve that vector instead of overwriting other joints with cached zeros.
+    read_control = getattr(control.engine, "get_applied_control", None)
+    if callable(read_control):
+        control.set_torques(read_control())
     return control
 
 
