@@ -6,6 +6,13 @@ marker data using segment length estimation.
 """
 
 from .anthropometric import MarkerMap, scale_skeleton
+from .body_models import (
+    BODY_MODELS,
+    build_inferred_rig,
+    fit_marker_trajectory,
+    list_body_models,
+    verify_inferred_rig_fit,
+)
 from .marker_maps import (
     IOR,
     OPENCAP_LAI_UHLRICH_2022,
@@ -17,6 +24,11 @@ from .marker_maps import (
 )
 
 __all__ = [
+    "BODY_MODELS",
+    "build_inferred_rig",
+    "fit_marker_trajectory",
+    "list_body_models",
+    "verify_inferred_rig_fit",
     "scale_skeleton",
     "MarkerMap",
     "get_marker_set",

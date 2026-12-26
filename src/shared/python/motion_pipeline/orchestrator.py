@@ -404,7 +404,9 @@ class MotionPipeline:
         from .scaling import scale_skeleton
 
         try:
-            scaled_skeleton = scale_skeleton(skeleton, data, **self.config.scaling)
+            scaling_cfg = self.config.scaling
+            scale_kwargs = {k: v for k, v in scaling_cfg.items() if k != "schema_id"}
+            scaled_skeleton = scale_skeleton(skeleton, data, **scale_kwargs)
 
             return StageResult(
                 success=True,
@@ -631,11 +633,7 @@ class MotionPipeline:
         data = preprocess_result.data
 
         # Stage 3: Scaling (requires skeleton)
-        # Use an explicit sentinel so adapter-provided skeletons do not trigger
-        # the default loader/error path before getattr can return.
-        skeleton = getattr(data, "skeleton", None)
-        if skeleton is None:
-            skeleton = self._get_default_skeleton()
+        skeleton = self._resolve_skeleton(data)
 
         scaling_result = self._run_scaling(data, skeleton)
         if not scaling_result.success:
@@ -704,6 +702,33 @@ class MotionPipeline:
         if result.error_kind == "invalid_input":
             raise InvalidInputError(message)
         raise RuntimeError(message)
+
+    def _resolve_skeleton(self, data: Any) -> SkeletonRig:
+        """Resolve a skeleton from payload, custom override, or per-schema body model."""
+        skeleton = getattr(data, "skeleton", None)
+        if skeleton is not None:
+            return skeleton
+
+        has_custom_default = (
+            "_get_default_skeleton" in self.__dict__
+            or type(self)._get_default_skeleton
+            is not MotionPipeline._get_default_skeleton
+        )
+        if has_custom_default:
+            return self._get_default_skeleton()
+
+        if isinstance(data, MarkerTrajectory):
+            from .scaling import build_inferred_rig
+
+            scaling_cfg = self.config.scaling
+            inferred = build_inferred_rig(data, schema_id=scaling_cfg.get("schema_id"))
+            if inferred.status != "ok" or inferred.rig is None:
+                raise InvalidInputError(
+                    f"{inferred.error_code}: {inferred.error_message}"
+                )
+            return inferred.rig
+
+        return self._get_default_skeleton()
 
     def _get_default_skeleton(self) -> SkeletonRig:
         """Get default skeleton for pipeline."""
