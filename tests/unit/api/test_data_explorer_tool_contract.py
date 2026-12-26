@@ -78,7 +78,9 @@ def test_defaults_and_every_operator_round_trip() -> None:
 def test_invalid_inputs_raise_validation_error() -> None:
     contract = contract_mod.data_explorer_contract()
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"column": "club_speed", "operator": "regex", "value": ".*"})
+        validate_inputs(
+            contract, {"column": "club_speed", "operator": "regex", "value": ".*"}
+        )
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"column": "club_speed", "value": "45.0", "limit": 0})
     with pytest.raises(InvalidToolInputsError):
