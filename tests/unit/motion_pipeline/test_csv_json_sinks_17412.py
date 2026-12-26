@@ -166,3 +166,45 @@ def test_json_sink_rejects_non_finite_and_unsupported_payload(tmp_path: Path) ->
 
     with pytest.raises(LossyConversionError):
         write_any(object(), tmp_path / "obj.json")
+
+
+def test_csv_sink_preserves_exact_header_order_and_binary64_precision(
+    tmp_path: Path,
+) -> None:
+    """CSVSinkAdapter emits exact sorted header order and lossless binary64 floats."""
+    traj = MarkerTrajectory(
+        id="csv_precision",
+        frames=[
+            MarkerFrame(
+                timestamp=0.12345678912345678,
+                frame_index=1,
+                markers={
+                    "HIP": Marker(
+                        name="HIP",
+                        x=0.12345678912345678,
+                        y=1.234567891234568,
+                        z=-0.9876543219876543,
+                    ),
+                    "CLUB": Marker(name="CLUB", x=0.4, y=-0.1, z=0.5),
+                },
+            )
+        ],
+        calibration=None,
+        subject_id=None,
+        metadata={},
+    )
+    out = tmp_path / "precision.csv"
+    receipt = write_any(traj, out)
+    assert receipt.lossy is False
+    assert receipt.dropped_fields == ()
+
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "frame,timestamp,x_CLUB,y_CLUB,z_CLUB,x_HIP,y_HIP,z_HIP"
+
+    seq = load_any(out)
+    assert seq.frames[0].timestamp == 0.12345678912345678
+    hip_idx = seq.metadata["joints"].index("HIP")
+    hip = seq.frames[0].keypoints[hip_idx]
+    assert hip.x == 0.12345678912345678
+    assert hip.y == 1.234567891234568
+    assert hip.z == -0.9876543219876543
