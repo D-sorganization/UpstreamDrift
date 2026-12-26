@@ -23,6 +23,8 @@ from src.shared.python.motion_pipeline.contracts import (
 )
 
 QUAT_NORM_TOL = 1e-4
+#: Least ``cos(y)`` at which the X and Z hinges of a segment can be told apart.
+HINGE_SINGULAR_COS = 1e-3
 StrictFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 StrictInt = Annotated[int, Field(strict=True)]
 StrictBool = Annotated[bool, Field(strict=True)]
@@ -50,6 +52,36 @@ def _quat_omega(q: np.ndarray, q_dot: np.ndarray) -> tuple[float, float, float]:
     a_w, a_v, b_w, b_v = float(q_dot[0]), q_dot[1:], float(q[0]), -q[1:]
     vec = 2.0 * (a_w * b_v + b_w * a_v + np.cross(a_v, b_v))
     return (float(vec[0]), float(vec[1]), float(vec[2]))
+
+
+def _hinge_angles(quats: np.ndarray, segment: str) -> np.ndarray:
+    """Return continuous ``Rx(x) @ Ry(y) @ Rz(z)`` angles (rad), one row per frame.
+
+    These are the angles a ``JointDef`` with axes X, Y, Z turns its hinges by. Of
+    the two solutions per frame, the one nearest the previous frame is kept.
+    """
+    from src.shared.python.pose_interchange.se3 import (
+        matrix_to_euler_xyz_deg,
+        quat_to_matrix,
+    )
+
+    angles: list[np.ndarray] = []
+    for idx, quat in enumerate(quats):
+        rot = quat_to_matrix(quat)
+        if math.hypot(rot[0, 0], rot[0, 1]) <= HINGE_SINGULAR_COS:
+            raise ValueError(
+                f"Segment {segment!r} at frame {idx} is turned 90 degrees about Y, "
+                "where its X and Z hinge angles are not unique."
+            )
+        first = np.radians(matrix_to_euler_xyz_deg(rot))
+        if not angles:
+            angles.append(first)
+            continue
+        other = np.array([first[0] + math.pi, math.pi - first[1], first[2] + math.pi])
+        turn, last = 2.0 * math.pi, angles[-1]
+        near = [a + turn * np.round((last - a) / turn) for a in (first, other)]
+        angles.append(min(near, key=lambda a: float(np.abs(a - last).sum())))
+    return np.array(angles)
 
 
 class SensorToSegmentCalibration(StrictPhysicalModel):
@@ -152,48 +184,60 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
         """Return sorted segment names."""
         return tuple(sorted(self.frames[0].poses))
 
-    def to_joint_trajectory(self) -> JointTrajectory:
-        """Project to JointTrajectory with world-frame ``omega = 2*q_dot*q*``."""
-        from src.shared.python.pose_interchange.se3 import quat_log
+    def _segment_quats(self) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        """Return the timestamps and each segment's ``(N, 4)`` quaternions."""
+        times = np.array([f.timestamp for f in self.frames], dtype=np.float64)
+        return times, {
+            s: np.array([f.poses[s].as_quat_tuple() for f in self.frames])
+            for s in self.segment_names
+        }
 
-        segs, n = self.segment_names, len(self.frames)
-        t = np.array([f.timestamp for f in self.frames], dtype=np.float64)
-        pos, quat, dp, dq = {}, {}, {}, {}
-        for s in segs:
-            pos[s] = np.array(
-                [[f.poses[s].tx, f.poses[s].ty, f.poses[s].tz] for f in self.frames]
+    def world_angular_velocity(self) -> dict[str, np.ndarray]:
+        """Return each segment's ``(N, 3)`` world ``omega = 2*q_dot*q*`` (rad/s)."""
+        times, quats = self._segment_quats()
+        rates = {
+            s: np.gradient(q, times, axis=0) if len(times) > 1 else np.zeros_like(q)
+            for s, q in quats.items()
+        }
+        return {
+            s: np.array(
+                [_quat_omega(q, dq) for q, dq in zip(quats[s], rates[s], strict=True)]
             )
-            quat[s] = np.array([f.poses[s].as_quat_tuple() for f in self.frames])
-            dp[s] = np.gradient(pos[s], t, axis=0) if n > 1 else np.zeros((1, 3))
-            dq[s] = np.gradient(quat[s], t, axis=0) if n > 1 else np.zeros((1, 4))
-        jframes = []
-        for i in range(n):
-            qv: list[float] = []
-            qdv: list[float] = []
-            for s in segs:
-                qv.extend((*pos[s][i], *quat_log(quat[s][i])))
-                qdv.extend((*dp[s][i], *_quat_omega(quat[s][i], dq[s][i])))
-            jframes.append(
-                JointStateFrame(timestamp=float(t[i]), q=qv, qdot=qdv, frame_index=i)
+            for s in quats
+        }
+
+    def to_joint_trajectory(self) -> JointTrajectory:
+        """Project segment orientations onto a rig of X, Y, Z hinges.
+
+        Each segment is a root joint of its own; ``q`` holds its continuous hinge
+        angles (rad) and ``qdot`` their rates. ``JointDef`` axes are rotations, so
+        translation is not carried over and ``metadata["dropped"]`` says so. Raises
+        ``ValueError`` for a segment turned 90 degrees about Y.
+        """
+        times, quats = self._segment_quats()
+        q = np.hstack([_hinge_angles(quats[s], s) for s in quats])
+        qdot = np.gradient(q, times, axis=0) if len(times) > 1 else np.zeros_like(q)
+        frames = [
+            JointStateFrame(
+                timestamp=float(times[i]),
+                q=q[i].tolist(),
+                qdot=qdot[i].tolist(),
+                frame_index=i,
             )
-        jdefs = {}
-        for s in segs:
-            jdefs[f"{s}_pos"] = JointDef(name=f"{s}_pos", axes=["X", "Y", "Z"])
-            jdefs[f"{s}_rot"] = JointDef(
-                name=f"{s}_rot", parent=f"{s}_pos", axes=["X", "Y", "Z"]
-            )
+            for i in range(len(times))
+        ]
         rig = SkeletonRig(
             id=f"{self.id}_rig",
-            joints=jdefs,
-            root_joint=f"{segs[0]}_pos",
+            joints={s: JointDef(name=s, axes=["X", "Y", "Z"]) for s in quats},
+            root_joint=self.segment_names[0],
             up_axis=self.up_axis,
         )
         meta = {
             "source_type": "RigidBody6DOFTrajectory",
-            "units": "si_rad_m",
-            "omega_frame": "world",
+            "units": "rad",
+            "dropped": ["translation"],
         }
-        return JointTrajectory(id=self.id, skeleton=rig, frames=jframes, metadata=meta)
+        return JointTrajectory(id=self.id, skeleton=rig, frames=frames, metadata=meta)
 
     def to_marker_trajectory(self, triad_length_m: float = 0.10) -> MarkerTrajectory:
         """Emit deterministic 100 mm virtual marker triads ``(SEG_O, SEG_X, SEG_Y)``."""
@@ -224,7 +268,7 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
             id=self.id,
             frames=mframes,
             calibration=self.calibration,
-            metadata={"triad_length_m": triad_length_m},
+            metadata={"triad_length_m": triad_length_m, "up_axis": self.up_axis},
         )
 
     @classmethod
@@ -274,7 +318,8 @@ class RigidBody6DOFTrajectory(StrictPhysicalModel):
             frames.append(
                 RigidBodyPoseFrame(timestamp=mf.timestamp, poses=poses, frame_index=idx)
             )
-        up: UpAxis = markers.calibration.world_up_axis if markers.calibration else "+Z"
+        cal = markers.calibration
+        up: UpAxis = cal.world_up_axis if cal else markers.metadata.get("up_axis", "+Z")
         return cls(
             id=markers.id,
             fps=fps,

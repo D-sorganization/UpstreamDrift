@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from src.shared.python.motion_pipeline.contracts import Calibration
+from src.shared.python.motion_pipeline.contracts import Calibration, JointDef
+from src.shared.python.motion_pipeline.ik.geometric_backend import forward_kinematics
 from src.shared.python.motion_pipeline.sixdof import (
     RigidBody6DOFTrajectory,
     RigidBodyPose,
@@ -18,6 +19,7 @@ from src.shared.python.motion_pipeline.sixdof import (
     require_sensor_to_segment_calibration,
 )
 from src.shared.python.motion_pipeline.sources.base import LoadedPayload
+from src.shared.python.pose_interchange.se3 import quat_multiply, quat_to_matrix
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 _BASE_POSE = {
@@ -79,14 +81,11 @@ def test_hemisphere_continuity_and_non_commuting_world_omega() -> None:
             tz=0.95,
         )
         raw.append(RigidBodyPoseFrame(timestamp=i * dt, poses={"pelvis": p}))
-    jt = RigidBody6DOFTrajectory(id="nc", fps=200.0, frames=raw).to_joint_trajectory()
-    assert jt.metadata.get("omega_frame") == "world"
+    nc = RigidBody6DOFTrajectory(id="nc", fps=200.0, frames=raw)
+    omega = nc.world_angular_velocity()["pelvis"]
     q1 = _qexp(w1, 10 * dt)
     w2w = _qmul(_qmul(q1, np.array([0.0, *w2])), np.array([q1[0], *-q1[1:]]))[1:]
-    mid = jt.frames[10]
-    assert mid.qdot is not None and np.linalg.norm(mid.q[3:6]) > 0.01
-    np.testing.assert_allclose(mid.qdot[:3], [0.2, -0.1, 0.0], atol=1e-4)
-    np.testing.assert_allclose(mid.qdot[3:6], w1 + w2w, atol=2e-3)
+    np.testing.assert_allclose(omega[10], w1 + w2w, atol=2e-3)
     pair = [
         RigidBodyPoseFrame(timestamp=0.0, poses={"pelvis": _p(1.0, 0.0)}),
         RigidBodyPoseFrame(timestamp=0.01, poses={"pelvis": _p(-1.0, 0.0)}),
@@ -97,6 +96,58 @@ def test_hemisphere_continuity_and_non_commuting_world_omega() -> None:
         RigidBody6DOFTrajectory(
             id="h2", fps=100.0, frames=pair, enforce_hemisphere=False
         )
+
+
+def _turned(quats: list[np.ndarray], dt: float = 0.01) -> RigidBody6DOFTrajectory:
+    frames = []
+    for i, q in enumerate(quats):
+        values = zip(("qw", "qx", "qy", "qz"), map(float, q), strict=True)
+        pose = RigidBodyPose(**(_BASE_POSE | dict(values)))
+        frames.append(RigidBodyPoseFrame(timestamp=i * dt, poses={"pelvis": pose}))
+    return RigidBody6DOFTrajectory(id="t", fps=1.0 / dt, frames=frames)
+
+
+def test_joint_trajectory_turns_the_rig_as_the_segment_turns() -> None:
+    """A rig consumer that applies ``q`` as hinge angles gets the segment back."""
+    w = np.array([0.6, 0.9, 0.7])
+    traj = _turned([_qexp(w, 0.1 * i) for i in range(11)])
+    jt = traj.to_joint_trajectory()
+    assert jt.metadata["dropped"] == ["translation"]
+    tips = {
+        f"tip_{k}": JointDef(
+            name=f"tip_{k}", parent="pelvis", axes=["X"], tpose_offset=list(unit)
+        )
+        for k, unit in enumerate(np.eye(3))
+    }
+    rig = jt.skeleton.model_copy(update={"joints": jt.skeleton.joints | tips})
+    for frame, source in zip(jt.frames, traj.frames, strict=True):
+        placed = forward_kinematics(rig, [*frame.q, 0.0, 0.0, 0.0])
+        turned = np.column_stack([placed[f"tip_{k}"] for k in range(3)])
+        expected = quat_to_matrix(source.poses["pelvis"].as_quat_tuple())
+        np.testing.assert_allclose(turned, expected, atol=1e-12)
+
+
+def test_hinge_angles_stay_continuous_and_refuse_a_singular_pose() -> None:
+    """Full turns and a pitch past 90 degrees do not jump; at 90 degrees it raises."""
+    spin = _turned([_qexp(np.array([0.0, 0.0, 1.0]), 0.1 * i) for i in range(80)])
+    q = np.array([f.q for f in spin.to_joint_trajectory().frames])
+    np.testing.assert_allclose(q[:, 2], 0.1 * np.arange(80), atol=1e-9)
+    roll, pitch = _qexp(np.array([1.0, 0.0, 0.0]), 0.3), np.array([0.0, 1.0, 0.0])
+    tilt = np.radians(np.arange(60, 120, 4))
+    over = _turned([quat_multiply(roll, _qexp(pitch, angle)) for angle in tilt])
+    q = np.array([f.q for f in over.to_joint_trajectory().frames])
+    np.testing.assert_allclose(q[:, 1], tilt, atol=1e-7)
+    np.testing.assert_allclose(q[:, [0, 2]], [[0.3, 0.0]] * len(q), atol=1e-7)
+    with pytest.raises(ValueError, match="90 degrees about Y"):
+        _turned([_qexp(pitch, math.pi / 2)]).to_joint_trajectory()
+
+
+def test_up_axis_survives_a_triad_round_trip_without_calibration() -> None:
+    traj = _traj().model_copy(update={"up_axis": "+Y"})
+    back = RigidBody6DOFTrajectory.from_virtual_marker_triads(
+        traj.to_marker_trajectory(), segment_names=["pelvis"], fps=100.0
+    )
+    assert back.up_axis == "+Y"
 
 
 def test_virtual_marker_triad_round_trip_and_guards() -> None:
