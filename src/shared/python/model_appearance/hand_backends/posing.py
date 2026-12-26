@@ -103,6 +103,9 @@ class CurlChain:
     joints: tuple[CurlJoint, ...]
     #: Segments that should end up touching (empty = every joint's segment).
     must_touch: tuple[str, ...] = ()
+    #: Segments whose gap is minimized as a tie-breaker among equally touching
+    #: wraps before minimizing joint-range share (empty = joint-range only).
+    prefer_close: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.joints:
@@ -110,6 +113,10 @@ class CurlChain:
         bones = {joint.bone for joint in self.joints}
         if not set(self.must_touch) <= bones:
             raise ValueError(f"chain {self.name!r}: must_touch names an unknown joint")
+        if not set(self.prefer_close) <= bones:
+            raise ValueError(
+                f"chain {self.name!r}: prefer_close names an unknown joint"
+            )
 
 
 @dataclass(frozen=True)
@@ -659,9 +666,10 @@ def _chain_cost(
     settings: CurlSettings,
     angles: Mapping[str, float],
     skin: Array,
-) -> tuple[float, float]:
-    """(contact shortfall in metres, largest fraction of a joint's range used)
-    of the pose ``angles``, whose skin points are ``skin``."""
+) -> tuple[float, float, float]:
+    """(contact shortfall in metres, preferred-close gap in metres, largest
+    fraction of a joint's range used) of the pose ``angles``, whose skin
+    points are ``skin``."""
     wanted = chain.must_touch or tuple(joint.bone for joint in chain.joints)
     # A point's distance is its own: only the skin that is judged is asked for.
     shortfall = sum(
@@ -672,11 +680,31 @@ def _chain_cost(
         )
         for b in wanted
     )
+    close_gap = sum(
+        max(0.0, float(obstacle(skin[hand.segment_ids(b)]).min()))
+        for b in chain.prefer_close
+    )
     used = max(
         (angles[j.bone] - j.lower_rad) / max(j.upper_rad - j.lower_rad, 1e-12)
         for j in chain.joints
     )
-    return shortfall, used
+    return shortfall, close_gap, used
+
+
+def _better_cost(
+    cost: tuple[float, float, float], best: tuple[float, float, float]
+) -> bool:
+    """True when ``cost`` improves on ``best`` lexicographically with 1e-9 m
+    ties on contact shortfall and preferred-close gap."""
+    if cost[0] < best[0] - 1e-9:
+        return True
+    if cost[0] > best[0] + 1e-9:
+        return False
+    if cost[1] < best[1] - 1e-9:
+        return True
+    if cost[1] > best[1] + 1e-9:
+        return False
+    return cost[2] < best[2]
 
 
 def wrap_to_contact(
@@ -715,7 +743,7 @@ def wrap_to_contact(
         first, rest = chain.joints[0], chain.joints[1:]
         moved = hand.moved_ids(first.bone)
         greedy = _curl_joint(hand, first, obstacle, settings, (angles,))
-        best_angles, best_cost = greedy[0], (math.inf, math.inf)
+        best_angles, best_cost = greedy[0], (math.inf, math.inf, math.inf)
         span = first.upper_rad - first.lower_rad
         # A coarse pass over the whole range, then a fine pass around the best.
         # The greedy curl is closed with the coarse pass, and judged first.
@@ -737,9 +765,7 @@ def wrap_to_contact(
                 if not free[k]:
                     continue
                 cost = _chain_cost(hand, chain, wanted, settings, candidate, skins[k])
-                closer = cost[0] < best_cost[0] - 1e-9
-                level = cost[0] <= best_cost[0] + 1e-9
-                if closer or (level and cost[1] < best_cost[1]):
+                if _better_cost(cost, best_cost):
                     best_cost, best_angles = cost, candidate
         angles = best_angles
         order.extend(joint.bone for joint in chain.joints)

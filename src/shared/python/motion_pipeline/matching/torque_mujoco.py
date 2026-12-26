@@ -55,11 +55,14 @@ ROLLOUT_MODE: str = "feedback_tracked_forward_dynamics"
 
 @dataclass(frozen=True)
 class _RolloutData:
+    """Rollout inputs in MuJoCo DOF order; ``dof_columns`` maps back to rig order."""
+
     times: np.ndarray
     q_all: np.ndarray
     qdot_all: np.ndarray
     tau_all: np.ndarray
     substep_s: float
+    dof_columns: np.ndarray
 
 
 def _use_rust_outer_loop() -> bool:
@@ -131,6 +134,29 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
     def _body_pos(offset: list[float]) -> str:
         return " ".join(f"{float(value):.12g}" for value in offset)
 
+    @staticmethod
+    def _hinge_name(joint_name: str, axis_index: int, axis: str) -> str:
+        return f"{joint_name}_{axis_index}_{axis}"
+
+    @classmethod
+    def _model_dof_columns(cls, model: object, rig: SkeletonRig) -> np.ndarray:
+        """Return the model column of every rig DOF, in rig declaration order.
+
+        MuJoCo numbers hinges depth-first through the body tree, while
+        trajectories follow ``rig.joints``. With the returned ``columns``,
+        ``model_values[:, columns]`` is in rig order and
+        ``rig_values[:, np.argsort(columns)]`` is in model order. The model must
+        be the all-hinge one generated from ``rig``.
+        """
+        return np.array(
+            [
+                model.joint(cls._hinge_name(jname, i, axis)).qposadr[0]  # type: ignore[attr-defined]
+                for jname, jdef in rig.joints.items()
+                for i, axis in enumerate(jdef.axes)
+            ],
+            dtype=int,
+        )
+
     @classmethod
     def _build_mjcf_from_rig(cls, rig: SkeletonRig) -> str:
         children: dict[str | None, list[str]] = {None: []}
@@ -151,7 +177,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             ]
             current_depth = depth + 1
             for axis_index, axis in enumerate(jdef.axes):
-                axis_name = f"{jname}_{axis_index}_{axis}"
+                axis_name = cls._hinge_name(jname, axis_index, axis)
                 axis_indent = "  " * current_depth
                 lines.extend(
                     [
@@ -445,8 +471,9 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             )
         except (RuntimeError, TypeError, ValueError) as exc:
             return None, None, {}, f"MuJoCo forward rollout failed: {exc}"
+        columns = rollout.dof_columns
         tracked = self._build_tracked_trajectory(
-            reference, rig, rollout.times, q_sim, qdot_sim
+            reference, rig, rollout.times, q_sim[:, columns], qdot_sim[:, columns]
         )
         report = self._compute_residual_report(reference, tracked)
         metrics = {
@@ -546,6 +573,15 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 f"trajectory DOFs={n_dof}"
             )
 
+        # The solve runs in MuJoCo's DOF order; results return to rig order.
+        dof_columns = np.arange(n_dof)
+        if model is not None and model_error is None:
+            dof_columns = self._model_dof_columns(model, rig)
+        model_order = np.argsort(dof_columns)
+        q_all, qdot_all, qddot_all = (
+            values[:, model_order] for values in (q_all, qdot_all, qddot_all)
+        )
+
         callback = self._per_frame_callback(
             None if model_error else model,
             None if model_error else data,
@@ -571,7 +607,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             )
 
         torque_frames = [
-            TorqueFrame(timestamp=float(t), tau=tau_all[i].tolist())
+            TorqueFrame(timestamp=float(t), tau=tau_all[i, dof_columns].tolist())
             for i, t in enumerate(times)
         ]
 
@@ -588,7 +624,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 rig,
                 model,
                 model_error,
-                _RolloutData(times, q_all, qdot_all, tau_all, substep_s),
+                _RolloutData(times, q_all, qdot_all, tau_all, substep_s, dof_columns),
             )
         )
         max_tau = float(np.max(np.abs(tau_all))) if tau_all.size else 0.0
