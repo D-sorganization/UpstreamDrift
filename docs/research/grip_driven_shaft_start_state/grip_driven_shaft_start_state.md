@@ -1,4 +1,4 @@
-# Grip-Driven Shaft Start State — Calculation Reference (#17197 Slice)
+# Grip-Driven Shaft Start State — Calculation Reference (#17197)
 
 This record is the calculation-level reference for the #17197 slice in
 `src/shared/python/club_fitting/grip_driven_shaft.py`, `grip_motion.py` and
@@ -6,11 +6,9 @@ This record is the calculation-level reference for the #17197 slice in
 rate instead of at rest, `repair_outliers` gains a residual floor, and the
 sweep publishes the remaining lead-in allowance as a gate-required disclosure.
 
-Its acceptance scope is **narrow**: it proves the start state and the outlier
-floor. It does not reproduce the stiffness-sweep table in #17197, which is
-measured on the reference arc in
-`src/shared/python/prediction_validation/outcome_chain.py` — that module is not
-on `main`, so the sweep-level acceptance stays open on the issue (`Refs`).
+It covers the start state, the outlier floor, and the lead-in sensitivity of a
+stiffness comparison on the synthetic reference arc of #17197 (see
+[Lead-In Sensitivity](#lead-in-sensitivity-on-the-reference-arc-17197)).
 
 ## Frames and Units
 
@@ -90,6 +88,36 @@ tens of milliseconds still carry a residual of the order of that acceleration,
 and a club-speed difference across a lead-in sweep keeps a small dependence on
 `lead_in_s`. That residual is disclosed, not claimed away.
 
+## Lead-In Sensitivity on the Reference Arc (#17197)
+
+The arc is rebuilt in `tests/unit/club_fitting/test_lead_in_sensitivity_17197.py`:
+arm and club turn as one lever about a hub 0.70 m from the grip, in a plane
+0.90 rad above the ground, at 28 rad/s and a constant 60 rad/s² at impact. It is
+synthetic, not a measured swing. Club-speed change at impact for stiffness scale
+1.0 to 0.8, driver, Stiff, 4 links, m/s (MuJoCo 3.8.0):
+
+| Lead-In (s) | Rest Start | Static-Bend Rate Start |
+| --- | --- | --- |
+| 0.20 | -0.1272 | -0.0324 |
+| 0.25 | +0.0081 | -0.0502 |
+| 0.30 | +0.0244 | -0.0223 |
+| 0.35 | -0.0629 | -0.0197 |
+| 0.40 | -0.0710 | -0.0413 |
+| 0.45 | -0.0352 | -0.0425 |
+| Spread | 0.152 | 0.030 |
+
+Rate-start changes at 0.2 ms and 0.5 ms steps agree to four decimals; the test
+uses 0.5 ms. The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` =
+0.035 m/s, chosen just above the measured 0.0304 m/s, not derived. Each lead-in
+time must fall in the band -0.035 ± 0.0175 m/s, which is one allowance wide and
+excludes zero, so the band bounds the spread and fixes the sign. The 0.20 s case
+runs in the default selection; the others are marked `slow`:
+
+```bash
+python3 -m pytest tests/unit/club_fitting/test_lead_in_sensitivity_17197.py \
+  -m unit -n 6 --timeout=60
+```
+
 ## Outlier Criterion and Residual Floor (#17197, #17353)
 
 `repair_outliers` previously fitted a local quadratic on a truncated window
@@ -151,8 +179,10 @@ moving), driver `DRIVER`, 4 chain links, `integration_dt_s = 2e-4`,
 `t0 = -0.20 s`. It is synthetic and it is **not** the reference arc; it exists
 to make the start state observable at all (see the failed experiment below).
 
-## Acceptance (This Slice Only)
+## Acceptance
 
+- `test_stiffness_change_stays_in_one_allowance_band` — the reference-arc sweep
+  above stays within `LEAD_IN_ALLOWANCE_MPS` with one sign.
 - `test_the_fixture_static_bend_is_moving` — precondition: the fixture's start
   rate exceeds 1e-2 rad/s (measured 1.057 rad/s).
 - `test_run_starts_at_the_static_bends_own_rate` — the first recorded chain
@@ -209,19 +239,14 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
   `half = 4` (`m = 8`) and `deg = 4`, the worst-case impulse spillover ratio at
   `i = 0, 1` is `6.934 > k = 6.0`, so a large spike at `i = 1` falsely repairs
   `i = 0` (and vice versa). Degree 3 keeps the spillover ratio at `4.619 < 6.0`.
-- **The reference-arc table is not reproducible here.** The reproducer in
-  #17197 imports `reference_grip_track` and `reference_head_geometry` from
-  `src/shared/python/prediction_validation/outcome_chain.py`, which lives on an
-  unmerged branch. Its numbers (spread 0.030 m/s and one sign with the rate
-  start, 0.152 m/s and a sign change as shipped) are therefore quoted from the
-  issue, not re-measured in this change.
+- **`integration_dt_s = 1e-3` also diverges on the reference arc** at all six
+  lead-in times, for the four-link chain; 5e-4 does not.
 
 ## Limitations
 
-- The remaining lead-in dependence is stated (about 0.03 m/s, one sign, over
-  0.20-0.45 s) but is **not** bounded by a test here; the number is the
-  issue's, on an arc this branch does not carry. #17197 stays open (`Refs`)
-  until a regression on the reference arc pins the spread and the sign.
+- The lead-in allowance (0.035 m/s, one sign, over 0.20-0.45 s) is measured on
+  one synthetic arc, one club and one stiffness change. Other swings, clubs and
+  scales may differ, and it is not a bound on them.
 - **Single-sample outlier scope (#17353):** `repair_outliers` targets isolated
   bad frames. Two corrupted samples inside the same `2 * half + 1` window
   inflate each other's in-window `local_scale` and can mask each other.

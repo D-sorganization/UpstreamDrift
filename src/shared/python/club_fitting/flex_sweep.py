@@ -15,7 +15,7 @@ lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
 removes that excitation but not all of it: the static bend also accelerates, so
 a residual of about 0.03 m/s and one sign remains over the same sweep. A
 stiffness comparison from this study therefore carries a lead-in allowance of
-that size, and a longer lead-in from a quiet pose is the way to shrink it. The
+``LEAD_IN_ALLOWANCE_MPS``, which a regression test pins on that arc, and a longer lead-in from a quiet pose is the way to shrink it. The
 calculation-level reference is
 `docs/research/grip_driven_shaft_start_state/grip_driven_shaft_start_state.md`.
 """
@@ -74,6 +74,10 @@ def stiffness_scale_label(flex: str, stiffness_scale: float = 1.0) -> str:
 #: so it stays ``default_not_measured`` until 3-point bend EI telemetry exists.
 EI_PROVENANCE_DEFAULT = cs.PROFILE_STATUS
 EI_PROVENANCES: tuple[str, ...] = (EI_PROVENANCE_DEFAULT, "measured_bench_ei_v1")
+#: Largest spread of the reference-arc club-speed change (stiffness scale 1.0 to
+#: 0.8) across lead-in times 0.20-0.45 s, m/s (#17197). Measured 0.0304; held by
+#: tests/unit/club_fitting/test_lead_in_sensitivity_17197.py.
+LEAD_IN_ALLOWANCE_MPS = 0.035
 #: Limits the owner requires beside every fitting result (#15684).
 DISCLOSURES: dict[str, str] = {
     "open_loop_same_motion_assumption": (
@@ -92,8 +96,9 @@ DISCLOSURES: dict[str, str] = {
         "Each run starts at the quasi-static bend of its own grip motion and "
         "at that bend's own rate (#17197). The bend also accelerates, so the "
         "start transient is reduced rather than removed: on the reference arc "
-        "a stiffness comparison keeps a residual lead-in dependence of about "
-        "0.03 m/s, one sign, for lead-in times from 0.20 s to 0.45 s. Read a "
+        "a stiffness comparison keeps a residual lead-in dependence of up to "
+        f"{LEAD_IN_ALLOWANCE_MPS:.3f} m/s, one sign, for lead-in times from "
+        "0.20 s to 0.45 s. Read a "
         "club-speed difference between shafts as carrying that allowance."
     ),
 }

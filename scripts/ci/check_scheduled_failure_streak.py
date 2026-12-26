@@ -129,8 +129,10 @@ def _validated_streaks(streaks: Sequence[FailureStreak]) -> tuple[FailureStreak,
 
 
 _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
-_SCHEDULE_KEY = re.compile(r"^[ \t]+schedule:[ \t]*(?:#.*)?$")
-_CRON_ENTRY = re.compile(r"^[ \t]+-[ \t]+cron:")
+# A key opens a line or follows a block-item dash / flow-collection punctuation.
+_SCHEDULE_KEY = re.compile(r"(?:^|[{,])[ \t]*[\"']?schedule[\"']?[ \t]*:")
+_CRON_KEY = re.compile(r"(?:^|[-{\[,])[ \t]*[\"']?cron[\"']?[ \t]*:")
+_COMMENT_LINE = re.compile(r"^[ \t]*#")
 _WORKFLOW_SUFFIXES = (".yml", ".yaml")
 _LANE_NAME_FORBIDDEN = frozenset({"/", "\\", " ", "\t"})
 
@@ -157,12 +159,46 @@ class FailureStreak:
     earliest_created_at: str
 
 
+def _require_sweep_verdict(sweep: SweepVerdict) -> SweepVerdict:
+    """Re-check a sweep verdict before a report or status trusts it.
+
+    ``complete`` authorises closing the tracking issue, so a forged record
+    (``completeness_recorded=1``, a bare-string lane list shredded into
+    characters, a blank or duplicated lane) must fail closed here rather
+    than read as a complete sweep.
+    """
+    if not isinstance(sweep, SweepVerdict):
+        raise TypeError(f"sweep must be a SweepVerdict, got {type(sweep).__name__}")
+    if not isinstance(sweep.completeness_recorded, bool):
+        raise TypeError(
+            "completeness_recorded must be a bool, got "
+            f"{sweep.completeness_recorded!r} ({type(sweep.completeness_recorded).__name__})"
+        )
+    if not isinstance(sweep.missing_lanes, tuple):
+        raise TypeError(
+            "missing_lanes must be a tuple of lane names, got "
+            f"{type(sweep.missing_lanes).__name__}"
+        )
+    for lane in sweep.missing_lanes:
+        _require_non_blank_str(lane, "missing lane")
+        if not lane.endswith(_WORKFLOW_SUFFIXES) or any(
+            character in _LANE_NAME_FORBIDDEN for character in lane
+        ):
+            raise ValueError(f"missing lane is not a workflow file name: {lane!r}")
+    if len(set(sweep.missing_lanes)) != len(sweep.missing_lanes):
+        raise ValueError(f"missing lanes are duplicated: {sweep.missing_lanes!r}")
+    return sweep
+
+
 @dataclass(frozen=True)
 class SweepVerdict:
     """How much of the scheduled lane list the sweep actually read."""
 
     missing_lanes: tuple[str, ...] = ()
     completeness_recorded: bool = False
+
+    def __post_init__(self) -> None:
+        _require_sweep_verdict(self)
 
     @property
     def complete(self) -> bool:
@@ -185,6 +221,10 @@ def scheduled_workflow_names(workflows_dir: Path = DEFAULT_WORKFLOWS_DIR) -> lis
     earlier failures have already aged out of the window. A conservative text
     scan is used instead of a YAML parse so the watcher runs on a runner with
     no third-party packages; a false positive only costs one empty API sweep.
+    Block, flow-mapping and quoted-key spellings of the trigger all count:
+    a lane written in any of them that the scan missed would be invisible to
+    the watch — the failure mode #16701 exists to prevent. Comment lines are
+    not evidence.
     """
     if not workflows_dir.is_dir():
         raise ValueError(f"Workflow directory does not exist: {workflows_dir}")
@@ -192,9 +232,13 @@ def scheduled_workflow_names(workflows_dir: Path = DEFAULT_WORKFLOWS_DIR) -> lis
     for path in sorted(
         list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
     ):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if any(_SCHEDULE_KEY.match(line) for line in lines) and any(
-            _CRON_ENTRY.match(line) for line in lines
+        lines = [
+            line
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not _COMMENT_LINE.match(line)
+        ]
+        if any(_SCHEDULE_KEY.search(line) for line in lines) and any(
+            _CRON_KEY.search(line) for line in lines
         ):
             names.append(path.name)
     return names
@@ -219,7 +263,13 @@ def _validated_run(record: Any) -> ScheduledRun | None:
         record["created_at"], f"Run {run_id} created_at"
     )
     html_url = _require_non_blank_str(record["html_url"], f"Run {run_id} html_url")
-    if record["event"] != "schedule" or record["status"] != "completed":
+    event = _require_non_blank_str(record["event"], f"Run {run_id} event")
+    status = _require_non_blank_str(record["status"], f"Run {run_id} status")
+    if event != "schedule" and event.strip().lower() == "schedule":
+        raise ValueError(f"Run {run_id} has non-canonical event: {event!r}")
+    if status != "completed" and status.strip().lower() == "completed":
+        raise ValueError(f"Run {run_id} has non-canonical status: {status!r}")
+    if event != "schedule" or status != "completed":
         return None
     conclusion = record["conclusion"]
     if not isinstance(conclusion, str) or not conclusion:
@@ -425,6 +475,7 @@ def render_report(
     """
     min_streak = _require_min_streak(min_streak)
     streaks = _validated_streaks(streaks)
+    sweep = _require_sweep_verdict(sweep)
     lines = [
         "## Scheduled workflow failure streaks",
         "",
@@ -487,6 +538,7 @@ def _emit_annotations(
     """Write workflow commands so the run page carries the alert itself."""
     min_streak = _require_min_streak(min_streak)
     streaks = _validated_streaks(streaks)
+    sweep = _require_sweep_verdict(sweep)
     if not sweep.complete:
         print(
             f"::warning title=Scheduled failure sweep::Sweep incomplete — "
@@ -526,6 +578,7 @@ def _status_document(
 ) -> dict[str, Any]:
     min_streak = _require_min_streak(min_streak)
     streaks = _validated_streaks(streaks)
+    sweep = _require_sweep_verdict(sweep)
     return {
         "alert": bool(streaks),
         "min_streak": min_streak,

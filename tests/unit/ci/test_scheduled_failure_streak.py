@@ -727,3 +727,171 @@ def test_forged_streak_record_is_rejected_by_the_report() -> None:
     )
     with pytest.raises((TypeError, ValueError)):
         mod.render_report([forged], min_streak=2)
+
+
+# --- forged sweep verdicts and lane-detection shapes (issue #16701) ---------
+# ``_status_document`` recomputes streak verdicts but trusted the sweep
+# record verbatim: ``completeness_recorded=1`` read as a complete sweep and
+# authorised closing the tracker, and a bare string lane list was shredded
+# into single characters. The verdict must fail closed like the streaks.
+# The lane scanner likewise missed valid YAML shapes (flow mappings, quoted
+# keys), so a lane written in one of those shapes would drop out of the
+# watch silently — the exact invisibility that let #16701 fester.
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"completeness_recorded": 1},
+        {"completeness_recorded": 0},
+        {"completeness_recorded": "yes"},
+        {"completeness_recorded": None},
+        {"missing_lanes": "heavy.yml"},
+        {"missing_lanes": ["heavy.yml"]},
+        {"missing_lanes": (" ",)},
+        {"missing_lanes": (True,)},
+        {"missing_lanes": (123,)},
+        {"missing_lanes": ("lane.txt",)},
+        {"missing_lanes": ("nested/dir.yml",)},
+        {"missing_lanes": ("a.yml", "a.yml")},
+    ],
+)
+def test_forged_sweep_verdict_is_rejected(kwargs: dict[str, Any]) -> None:
+    mod = _load_module()
+    with pytest.raises((TypeError, ValueError)):
+        mod.SweepVerdict(**kwargs)
+
+
+def test_forged_sweep_verdict_is_rejected_by_the_status_document() -> None:
+    """Even a verdict assembled bypassing the constructor must not close."""
+    mod = _load_module()
+    forged = object.__new__(mod.SweepVerdict)
+    object.__setattr__(forged, "missing_lanes", ())
+    object.__setattr__(forged, "completeness_recorded", 1)
+    with pytest.raises((TypeError, ValueError)):
+        mod._status_document([], min_streak=2, sweep=forged)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'on:\n  schedule: [{cron: "0 0 * * *"}]\njobs: {}\n',
+        'on: {schedule: [{cron: "0 0 * * *"}]}\njobs: {}\n',
+        'on:\n  "schedule":\n    - cron: "0 0 * * *"\njobs: {}\n',
+        "on:\n  'schedule':\n    - \"cron\": '0 0 * * *'\njobs: {}\n",
+        'on:\n  schedule:\n  - cron: "0 0 * * *"\njobs: {}\n',
+        'on:\n  schedule:\n    - {cron: "0 0 * * *"}\njobs: {}\n',
+        'on:\n  schedule: [\n    {cron: "0 0 * * *"}\n  ]\njobs: {}\n',
+        'on:\n  schedule:\n    -\n      cron: "0 0 * * *"\njobs: {}\n',
+    ],
+)
+def test_scheduled_workflow_names_detect_valid_yaml_shapes(
+    tmp_path: Path, text: str
+) -> None:
+    mod = _load_module()
+    (tmp_path / "lane.yml").write_text(text, encoding="utf-8")
+    assert mod.scheduled_workflow_names(tmp_path) == ["lane.yml"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on:\n  schedule:\njobs: {}\n",
+        'on:\n  workflow_dispatch:\n    - cron: "0 0 * * *"\njobs: {}\n',
+        '# schedule:\n#   - cron: "0 0 * * *"\non:\n  push:\njobs: {}\n',
+        'on:\n  reschedule:\n    - cron: "0 0 * * *"\njobs: {}\n',
+    ],
+)
+def test_scheduled_workflow_names_need_a_real_schedule_and_cron(
+    tmp_path: Path, text: str
+) -> None:
+    mod = _load_module()
+    (tmp_path / "lane.yml").write_text(text, encoding="utf-8")
+    assert mod.scheduled_workflow_names(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("event", None),
+        ("event", 7),
+        ("event", []),
+        ("event", ""),
+        ("event", "Schedule"),
+        ("event", "schedule "),
+        ("status", None),
+        ("status", 1),
+        ("status", ""),
+        ("status", "Completed"),
+        ("status", "completed "),
+    ],
+)
+def test_wrong_type_or_non_canonical_event_or_status_fails_closed(
+    tmp_path: Path, field: str, bad_value: Any
+) -> None:
+    """Wrong-type or non-canonical event/status must exit 2, never all-clear."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "failure", run_id=2),
+    )
+    for row in runs:
+        row[field] = bad_value
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    sweep_path = tmp_path / "sweep.json"
+    sweep_path.write_text("", encoding="utf-8")
+    status_path = tmp_path / "status.json"
+    rc = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 2
+    assert not status_path.exists()
+
+
+def test_valid_two_failed_scheduled_runs_alert_and_block_close(tmp_path: Path) -> None:
+    """Control case: two valid failed scheduled runs exit 0 with alert=True."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=1),
+        _run("Weekly Lane", "failure", run_id=2),
+    )
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    sweep_path = tmp_path / "sweep.json"
+    sweep_path.write_text("", encoding="utf-8")
+    status_path = tmp_path / "status.json"
+    rc = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(sweep_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert rc == 0
+    doc = json.loads(status_path.read_text(encoding="utf-8"))
+    assert doc["alert"] is True
+    assert doc["close_allowed"] is False
+
+
+@pytest.mark.parametrize(
+    ("field", "other"), [("event", "push"), ("status", "in_progress")]
+)
+def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
+    field: str, other: str
+) -> None:
+    """Valid non-scheduled or in-progress runs remain ignored cleanly."""
+    mod = _load_module()
+    run = _run("Weekly Lane", "failure", run_id=1)
+    run[field] = other
+    assert mod.scheduled_failure_streaks([run], min_streak=1) == []

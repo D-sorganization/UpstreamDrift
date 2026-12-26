@@ -400,6 +400,97 @@ def _restore_raw_where_cop_overshoots(
     return out, replace(prov, fallback_reason=reason)
 
 
+def _reduce_contacts_by_foot(
+    contacts_by_frame: Sequence[Sequence[ContactPointRecord]],
+    *,
+    origin: Vec3,
+    ground_z: float,
+    rel: float,
+) -> tuple[Array, list[Vec3 | None], list[Vec3 | None], dict[str, Array]]:
+    """Reduce contact frames to total wrench, raw CoP, centroid, and per-foot wrenches."""
+    n = len(contacts_by_frame)
+    raw_w = np.zeros((n, 6), dtype=np.float64)
+    raw_cops: list[Vec3 | None] = []
+    centroids: list[Vec3 | None] = []
+    foot_raw: dict[str, Array] = {}
+    for idx, fc in enumerate(contacts_by_frame):
+        nf, nm, r_cop = compute_wrench_cop(
+            fc, origin=origin, ground_z=ground_z, min_fz=rel
+        )
+        raw_w[idx, :3], raw_w[idx, 3:] = nf, nm
+        raw_cops.append(r_cop)
+        centroids.append(compute_pressure_centroid(fc, ground_z=ground_z))
+        by_foot: dict[str, list[ContactPointRecord]] = {}
+        for c in fc:
+            by_foot.setdefault(c.foot, []).append(c)
+        for foot, f_contacts in by_foot.items():
+            if foot not in foot_raw:
+                foot_raw[foot] = np.zeros((n, 6), dtype=np.float64)
+            nf_f, nm_f, _ = compute_wrench_cop(
+                f_contacts, origin=origin, ground_z=ground_z, min_fz=rel
+            )
+            foot_raw[foot][idx, :3], foot_raw[foot][idx, 3:] = nf_f, nm_f
+    return raw_w, raw_cops, centroids, foot_raw
+
+
+def _filter_contact_wrenches_by_foot(
+    t: Array,
+    raw_w: Array,
+    foot_raw: Mapping[str, Array],
+    cfg: GrfHysteresisConfig,
+    *,
+    effective_cutoff_hz: float,
+) -> tuple[Array, FilterProvenance]:
+    """Filter each foot's wrench over its own loaded stance intervals before summing (#17395).
+
+    Filtering the combined bilateral wrench or keeping dwell frames inside the stance
+    mask smears a lifted foot's load into the remaining stance foot's BoS margin.
+    """
+    t = _validate_times(t)
+    w = _as_f64(raw_w, "raw_w")
+    if w.shape != (t.size, 6):
+        raise GrfCopContractError(f"raw_w must be finite with shape ({t.size}, 6)")
+    cutoff = _as_scalar(effective_cutoff_hz, "effective_cutoff_hz")
+    if cutoff <= 0.0:
+        raise GrfCopContractError("effective_cutoff_hz must be finite > 0")
+    if not foot_raw:
+        return filter_wrench_per_stance(
+            t, w, np.zeros(t.size, dtype=np.bool_), effective_cutoff_hz=cutoff
+        )
+    filt_w = np.zeros_like(w)
+    provs: list[tuple[str, FilterProvenance]] = []
+    for foot in sorted(foot_raw):
+        fw = _as_f64(foot_raw[foot], f"foot_raw[{foot!r}]")
+        if fw.shape != (t.size, 6):
+            raise GrfCopContractError(
+                f"foot_raw[{foot!r}] must be finite with shape ({t.size}, 6)"
+            )
+        foot_gate = compute_raw_fz_hysteresis(t, fw[:, 2], cfg)
+        foot_stance = np.asarray(foot_gate.in_contact, dtype=np.bool_) & (
+            fw[:, 2] >= cfg.release_n
+        )
+        ffw, fprov = filter_wrench_per_stance(
+            t, fw, foot_stance, effective_cutoff_hz=cutoff
+        )
+        filt_w += ffw
+        provs.append((foot, fprov))
+    if filt_w.shape != w.shape or not np.all(np.isfinite(filt_w)):
+        raise GrfCopContractError("filtered contact wrench must be finite")
+    if len(provs) == 1:
+        return filt_w, provs[0][1]
+    applied = any(p.applied for _, p in provs)
+    mode = _PER_STANCE_MODE if applied else _RAW_FALLBACK_MODE
+    if not applied and all(p.fallback_reason == "no_stance" for _, p in provs):
+        reason = "no_stance"
+    else:
+        reason = "; ".join(
+            f"{ft}:{p.fallback_reason}" for ft, p in provs if p.fallback_reason
+        )
+    return filt_w, replace(
+        provs[0][1], mode=mode, applied=applied, fallback_reason=reason
+    )
+
+
 # fmt: off
 
 
@@ -508,16 +599,13 @@ def process_grf_cop_stream(
     cfg = config or GrfHysteresisConfig()
     rel, orig_arr = cfg.release_n, np.asarray(origin, dtype=np.float64)
 
-    raw_w = np.zeros((t.size, 6), dtype=np.float64)
-    raw_cops, centroids = [], []
-    for idx, fc in enumerate(contacts_by_frame):
-        nf, nm, r_cop = compute_wrench_cop(fc, origin=origin, ground_z=ground_z, min_fz=rel)
-        raw_w[idx, :3], raw_w[idx, 3:] = nf, nm
-        raw_cops.append(r_cop)
-        centroids.append(compute_pressure_centroid(fc, ground_z=ground_z))
-
+    raw_w, raw_cops, centroids, foot_raw = _reduce_contacts_by_foot(
+        contacts_by_frame, origin=origin, ground_z=ground_z, rel=rel
+    )
+    filt_w, prov = _filter_contact_wrenches_by_foot(
+        t, raw_w, foot_raw, cfg, effective_cutoff_hz=cutoff_hz
+    )
     stance = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg).in_contact
-    filt_w, prov = filter_wrench_per_stance(t, raw_w, stance, effective_cutoff_hz=cutoff_hz)
     support = [frozenset(_active_feet(fc, rel, foot_hulls)) if c else None for fc, c in zip(contacts_by_frame, stance, strict=True)]
     filt_w, prov = _restore_raw_where_cop_overshoots(raw_w, filt_w, support, prov, origin=origin, ground_z=ground_z, release_n=rel)
     gate = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])

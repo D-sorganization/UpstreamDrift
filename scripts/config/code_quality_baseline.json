@@ -799,7 +799,6 @@
     "src/robotics/sensing/imu_sensor.py|Define GRAVITY_M_S2 constant|1",
     "src/robotics/sensing/noise_models.py|Ellipsis placeholder|2",
     "src/shared/python/_contracts_level.py|Function <id> missing docstring|3",
-    "src/shared/python/_seam_redirect.py|Function <id> missing docstring|3",
     "src/shared/python/ai/cli_providers/contracts.py|Function <id> missing docstring|1",
     "src/shared/python/ai/gui/assistant/composer.py|Template placeholder|1",
     "src/shared/python/ai/mcp/mcp_chat_integration.py|Ellipsis placeholder|1",

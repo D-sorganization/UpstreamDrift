@@ -11,6 +11,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 _EPS = 1e-12
+# Below this horizontal normal component the plane is level to within 0.06 deg
+# and its azimuth is numerically undefined.
+_POLE_SIN = 1e-3
 Vec3 = tuple[float, float, float]
 Arr = NDArray[np.float64]
 VecIn = Sequence[float] | NDArray[Any]
@@ -199,6 +202,35 @@ def _finite_diff(times: Arr, values: Arr, idx: int) -> Any:
     return wp * values[idx - 1] + wc * values[idx] + wn * values[idx + 1]
 
 
+def _align_normal_signs(unit_n: Arr) -> Arr:
+    """Return normals with one continuous sign, facing up on average.
+
+    ``n`` and ``-n`` describe the same plane, so the result (and every rate
+    derived from it) does not depend on the sign of any input normal (#17410).
+    """
+    flips = np.sum(unit_n[1:] * unit_n[:-1], axis=1) < 0.0
+    signs = np.concatenate(([1.0], np.where(np.cumsum(flips) % 2 == 1, -1.0, 1.0)))
+    if float(np.dot(signs, unit_n[:, 2])) < 0.0:
+        signs = -signs
+    return unit_n * signs[:, None]
+
+
+def _plane_direction_deg(times: Arr, unit_n: Arr) -> Arr:
+    """Return the continuous plane heading in degrees for one segment.
+
+    The heading is that of an undirected line, so it is unwrapped with a 180 deg
+    period: a normal tilting through vertical keeps its heading. Samples at the
+    pole, where azimuth is undefined, are interpolated from their neighbours.
+    A real turn of more than 90 deg between samples cannot be resolved.
+    """
+    defined = np.hypot(unit_n[:, 0], unit_n[:, 1]) > _POLE_SIN
+    if not bool(np.any(defined)):
+        return np.zeros(len(times), dtype=np.float64)
+    azimuth = np.arctan2(unit_n[defined, 1], unit_n[defined, 0])
+    heading = np.degrees(np.unwrap(azimuth, period=np.pi))
+    return np.asarray(np.interp(times, times[defined], heading), dtype=np.float64)
+
+
 def _populate_segment(
     times: Arr,
     unit_n: Arr,
@@ -212,9 +244,10 @@ def _populate_segment(
         results[start] = _invalid_motion(gap_broken=start > 0 or end < n_total - 1)
         return
 
-    st, sn = times[start : end + 1], unit_n[start : end + 1]
+    st = times[start : end + 1]
+    sn = _align_normal_signs(unit_n[start : end + 1])
     incl_deg = np.degrees(np.arccos(np.clip(sn[:, 2], -1.0, 1.0)))
-    dir_deg = np.degrees(np.unwrap(np.arctan2(sn[:, 1], sn[:, 0])))
+    dir_deg = _plane_direction_deg(st, sn)
     seg_len = len(st)
     for k in range(seg_len):
         n_dot = _finite_diff(st, sn, k)
@@ -236,7 +269,11 @@ def compute_isp_plane_motion(
     *,
     max_gap_s: float = 0.05,
 ) -> tuple[IspPlaneMotionMetrics, ...]:
-    """Compute gap-aware plane angular velocity and orientation rates."""
+    """Compute gap-aware plane angular velocity and orientation rates.
+
+    Rates do not depend on the sign of any normal: ``n`` and ``-n`` are the
+    same plane.
+    """
     t_arr, unit_n, mask = _validate_motion_inputs(
         times_s, normals, valid_mask, max_gap_s
     )

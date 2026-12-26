@@ -54,6 +54,28 @@ def test_chat_ui_builder_implementation_is_retired_from_ud_copy() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "_qt/bubbles.py",
+        "_qt/messaging.py",
+        "turn_wire.py",
+        "websocket_protocol.py",
+    ],
+)
+def test_retired_chat_modules_are_served_from_pinned_tools(
+    relative_path: str,
+) -> None:
+    """Retired Tools-canonical chat modules must not exist as UD child copies."""
+    ud_path = _UD_CHAT / relative_path
+    assert not ud_path.exists(), (
+        f"{relative_path} must be retired from src/shared/python/chat; "
+        "UdSharedImportAliasFinder resolves it directly from pinned Tools"
+    )
+    provider = require_vendor_path(_TOOLS_CHAT / relative_path)
+    assert provider.is_file()
+
+
 def test_pinned_chat_ui_builder_defines_the_public_implementation() -> None:
     """The exact pinned provider owns all three public builder symbols."""
     provider = require_vendor_path(_TOOLS_CHAT / "_qt" / "ui_builder.py")

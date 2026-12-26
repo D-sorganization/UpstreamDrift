@@ -1,0 +1,22 @@
+"""Universal mocap sink adapters (#17412)."""
+
+from .base import (
+    LossyConversionError,
+    MocapSinkAdapter,
+    SinkWriteResult,
+    UnsupportedSinkFormatError,
+)
+from .registry import get_sink, list_sinks, register_sink, write_any
+from .trc_sink import TRCSinkAdapter
+
+__all__ = [
+    "LossyConversionError",
+    "MocapSinkAdapter",
+    "SinkWriteResult",
+    "TRCSinkAdapter",
+    "UnsupportedSinkFormatError",
+    "get_sink",
+    "list_sinks",
+    "register_sink",
+    "write_any",
+]
