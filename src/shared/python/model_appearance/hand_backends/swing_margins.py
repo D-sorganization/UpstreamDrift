@@ -9,7 +9,6 @@ MuJoCo or duplicating threshold rules. Checks raise explicitly under ``-O``.
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +24,7 @@ from src.shared.python.model_appearance.hand_backends.wrist_blend_gate import (
     SwingMarginReport,
     SwingPhaseMarginSample,
     WristBlendGateConfig,
+    _require_finite_float,
     verify_blended_wrist_swing_margins,
 )
 
@@ -39,19 +39,12 @@ class SwingFrameLike(Protocol):
     """Structural twin of ``skinned_swing_refit.SwingFrame`` (no MuJoCo import)."""
 
     @property
-    def elbow_flexion_deg(self) -> Mapping[str, float]: ...
+    def elbow_flexion_deg(self) -> Mapping[str, float]:
+        """Elbow flexion in degrees, keyed ``lead`` and ``trail``."""
 
     @property
-    def joint_limit_margin_deg(self) -> Mapping[str, float]: ...
-
-
-def _require_finite_float(name: str, value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    out = float(value)
-    if not math.isfinite(out):
-        raise ValueError(f"{name} must be finite, got {out}")
-    return out
+    def joint_limit_margin_deg(self) -> Mapping[str, float]:
+        """Distance to the nearer joint limit in degrees, keyed by coordinate."""
 
 
 def _require_mapping(name: str, value: object) -> Mapping[str, Any]:
