@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from src.shared.python.anatomical_angles.event_table import TABLE_EVENTS, UNITS
+from src.shared.python.core.handedness import validate_handedness
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContractRegistry,
@@ -100,7 +101,14 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     contract = anatomical_event_table_contract()
     defaults = validate_inputs(contract, {})
     assert defaults["document_path"] == ""
-    assert defaults["handedness"] == "right"
+    assert defaults["handedness"] is None
+    assert validate_inputs(contract, {"handedness": None})["handedness"] is None
+    for h in ("right", "left"):
+        assert validate_handedness(str(validate_inputs(contract, {"handedness": h})["handedness"])) == h
+    for p in PHASE_FILTER_OPTIONS:
+        assert validate_inputs(contract, {"phase_filter": p})["phase_filter"] == p
+    for u in ("deg", "rad"):
+        assert validate_inputs(contract, {"angle_units": u})["angle_units"] == u
     assert defaults["phase_filter"] == "all"
     assert defaults["include_unverified"] is True
     assert defaults["angle_units"] == "deg"
