@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.tool_contract import (
     ControlKind,
     ResultViewer,
@@ -81,7 +82,7 @@ class ConfigSetupWizardContractInputs(BaseModel):
         description="World coordinate frame.",
     )
     gravity: list[float] = Field(
-        default_factory=lambda: [0.0, 0.0, -9.80665],
+        default_factory=lambda: [0.0, 0.0, -float(GRAVITY_M_S2)],
         min_length=3,
         max_length=3,
         description="World-frame gravity vector [m/s^2].",
