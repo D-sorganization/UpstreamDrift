@@ -119,12 +119,9 @@ class OpenSimSTOMOTSinkAdapter(MocapSinkAdapter):
             )
         names = _column_names(traj)
         content = _format_sto_mot(dst.stem, names, traj)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(content, encoding="utf-8")
-        return SinkWriteResult(
-            path=dst,
-            format_name=self.format_name,
+        return self._write_text_result(
+            dst,
+            content,
             frame_count=len(traj.frames),
-            lossy=bool(dropped),
             dropped_fields=tuple(dropped),
         )

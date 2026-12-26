@@ -28,11 +28,11 @@ on:
             "auto-mark-dry-run",
           ]
       python_version:
-        description: "Python version to test with"
+        description: "Engine Python version (matrix uses each engine’s default)"
         required: false
-        default: "3.11"
+        default: "matrix"
         type: choice
-        options: ["3.10", "3.11", "3.12"]
+        options: ["matrix", "3.11", "3.12"]
   schedule:
     - cron: "0 2 * * 0" # Weekly Sunday 02:00 UTC
 
@@ -133,11 +133,35 @@ jobs:
           else
             echo "Running directly on host. Sharing tool cache."
           fi
+      - name: Resolve engine Python version
+        id: engine_python
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+          DEFAULT_VERSION: ${{ matrix.python-version }}
+          REQUESTED_VERSION: ${{ inputs.python_version }}
+        run: |
+          # Scheduled runs have no dispatch inputs. Both paths use the same matrix.
+          version="$REQUESTED_VERSION"
+          if [[ -z "$version" || "$version" == "matrix" ]]; then
+            version="$DEFAULT_VERSION"
+          fi
+          if [[ "$version" != "3.11" && "$version" != "3.12" ]]; then
+            echo "::error::$ENGINE cannot use Python $version. Choose matrix, 3.11 or 3.12."
+            exit 1
+          fi
+          if [[ "$ENGINE" == "drake" && "$version" != "3.12" ]]; then
+            echo "::error::drake requires Python 3.12. Choose matrix or 3.12 instead of $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
-          python-version: ${{ inputs.python_version || matrix.python-version }}
+          python-version: ${{ steps.engine_python.outputs.version }}
           cache: pip
 
       - name: Purge pip cache
@@ -286,7 +310,7 @@ jobs:
             echo "## Heavy Integration Test Report - UpstreamDrift"
             echo ""
             echo "Engine lane: ${{ matrix.engine }}"
-            echo "Python version: ${{ inputs.python_version || matrix.python-version }}"
+            echo "Python version: ${{ steps.engine_python.outputs.version }}"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "heavy_test_results_${{ matrix.engine }}.xml" ]; then

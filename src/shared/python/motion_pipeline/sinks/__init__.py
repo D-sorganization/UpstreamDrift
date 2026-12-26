@@ -7,6 +7,7 @@ from .base import (
     UnsupportedSinkFormatError,
 )
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
+from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .registry import get_sink, list_sinks, register_sink, write_any
 from .trc_sink import TRCSinkAdapter
 
@@ -14,6 +15,7 @@ __all__ = [
     "LossyConversionError",
     "MocapSinkAdapter",
     "OpenSimSTOMOTSinkAdapter",
+    "QTMTSVSinkAdapter",
     "SinkWriteResult",
     "TRCSinkAdapter",
     "UnsupportedSinkFormatError",
