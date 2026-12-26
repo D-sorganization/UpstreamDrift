@@ -1,5 +1,6 @@
 """Headless versioned tool contract for the Motion Pipeline tile (Refs #17252).
 
+Defines no top-level ``router`` so ``route_registry.py`` skips this module.
 Defines ``motion_pipeline_contract()`` without importing PyQt6 or OpenCV at
 module import time. Accepted source formats are read directly from
 ``src.shared.python.motion_pipeline.sources.registry.registered_adapters()``,

@@ -26,7 +26,7 @@ from src.shared.python.tool_contract import (
 
 pytestmark = pytest.mark.unit
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
@@ -40,18 +40,23 @@ def _defaults(contract: Any) -> dict[str, Any]:
 
 def test_motion_pipeline_tool_contract_imports_without_qt_or_cv2() -> None:
     expected = (
-        REPO_ROOT / "src" / "tools" / "motion_pipeline" / "tool_contract.py"
+        REPO_ROOT / "src" / "api" / "routes" / "motion_pipeline_tool_contract.py"
     ).resolve()
     probe = (
         "import sys\n"
         "from pathlib import Path\n"
         f"root = Path({str(REPO_ROOT)!r}).resolve()\n"
         f"expected = Path({str(expected)!r}).resolve()\n"
+        "vendor_src = root / 'vendor' / 'ud-tools' / 'src'\n"
+        "if vendor_src.is_dir():\n"
+        "    sys.path.insert(0, str(vendor_src))\n"
         "sys.path.insert(0, str(root))\n"
         "sys.modules['PyQt6'] = None\n"
         "sys.modules['PyQt6.QtWidgets'] = None\n"
         "sys.modules['cv2'] = None\n"
-        "from src.tools.motion_pipeline import tool_contract as tc\n"
+        "from src.api.routes import motion_pipeline_tool_contract as tc\n"
+        "if hasattr(tc, 'router'):\n"
+        "    raise SystemExit('unexpected router attribute')\n"
         "actual = Path(tc.__file__).resolve()\n"
         "if actual != expected:\n"
         "    raise SystemExit(f'{actual} != {expected}')\n"
@@ -70,9 +75,10 @@ def test_motion_pipeline_tool_contract_imports_without_qt_or_cv2() -> None:
 
 
 def test_motion_pipeline_contract_matches_manifest_registry_and_schema() -> None:
-    from src.tools.motion_pipeline.tool_contract import motion_pipeline_contract
+    from src.api.routes import motion_pipeline_tool_contract as tc
 
-    contract = motion_pipeline_contract()
+    assert not hasattr(tc, "router")
+    contract = tc.motion_pipeline_contract()
     assert contract.tool_id == "motion_pipeline"
     validate_against_manifest(contract)
 
@@ -92,7 +98,7 @@ def test_motion_pipeline_contract_matches_manifest_registry_and_schema() -> None
 
 
 def test_motion_pipeline_defaults_and_all_enums_round_trip_pipeline_config() -> None:
-    from src.tools.motion_pipeline.tool_contract import (
+    from src.api.routes.motion_pipeline_tool_contract import (
         build_pipeline_config,
         motion_pipeline_contract,
     )
@@ -114,7 +120,7 @@ def test_motion_pipeline_defaults_and_all_enums_round_trip_pipeline_config() -> 
 
 
 def test_motion_pipeline_contract_needs_a_capture_file() -> None:
-    from src.tools.motion_pipeline.tool_contract import motion_pipeline_contract
+    from src.api.routes.motion_pipeline_tool_contract import motion_pipeline_contract
 
     contract = motion_pipeline_contract()
     assert contract.ui_hints.fields["source_file"].control == "file"
@@ -124,7 +130,7 @@ def test_motion_pipeline_contract_needs_a_capture_file() -> None:
 
 
 def test_motion_pipeline_offers_no_backend_the_orchestrator_refuses() -> None:
-    from src.tools.motion_pipeline.tool_contract import (
+    from src.api.routes.motion_pipeline_tool_contract import (
         build_pipeline_config,
         motion_pipeline_contract,
     )
@@ -138,6 +144,15 @@ def test_motion_pipeline_offers_no_backend_the_orchestrator_refuses() -> None:
         assert "Unknown" not in (result.error or "")
 
 
+def test_build_pipeline_config_rejects_unknown_source_format_directly() -> None:
+    from src.api.routes.motion_pipeline_tool_contract import build_pipeline_config
+
+    with pytest.raises(ValueError, match="Unknown source_format"):
+        build_pipeline_config(
+            {"source_file": "swing.trc", "source_format": "bogus_format"}
+        )
+
+
 @pytest.mark.parametrize(
     "override",
     [
@@ -147,13 +162,17 @@ def test_motion_pipeline_offers_no_backend_the_orchestrator_refuses() -> None:
         {"ik_backend": "opensim"},
         {"matching_backend": "pink"},
         {"matching_backend": "pinocchio"},
+        {"source_file": "a" * 513},
+        {"source_file": 123},
+        {"strict_hooks": "yes"},
+        {"strict_hooks": 1},
         {"unknown_extra": 1},
     ],
 )
 def test_motion_pipeline_contract_fails_closed_on_invalid_inputs(
     override: dict[str, Any],
 ) -> None:
-    from src.tools.motion_pipeline.tool_contract import motion_pipeline_contract
+    from src.api.routes.motion_pipeline_tool_contract import motion_pipeline_contract
 
     contract = motion_pipeline_contract()
     payload = {**_defaults(contract), **override}
