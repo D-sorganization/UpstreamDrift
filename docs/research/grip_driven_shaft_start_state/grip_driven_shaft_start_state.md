@@ -257,7 +257,7 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
 - **A lead-in sweep on the `track()` arc does not discriminate.** Running
   stiffness 1.0 against 0.8 at `lead_in_s = 0.20` on
   `tests/unit/club_fitting/test_flex_sweep.py::track` gives a club-speed
-  difference of about 2e-4 m/s — two orders below the 0.03 m/s allowance and
+  difference of about 2e-4 m/s — two orders below the 0.04 m/s allowance and
   inside the arc's own numerical scatter. That arc's static bend barely moves
   (the grip does not translate), so a sweep regression built on it would assert
   on noise rather than on the defect.
@@ -280,7 +280,7 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
 
 ## Limitations
 
-- The lead-in allowance (0.035 m/s, one sign, over 0.20-0.45 s) is measured on
+- The lead-in allowance (0.040 m/s, one sign, over 0.20-0.45 s) is measured on
   one synthetic arc, one club and one stiffness change. Other swings, clubs and
   scales may differ, and it is not a bound on them.
 - **Single-sample outlier scope (#17353):** `repair_outliers` targets isolated

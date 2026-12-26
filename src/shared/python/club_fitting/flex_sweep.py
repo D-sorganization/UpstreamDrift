@@ -13,7 +13,7 @@ phase at impact depended on ``lead_in_s``; on the reference arc the club-speed
 change for a stiffness scale of 1.0 to 0.8 read -0.127 to +0.025 m/s across
 lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
 removes that excitation but not all of it: the static bend also accelerates, so
-a residual of about 0.03 m/s and one sign remains over the same sweep. A
+a residual of about 0.04 m/s and one sign remains over the same sweep. A
 stiffness comparison from this study therefore carries a lead-in allowance of
 ``LEAD_IN_ALLOWANCE_MPS``, which a regression test pins on that arc, and a longer lead-in from a quiet pose is the way to shrink it. The
 calculation-level reference is
