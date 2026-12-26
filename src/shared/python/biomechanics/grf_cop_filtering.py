@@ -36,6 +36,7 @@ Point2D: TypeAlias = tuple[float, float]
 _DUAL_PASS_MODE = "zero_phase_butterworth_2nd_dual_pass"
 _PER_STANCE_MODE = _DUAL_PASS_MODE + "_per_stance"
 _RAW_FALLBACK_MODE = "raw_fallback"
+_COP_SPAN_TOL_M = 1e-9  # float round-off allowance when testing a CoP against the raw span
 
 
 def _finite_nonneg(value: float, name: str) -> float:
@@ -356,6 +357,49 @@ def filter_wrench_per_stance(
     return out, replace(base, mode=mode, applied=applied, fallback_reason=reason)
 
 
+def _restore_raw_where_cop_overshoots(
+    raw_w: Array,
+    filt_w: Array,
+    support: Sequence[frozenset[str] | None],
+    prov: FilterProvenance,
+    *,
+    origin: Vec3,
+    ground_z: float,
+    release_n: float,
+) -> tuple[Array, FilterProvenance]:
+    """Keep the raw wrench where filtering invents a CoP the raw data never had (#17395).
+
+    Smoothing cannot place the CoP outside the span of the raw CoPs it averages.
+    The Butterworth pass does so near a support change: it mixes in the load of a
+    foot that has left the ground, and its undershoot makes ``M / Fz``
+    ill-conditioned at toe-off. Such a frame falls back to its raw wrench, so an
+    excursion present in the raw data is always kept. The span is taken per axis over
+    the contiguous loaded frames that share the same ``support`` (loaded feet, or
+    None when out of contact). Restored frames are counted in the provenance.
+    """
+    loaded = (raw_w[:, 2] >= release_n) & (filt_w[:, 2] >= release_n)
+    n, out, restored, start = raw_w.shape[0], filt_w.copy(), 0, 0
+    for stop in range(1, n + 1):
+        same = stop < n and support[stop] == support[start]
+        if same and loaded[stop] == loaded[start]:
+            continue
+        run, start = slice(start, stop), stop
+        if support[run.start] is None or not loaded[run.start]:
+            continue
+        raw_cop, _ = compute_cop_and_free_moment(raw_w[run], origin, ground_z)
+        filt_cop, _ = compute_cop_and_free_moment(filt_w[run], origin, ground_z)
+        below = filt_cop < raw_cop.min(axis=0) - _COP_SPAN_TOL_M
+        above = filt_cop > raw_cop.max(axis=0) + _COP_SPAN_TOL_M
+        overshoot = np.any(below | above, axis=1)
+        out[run][overshoot] = raw_w[run][overshoot]
+        restored += int(np.count_nonzero(overshoot))
+    if not restored:
+        return out, prov
+    note = f"cop_overshoot:{restored}/{n}"
+    reason = "; ".join(part for part in (prov.fallback_reason, note) if part)
+    return out, replace(prov, fallback_reason=reason)
+
+
 def _reduce_contacts_by_foot(
     contacts_by_frame: Sequence[Sequence[ContactPointRecord]],
     *,
@@ -460,6 +504,8 @@ def _process_raw_wrench_stream(wrench_6d: ArrayLike, *, fs_hz: float, config: Gr
     cfg = config if config is not None else GrfHysteresisConfig(); rel = cfg.release_n
     stance = compute_raw_fz_hysteresis(t, w[:, 2], cfg).in_contact
     filt_w, prov = filter_wrench_per_stance(t, w, stance, effective_cutoff_hz=cutoff_hz, fs_hz=fs)
+    support: list[frozenset[str] | None] = [frozenset() if c else None for c in stance]
+    filt_w, prov = _restore_raw_where_cop_overshoots(w, filt_w, support, prov, origin=origin, ground_z=ground_z, release_n=rel)
     gate = compute_raw_fz_hysteresis(t, w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     active = np.asarray(gate.in_contact, dtype=np.bool_) & (w[:, 2] > rel) & (filt_w[:, 2] > rel)
     alpha = np.asarray(gate.gate_alpha, dtype=np.float64)
@@ -559,6 +605,9 @@ def process_grf_cop_stream(
     filt_w, prov = _filter_contact_wrenches_by_foot(
         t, raw_w, foot_raw, cfg, effective_cutoff_hz=cutoff_hz
     )
+    stance = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg).in_contact
+    support = [frozenset(_active_feet(fc, rel, foot_hulls)) if c else None for fc, c in zip(contacts_by_frame, stance, strict=True)]
+    filt_w, prov = _restore_raw_where_cop_overshoots(raw_w, filt_w, support, prov, origin=origin, ground_z=ground_z, release_n=rel)
     gate = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     g_raw_cops, filt_cops, bos_v, bos_m, states = [], [], [], [], []
     for idx, fc in enumerate(contacts_by_frame):
