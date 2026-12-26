@@ -6,12 +6,14 @@ SciPy, pandas, Matplotlib, or PyQt6.
 
 Contract scope relative to :class:`MatchRequest`:
 - Server-side filesystem paths (``output_root``, ``native_path``, ``osim_path``,
-  ``candidate_path``, ``checkpoint_path``) and internal ``neural_model`` are
-  intentionally omitted from the client-facing contract
-  (:data:`OMITTED_MATCH_REQUEST_FIELDS`).
+  ``candidate_path``, ``checkpoint_path``), internal ``neural_model``, and
+  ``cutoff_hz`` (never forwarded by ``match_command`` in ``pipeline.py``; used
+  only by ``ExperimentRequest``/``experiment_command``) are intentionally
+  omitted from the client-facing contract (:data:`OMITTED_MATCH_REQUEST_FIELDS`).
 - ``capture`` and ``club`` are required in ``MatchRequest`` but default to
   ``"driver"`` here so schema-driven web forms open with a valid preset.
-- Cross-field constraints mirror ``MatchRequest.__post_init__``:
+- Cross-field constraints mirror ``MatchRequest.__post_init__`` both on the
+  Pydantic model and in the serialized JSON Schema ``allOf`` rules:
   non-MuJoCo backends reject ``ik_backend != "lm"`` and ``tracking != "kkt"``,
   and ``free_wrists`` and ``bound_wrists`` are mutually exclusive.
 - The matching ``receipt`` is exposed as ``viewer="download"`` until an adapter
@@ -22,7 +24,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from src.shared.python.tool_contract import (
     ControlKind,
@@ -55,6 +57,7 @@ OMITTED_MATCH_REQUEST_FIELDS: frozenset[str] = frozenset(
         "candidate_path",
         "checkpoint_path",
         "neural_model",
+        "cutoff_hz",
     }
 )
 
@@ -82,7 +85,6 @@ class MotionMatchingToolInputs(BaseModel):
     zmp_filter: bool = False
     shooting_fit: int = Field(default=0, ge=0, strict=True)
     shooting_gain: float = Field(default=0.7, ge=0.0, le=1.0)
-    cutoff_hz: float | None = Field(default=None, gt=0.0, lt=180.0)
     neural_mode: NeuralModeName = "classical"
     allow_fallback: bool = True
     output_name: str | None = Field(default=None, min_length=1, max_length=128)
@@ -102,7 +104,7 @@ class MotionMatchingToolInputs(BaseModel):
 _GROUPS: tuple[tuple[str, str], ...] = (
     ("run", "Capture & Engine"),
     ("subject", "Subject Anthropometry"),
-    ("constraints", "Constraints & Filtering"),
+    ("constraints", "Constraints & Shooting"),
     ("neural", "Neural Mode"),
 )
 
@@ -127,13 +129,6 @@ _FIELDS: tuple[tuple[str, ControlName, str, str | None, str], ...] = (
     ("zmp_filter", "toggle", "constraints", None, "Apply ZMP feasibility filter."),
     ("shooting_fit", "number", "constraints", None, "Shooting-fit iteration count."),
     ("shooting_gain", "slider", "constraints", None, "Shooting-fit correction gain."),
-    (
-        "cutoff_hz",
-        "number",
-        "constraints",
-        "Hz",
-        "Optional low-pass filter cutoff below Nyquist (180 Hz).",
-    ),
     ("neural_mode", "select", "neural", None, "Classical or neural execution mode."),
     (
         "allow_fallback",
@@ -151,25 +146,54 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
+def _cross_field_rules() -> list[JsonValue]:
+    """Return fresh JSON Schema ``allOf`` rules matching ``MatchRequest``."""
+    return [
+        {
+            "if": {
+                "properties": {"backend": {"not": {"const": "mujoco"}}},
+                "required": ["backend"],
+            },
+            "then": {
+                "properties": {
+                    "ik_backend": {"const": "lm"},
+                    "tracking": {"const": "kkt"},
+                }
+            },
+        },
+        {
+            "not": {
+                "properties": {
+                    "free_wrists": {"const": True},
+                    "bound_wrists": {"const": True},
+                },
+                "required": ["free_wrists", "bound_wrists"],
+            }
+        },
+    ]
+
+
 def motion_matching_contract() -> ToolContract:
     """Return the versioned headless contract for the ``motion_matching`` tile."""
+    schema: dict[str, JsonValue] = build_strict_input_schema(
+        MotionMatchingToolInputs,
+        enums={
+            "capture": request_model.CAPTURES,
+            "club": request_model.CLUBS,
+            "backend": request_model.BACKENDS,
+            "ik_backend": request_model.IK_BACKENDS,
+            "tracking": request_model.TRACKING_BACKENDS,
+            "step_mode": request_model.STEP_MODES,
+            "solver": request_model.SOLVERS,
+            "neural_mode": request_model.NEURAL_MODES,
+        },
+    )
+    schema["allOf"] = _cross_field_rules()
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=build_strict_input_schema(
-            MotionMatchingToolInputs,
-            enums={
-                "capture": request_model.CAPTURES,
-                "club": request_model.CLUBS,
-                "backend": request_model.BACKENDS,
-                "ik_backend": request_model.IK_BACKENDS,
-                "tracking": request_model.TRACKING_BACKENDS,
-                "step_mode": request_model.STEP_MODES,
-                "solver": request_model.SOLVERS,
-                "neural_mode": request_model.NEURAL_MODES,
-            },
-        ),
+        input_schema=schema,
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
