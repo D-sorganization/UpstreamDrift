@@ -179,12 +179,9 @@ class BVHSinkAdapter(MocapSinkAdapter):
             deg_vals = [repr(math.degrees(float(v))) for v in frame.q]
             lines.append(" ".join(deg_vals))
 
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return SinkWriteResult(
-            path=dst,
-            format_name=self.format_name,
+        return self._write_text_result(
+            dst,
+            "\n".join(lines) + "\n",
             frame_count=len(traj.frames),
-            lossy=bool(dropped),
             dropped_fields=tuple(dropped),
         )
