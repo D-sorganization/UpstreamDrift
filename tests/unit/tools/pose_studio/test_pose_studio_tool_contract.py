@@ -107,11 +107,24 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     assert defaults["engine"] == "mujoco"
     assert defaults["pose_path"] == ""
     assert defaults["active_region"] == "all"
-    assert defaults["mirror_left_right"] is False
+    assert "mirror_left_right" not in contract.input_schema["properties"]
     assert defaults["angle_units"] == "deg"
     assert defaults["export_engine"] == "mujoco"
     assert defaults["output_stem"] == "pose"
 
+    for eng in SUPPORTED_ENGINES:
+        assert validate_inputs(contract, {"engine": eng})["engine"] == eng
+        assert validate_inputs(contract, {"export_engine": eng})["export_engine"] == eng
+    for region in JOINT_REGION_OPTIONS:
+        assert (
+            validate_inputs(contract, {"active_region": region})["active_region"]
+            == region
+        )
+    for unit in ("deg", "rad"):
+        assert validate_inputs(contract, {"angle_units": unit})["angle_units"] == unit
+
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"mirror_left_right": True})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"engine": "unity"})
     with pytest.raises(InvalidToolInputsError):
