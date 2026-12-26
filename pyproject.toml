@@ -733,6 +733,19 @@ module = [
 ]
 follow_imports = "skip"
 
+[[tool.mypy.overrides]]
+# #16977: no unused type: ignore comments may return to the lineage parity
+# admission tests; the guard test pins the six that suppress real errors.
+module = [
+    "test_lineage_parity_admission_audit_16886",
+    "test_lineage_parity_admission_gate_14756",
+    "test_lineage_parity_admission_gate_contracts_14756",
+    "tests.unit.motion_matching.test_lineage_parity_admission_audit_16886",
+    "tests.unit.motion_matching.test_lineage_parity_admission_gate_14756",
+    "tests.unit.motion_matching.test_lineage_parity_admission_gate_contracts_14756",
+]
+warn_unused_ignores = true
+
 [tool.pytest.ini_options]
 # Consolidated pytest configuration (replaces duplicate pytest.ini files)
 # Default pytest must collect repository-level tests and intentional colocated

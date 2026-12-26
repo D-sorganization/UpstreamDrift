@@ -130,6 +130,13 @@ records import identity, fitting compatibility and reproduction checks.
 - `independent_replay.py` — deterministic open-loop RK4 replay verifier
   (`verify_independent_open_loop_replay`) with zero feedback-gain or
   state-reset leakage (#14918).
+- `lineage_parity_admission_gate.py` — lineage-bound cross-engine parity
+  and #10350 negative-control admission gate. Rejections split into
+  `LineageAdmissionContractError` (numeric, lineage or context invariant)
+  and plain `TypeError` (wrong argument type at a boundary); the
+  `CANONICAL_CEILINGS` mapping is the single source of non-widening
+  ceilings, keyed by policy field name, and the receipt-metric→ceiling map
+  checks every admitted metric against it (#14756).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.
