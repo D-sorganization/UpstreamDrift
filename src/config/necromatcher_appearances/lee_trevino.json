@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "lee_trevino",
+  "era_theme": "tour",
+  "body_attire": "classic_tour_polo",
+  "club_id": "classic_persimmon_steel",
+  "club_finish": "persimmon_mahogany",
+  "glove": "none",
+  "cap_style": "baseball_cap",
+  "cap_material": "cap_white",
+  "hair_style": "short_crop",
+  "shoe_material": "shoe_leather",
+  "shirt_rgb": [0.70, 0.70, 0.62],
+  "trousers_rgb": [0.16, 0.17, 0.17]
+}

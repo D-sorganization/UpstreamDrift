@@ -1,0 +1,53 @@
+{
+  "golfer_slug": "lee_trevino",
+  "display_name": "Lee Trevino",
+  "wave": 2,
+  "era": "c. 1971",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "biomechanics-calibrated",
+  "timing_uncertainty_ms": 35.0,
+  "sources": [
+    "Authored stylized estimates for every swing value and benchmark target",
+    "Not fitted to footage or markers and not traced to a published measurement"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.70,
+  "transition_pause_s": 0.02,
+  "downswing_duration_s": 0.26,
+  "follow_through_duration_s": 0.48,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.26,
+  "stance_open_deg": 19.0,
+  "address_spine_tilt_deg": 34.0,
+  "address_knee_flex_deg": 28.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.10,
+  "pelvis_turn_top_deg": 54.0,
+  "thorax_turn_top_deg": 86.0,
+  "lead_heel_lift_top_m": 0.0,
+  "transition_squat_m": 0.048,
+  "pelvis_slide_impact_m": 0.082,
+  "hand_height_top_offset_m": -0.06,
+  "shaft_plane_offset_deg": -18.0,
+  "trail_elbow_flare_top_deg": 4.0,
+  "lead_wrist_flexion_top_deg": 10.0,
+  "downswing_lag_deg": 14.0,
+  "release_rate": 0.68,
+  "finish_pelvis_turn_deg": 72.0,
+  "finish_spine_extension_deg": -4.0,
+  "finish_hand_height_offset_m": -0.12,
+  "tee_height_m": 0.030,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {"target": 1.26, "uncertainty": 0.08},
+    "tempo_ratio": {"target": 2.69, "uncertainty": 0.2},
+    "x_factor_deg": {"target": 32.0, "uncertainty": 5.0},
+    "lead_heel_lift_top_mm": {"target": 0.0, "uncertainty": 10.0},
+    "pelvis_turn_top_deg": {"target": 54.0, "uncertainty": 6.0},
+    "thorax_turn_top_deg": {"target": 86.0, "uncertainty": 6.0}
+  }
+}
