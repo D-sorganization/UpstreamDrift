@@ -22,6 +22,8 @@ from src.api.config import (  # noqa: E402
     VALID_ESTIMATOR_TYPES,
 )
 from src.api.routes import video_analyzer_tool_contract as contract_mod  # noqa: E402
+from src.api.routes.video import SUPPORTED_VIDEO_SUFFIXES  # noqa: E402
+from src.shared.python.pose_estimation.registry import create_estimator  # noqa: E402
 from src.shared.python.tool_contract import (  # noqa: E402
     InvalidToolInputsError,
     validate_inputs,
@@ -63,7 +65,7 @@ def test_defaults_and_every_estimator_type_round_trip() -> None:
     expected = sorted(VALID_ESTIMATOR_TYPES)
     assert contract.input_schema["properties"]["estimator_type"]["enum"] == expected
 
-    filled_default = validate_inputs(contract, {})
+    filled_default = validate_inputs(contract, {"video_file": "swing.mp4"})
     model_default = contract_mod.VideoAnalyzerContractInputs.model_validate(
         filled_default
     )
@@ -73,7 +75,9 @@ def test_defaults_and_every_estimator_type_round_trip() -> None:
     assert isinstance(model_default.enable_smoothing, bool)
 
     for est in expected:
-        filled = validate_inputs(contract, {"estimator_type": est})
+        filled = validate_inputs(
+            contract, {"video_file": "swing.mp4", "estimator_type": est}
+        )
         parsed = contract_mod.VideoAnalyzerContractInputs.model_validate(filled)
         assert parsed.estimator_type in VALID_ESTIMATOR_TYPES
         assert MIN_CONFIDENCE <= parsed.min_confidence <= MAX_CONFIDENCE
@@ -89,4 +93,34 @@ def test_invalid_inputs_raise_validation_error() -> None:
         {"extra": 1},
     ):
         with pytest.raises(InvalidToolInputsError):
-            validate_inputs(contract, bad)
+            validate_inputs(contract, {"video_file": "swing.mp4"} | bad)
+
+
+def test_the_video_is_required_in_a_format_the_route_accepts() -> None:
+    contract = contract_mod.video_analyzer_contract()
+    assert contract.ui_hints.fields["video_file"].control == "file"
+    for suffix in SUPPORTED_VIDEO_SUFFIXES:
+        for name in (f"swing{suffix}", f"SWING{suffix.upper()}"):
+            assert validate_inputs(contract, {"video_file": name})["video_file"] == name
+    for refused in ({}, {"video_file": ""}, {"video_file": "swing.c3d"}):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, refused)
+
+
+def test_help_names_the_estimator_that_uses_each_option() -> None:
+    """Only mediapipe is built from the confidence and smoothing options."""
+    users = []
+    for name in sorted(VALID_ESTIMATOR_TYPES):
+        built = [
+            vars(create_estimator(name, min_confidence=c, enable_temporal_smoothing=s))
+            for c, s in ((0.2, False), (0.9, True))
+        ]
+        options = [
+            {k: v for k, v in b.items() if isinstance(v, (bool, float))} for b in built
+        ]
+        if options[0] != options[1]:
+            users.append(name)
+    fields = contract_mod.video_analyzer_contract().ui_hints.fields
+    assert users == ["mediapipe"]
+    for option in ("min_confidence", "enable_smoothing"):
+        assert "mediapipe only" in str(fields[option].help)

@@ -25,26 +25,51 @@ from src.shared.python.tool_contract import (
 TOOL_ID = "video_analyzer"
 TITLE = "Video Analyzer (Pose & Motion Tracking)"
 
-_GROUPS: tuple[tuple[str, str], ...] = (("analysis", "Pose Estimation"),)
+_GROUPS: tuple[tuple[str, str], ...] = (
+    ("video", "Swing Video"),
+    ("analysis", "Pose Estimation"),
+)
 _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
+    (
+        "video_file",
+        "file",
+        "video",
+        None,
+        "Swing video to analyze: mp4, mov, mkv, avi or webm, up to 100 MB.",
+    ),
     ("estimator_type", "select", "analysis", None, "Pose estimator backend."),
     (
         "min_confidence",
         "number",
         "analysis",
         None,
-        "Minimum keypoint confidence threshold in [0.0, 1.0].",
+        "Pose detection and tracking confidence, 0 to 1; used by mediapipe only.",
     ),
-    ("enable_smoothing", "toggle", "analysis", None, "Apply temporal smoothing."),
+    (
+        "enable_smoothing",
+        "toggle",
+        "analysis",
+        None,
+        "Smooth keypoints over time; used by mediapipe only.",
+    ),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("video_analysis", "application/json", "download", "Video Pose Analysis"),
 )
 
+#: File names the route accepts (``SUPPORTED_VIDEO_SUFFIXES``), in any case.
+_VIDEO_NAME = r"\.([mM][pP]4|[mM][oO][vV]|[mM][kK][vV]|[aA][vV][iI]|[wW][eE][bB][mM])$"
+
 
 class VideoAnalyzerContractInputs(BaseModel):
-    """Input model matching ``/analyze/video`` query options without file upload."""
+    """The video and options of ``POST /analyze/video``."""
 
+    video_file: str = Field(
+        ...,
+        pattern=_VIDEO_NAME,
+        max_length=512,
+        description="Swing video file.",
+    )
     estimator_type: str = Field(
         default="mediapipe", description="Pose estimator backend type."
     )
