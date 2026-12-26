@@ -43,6 +43,7 @@ from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
     MessageWidget,
+    StreamWorker as StreamWorker,
 )
 from src.shared.python.ai.gui.chat_export import (
     copy_thread_to_clipboard,
