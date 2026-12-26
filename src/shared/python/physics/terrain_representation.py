@@ -43,6 +43,7 @@ from .terrain import (
     compute_roll_direction as compute_roll_direction,
     get_contact_normal as get_contact_normal,
 )
+from .terrain.elevation import grid_shape
 
 logger = get_logger(__name__)
 
@@ -331,13 +332,7 @@ class ElevationMap:
         Returns:
             Flat elevation map
         """
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
+        n_rows, n_cols = grid_shape(width, length, resolution)
 
         data = np.full((n_rows, n_cols), base_elevation, dtype=np.float64)
 
@@ -371,15 +366,9 @@ class ElevationMap:
         Returns:
             Sloped elevation map
         """
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
+        n_rows, n_cols = grid_shape(width, length, resolution)
         if abs(slope_angle_deg) > 89:
             logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
 
         # Create coordinate grids
         x = np.arange(n_cols) * resolution
