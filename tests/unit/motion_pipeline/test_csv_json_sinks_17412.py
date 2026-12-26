@@ -208,3 +208,40 @@ def test_csv_sink_preserves_exact_header_order_and_binary64_precision(
     assert hip.x == 0.12345678912345678
     assert hip.y == 1.234567891234568
     assert hip.z == -0.9876543219876543
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"peak": math.nan},
+        {"peak": math.inf},
+        {"peak": -math.inf},
+        {"nested": {"a": [1.0, math.nan]}},
+        {"nested": [math.inf]},
+    ],
+)
+def test_json_sink_rejects_non_finite_metadata_preserving_dest(
+    tmp_path: Path, metadata: dict[str, object]
+) -> None:
+    """JSONSinkAdapter rejects non-finite metadata before Pydantic turns it into null."""
+    traj = MarkerTrajectory(
+        id="bad_meta",
+        frames=[
+            MarkerFrame(
+                timestamp=0.0,
+                frame_index=1,
+                markers={"HIP": Marker(name="HIP", x=0.1, y=0.2, z=0.3)},
+            )
+        ],
+        calibration=None,
+        subject_id=None,
+        metadata=metadata,
+    )
+    out = tmp_path / "existing.json"
+    sentinel = b"PREEXISTING_SENTINEL"
+    out.write_bytes(sentinel)
+
+    with pytest.raises(ValueError, match="Non-finite"):
+        write_any(traj, out)
+    assert out.read_bytes() == sentinel
+
