@@ -37,6 +37,7 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerTrajectory,
     MotionTrajectory,
 )
+from src.shared.python.motion_pipeline.sixdof import RigidBody6DOFTrajectory
 
 #: Union of all CIR payload types that an adapter may return.
 LoadedPayload = (
@@ -45,6 +46,7 @@ LoadedPayload = (
     | CanonicalObservations
     | JointTrajectory
     | MotionTrajectory
+    | RigidBody6DOFTrajectory
 )
 
 #: Unit systems an adapter may report.
