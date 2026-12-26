@@ -126,6 +126,7 @@ def test_get_active_terrain(client: TestClient) -> None:
     assert "region_count" in data
 
 
+@pytest.mark.unit
 def test_load_refuses_a_terrain_with_too_many_samples(client: TestClient) -> None:
     """A 400 m putting green needs 16 million samples."""
     payload = {"preset": "putting_green", "width": 400.0, "length": 400.0}
@@ -134,6 +135,7 @@ def test_load_refuses_a_terrain_with_too_many_samples(client: TestClient) -> Non
     assert "elevation samples" in str(response.json())
 
 
+@pytest.mark.unit
 def test_load_builds_off_the_event_loop(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
