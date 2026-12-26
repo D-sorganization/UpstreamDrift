@@ -14,6 +14,8 @@ from html import escape
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
 from ..contracts import (
     JointStateFrame,
     JointTrajectory,
@@ -179,7 +181,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             [
                 '<mujoco model="motion_pipeline_generated">',
                 '  <compiler angle="radian" />',
-                '  <option gravity="0 0 -9.80665" />',
+                f'  <option gravity="0 0 {-float(GRAVITY_M_S2):g}" />',
                 "  <worldbody>",
                 *worldbody,
                 "  </worldbody>",
