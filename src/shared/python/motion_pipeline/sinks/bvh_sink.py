@@ -25,14 +25,12 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
                 dropped.append(name)
     elif isinstance(payload, JointTrajectory):
         traj = payload
-    elif callable(getattr(payload, "to_joint_trajectory", None)):
-        projected = payload.to_joint_trajectory()
-        if not isinstance(projected, JointTrajectory):
+    elif callable(projector := getattr(payload, "to_joint_trajectory", None)):
+        traj = projector()
+        if not isinstance(traj, JointTrajectory):
             raise TypeError(
-                "to_joint_trajectory() must return JointTrajectory, "
-                f"got {type(projected).__name__}"
+                f"Expected JointTrajectory from projection, got {type(traj).__name__}"
             )
-        traj = projected
         dropped.append("projected_to_joints")
     else:
         raise TypeError(

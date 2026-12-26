@@ -81,6 +81,10 @@ class TestEngineTypeNormalisation:
             assert _engine_type_from_str(et.value) == et
             assert _engine_type_from_str(et.value.upper()) == et
 
+    def test_the_web_apps_myosuite_name_is_accepted(self) -> None:
+        """The engine list offers 'myosuite', whose EngineType is MYOSIM."""
+        assert _engine_type_from_str("myosuite") == EngineType.MYOSIM
+
     def test_invalid_name_raises_value_error(self) -> None:
         """Unknown engine name must raise ValueError."""
         with pytest.raises(ValueError):

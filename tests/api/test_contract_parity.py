@@ -267,12 +267,8 @@ class TestRegistryModelConsistency:
 
     def test_no_phantom_engine_types(self) -> None:
         """VALID_ENGINE_TYPES doesn't contain phantom entries."""
-        registry_values = {et.value for et in EngineType}
-        # 'myosuite' is an alias for 'myosim', so exclude from check
-        aliases = {"myosuite"}
-        for vt in VALID_ENGINE_TYPES:
-            if vt in aliases:
-                continue
-            assert vt in registry_values, (
-                f"'{vt}' in VALID_ENGINE_TYPES but not in EngineType enum"
-            )
+        # Look each name up as the simulation service does. 'myosuite' is the
+        # public alias of 'myosim'.
+        resolved = {vt: EngineType(vt).value for vt in VALID_ENGINE_TYPES}
+        assert {vt for vt, value in resolved.items() if value != vt} == {"myosuite"}
+        assert resolved["myosuite"] == "myosim"
