@@ -19,7 +19,6 @@ from src.shared.python.tool_contract import (
 from src.tools.model_explorer.model_library import ModelLibrary
 from src.tools.model_explorer.segment_manager import SegmentManager
 from src.tools.model_explorer.tool_contract import (
-    MODEL_FORMAT_OPTIONS,
     MODEL_ID_OPTIONS,
     TARGET_ENGINE_OPTIONS,
     TOOL_ID,
@@ -70,7 +69,7 @@ def test_contract_registers_against_launcher_manifest_and_schema() -> None:
     assert any(r.viewer == "download" for r in contract.results)
 
     group_ids = [g.id for g in contract.ui_hints.groups]
-    assert group_ids == ["source", "conversion", "display"]
+    assert group_ids == ["source", "export"]
     fields = ordered_fields(contract)
     assert set(fields) == set(contract.input_schema["properties"])
 
@@ -89,17 +88,15 @@ def test_contract_enum_parity_with_model_library() -> None:
     props = contract.input_schema["properties"]
     assert isinstance(props, dict)
     model_id_prop = props["model_id"]
-    fmt_prop = props["input_format"]
     engine_prop = props["target_engine"]
     assert isinstance(model_id_prop, dict)
-    assert isinstance(fmt_prop, dict)
     assert isinstance(engine_prop, dict)
     assert tuple(ModelLibrary.HUMAN_MODELS.keys()) == MODEL_ID_OPTIONS
     assert tuple(model_id_prop["enum"]) == MODEL_ID_OPTIONS
-    assert tuple(fmt_prop["enum"]) == MODEL_FORMAT_OPTIONS
     assert TARGET_ENGINE_OPTIONS == ("mujoco", "drake", "pinocchio")
     assert tuple(engine_prop["enum"]) == TARGET_ENGINE_OPTIONS
 
+    assert "engine_export" in [result.kind for result in contract.results]
     mgr = SegmentManager()
     for engine in engine_prop["enum"]:
         assert mgr.export_for_engine(engine)["engine"] == engine
@@ -113,22 +110,17 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     pytest.importorskip("jsonschema")
     contract = model_explorer_contract()
     defaults = validate_inputs(contract, {})
-    assert defaults["model_id"] == "mujoco_humanoid"
-    assert defaults["model_path"] == ""
-    assert defaults["input_format"] == "auto"
-    assert defaults["convert_to_urdf"] is True
-    assert defaults["include_attachment_manifest"] is True
-    assert defaults["target_engine"] == "mujoco"
-    assert defaults["prefer_bundled"] is True
+    # Equality, so an input the tool cannot honour is not offered again.
+    assert defaults == {
+        "model_id": "mujoco_humanoid",
+        "model_path": "",
+        "target_engine": "mujoco",
+    }
 
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"model_id": "nonexistent_human"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"input_format": "fbx"})
     for mid in MODEL_ID_OPTIONS:
         assert validate_inputs(contract, {"model_id": mid})["model_id"] == mid
-    for fmt in MODEL_FORMAT_OPTIONS:
-        assert validate_inputs(contract, {"input_format": fmt})["input_format"] == fmt
     for eng in ("mujoco", "drake", "pinocchio"):
         assert validate_inputs(contract, {"target_engine": eng})["target_engine"] == eng
 
