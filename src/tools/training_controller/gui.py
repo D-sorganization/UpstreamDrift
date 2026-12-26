@@ -49,10 +49,14 @@ from src.shared.python.training import (
 )
 
 from .controller import TrainingDashboardController
+from .local_controller import LocalTrainingController
 from .view_model import DashboardModel, MetricSeries, ResourceSnapshot
 
 # Setup Logger per PEP 8 & GEMINI.md
 logger = logging.getLogger(__name__)
+
+# The inverse-CVAE job, the one the default controller can run.
+DEFAULT_ENTRY_POINT = "motion_matching.inverse:train_inverse_cvae"
 
 
 def _format_elapsed_hhmm(seconds: float) -> str:
@@ -398,13 +402,14 @@ class MainWidget(QWidget):
         self.update_ui_signal.emit()
 
     def cleanup(self) -> None:
-        """Unsubscribe from controller observers on closed tab."""
+        """Unsubscribe and close the controller when the tab closes."""
         if self._unsubscribe is not None:
             try:
                 self._unsubscribe()
             except (ValueError, RuntimeError) as e:
                 logger.debug(f"Failed to unsubscribe cleanly: {e}")
             self._unsubscribe = None
+        self.controller.close()
 
     def update_ui(self) -> None:
         """Update widgets state from the latest DashboardModel."""
@@ -745,8 +750,8 @@ class SubmitDialog(QDialog):
 
         # Entry Point Edit
         self.entry_edit = QLineEdit(self)
-        self.entry_edit.setText("module:train")
-        self.entry_edit.setToolTip("Path to the entry point (e.g. module:train)")
+        self.entry_edit.setText(DEFAULT_ENTRY_POINT)
+        self.entry_edit.setToolTip(f"Entry point (e.g. {DEFAULT_ENTRY_POINT})")
         form_layout.addRow("Entry Point:", self.entry_edit)
 
         # Output Dir Edit
@@ -802,7 +807,7 @@ class SubmitDialog(QDialog):
         # Basic inputs validation
         if not entry_point:
             logger.warning("Submission blocked: empty entry point")
-            self._show_error("Entry point is required (e.g. module:train).")
+            self._show_error(f"Entry point is required (e.g. {DEFAULT_ENTRY_POINT}).")
             return
         if not output_dir_str:
             logger.warning("Submission blocked: empty output directory")
@@ -829,16 +834,9 @@ class SubmitDialog(QDialog):
 
 
 def build_default_controller() -> TrainingDashboardController:
-    """Construct headless controller using a default Scheduler configuration."""
-    from src.shared.python.training import CompatibilityChecker, JobRegistry, Scheduler
-    from src.shared.python.training.runtime import InProcessDriver, RunnerRegistry
+    """Build the controller that trains the inverse-CVAE model on this machine."""
+    from src.shared.python.training.runtime import PyTorchCVAERunner, RunnerRegistry
 
-    runners = RunnerRegistry()
-    scheduler = Scheduler(
-        registry=JobRegistry(),
-        runners=runners,
-        driver=InProcessDriver(runners, max_workers=1),
-    )
     datasets = DatasetRegistry(
         initial=(
             Dataset(
@@ -849,11 +847,9 @@ def build_default_controller() -> TrainingDashboardController:
             ),
         )
     )
-    return TrainingDashboardController(
-        scheduler,
-        datasets,
-        CompatibilityChecker(),
-    )
+    runners = RunnerRegistry()
+    runners.register(PyTorchCVAERunner(datasets))
+    return LocalTrainingController(datasets, runners)
 
 
 def main() -> int:

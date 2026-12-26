@@ -1,0 +1,152 @@
+"""The dashboard's own controller must start, watch and finish its jobs."""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.training import (
+    DatasetRegistry,
+    RunResult,
+    TrainingConfig,
+    TrainingFramework,
+    TrainingJob,
+    TrainingStatus,
+    new_run_id,
+)
+from src.shared.python.training.contracts import CancelToken, ProgressSink
+from src.shared.python.training.metrics import MetricKind, TrainingMetric
+from src.shared.python.training.runtime import NoRunnerAvailableError, RunnerRegistry
+from src.tools.training_controller.local_controller import LocalTrainingController
+
+pytestmark = pytest.mark.unit
+
+
+class _GatedRunner:
+    """Reports one metric, then waits for its gate; the ``bad`` job raises."""
+
+    framework = TrainingFramework.PYTORCH
+
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.ran: list[str] = []
+
+    def can_run(self, config: TrainingConfig) -> bool:
+        return config.framework is self.framework
+
+    def prepare(self, config: TrainingConfig) -> None:
+        self.ran.append(config.entry_point)
+
+    def run(
+        self, config: TrainingConfig, *, progress: ProgressSink, cancel: CancelToken
+    ) -> RunResult:
+        if config.entry_point == "bad":
+            raise ValueError("no such dataset")
+        progress.emit_metric(
+            TrainingMetric("loss", 0.5, step=1, timestamp=1.0, kind=MetricKind.LOSS)
+        )
+        while not (self.gate.is_set() or cancel.is_cancelled):
+            self.gate.wait(0.01)
+        stopped = cancel.is_cancelled
+        status = TrainingStatus.CANCELLED if stopped else TrainingStatus.COMPLETED
+        return RunResult(run_id=new_run_id(), status=status, duration_s=0.0)
+
+
+@pytest.fixture
+def rig() -> Iterator[tuple[LocalTrainingController, _GatedRunner]]:
+    runner = _GatedRunner()
+    runners = RunnerRegistry()
+    runners.register(runner)
+    controller = LocalTrainingController(DatasetRegistry(), runners)
+    yield controller, runner
+    controller.close()
+
+
+def _submit(controller: LocalTrainingController, name: str) -> TrainingJob:
+    return controller.submit_job(
+        TrainingConfig(
+            framework=TrainingFramework.PYTORCH,
+            entry_point=name,
+            output_dir=Path("unused"),
+        )
+    )
+
+
+def _until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5.0
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.005)
+
+
+def _status(controller: LocalTrainingController, job: TrainingJob) -> TrainingStatus:
+    current = controller.get_job(job.job_id)
+    assert current is not None
+    return current.status
+
+
+def test_jobs_run_in_turn_and_report_how_they_ended(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+) -> None:
+    controller, runner = rig
+    first, skipped, bad = (_submit(controller, n) for n in ("first", "skip", "bad"))
+    _until(lambda: bool(controller.metrics_for(first.job_id)))
+    _until(lambda: _status(controller, first) is TrainingStatus.RUNNING)
+    assert _status(controller, bad) is TrainingStatus.QUEUED
+    controller.cancel_job(skipped.job_id)
+    runner.gate.set()
+    _until(lambda: _status(controller, bad) is TrainingStatus.FAILED)
+    assert _status(controller, first) is TrainingStatus.COMPLETED
+    assert runner.ran == ["first", "bad"]
+    failed = controller.get_job(bad.job_id)
+    assert failed is not None and "no such dataset" in str(failed.error_message)
+
+
+def test_closing_stops_the_running_job_and_starts_no_more(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+) -> None:
+    controller, runner = rig
+    running, waiting = _submit(controller, "running"), _submit(controller, "waiting")
+    _until(lambda: _status(controller, running) is TrainingStatus.RUNNING)
+    controller.close()
+    controller.close()
+    _until(lambda: "training-jobs" not in {t.name for t in threading.enumerate()})
+    assert _status(controller, running) is TrainingStatus.CANCELLED
+    assert _status(controller, waiting) is TrainingStatus.CANCELLED
+    assert runner.ran == ["running"]
+
+
+def test_the_default_dashboard_can_run_the_job_it_offers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("PyQt6.QtWidgets")
+    from src.tools.training_controller import gui
+
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: object() if name == "torch" else find_spec(name, *a),
+    )
+    controller = gui.build_default_controller()
+    try:
+        assert isinstance(controller, LocalTrainingController)
+        runners = controller.scheduler.runners
+        for entry_point, known in ((gui.DEFAULT_ENTRY_POINT, True), ("m:f", False)):
+            config = TrainingConfig(
+                framework=TrainingFramework.PYTORCH,
+                entry_point=entry_point,
+                output_dir=Path("unused"),
+            )
+            if known:
+                assert runners.resolve(config).can_run(config)
+            else:
+                with pytest.raises(NoRunnerAvailableError):
+                    runners.resolve(config)
+    finally:
+        controller.close()

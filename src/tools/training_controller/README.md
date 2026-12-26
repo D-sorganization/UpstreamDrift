@@ -16,6 +16,10 @@ tab for model training orchestration:
   with `_embed_adapter.py` integrating the controller into the launcher tile
   ecosystem and `models.yaml`.
 
+- `LocalTrainingController` (`local_controller.py`), which the desktop dashboard uses:
+  it starts submitted jobs one at a time, feeds their metrics to the plots, records how
+  each one ended, and stops the running job when the dashboard closes.
+
 The GUI binds the read-model onto:
 
 - a job-list table with status indicators and selection tracking,
