@@ -7,11 +7,13 @@ import math
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
+from pydantic import JsonValue
 
 from src.shared.python.physics.atmosphere import (
     MAX_VALID_ALTITUDE_M,
@@ -36,6 +38,12 @@ from src.tools.ball_flight_gui.tool_contract import (
 pytestmark = pytest.mark.unit
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
+
+
+def _num(values: Mapping[str, JsonValue], key: str) -> float:
+    raw = values[key]
+    assert isinstance(raw, (int, float)) and not isinstance(raw, bool), key
+    return float(raw)
 
 
 def _combine_spin_headless(
@@ -116,8 +124,11 @@ def test_bounds_align_with_launch_and_environment_models() -> None:
         for bad_angle in (-limit - 0.1, limit + 0.1):
             with pytest.raises(InvalidToolInputsError):
                 validate_inputs(contract, {name: bad_angle})
-            angles = {"launch_angle_deg": 11.0, name: bad_angle}
-            launch = LaunchConditions.from_user_units(velocity=70.0, **angles)
+            launch = LaunchConditions.from_user_units(
+                velocity=70.0,
+                launch_angle_deg=(bad_angle if name == "launch_angle_deg" else 11.0),
+                azimuth_deg=bad_angle if name == "azimuth_deg" else 0.0,
+            )
             with pytest.raises(ValueError, match="launch."):
                 simulator.simulate_trajectory(launch)
 
@@ -138,23 +149,23 @@ def test_defaults_and_edge_payloads_round_trip_through_simulator() -> None:
     for payload in payloads:
         filled = validate_inputs(contract, payload)
         spin_rpm, spin_axis = _combine_spin_headless(
-            float(filled["backspin_rpm"]),
-            float(filled["sidespin_rpm"]),
+            _num(filled, "backspin_rpm"),
+            _num(filled, "sidespin_rpm"),
         )
         wind = _wind_vector_headless(
-            float(filled["wind_speed_ms"]),
-            float(filled["wind_direction_deg"]),
+            _num(filled, "wind_speed_ms"),
+            _num(filled, "wind_direction_deg"),
         )
         launch = LaunchConditions.from_user_units(
-            velocity=float(filled["ball_speed_ms"]),
-            launch_angle_deg=float(filled["launch_angle_deg"]),
-            azimuth_deg=float(filled["azimuth_deg"]),
+            velocity=_num(filled, "ball_speed_ms"),
+            launch_angle_deg=_num(filled, "launch_angle_deg"),
+            azimuth_deg=_num(filled, "azimuth_deg"),
             spin_rate_rpm=spin_rpm,
             spin_axis=spin_axis,
         )
         env = EnvironmentalConditions.from_altitude(
-            altitude_m=float(filled["altitude_m"]),
-            temperature_c=float(filled["temperature_c"]),
+            altitude_m=_num(filled, "altitude_m"),
+            temperature_c=_num(filled, "temperature_c"),
             wind_velocity=wind,
         )
         trajectory = BallFlightSimulator(env=env).simulate_trajectory(
