@@ -86,9 +86,7 @@ def test_injury_analysis_contract_matches_manifest_registry_and_schema() -> None
     props = contract.input_schema["properties"]
     assert contract.ui_hints.fields["focus_regions"].control == "select"
     assert props["focus_regions"]["type"] == "array"
-    assert set(props["focus_regions"]["items"]["enum"]) == {
-        t.value for t in InjuryType
-    }
+    assert set(props["focus_regions"]["items"]["enum"]) == {t.value for t in InjuryType}
 
 
 def test_injury_analysis_defaults_and_all_enums_round_trip_scorer() -> None:
