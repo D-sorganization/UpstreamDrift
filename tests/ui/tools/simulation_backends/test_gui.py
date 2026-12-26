@@ -58,6 +58,27 @@ def test_default_backend_is_ode(widget) -> None:  # noqa: ANN001
     assert widget.current_backend_name() == "ode"
 
 
+def test_untouched_window_matches_the_tool_contract(widget) -> None:  # noqa: ANN001
+    from src.shared.python.simulation_backends import GolfModelParams
+    from src.shared.python.tool_contract import validate_inputs
+    from src.tools.simulation_backends_launcher.tool_contract import (
+        simulation_backends_contract,
+    )
+
+    contract = simulation_backends_contract()
+    page = validate_inputs(contract, {})
+    props = contract.input_schema["properties"]
+    for spin, name in (
+        (widget.horizon_spin, "horizon_steps"),
+        (widget.dt_spin, "timestep_s"),
+    ):
+        assert spin.value() == pytest.approx(page[name])
+        assert spin.minimum() == pytest.approx(props[name]["minimum"])
+        assert spin.maximum() == pytest.approx(props[name]["maximum"])
+    assert widget.current_backend_name() == page["backend"]
+    assert widget.current_params() == GolfModelParams.default()
+
+
 def test_editing_upper_mass_updates_params(widget) -> None:  # noqa: ANN001
     """Editing the upper-mass spin flows through to ``current_params``."""
     widget.upper_mass_spin.setValue(9.0)

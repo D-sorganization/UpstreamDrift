@@ -135,6 +135,19 @@ def test_simulation_backends_defaults_and_enums_round_trip() -> None:
         assert validate_inputs(contract, {"backend": backend})["backend"] == backend
 
 
+def test_rollout_defaults_and_limits_match_the_desktop_window() -> None:
+    """An untouched page asks for the rollout the window and its help page describe."""
+    contract = _load_contract_module().simulation_backends_contract()
+    resolved = validate_inputs(contract, {})
+    assert (resolved["horizon_steps"], resolved["timestep_s"]) == (300, 0.005)
+
+    props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
+    steps, timestep = props["horizon_steps"], props["timestep_s"]
+    assert (steps["minimum"], steps["maximum"]) == (10, 5000)
+    assert (timestep["minimum"], timestep["maximum"]) == (0.0001, 0.1)
+
+
 def test_simulation_backends_rejects_invalid_inputs() -> None:
     """Unknown fields, bad backends, non-positive values, and non-finite floats fail closed."""
     mod = _load_contract_module()
@@ -144,7 +157,8 @@ def test_simulation_backends_rejects_invalid_inputs() -> None:
         ({"surprise_field": True}, "surprise_field"),
         ({"backend": "godot"}, "backend"),
         ({"timestep_s": 0.0}, "timestep_s"),
-        ({"horizon_steps": 0}, "horizon_steps"),
+        ({"timestep_s": 0.00009}, "timestep_s"),
+        ({"horizon_steps": 9}, "horizon_steps"),
         ({"arm_length_m": -0.1}, "arm_length_m"),
         ({"arm_mass_kg": 0.0}, "arm_mass_kg"),
         ({"clubhead_mass_kg": 0.0}, "clubhead_mass_kg"),

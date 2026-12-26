@@ -29,6 +29,14 @@ _DEFAULTS = GolfModelParams.default()
 _BACKENDS: tuple[str, ...] = tuple(sorted(available_backends()))
 _DEFAULT_BACKEND = "ode" if "ode" in _BACKENDS else _BACKENDS[0]
 
+# Rollout limits and defaults, read by the desktop window too so they agree.
+MIN_HORIZON_STEPS = 10
+MAX_HORIZON_STEPS = 5000
+DEFAULT_HORIZON_STEPS = 300
+MIN_TIMESTEP_S = 0.0001
+MAX_TIMESTEP_S = 0.1
+DEFAULT_TIMESTEP_S = 0.005
+
 
 class SimulationBackendsToolInputs(BaseModel):
     """Flat, JSON-Schema-ready inputs mirroring ``GolfModelParams`` and rollout."""
@@ -55,8 +63,15 @@ class SimulationBackendsToolInputs(BaseModel):
     gravity_m_s2: float = Field(default=_DEFAULTS.gravity_m_s2, gt=0.0)
     gravity_enabled: bool = _DEFAULTS.gravity_enabled
     constrained_to_plane: bool = _DEFAULTS.constrained_to_plane
-    timestep_s: float = Field(default=0.001, gt=0.0, le=0.1)
-    horizon_steps: int = Field(default=500, ge=1, le=5000, strict=True)
+    timestep_s: float = Field(
+        default=DEFAULT_TIMESTEP_S, ge=MIN_TIMESTEP_S, le=MAX_TIMESTEP_S
+    )
+    horizon_steps: int = Field(
+        default=DEFAULT_HORIZON_STEPS,
+        ge=MIN_HORIZON_STEPS,
+        le=MAX_HORIZON_STEPS,
+        strict=True,
+    )
 
 
 _GROUPS: tuple[tuple[str, str], ...] = (
@@ -156,6 +171,12 @@ def simulation_backends_contract() -> ToolContract:
 
 
 __all__ = [
+    "DEFAULT_HORIZON_STEPS",
+    "DEFAULT_TIMESTEP_S",
+    "MAX_HORIZON_STEPS",
+    "MAX_TIMESTEP_S",
+    "MIN_HORIZON_STEPS",
+    "MIN_TIMESTEP_S",
     "TOOL_ID",
     "TOOL_TITLE",
     "SimulationBackendsToolInputs",
