@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
 
 from src.shared.python.ai.access_policy import (
     ChatAccessMode,
+    allowed_tools_for_access_mode,
     coerce_access_mode,
     tool_declarations_for_access_mode,
 )
@@ -38,7 +39,7 @@ from src.shared.python.ai.gui._indexing import IndexingController
 from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
-from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+from src.shared.python.ai.gui._panel_stream import TOOL_ERRORS, PanelStreamWorker
 from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
@@ -948,22 +949,23 @@ class AIAssistantPanel(QWidget):
         service = self._sidekick_action_service
         if service is None:
             raise RuntimeError("no Sidekick action service is attached")
-        for name, _summary, _schema in _sidekick_action_tools(service):
-            if _provider_safe_name(name) == action_id:
-                action_id = name.removeprefix(_SIDEKICK_TOOL_PREFIX)
-                break
-        return service.invoke(action_id, dict(params or {}), dry_run=dry_run)
+        resolved = self._sidekick_action_id(action_id, service)
+        return service.invoke(
+            resolved or action_id, dict(params or {}), dry_run=dry_run
+        )
 
-    def _is_sidekick_tool_name(self, tool_name: str, service: Any) -> bool:
-        """Whether ``tool_name`` names one of the service's declared actions."""
+    @staticmethod
+    def _sidekick_action_id(tool_name: str, service: Any) -> str | None:
+        """Resolve dotted, provider-safe and bare names against the catalogue."""
         for declared_name, _summary, _schema in _sidekick_action_tools(service):
+            action_id = declared_name.removeprefix(_SIDEKICK_TOOL_PREFIX)
             if tool_name in (
                 declared_name,
                 _provider_safe_name(declared_name),
-                declared_name.removeprefix(_SIDEKICK_TOOL_PREFIX),
+                action_id,
             ):
-                return True
-        return False
+                return action_id
+        return None
 
     def _execute_provider_tool_call(self, tool_call: ToolCall) -> ToolResult:
         """Dispatch one provider tool call from the StreamWorker loop.
@@ -984,10 +986,15 @@ class AIAssistantPanel(QWidget):
         # Only a user action can supply confirmation. Keep the service audit path.
         arguments.pop("_confirmed", None)
         service = self._sidekick_action_service
-        if service is not None and self._is_sidekick_tool_name(tool_call.name, service):
+        action_id = (
+            self._sidekick_action_id(tool_call.name, service)
+            if service is not None
+            else None
+        )
+        if action_id is not None:
             try:
-                result = self.invoke_sidekick_action(tool_call.name, arguments)
-            except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                result = self.invoke_sidekick_action(action_id, arguments)
+            except TOOL_ERRORS as exc:
                 return ToolResult(
                     tool_call_id=tool_call.id, success=False, error=str(exc)
                 )
@@ -1001,14 +1008,31 @@ class AIAssistantPanel(QWidget):
                 tool_call_id=tool_call.id,
                 success=True,
                 result={
-                    "action_id": tool_call.name.removeprefix(_SIDEKICK_TOOL_PREFIX),
+                    "action_id": action_id,
                     "arguments": arguments,
                     "value": result.value,
                 },
             )
         try:
+            # Re-evaluate permissions at dispatch, even for calls the provider
+            # invented or retained from a turn with broader access.
+            allowed = allowed_tools_for_access_mode(
+                self._tools_registry,
+                self._access_mode,
+                rag_enabled=self._rag_enabled,
+                max_expertise=self._context.user_expertise.value,
+            )
+            tool = next((t for t in allowed if t.name == tool_call.name), None)
+            if tool is None:
+                return ToolResult(
+                    tool_call.id, False, error="Unknown or disallowed tool"
+                )
+            if tool.requires_confirmation:
+                return ToolResult(
+                    tool_call.id, False, error="Tool requires user confirmation"
+                )
             return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
-        except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        except TOOL_ERRORS as exc:
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _refresh_mcp_status(self) -> None:

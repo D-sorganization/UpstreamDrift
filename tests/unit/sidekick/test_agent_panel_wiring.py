@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+from pathlib import Path
 import sys
 import types
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -429,7 +432,7 @@ def test_stream_worker_executes_provider_tool_call_round_trip(
     )
     adapter = _ToolCallAdapter()
     worker = PanelStreamWorker(
-        adapter,
+        Mock(wraps=adapter),
         "focus workspace",
         panel._context,
         panel._build_tool_declarations(),
@@ -460,7 +463,7 @@ def test_stream_worker_without_executor_does_not_loop(
 
     panel = _panel(qapp, tmp_path, monkeypatch)
     adapter = _ToolCallAdapter()
-    worker = PanelStreamWorker(adapter, "hi", panel._context, [])
+    worker = PanelStreamWorker(Mock(wraps=adapter), "hi", panel._context, [])
 
     worker.run()
 
@@ -495,7 +498,7 @@ def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None
 
     adapter = _AlwaysToolAdapter()
     worker = PanelStreamWorker(
-        adapter,
+        Mock(wraps=adapter),
         "hi",
         panel._context,
         [],
@@ -503,8 +506,11 @@ def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None
         max_tool_rounds=2,
     )
 
+    errors: list[str] = []
+    worker.error.connect(errors.append)
     worker.run()
 
+    assert errors and "limit" in errors[0].lower()
     assert adapter.calls == 2
     assert executed == ["sidekick-action-subtab-focus"] * 2
 
@@ -521,15 +527,15 @@ def test_invalid_direct_arguments_never_dispatch(
             call = types.SimpleNamespace(id="bad", name="action", arguments=arguments)
             yield types.SimpleNamespace(content="", tool_calls=[call])
 
-    executed = []
-    errors = []
+    executed = Mock()
+    errors: list[str] = []
     panel = _panel(qapp, tmp_path, monkeypatch)
     worker = PanelStreamWorker(
-        Adapter(), "hi", panel._context, [], tool_executor=executed.append
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=executed
     )
     worker.error.connect(errors.append)
     worker.run()
-    assert not executed
+    executed.assert_not_called()
     assert errors
 
 
@@ -551,9 +557,9 @@ def test_direct_tool_round_trip_preserves_shared_chunk_api(qapp, tmp_path, monke
         return ToolResult(call.id, True, result=call.arguments["value"])
 
     panel = _panel(qapp, tmp_path, monkeypatch)
-    emitted = []
+    emitted: list[str] = []
     worker = PanelStreamWorker(
-        Adapter(), "hi", panel._context, [], tool_executor=execute
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=execute
     )
     worker.chunk_received.connect(emitted.append)
     worker.run()
@@ -577,3 +583,154 @@ def test_provider_cannot_confirm_its_own_simulation(qapp, tmp_path, monkeypatch)
     assert not result.success
     assert "confirm" in (result.error or "").lower()
     assert call.arguments == {"_confirmed": True}
+
+
+def test_launcher_bootstrap_selects_local_panel_and_worker(qapp, tmp_path):
+    """Use the launcher's actual path order in a fresh interpreter."""
+    code = """
+import launch_upstream_drift
+from pathlib import Path
+from PyQt6.QtWidgets import QApplication, QWidget
+from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+from src.shared.python.ai.gui import assistant_panel, _panel_stream
+from shared.python.ai.gui.assistant_panel import AIAssistantPanel
+
+app = QApplication([])
+parent = QWidget()
+panel = _SidekickEmbedAdapter().create_main_widget(parent)
+assert type(panel) is AIAssistantPanel
+assert callable(panel._execute_provider_tool_call)
+base = Path.cwd() / 'src/shared/python/ai/gui'
+for mod in (assistant_panel, _panel_stream):
+    assert Path(mod.__file__).resolve().parent == base, mod.__file__
+"""
+    env = dict(os.environ, HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen")
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[3],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["sidekick.action.subtab.focus", "sidekick-action-subtab-focus", "subtab.focus"],
+)
+def test_provider_resolves_registered_action_names(qapp, tmp_path, monkeypatch, name):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    result = panel._execute_provider_tool_call(
+        ToolCall("id", name, {"tab_id": "workspace"})
+    )
+    assert result.success and result.result["action_id"] == "subtab.focus"
+    assert host.focused == ["workspace"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "name", "confirm", "allowed"),
+    [
+        ("no_repo_access", "read_file", False, False),
+        ("read_only_diagnostics", "write_file", False, False),
+        ("read_only_diagnostics", "search_knowledge_base", False, False),
+        ("agent_tools", "write_file", True, False),
+        ("agent_tools", "write_file", False, True),
+        ("read_only_diagnostics", "read_file", False, True),
+    ],
+)
+def test_registry_dispatch_rechecks_policy(
+    qapp, tmp_path, monkeypatch, mode, name, confirm, allowed
+):
+    from src.shared.python.ai.tool_registry import ToolRegistry
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    registry = ToolRegistry()
+    called = []
+
+    @registry.register(name, "test", requires_confirmation=confirm)
+    def handler():
+        called.append(name)
+        return "ok"
+
+    panel._tools_registry = registry
+    panel._access_mode = mode
+    panel._rag_enabled = False
+    result = panel._execute_provider_tool_call(
+        ToolCall("id", name, {"_confirmed": True})
+    )
+    assert bool(called) is allowed
+    assert result.success is allowed
+    if confirm:
+        assert "confirm" in result.error.lower()
+
+
+def test_unknown_registry_tool_returns_failure(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    result = panel._execute_provider_tool_call(ToolCall("id", "not_registered", {}))
+    assert result.tool_call_id == "id" and not result.success and result.error
+
+
+@pytest.mark.parametrize("fragment", ["broken", "[2]", "null"])
+def test_malformed_streamed_arguments_get_error_without_dispatch(
+    qapp, tmp_path, monkeypatch, fragment
+):
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            if message:
+                for i, part in enumerate((fragment[:1], fragment[1:])):
+                    yield AgentChunk(
+                        content="", tool_call_delta=_focus_tool_delta(part), index=i
+                    )
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    calls = Mock()
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=calls
+    )
+    worker.run()
+    calls.assert_not_called()
+    reply = panel._context.messages[-1]
+    assert reply.tool_call_id == "call-1" and "malformed" in reply.content
+
+
+def test_worker_reports_execution_error_and_accepts_shared_results(
+    qapp, tmp_path, monkeypatch
+):
+    from shared.python.ai.exceptions import ToolExecutionError
+    from shared.python.ai.types import ToolResult
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    def execute(call):
+        raise ToolExecutionError("unavailable", tool_name=call.name)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    for executor, expected in (
+        (execute, "unavailable"),
+        (lambda call: ToolResult(call.id, True, result="ok"), "ok"),
+    ):
+        worker = PanelStreamWorker(
+            Mock(wraps=_ToolCallAdapter()),
+            "hi",
+            panel._context,
+            [],
+            tool_executor=executor,
+        )
+        worker.run()
+        reply = panel._context.messages[-1]
+        assert reply.tool_call_id == "call-1" and expected in reply.content

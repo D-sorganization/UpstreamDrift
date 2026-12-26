@@ -6,6 +6,8 @@ import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from shared.python.ai.exceptions import AIError as SharedAIError
+from src.shared.python.ai.exceptions import AIError
 from src.shared.python.ai.gui.assistant_widgets import StreamWorker
 from src.shared.python.ai.types import ConversationContext, ToolCall, ToolResult
 from src.shared.python.logging_pkg.logging_config import get_logger
@@ -14,6 +16,17 @@ if TYPE_CHECKING:
     from src.shared.python.ai.adapters.base import BaseAgentAdapter
 
 logger = get_logger(__name__)
+
+# Tools can be imported through either package prefix by the launcher.
+TOOL_ERRORS = (
+    AIError,
+    SharedAIError,
+    LookupError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class PanelStreamWorker(StreamWorker):
@@ -89,7 +102,11 @@ class PanelStreamWorker(StreamWorker):
                         tool_call.id, _tool_result_text(result)
                     )
                 message = ""
-        except (RuntimeError, ValueError, TypeError, OSError, LookupError) as e:
+            else:
+                self.error.emit(
+                    "Tool round limit reached before the assistant answered."
+                )
+        except TOOL_ERRORS as e:
             logger.exception("Streaming error")
             self.error.emit(str(e))
         finally:
@@ -108,10 +125,17 @@ class PanelStreamWorker(StreamWorker):
         assert self._tool_executor is not None  # noqa: S101 - guarded by run()
         try:
             result = self._tool_executor(tool_call)
-        except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        except TOOL_ERRORS as exc:
             logger.exception("Tool execution failed")
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
-        if not isinstance(result, ToolResult):
+        # The pinned registry and the panel may import distinct ToolResult
+        # classes. Validate the response contract and bind it to this call.
+        if (
+            getattr(result, "tool_call_id", None) != tool_call.id
+            or not isinstance(getattr(result, "success", None), bool)
+            or not hasattr(result, "result")
+            or not hasattr(result, "error")
+        ):
             return ToolResult(
                 tool_call_id=tool_call.id,
                 success=False,
