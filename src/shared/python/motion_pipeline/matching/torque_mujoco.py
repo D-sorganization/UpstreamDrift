@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 import math
 import time
-from xml.sax.saxutils import escape
+from dataclasses import dataclass
+from html import escape
 
 import numpy as np
 
@@ -44,6 +45,15 @@ import os
 
 DEFAULT_MAX_TRACKING_RMSE_RAD: float = 1.0
 DEFAULT_MAX_SUBSTEP_S: float = 0.001
+
+
+@dataclass(frozen=True)
+class _RolloutData:
+    times: np.ndarray
+    q_all: np.ndarray
+    qdot_all: np.ndarray
+    tau_all: np.ndarray
+    substep_s: float
 
 
 def _use_rust_outer_loop() -> bool:
@@ -365,15 +375,15 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         rig: SkeletonRig,
         model: object | None,
         model_error: str | None,
-        times: np.ndarray,
-        q_all: np.ndarray,
-        qdot_all: np.ndarray,
-        tau_all: np.ndarray,
-        substep_s: float,
+        rollout: _RolloutData,
     ) -> tuple[JointTrajectory | None, dict[str, float | int], float, bool, str | None]:
         if model is None or model_error is not None:
             zero_traj = self._build_tracked_trajectory(
-                reference, rig, times, np.zeros_like(q_all), np.zeros_like(qdot_all)
+                reference,
+                rig,
+                rollout.times,
+                np.zeros_like(rollout.q_all),
+                np.zeros_like(rollout.qdot_all),
             )
             return (
                 None,
@@ -384,14 +394,19 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             )
         try:
             q_sim, qdot_sim = self._simulate_trajectory(
-                model, times, q_all, qdot_all, tau_all, substep_s
+                model,
+                rollout.times,
+                rollout.q_all,
+                rollout.qdot_all,
+                rollout.tau_all,
+                rollout.substep_s,
             )
         except (RuntimeError, TypeError, ValueError) as exc:
             inf_report: dict[str, float | int] = {
                 "mean_residual": float("inf"),
                 "max_residual": float("inf"),
                 "std_residual": 0.0,
-                "num_frames": len(times),
+                "num_frames": len(rollout.times),
             }
             return (
                 None,
@@ -400,7 +415,9 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 True,
                 f"MuJoCo forward rollout failed: {exc}",
             )
-        tracked = self._build_tracked_trajectory(reference, rig, times, q_sim, qdot_sim)
+        tracked = self._build_tracked_trajectory(
+            reference, rig, rollout.times, q_sim, qdot_sim
+        )
         return (
             tracked,
             self._compute_residual_report(reference, tracked),
@@ -548,11 +565,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 rig,
                 model,
                 model_error,
-                times,
-                q_all,
-                qdot_all,
-                tau_all,
-                substep_s,
+                _RolloutData(times, q_all, qdot_all, tau_all, substep_s),
             )
         )
         max_error = float(residual_report["max_residual"])
