@@ -70,17 +70,19 @@ def test_ac01_ztcf_zvcf_affine_closure_and_sensitivity() -> None:
 
 def test_ac02_trust_region_acceptance_and_delivery_gate() -> None:
     """Rho classifies the step, the radius adapts, and delivery is gated."""
+    # rho 0.85 with step_l2 5.0 < 0.90 * radius 6.0: interior, so ACCEPT_KEEP
+    # (SHOW-C3 step-gate semantics); boundary expansion is covered separately.
     acc = evaluate_perturbation_envelope(_valid_input(actual_reduction=0.85), CFG)
-    assert acc.step_decision == "ACCEPT_EXPAND"
+    assert acc.step_decision == "ACCEPT_KEEP"
     assert acc.step_accepted is True
     assert acc.delivery_targets_met is True
     assert math.isclose(acc.rho, 0.85, abs_tol=1e-15)
-    assert math.isclose(acc.next_trust_radius_nm, 12.0, abs_tol=1e-15)
+    assert math.isclose(acc.next_trust_radius_nm, 6.0, abs_tol=1e-15)
 
     rej = evaluate_perturbation_envelope(_valid_input(actual_reduction=0.05), CFG)
     assert rej.step_decision == "REJECT_SHRINK"
     assert rej.step_accepted is False
-    assert math.isclose(rej.next_trust_radius_nm, 3.0, abs_tol=1e-15)
+    assert math.isclose(rej.next_trust_radius_nm, 1.5, abs_tol=1e-15)
 
     with pytest.raises(TrustRegionViolationError):
         evaluate_perturbation_envelope(_valid_input(trust_radius_nm=4.0), CFG)
@@ -161,3 +163,82 @@ def test_ac06b_verifier_recomputes_the_verdict() -> None:
     assert (
         verify_envelope_receipt_sha256(replace(report, receipt_sha256="nope")) is False
     )
+
+
+def test_defaults_align_with_show_c3_step_gate() -> None:
+    """Defaults must match show_c3_trust_region_step.TrustRegionConfig (#17458)."""
+    cfg = PerturbationEnvelopeConfig()
+    assert cfg.eta_accept == 0.25
+    assert cfg.eta_expand == 0.75
+    assert cfg.shrink_factor == 0.25
+    assert cfg.expand_factor == 2.0
+    assert cfg.min_radius_nm == 1e-4
+    assert cfg.max_radius_nm == 50.0
+    assert cfg.boundary_ratio == 0.90
+
+
+def test_rho_020_rejected_and_rho_085_interior_not_expanded() -> None:
+    """Gate semantics: rho>=0.25 accepts; expand needs rho>0.75 at boundary."""
+    rej = evaluate_perturbation_envelope(_valid_input(actual_reduction=0.20), CFG)
+    assert rej.step_decision == "REJECT_SHRINK"
+    assert rej.next_trust_radius_nm == pytest.approx(1.5)  # 0.25 * 6
+
+    interior = evaluate_perturbation_envelope(
+        _valid_input(actual_reduction=0.85), CFG
+    )  # step_l2 5.0 < 0.90 * 6.0
+    assert interior.step_decision == "ACCEPT_KEEP"
+    assert interior.next_trust_radius_nm == pytest.approx(6.0)
+
+    boundary = evaluate_perturbation_envelope(
+        _valid_input(actual_reduction=0.85, trust_radius_nm=5.0), CFG
+    )  # step_l2 5.0 >= 0.90 * 5.0
+    assert boundary.step_decision == "ACCEPT_EXPAND"
+    assert boundary.next_trust_radius_nm == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"face_atol_deg": 90.0},
+        {"path_atol_deg": 90.0},
+        {"aoa_atol_deg": 90.0},
+        {"speed_atol_mps": 90.0},
+        {"face_atol_deg": 0.0},
+        {"face_atol_deg": -1.0},
+        {"face_atol_deg": float("nan")},
+        {"face_atol_deg": float("inf")},
+        {"face_atol_deg": True},
+        {"eta_accept": True},
+        {"eta_accept": float("nan")},
+        {"eta_accept": 0.0},
+        {"eta_expand": 1.0},
+        {"n_probes": True},
+        {"n_probes": 0},
+        {"min_radius_nm": -1.0},
+    ],
+)
+def test_config_tolerances_cannot_be_widened_past_canonical_ceilings(
+    over: dict,
+) -> None:
+    """face/path/aoa/speed tolerances are capped at the #14559 ceilings."""
+    base = PerturbationEnvelopeConfig(min_radius_nm=1.0, max_radius_nm=20.0)
+    cfg = replace(base, **over)
+    with pytest.raises(PerturbationEnvelopeHygieneError):
+        evaluate_perturbation_envelope(_valid_input(), cfg)
+
+
+def test_receipt_covers_inputs() -> None:
+    """Changing a receipt-relevant input changes fingerprint and receipt."""
+    base = evaluate_perturbation_envelope(_valid_input(), CFG)
+    other = evaluate_perturbation_envelope(
+        _valid_input(candidate_delivery=DeliveryStateDegMps(0.4, -0.8, -2.4, 44.8)),
+        CFG,
+    )
+    assert other.input_fingerprint_sha256 != base.input_fingerprint_sha256
+    assert other.receipt_sha256 != base.receipt_sha256
+    forged = replace(base, input_fingerprint_sha256="0" * 64)
+    assert verify_envelope_receipt_sha256(forged) is False
+    # Same inputs recompute the identical fingerprint (deterministic).
+    again = evaluate_perturbation_envelope(_valid_input(), CFG)
+    assert again.input_fingerprint_sha256 == base.input_fingerprint_sha256
+    assert again.receipt_sha256 == base.receipt_sha256
