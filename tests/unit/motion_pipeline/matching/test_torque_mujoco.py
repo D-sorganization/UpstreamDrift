@@ -359,3 +359,114 @@ def test_mujoco_torque_dbc_rejects_wrong_match_argument_types() -> None:
         solver.match(ref, "not-a-rig")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="request"):
         solver.match(ref, rig, request="not-a-request")  # type: ignore[arg-type]
+
+
+def _branching_rig(declaration_order: tuple[str, ...]) -> SkeletonRig:
+    """One physical two-branch rig whose joints are declared in the given order."""
+    joints = {
+        "hips": JointDef(
+            name="hips",
+            parent=None,
+            children=["left", "right"],
+            tpose_offset=[0.0, 0.0, 1.0],
+            axes=["X", "Y"],
+        ),
+        "left": JointDef(
+            name="left",
+            parent="hips",
+            children=["left_tip"],
+            tpose_offset=[0.3, 0.1, 0.0],
+            axes=["Y"],
+        ),
+        "right": JointDef(
+            name="right",
+            parent="hips",
+            children=[],
+            tpose_offset=[-0.2, 0.0, -0.1],
+            axes=["X", "Z"],
+        ),
+        "left_tip": JointDef(
+            name="left_tip",
+            parent="left",
+            children=[],
+            tpose_offset=[0.0, 0.25, -0.2],
+            axes=["X"],
+        ),
+    }
+    return SkeletonRig(
+        id="branching",
+        root_joint="hips",
+        joints={name: joints[name] for name in declaration_order},
+    )
+
+
+def _branching_reference(rig: SkeletonRig) -> JointTrajectory:
+    """Per-joint motion that does not depend on the joint declaration order."""
+    phase = {"hips": 0.0, "left": 1.0, "right": 2.0, "left_tip": 3.0}
+    dofs = [
+        phase[name] + 0.5 * axis
+        for name, joint in rig.joints.items()
+        for axis in range(len(joint.axes))
+    ]
+    return JointTrajectory(
+        id="branching-sine",
+        skeleton=rig,
+        frames=[
+            JointStateFrame(
+                timestamp=i / 100.0,
+                q=[0.4 * math.sin(2.0 * math.pi * i / 100.0 + p) for p in dofs],
+                frame_index=i,
+            )
+            for i in range(30)
+        ],
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rust_outer_loop", ["0", "1"])
+@pytest.mark.parametrize(
+    "declaration_order",
+    [
+        ("hips", "left", "right", "left_tip"),
+        ("left_tip", "right", "left", "hips"),
+    ],
+    ids=["breadth_first", "children_before_parents"],
+)
+def test_mujoco_torque_is_independent_of_joint_declaration_order(
+    declaration_order: tuple[str, ...],
+    rust_outer_loop: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each joint keeps its own torque and motion in any joint order (#17493)."""
+    pytest.importorskip("mujoco")
+    import numpy as np
+
+    monkeypatch.setenv("RUST_OUTER_LOOP", rust_outer_loop)
+
+    def solve(order: tuple[str, ...]) -> tuple[MotionMatchingResult, dict, dict]:
+        rig = _branching_rig(order)
+        result = MuJoCoTorqueMatchingSolver().match(_branching_reference(rig), rig)
+        assert result.success is True, result.message
+        assert result.torque_trajectory is not None
+        assert result.tracked_trajectory is not None
+        tau = np.array([f.tau for f in result.torque_trajectory.frames])
+        q = np.array([f.q for f in result.tracked_trajectory.frames])
+        columns = np.array(result.torque_trajectory.rig_joint_names)
+        return (
+            result,
+            {name: tau[:, columns == name] for name in order},
+            {name: q[:, columns == name] for name in order},
+        )
+
+    expected, expected_tau, expected_q = solve(("hips", "left", "left_tip", "right"))
+    actual, actual_tau, actual_q = solve(declaration_order)
+
+    for name in declaration_order:
+        np.testing.assert_allclose(
+            actual_tau[name], expected_tau[name], atol=1e-8, err_msg=f"{name} torque"
+        )
+        np.testing.assert_allclose(
+            actual_q[name], expected_q[name], atol=1e-8, err_msg=f"{name} position"
+        )
+    assert actual.fit_metrics is not None and expected.fit_metrics is not None
+    assert actual.fit_metrics["rmse"] == pytest.approx(expected.fit_metrics["rmse"])
