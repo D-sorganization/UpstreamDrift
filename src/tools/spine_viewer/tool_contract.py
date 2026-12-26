@@ -15,32 +15,22 @@ Scope (viewer-only receipt inspection):
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.tool_contract import (
-    FieldHint,
-    GroupHint,
-    ResultHint,
+    ControlKind,
+    ResultViewer,
     ToolContract,
-    UiHints,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
 )
 
 TOOL_ID = "spine_viewer"
 TOOL_TITLE = "Spine Viewer"
-ControlName = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
 LoadQuantity = Literal["compression", "tension", "ap_shear", "ml_shear"]
-
-_LOAD_QUANTITIES: tuple[LoadQuantity, ...] = (
-    "compression",
-    "tension",
-    "ap_shear",
-    "ml_shear",
-)
 
 
 class SpineViewerToolInputs(BaseModel):
@@ -48,7 +38,7 @@ class SpineViewerToolInputs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
-    receipt_path: str | None = Field(default=None, min_length=1, max_length=512)
+    receipt_path: str = Field(min_length=1, max_length=512)
     load_quantity: LoadQuantity = "compression"
 
 
@@ -58,13 +48,13 @@ _GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, ControlName, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     (
         "receipt_path",
         "file",
         "source",
         None,
-        "Optional path to a hash-verified spine study receipt.",
+        "Hash-verified spine study receipt to show.",
     ),
     (
         "load_quantity",
@@ -81,50 +71,22 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with explicit load-quantity enum order."""
-    schema = SpineViewerToolInputs.model_json_schema()
-    schema["additionalProperties"] = False
-    properties = schema["properties"]
-    properties["load_quantity"]["enum"] = list(_LOAD_QUANTITIES)
-    return schema
-
-
-def _build_hints() -> UiHints:
-    """Build typed ``UiHints`` with per-group page ordering."""
-    grouped = {gid: [f for f in _FIELDS if f[2] == gid] for gid, _ in _GROUPS}
-    hints = {
-        name: FieldHint(control=ctrl, group=grp, order=idx, unit=unit, help=text)
-        for gid, items in grouped.items()
-        for idx, (name, ctrl, grp, unit, text) in enumerate(items)
-    }
-    return UiHints(
-        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
-        fields=hints,
-    )
-
-
 def spine_viewer_contract() -> ToolContract:
     """Return the versioned headless contract for the ``spine_viewer`` tile."""
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
-        ui_hints=_build_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        input_schema=build_strict_input_schema(SpineViewerToolInputs),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
 __all__ = [
     "TOOL_ID",
     "TOOL_TITLE",
-    "ControlName",
     "LoadQuantity",
-    "ResultViewer",
     "SpineViewerToolInputs",
     "spine_viewer_contract",
 ]

@@ -80,16 +80,19 @@ def test_spine_viewer_contract_matches_manifest_and_schema() -> None:
 
 
 def test_spine_viewer_contract_defaults_and_fail_closed_validation() -> None:
-    """Viewer-only defaults validate cleanly and removed/unknown fields fail closed."""
+    """A receipt is required, and removed/unknown fields fail closed."""
     mod = _load_contract_module()
     contract = mod.spine_viewer_contract()
+    receipt = {"receipt_path": "study_receipt.json"}
 
-    resolved = validate_inputs(contract, {})
+    resolved = validate_inputs(contract, receipt)
     assert set(resolved) == {"receipt_path", "load_quantity"}
     assert resolved["load_quantity"] == "compression"
-    assert resolved["receipt_path"] is None
+    assert resolved["receipt_path"] == "study_receipt.json"
     assert set(resolved) == set(ordered_fields(contract))
 
+    with pytest.raises(InvalidToolInputsError, match="receipt_path"):
+        validate_inputs(contract, {})
     for bad_input, match in (
         ({"load_quantity": "torsion"}, "load_quantity"),
         ({"show_unqualified_banner": False}, "show_unqualified_banner"),
@@ -98,7 +101,7 @@ def test_spine_viewer_contract_defaults_and_fail_closed_validation() -> None:
         ({"surprise_field": True}, "surprise_field"),
     ):
         with pytest.raises(InvalidToolInputsError, match=match):
-            validate_inputs(contract, bad_input)
+            validate_inputs(contract, {**receipt, **bad_input})
 
 
 def test_spine_viewer_contract_enum_parity() -> None:
