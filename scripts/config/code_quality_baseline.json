@@ -1177,7 +1177,6 @@
     "src/shared/python/motion_pipeline/matching/base.py|Ellipsis placeholder|1",
     "src/shared/python/motion_pipeline/matching/contact.py|Ellipsis placeholder|2",
     "src/shared/python/motion_pipeline/matching/contact.py|Function <id> missing docstring|3",
-    "src/shared/python/motion_pipeline/matching/torque_mujoco.py|Define GRAVITY_M_S2 constant|1",
     "src/shared/python/motion_pipeline/model_bridge.py|Use math.pi instead of 3.141|1",
     "src/shared/python/motion_pipeline/preprocessing/pipeline.py|Ellipsis placeholder|1",
     "src/shared/python/motion_pipeline/sources/alphapose_json_adapter.py|Function <id> missing docstring|3",
