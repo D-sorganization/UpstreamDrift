@@ -62,7 +62,8 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
 
 def _check_joints(traj: JointTrajectory) -> None:
     """Refuse joints that BVH can't express."""
-    names = [joint.name for joint in traj.skeleton.joints.values()]
+    skeleton = traj.skeleton
+    names = [joint.name for joint in skeleton.joints.values()]
     for name in names:
         if any(ch.isspace() for ch in name):
             raise ValueError(f"BVH joint name {name!r} must contain no whitespace")
