@@ -22,44 +22,20 @@ _GROUPS: tuple[tuple[str, str], ...] = (
     ("golfer", "Golfer & Club"),
     ("optimization", "Optimization"),
 )
-_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
-    ("preset_name", "text", "golfer", None, "Optional preset key or name."),
-    ("arm_mass_kg", "number", "golfer", "kg", "Lumped arm mass (> 0)."),
-    ("shaft_mass_kg", "number", "golfer", "kg", "Optional equivalent shaft mass."),
-    (
-        "clubhead_mass_kg",
-        "number",
-        "golfer",
-        "kg",
-        "Optional equivalent clubhead mass.",
-    ),
-    ("arm_length_m", "number", "golfer", "m", "Arm length hub-to-hands (> 0)."),
-    ("club_length_m", "number", "golfer", "m", "Club length hands-to-head (> 0)."),
-    ("top_arm_angle_rad", "number", "golfer", "rad", "Arm angle at top of backswing."),
-    (
-        "top_wrist_cock_rad",
-        "number",
-        "golfer",
-        "rad",
-        "Wrist cock angle at top of backswing.",
-    ),
-    ("duration_s", "number", "optimization", "s", "Downswing duration in (0.05, 1.5]."),
-    ("hub_torque_nm", "number", "optimization", "N*m", "Max hub torque in (1, 2000]."),
-    (
-        "wrist_torque_nm",
-        "number",
-        "optimization",
-        "N*m",
-        "Max wrist torque in (0.1, 500].",
-    ),
-    ("node_count", "number", "optimization", None, "Collocation nodes in [5, 101]."),
-    (
-        "objective_keys",
-        "select",
-        "optimization",
-        None,
-        "Optional subset of objective keys to compare (minimum 2).",
-    ),
+# (input, control, group, unit); help text is derived from the request model.
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None], ...] = (
+    ("preset_name", "text", "golfer", None),
+    ("arm_mass_kg", "number", "golfer", "kg"),
+    ("shaft_mass_kg", "number", "golfer", "kg"),
+    ("clubhead_mass_kg", "number", "golfer", "kg"),
+    ("arm_length_m", "number", "golfer", "m"),
+    ("club_length_m", "number", "golfer", "m"),
+    ("top_arm_angle_rad", "number", "golfer", "rad"),
+    ("top_wrist_cock_rad", "number", "golfer", "rad"),
+    ("duration_s", "number", "optimization", "s"),
+    ("hub_torque_nm", "number", "optimization", "N*m"),
+    ("wrist_torque_nm", "number", "optimization", "N*m"),
+    ("node_count", "number", "optimization", None),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("comparison", "application/json", "download", "Swing Objective Comparison"),
@@ -68,11 +44,17 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 def swing_objective_lab_contract() -> ToolContract:
     """Return the version-1 contract of the ``swing_objective_lab`` tile."""
+    schema = build_strict_input_schema(SwingObjectiveCompareRequest)
+    props = schema["properties"]
+    field_specs = tuple(
+        (name, control, group, unit, str(props[name]["description"]))
+        for name, control, group, unit in _FIELDS
+    )
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TITLE,
-        input_schema=build_strict_input_schema(SwingObjectiveCompareRequest),
-        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        input_schema=schema,
+        ui_hints=build_ui_hints(_GROUPS, field_specs),
         results=build_result_hints(_RESULTS),
     )

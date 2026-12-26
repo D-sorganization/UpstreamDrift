@@ -80,7 +80,11 @@ def test_every_select_hint_has_schema_options() -> None:
             branches = [b for b in raw["anyOf"] if b.get("type") != "null"]
             assert len(branches) == 1, f"{name} has ambiguous anyOf"
             raw = branches[0]
-        choice = raw["items"] if raw.get("type") == "array" and isinstance(raw.get("items"), dict) else raw
+        choice = (
+            raw["items"]
+            if raw.get("type") == "array" and isinstance(raw.get("items"), dict)
+            else raw
+        )
         options = choice.get("enum") or ([choice["const"]] if "const" in choice else [])
         assert options, f"input {name!r} is a select without options"
 
@@ -91,4 +95,3 @@ def test_ui_hint_help_matches_request_model_descriptions() -> None:
     model_props = SwingObjectiveCompareRequest.model_json_schema()["properties"]
     for name, hint in contract.ui_hints.fields.items():
         assert hint.help == model_props[name]["description"], name
-
