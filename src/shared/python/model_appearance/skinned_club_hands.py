@@ -52,6 +52,8 @@ from src.shared.python.model_appearance.hand_backends.skinned_settings import (
     SkinnedHumanSettings,
     default_settings,
     load_settings_mapping,
+    proximal_close_names,
+    set_proximal_close,
     settings_from_mapping,
 )
 from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
@@ -254,13 +256,14 @@ class TrailSeat:
     and the knuckles it abducts toward the little finger and holds in their
     sideways range, as ``side_close.knuckle_abduction_deg`` of the same.
 
-    Four more are ``None`` where the seat keeps what the hand settings have:
+    Five more are ``None`` where the seat keeps what the hand settings have:
     how far its trigger forefinger is held apart
     (``side_close.trigger_spread_deg``, zero closes it), what its thumb is laid
     to (one of ``THUMB_TARGETS``; ``knuckle`` closes the V on the forefinger),
     the half width of the blend from forearm to hand
-    (``wrist.trail.blend_half_width_m``, zero is no blend) and how far the
-    palms of its pair close (:class:`PalmClosing`)."""
+    (``wrist.trail.blend_half_width_m``, zero is no blend), how far the
+    palms of its pair close (:class:`PalmClosing`) and which trail fingers close
+    their first segment (``curl.proximal_close_fingers.trail``, empty is none)."""
 
     name: str
     club_cross_angle_deg: float
@@ -273,10 +276,12 @@ class TrailSeat:
     thumb_target: str | None = None
     wrist_blend_half_width_m: float | None = None
     palm_closing: PalmClosing | None = None
+    proximal_close_fingers: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         """Require finite seat angles, a cross angle under 90 degrees, a trigger
-        spread and wrist blend of zero or more and a known thumb target."""
+        spread and wrist blend of zero or more, a known thumb target and known
+        proximal-close fingers."""
         angles = (
             self.club_cross_angle_deg,
             self.wrist_extension_deg,
@@ -301,6 +306,11 @@ class TrailSeat:
             self.palm_closing, PalmClosing
         ):
             raise TypeError(f"trail seat {self.name!r}: palm_closing is a PalmClosing")
+        if self.proximal_close_fingers is not None:
+            proximal_close_names(
+                self.proximal_close_fingers,
+                f"trail seat {self.name!r}: proximal_close_fingers",
+            )
 
 
 #: What an entry of ``owner_trail_seats`` may set.
@@ -319,7 +329,8 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     is ``owner_trail_cross_angle_deg``, and ``wrist.trail``,
     ``placement.palm_centre_wrap_deg.trail``, ``metacarpal_arch.trail`` and
     ``side_close.knuckle_abduction_deg.trail`` of the hand settings; the
-    trigger spread, thumb target, wrist blend and palm closing are then ``None``.
+    trigger spread, thumb target, wrist blend, palm closing and proximal-close
+    fingers are then ``None``.
     Preconditions: ``name`` is a string in the table and its entry sets only
     fields of :class:`TrailSeat` (``TypeError`` / ``ValueError`` otherwise). Postcondition: finite angles, validated.
     """
@@ -341,6 +352,7 @@ def trail_seat(name: str | None = None) -> TrailSeat:
     usual_swings = hand["side_close"]["knuckle_abduction_deg"]["trail"]
     swings = seat.get("knuckle_abduction_deg", usual_swings)
     closing = seat.get("palm_closing")
+    close = seat.get("proximal_close_fingers")
     return TrailSeat(
         name=name,
         club_cross_angle_deg=float(cross),
@@ -360,6 +372,13 @@ def trail_seat(name: str | None = None) -> TrailSeat:
         thumb_target=seat.get("thumb_target"),
         wrist_blend_half_width_m=_optional_float(seat.get("wrist_blend_half_width_m")),
         palm_closing=None if closing is None else PalmClosing.from_mapping(closing),
+        proximal_close_fingers=(
+            None
+            if close is None
+            else proximal_close_names(
+                close, f"trail seat {name!r}: proximal_close_fingers"
+            )
+        ),
     )
 
 
@@ -370,8 +389,8 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     settings accept (``ValueError`` otherwise). Postcondition: the default
     settings themselves when the seat has what they have; else a copy that
     differs in the trail wrist's bend and blend, the trail palm's roll and the
-    trail hand's set metacarpal arch, abducted knuckles, trigger spread and
-    thumb target, and in the seat's palm closing, alone.
+    trail hand's set metacarpal arch, abducted knuckles, trigger spread, thumb
+    target and proximal-close fingers, and in the seat's palm closing, alone.
     """
     if not isinstance(seat, TrailSeat):
         raise TypeError("seat_settings needs a TrailSeat")
@@ -380,6 +399,8 @@ def seat_settings(seat: TrailSeat) -> SkinnedHumanSettings:
     raw = load_settings_mapping()
     if seat.palm_closing is not None:
         seat.palm_closing.applied_to(raw)
+    if seat.proximal_close_fingers is not None:
+        set_proximal_close(raw, "trail", seat.proximal_close_fingers)
     raw["side_close"]["knuckle_abduction_deg"]["trail"] = dict(
         seat.knuckle_abduction_deg
     )

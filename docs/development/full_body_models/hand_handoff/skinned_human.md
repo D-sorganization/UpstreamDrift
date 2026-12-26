@@ -219,6 +219,12 @@ trigger spread 15 or 22 degrees (8.04), `palm_fold` `blend_m` 8 mm (8.06),
 22 mm (8.03, lead skin travel 8.06 mm over the 8 mm limit),
 `squeeze.palm_depth_m` 2.5 mm (8.32) and `finger_depth_m` 2.8 mm (8.40).
 
+The non-default `covered_square` seat was fitted without proximal closing.
+With the new default its middle finger wrapped 22.4 degrees off square, past
+its 22 degree bound; the middle finger alone causes it. The seat therefore
+names its own empty `proximal_close_fingers` (`owner_trail_seats`, applied by
+`seat_settings`), which gives back 19.8 degrees. The bound is unchanged.
+
 ## Knuckle Sideways Range (#15278)
 
 Owner review 2026-11-19: the lead forefinger had a crooked kink; fingers bend
