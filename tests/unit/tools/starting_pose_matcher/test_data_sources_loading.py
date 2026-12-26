@@ -181,8 +181,9 @@ def test_body_loaders_reject_invalid_marker_set_types(
         load_body_target_c3d(DRIVER_C3D, AlignOptions(), marker_set=bad_value)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         load_body_target_json(
-            _write_body_json(tmp_path / "b.json"), marker_set=bad_value
-        )  # type: ignore[arg-type]
+            _write_body_json(tmp_path / "b.json"),
+            marker_set=bad_value,  # type: ignore[arg-type]
+        )
     with pytest.raises(TypeError):
         resolve_body_marker_set(bad_value)  # type: ignore[arg-type]
 
