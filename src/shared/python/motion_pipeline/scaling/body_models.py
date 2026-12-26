@@ -133,12 +133,16 @@ def _norm(obs: c.MarkerTrajectory) -> tuple[c.MarkerTrajectory | None, str | Non
     for f in obs.frames:
         mk: dict[str, c.Marker] = {}
         for k, m in f.markers.items():
+            if m.occluded:
+                continue
             vec = _pt(m)
             if not np.all(np.isfinite(vec)):
                 raise ValueError(f"Non-finite coordinate for {k!r}")
             v = rot @ (vec * scale)
             mk[k] = c.Marker(name=k, x=float(v[0]), y=float(v[1]), z=float(v[2]))
-        frames.append(c.MarkerFrame(timestamp=f.timestamp, markers=mk))
+        frames.append(
+            c.MarkerFrame(timestamp=f.timestamp, markers=mk, frame_index=f.frame_index)
+        )
     return c.MarkerTrajectory(id=obs.id, frames=frames, calibration=cal), None
 
 
@@ -185,7 +189,7 @@ def build_inferred_rig(
     if err is not None or norm is None:
         return _fail(err or "MISSING_CALIBRATION", schema_id)
     mf = norm.frames
-    names = set(mf[0].markers)
+    names = {name for f in mf for name in f.markers}
     hits = [m for m in BODY_MODEL_REGISTRY.values() if m.required_markers() <= names]
     if schema_id is not None:
         spec = BODY_MODEL_REGISTRY.get(schema_id)
@@ -201,7 +205,7 @@ def build_inferred_rig(
     lengths, scales, jnts, segs = {}, {}, {}, spec.segments
     for s_id, p_id, nom, pm, axes in segs:
         if p_id is None:
-            pts = [_pt(f.markers[pm]) for f in mf]
+            pts = [_pt(f.markers[pm]) for f in mf if pm in f.markers]
             off = [float(x) for x in np.median(pts, axis=0)]
         else:
             par = spec.marker_for(p_id)
@@ -286,6 +290,10 @@ def fit_marker_trajectory(
     norm, err = _norm(observations)
     if err is not None or norm is None:
         return TrajectoryFitResult("failed", error_code=err)
+    joints = rig_result.rig.joints
+    tracked = set(joints) | {j.semantic_label for j in joints.values()}
+    if any(tracked.isdisjoint(f.markers) for f in norm.frames):
+        return TrajectoryFitResult("failed", error_code="FRAME_WITHOUT_MARKERS")
     cfg = IKConfig(max_iterations=250, tolerance=1e-9)
     jtraj = GeometricIKSolver(cfg).solve(norm, rig_result.rig)
     max_e, rmse, _ = _fk_errors(rig_result.rig, jtraj, norm)

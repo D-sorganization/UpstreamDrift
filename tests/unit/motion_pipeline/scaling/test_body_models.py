@@ -188,3 +188,38 @@ def test_verify_rejects_forged_nonfinite_or_wrongtyped_claimed_metrics(
     ver = verify_inferred_rig_fit(b, forged, t)
     assert not ver.passed
     assert "forged_error_metrics_detected" in ver.reasons
+
+
+def _without(t: c.MarkerTrajectory, frame: int, *names: str) -> c.MarkerTrajectory:
+    frames = list(t.frames)
+    kept = {k: m for k, m in frames[frame].markers.items() if k not in names}
+    frames[frame] = frames[frame].model_copy(update={"markers": kept})
+    return t.model_copy(update={"frames": frames})
+
+
+@pytest.mark.parametrize("name", ["shoulder_root", "elbow_joint", "club_tip"])
+@pytest.mark.parametrize("frame", [0, 20])
+def test_one_missing_marker_does_not_stop_the_fit(name: str, frame: int) -> None:
+    """Loaders leave an occluded marker out of its frame."""
+    t = _without(_swing(), frame, name)
+    fit = fit_marker_trajectory(build_inferred_rig(t), t)
+    assert fit.status == "ok" and fit.max_marker_error <= 0.02
+
+
+def test_occluded_marker_and_frame_number() -> None:
+    t = _swing()
+    frames = [f.model_copy(update={"frame_index": i}) for i, f in enumerate(t.frames)]
+    hidden = c.Marker(name="elbow_joint", x=0.0, y=0.0, z=0.0, occluded=True)
+    markers = frames[20].markers | {"elbow_joint": hidden}
+    frames[20] = frames[20].model_copy(update={"markers": markers})
+    t = t.model_copy(update={"frames": frames})
+    fit = fit_marker_trajectory(build_inferred_rig(t), t)
+    assert fit.status == "ok" and fit.joint_trajectory is not None
+    numbers = [f.frame_index for f in fit.joint_trajectory.frames]
+    assert numbers == list(range(len(frames)))
+
+
+def test_frame_without_markers_is_refused() -> None:
+    t = _without(_swing(), 20, "shoulder_root", "elbow_joint", "club_tip")
+    fit = fit_marker_trajectory(build_inferred_rig(t), t)
+    assert fit.error_code == "FRAME_WITHOUT_MARKERS"
