@@ -6,6 +6,8 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -18,6 +20,7 @@ from src.shared.python.tool_contract import (
     validate_against_manifest,
     validate_inputs,
 )
+from src.tools.matched_swing_browser.model import MatchedSwingBrowserModel
 
 pytestmark = pytest.mark.unit
 
@@ -78,27 +81,60 @@ def test_matched_swing_browser_contract_matches_manifest_and_schema() -> None:
     )
 
 
+def _dummy_row(acceptance: dict[str, object]) -> SimpleNamespace:
+    return SimpleNamespace(acceptance=acceptance)
+
+
+def test_matched_swing_browser_verdict_enum_matches_extract_verdict_string() -> None:
+    """Every enum value matches ``MatchedSwingBrowserModel.extract_verdict_string``."""
+    mod = _load_contract_module()
+    expected = set(get_args(mod.AcceptanceVerdict))
+    observed = {
+        MatchedSwingBrowserModel.extract_verdict_string(_dummy_row({})),
+        MatchedSwingBrowserModel.extract_verdict_string(
+            _dummy_row({"is_physically_accepted": True})
+        ),
+        MatchedSwingBrowserModel.extract_verdict_string(
+            _dummy_row({"is_physically_accepted": False})
+        ),
+        MatchedSwingBrowserModel.extract_verdict_string(
+            _dummy_row({"status": "diagnostic"})
+        ),
+        MatchedSwingBrowserModel.extract_verdict_string(
+            _dummy_row({"status": "unverified"})
+        ),
+    }
+    assert observed == expected
+    assert "PASSED" in expected
+    assert "ACCEPTED" not in expected
+
+
 def test_matched_swing_browser_contract_defaults_and_validation() -> None:
-    """Defaults validate cleanly and invalid options or unknown fields fail closed."""
+    """Defaults validate cleanly and removed/invalid fields fail closed."""
     mod = _load_contract_module()
     contract = mod.matched_swing_browser_contract()
 
     resolved = validate_inputs(contract, {})
-    assert resolved["engine"] is None
-    assert resolved["capture"] is None
-    assert resolved["lane"] is None
-    assert resolved["verdict"] is None
-    assert resolved["drive_mode"] is None
-    assert resolved["profile"] is None
-    assert resolved["text"] is None
-    assert resolved["ledger_path"] is None
-    assert resolved["max_rows"] == 200
+    assert set(resolved) == {
+        "engine",
+        "capture",
+        "lane",
+        "verdict",
+        "drive_mode",
+        "profile",
+        "text",
+    }
+    assert all(value is None for value in resolved.values())
     assert set(resolved) == set(ordered_fields(contract))
 
+    for verdict in get_args(mod.AcceptanceVerdict):
+        assert validate_inputs(contract, {"verdict": verdict})["verdict"] == verdict
+
     for bad_input, match in (
+        ({"verdict": "ACCEPTED"}, "verdict"),
         ({"verdict": "maybe"}, "verdict"),
-        ({"max_rows": 0}, "max_rows"),
-        ({"max_rows": 10001}, "max_rows"),
+        ({"max_rows": 200}, "max_rows"),
+        ({"ledger_path": "../../../../etc/passwd"}, "ledger_path"),
         ({"surprise_field": True}, "surprise_field"),
     ):
         with pytest.raises(InvalidToolInputsError, match=match):
