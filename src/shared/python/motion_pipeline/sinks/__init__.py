@@ -6,10 +6,12 @@ from .base import (
     SinkWriteResult,
     UnsupportedSinkFormatError,
 )
+from .bvh_sink import BVHSinkAdapter
 from .registry import get_sink, list_sinks, register_sink, write_any
 from .trc_sink import TRCSinkAdapter
 
 __all__ = [
+    "BVHSinkAdapter",
     "LossyConversionError",
     "MocapSinkAdapter",
     "SinkWriteResult",
