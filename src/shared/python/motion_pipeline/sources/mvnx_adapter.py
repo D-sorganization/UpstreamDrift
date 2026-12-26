@@ -13,7 +13,6 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
-from xml.etree.ElementTree import Element
 
 import defusedxml.ElementTree as ET
 from defusedxml.common import DefusedXmlException
@@ -53,7 +52,7 @@ def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
-def _find_child(elem: Element, local: str) -> Element | None:
+def _find_child(elem: Any, local: str) -> Any | None:
     """Return the first direct child of *elem* matching *local* tag name."""
     for child in elem:
         if _local_name(child.tag) == local:
@@ -81,41 +80,32 @@ def _parse_float_vector(text: str | None, label: str, path: Path) -> list[float]
     return values
 
 
-def _parse_timestamp_s(
-    frame_el: Element, frame_num: int, fps: float, path: Path
-) -> float:
+def _parse_ms_attr(raw: str, attr_name: str, frame_num: int, path: Path) -> float:
+    """Parse a non-negative finite millisecond attribute into seconds."""
+    try:
+        value_ms = float(raw)
+    except ValueError as exc:
+        raise AdapterContractError(
+            f"Malformed MVNX frame {attr_name}={raw!r} at frame {frame_num} in {path}."
+        ) from exc
+    if not math.isfinite(value_ms) or value_ms < 0.0:
+        raise AdapterContractError(
+            f"Invalid MVNX frame {attr_name}={raw!r} at frame {frame_num} in {path}."
+        )
+    return value_ms / 1000.0
+
+
+def _parse_timestamp_s(frame_el: Any, frame_num: int, fps: float, path: Path) -> float:
     """Extract frame timestamp in seconds (preferring ``ms``, then ``time``)."""
-    raw_ms = frame_el.attrib.get("ms")
-    if raw_ms is not None and raw_ms.strip():
-        try:
-            ts_ms = float(raw_ms)
-        except ValueError as exc:
-            raise AdapterContractError(
-                f"Malformed MVNX frame ms={raw_ms!r} at frame {frame_num} in {path}."
-            ) from exc
-        if not math.isfinite(ts_ms) or ts_ms < 0.0:
-            raise AdapterContractError(
-                f"Invalid MVNX frame ms={raw_ms!r} at frame {frame_num} in {path}."
-            )
-        return ts_ms / 1000.0
-    raw_time = frame_el.attrib.get("time")
-    if raw_time is not None and raw_time.strip():
-        try:
-            ts_val = float(raw_time)
-        except ValueError as exc:
-            raise AdapterContractError(
-                f"Malformed MVNX frame time={raw_time!r} at frame {frame_num} in {path}."
-            ) from exc
-        if not math.isfinite(ts_val) or ts_val < 0.0:
-            raise AdapterContractError(
-                f"Invalid MVNX frame time={raw_time!r} at frame {frame_num} in {path}."
-            )
-        return ts_val / 1000.0
+    for attr_name in ("ms", "time"):
+        raw = frame_el.attrib.get(attr_name)
+        if raw is not None and raw.strip():
+            return _parse_ms_attr(raw, attr_name, frame_num, path)
     return frame_num / fps
 
 
 def _validate_orientations(
-    orient_el: Element, n_segments: int, frame_num: int, path: Path
+    orient_el: Any, n_segments: int, frame_num: int, path: Path
 ) -> None:
     """Verify orientation quaternion length and unit norm."""
     quats = _parse_float_vector(orient_el.text, "orientation", path)
@@ -136,32 +126,8 @@ def _validate_orientations(
             )
 
 
-def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
-    """Parse and strictly validate an Xsens ``.mvnx`` document."""
-    try:
-        raw = path.read_text(encoding="utf-8")
-        root = ET.fromstring(raw)
-    except (OSError, UnicodeDecodeError, DefusedXmlException, ET.ParseError) as exc:
-        raise AdapterContractError(f"Failed to parse MVNX XML {path}: {exc}") from exc
-
-    if _local_name(root.tag) != "mvnx":
-        raise AdapterContractError(
-            f"Expected <mvnx> root element in {path}; got <{_local_name(root.tag)}>."
-        )
-
-    subject = _find_child(root, "subject")
-    if subject is None:
-        raise AdapterContractError(f"MVNX {path} missing required <subject> element.")
-
-    raw_fps = subject.attrib.get("frameRate", "")
-    fps = resolve_fps(
-        raw_fps,
-        format_name="MVNX",
-        path=path,
-        logger=logger,
-        allow_default=False,
-    )
-
+def _parse_segments(subject: Any, path: Path) -> tuple[str, ...]:
+    """Parse and validate unique non-empty ``<segment label=...>`` names."""
     segments_el = _find_child(subject, "segments")
     if segments_el is None:
         raise AdapterContractError(f"MVNX {path} missing required <segments> element.")
@@ -169,7 +135,7 @@ def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
     for seg_el in segments_el:
         if _local_name(seg_el.tag) != "segment":
             continue
-        label = seg_el.attrib.get("label", "").strip()
+        label = str(seg_el.attrib.get("label", "")).strip()
         if not label:
             raise AdapterContractError(f"MVNX {path} has a <segment> with empty label.")
         labels.append(label)
@@ -177,11 +143,16 @@ def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
         raise AdapterContractError(f"MVNX {path} declares no <segment> elements.")
     if len(set(labels)) != len(labels):
         raise AdapterContractError(f"MVNX {path} contains duplicate segment labels.")
+    return tuple(labels)
 
-    frames_el = _find_child(subject, "frames")
-    if frames_el is None:
-        raise AdapterContractError(f"MVNX {path} missing required <frames> element.")
 
+def _parse_normal_frames(
+    frames_el: Any,
+    labels: tuple[str, ...],
+    fps: float,
+    path: Path,
+) -> tuple[tuple[MarkerFrame, ...], bool]:
+    """Parse all ``type='normal'`` frames into validated :class:`MarkerFrame` items."""
     n_segments = len(labels)
     expected_pos = n_segments * 3
     parsed_frames: list[MarkerFrame] = []
@@ -191,11 +162,10 @@ def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
     for frame_el in frames_el:
         if _local_name(frame_el.tag) != "frame":
             continue
-        frame_type = frame_el.attrib.get("type", "normal").strip().lower()
-        if frame_type != "normal":
+        if str(frame_el.attrib.get("type", "normal")).strip().lower() != "normal":
             continue
 
-        raw_idx = frame_el.attrib.get("index", str(len(parsed_frames)))
+        raw_idx = str(frame_el.attrib.get("index", len(parsed_frames)))
         try:
             frame_idx = int(raw_idx)
         except ValueError as exc:
@@ -244,12 +214,42 @@ def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
 
     if not parsed_frames:
         raise AdapterContractError(f"MVNX {path} contains no type='normal' frames.")
+    return tuple(parsed_frames), has_orientations
 
+
+def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
+    """Parse and strictly validate an Xsens ``.mvnx`` document."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+        root = ET.fromstring(raw)
+    except (OSError, UnicodeDecodeError, DefusedXmlException, ET.ParseError) as exc:
+        raise AdapterContractError(f"Failed to parse MVNX XML {path}: {exc}") from exc
+
+    if _local_name(root.tag) != "mvnx":
+        raise AdapterContractError(
+            f"Expected <mvnx> root element in {path}; got <{_local_name(root.tag)}>."
+        )
+    subject = _find_child(root, "subject")
+    if subject is None:
+        raise AdapterContractError(f"MVNX {path} missing required <subject> element.")
+
+    fps = resolve_fps(
+        subject.attrib.get("frameRate", ""),
+        format_name="MVNX",
+        path=path,
+        logger=logger,
+        allow_default=False,
+    )
+    labels = _parse_segments(subject, path)
+    frames_el = _find_child(subject, "frames")
+    if frames_el is None:
+        raise AdapterContractError(f"MVNX {path} missing required <frames> element.")
+    frames, has_orientations = _parse_normal_frames(frames_el, labels, fps, path)
     return _ParsedMVNX(
         version=root.attrib.get("version"),
         fps=fps,
-        segment_labels=tuple(labels),
-        frames=tuple(parsed_frames),
+        segment_labels=labels,
+        frames=frames,
         has_orientations=has_orientations,
     )
 
