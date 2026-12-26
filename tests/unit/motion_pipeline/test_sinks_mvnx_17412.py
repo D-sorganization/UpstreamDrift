@@ -30,6 +30,7 @@ def _sample_trajectory(
     with_calibration: bool = False,
     with_residual: bool = False,
     labels: tuple[str, str] = ("Pelvis", "RightHand"),
+    subject_id: str | None = None,
 ) -> MarkerTrajectory:
     cal = Calibration(id="cal0", source_fps=100.0) if with_calibration else None
     frames = [
@@ -40,7 +41,7 @@ def _sample_trajectory(
                 labels[0]: Marker(
                     name=labels[0],
                     x=-0.123456789 + i * 0.01,
-                    y=0.234567891,
+                    y=0.1 + 0.2,
                     z=0.987654321,
                     residual=0.002 if with_residual and i == 1 else None,
                     occluded=False,
@@ -57,7 +58,9 @@ def _sample_trajectory(
         )
         for i in range(3)
     ]
-    return MarkerTrajectory(id="mvnx_test", frames=frames, calibration=cal)
+    return MarkerTrajectory(
+        id="mvnx_test", frames=frames, calibration=cal, subject_id=subject_id
+    )
 
 
 class _DuckSixDOF:
@@ -110,6 +113,7 @@ def test_mvnx_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
     cases = [
         (_sample_trajectory(with_calibration=True), ("calibration",)),
         (_sample_trajectory(with_residual=True), ("residual",)),
+        (_sample_trajectory(subject_id="S1"), ("subject_id",)),
         (_DuckSixDOF(_sample_trajectory()), ("projected_to_markers",)),
     ]
     for idx, (payload, expected_drops) in enumerate(cases):
@@ -205,3 +209,18 @@ def test_mvnx_sink_rejects_forbidden_xml_chars_and_surrogates_preserving_dest(
     with pytest.raises(ValueError, match="XML 1.0"):
         write_any(subj_traj, subj_dst)
     assert subj_dst.read_text(encoding="utf-8") == "SENTINEL"
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [("Hand\n", "RightHand"), ("\tHand", "RightHand"), ("Hand ", "RightHand")],
+)
+def test_mvnx_sink_rejects_leading_or_trailing_whitespace_labels(
+    tmp_path: Path, labels: tuple[str, str]
+) -> None:
+    dst = tmp_path / "edge_ws.mvnx"
+    dst.write_text("SENTINEL", encoding="utf-8")
+    traj = _sample_trajectory(labels=labels)
+    with pytest.raises(ValueError, match="whitespace"):
+        write_any(traj, dst)
+    assert dst.read_text(encoding="utf-8") == "SENTINEL"
