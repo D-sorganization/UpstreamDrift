@@ -1,3 +1,4 @@
-### Added
-
-- Added headless versioned tool contract for `shot_tracer` (`src/api/routes/ball_flight_tool_contract.py`), derived directly from `BallFlightSimulationRequest` with `FlightModelType` enum options and model-sourced field descriptions (Refs #17252).
+---
+issue: 17252
+summary: "Add headless versioned tool contract for shot_tracer derived from BallFlightSimulationRequest"
+---
