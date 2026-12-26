@@ -103,11 +103,10 @@ def test_perturbation_run_matches_cross_engine_route_for_same_seed() -> None:
         100.0,
         None,
     )
-    assert settled["results"] == {
-        "run_id": s["run_id"],
-        "input_digest": digest,
-        "data": {"study": expected},
-    }
+    # The tool page looks each declared kind up in ``results`` (ToolPage.tsx).
+    assert (settled["run_id"], settled["input_digest"]) == (s["run_id"], digest)
+    assert list(settled["results"]) == [kind.kind for kind in contract.results]
+    assert settled["results"] == {"study": expected}
     assert tm.exists(s["run_id"])
 
 
@@ -132,6 +131,10 @@ def test_invalid_inputs_422_without_task() -> None:
     )
     bad_dt = client.post(_RUNS, json={"inputs": _INPUTS | {"t_end": 0.1, "dt": 0.2}})
     assert bad_dt.status_code == 422 and tm.active_count() == 0
+    # "" is the validate route's name for the inputs as a whole.
+    assert bad_dt.json()["detail"]["errors"] == [
+        {"field": "", "message": "dt (0.2) must be strictly less than t_end (0.1)"}
+    ]
 
 
 def test_saturated_task_manager_returns_429() -> None:

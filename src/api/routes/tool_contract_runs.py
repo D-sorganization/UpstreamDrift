@@ -37,16 +37,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _RUN_POOL = BunkerJobPool(MAX_TOOL_CONTRACT_RUNS)
 
 
-class ToolRunResult(BaseModel):
-    """Completed run output bound to its run id and input digest."""
-
-    run_id: str
-    input_digest: str
-    data: dict[str, JsonValue]
-
-
 class ToolRunStatus(BaseModel):
-    """Public lifecycle snapshot for one contracted tool run."""
+    """One run; ``results`` maps each kind its contract declares to its value."""
 
     run_id: str
     tool_id: str
@@ -54,7 +46,7 @@ class ToolRunStatus(BaseModel):
     progress_percent: float = Field(ge=0.0, le=100.0)
     input_digest: str
     error: str | None = None
-    results: ToolRunResult | None = None
+    results: dict[str, JsonValue] | None = None
 
 
 def _parse_perturbation(inputs: Mapping[str, JsonValue]) -> CrossEngineStudyRequest:
@@ -128,7 +120,7 @@ def _read_status(tm: TaskManager, tool_id: str, run_id: str) -> dict[str, Any]:
             or stored.get("input_digest") != digest
         ):
             raise RuntimeError(f"Stored result for run {run_id!r} failed binding check")
-        results = dict(stored)
+        results = dict(stored["data"])
     return {
         "run_id": run_id,
         "tool_id": tool_id,
@@ -138,6 +130,20 @@ def _read_status(tm: TaskManager, tool_id: str, run_id: str) -> dict[str, Any]:
         "error": task.get("error") if run_status == TaskStatus.FAILED.value else None,
         "results": results,
     }
+
+
+def _preflight_errors(
+    contract: ToolContract, exc: ValidationError
+) -> list[dict[str, Any]]:
+    """Name the contract's own input, or ``""`` for the inputs as a whole."""
+    names = contract.input_schema["properties"]
+    return [
+        {
+            "field": next((p for p in reversed(e["loc"]) if p in names), ""),
+            "message": e["msg"].removeprefix("Value error, "),
+        }
+        for e in exc.errors()
+    ]
 
 
 def _validate_run_inputs(
@@ -158,16 +164,9 @@ def _validate_run_inputs(
         try:
             preflight(validated)
         except ValidationError as exc:
-            errs = [
-                {
-                    "field": ".".join(str(p) for p in e.get("loc", ())) or "$",
-                    "message": e.get("msg", "invalid input"),
-                }
-                for e in exc.errors()
-            ]
-            raise _invalid_422(errs) from exc
+            raise _invalid_422(_preflight_errors(contract, exc)) from exc
         except ValueError as exc:
-            raise _invalid_422([{"field": "$", "message": str(exc)}]) from exc
+            raise _invalid_422([{"field": "", "message": str(exc)}]) from exc
     return validated
 
 
