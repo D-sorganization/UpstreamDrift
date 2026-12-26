@@ -150,7 +150,9 @@ def test_motion_matching_contract_defaults_and_match_request_parity() -> None:
             validate_inputs(contract, bad_input)
 
 
-def test_motion_matching_inputs_enforce_strict_types_finiteness_and_cross_rules() -> None:
+def test_motion_matching_inputs_enforce_strict_types_finiteness_and_cross_rules() -> (
+    None
+):
     """Direct model instantiation enforces extra=forbid, finiteness, enums, and cross rules."""
     mod = _load_contract_module()
     Inputs = mod.MotionMatchingToolInputs
