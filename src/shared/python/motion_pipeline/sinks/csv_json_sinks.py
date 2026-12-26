@@ -102,7 +102,7 @@ def _csv_marker_names(traj: MarkerTrajectory) -> list[str]:
     names = sorted({name for frame in traj.frames for name in frame.markers})
     for name in names:
         # CSVAdapter splits the raw header line, so quoting cannot protect these.
-        if len(name.splitlines()) != 1 or any(char in name for char in ',;"'):
+        if len(name.splitlines()) != 1 or any(char in name for char in ',;"\r\n'):
             raise ValueError(
                 f"CSV marker name {name!r} must be one non-empty line "
                 "without commas, semicolons or double quotes"
