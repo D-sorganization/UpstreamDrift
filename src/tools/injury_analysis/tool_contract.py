@@ -3,13 +3,15 @@
 Defines ``injury_analysis_contract()`` without importing PyQt6 or OpenCV at
 module import time. Evaluations delegate directly to
 :class:`src.shared.python.injury.injury_risk.InjuryRiskScorer`.
+Every input reaches the scorer. Without joint-stress results it scores only the
+low back, so there is no choice of body region.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,47 +30,29 @@ from src.shared.python.tool_contract import (
 TOOL_ID = "injury_analysis"
 TOOL_TITLE = "Injury Risk Analysis"
 
-InjuryRegionName = Literal["low_back", "hip", "shoulder", "elbow", "wrist", "knee"]
-Handedness = Literal["right", "left"]
-RiskProfile = Literal["screening", "detailed"]
-
-
-def _default_focus_regions() -> list[InjuryRegionName]:
-    return ["low_back", "elbow", "shoulder"]
-
 
 class InjuryAnalysisToolInputs(BaseModel):
     """Flat, JSON-Schema-ready inputs for ``InjuryRiskScorer.score``."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    focus_regions: list[InjuryRegionName] = Field(
-        default_factory=_default_focus_regions,
-        min_length=1,
-    )
-    handedness: Handedness = "right"
-    risk_profile: RiskProfile = "screening"
     peak_compression_bw: float = Field(default=3.5, ge=0.0, le=20.0)
     peak_lateral_shear_bw: float = Field(default=0.4, ge=0.0, le=5.0)
     x_factor_stretch_deg: float = Field(default=42.0, ge=0.0, le=100.0)
     sequence_timing_error: float = Field(default=0.04, ge=0.0, le=2.0)
-    tempo_ratio: float = Field(default=3.0, gt=0.0, le=10.0)
+    tempo_ratio: float = Field(default=3.0, ge=0.1, le=10.0)
     early_extension_cm: float = Field(default=3.0, ge=0.0, le=40.0)
     acwr: float = Field(default=1.0, ge=0.0, le=5.0)
     weekly_swings: int = Field(default=350, ge=0, le=5000, strict=True)
 
 
 _GROUPS: tuple[tuple[str, str], ...] = (
-    ("scope", "Assessment Scope"),
     ("spinal", "Spinal Loading"),
     ("technique", "Swing Mechanics"),
     ("workload", "Training Load"),
 )
 
 _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
-    ("focus_regions", "select", "scope", None, "Body regions highlighted in report."),
-    ("handedness", "select", "scope", None, "Golfer handedness."),
-    ("risk_profile", "select", "scope", None, "Screening or detailed risk report."),
     (
         "peak_compression_bw",
         "number",

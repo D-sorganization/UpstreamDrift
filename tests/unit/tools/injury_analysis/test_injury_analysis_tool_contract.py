@@ -14,7 +14,6 @@ import pytest
 
 from src.shared.python.injury.injury_risk import (
     InjuryRiskReport,
-    InjuryType,
     RiskLevel,
 )
 from src.shared.python.tool_contract import (
@@ -84,12 +83,12 @@ def test_injury_analysis_contract_matches_manifest_registry_and_schema() -> None
     jsonschema.validate(contract.model_dump(mode="json"), envelope_schema)
 
     props = contract.input_schema["properties"]
-    assert contract.ui_hints.fields["focus_regions"].control == "select"
-    assert props["focus_regions"]["type"] == "array"
-    assert set(props["focus_regions"]["items"]["enum"]) == {t.value for t in InjuryType}
+    # The page shows ``minimum`` and preselects ``default``; both must be stated.
+    for name, prop in props.items():
+        assert {"default", "minimum", "maximum"} <= set(prop), name
 
 
-def test_injury_analysis_defaults_and_all_enums_round_trip_scorer() -> None:
+def test_injury_analysis_defaults_run_and_every_input_reaches_the_scorer() -> None:
     from src.tools.injury_analysis.tool_contract import (
         evaluate_injury_risk,
         injury_analysis_contract,
@@ -102,26 +101,16 @@ def test_injury_analysis_defaults_and_all_enums_round_trip_scorer() -> None:
     assert math.isfinite(report.overall_risk_score)
     assert isinstance(report.overall_risk_level, RiskLevel)
 
-    props = contract.input_schema["properties"]
-    for region in props["focus_regions"]["items"]["enum"]:
-        payload = {**defaults, "focus_regions": [region]}
-        r = evaluate_injury_risk(validate_inputs(contract, payload))
-        assert math.isfinite(r.overall_risk_score)
-
-    for key in ("handedness", "risk_profile"):
-        for val in props[key]["enum"]:
-            payload = {**defaults, key: val}
-            r = evaluate_injury_risk(validate_inputs(contract, payload))
-            assert isinstance(r.overall_risk_level, RiskLevel)
+    for name, prop in contract.input_schema["properties"].items():
+        changed = validate_inputs(contract, {name: prop["maximum"]})
+        assert evaluate_injury_risk(changed) != report, name
 
 
 @pytest.mark.parametrize(
     "override",
     [
-        {"focus_regions": []},
-        {"focus_regions": ["not_a_region"]},
-        {"handedness": "ambidextrous"},
-        {"risk_profile": "invalid_profile"},
+        {"focus_regions": ["low_back"]},
+        {"tempo_ratio": 0.0},
         {"peak_compression_bw": -1.0},
         {"peak_lateral_shear_bw": float("nan")},
         {"x_factor_stretch_deg": float("inf")},
