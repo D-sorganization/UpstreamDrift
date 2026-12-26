@@ -12,6 +12,16 @@ from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
 
 
+def _has_populated_residual(traj: MarkerTrajectory) -> bool:
+    """Return True if any marker across *traj* carries a non-None residual."""
+    for frame in traj.frames:
+        markers = frame.markers
+        for marker in markers.values():
+            if marker.residual is not None:
+                return True
+    return False
+
+
 def _extract_marker_trajectory(payload: Any) -> tuple[MarkerTrajectory, list[str]]:
     """Extract a ``MarkerTrajectory`` and record fields dropped by QTM TSV."""
     dropped: list[str] = []
@@ -34,6 +44,8 @@ def _extract_marker_trajectory(payload: Any) -> tuple[MarkerTrajectory, list[str
 
     if traj.calibration is not None:
         dropped.append("calibration")
+    if _has_populated_residual(traj):
+        dropped.append("residual")
     return traj, dropped
 
 
