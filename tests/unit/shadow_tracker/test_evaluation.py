@@ -14,6 +14,7 @@ from src.shared.python.shadow_tracker.contracts import (
 )
 from src.shared.python.shadow_tracker.evaluation import (
     AblationResult,
+    AblationType,
     AmbiguityReport,
     CoverageMetric,
     GateProfile,
@@ -281,7 +282,7 @@ def test_parameter_ablations_camera_timing_mass_contact() -> None:
     """ST-09 Acceptance: Camera, timing, mass, and contact ablations."""
     nominal = _dummy_candidate(candidate_id="nominal")
 
-    perturbed = {
+    perturbed: dict[AblationType, CandidateResult] = {
         "camera": _dummy_candidate(
             candidate_id="ablate-camera", trajectory=((0.0, 0.01, 0.0),)
         ),

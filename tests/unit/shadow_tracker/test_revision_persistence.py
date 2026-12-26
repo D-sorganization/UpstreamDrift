@@ -107,7 +107,8 @@ def test_collision_and_namespace_are_independent(
 ) -> None:
     provider = ManualMaskProvider()
     provider.register_mask(mask)
-    other = replace(mask, frame=replace(mask.frame, **{field: "other"}))
+    change: dict[str, Any] = {field: "other"}
+    other = replace(mask, frame=replace(mask.frame, **change))
     before = snapshot(provider, tmp_path / "before.json")
     with pytest.raises(ValueError):
         provider.register_mask(other)

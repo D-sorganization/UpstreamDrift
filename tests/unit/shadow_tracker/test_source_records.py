@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -100,8 +101,10 @@ def test_source_asset_immutability() -> None:
 
 
 def test_source_asset_keyword_only() -> None:
+    # Exercise runtime rejection of the deliberately invalid positional call.
+    construct: Callable[..., SourceAsset] = SourceAsset
     with pytest.raises(TypeError):
-        SourceAsset(  # type: ignore[call-arg]
+        construct(
             "shadow-tracker/source/1.0.0",
             "asset-1",
             "https://example.com/v.mp4",
