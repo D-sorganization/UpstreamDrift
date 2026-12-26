@@ -148,7 +148,12 @@ def encode_h264_mp4(
     fps: int = 30,
     crf: int = 18,
 ) -> Path:
-    """Encode RGB24 frames into an H.264 yuv420p faststart MP4 via ffmpeg."""
+    """Encode RGB24 frames into an H.264 yuv420p faststart MP4 via ffmpeg.
+
+    The watchdog covers the encoder's entire lifetime, including time spent
+    waiting for the caller to render frames. It can stop ffmpeg, but cannot
+    interrupt the caller's frame iterator. On failure the old clip is kept.
+    """
     if (ff := find_ffmpeg()) is None:
         raise RuntimeError("ffmpeg executable not found on PATH or via imageio-ffmpeg")
     target = Path(out_path)

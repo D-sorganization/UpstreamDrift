@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import defusedxml.ElementTree as DET
@@ -61,6 +63,12 @@ def test_compute_stage_cameras_five_views() -> None:
     m, d = mujoco.MjModel.from_xml_string(xml), None
     d = mujoco.MjData(m)
     cams = stage.compute_stage_cameras(m, d, d.qpos.copy(), (0.55, 0, 0.063))
+    # MuJoCo azimuth points from the camera toward the subject. Here
+    # the ball is on +x and the target on +y.
+    face = math.radians(cams["face_on"]["azimuth"])
+    dtl = math.radians(cams["dtl"]["azimuth"])
+    assert math.cos(face) < -0.99
+    assert math.sin(dtl) > 0.95
     assert set(cams) == {"face_on", "dtl", "head_threequarter", "head_profile", "attire_closeup"}  # fmt: skip
     assert cams["head_threequarter"]["distance"] < cams["attire_closeup"]["distance"] < cams["face_on"]["distance"]  # fmt: skip
 
@@ -70,12 +78,37 @@ def test_compose_dual_angle_and_qc_sheets() -> None:
     hud: dict[str, object] = {"display_name": "Ben Hogan", "era": "1953", "club": "Persimmon", "tier": "TIER 1", "phase": 4, "phase_label": "P4 TOP", "time_s": 0.742, "tempo_ratio": 3.0, "x_factor_deg": 48.2, "chs_mph": 108.5, "chs_ms": 48.5, "lead_heel_lift_mm": 12.4, "stance_ratio": 1.08, "grip_gap_mm": 1.8}  # fmt: skip
     frame = comp.compose_dual_angle_frame(face, dtl, hud)
     assert frame.shape == (1080, 1920, 3) and frame.dtype == np.uint8 and float(frame[:52].std()) > 5.0 and float(frame[1012:].std()) > 5.0  # fmt: skip
+    # Compare an unobscured interior region below the two angle labels.
+    y, x = comp.HEADER_H + 100, comp.VIEW_W
+    np.testing.assert_array_equal(frame[y : y + 100, 100:200], face[100:200, 100:200])
+    np.testing.assert_array_equal(
+        frame[y : y + 100, x + 100 : x + 200], dtl[100:200, 100:200]
+    )
     phases = ("Address", "Top", "Early Downswing", "Impact", "Follow-Through")
     sheet = comp.build_keyframe_qc_sheet([(p, f"t={i * 0.2:.2f}s", face, dtl) for i, p in enumerate(phases)], "QC")  # fmt: skip
     assert sheet.shape[1:] == (960, 3) and comp.check_render_qc(sheet, expected_grip_mm=1.8)["passed"]  # fmt: skip
     assert not comp.check_render_qc(np.zeros((100, 100, 3), np.uint8), expected_grip_mm=8.0)["passed"]  # fmt: skip
     cu = comp.build_closeup_qc_sheet(face, dtl, face, "Close-Up QC")
     assert cu.shape[1:] == (1536, 3) and float(cu.std()) > 10.0
+
+
+def test_render_qc_reports_each_failure_independently() -> None:
+    def only_reason(image: np.ndarray, grip: float) -> str:
+        result = comp.check_render_qc(image, expected_grip_mm=grip)
+        assert not result["passed"]
+        (reason,) = result["reasons"]
+        return str(reason)
+
+    assert "grip gap" in only_reason(_view(1, 100), 8.0)
+    assert "resolution" in only_reason(_view(1, 32), 1.0)
+    # A dim patch covering 2% has enough percentile spread but little variance.
+    dim = np.zeros((100, 100, 3), dtype=np.uint8)
+    dim[:2] = 12
+    assert "blank image" in only_reason(dim, 1.0)
+    # A few bright pixels increase variance without lifting the 99th percentile.
+    sparse = np.zeros_like(dim)
+    sparse[0, :50] = 255
+    assert "low dynamic range" in only_reason(sparse, 1.0)
 
 
 def _probe_video_stream(path: Path) -> tuple[str, int, int]:
@@ -153,8 +186,11 @@ def test_encoder_timeout_during_wait_or_write(monkeypatch, tmp_path, read_input)
     monkeypatch.setattr(comp, "_ENCODE_TIMEOUT_S", 0.5)
     out = tmp_path / "out.mp4"
     out.write_bytes(b"good")
+    started = time.monotonic()
     with pytest.raises(TimeoutError, match="ffmpeg"):
         comp.encode_h264_mp4([_view(2, 1024)], out, width=1024, height=1024)
+    # Allow CI scheduling noise but never wait for the stub's 15 s sleep.
+    assert time.monotonic() - started < 5.0
     assert children[0].returncode is not None
     assert out.read_bytes() == b"good"
     assert list(tmp_path.iterdir()) == [out]
@@ -175,6 +211,29 @@ sys.exit('codec missing')
     with pytest.raises(RuntimeError, match="codec missing"):
         comp.encode_h264_mp4([_view(1, 1024)], out, width=1024, height=1024)
     assert out.read_bytes() == b"good"
+
+
+def test_encoder_rejects_nonzero_exit_after_consuming_every_frame(
+    monkeypatch, tmp_path
+):
+    """No broken pipe or empty input can mask a missing exit-code check."""
+    _fake_encoder(
+        monkeypatch,
+        """
+import sys
+from pathlib import Path
+data = sys.stdin.buffer.read()
+assert len(data) == 64 * 64 * 3
+Path(sys.argv[1]).write_bytes(b'partial')
+sys.exit(1)
+""",
+    )
+    out = tmp_path / "clip.mp4"
+    out.write_bytes(b"good")
+    with pytest.raises(RuntimeError, match="frames=1, rc=1"):
+        comp.encode_h264_mp4([_view(1, 64)], out, width=64, height=64)
+    assert out.read_bytes() == b"good"
+    assert list(tmp_path.iterdir()) == [out]
 
 
 @pytest.mark.parametrize("failure", [ValueError, KeyboardInterrupt])
