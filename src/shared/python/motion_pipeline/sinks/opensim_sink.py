@@ -49,10 +49,11 @@ def _column_names(traj: JointTrajectory) -> list[str]:
     """Validate and return ordered whitespace-free joint column names."""
     if not traj.frames:
         raise ValueError("Cannot write an empty JointTrajectory to STO/MOT")
-    if not traj.skeleton.joints:
+    joints = traj.skeleton.joints
+    if not joints:
         raise ValueError("SkeletonRig has no joints for STO/MOT column headers")
     names: list[str] = []
-    for joint in traj.skeleton.joints.values():
+    for joint in joints.values():
         if len(joint.axes) <= 1:
             names.append(joint.name)
         else:
