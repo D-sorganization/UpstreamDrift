@@ -25,6 +25,7 @@ from src.shared.python.tool_contract import (
     ResultViewer,
     ToolContract,
     build_result_hints,
+    build_strict_input_schema,
     build_ui_hints,
 )
 
@@ -70,13 +71,6 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with live source-format enum from the registry."""
-    schema = MotionPipelineToolInputs.model_json_schema()
-    schema["properties"]["source_format"]["enum"] = list(source_format_options())
-    return schema
-
-
 def build_pipeline_config(
     values: Mapping[str, Any] | MotionPipelineToolInputs,
 ) -> PipelineConfig:
@@ -110,7 +104,10 @@ def motion_pipeline_contract() -> ToolContract:
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=build_strict_input_schema(
+            MotionPipelineToolInputs,
+            enums={"source_format": source_format_options()},
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
