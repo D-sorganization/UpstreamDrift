@@ -26,13 +26,16 @@ from src.shared.python.tool_contract import (
     input_digest,
     validate_inputs,
 )
+from src.tools.shot_pattern_analysis.tool_contract import shot_pattern_contract
 from src.tools.swing_report_package.tool_contract import swing_report_contract
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_REGISTRY = ToolContractRegistry([perturbation_contract(), swing_report_contract()])
+_REGISTRY = ToolContractRegistry(
+    [perturbation_contract(), shot_pattern_contract(), swing_report_contract()]
+)
 
 
 class ToolContractSummary(BaseModel):

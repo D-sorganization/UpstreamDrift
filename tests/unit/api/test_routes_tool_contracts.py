@@ -44,6 +44,7 @@ def test_list_gives_id_title_and_version_of_each_contract(client: TestClient) ->
     assert response.status_code == 200
     titles = {
         "perturbation_analysis": "Perturbation Analysis",
+        "shot_pattern_analysis": "Shot Pattern Analysis",
         "swing_report_package": "Swing Report Package",
     }
     assert response.json() == [
