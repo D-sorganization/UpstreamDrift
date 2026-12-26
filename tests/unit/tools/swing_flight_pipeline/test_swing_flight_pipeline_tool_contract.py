@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.physics.swing_ball_flight_pipeline import (
     PipelineResult,
     SwingBallFlightPipeline,
@@ -100,7 +101,7 @@ def test_bounds_align_with_swing_state_provider_contracts() -> None:
     for field_name, bad_val in invalid_cases:
         with pytest.raises(InvalidToolInputsError):
             validate_inputs(contract, {field_name: bad_val})
-        with pytest.raises(Exception):
+        with pytest.raises(PreconditionError):
             manual.get_swing_state(SwingStateConfig(**{field_name: bad_val}))
 
 
