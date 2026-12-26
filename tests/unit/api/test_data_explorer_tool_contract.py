@@ -1,0 +1,89 @@
+"""Headless tool contract tests for data_explorer (Epic #17252)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import get_args
+
+import pytest
+
+pytest.importorskip("jsonschema")
+pytest.importorskip("fastapi")
+
+from jsonschema import Draft202012Validator  # noqa: E402
+
+from src.api.routes import data_explorer_tool_contract as contract_mod  # noqa: E402
+from src.api.routes.data_explorer import (  # noqa: E402
+    DatasetFilterRequest,
+    FilterOperator,
+)
+from src.shared.python.tool_contract import (  # noqa: E402
+    InvalidToolInputsError,
+    validate_inputs,
+)
+
+pytestmark = pytest.mark.unit
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
+
+
+def test_data_explorer_contract_schema_no_router_and_qt_free() -> None:
+    assert not hasattr(contract_mod, "router")
+    contract = contract_mod.data_explorer_contract()
+    assert contract.tool_id == "data_explorer"
+    assert contract.title == "Data Explorer (Import & Visualize)"
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(contract.model_dump(mode="json"))
+
+    script = (
+        "import sys; sys.modules['PyQt6'] = None; sys.modules['cv2'] = None; "
+        "from src.api.routes.data_explorer_tool_contract import data_explorer_contract; "
+        "assert data_explorer_contract().tool_id == 'data_explorer'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(_REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_defaults_and_every_operator_round_trip() -> None:
+    contract = contract_mod.data_explorer_contract()
+    operators = list(get_args(FilterOperator))
+    assert contract.input_schema["properties"]["operator"]["enum"] == operators
+
+    filled_default = validate_inputs(
+        contract, {"column": "club_speed", "value": "45.0"}
+    )
+    req_default = DatasetFilterRequest.model_validate(filled_default)
+    assert req_default.operator == "eq"
+    assert req_default.limit == 100
+
+    for op in operators:
+        filled = validate_inputs(
+            contract, {"column": "club_speed", "operator": op, "value": "45.0"}
+        )
+        req = DatasetFilterRequest.model_validate(filled)
+        assert req.operator == op
+
+
+def test_invalid_inputs_raise_validation_error() -> None:
+    contract = contract_mod.data_explorer_contract()
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"column": "club_speed", "operator": "regex", "value": ".*"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"column": "club_speed", "value": "45.0", "limit": 0})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"value": "45.0"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"column": "club_speed"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"column": "club_speed", "value": "45.0", "extra": 1})
