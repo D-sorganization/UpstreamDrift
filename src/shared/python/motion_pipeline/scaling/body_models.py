@@ -39,10 +39,12 @@ class BodyModelSpec:
 
     @property
     def model_id(self) -> str:
+        """Return the versioned model identifier ``schema_id@version``."""
         return f"{self.schema_id}@{self.model_version}"
 
     @property
     def required_markers(self) -> frozenset[str]:
+        """Return the marker names this model requires for a rig build."""
         return frozenset(m for m, (_, r) in self.marker_attachments.items() if r)
 
 
@@ -127,10 +129,12 @@ BODY_MODELS: dict[str, BodyModelSpec] = {
 
 
 def list_body_models() -> list[str]:
+    """Return the sorted schema identifiers of all registered body models."""
     return sorted(BODY_MODELS)
 
 
 def get_body_model(schema_id: str) -> BodyModelSpec:
+    """Return the registered body model for ``schema_id`` or raise ValueError."""
     if not isinstance(schema_id, str) or not schema_id.strip():
         raise ValueError("schema_id must be non-empty str")
     key = schema_id.strip().lower()
@@ -389,9 +393,9 @@ def _eval_errors(
             pn = rig.joints[jn].parent
             assert pn is not None
             pc, pp = w[jn], w[pn]
-            max_d = max(
-                max_d, abs(math.hypot(pc[0] - pp[0], pc[1] - pp[1], pc[2] - pp[2]) - nl)
-            )
+            seg_len = math.hypot(pc[0] - pp[0], pc[1] - pp[1], pc[2] - pp[2])
+            rel_drift = abs(seg_len - nl) / nl if nl > 0 else abs(seg_len - nl)
+            max_d = max(max_d, rel_drift)
         for mn, mk in mf.markers.items():
             tgt: str | None = mn if mn in w else l2j.get(mn)
             if tgt is not None:
@@ -447,7 +451,13 @@ def verify_inferred_rig_fit(
     rmse_error_m: float = 0.01,
 ) -> VerificationVerdict:
     """Recompute topology, rigid-length, and tracking verdicts independently."""
+    if not isinstance(rig_result, InferredRigResult):
+        raise TypeError("rig_result must be InferredRigResult")
+    if not isinstance(fit, TrajectoryFitResult):
+        raise TypeError("fit must be TrajectoryFitResult")
     mtol, rtol = _fin(max_error_m, "max_error_m"), _fin(rmse_error_m, "rmse_error_m")
+    if mtol <= 0.0 or rtol <= 0.0:
+        raise ValueError("tolerances must be positive")
     reasons: list[str] = []
     rig = rig_result.rig
     if rig is None:
@@ -478,11 +488,30 @@ def verify_inferred_rig_fit(
     max_e, rmse_e, drift = _eval_errors(
         rig, fit.joint_trajectory, fit.observed_markers, fit.root_translations
     )
-    if (
-        abs(fit.max_marker_error - max_e) > 1e-5
-        or abs(fit.rmse_marker_error - rmse_e) > 1e-5
-    ):
+    claimed_ok = (
+        isinstance(fit.max_marker_error, (int, float))
+        and not isinstance(fit.max_marker_error, bool)
+        and isinstance(fit.rmse_marker_error, (int, float))
+        and not isinstance(fit.rmse_marker_error, bool)
+        and math.isfinite(float(fit.max_marker_error))
+        and math.isfinite(float(fit.rmse_marker_error))
+    )
+    if not claimed_ok:
         reasons.append("Forged metric mismatch")
+    else:
+        for claimed, recomputed in (
+            (float(fit.max_marker_error), max_e),
+            (float(fit.rmse_marker_error), rmse_e),
+        ):
+            scale = max(
+                abs(claimed), abs(recomputed) if math.isfinite(recomputed) else 0.0
+            )
+            if (
+                not math.isfinite(recomputed)
+                or abs(claimed - recomputed) > 1e-9 + 1e-6 * scale
+            ):
+                reasons.append("Forged metric mismatch")
+                break
     if max_e > mtol or rmse_e > rtol:
         reasons.append(f"Error exceeds tolerance: max={max_e:.4f}")
     if drift > 1e-6:

@@ -215,3 +215,30 @@ def test_dbc_and_orchestrator_integration() -> None:
     unk = _swing(5, rename={"root_anchor": "X1", "mid_joint": "X2", "distal_tip": "X3"})
     with pytest.raises(orch.InvalidInputError, match="UNMATCHED_MARKER_SCHEMA"):
         pipe.run(unk)
+
+
+@pytest.mark.parametrize(
+    "bad_tol", [True, float("nan"), float("inf"), 0.0, -0.01, "0.02", None]
+)
+def test_verify_and_fit_reject_invalid_tolerances(bad_tol: object) -> None:
+    traj = _swing(10)
+    res = bm.build_inferred_rig(traj, schema_id="two_segment_swing")
+    fit = bm.fit_marker_trajectory(res, traj)
+    with pytest.raises((TypeError, ValueError)):
+        bm.verify_inferred_rig_fit(res, fit, max_error_m=bad_tol)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        bm.verify_inferred_rig_fit(res, fit, rmse_error_m=bad_tol)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        bm.fit_marker_trajectory(res, traj, max_error_m=bad_tol)  # type: ignore[arg-type]
+
+
+def test_verify_rejects_wrong_types() -> None:
+    traj = _swing(10)
+    res = bm.build_inferred_rig(traj, schema_id="two_segment_swing")
+    fit = bm.fit_marker_trajectory(res, traj)
+    with pytest.raises(TypeError):
+        bm.verify_inferred_rig_fit("bad", fit)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        bm.verify_inferred_rig_fit(res, "bad")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        bm.fit_marker_trajectory(res, "bad")  # type: ignore[arg-type]
