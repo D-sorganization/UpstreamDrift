@@ -504,6 +504,7 @@ class MotionPipeline:
 
         try:
             from .ik.base import MarkerWeights, make_ik_solver
+            from .ik.geometric_backend import marker_fit_error
             from .scaling import keypoints_to_marker_trajectory
 
             ik_input = (
@@ -521,6 +522,11 @@ class MotionPipeline:
             num_dofs = (
                 len(trajectory.frames[0].q) if trajectory and trajectory.frames else 0
             )
+            fit = (
+                marker_fit_error(ik_input, trajectory)
+                if backend == "geometric" and trajectory
+                else {}
+            )
             return StageResult(
                 success=True,
                 data=trajectory,
@@ -528,6 +534,7 @@ class MotionPipeline:
                     "backend": backend,
                     "num_frames": num_frames,
                     "num_dofs": num_dofs,
+                    "marker_fit": fit,
                 },
             )
 
@@ -755,6 +762,19 @@ class MotionPipeline:
                 **result.matched_trajectory.source_provenance,
             }
 
+        # The matching metrics compare the joint trajectory with itself; the
+        # marker fit is what tells whether it follows the capture at all.
+        fit = ik_result.metadata.get("marker_fit", {})
+        result.metadata["marker_fit"] = fit
+        inferred = bool(scaled_skeleton.metadata.get("inferred_default"))
+        result.metadata["skeleton_inferred"] = inferred
+        if inferred:
+            result.message = (
+                f"{result.message or 'Done'}. The skeleton was inferred from the "
+                "markers, so its joint angles and torques are not anatomical. "
+                f"Marker fit: {fit}"
+            )
+
         # Add audit log to result metadata
         result.metadata["audit_log"] = self._audit_log
         result.metadata["config"] = self.config.model_dump()
@@ -792,7 +812,10 @@ class MotionPipeline:
         if isinstance(data, (MarkerTrajectory, KeypointSequence)):
             from .scaling import build_default_skeleton
 
-            return build_default_skeleton(data)
+            try:
+                return build_default_skeleton(data)
+            except ValueError as exc:
+                raise InvalidInputError(str(exc)) from exc
 
         return self._get_default_skeleton()
 

@@ -44,15 +44,15 @@ def keypoints_to_marker_trajectory(sequence: KeypointSequence) -> MarkerTrajecto
         used: set[str] = set()
         markers: dict[str, Marker] = {}
         for idx, kp in enumerate(frame.keypoints):
+            if kp.confidence <= 0.0:
+                continue  # not detected; the source adapters omit these too
             base = kp.name or f"{frame.schema_name.lower()}_{idx}"
             label = f"{base}_{idx}" if base in used else base
             used.add(label)
             x = _require_finite_coord(kp.x, f"{label}.x")
             y = _require_finite_coord(kp.y, f"{label}.y")
             z = 0.0 if kp.z is None else _require_finite_coord(kp.z, f"{label}.z")
-            markers[label] = Marker(
-                name=label, x=x, y=y, z=z, occluded=(kp.confidence <= 0.0)
-            )
+            markers[label] = Marker(name=label, x=x, y=y, z=z)
         marker_frames.append(
             MarkerFrame(
                 timestamp=frame.timestamp,
@@ -76,7 +76,11 @@ def keypoints_to_marker_trajectory(sequence: KeypointSequence) -> MarkerTrajecto
 def build_default_skeleton(
     observations: MarkerTrajectory | KeypointSequence,
 ) -> SkeletonRig:
-    """Build a root-anchored :class:`SkeletonRig` aligned to frame-0 observations."""
+    """Build a root-anchored rig aligned to each marker's first observation.
+
+    The joints only rotate, so this rig can't follow markers that move apart or
+    travel; read the result's ``marker_fit`` before you use its angles or torques.
+    """
     if isinstance(observations, KeypointSequence):
         marker_traj = keypoints_to_marker_trajectory(observations)
     elif isinstance(observations, MarkerTrajectory):
@@ -89,14 +93,18 @@ def build_default_skeleton(
 
     if not marker_traj.frames:
         raise ValueError("Cannot build default skeleton from empty trajectory")
-    first_frame = marker_traj.frames[0]
-    if not first_frame.markers:
-        raise ValueError("Cannot build default skeleton from empty marker frame")
+    first_seen: dict[str, Marker] = {}
+    for frame in marker_traj.frames:
+        for name, marker in frame.markers.items():
+            if not marker.occluded:
+                first_seen.setdefault(name, marker)
+    if not first_seen:
+        raise ValueError("Cannot build default skeleton from empty marker frames")
 
-    marker_names = list(first_frame.markers.keys())
+    marker_names = list(first_seen)
     root_name = (
         _FALLBACK_ROOT_NAME
-        if _DEFAULT_ROOT_NAME in first_frame.markers
+        if _DEFAULT_ROOT_NAME in first_seen
         else _DEFAULT_ROOT_NAME
     )
     limit_pi = JointLimit(lower=-math.pi, upper=math.pi)
@@ -110,7 +118,7 @@ def build_default_skeleton(
             limits=[limit_pi, limit_pi, limit_pi],
         )
     }
-    for name, m in first_frame.markers.items():
+    for name, m in first_seen.items():
         offset = [
             _require_finite_coord(m.x, f"{name}.x"),
             _require_finite_coord(m.y, f"{name}.y"),

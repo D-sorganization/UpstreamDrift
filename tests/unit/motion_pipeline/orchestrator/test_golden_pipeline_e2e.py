@@ -18,13 +18,16 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerFrame,
     MarkerTrajectory,
     MotionMatchingResult,
+    MotionTrajectory,
     SkeletonRig,
 )
 from src.shared.python.motion_pipeline.orchestrator import (
     AdapterOverride,
+    InvalidInputError,
     MotionPipeline,
     PipelineConfig,
     Stage,
+    StageResult,
 )
 from src.shared.python.motion_pipeline.scaling import (
     build_default_skeleton,
@@ -167,7 +170,7 @@ def test_default_skeleton_dbc_and_root_collision() -> None:
         build_default_skeleton(False)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="empty trajectory"):
         build_default_skeleton(MarkerTrajectory.model_construct(id="e", frames=[]))
-    with pytest.raises(ValueError, match="empty marker frame"):
+    with pytest.raises(ValueError, match="empty marker frames"):
         build_default_skeleton(
             MarkerTrajectory(id="e", frames=[MarkerFrame(timestamp=0.0)])
         )
@@ -192,3 +195,68 @@ def test_default_skeleton_dbc_and_root_collision() -> None:
     assert rig.root_joint == "_pipeline_root"
     assert {"_pipeline_root", "root", "tip"} == set(rig.joints.keys())
     assert rig.num_dofs == 5
+
+
+def _pipeline() -> MotionPipeline:
+    return MotionPipeline(PipelineConfig(adapter=AdapterOverride(format="auto")))
+
+
+def _swing(n_frames: int = 40) -> MarkerTrajectory:
+    """A hand on a 0.7 m circle around a fixed shoulder; metres."""
+    frames = []
+    for idx in range(n_frames):
+        angle = 0.05 * idx
+        hand = Marker(
+            name="HAND", x=0.7 * math.sin(angle), y=1.4 - 0.7 * math.cos(angle), z=0.0
+        )
+        shoulder = Marker(name="SHO", x=0.0, y=1.4, z=0.0)
+        frames.append(
+            MarkerFrame(timestamp=0.01 * idx, markers={"HAND": hand, "SHO": shoulder})
+        )
+    return MarkerTrajectory(id="swing", frames=frames)
+
+
+def test_result_reports_that_the_inferred_rig_misses_the_markers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The matching rmse is 0 by construction; the marker fit must say the truth."""
+
+    def fake_matching(trajectory: MotionTrajectory, _rig: SkeletonRig) -> StageResult:
+        result = MotionMatchingResult(
+            request_id="swing",
+            success=True,
+            matched_trajectory=trajectory,
+            error_metrics={"rmse": 0.0},
+        )
+        return StageResult(success=True, data=result, metadata={})
+
+    pipeline = _pipeline()
+    monkeypatch.setattr(pipeline, "_run_motion_matching", fake_matching)
+    result = pipeline.run(_swing())
+    assert result.error_metrics["rmse"] == 0.0
+    assert result.metadata["marker_fit"]["ik_marker_max_error"] > 0.5
+    assert result.metadata["skeleton_inferred"] is True
+    assert "not anatomical" in (result.message or "")
+
+
+def test_default_skeleton_covers_markers_that_appear_late() -> None:
+    traj = _swing()
+    traj.frames[0].markers.clear()
+    del traj.frames[1].markers["HAND"]
+    assert set(build_default_skeleton(traj).joints) == {"root", "SHO", "HAND"}
+
+
+def test_undetected_keypoints_are_left_out_and_nothing_seen_is_refused() -> None:
+    def sequence(confidence: float) -> KeypointSequence:
+        points = [
+            Keypoint(x=0.0, y=0.0, confidence=confidence, name="nose"),
+            Keypoint(x=5.0, y=6.0, confidence=confidence, name="hip"),
+        ]
+        frame = KeypointFrame(timestamp=0.0, keypoints=points, schema_name="COCO_17")
+        return KeypointSequence(id="k", frames=[frame])
+
+    seen = sequence(1.0)
+    seen.frames[0].keypoints[0].confidence = 0.0
+    assert list(keypoints_to_marker_trajectory(seen).frames[0].markers) == ["hip"]
+    with pytest.raises(InvalidInputError, match="empty marker frames"):
+        _pipeline().run(sequence(0.0))
