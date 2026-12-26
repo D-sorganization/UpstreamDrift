@@ -411,6 +411,13 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
             cop = _missing("CoP UNAVAILABLE: contact_state is flight", "m")
         if cop_wrench_m is not None and cop_wrench_m.availability == "available":
             cop_wrench_m = _missing("CoP UNAVAILABLE: contact_state is flight", "m")
+        if (
+            cop_pressure_centroid_m is not None
+            and cop_pressure_centroid_m.availability == "available"
+        ):
+            cop_pressure_centroid_m = _missing(
+                "pressure centroid UNAVAILABLE: contact_state is flight", "m"
+            )
     match_id, model_def_hash, subj_hash, artifact_hash = lineage
     return SimulationOutput(
         SCHEMA_VERSION, frame, float(time_s), solution.load_kind, solution.replay_badge,
