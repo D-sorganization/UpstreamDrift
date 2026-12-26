@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
 import subprocess  # nosec B404 - fixed interpreter and local import probe
@@ -75,9 +76,9 @@ def _clear_sidekick_modules(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delitem(sys.modules, name, raising=False)
 
 
-@pytest.fixture(autouse=True)
-def _isolate_sidekick_module_state() -> Iterator[None]:
-    """Snapshot and restore sidekick sys.modules and sys.meta_path around each test."""
+@contextlib.contextmanager
+def _isolated_sidekick_module_state() -> Iterator[None]:
+    """Snapshot and restore sidekick sys.modules and sys.meta_path."""
     saved_meta_path = list(sys.meta_path)
     saved_modules = {
         name: mod for name, mod in sys.modules.items() if _is_sidekick_module_name(name)
@@ -100,11 +101,46 @@ def _isolate_sidekick_module_state() -> Iterator[None]:
                 sys.modules.pop(name, None)
         for name, mod in saved_modules.items():
             sys.modules[name] = mod
-            mod.__dict__.clear()
-            mod.__dict__.update(saved_dicts[name])
+            module_dict = mod.__dict__
+            module_dict.clear()
+            module_dict.update(saved_dicts[name])
             if name in saved_paths:
                 mod.__path__ = list(saved_paths[name])
         importlib.invalidate_caches()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sidekick_module_state() -> Iterator[None]:
+    """Snapshot and restore sidekick sys.modules and sys.meta_path around each test."""
+    with _isolated_sidekick_module_state():
+        yield
+
+
+def test_isolation_restores_lazy_module_whose_getattribute_reads_globals() -> None:
+    """Clearing a lazy module's dict must not trip __getattribute__ on restore."""
+    name = "sidekick._lazy_global_probe"
+    module = ModuleType(name)
+    exec(
+        "import types\n"
+        "FLAG = object()\n"
+        "class _LazyModule(types.ModuleType):\n"
+        "    def __getattribute__(self, attr: str):\n"
+        "        FLAG\n"
+        "        return super().__getattribute__(attr)\n"
+        "MODULE_CLASS = _LazyModule\n",
+        module.__dict__,
+    )
+    module.__class__ = module.MODULE_CLASS  # type: ignore[attr-defined]
+    sys.modules[name] = module
+    try:
+        with _isolated_sidekick_module_state():
+            pass
+        if sys.modules.get(name) is not module:
+            raise AssertionError("probe module was not restored")
+        if "FLAG" not in module.__dict__:
+            raise AssertionError("probe module globals were not restored")
+    finally:
+        sys.modules.pop(name, None)
 
 
 def test_exact_approved_extension_loads_after_canonical_parent(
