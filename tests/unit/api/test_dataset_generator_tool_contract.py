@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("jsonschema")
@@ -16,7 +17,16 @@ pytest.importorskip("fastapi")
 from jsonschema import Draft202012Validator  # noqa: E402
 
 from src.api.routes import dataset_tool_contract as contract_mod  # noqa: E402
-from src.api.routes.dataset import DatasetGenerationRequest  # noqa: E402
+from src.api.routes.dataset import (  # noqa: E402
+    _CONTROL_WIDGETS,
+    DatasetGenerationRequest,
+)
+from src.shared.python.data_io.dataset_generator import (  # noqa: E402
+    DatasetGenerator,
+    GeneratorConfig,
+    SimulationSample,
+    TrainingDataset,
+)
 from src.shared.python.tool_contract import (  # noqa: E402
     InvalidToolInputsError,
     validate_inputs,
@@ -79,3 +89,44 @@ def test_invalid_inputs_raise_validation_error() -> None:
         validate_inputs(contract, {"duration": 0})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"output_path": "/tmp/evil"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"seed": -1})
+
+
+@pytest.mark.parametrize("name", ["num_samples", "duration", "timestep"])
+def test_limits_are_those_of_the_generation_page(name: str) -> None:
+    schema = contract_mod.dataset_generator_contract().input_schema["properties"][name]
+    limits = _CONTROL_WIDGETS[name]
+    assert (schema["minimum"], schema["maximum"]) == (limits["min"], limits["max"])
+
+
+def test_shortest_run_with_the_longest_step_still_has_a_step() -> None:
+    schema = contract_mod.dataset_generator_contract().input_schema["properties"]
+    duration, timestep = schema["duration"]["minimum"], schema["timestep"]["maximum"]
+    config = GeneratorConfig(num_samples=1, duration=duration, timestep=timestep)
+    assert int(config.duration / config.timestep) >= 1
+
+
+def test_help_says_where_recorded_forces_are_not_saved(tmp_path: Path) -> None:
+    """CSV files hold no matrices or forces, whatever the recording options say."""
+    zeros = np.zeros((2, 1))
+    sample = SimulationSample(
+        sample_id=0,
+        metadata={},
+        times=np.array([0.0, 0.1]),
+        positions=zeros,
+        velocities=zeros,
+        accelerations=zeros,
+        torques=zeros,
+        mass_matrices=np.ones((2, 1, 1)),
+        bias_forces=np.ones((2, 1)),
+    )
+    dataset = TrainingDataset([sample], GeneratorConfig(), "m", "e", ["j"])
+    generator = DatasetGenerator.__new__(DatasetGenerator)
+    folder = generator.export(dataset, tmp_path / "out", format="csv")
+    header = (folder / "sample_000000.csv").read_text(encoding="utf-8").split("\n")[0]
+    assert header == "time,q_0,v_0,a_0,tau_0,kinetic_energy"
+
+    fields = contract_mod.dataset_generator_contract().ui_hints.fields
+    for name in ("record_mass_matrix", "record_dynamics", "record_drift_control"):
+        assert "hdf5 only" in (fields[name].help or "")
