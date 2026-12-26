@@ -50,7 +50,11 @@ class NeuralMotionRunner:
         return False
 
     def prepare(self, config: TrainingConfig) -> None:
-        """Validate environment, parameters, and directories before run."""
+        """Validate environment, parameters, and directories before run.
+
+        ``epochs`` and ``batch_size`` must be positive ``int`` values; ``bool``
+        is refused explicitly because it subclasses ``int``.
+        """
         hps = config.hyperparameters or {}
 
         if (
@@ -62,21 +66,18 @@ class NeuralMotionRunner:
                 "hyperparameters must specify a non-empty string 'model_id'"
             )
 
-        epochs = hps.get("epochs", 10)
-        if not isinstance(epochs, int) or epochs <= 0:
-            raise ValueError(
-                f"hyperparameter 'epochs' must be a positive integer, got {epochs}"
-            )
+        # bool subclasses int, so a bare isinstance check would admit
+        # epochs=True as a one-epoch run; mirror TrainingConfig._validate_optional_caps.
+        for name, default in (("epochs", 10), ("batch_size", 32)):
+            value = hps.get(name, default)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(
+                    f"hyperparameter {name!r} must be a positive integer, got {value!r}"
+                )
 
         lr = hps.get("lr", 0.001)
         if not isinstance(lr, (int, float)) or lr <= 0.0:
             raise ValueError(f"hyperparameter 'lr' must be a positive float, got {lr}")
-
-        batch_size = hps.get("batch_size", 32)
-        if not isinstance(batch_size, int) or batch_size <= 0:
-            raise ValueError(
-                f"hyperparameter 'batch_size' must be a positive integer, got {batch_size}"
-            )
 
         config.output_dir.mkdir(parents=True, exist_ok=True)
 
