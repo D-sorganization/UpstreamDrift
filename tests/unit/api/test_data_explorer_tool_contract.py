@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import get_args
+from typing import Any, cast, get_args
 
 import pytest
 
@@ -16,6 +16,7 @@ pytest.importorskip("jsonschema")
 pytest.importorskip("fastapi")
 
 from jsonschema import Draft202012Validator  # noqa: E402
+from pydantic import JsonValue  # noqa: E402
 
 from src.api.routes import data_explorer  # noqa: E402
 from src.api.routes import data_explorer_tool_contract as contract_mod  # noqa: E402
@@ -31,7 +32,11 @@ from src.shared.python.tool_contract import (  # noqa: E402
 pytestmark = pytest.mark.unit
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
-_INPUTS = {"dataset": "swings.csv", "column": "club_speed", "value": "45.0"}
+_INPUTS: dict[str, JsonValue] = {
+    "dataset": "swings.csv",
+    "column": "club_speed",
+    "value": "45.0",
+}
 
 
 def test_data_explorer_contract_schema_no_router_and_qt_free() -> None:
@@ -61,7 +66,8 @@ def test_data_explorer_contract_schema_no_router_and_qt_free() -> None:
 def test_defaults_and_every_operator_round_trip() -> None:
     contract = contract_mod.data_explorer_contract()
     operators = list(get_args(FilterOperator))
-    assert contract.input_schema["properties"]["operator"]["enum"] == operators
+    properties = cast(dict[str, Any], contract.input_schema["properties"])
+    assert properties["operator"]["enum"] == operators
 
     filled_default = validate_inputs(contract, _INPUTS)
     req_default = DatasetFilterRequest.model_validate(filled_default)

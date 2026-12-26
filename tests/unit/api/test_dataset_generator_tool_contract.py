@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -42,7 +43,8 @@ def test_dataset_generator_contract_schema_no_router_no_path_qt_free() -> None:
     assert not hasattr(contract_mod, "router")
     contract = contract_mod.dataset_generator_contract()
     assert contract.tool_id == "dataset_generator"
-    assert "output_path" not in contract.input_schema["properties"]
+    properties = cast(dict[str, Any], contract.input_schema["properties"])
+    assert "output_path" not in properties
     schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(contract.model_dump(mode="json"))
 
@@ -64,9 +66,8 @@ def test_dataset_generator_contract_schema_no_router_no_path_qt_free() -> None:
 
 def test_defaults_and_every_export_format_round_trip() -> None:
     contract = contract_mod.dataset_generator_contract()
-    assert (
-        tuple(contract.input_schema["properties"]["export_format"]["enum"]) == _FORMATS
-    )
+    properties = cast(dict[str, Any], contract.input_schema["properties"])
+    assert tuple(properties["export_format"]["enum"]) == _FORMATS
 
     filled_default = validate_inputs(contract, {})
     req_default = DatasetGenerationRequest.model_validate(filled_default)
@@ -95,13 +96,16 @@ def test_invalid_inputs_raise_validation_error() -> None:
 
 @pytest.mark.parametrize("name", ["num_samples", "duration", "timestep"])
 def test_limits_are_those_of_the_generation_page(name: str) -> None:
-    schema = contract_mod.dataset_generator_contract().input_schema["properties"][name]
+    contract = contract_mod.dataset_generator_contract()
+    properties = cast(dict[str, Any], contract.input_schema["properties"])
+    schema = properties[name]
     limits = _CONTROL_WIDGETS[name]
     assert (schema["minimum"], schema["maximum"]) == (limits["min"], limits["max"])
 
 
 def test_shortest_run_with_the_longest_step_still_has_a_step() -> None:
-    schema = contract_mod.dataset_generator_contract().input_schema["properties"]
+    contract = contract_mod.dataset_generator_contract()
+    schema = cast(dict[str, Any], contract.input_schema["properties"])
     duration, timestep = schema["duration"]["minimum"], schema["timestep"]["maximum"]
     config = GeneratorConfig(num_samples=1, duration=duration, timestep=timestep)
     assert int(config.duration / config.timestep) >= 1
