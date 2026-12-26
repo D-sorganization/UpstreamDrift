@@ -163,6 +163,20 @@ def test_newly_registered_contracts_fetch_and_validate_defaults(
     assert isinstance(body["input_digest"], str) and len(body["input_digest"]) == 64
 
 
+def test_every_slider_has_a_default(client: TestClient) -> None:
+    """The page always submits a slider's value: with no default, its minimum.
+
+    An optional input shown as a slider would so override what it leaves alone.
+    """
+    for row in client.get(_URL).json():
+        contract = client.get(f"{_URL}/{row['tool_id']}").json()
+        properties = contract["input_schema"]["properties"]
+        for name, hint in contract["ui_hints"]["fields"].items():
+            if hint["control"] == "slider":
+                default = properties[name].get("default")
+                assert default is not None, (row["tool_id"], name)
+
+
 def test_tool_contracts_route_imports_without_pyqt6_or_cv2() -> None:
     """Importing the API route registry must not pull in PyQt6 or cv2."""
     repo_root = Path(__file__).resolve().parents[3]
