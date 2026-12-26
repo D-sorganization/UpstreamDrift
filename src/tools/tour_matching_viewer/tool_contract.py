@@ -14,7 +14,6 @@ from src.shared.python.tool_contract import (
     build_strict_input_schema,
     build_ui_hints,
 )
-from src.tools.tour_matching_viewer.core import ENGINE_COLORS
 
 SCHEMA_VERSION: Literal[1] = 1
 TOOL_ID = "tour_matching_viewer"
@@ -39,17 +38,10 @@ _VIEWER_SECTIONS: tuple[tuple[str, str], ...] = (
     ("display", "Viewport & Overlay"),
 )
 _VIEWER_CONTROLS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
-    ("engine_name", "select", "replay", None, "Physics engine replay color/label."),
+    ("replay_file", "file", "replay", None, "Replay to view (.npz, .mot or .sto)."),
     ("frame_index", "number", "replay", None, "Zero-based frame index to inspect."),
     ("camera_view", "select", "display", None, "3D camera viewpoint orientation."),
     ("appearance_preset", "select", "display", None, "Visual rendering preset."),
-    (
-        "show_residual_vectors",
-        "toggle",
-        "display",
-        None,
-        "Overlay marker residual vectors.",
-    ),
 )
 _VIEWER_OUTPUTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("replay_frames", "application/json", "kinematics_3d", "3D Kinematic Replay"),
@@ -65,13 +57,13 @@ _VIEWER_OUTPUTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 class TourMatchingViewerContractInputs(BaseModel):
     """Input model aligned with ``TourMatchingViewerWidget`` controls.
 
-    Omits raw server filesystem replay/spec paths; engine options derive
-    directly from ``ENGINE_COLORS``.
+    The viewer reads the engine label from the replay's name or receipt, so it is
+    not an input. The ``residual_vectors`` preset draws the marker residuals.
     """
 
-    engine_name: str = Field(
-        default="default",
-        description="Engine label key from ENGINE_COLORS.",
+    replay_file: str = Field(
+        pattern=r"\.([Nn][Pp][Zz]|[Mm][Oo][Tt]|[Ss][Tt][Oo])$",
+        description="Replay file with the model and target motion.",
     )
     camera_view: str = Field(
         default="perspective",
@@ -86,22 +78,16 @@ class TourMatchingViewerContractInputs(BaseModel):
         ge=0,
         description="Non-negative discrete frame index.",
     )
-    show_residual_vectors: bool = Field(
-        default=False,
-        description="Show marker residual vectors in the viewport.",
-    )
 
 
 def tour_matching_viewer_contract() -> ToolContract:
     """Return the version-1 contract of the ``tour_matching_viewer`` tile."""
     options = {
-        "engine_name": tuple(ENGINE_COLORS),
         "camera_view": _CAMERA_VIEWS,
         "appearance_preset": _APPEARANCE_PRESETS,
     }
     schema = build_strict_input_schema(
         TourMatchingViewerContractInputs,
-        defaults=TourMatchingViewerContractInputs(),
         enums=options,
     )
     return ToolContract(

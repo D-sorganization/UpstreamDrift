@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import itertools
 import json
-import math
 import os
 import subprocess
 import sys
@@ -19,9 +17,8 @@ from src.shared.python.tool_contract import (
     validate_inputs,
 )
 from src.tools.tour_matching_viewer.core import (
-    ENGINE_COLORS,
     MultiCandidateReplay,
-    ReplayData,
+    load_replay,
 )
 from src.tools.tour_matching_viewer.tool_contract import (
     SCHEMA_VERSION,
@@ -33,25 +30,16 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
-def _synthetic_replay() -> ReplayData:
-    time_s = np.array([0.0, 0.01], dtype=np.float64)
-    coords = np.zeros((2, 3), dtype=np.float64)
-    model_m = np.array(
-        [[[0.0, 0.0, 1.0], [0.1, 0.0, 1.0]], [[0.0, 0.0, 1.0], [0.1, 0.02, 1.0]]],
-        dtype=np.float64,
+def _write_replay(path: Path) -> Path:
+    target = np.zeros((2, 2, 3), dtype=np.float64)
+    np.savez(
+        path,
+        time_s=np.array([0.0, 0.01]),
+        coordinates=np.zeros((2, 3)),
+        model_markers_m=target + [0.03, 0.0, 0.04],
+        target_markers_m=target,
     )
-    target_m = np.array(
-        [[[0.0, 0.0, 1.0], [0.1, 0.01, 1.0]], [[0.0, 0.0, 1.0], [0.1, 0.0, 1.0]]],
-        dtype=np.float64,
-    )
-    mask = np.ones((2, 2), dtype=np.bool_)
-    return ReplayData(
-        time_s=time_s,
-        coordinates=coords,
-        model_markers_m=model_m,
-        target_markers_m=target_m,
-        valid_mask=mask,
-    )
+    return path
 
 
 def test_tour_matching_viewer_contract_schema_and_headless_import() -> None:
@@ -83,58 +71,46 @@ def test_tour_matching_viewer_contract_schema_and_headless_import() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_select_enums_match_engine_colors_and_viewer_options() -> None:
+def test_view_options_match_the_desktop_viewer() -> None:
+    schema = tour_matching_viewer_contract().model_dump()["input_schema"]
+    gui = (_REPO_ROOT / "src/tools/tour_matching_viewer/gui.py").read_text("utf-8")
+    for name in ("camera_view", "appearance_preset"):
+        options = schema["properties"][name]["enum"]
+        assert "(" + ", ".join(options) + ")" in gui, name
+
+
+def test_a_view_needs_a_replay_the_viewer_can_open(tmp_path: Path) -> None:
     contract = tour_matching_viewer_contract()
-    props = contract.input_schema["properties"]
-    for name, hint in contract.ui_hints.fields.items():
-        if hint.control == "select":
-            enum_vals = props[name].get("enum")
-            assert isinstance(enum_vals, list) and len(enum_vals) > 0, name
-    assert props["engine_name"]["enum"] == list(ENGINE_COLORS)
+    assert contract.input_schema["required"] == ["replay_file"]
+    with pytest.raises(InvalidToolInputsError, match="replay_file"):
+        validate_inputs(contract, {})
+    for name in ("swing.c3d", "swing.npz.txt", "npz"):
+        (tmp_path / name).touch()
+        with pytest.raises(ValueError, match="Unsupported replay format"):
+            load_replay(tmp_path / name)
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, {"replay_file": name})
+    for name in ("swing.npz", "swing.mot", "SWING.STO"):
+        validate_inputs(contract, {"replay_file": name})
 
 
 def test_bounds_and_enums_reject_invalid_inputs() -> None:
     contract = tour_matching_viewer_contract()
     for bad in (
         {"frame_index": -1},
-        {"engine_name": "unknown_engine"},
         {"camera_view": "dolly"},
         {"appearance_preset": "wireframe"},
     ):
         with pytest.raises(InvalidToolInputsError):
-            validate_inputs(contract, bad)
+            validate_inputs(contract, {"replay_file": "swing.npz", **bad})
 
 
-def test_defaults_and_all_enums_round_trip_through_multi_candidate_replay() -> None:
-    contract = tour_matching_viewer_contract()
-    replay = _synthetic_replay()
-    props = contract.input_schema["properties"]
-
-    filled_default = validate_inputs(contract, {})
-    default_engine = str(filled_default["engine_name"])
-    default_rms = MultiCandidateReplay(
-        candidates=((default_engine, replay),)
-    ).get_per_engine_rms(int(filled_default["frame_index"]))
-    assert math.isfinite(default_rms[default_engine])
-    assert default_rms[default_engine] >= 0.0
-
-    for engine, cam, preset in itertools.product(
-        ENGINE_COLORS,
-        props["camera_view"]["enum"],
-        props["appearance_preset"]["enum"],
-    ):
-        filled = validate_inputs(
-            contract,
-            {
-                "engine_name": engine,
-                "camera_view": cam,
-                "appearance_preset": preset,
-                "frame_index": 1,
-                "show_residual_vectors": True,
-            },
-        )
-        rms = MultiCandidateReplay(
-            candidates=((str(filled["engine_name"]), replay),)
-        ).get_per_engine_rms(int(filled["frame_index"]))
-        assert engine in rms
-        assert math.isfinite(rms[engine]) and rms[engine] >= 0.0
+def test_the_chosen_replay_gives_its_own_residual(tmp_path: Path) -> None:
+    path = _write_replay(tmp_path / "swing.npz")
+    filled = validate_inputs(
+        tour_matching_viewer_contract(), {"replay_file": str(path), "frame_index": 1}
+    )
+    replay = load_replay(str(filled["replay_file"]))
+    shown = MultiCandidateReplay(candidates=(("default", replay),))
+    rms = shown.get_per_engine_rms(int(str(filled["frame_index"])))
+    assert rms["default"] == pytest.approx(0.05)
