@@ -30,7 +30,6 @@ import hashlib
 import json
 import logging
 import string
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +37,7 @@ import numpy as np
 
 from ..body_target import BodyEvent, BodyTarget
 from ..club_target import AlignOptions, ClubTarget, SourceProvenance
+from .c3d_body import MarkerSetArg, marker_set_names
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,7 @@ def load_body_target_json(
     path: Path,
     opts: AlignOptions | None = None,  # noqa: ARG001 - dispatcher symmetry
     *,
-    marker_set: Sequence[str] | None = None,
+    marker_set: MarkerSetArg = None,
     impact_source: ClubTarget | None = None,  # noqa: ARG001 - dispatcher symmetry
 ) -> BodyTarget:
     """Load a :class:`BodyTarget` from a pose-interchange JSON file.
@@ -184,8 +184,8 @@ def load_body_target_json(
         Accepted for dispatcher symmetry; ignored (the JSON artifact is
         already on a uniform timegrid).
     marker_set
-        Optional explicit subset of marker names to keep. ``None``
-        keeps all markers in the file.
+        Optional explicit subset of marker names to keep. ``None`` and
+        ``ALL_MARKERS`` both keep every marker in the file.
     impact_source
         Accepted for dispatcher symmetry; ignored.
 
@@ -196,10 +196,15 @@ def load_body_target_json(
 
     Raises
     ------
+    TypeError
+        If ``marker_set`` is a bare string rather than marker names.
     ValueError
         If the JSON schema tag, marker matrix shape, or other invariants
         are not satisfied.
     """
+    # Argument validation precedes any file access: a string ``marker_set`` is
+    # a caller mistake, not a missing/malformed artifact.
+    keep_names = marker_set_names(marker_set)
     p = Path(path)
     raw_bytes, payload = _read_body_target_payload(p)
 
@@ -221,8 +226,8 @@ def load_body_target_json(
             f"marker_xyz marker count {marker_xyz.shape[1]}"
         )
 
-    if marker_set is not None:
-        keep_set = set(marker_set)
+    if keep_names is not None:
+        keep_set = set(keep_names)
         keep_idx = [i for i, name in enumerate(marker_names) if name in keep_set]
         if not keep_idx:
             raise ValueError(

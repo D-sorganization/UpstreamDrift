@@ -47,6 +47,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from src.shared.python.motion_matching.load_body_target import BODY_MARKER_SETS
+
 # v6 adds the ``plot_styles`` block. Pre-v6 sessions remain loadable
 # because the loader treats a missing block as the matcher defaults.
 SESSION_SCHEMA_VERSION: int = 6
@@ -57,13 +59,10 @@ ALLOWED_SPEEDS: tuple[float, ...] = (0.1, 0.25, 0.5, 1.0, 2.0, 4.0)
 # Default trail length, in frames, used by the show-trail layer.
 DEFAULT_TRAIL_FRAMES: int = 30
 
-# Default body marker-set names exposed in the source-toggle combo.
-DEFAULT_BODY_MARKER_SETS: tuple[str, ...] = (
-    "Anatomical 28",
-    "Lower body only",
-    "Upper body only",
-    "All markers",
-)
+# Body marker-set labels exposed in the source-toggle combo. The vocabulary (and
+# its order) lives with the marker names it resolves to, so a label can never
+# reach the loader untranslated (issue #17464).
+DEFAULT_BODY_MARKER_SETS: tuple[str, ...] = tuple(BODY_MARKER_SETS)
 DEFAULT_BODY_MARKER_SET: str = "Anatomical 28"
 
 # Time-alignment radio.  Mirrors ``AlignOptions.time_alignment`` literals.

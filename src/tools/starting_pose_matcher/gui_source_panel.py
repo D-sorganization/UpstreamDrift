@@ -45,7 +45,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.shared.python.motion_matching.load_club_target import load_club_target
+from src.shared.python.motion_matching.load_body_target import (
+    body_marker_set_from_label,
+)
+from src.shared.python.motion_matching.load_club_target import (
+    ALLOWED_SHEETS,
+    load_club_target,
+)
 from src.shared.python.motion_matching.multi_source_target import MultiSourceTarget
 from src.shared.python.motion_matching.target import AlignOptions, ClubTarget
 from src.tools.starting_pose_matcher.session_schema import (
@@ -64,6 +70,11 @@ logger = logging.getLogger(__name__)
 # Generic file-dialog filters (no vendor / lab / person names per #4480).
 CLUB_FILE_FILTER = "Mocap club data (*.xlsx *.xlsm *.mat *.c3d)"
 BODY_FILE_FILTER = "Mocap body data (*.c3d)"
+
+# Worksheet selected for an Excel club workbook. Excel sources hold one trial
+# per sheet and ``load_club_target`` refuses to guess, so the panel sends an
+# explicit sheet; the default matches the club-trajectory parser's default.
+DEFAULT_CLUB_SHEET = "TW_wiffle"
 
 
 def _safe_load_body_target(
@@ -173,6 +184,23 @@ class DataSourcesPanel(QGroupBox):
         sub.addWidget(self.rb_club_ball)
         sub.addStretch(1)
         club_grid.addLayout(sub, 1, 0, 1, 3)
+
+        # Worksheet selector: Excel workbooks carry one trial per sheet.
+        self.combo_club_sheet = QComboBox()
+        self.combo_club_sheet.setObjectName("combo_club_sheet")
+        self.combo_club_sheet.addItems(sorted(ALLOWED_SHEETS))
+        sheet_idx = self.combo_club_sheet.findText(DEFAULT_CLUB_SHEET)
+        if sheet_idx >= 0:
+            self.combo_club_sheet.setCurrentIndex(sheet_idx)
+        self.combo_club_sheet.setToolTip(
+            "Worksheet of an Excel club workbook. Ignored for .mat / .c3d sources."
+        )
+        sheet_row = QHBoxLayout()
+        sheet_row.setContentsMargins(20, 0, 0, 0)
+        sheet_row.addWidget(QLabel("Sheet:"))
+        sheet_row.addWidget(self.combo_club_sheet)
+        sheet_row.addStretch(1)
+        club_grid.addLayout(sheet_row, 2, 0, 1, 3)
         outer.addLayout(club_grid)
 
         # ---- Body row ---------------------------------------------------
@@ -372,7 +400,13 @@ class DataSourcesPanel(QGroupBox):
 
     def _load_club(self, path: str) -> None:
         try:
-            ct = load_club_target(Path(path), opts=self.align_options())
+            # Excel sources require an explicit worksheet; the dispatcher
+            # ignores ``sheet`` for .mat / .c3d inputs.
+            ct = load_club_target(
+                Path(path),
+                sheet=self.combo_club_sheet.currentText(),
+                opts=self.align_options(),
+            )
         except Exception as exc:  # noqa: BLE001 — surfaced as a Qt warning.
             QMessageBox.warning(
                 self,
@@ -394,7 +428,11 @@ class DataSourcesPanel(QGroupBox):
                 path,
                 opts=self.align_options(),
                 impact_source=self._club_target,
-                marker_set=self.combo_marker_set.currentText(),
+                # The combo carries a display label; the loader needs marker
+                # names (issue #17464).
+                marker_set=body_marker_set_from_label(
+                    self.combo_marker_set.currentText()
+                ),
             )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(

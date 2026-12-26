@@ -15,6 +15,12 @@ Public API:
     DEFAULT_BODY_MARKER_EXCLUDES        -- markers always excluded by default.
     default_anatomical_marker_set       -- canonical 28-marker default subset.
     canonical_body_marker_names         -- every canonical anatomical name.
+    ALL_MARKERS                         -- sentinel: every label in the file.
+    BODY_MARKER_SETS                    -- display label -> marker names.
+    LOWER_BODY_MARKERS / UPPER_BODY_MARKERS -- region presets (a partition).
+    body_marker_set_from_label          -- label -> ``marker_set`` argument.
+    reject_string_marker_set            -- refuse a bare string ``marker_set``.
+    marker_set_names                    -- argument -> names, or None for all.
     file_sha256                         -- hex sha256 of a source file.
     read_c3d_marker_arrays              -- raw named-marker arrays of a C3D.
     assemble_body_target_on_own_clock   -- resample Z-up arrays to a BodyTarget.
@@ -26,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +121,131 @@ def canonical_body_marker_names() -> tuple[str, ...]:
     other marker sets can map onto them.
     """
     return _DEFAULT_ANATOMICAL_MARKERS
+
+
+@dataclass(frozen=True)
+class _AllMarkersSentinel:
+    """Sentinel: keep every point label the source file carries (issue #17464)."""
+
+    def __repr__(self) -> str:
+        return "ALL_MARKERS"
+
+
+ALL_MARKERS = _AllMarkersSentinel()
+"""``marker_set`` value meaning "every point label in the source file"."""
+
+# Region presets behind the Starting Pose Matcher's marker-set combo. The two
+# tuples partition :func:`default_anatomical_marker_set` (waist/hip, knee,
+# ankle and toe markers versus trunk, head and arm markers).
+LOWER_BODY_MARKERS: tuple[str, ...] = (
+    "WaistLeft",
+    "WaistRight",
+    "WaistLBack",
+    "WaistRBack",
+    "LKneeOut",
+    "LToeIn",
+    "LToeOut",
+    "LAnkleOut",
+    "RKneeOut",
+    "RToeIn",
+    "RToeOut",
+    "RAnkleOut",
+)
+UPPER_BODY_MARKERS: tuple[str, ...] = (
+    "BackTop",
+    "BackLeft",
+    "BackRight",
+    "HeadTop",
+    "HeadFront",
+    "HeadSide",
+    "LShoulderTop",
+    "LShoulderBack",
+    "LElbowOut",
+    "LUArmHigh",
+    "LWristTop",
+    "RShoulderBack",
+    "RElbowOut",
+    "RUArmHigh",
+    "RWristTop",
+)
+
+# A preset that silently dropped or repeated a marker would change the cost
+# terms without any visible error, so the partition is checked at import.
+assert set(LOWER_BODY_MARKERS).isdisjoint(UPPER_BODY_MARKERS), (
+    "lower/upper body presets overlap"
+)
+assert set(LOWER_BODY_MARKERS) | set(UPPER_BODY_MARKERS) == set(
+    default_anatomical_marker_set()
+), "lower/upper body presets must together equal the default anatomical set"
+
+# Display label -> the ``marker_set`` argument it stands for. This is the one
+# place the label vocabulary is defined; the tool's combo derives its items
+# from these keys so a label can never reach the loader untranslated.
+BODY_MARKER_SETS: dict[str, tuple[str, ...] | _AllMarkersSentinel] = {
+    "Anatomical 28": default_anatomical_marker_set(),
+    "Lower body only": LOWER_BODY_MARKERS,
+    "Upper body only": UPPER_BODY_MARKERS,
+    "All markers": ALL_MARKERS,
+}
+
+MarkerSetArg = Sequence[str] | _AllMarkersSentinel | None
+"""Accepted ``marker_set`` argument: marker names, :data:`ALL_MARKERS` or ``None``."""
+
+
+def body_marker_set_from_label(label: str) -> tuple[str, ...] | _AllMarkersSentinel:
+    """Translate a marker-set display label into a ``marker_set`` argument.
+
+    Args:
+        label: One of the keys of :data:`BODY_MARKER_SETS`, as offered by the
+            Starting Pose Matcher's body row.
+
+    Returns:
+        The marker names the label stands for, or :data:`ALL_MARKERS`.
+
+    Raises:
+        ValueError: If ``label`` is not a known marker-set label.
+    """
+    try:
+        return BODY_MARKER_SETS[label]
+    except KeyError:
+        raise ValueError(
+            f"Unknown body marker-set label {label!r}; "
+            f"expected one of {list(BODY_MARKER_SETS)}"
+        ) from None
+
+
+def reject_string_marker_set(requested: object) -> None:
+    """Refuse a bare ``str``/``bytes`` passed as ``marker_set`` (issue #17464).
+
+    A string is a sequence of characters, so ``tuple("Anatomical 28")`` asks
+    the file for markers named ``A``, ``n``, ``a``, ... The type error names
+    the mistake instead of letting it surface as "markers not present".
+
+    Raises:
+        TypeError: If ``requested`` is a :class:`str` or :class:`bytes`.
+    """
+    if isinstance(requested, (str, bytes)):
+        raise TypeError(
+            "marker_set must be a sequence of marker names, not a string; "
+            f"got {requested!r}"
+        )
+
+
+def marker_set_names(requested: MarkerSetArg) -> Sequence[str] | None:
+    """Return a name sequence, or ``None`` meaning "every marker in the file".
+
+    ``None`` and :data:`ALL_MARKERS` both select the whole file for formats
+    that carry their own marker list; the remaining argument forms must be
+    explicit marker names.
+
+    Raises:
+        TypeError: If ``requested`` is a string (see
+            :func:`reject_string_marker_set`).
+    """
+    reject_string_marker_set(requested)
+    if isinstance(requested, _AllMarkersSentinel):
+        return None
+    return requested
 
 
 def file_sha256(path: Path | str) -> str:
@@ -334,9 +466,12 @@ def _build_sim_grid(opts: AlignOptions) -> np.ndarray:
 
 
 def _resolve_marker_set(
-    requested: Sequence[str] | None, available: list[str]
+    requested: MarkerSetArg, available: list[str]
 ) -> tuple[str, ...]:
     """Resolve the effective marker set, validating against availability."""
+    if isinstance(requested, _AllMarkersSentinel):
+        return tuple(available)
+    reject_string_marker_set(requested)
     if requested is None:
         chosen = default_anatomical_marker_set()
     else:
@@ -351,7 +486,7 @@ def _resolve_marker_set(
 
 
 def _read_z_up_markers(
-    p: Path, marker_set: Sequence[str] | None
+    p: Path, marker_set: MarkerSetArg
 ) -> tuple[Any, list[str], np.ndarray, dict[str, np.ndarray], tuple[int, int]]:
     """Read, pivot, gap-fill and Z-up-convert the chosen markers of ``p``.
 
@@ -579,7 +714,7 @@ def load_body_target_c3d(
     path: Path | str,
     opts: AlignOptions,
     *,
-    marker_set: Sequence[str] | None = None,
+    marker_set: MarkerSetArg = None,
     impact_source: ClubTarget | None = None,
     event_label_for_alignment: str | None = None,
 ) -> BodyTarget:
@@ -606,7 +741,10 @@ def load_body_target_c3d(
         path:           Filesystem path to a ``.c3d`` file.
         opts:           Resampling and impact-alignment options.
         marker_set:     Optional sequence of marker names to extract. When
-                        ``None``, :func:`default_anatomical_marker_set` is used.
+                        ``None``, :func:`default_anatomical_marker_set` is used;
+                        :data:`ALL_MARKERS` keeps every point label in the file.
+                        A bare string is refused with ``TypeError`` (a string is
+                        a sequence of characters, not marker names).
                         Output column order matches the requested order.
         impact_source:  Optional :class:`ClubTarget` whose ``time`` and
                         ``impact_idx`` will be reused so that the body target
@@ -627,6 +765,7 @@ def load_body_target_c3d(
 
     Raises:
         FileNotFoundError: If ``path`` does not exist.
+        TypeError:         If ``marker_set`` is a bare string.
         ValueError:        If ``marker_set`` is empty or references markers
                            absent from the C3D file, if the wrist heuristic
                            cannot find a usable marker, or if the resulting
