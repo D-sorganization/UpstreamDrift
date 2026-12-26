@@ -8,8 +8,6 @@ backend enum comes from :func:`src.shared.python.simulation_backends.available_b
 
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.simulation_backends import GolfModelParams, available_backends
@@ -149,22 +147,17 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with live backend enum from ``available_backends``."""
-    return build_strict_input_schema(
-        SimulationBackendsToolInputs,
-        defaults=SimulationBackendsToolInputs(),
-        enums={"backend": _BACKENDS},
-    )
-
-
 def simulation_backends_contract() -> ToolContract:
     """Return the versioned headless contract for ``simulation_backends``."""
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=build_strict_input_schema(
+            SimulationBackendsToolInputs,
+            defaults=SimulationBackendsToolInputs(),
+            enums={"backend": _BACKENDS},
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
