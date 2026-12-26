@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from src.shared.python.anatomical_angles.event_table import TABLE_EVENTS, UNITS
-from src.shared.python.core.handedness import validate_handedness
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContractRegistry,
@@ -19,7 +17,6 @@ from src.shared.python.tool_contract import (
     validate_inputs,
 )
 from src.tools.anatomical_event_table.tool_contract import (
-    PHASE_FILTER_OPTIONS,
     TOOL_ID,
     TOOL_TITLE,
     anatomical_event_table_contract,
@@ -68,7 +65,7 @@ def test_contract_registers_against_launcher_manifest_and_schema() -> None:
     assert any(r.viewer == "download" for r in contract.results)
 
     group_ids = [g.id for g in contract.ui_hints.groups]
-    assert group_ids == ["source", "filter", "display"]
+    assert group_ids == ["source"]
     fields = ordered_fields(contract)
     assert set(fields) == set(contract.input_schema["properties"])
 
@@ -81,53 +78,17 @@ def test_contract_registers_against_launcher_manifest_and_schema() -> None:
     jsonschema.validate(contract.model_dump(mode="json"), v1_schema)
 
 
-def test_contract_enum_parity_with_event_table() -> None:
-    """Phase filter and default angle unit must match ``event_table``."""
-    contract = anatomical_event_table_contract()
-    props = contract.input_schema["properties"]
-    assert isinstance(props, dict)
-    phase_prop = props["phase_filter"]
-    unit_prop = props["angle_units"]
-    assert isinstance(phase_prop, dict)
-    assert isinstance(unit_prop, dict)
-    assert ("all", *TABLE_EVENTS) == PHASE_FILTER_OPTIONS
-    assert tuple(phase_prop["enum"]) == PHASE_FILTER_OPTIONS
-    assert unit_prop["default"] == UNITS["angle"]
-
-
-def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
-    """Defaults must validate cleanly and invalid inputs must fail closed."""
+def test_contract_needs_an_export_and_nothing_else() -> None:
+    """The export is required, and no setting the table cannot honour is offered."""
     pytest.importorskip("jsonschema")
     contract = anatomical_event_table_contract()
-    defaults = validate_inputs(contract, {})
-    assert defaults["document_path"] == ""
-    assert defaults["handedness"] is None
-    assert validate_inputs(contract, {"handedness": None})["handedness"] is None
-    for h in ("right", "left"):
-        assert (
-            validate_handedness(
-                str(validate_inputs(contract, {"handedness": h})["handedness"])
-            )
-            == h
-        )
-    for p in PHASE_FILTER_OPTIONS:
-        assert validate_inputs(contract, {"phase_filter": p})["phase_filter"] == p
-    for u in ("deg", "rad"):
-        assert validate_inputs(contract, {"angle_units": u})["angle_units"] == u
-    assert defaults["phase_filter"] == "all"
-    assert defaults["include_unverified"] is True
-    assert defaults["angle_units"] == "deg"
-    assert defaults["decimal_places"] == 1
+    inputs = {"document_path": "table.json"}
+    assert validate_inputs(contract, inputs) == inputs
 
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"phase_filter": "backswing_mid"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"angle_units": "gon"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"handedness": "switch"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"decimal_places": 9})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"decimal_places": -1})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"unknown_param": True})
+    for missing in ({}, {"document_path": ""}):
+        with pytest.raises(InvalidToolInputsError) as refused:
+            validate_inputs(contract, missing)
+        assert [error.field for error in refused.value.errors] == ["document_path"]
+    for name, value in (("handedness", "left"), ("angle_units", "rad")):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, {**inputs, name: value})
