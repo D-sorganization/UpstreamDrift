@@ -24,7 +24,7 @@ def _close_grip(model: mujoco.MjModel, data: mujoco.MjData, arm: list[int]) -> f
     qadr, dofs = model.jnt_qposadr[arm], model.jnt_dofadr[arm]
     jp, jr = np.zeros((3, model.nv)), np.zeros((3, model.nv))
     qa, qb, qe, rot = np.zeros(4), np.zeros(4), np.zeros(4), np.zeros(3)
-    for _ in range(12):
+    for _ in range(16):
         mujoco.mju_mat2Quat(qa, data.site_xmat[a])
         mujoco.mju_mat2Quat(qb, data.site_xmat[b])
         mujoco.mju_negQuat(qe, qa)
@@ -38,56 +38,38 @@ def _close_grip(model: mujoco.MjModel, data: mujoco.MjData, arm: list[int]) -> f
     return 1000.0 * float(np.linalg.norm(data.site_xpos[b] - data.site_xpos[a]))
 
 
-def replay_legend_swing(golfer: str, repo: Path = lsr.REPO) -> lsr.LegendSwingReplay:
-    """Retarget the measured swing onto ``golfer`` and measure every frame."""
-    if golfer not in (known := lsr.LEGEND_MODELS):
-        raise ValueError(f"unknown legend {golfer!r}; known: {sorted(known)}")
-    archive, entry = known[golfer]
-    with zipfile.ZipFile(repo / archive) as z:
-        xml = z.read(entry + "model.xml").decode("utf-8")
-        review = json.loads(z.read(entry + "review_pose.json"))
-        subject = json.loads(z.read(entry + "model.json"))["subject"]
-    spec = json.loads((repo / lsr.SOURCE_SPEC).read_text("utf-8"))
-    order = tuple(spec["coordinate_order"])
-    data = mujoco.MjData(model := mujoco.MjModel.from_xml_string(xml))
-    jnt = {model.joint(j).name: j for j in range(model.njnt)}
-    adr = lsr.coordinate_addresses(
-        {n: int(model.jnt_qposadr[j]) for n, j in jnt.items()}, order
+def replay_legend_swing(
+    golfer: str,
+    repo: Path = lsr.REPO,
+    *,
+    config_dir: Path | None = None,
+    model_xml: str | None = None,
+    spec: dict[str, object] | None = None,
+) -> lsr.LegendSwingReplay:
+    """Solve ``golfer``'s fitted swing profile; fail closed if unfitted."""
+    from src.engines.physics_engines.mujoco.python import golfer_swing_solver as gss_mj
+    from src.shared.python.motion_matching import golfer_swing_schema as gss
+
+    profile = gss.load_golfer_swing_profile(
+        golfer,
+        config_dir=config_dir
+        if config_dir is not None
+        else repo / "src/config/necromatcher_swings",
     )
-    base = dict(zip(review["coordinate_order"], review["q"], strict=True))
-    scale = float(subject["stature_m"]) / float(spec["subject"]["stature_m"])
-    rows = lsr.retarget_rows(
-        np.load(repo / lsr.SOURCE_SWING)["q"],
-        order,
-        base_translation={n: base[n] for n in order if n.startswith("Translation")},
-        scale=scale,
-    )
-    feet = [model.site(s).id for s in lsr.FOOT_SITES]
-    data.qpos[:] = 0.0
-    data.qpos[adr] = rows[0]
-    _forward_kinematics(model, data)
-    # Ground the address: lowest foot contact site on z = 0 (world z is up).
-    rows[:, order.index("TranslationInputZ")] -= data.site_xpos[feet, 2].min()
-    arm = [jnt[n] for n in lsr.TRAIL_ARM]
-    head = model.body(lsr.CLUBHEAD_BODY).id
-    qpos, club, gap, foot = [], [], [], []
-    for row in rows:
-        data.qpos[:] = 0.0
-        data.qpos[adr] = row
-        _forward_kinematics(model, data)
-        gap.append(_close_grip(model, data, arm))
-        qpos.append(data.qpos.copy())
-        club.append(data.xpos[head].copy())
-        foot.append(float(data.site_xpos[feet, 2].min()))
-    keys = lsr.detect_swing_keyframes(clubhead := np.array(club), lsr.SOURCE_DT_S)
-    return lsr.LegendSwingReplay(
-        golfer=golfer,
-        model_xml=xml,
-        qpos=np.array(qpos),
-        clubhead_xyz=clubhead,
-        keyframes=keys,
-        closure_mm={k: gap[i] for k, i in keys.items()},
-        min_foot_z_m={k: foot[i] for k, i in keys.items()},
-        max_closure_mm_all_frames=float(max(gap)),
-        stature_scale=scale,
-    )
+    if model_xml is None or spec is None:
+        if golfer not in lsr.LEGEND_MODELS:
+            from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
+                export_full_body_mjcf,
+            )
+            from src.shared.python.model_appearance import player_models
+
+            spec = player_models.build_player_spec(golfer, profile.club_id)
+            model_xml, _ = export_full_body_mjcf(
+                json.dumps(spec).encode("utf-8"), visual=False
+            )
+        else:
+            archive, entry = lsr.LEGEND_MODELS[golfer]
+            with zipfile.ZipFile(repo / archive) as z:
+                model_xml = z.read(entry + "model.xml").decode("utf-8")
+            spec = json.loads((repo / lsr.SOURCE_SPEC).read_text("utf-8"))
+    return gss_mj.solve_golfer_swing(profile, model_xml=model_xml, spec=spec)

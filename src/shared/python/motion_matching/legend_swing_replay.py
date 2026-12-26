@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from itertools import pairwise
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -132,6 +132,10 @@ def evaluate_keyframe_qc(
     return {"passed": all(c["passed"] for c in checks.values()), "checks": checks}
 
 
+class UnfittedGolferError(ValueError):
+    """Raised when a golfer has no fitted swing profile (no silent fallback)."""
+
+
 @dataclass(frozen=True)
 class LegendSwingReplay:
     """A retargeted swing: full qpos series plus per-keyframe measurements."""
@@ -145,6 +149,10 @@ class LegendSwingReplay:
     min_foot_z_m: dict[str, float]
     max_closure_mm_all_frames: float
     stature_scale: float
+    trajectory_sha256: str = ""
+    dt_s: float = SOURCE_DT_S
+    ball_position_m: tuple[float, float, float] | None = None
+    biomechanics: dict[str, Any] = field(default_factory=dict)
 
     def keyframe_qc(self) -> dict[str, Any]:
         """Automated five-keyframe QC of this replay."""
