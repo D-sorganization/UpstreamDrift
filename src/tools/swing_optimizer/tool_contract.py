@@ -43,6 +43,31 @@ SolverName = Literal[
     "bioptim",
 ]
 
+ObjectiveName = Literal[
+    "clubhead_velocity",
+    "ball_distance",
+    "accuracy",
+    "energy_efficiency",
+    "injury_risk",
+    "consistency",
+]
+ConstraintName = Literal[
+    "joint_limits",
+    "torque_limits",
+    "velocity_limits",
+    "contact_constraints",
+    "kinematic_chain",
+]
+
+
+def _default_objectives() -> list[ObjectiveName]:
+    return ["clubhead_velocity", "injury_risk"]
+
+
+def _default_constraints() -> list[ConstraintName]:
+    return ["joint_limits", "torque_limits"]
+
+
 OBJECTIVE_OPTIONS: tuple[str, ...] = tuple(o.value for o in OptimizationObjective)
 CONSTRAINT_OPTIONS: tuple[str, ...] = tuple(c.value for c in OptimizationConstraint)
 
@@ -72,28 +97,13 @@ class SwingOptimizerToolInputs(BaseModel):
     lie_angle: float = Field(default=56.0, ge=40.0, le=80.0)
 
     # Problem & solver configuration
-    objectives: list[
-        Literal[
-            "clubhead_velocity",
-            "ball_distance",
-            "accuracy",
-            "energy_efficiency",
-            "injury_risk",
-            "consistency",
-        ]
-    ] = Field(
-        default_factory=lambda: ["clubhead_velocity", "injury_risk"],
+    objectives: list[ObjectiveName] = Field(
+        default_factory=_default_objectives,
         min_length=1,
     )
-    constraints: list[
-        Literal[
-            "joint_limits",
-            "torque_limits",
-            "velocity_limits",
-            "contact_constraints",
-            "kinematic_chain",
-        ]
-    ] = Field(default_factory=lambda: ["joint_limits", "torque_limits"])
+    constraints: list[ConstraintName] = Field(
+        default_factory=_default_constraints,
+    )
     n_nodes: int = Field(default=50, ge=2, le=500, strict=True)
     swing_duration: float = Field(default=1.2, gt=0.1, le=5.0)
     backswing_fraction: float = Field(default=0.4, gt=0.05, lt=0.95)
