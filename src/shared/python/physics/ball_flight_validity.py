@@ -151,6 +151,18 @@ def landing_azimuth_deg(path: np.ndarray) -> float:
     return float(math.degrees(math.atan2(abs(end_y), end_x)))
 
 
+def ends_on_ground(path: np.ndarray) -> bool:
+    """Whether the last point of ``path`` is a landing, not a mid-air cut-off.
+
+    Precondition: ``path`` is ``(n, 3)`` with ``n >= 1``, heights above ``z = 0``.
+    Postcondition: a height that is not a number is not a landing.
+    """
+    require(
+        path.ndim == 2 and path.shape[1] == 3 and len(path) >= 1, "path invalid", path
+    )
+    return bool(path[-1, 2] <= _GROUND_HEIGHT_TOL_M)
+
+
 def assess_trajectory_validity(
     path: np.ndarray,
     *,
@@ -173,12 +185,11 @@ def assess_trajectory_validity(
                 "down-range reverses (outside the flight model's validity)"
             ),
         )
-    end_height = float(path[-1, 2])
-    if not end_height <= _GROUND_HEIGHT_TOL_M:  # negated so NaN is invalid too
+    if not ends_on_ground(path):
         return FlightValidityVerdict(
             valid=False,
             invalid_reason=(
-                f"flight ends {end_height:.2f} m above the ground before landing "
+                f"flight ends {float(path[-1, 2]):.2f} m above the ground before landing "
                 "(integration time limit reached)"
             ),
         )

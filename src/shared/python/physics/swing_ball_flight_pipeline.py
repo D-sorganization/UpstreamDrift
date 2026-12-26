@@ -140,7 +140,9 @@ class PipelineResult:
         impact_state:       Post-impact ball and clubhead kinematics.
         launch_conditions:  Derived ``LaunchConditions`` fed to the ball-flight sim.
         trajectory:         Full aerodynamic trajectory as ``TrajectoryPoint`` list.
-        carry_m:            Carry distance [m] (horizontal range to landing).
+        carry_m:            Carry distance [m] (horizontal range to landing). When
+                            ``flight_valid`` is false it is only the range to the
+                            last point, not a carry.
         max_height_m:       Maximum ball height [m].
         flight_time_s:      Total flight time [s].
         landing_angle_deg:  Descent angle at landing [degrees, positive].
@@ -163,6 +165,16 @@ class PipelineResult:
     )
     metadata: dict[str, Any] = field(default_factory=dict)
     divot: DivotResult | None = None
+
+    @property
+    def flight_valid(self) -> bool:
+        """Whether the flight is inside the model's validity envelope."""
+        return bool(self.metadata.get("flight_valid", True))
+
+    @property
+    def flight_invalid_reason(self) -> str:
+        """Why the flight is not valid; empty for a valid flight."""
+        return str(self.metadata.get("flight_invalid_reason", "") or "")
 
 
 # ---------------------------------------------------------------------------
