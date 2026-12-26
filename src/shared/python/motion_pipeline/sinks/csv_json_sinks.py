@@ -86,6 +86,32 @@ def _check_finite_marker_trajectory(traj: MarkerTrajectory) -> None:
                 )
 
 
+def _csv_unsupported_fields(traj: MarkerTrajectory) -> list[str]:
+    """Return the fields present in *traj* that a CSV table has no column for."""
+    markers = (marker for frame in traj.frames for marker in frame.markers.values())
+    present = {
+        "calibration": traj.calibration is not None,
+        "subject_id": traj.subject_id is not None,
+        "residual": any(marker.residual is not None for marker in markers),
+    }
+    return [name for name, is_present in present.items() if is_present]
+
+
+def _csv_marker_names(traj: MarkerTrajectory) -> list[str]:
+    """Return sorted marker names, refusing a table ``CSVAdapter`` cannot reopen."""
+    names = sorted({name for frame in traj.frames for name in frame.markers})
+    for name in names:
+        # CSVAdapter splits the raw header line, so quoting cannot protect these.
+        if len(name.splitlines()) != 1 or any(char in name for char in ',;"'):
+            raise ValueError(
+                f"CSV marker name {name!r} must be one non-empty line "
+                "without commas, semicolons or double quotes"
+            )
+    if all(marker.occluded for f in traj.frames for marker in f.markers.values()):
+        raise ValueError("MarkerTrajectory must contain at least one visible marker")
+    return names
+
+
 def _check_finite_values(value: Any, path: str) -> None:
     """Recursively reject non-finite floats before JSON mode converts them to null."""
     if isinstance(value, float):
@@ -118,23 +144,14 @@ class CSVSinkAdapter(MocapSinkAdapter):
         traj, dropped = _resolve_marker_trajectory(
             payload, format_label="CSV", allow_lossy=allow_lossy
         )
-        if traj.calibration is not None:
-            if not allow_lossy:
-                raise LossyConversionError(
-                    "CSV cannot store camera/sensor calibration; pass allow_lossy=True"
-                )
-            dropped.append("calibration")
-        if traj.subject_id is not None and not allow_lossy:
+        dropped.extend(_csv_unsupported_fields(traj))
+        if dropped and not allow_lossy:
             raise LossyConversionError(
-                "CSV cannot store subject_id metadata; pass allow_lossy=True"
+                f"CSV cannot store {', '.join(dropped)}; pass allow_lossy=True"
             )
-        if traj.subject_id is not None:
-            dropped.append("subject_id")
 
         _check_finite_marker_trajectory(traj)
-        marker_names = sorted({name for frame in traj.frames for name in frame.markers})
-        if not marker_names:
-            raise ValueError("MarkerTrajectory must contain at least one marker")
+        marker_names = _csv_marker_names(traj)
 
         header = ["frame", "timestamp"]
         for name in marker_names:

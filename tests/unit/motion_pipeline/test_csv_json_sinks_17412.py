@@ -124,6 +124,69 @@ def test_csv_sink_fails_closed_on_calibration_and_non_finite(tmp_path: Path) -> 
     assert not bad_out.exists()
 
 
+@pytest.mark.parametrize("field", ["subject_id", "residual"])
+def test_csv_sink_refuses_to_drop_a_field_unless_opted_in(
+    tmp_path: Path, field: str
+) -> None:
+    """Each field CSV cannot hold is refused by default and named when dropped."""
+    traj = _sample_trajectory(with_subject_id=field == "subject_id")
+    if field == "residual":
+        # Only the last frame has one, and 0.0 is a real residual.
+        club = traj.frames[-1].markers["CLUB"]
+        measured = club.model_copy(update={"residual": 0.0})
+        traj.frames[-1].markers["CLUB"] = measured
+    out = tmp_path / "lossy.csv"
+    out.write_text("KEEP", encoding="utf-8")
+
+    with pytest.raises(LossyConversionError, match=field):
+        write_any(traj, out)
+    assert out.read_text(encoding="utf-8") == "KEEP"
+
+    receipt = write_any(traj, out, allow_lossy=True)
+    assert receipt.lossy is True
+    assert receipt.dropped_fields == (field,)
+    assert len(load_any(out).frames) == 2
+
+
+@pytest.mark.parametrize("name", ["", "L,SHO", "L;SHO", 'L"SHO', "L\nSHO"])
+def test_csv_sink_refuses_marker_names_its_reader_cannot_reopen(
+    tmp_path: Path, name: str
+) -> None:
+    """A name that breaks the header is refused before any file is written."""
+    traj = _sample_trajectory()
+    traj.frames[0].markers[name] = Marker(name=name, x=0.5, y=0.2, z=1.0)
+    out = tmp_path / "names.csv"
+
+    with pytest.raises(ValueError, match="marker name"):
+        write_any(traj, out)
+    assert not out.exists()
+
+
+def test_csv_sink_keeps_ordinary_marker_names(tmp_path: Path) -> None:
+    """Spaces, slashes and accents in a marker name survive a round trip."""
+    traj = _sample_trajectory()
+    for name in ("L SHO", "T10/left", "tête"):
+        traj.frames[0].markers[name] = Marker(name=name, x=0.5, y=0.2, z=1.0)
+    out = tmp_path / "names.csv"
+
+    write_any(traj, out)
+
+    assert {"L SHO", "T10/left", "tête"} <= set(load_any(out).metadata["joints"])
+
+
+def test_csv_sink_refuses_a_take_with_no_visible_marker(tmp_path: Path) -> None:
+    """A table of blank cells cannot be reopened, so it is refused."""
+    traj = _sample_trajectory()
+    for frame in traj.frames:
+        for name, marker in frame.markers.items():
+            frame.markers[name] = marker.model_copy(update={"occluded": True})
+    out = tmp_path / "blank.csv"
+
+    with pytest.raises(ValueError, match="visible marker"):
+        write_any(traj, out)
+    assert not out.exists()
+
+
 def test_json_sink_round_trips_losslessly_with_calibration(tmp_path: Path) -> None:
     """JSONSinkAdapter preserves calibration, subject_id, and metadata losslessly."""
     traj = _sample_trajectory(with_calibration=True, with_subject_id=True)
