@@ -156,14 +156,19 @@
 
 ### BVH
 
-- **Euler Order**: Varies by source (XYZ, XZY, YXZ, YZX, ZXY, ZYX)
-- **Root Motion**: First 3 channels = translation, next 3 = rotation
+- **Euler Order**: Read per joint from the file's `CHANNELS` lines; each joint's
+  `axes` and `metadata["rotation_order_by_joint"]` keep the declared order
+- **Offsets**: `OFFSET` values become `tpose_offset`, unscaled in the file's units
+- **Root Motion**: Position channels never enter `q`; they are stored per frame in
+  `metadata["root_translation"]` (other joints: `metadata["joint_translations"]`)
+- **Units**: BVH declares no length unit; pass `BVHAdapter(length_unit="cm")` to
+  label it (values are not rescaled), otherwise it is recorded as `"unknown"`
+- **Malformed Files**: Unknown channels or rows of the wrong width raise `ValueError`
 - **Frame Time**: Specified in header (e.g., `FRAME TIME: 0.0333` for 30fps)
-- **Conversion**:
+- **Example**:
   ```python
-  from src.shared.python.motion_pipeline.converters import BVHConverter
-  converter = BVHConverter(euler_order="ZXY")
-  motion = converter.load("motion.bvh")
+  from src.shared.python.motion_pipeline.sources import load_any
+  trajectory = load_any("motion.bvh")
   ```
 
 ### C3D
