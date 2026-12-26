@@ -363,3 +363,147 @@ def test_embed_adapter_setter_seam_exists_on_the_shipped_panel(
 
     assert isinstance(widget, AIAssistantPanel)
     assert widget._sidekick_action_service is service
+
+
+def _focus_tool_delta(arguments_fragment: str) -> dict[str, Any]:
+    """One OpenAI-shaped streamed tool-call delta for subtab.focus."""
+    return {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": "call-1",
+                "function": {
+                    "name": "sidekick-action-subtab-focus",
+                    "arguments": arguments_fragment,
+                },
+            }
+        ]
+    }
+
+
+class _ToolCallAdapter:
+    """Fake provider: requests one tool on pass 1, answers on pass 2."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.contexts_at_call: list[list[tuple[str, str, str | None]]] = []
+
+    def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+        from src.shared.python.ai.types import AgentChunk
+
+        self.calls += 1
+        self.contexts_at_call.append(
+            [(m.role, m.content, m.tool_call_id) for m in context.messages]
+        )
+        if self.calls == 1:
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('{"tab_id": "works'),
+                index=0,
+            )
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('pace"}'),
+                index=1,
+            )
+        else:
+            yield AgentChunk(content="Focused the workspace tab.", index=0)
+
+
+def test_stream_worker_executes_provider_tool_call_round_trip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A streamed tool_call reaches invoke_sidekick_action and returns.
+
+    The OpenAI adapter streams tool calls as fragmented ``tool_call_delta``
+    dicts; the worker must assemble them, dispatch through the panel's
+    executor, append the result to the context, and stream a continuation
+    pass that can see the tool result.
+    """
+    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    adapter = _ToolCallAdapter()
+    worker = StreamWorker(
+        adapter,
+        "focus workspace",
+        panel._context,
+        panel._build_tool_declarations(),
+        tool_executor=panel._execute_provider_tool_call,
+    )
+    emitted: list[str] = []
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert host.focused == ["workspace"]
+    assert adapter.calls == 2
+    tool_messages = [
+        (content, tool_call_id)
+        for role, content, tool_call_id in adapter.contexts_at_call[1]
+        if role == "tool"
+    ]
+    assert tool_messages and tool_messages[0][1] == "call-1"
+    assert "workspace" in tool_messages[0][0]
+    assert emitted == ["Focused the workspace tab."]
+
+
+def test_stream_worker_without_executor_does_not_loop(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """No executor keeps the legacy single-pass behaviour."""
+    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    adapter = _ToolCallAdapter()
+    worker = StreamWorker(adapter, "hi", panel._context, [])
+
+    worker.run()
+
+    assert adapter.calls == 1
+
+
+def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None:
+    """A provider that always requests tools cannot loop forever."""
+    from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    class _AlwaysToolAdapter:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            self.calls += 1
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('{"tab_id": "workspace"}'),
+                index=0,
+            )
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[str] = []
+
+    def _executor(tool_call):  # noqa: ANN001, ANN202
+        from src.shared.python.ai.types import ToolResult
+
+        executed.append(tool_call.name)
+        return ToolResult(tool_call_id=tool_call.id, success=True, result="ok")
+
+    adapter = _AlwaysToolAdapter()
+    worker = StreamWorker(
+        adapter,
+        "hi",
+        panel._context,
+        [],
+        tool_executor=_executor,
+        max_tool_rounds=2,
+    )
+
+    worker.run()
+
+    assert adapter.calls == 2
+    assert executed == ["sidekick-action-subtab-focus"] * 2

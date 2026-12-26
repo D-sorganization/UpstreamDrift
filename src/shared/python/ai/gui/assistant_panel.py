@@ -77,7 +77,12 @@ if TYPE_CHECKING:
     )
 
 from src.shared.python.ai.adapters.base import ToolDeclaration
-from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
+from src.shared.python.ai.types import (
+    ConversationContext,
+    ExpertiseLevel,
+    ToolCall,
+    ToolResult,
+)
 
 logger = get_logger(__name__)
 
@@ -548,7 +553,11 @@ class AIAssistantPanel(QWidget):
         self._input_container.set_busy(True)
         tools = self._build_tool_declarations()
         self._current_worker = StreamWorker(
-            self._adapter, message, self._context, tools
+            self._adapter,
+            message,
+            self._context,
+            tools,
+            tool_executor=self._execute_provider_tool_call,
         )
         self._current_worker.chunk_received.connect(self._on_stream_chunk)
         self._current_worker.finished.connect(self._on_stream_finished)
@@ -943,6 +952,61 @@ class AIAssistantPanel(QWidget):
                 action_id = name.removeprefix(_SIDEKICK_TOOL_PREFIX)
                 break
         return service.invoke(action_id, dict(params or {}), dry_run=dry_run)
+
+    def _is_sidekick_tool_name(self, tool_name: str, service: Any) -> bool:
+        """Whether ``tool_name`` names one of the service's declared actions."""
+        for declared_name, _summary, _schema in _sidekick_action_tools(service):
+            if tool_name in (
+                declared_name,
+                _provider_safe_name(declared_name),
+                declared_name.removeprefix(_SIDEKICK_TOOL_PREFIX),
+            ):
+                return True
+        return False
+
+    def _execute_provider_tool_call(self, tool_call: ToolCall) -> ToolResult:
+        """Dispatch one provider tool call from the StreamWorker loop.
+
+        Sidekick declarations route through :meth:`invoke_sidekick_action`
+        so the service policy verdict and audit record still govern; every
+        other name goes to the tools registry. Failures are returned as
+        ``ToolResult`` errors (never raised) so the model sees the refusal
+        instead of the stream dying.
+        """
+        if not isinstance(tool_call.name, str) or not tool_call.name:
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                success=False,
+                error="tool call has no name",
+            )
+        arguments = dict(tool_call.arguments or {})
+        service = self._sidekick_action_service
+        if service is not None and self._is_sidekick_tool_name(tool_call.name, service):
+            try:
+                result = self.invoke_sidekick_action(tool_call.name, arguments)
+            except Exception as exc:  # noqa: BLE001 - boundary: report, don't raise
+                return ToolResult(
+                    tool_call_id=tool_call.id, success=False, error=str(exc)
+                )
+            if not result.ok:
+                return ToolResult(
+                    tool_call_id=tool_call.id,
+                    success=False,
+                    error=result.error or "action refused",
+                )
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                success=True,
+                result={
+                    "action_id": tool_call.name.removeprefix(_SIDEKICK_TOOL_PREFIX),
+                    "arguments": arguments,
+                    "value": result.value,
+                },
+            )
+        try:
+            return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
+        except Exception as exc:  # noqa: BLE001 - boundary: report, don't raise
+            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _refresh_mcp_status(self) -> None:
         """Query the pool for connected-server count and update the indicator."""
