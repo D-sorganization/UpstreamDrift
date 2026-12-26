@@ -38,6 +38,13 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 
+_SOURCE_FORMAT_DESCRIPTION = (
+    "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
+    "hrnet_json, mediapipe_json, mvnx, opencap_session, openpose_json, "
+    "opensim_sto_mot, qtm_tsv, rw3, trc, auto, passthrough)"
+)
+
+
 class PipelineRequest(BaseModel):
     """
     Pydantic-validated request model for motion pipeline API.
@@ -48,11 +55,7 @@ class PipelineRequest(BaseModel):
     # Adapter configuration
     source_format: str = Field(
         ...,
-        description=(
-            "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
-            "hrnet_json, mediapipe_json, opencap_session, openpose_json, "
-            "opensim_sto_mot, trc, auto, passthrough)"
-        ),
+        description=_SOURCE_FORMAT_DESCRIPTION,
     )
     adapter_options: dict[str, Any] = Field(
         default_factory=dict, description="Format-specific adapter options"
@@ -180,12 +183,6 @@ def _validate_source_format(source_format: str) -> None:
         )
 
 
-_SOURCE_FORMAT_DESCRIPTION = (
-    "Source format (alphapose_json, bvh, c3d, csv, deeplabcut, hmr2, "
-    "hrnet_json, mediapipe_json, opencap_session, openpose_json, "
-    "opensim_sto_mot, trc, auto, passthrough)"
-)
-
 _RUN_DESCRIPTION = """
 Process motion capture data through the full pipeline:
 adapter → preprocessing → scaling → IK → motion-matching
@@ -236,6 +233,11 @@ def _raise_http_for_pipeline_error(
     400 so clients can distinguish bad input from a bug; ``RuntimeError`` ->
     500.
     """
+    from .sources.rw3_adapter import UnverifiedRW3SchemaError
+
+    if isinstance(exc, UnverifiedRW3SchemaError):
+        logger.info(f"Request {request_id}: unverified RW3 schema: {exc}")
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if isinstance(exc, ValueError):
         logger.info(f"Request {request_id}: invalid input: {exc}")
         raise HTTPException(
