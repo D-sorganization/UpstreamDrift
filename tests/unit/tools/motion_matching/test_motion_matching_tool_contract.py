@@ -94,7 +94,9 @@ def test_motion_matching_contract_matches_manifest_schema_and_groups() -> None:
     ]
     fields = ordered_fields(contract)
     assert len(fields) == len(set(fields))
-    assert set(fields) == set(contract.input_schema["properties"])
+    properties = contract.input_schema["properties"]
+    assert isinstance(properties, dict)
+    assert set(fields) == set(properties)
 
     assert tuple((r.kind, r.viewer) for r in contract.results) == (
         ("receipt", "download"),
@@ -221,7 +223,7 @@ def test_motion_matching_contract_cross_field_rules_match_request_via_validate_i
         (False, True),
         (False, True),
     ):
-        payload = {
+        payload: dict[str, Any] = {
             "backend": backend,
             "ik_backend": ik_backend,
             "tracking": tracking,
@@ -235,7 +237,7 @@ def test_motion_matching_contract_cross_field_rules_match_request_via_validate_i
             req_ok = False
 
         if req_ok:
-            resolved = validate_inputs(contract, payload)
+            resolved: dict[str, Any] = dict(validate_inputs(contract, payload))
             request_model.MatchRequest(**resolved)
         else:
             with pytest.raises(InvalidToolInputsError):
@@ -361,3 +363,84 @@ def test_motion_matching_contract_pins_deliberate_bound_differences() -> None:
             capture="driver", club="driver", **canonical_payload
         )
         assert request.neural_mode == canonical
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        (field, value)
+        for field in (*_SUBJECT_BOUND_FIELDS, "shooting_gain")
+        for value in (
+            -sys.float_info.max,
+            -1e-9,
+            0.0,
+            1e-9,
+            1.0 - 1e-9,
+            1.0,
+            1.0 + 1e-9,
+            sys.float_info.max,
+        )
+    ]
+    + [("shooting_fit", value) for value in (-1, 0, 1, 2**63, 2.5, "3")],
+)
+def test_numeric_validation_agrees_with_match_request(field: str, value: Any) -> None:
+    """Both contract paths agree with the request, including absent upper bounds.
+
+    Finite extremes expose any finite upper limit added to just one definition.
+    Integral floats and booleans are deliberately excluded here: MatchRequest's
+    isinstance(int) check and the strict contract already differ on those types.
+    """
+    mod = _load_contract_module()
+    contract = mod.motion_matching_contract()
+    payload = {"capture": "driver", "club": "driver", field: value}
+    answers: dict[str, bool] = {}
+    for name, validate in (
+        ("MatchRequest", lambda: request_model.MatchRequest(**payload)),
+        ("validate_inputs", lambda: validate_inputs(contract, payload)),
+        (
+            "MotionMatchingToolInputs",
+            lambda: mod.MotionMatchingToolInputs.model_validate(payload),
+        ),
+    ):
+        try:
+            validate()
+        except (ValueError, InvalidToolInputsError):
+            answers[name] = False
+        else:
+            answers[name] = True
+    assert len(set(answers.values())) == 1, f"{field}={value!r}: {answers}"
+
+
+@pytest.mark.parametrize("value", ["3", b"3", 3.0, True, False])
+def test_shooting_fit_refuses_non_strict_integer_inputs(value: Any) -> None:
+    """The direct Pydantic entry point must reject coercible integer inputs."""
+    mod = _load_contract_module()
+    with pytest.raises(ValidationError) as exc_info:
+        mod.MotionMatchingToolInputs.model_validate({"shooting_fit": value})
+    assert [(error["loc"], error["type"]) for error in exc_info.value.errors()] == [
+        (("shooting_fit",), "int_type")
+    ]
+
+
+@pytest.mark.parametrize(
+    "value,accepted",
+    [
+        (None, True),
+        (-1.0, False),
+        (0.0, False),
+        (1e-9, True),
+        (179.999999, True),
+        (180.0, False),
+        (sys.float_info.max, False),
+    ],
+)
+def test_request_only_cutoff_bounds(value: float | None, accepted: bool) -> None:
+    """Pin both Nyquist edges of the deliberately omitted request-only field."""
+    if accepted:
+        request = request_model.MatchRequest(
+            capture="driver", club="driver", cutoff_hz=value
+        )
+        assert request.cutoff_hz == value
+    else:
+        with pytest.raises(ValueError, match="cutoff_hz"):
+            request_model.MatchRequest(capture="driver", club="driver", cutoff_hz=value)
