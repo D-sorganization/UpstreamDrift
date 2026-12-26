@@ -161,6 +161,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 948 | `src/shared/python/signal_toolkit/signal_processing.py` |
 | 947 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab_optimized/visualization/SkeletonPlotter.m` |
 | 944 | `src/shared/python/engine_core/cross_engine_validator.py` |
+| 944 | `src/motion_capture/hackmotion_clock_sync.py` |
 | 943 | `src/bunkershot3d/solvers/shot.py` |
 | 943 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_match_export.m` |
 | 942 | `src/shared/python/estimation/dime_dynamics_window.py` |
