@@ -19,13 +19,17 @@ from src.shared.python.putting_dynamics.types import (
     TYPICAL_HEAD_MOI_KG_M2,
     TYPICAL_LOFT_DEG,
 )
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    FieldHint,
+    GroupHint,
+    ResultHint,
+    ToolContract,
+    UiHints,
+)
 
 TOOL_ID = "putting_green"
 TOOL_TITLE = "Putting Green Simulator"
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
+ControlKind = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
 
 
 class PuttingGreenToolInputs(BaseModel):
@@ -64,7 +68,7 @@ _GROUPS = (
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("balance_type", "select", "putter", None, "Optional named putter balance preset."),
     ("putter_speed_mps", "number", "putter", "m/s", "Putter head speed at impact."),
     ("loft_deg", "number", "putter", "deg", "Dynamic loft at impact."),
@@ -101,10 +105,25 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
     ("random_seed", "number", "shot", None, "Deterministic PRNG seed."),
 )
 
-_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
-    ("trajectory_3d", "application/json", "kinematics_3d", "3-D Ball Trajectory"),
-    ("aim_solution", "application/json", "report_preview", "Aim and Pace Solution"),
-    ("putt_record", "application/json", "download", "Simulation Record"),
+_RESULTS: tuple[ResultHint, ...] = (
+    ResultHint(
+        kind="trajectory_3d",
+        media_type="application/json",
+        viewer="kinematics_3d",
+        title="3-D Ball Trajectory",
+    ),
+    ResultHint(
+        kind="aim_solution",
+        media_type="application/json",
+        viewer="report_preview",
+        title="Aim and Pace Solution",
+    ),
+    ResultHint(
+        kind="putt_record",
+        media_type="application/json",
+        viewer="download",
+        title="Simulation Record",
+    ),
 )
 
 
@@ -130,22 +149,20 @@ def _input_schema() -> dict[str, Any]:
 
 def _ui_hints() -> UiHints:
     """Build ordered UI hints for the Putting Green input groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
+    fields = {
+        name: FieldHint(
+            control=ctrl,
+            group=grp,
+            order=sum(1 for _, _, g, _, _ in _FIELDS[:idx] if g == grp),
+            unit=unit,
+            help=help_text,
+        )
+        for idx, (name, ctrl, grp, unit, help_text) in enumerate(_FIELDS)
+    }
+    return UiHints(
+        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
+        fields=fields,
+    )
 
 
 def putting_green_contract() -> ToolContract:
@@ -156,10 +173,7 @@ def putting_green_contract() -> ToolContract:
         title=TOOL_TITLE,
         input_schema=_input_schema(),
         ui_hints=_ui_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        results=_RESULTS,
     )
 
 
