@@ -74,6 +74,7 @@ class BVHAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Return whether *path* is a readable BVH file starting with HIERARCHY."""
         p = Path(path)
         if p.suffix.lower() not in cls.file_extensions:
             return False
@@ -85,6 +86,7 @@ class BVHAdapter(MocapSourceAdapter):
             return False
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Return the FPS and frame count declared by the file's MOTION header."""
         p = Path(path)
         text = p.read_text(encoding="utf-8")
         frame_time_match = re.search(
@@ -113,6 +115,7 @@ class BVHAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> JointTrajectory:
+        """Load *path* as a joint trajectory, preferring the native parser."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"BVH file not found: {p}")
