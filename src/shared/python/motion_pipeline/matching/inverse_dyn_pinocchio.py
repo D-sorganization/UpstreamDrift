@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,33 @@ except Exception:  # pragma: no cover - fallback path  # noqa: BLE001
 
 def _use_rust_outer_loop() -> bool:
     return _HAVE_RUST_PIN_ID and os.environ.get("RUST_OUTER_LOOP", "1") == "1"
+
+
+def require_lossy_import_calibration(trajectory: JointTrajectory) -> None:
+    """Fail closed when a lossy mocap import omits sensor-to-segment calibration (#17412)."""
+    metadata = getattr(trajectory, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return
+    dropped = metadata.get("dropped_channels")
+    is_lossy = (
+        metadata.get("lossy") is True
+        or metadata.get("lossy_import") is True
+        or metadata.get("conversion_lossy") is True
+        or (isinstance(dropped, (list, tuple)) and len(dropped) > 0)
+    )
+    if not is_lossy:
+        return
+    cal = metadata.get("sensor_to_segment_calibration")
+    valid_cal = (
+        isinstance(cal, Mapping)
+        and len(cal) > 0
+        and all(isinstance(k, str) and bool(k.strip()) for k in cal)
+    )
+    if not valid_cal:
+        raise ValueError(
+            f"Lossy mocap import {trajectory.id!r} omits required "
+            "sensor-to-segment calibration frames for inverse dynamics."
+        )
 
 
 class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
@@ -378,6 +406,7 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             raise ValueError("reference and rig must be provided")
         if not reference.frames:
             raise ValueError("reference must have at least one frame")
+        require_lossy_import_calibration(reference)
 
         try:
             import pinocchio as pin  # type: ignore[import-not-found]

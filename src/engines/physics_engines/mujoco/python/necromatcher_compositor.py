@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import tempfile
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -10,8 +12,10 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from src.shared.python.core.process_safety import managed_popen
 from src.shared.python.video_codec.mp4_writer import find_ffmpeg
 
+_ENCODE_TIMEOUT_S = 600.0
 CANVAS_W, CANVAS_H, HEADER_H, FOOTER_H, VIEW_W, VIEW_H = 1920, 1080, 52, 68, 960, 960
 _BG, _BAR, _DIV, _STRIP = (13, 19, 28), (16, 25, 38), (36, 49, 66), (22, 33, 48)
 _WHITE, _MUTED, _ACC = (244, 247, 250), (168, 184, 200), (56, 189, 128)
@@ -152,27 +156,60 @@ def encode_h264_mp4(
     cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}"]
     cmd += ["-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "medium"]
     cmd += ["-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-    cmd.append(str(target))
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    count = 0
-    try:
-        assert proc.stdin is not None
-        for frame in frames:
-            arr = np.ascontiguousarray(frame, np.uint8)
-            if arr.shape != (height, width, 3):
-                raise ValueError(f"frame shape {arr.shape} != {(height, width, 3)}")
-            proc.stdin.write(arr.tobytes())
-            count += 1
-        proc.stdin.close()
-        err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-        rc = proc.wait()
-    except Exception:
-        proc.kill()
-        proc.wait()
-        raise
-    if count == 0 or rc != 0:
-        raise RuntimeError(f"ffmpeg failed (frames={count}, rc={rc}): {err.strip()}")
+    cmd += ["-nostats", "-loglevel", "error"]
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        output = Path(directory) / "encoded.mp4"
+        _stream_rgb(cmd + [str(output)], frames, (height, width, 3))
+        if not output.is_file() or not output.stat().st_size:
+            raise RuntimeError("ffmpeg produced no video")
+        output.replace(target)
     return target
+
+
+def _stream_rgb(
+    cmd: list[str], frames: Iterable[np.ndarray], shape: tuple[int, int, int]
+) -> None:
+    """Keep stderr off the pipe and bound both stdin backpressure and exit."""
+    count = 0
+    expired = threading.Event()
+    broken = False
+    with tempfile.TemporaryFile() as errors:
+        with managed_popen(
+            cmd, stdin=subprocess.PIPE, stderr=errors, timeout=_ENCODE_TIMEOUT_S
+        ) as proc:
+
+            def expire() -> None:
+                if proc.poll() is None:
+                    expired.set()
+                    proc.kill()
+
+            # wait(timeout=...) alone cannot interrupt a blocked stdin write.
+            watchdog = threading.Timer(_ENCODE_TIMEOUT_S, expire)
+            watchdog.start()
+            try:
+                assert proc.stdin is not None
+                try:
+                    with proc.stdin as stream:
+                        for frame in frames:
+                            arr = np.ascontiguousarray(frame, np.uint8)
+                            if arr.shape != shape:
+                                raise ValueError(f"frame shape {arr.shape} != {shape}")
+                            stream.write(arr.tobytes())
+                            count += 1
+                except BrokenPipeError:
+                    broken = True
+                rc = proc.wait(timeout=_ENCODE_TIMEOUT_S)
+            except subprocess.TimeoutExpired as exc:
+                raise TimeoutError("ffmpeg encode timed out") from exc
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+        if expired.is_set():
+            raise TimeoutError("ffmpeg encode timed out")
+        if broken or not count or rc:
+            errors.seek(max(0, errors.tell() - 8192))
+            detail = errors.read().decode("utf-8", "replace").strip()
+            raise RuntimeError(f"ffmpeg failed (frames={count}, rc={rc}): {detail}")
 
 
 def check_render_qc(

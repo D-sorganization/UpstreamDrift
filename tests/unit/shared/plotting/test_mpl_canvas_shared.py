@@ -124,3 +124,16 @@ def test_add_subplot_and_clear_axes(canvas) -> None:
 
     canvas.clear_axes()
     assert not canvas.fig.axes
+
+
+def test_close_event_and_post_close_draws_are_safe(canvas) -> None:
+    """``close()`` defuses the canvas and subsequent draw/clear calls are no-ops."""
+    canvas.add_subplot(111)
+    canvas.draw_idle()
+    assert canvas._draw_pending is True
+    canvas.close()
+    assert canvas._canvas_closed is True and canvas._draw_pending is False
+    canvas.draw_idle()
+    canvas.draw()
+    canvas.clear_axes()
+    assert canvas.fig.axes and canvas._draw_pending is False

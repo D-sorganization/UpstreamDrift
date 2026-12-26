@@ -60,9 +60,11 @@ _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})\Z")
 _MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}\Z")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _SUBJECT_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
+# Raw capture file names are source-path leaks in labels and exports (#17412).
+_RAW_CAPTURE_SUFFIXES = (".c3d", ".rw3")
 _FORBIDDEN_MARKER_TOKENS = (
     "@",
-    ".c3d",
+    *_RAW_CAPTURE_SUFFIXES,
     "/users/",
     "/home/",
     "\\users\\",
@@ -952,7 +954,7 @@ class SanitizedC3DMetadataV1:
         lowered_text = text.lower()
         for leaked in (
             "@",
-            ".c3d",
+            *_RAW_CAPTURE_SUFFIXES,
             "/users/",
             "/home/",
             "\\users\\",

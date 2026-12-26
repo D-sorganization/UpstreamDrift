@@ -26,3 +26,18 @@ def _reset_api_rate_limiter(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     except (ImportError, AttributeError, RuntimeError):
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _stub_claude_cli_for_tool_gates(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Register ``claude_ask`` for the tool-gate tests on hosts without the CLI.
+
+    The registrar offers ``claude_ask`` only when ``claude`` is on ``PATH``, so
+    the host gate would otherwise go untested on CI runners (#17304).
+    """
+    if request.module.__name__.endswith("test_chat_service_tool_gates"):
+        from src.shared.python.ai.tools.cli_tools import ClaudeCodeTool
+
+        monkeypatch.setattr(ClaudeCodeTool, "is_available", lambda _self: True)

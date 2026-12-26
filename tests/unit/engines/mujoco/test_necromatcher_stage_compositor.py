@@ -95,3 +95,110 @@ def test_encode_h264_mp4_roundtrip_ffprobe(tmp_path: Path) -> None:
     frames = [comp.compose_dual_angle_frame(_view(i), _view(i + 9), {"display_name": f"F{i}"}) for i in range(4)]  # fmt: skip
     out = comp.encode_h264_mp4(frames, tmp_path / "clip.mp4", fps=30, crf=20)
     assert _probe_video_stream(out) == ("h264", 1920, 1080)
+
+
+def test_missing_encoder(monkeypatch, tmp_path):
+    monkeypatch.setattr(comp, "find_ffmpeg", lambda: None)
+    with pytest.raises(RuntimeError, match="ffmpeg executable not found"):
+        comp.encode_h264_mp4([], tmp_path / "clip.mp4")
+
+
+def _fake_encoder(monkeypatch, script):
+    """Exercise real OS pipes with a controlled imageio fallback executable."""
+    import sys
+    from types import SimpleNamespace
+
+    launch = subprocess.Popen
+    children = []
+
+    def start(args, **kwargs):
+        assert args[0] == "bundled-ffmpeg"
+        child = launch([sys.executable, "-c", script, args[-1]], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(shutil, "which", lambda *_: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "imageio_ffmpeg",
+        SimpleNamespace(get_ffmpeg_exe=lambda: "bundled-ffmpeg"),
+    )
+    monkeypatch.setattr(subprocess, "Popen", start)
+    return children
+
+
+def test_noisy_fallback_encoder(monkeypatch, tmp_path):
+    monkeypatch.setattr(comp, "_ENCODE_TIMEOUT_S", 5.0)
+    children = _fake_encoder(
+        monkeypatch,
+        """
+import sys
+from pathlib import Path
+sys.stderr.buffer.write(b'x' * 2000000)
+Path(sys.argv[1]).write_bytes(sys.stdin.buffer.read())
+""",
+    )
+    rgb = _view(3, 256)
+    out = comp.encode_h264_mp4([rgb], tmp_path / "out.mp4", width=256, height=256)
+    assert children[0].returncode == 0
+    assert out.read_bytes() == rgb.tobytes()
+
+
+@pytest.mark.parametrize("read_input", [True, False])
+def test_encoder_timeout_during_wait_or_write(monkeypatch, tmp_path, read_input):
+    script = "import time, sys\n"
+    if read_input:
+        script += "sys.stdin.buffer.read()\n"
+    children = _fake_encoder(monkeypatch, script + "time.sleep(15)")
+    monkeypatch.setattr(comp, "_ENCODE_TIMEOUT_S", 0.5)
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"good")
+    with pytest.raises(TimeoutError, match="ffmpeg"):
+        comp.encode_h264_mp4([_view(2, 1024)], out, width=1024, height=1024)
+    assert children[0].returncode is not None
+    assert out.read_bytes() == b"good"
+    assert list(tmp_path.iterdir()) == [out]
+
+
+def test_encoder_preserves_diagnostics_and_output(monkeypatch, tmp_path):
+    _fake_encoder(
+        monkeypatch,
+        """
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b'partial')
+sys.exit('codec missing')
+""",
+    )
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"good")
+    with pytest.raises(RuntimeError, match="codec missing"):
+        comp.encode_h264_mp4([_view(1, 1024)], out, width=1024, height=1024)
+    assert out.read_bytes() == b"good"
+
+
+@pytest.mark.parametrize("failure", [ValueError, KeyboardInterrupt])
+def test_bad_frame_source_preserves_output(monkeypatch, tmp_path, failure):
+    children = _fake_encoder(monkeypatch, "import sys; sys.stdin.buffer.read()")
+
+    def frames():
+        yield _view(1, 64)
+        raise failure
+
+    out = tmp_path / "out.mp4"
+    with pytest.raises(failure):
+        comp.encode_h264_mp4(frames(), out, width=64, height=64)
+    assert children[0].returncode is not None
+    assert not out.exists()
+
+
+def test_empty_encode_preserves_existing_clip(monkeypatch, tmp_path):
+    _fake_encoder(
+        monkeypatch,
+        "import sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(b'header')",
+    )
+    target = tmp_path / "clip.mp4"
+    target.write_bytes(b"original")
+    with pytest.raises(RuntimeError, match="frames=0"):
+        comp.encode_h264_mp4([], target)
+    assert target.read_bytes() == b"original"
