@@ -2,105 +2,109 @@
   "issue": 15251,
   "evidence": "kinematic only; forward dynamics and marker residuals not assessed",
   "bundle_sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
+  "wrist_zero_to_cuff_deg": {
+    "lead": 0.0,
+    "trail": 0.0
+  },
   "sampled_frames": {
     "first": 0,
     "last": 1650,
     "stride": 10,
     "count": 166
   },
-  "worst_club_carry_m": 3.513470363667373e-08,
-  "worst_anchor_error_m": 1.0002854516661407e-07,
-  "least_anchor_error_before_m": 0.04765041736147307,
+  "worst_club_carry_m": 0.00031971227302296344,
+  "worst_anchor_error_m": 0.00031971227202666215,
+  "least_anchor_error_before_m": 0.10651224552939018,
   "largest_step_source": {
     "coordinate": "RWInputY",
     "from_frame": 1320,
     "step_deg": 16.0
   },
   "largest_step_refit": {
-    "coordinate": "LFInput",
-    "from_frame": 1280,
-    "step_deg": 24.5
+    "coordinate": "RSInputX",
+    "from_frame": 1230,
+    "step_deg": 170.7
   },
   "events": {
     "address": {
       "frame": 0,
       "elbow_flexion_deg": {
-        "lead": 31.29,
-        "trail": 55.11
+        "lead": 53.01,
+        "trail": 55.15
       },
       "joint_limit_margin_deg": {
-        "LEInput": 36.29,
-        "LWInputX": 24.58,
-        "LWInputY": 0.0,
-        "REInput": 60.11,
-        "RWInputX": 12.05,
-        "RWInputY": 34.42
+        "LEInput": 58.01,
+        "LWInputX": 17.66,
+        "LWInputY": 51.25,
+        "REInput": 60.15,
+        "RWInputX": 25.97,
+        "RWInputY": 60.08
       },
       "forearm_to_cuff_deg": {
-        "lead": 20.68,
-        "trail": 17.12
+        "lead": 20.08,
+        "trail": 17.13
       }
     },
     "top": {
       "frame": 1103,
       "elbow_flexion_deg": {
-        "lead": 62.9,
-        "trail": 113.89
+        "lead": 63.05,
+        "trail": 114.38
       },
       "joint_limit_margin_deg": {
-        "LEInput": 67.9,
-        "LWInputX": 30.38,
-        "LWInputY": 65.12,
-        "REInput": 36.11,
-        "RWInputX": 26.26,
-        "RWInputY": 42.8
+        "LEInput": 68.05,
+        "LWInputX": 0.0,
+        "LWInputY": 0.41,
+        "REInput": 35.62,
+        "RWInputX": 16.14,
+        "RWInputY": 0.0
       },
       "forearm_to_cuff_deg": {
-        "lead": 71.58,
-        "trail": 72.31
+        "lead": 71.57,
+        "trail": 70.25
       }
     },
     "impact": {
       "frame": 1325,
       "elbow_flexion_deg": {
-        "lead": -5.0,
-        "trail": 60.84
+        "lead": 42.29,
+        "trail": 68.48
       },
       "joint_limit_margin_deg": {
-        "LEInput": 0.0,
-        "LWInputX": 2.71,
-        "LWInputY": 15.38,
-        "REInput": 65.84,
-        "RWInputX": 0.0,
-        "RWInputY": 61.77
+        "LEInput": 47.29,
+        "LWInputX": 23.67,
+        "LWInputY": 64.96,
+        "REInput": 73.48,
+        "RWInputX": 7.07,
+        "RWInputY": 41.31
       },
       "forearm_to_cuff_deg": {
-        "lead": 11.8,
-        "trail": 41.84
+        "lead": 17.07,
+        "trail": 42.59
       }
     },
     "finish": {
       "frame": 1650,
       "elbow_flexion_deg": {
-        "lead": 86.03,
-        "trail": 49.58
+        "lead": 108.39,
+        "trail": 63.58
       },
       "joint_limit_margin_deg": {
-        "LEInput": 63.97,
-        "LWInputX": 4.08,
-        "LWInputY": 52.33,
-        "REInput": 54.58,
-        "RWInputX": 17.79,
-        "RWInputY": 35.08
+        "LEInput": 41.61,
+        "LWInputX": 0.0,
+        "LWInputY": 0.0,
+        "REInput": 68.58,
+        "RWInputX": 12.95,
+        "RWInputY": 0.0
       },
       "forearm_to_cuff_deg": {
-        "lead": 99.79,
-        "trail": 81.85
+        "lead": 71.94,
+        "trail": 70.46
       }
     }
   },
   "images_sha256": {
-    "swing_refit.png": "11dc25b595742cda1ad79dba3973c107c0a8b9eff87cb8f58d9864b5d0d0b039",
-    "swing_refit.gif": "17fcbebf29ce28f49499169626a23188e68fad7ba31d105cdf78fb88e65ccbff"
+    "swing_refit.png": "c5bc047550b0bd6e3d035c5199614954b313937fc8f1529e7274df40f7937036",
+    "swing_refit.gif": "39c7c26d245efcaf7eaccd87114fff200444387c7b2e8973edf8c9af99d90af1"
   }
 }

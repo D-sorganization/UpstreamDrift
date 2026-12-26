@@ -57,6 +57,9 @@ mirrored is refused.
    from the skinned forearm cuff on the driver spec.
    `align_wrist_zero_to_forearm_cuffs(spec)` turns it onto the cuff; it is not
    part of the current model, because a pose fitted before it must be refitted.
+   `render_swing_refit.py` applies that alignment before refitting the swing,
+   and `refit_arms_to_club` starts and rests rotated wrist coordinates from
+   aligned neutral (`0.0` rad) instead of the old unaligned angles.
 4. Give the club the current shaft with `with_current_shaft(spec)`
    (`motion_matching/execution/spec_revisions.py`); a chain spec is kept.
 

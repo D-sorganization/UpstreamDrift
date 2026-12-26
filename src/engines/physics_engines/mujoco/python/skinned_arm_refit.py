@@ -50,6 +50,7 @@ Array = NDArray[np.float64]
 #: carries one of these: elbow, forearm, scapula, shoulder, wrist.
 ARM_COORDINATE_KEYS = ("EInput", "FInput", "ScapInput", "SInput", "WInput")
 _ELBOW_KEY = "EInput"
+_WRIST_KEY = "WInput"
 _SITE_ON_HAND, _SITE_ON_CLUB = "native_closure_a", "native_closure_b"
 #: Residual scales: a millimetre of position counts like 5 mrad of turn.
 _POSITION_SCALE_M, _TURN_SCALE_RAD = 1e-3, 5e-3
@@ -300,6 +301,46 @@ def coordinate_limits_deg(spec: Mapping[str, Any]) -> dict[str, tuple[float, flo
     }
 
 
+def _wrist_joint_frames(
+    spec: Mapping[str, Any],
+) -> dict[str, tuple[Array, tuple[str, ...]]]:
+    """Map each wrist joint child body to its follower rotation and coordinates."""
+    frames: dict[str, tuple[Array, tuple[str, ...]]] = {}
+    for joint in spec.get("joints", ()):
+        coords = tuple(
+            str(prim["coordinate"])
+            for prim in joint.get("primitives", ())
+            if _WRIST_KEY in str(prim.get("coordinate", ""))
+        )
+        if not coords:
+            continue
+        follower = np.asarray(joint["child_to_follower"], dtype=np.float64)
+        frames[str(joint["child"])] = (follower[:3, :3], coords)
+    return frames
+
+
+def _rotated_wrist_coordinates(
+    spec_from: Mapping[str, Any], spec_to: Mapping[str, Any]
+) -> frozenset[str]:
+    """Wrist coordinates whose joint follower frame turned from ``spec_from`` to ``spec_to``.
+
+    When ``align_wrist_zero_to_forearm_cuffs`` turns a wrist joint's zero onto
+    the skinned cuff, the numeric wrist angles from ``spec_from`` live in the
+    old frame. Returning those coordinate names lets the refit start and pull
+    them from aligned neutral (0 rad) instead of the old unaligned angles.
+    """
+    before = _wrist_joint_frames(spec_from)
+    after = _wrist_joint_frames(spec_to)
+    rotated: list[str] = []
+    for child, (rot_to, coords) in after.items():
+        if child not in before:
+            continue
+        rot_from, _ = before[child]
+        if not np.allclose(rot_from, rot_to, atol=1e-6):
+            rotated.extend(coords)
+    return frozenset(rotated)
+
+
 def _free_coordinates(
     spec: Mapping[str, Any], also_free: Sequence[str], twist_weight: float
 ) -> tuple[list[int], Array, Array, Array]:
@@ -386,6 +427,13 @@ def refit_arms_to_club(
     from a nearly straight one it can settle in a worse, overextended solution.
     The lead elbow keeps its start, because a lead arm is straight at impact.
 
+    When ``spec_to`` rotates a wrist joint's ``child_to_follower`` frame
+    relative to ``spec_from`` (for example after
+    :func:`skinned_hand_wrists.align_wrist_zero_to_forearm_cuffs`), those
+    wrist coordinates start and pull toward ``0.0`` rad (the aligned cuff
+    neutral) unless overridden by ``posture``, rather than toward ``q``'s
+    unaligned numeric angles.
+
     Preconditions: both specs share ``coordinate_order`` and handedness, hold a
     club, and match the mirrored left-handed structure when left-handed; ``q``
     has one finite value per coordinate; ``alignment_weight >= 0``; every
@@ -413,7 +461,28 @@ def refit_arms_to_club(
         posture,
         opts.posture_weight,
     )
-    source, target = _Model(spec_from), _Model(spec_to)
+    problem = _build_refit_problem(spec_from, spec_to, start, club, opts)
+    return _solve_refit(
+        _Model(spec_to),
+        problem,
+        alignment_weight=opts.alignment_weight,
+        hold_club=opts.hold_club,
+        bent_start_deg={}
+        if bend is None
+        else {f"{trail_side(club.handedness)}{_ELBOW_KEY}": bend},
+    )
+
+
+def _build_refit_problem(
+    spec_from: Mapping[str, Any],
+    spec_to: Mapping[str, Any],
+    start: Array,
+    club: Any,
+    opts: RefitOptions,
+) -> _RefitProblem:
+    """Assemble target club frame, forearm cuffs, bounds, and pull targets."""
+    posture = dict(opts.posture or {})
+    source = _Model(spec_from)
     source.pose(start)
     club_rotation, club_origin = source.club_frame()
     cuffs = {
@@ -426,12 +495,18 @@ def refit_arms_to_club(
         spec_to, (*opts.also_free, *posture), opts.twist_weight
     )
     order = list(spec_to["coordinate_order"])
-    rest = start[arms].copy()  # where each solved coordinate is pulled to
+    initial = start[arms].copy()
+    rotated_wrists = _rotated_wrist_coordinates(spec_from, spec_to)
+    for at, coord_index in enumerate(arms):
+        if order[coord_index] in rotated_wrists:
+            initial[at] = 0.0
+    rest = initial.copy()  # where each solved coordinate is pulled to
     for name, angle in posture.items():
         at = arms.index(order.index(name))
         rest[at], stay[at] = angle, opts.posture_weight
-    problem = _RefitProblem(
+    return _RefitProblem(
         start=start,
+        initial=initial,
         arms=arms,
         club_rotation=club_rotation,
         club_origin=club_origin,
@@ -441,15 +516,6 @@ def refit_arms_to_club(
         rest=rest,
         stay=stay,
     )
-    return _solve_refit(
-        target,
-        problem,
-        alignment_weight=opts.alignment_weight,
-        hold_club=opts.hold_club,
-        bent_start_deg={}
-        if bend is None
-        else {f"{trail_side(club.handedness)}{_ELBOW_KEY}": bend},
-    )
 
 
 @dataclass(frozen=True)
@@ -457,6 +523,7 @@ class _RefitProblem:
     """Kinematics targets, bounds, and coordinate pulls for ``_solve_refit``."""
 
     start: Array
+    initial: Array
     arms: list[int]
     club_rotation: Array
     club_origin: Array
@@ -476,7 +543,7 @@ def _solver_starts(
     second start, which is left out when it would repeat the first.
     """
     low, high = problem.low + 1e-9, problem.high - 1e-9
-    own = np.clip(problem.start[problem.arms], low, high)
+    own = np.clip(problem.initial, low, high)
     bent = own.copy()
     for name, flexion in bent_start_deg.items():
         at = problem.arms.index(order.index(name))
