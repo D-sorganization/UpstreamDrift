@@ -122,6 +122,23 @@ def test_grip_wrench_plots_contract_matches_manifest_and_schema() -> None:
     )
 
 
+def test_grip_wrench_plots_contract_inlines_the_shared_strict_schema_builder() -> None:
+    """The contract builds its schema inline, not through a private helper.
+
+    A private ``_input_schema()`` helper duplicates the ``_input_schema()`` /
+    ``ToolContract(...)`` block that every sibling contract declares, so the
+    repository DRY duplication gate flags the second one to land (fingerprint
+    ``06eeb263af38``). The shared builder keeps the schema strict.
+    """
+    mod = _load_contract_module()
+    assert not hasattr(mod, "_input_schema")
+
+    source = Path(str(mod.__file__)).read_text(encoding="utf-8")
+    assert "input_schema=build_strict_input_schema(" in source
+    inline_args = source.split("input_schema=build_strict_input_schema(", 1)[1]
+    assert inline_args.lstrip().startswith("GripWrenchPlotsToolInputs")
+
+
 def test_grip_wrench_plots_defaults_and_variants_build_sensitivity_spec() -> None:
     """Validated defaults, OU with bandwidth, and persistent build SensitivitySpec."""
     mod = _load_contract_module()

@@ -17,8 +17,6 @@ Contract scope:
 
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.shared.python.loop_nullspace.sensitivity_options import option_catalogue
@@ -27,6 +25,7 @@ from src.shared.python.tool_contract import (
     ResultViewer,
     ToolContract,
     build_result_hints,
+    build_strict_input_schema,
     build_ui_hints,
 )
 from src.tools.grip_wrench_plots.variability_request import parse_channels
@@ -148,32 +147,22 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with runnable enums from ``option_catalogue()``."""
-    schema = GripWrenchPlotsToolInputs.model_json_schema()
-    schema["additionalProperties"] = False
-    properties = schema["properties"]
-    enum_map = (
-        ("stage", _allowed_ids("stages")),
-        ("spectrum", _allowed_ids("spectra", exclude=_EXCLUDED_SPECTRA)),
-        ("mechanism", _allowed_ids("mechanisms", exclude=_EXCLUDED_MECHANISMS)),
-        ("outcome", _allowed_ids("outcomes")),
-    )
-    for field_name, ids in enum_map:
-        properties[field_name]["enum"] = ids
-        properties[field_name]["default"] = (
-            _DEFAULT_MECHANISM if field_name == "mechanism" else ids[0]
-        )
-    return schema
-
-
 def grip_wrench_plots_contract() -> ToolContract:
     """Return the versioned headless contract for ``grip_wrench_plots``."""
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=build_strict_input_schema(
+            GripWrenchPlotsToolInputs,
+            defaults=GripWrenchPlotsToolInputs(),
+            enums={
+                "stage": _allowed_ids("stages"),
+                "spectrum": _allowed_ids("spectra", exclude=_EXCLUDED_SPECTRA),
+                "mechanism": _allowed_ids("mechanisms", exclude=_EXCLUDED_MECHANISMS),
+                "outcome": _allowed_ids("outcomes"),
+            },
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
