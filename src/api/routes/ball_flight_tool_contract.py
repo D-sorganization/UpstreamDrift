@@ -42,17 +42,22 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None], ...] = (
     ("time_step_s", "number", "model", "s"),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
-    ("trajectory", "application/json", "dispersion_chart", "Ball Flight Trajectory"),
+    ("trajectory", "application/json", "download", "Ball Flight Trajectory"),
 )
 
 
 def shot_tracer_contract() -> ToolContract:
-    """Return the version-1 contract of the ``shot_tracer`` launcher tile."""
+    """Return the version-1 contract of the ``shot_tracer`` launcher tile.
+
+    ``models`` is left out: it overrides ``model_name``, and the page sends an
+    unused multiple choice as an empty list, which the request refuses.
+    """
     schema = build_strict_input_schema(
         BallFlightSimulationRequest,
         enums={"model_name": tuple(model.value for model in FlightModelType)},
     )
     properties = schema["properties"]
+    del properties["models"]
     fields = tuple(
         (name, control, group, unit, str(properties[name]["description"]))
         for name, control, group, unit in _FIELDS

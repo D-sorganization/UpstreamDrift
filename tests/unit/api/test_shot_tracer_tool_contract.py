@@ -78,6 +78,18 @@ def test_every_select_hint_has_schema_options() -> None:
             assert isinstance(enum_values, list) and len(enum_values) > 0, name
 
 
+def test_every_input_has_a_hint_and_one_field_chooses_the_model() -> None:
+    contract = shot_tracer_contract()
+    assert set(contract.input_schema["properties"]) == set(contract.ui_hints.fields)
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"models": ["nathan"]})
+
+
+def test_result_viewer_can_open_the_flight_response() -> None:
+    """The dispersion chart reads landing points, not a trajectory."""
+    assert [hint.viewer for hint in shot_tracer_contract().results] == ["download"]
+
+
 def test_ui_hint_help_matches_request_model_descriptions() -> None:
     contract = shot_tracer_contract()
     props = contract.input_schema["properties"]
