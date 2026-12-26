@@ -9,6 +9,7 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -239,3 +240,124 @@ def test_motion_matching_contract_cross_field_rules_match_request_via_validate_i
         else:
             with pytest.raises(InvalidToolInputsError):
                 validate_inputs(contract, payload)
+
+
+_SUBJECT_BOUND_FIELDS = (
+    "stature_m",
+    "mass_kg",
+    "trunk_scale",
+    "arm_scale",
+    "shoulder_scale",
+)
+
+# Edge values shared by every subject field: its positive guard is `> 0` in both
+# `Field(gt=0.0)` and `MatchRequest.__post_init__`.
+_SUBJECT_EDGES = ((-1.0, False), (0.0, False), (1e-09, True), (1.71, True))
+
+# (field, edge value, whether both bound definitions must accept it).
+_BOUND_EDGES = tuple(
+    (field, value, accepted)
+    for field in _SUBJECT_BOUND_FIELDS
+    for value, accepted in _SUBJECT_EDGES
+) + (
+    ("shooting_gain", -1e-09, False),
+    ("shooting_gain", 0.0, True),
+    ("shooting_gain", 1.0, True),
+    ("shooting_gain", 1.000000001, False),
+    ("shooting_gain", 2.0, False),
+    ("shooting_fit", -1, False),
+    ("shooting_fit", 0, True),
+    ("shooting_fit", 3, True),
+)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "accepted"),
+    [
+        pytest.param(
+            field,
+            value,
+            accepted,
+            id=f"{field}={value!r}:{'accepted' if accepted else 'refused'}",
+        )
+        for field, value, accepted in _BOUND_EDGES
+    ],
+)
+def test_motion_matching_bound_edges_answer_alike_in_contract_and_request(
+    field: str, value: float, accepted: bool
+) -> None:
+    """Each numeric bound answers identically in both definitions.
+
+    The bounds are written twice — ``Field(gt=/ge=/le=)`` on
+    ``MotionMatchingToolInputs`` and the guards in ``MatchRequest.__post_init__``
+    — so each edge is asserted against ``validate_inputs`` and against a direct
+    ``MatchRequest``. Moving either definition alone reddens one case.
+    """
+    mod = _load_contract_module()
+    contract = mod.motion_matching_contract()
+    payload: dict[str, Any] = {field: value}
+
+    if accepted:
+        resolved: dict[str, Any] = dict(validate_inputs(contract, payload))
+        assert resolved[field] == value
+        request_model.MatchRequest(**resolved)
+        request_model.MatchRequest(capture="driver", club="driver", **payload)
+        return
+
+    with pytest.raises(InvalidToolInputsError, match=field):
+        validate_inputs(contract, payload)
+    with pytest.raises(ValueError):
+        request_model.MatchRequest(capture="driver", club="driver", **payload)
+
+
+def test_motion_matching_contract_pins_deliberate_bound_differences() -> None:
+    """``output_name`` length and ``neural_mode`` spellings differ by design.
+
+    The contract bounds the client-facing run name and accepts only the canonical
+    mode spellings, while ``MatchRequest`` keeps no name bound and normalises the
+    alias spellings in ``_NEURAL_MODE_ALIASES``. Pinning both halves keeps either
+    definition from drifting silently into the other.
+    """
+    mod = _load_contract_module()
+    contract = mod.motion_matching_contract()
+
+    for value, accepted in (("", False), ("x" * 128, True), ("x" * 129, False)):
+        if accepted:
+            assert validate_inputs(contract, {"output_name": value})["output_name"] == (
+                value
+            )
+        else:
+            with pytest.raises(InvalidToolInputsError, match="output_name"):
+                validate_inputs(contract, {"output_name": value})
+        request = request_model.MatchRequest(
+            capture="driver", club="driver", output_name=value
+        )
+        assert request.output_name == value
+
+    for alias, canonical in (
+        ("classical only", "classical"),
+        ("classical_only", "classical"),
+        ("neural preview", "preview"),
+        ("neural_preview", "preview"),
+        ("neural verified", "verified"),
+        ("neural_verified", "verified"),
+        ("CLASSICAL", "classical"),
+    ):
+        with pytest.raises(InvalidToolInputsError, match="neural_mode"):
+            validate_inputs(contract, {"neural_mode": alias})
+        # The schema enum comes from ``request_model.NEURAL_MODES`` while the
+        # model pins ``NeuralModeName``; the alias must fail both.
+        with pytest.raises(ValidationError):
+            mod.MotionMatchingToolInputs(neural_mode=alias)
+        request = request_model.MatchRequest(
+            capture="driver", club="driver", neural_mode=alias
+        )
+        assert request.neural_mode == canonical
+
+    for canonical in request_model.NEURAL_MODES:
+        canonical_payload: dict[str, Any] = {"neural_mode": canonical}
+        assert validate_inputs(contract, canonical_payload)["neural_mode"] == canonical
+        request = request_model.MatchRequest(
+            capture="driver", club="driver", **canonical_payload
+        )
+        assert request.neural_mode == canonical
