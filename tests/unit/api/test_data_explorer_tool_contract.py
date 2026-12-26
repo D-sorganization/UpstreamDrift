@@ -68,6 +68,12 @@ def test_defaults_and_every_operator_round_trip() -> None:
     operators = list(get_args(FilterOperator))
     properties = cast(dict[str, Any], contract.input_schema["properties"])
     assert properties["operator"]["enum"] == operators
+    assert (properties["limit"]["minimum"], properties["limit"]["maximum"]) == (
+        1,
+        10000,
+    )
+    assert properties["dataset"]["minLength"] == 1
+    assert properties["dataset"]["pattern"] == r"\S"
 
     filled_default = validate_inputs(contract, _INPUTS)
     req_default = DatasetFilterRequest.model_validate(filled_default)
@@ -79,10 +85,35 @@ def test_defaults_and_every_operator_round_trip() -> None:
         req = DatasetFilterRequest.model_validate(filled)
         assert req.operator == op
 
+    for limit in (1, 10000):
+        filled = validate_inputs(contract, _INPUTS | {"limit": limit})
+        req = DatasetFilterRequest.model_validate(filled)
+        assert req.limit == limit
+
 
 def test_invalid_inputs_raise_validation_error() -> None:
     contract = contract_mod.data_explorer_contract()
-    for bad in ({"operator": "regex"}, {"limit": 0}, {"extra": 1}, {"dataset": ""}):
+    bad_cases: tuple[dict[str, JsonValue], ...] = (
+        {"operator": "regex"},
+        {"limit": 0},
+        {"limit": 10001},
+        {"limit": True},
+        {"limit": False},
+        {"limit": float("nan")},
+        {"limit": float("inf")},
+        {"limit": float("-inf")},
+        {"limit": "10"},
+        {"limit": 1.5},
+        {"extra": 1},
+        {"dataset": ""},
+        {"dataset": "   "},
+        {"dataset": "\t\n"},
+        {"dataset": 123},
+        {"column": 123},
+        {"value": 45.0},
+        {"operator": 1},
+    )
+    for bad in bad_cases:
         with pytest.raises(InvalidToolInputsError):
             validate_inputs(contract, _INPUTS | bad)
     for missing in _INPUTS:

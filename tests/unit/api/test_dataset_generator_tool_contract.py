@@ -16,6 +16,7 @@ pytest.importorskip("jsonschema")
 pytest.importorskip("fastapi")
 
 from jsonschema import Draft202012Validator  # noqa: E402
+from pydantic import JsonValue  # noqa: E402
 
 from src.api.routes import dataset_tool_contract as contract_mod  # noqa: E402
 from src.api.routes.dataset import (  # noqa: E402
@@ -82,16 +83,65 @@ def test_defaults_and_every_export_format_round_trip() -> None:
 
 def test_invalid_inputs_raise_validation_error() -> None:
     contract = contract_mod.dataset_generator_contract()
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"export_format": "pickle"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"num_samples": 0})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"duration": 0})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"output_path": "/tmp/evil"})
-    with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"seed": -1})
+    bad_cases: tuple[dict[str, JsonValue], ...] = (
+        {"export_format": "pickle"},
+        {"export_format": 123},
+        {"num_samples": 0},
+        {"num_samples": 10001},
+        {"num_samples": True},
+        {"num_samples": False},
+        {"num_samples": 1.5},
+        {"num_samples": "10"},
+        {"num_samples": float("nan")},
+        {"duration": 0},
+        {"duration": 0.09},
+        {"duration": 60.1},
+        {"duration": True},
+        {"duration": False},
+        {"duration": "2.0"},
+        {"duration": float("nan")},
+        {"duration": float("inf")},
+        {"duration": float("-inf")},
+        {"timestep": 0},
+        {"timestep": 0.00009},
+        {"timestep": 0.11},
+        {"timestep": True},
+        {"timestep": False},
+        {"timestep": "0.002"},
+        {"timestep": float("nan")},
+        {"timestep": float("inf")},
+        {"timestep": float("-inf")},
+        {"seed": -1},
+        {"seed": True},
+        {"seed": False},
+        {"seed": 1.5},
+        {"seed": "42"},
+        {"seed": float("inf")},
+        {"vary_positions": 1},
+        {"output_path": "/tmp/evil"},
+    )
+    for bad in bad_cases:
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, bad)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("num_samples", 1),
+        ("num_samples", 10000),
+        ("duration", 0.1),
+        ("duration", 60.0),
+        ("timestep", 0.0001),
+        ("timestep", 0.1),
+        ("seed", 0),
+    ],
+)
+def test_numeric_limit_boundaries_are_accepted(field: str, value: int | float) -> None:
+    contract = contract_mod.dataset_generator_contract()
+    filled = validate_inputs(contract, {field: value})
+    req = DatasetGenerationRequest.model_validate(filled)
+    assert getattr(req, field) == value
 
 
 @pytest.mark.parametrize("name", ["num_samples", "duration", "timestep"])
@@ -101,6 +151,7 @@ def test_limits_are_those_of_the_generation_page(name: str) -> None:
     schema = properties[name]
     limits = _CONTROL_WIDGETS[name]
     assert (schema["minimum"], schema["maximum"]) == (limits["min"], limits["max"])
+    assert properties["seed"]["minimum"] == 0
 
 
 def test_shortest_run_with_the_longest_step_still_has_a_step() -> None:

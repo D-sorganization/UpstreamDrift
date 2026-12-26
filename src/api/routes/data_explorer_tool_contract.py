@@ -48,7 +48,12 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 class DataExplorerContractInputs(DatasetFilterRequest):
     """``DatasetFilterRequest`` plus the dataset its route takes in the URL."""
 
-    dataset: str = Field(..., min_length=1, description="Dataset file name.")
+    dataset: str = Field(
+        ...,
+        min_length=1,
+        pattern=r"\S",
+        description="Dataset file name.",
+    )
 
 
 def data_explorer_contract() -> ToolContract:
