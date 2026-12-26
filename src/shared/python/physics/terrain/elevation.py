@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 
@@ -17,13 +17,16 @@ def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int
     """Return the ``(rows, columns)`` of an elevation grid.
 
     Raises:
-        ValueError: If a size is not positive, or the grid would hold more than
+        ValueError: If either dimension spans less than one cell, resolution is
+            not positive, or the grid would hold more than
             ``MAX_ELEVATION_SAMPLES`` samples.
     """
     if width <= 0 or length <= 0:
         raise ValueError("Width and length must be positive")
     if resolution <= 0:
         raise ValueError("Resolution must be positive")
+    if width < resolution or length < resolution:
+        raise ValueError("Width and length must each span at least one resolution step")
     if not (width / resolution) * (length / resolution) <= MAX_ELEVATION_SAMPLES:
         raise ValueError(
             f"{width:g} m by {length:g} m at {resolution:g} m needs more than "
@@ -33,12 +36,8 @@ def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int
 
 
 @dataclass
-class ElevationMap:
-    """Height map for terrain elevation.
-
-    Stores elevation data on a regular grid and provides interpolated
-    queries for arbitrary positions.
-    """
+class ElevationGrid:
+    """Shared grid data and constructors for both terrain query implementations."""
 
     data: np.ndarray
     resolution: float
@@ -54,8 +53,18 @@ class ElevationMap:
         length: float,
         resolution: float,
         base_elevation: float = 0.0,
-    ) -> "ElevationMap":
-        """Create a flat elevation map."""
+    ) -> Self:
+        """Create a flat elevation map.
+
+        Args:
+            width: Width in X direction (meters)
+            length: Length in Y direction (meters)
+            resolution: Grid spacing (meters)
+            base_elevation: Constant elevation value (meters)
+
+        Returns:
+            Flat elevation map
+        """
         n_rows, n_cols = grid_shape(width, length, resolution)
 
         data = np.full((n_rows, n_cols), base_elevation, dtype=np.float64)
@@ -76,19 +85,34 @@ class ElevationMap:
         slope_angle_deg: float,
         slope_direction_deg: float,
         base_elevation: float = 0.0,
-    ) -> "ElevationMap":
-        """Create a uniformly sloped elevation map."""
+    ) -> Self:
+        """Create a uniformly sloped elevation map.
+
+        Args:
+            width: Width in X direction (meters)
+            length: Length in Y direction (meters)
+            resolution: Grid spacing (meters)
+            slope_angle_deg: Slope angle in degrees (positive = uphill)
+            slope_direction_deg: Direction of uphill slope (0=+X, 90=+Y)
+            base_elevation: Elevation at origin (meters)
+
+        Returns:
+            Sloped elevation map
+        """
         n_rows, n_cols = grid_shape(width, length, resolution)
         if abs(slope_angle_deg) > 89:
             logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
 
+        # Create coordinate grids
         x = np.arange(n_cols) * resolution
         y = np.arange(n_rows) * resolution
         X, Y = np.meshgrid(x, y)
 
+        # Calculate elevation based on slope
         slope_rad = math.radians(slope_angle_deg)
         dir_rad = math.radians(slope_direction_deg)
 
+        # Slope gradient components
         grad_magnitude = math.tan(slope_rad)
         grad_x = grad_magnitude * math.cos(dir_rad)
         grad_y = grad_magnitude * math.sin(dir_rad)
@@ -109,8 +133,18 @@ class ElevationMap:
         resolution: float,
         origin_x: float = 0.0,
         origin_y: float = 0.0,
-    ) -> "ElevationMap":
-        """Create elevation map from numpy array."""
+    ) -> Self:
+        """Create elevation map from numpy array.
+
+        Args:
+            data: 2D array of elevation values (rows=Y, cols=X)
+            resolution: Grid spacing (meters)
+            origin_x: X coordinate of grid origin
+            origin_y: Y coordinate of grid origin
+
+        Returns:
+            Elevation map from array data
+        """
         if resolution <= 0:
             raise ValueError("Resolution must be positive")
 
@@ -126,6 +160,15 @@ class ElevationMap:
             origin_x=origin_x,
             origin_y=origin_y,
         )
+
+
+@dataclass
+class ElevationMap(ElevationGrid):
+    """Height map for terrain elevation.
+
+    Stores elevation data on a regular grid and provides interpolated
+    queries for arbitrary positions.
+    """
 
     def _to_grid_coords(self, x: float, y: float) -> tuple[float, float]:
         """Convert world coordinates to grid coordinates."""

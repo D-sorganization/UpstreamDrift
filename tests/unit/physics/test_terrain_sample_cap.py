@@ -68,3 +68,26 @@ def test_only_the_putting_green_is_too_fine_for_the_desktop_maximum() -> None:
         except ValueError:
             refused.append(name)
     assert refused == ["putting_green"]
+
+
+@pytest.mark.parametrize("grid", MAPS)
+@pytest.mark.parametrize(("width", "length"), [(0.25, 401.0), (401.0, 0.25)])
+def test_subcell_axis_cannot_hide_an_oversized_axis(
+    grid, width: float, length: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero-row grid still allocates its column coordinates before meshgrid."""
+    monkeypatch.setattr(elevation, "MAX_ELEVATION_SAMPLES", 200)
+    with pytest.raises(ValueError, match="resolution"):
+        grid.sloped(width, length, 1.0, 1.0, 0.0)
+    with pytest.raises(ValueError, match="resolution"):
+        grid.flat(width, length, 1.0)
+
+
+@pytest.mark.parametrize("grid", MAPS)
+def test_grid_factories_preserve_the_requested_map_class(grid) -> None:
+    flat = grid.flat(3.0, 2.0, 1.0, base_elevation=2.5)
+    slope = grid.sloped(3.0, 2.0, 1.0, 45.0, 0.0, base_elevation=2.5)
+    assert type(flat) is grid
+    assert type(slope) is grid
+    np.testing.assert_allclose(flat.data, np.full((2, 3), 2.5))
+    np.testing.assert_allclose(slope.data, [[2.5, 3.5, 4.5], [2.5, 3.5, 4.5]])

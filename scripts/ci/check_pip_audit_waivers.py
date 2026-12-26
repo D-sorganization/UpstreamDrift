@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -276,8 +277,41 @@ def find_expired_waivers(
     return [waiver for waiver in waivers if waiver.expires_on < current]
 
 
-def load_reported_vulns(path: Path) -> set[tuple[str, str]]:
-    """Load ``(package, vuln)`` pairs from a pip-audit JSON report."""
+def _version_scopes(waivers: Sequence[Waiver]) -> dict[str, dict[str, str | None]]:
+    """Index all authorized packages for each version-restricted ignore flag."""
+    scopes: dict[str, dict[str, str | None]] = {
+        w.vuln.lower(): {} for w in waivers if w.package_version is not None
+    }
+    for waiver in waivers:
+        packages = scopes.get(waiver.vuln.lower())
+        if packages is not None:
+            packages[_canonical_package_name(waiver.package)] = waiver.package_version
+    return scopes
+
+
+def _check_finding_scope(
+    scopes: dict[str, dict[str, str | None]],
+    package: str,
+    version: object,
+    vuln_id: str,
+    aliases: object,
+) -> None:
+    """An ID-only flag must cover every occurrence, including report aliases."""
+    if not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases):
+        raise WaiverContractError("invalid aliases in versioned audit report")
+    for identifier in (vuln_id, *aliases):
+        packages = scopes.get(identifier.strip().lower())
+        if packages is None:
+            continue
+        expected = packages.get(package)
+        if package not in packages or (expected is not None and version != expected):
+            raise WaiverContractError(
+                f"package or version outside waiver scope for {identifier} in {package}"
+            )
+
+
+def _report_dependencies(path: Path) -> list[Any]:
+    """Read a bounded pip-audit report and validate its top-level shape."""
     raw = loads_bounded_json(
         path.read_text(encoding="utf-8") or "{}", ceiling=MAX_WAIVER_BYTES
     )
@@ -288,19 +322,37 @@ def load_reported_vulns(path: Path) -> set[tuple[str, str]]:
     if not isinstance(dependencies, list):
         raise ValueError("pip-audit report dependencies must be a list")
 
+    return dependencies
+
+
+def load_reported_vulns(
+    path: Path, *, waivers: Sequence[Waiver] = ()
+) -> set[tuple[str, str]]:
+    """Return package/advisory pairs after checking any declared version scopes."""
+    scopes = _version_scopes(waivers)
     reported: set[tuple[str, str]] = set()
-    for dependency in dependencies:
+    for dependency in _report_dependencies(path):
         if not isinstance(dependency, dict):
             continue
-        package = str(dependency.get("name", "")).strip()
+        name = dependency.get("name")
+        package = _canonical_package_name(name) if isinstance(name, str) else ""
         vulns = dependency.get("vulns", [])
-        if not package or not isinstance(vulns, list):
+        if not isinstance(vulns, list):
             continue
         for vuln in vulns:
-            if isinstance(vuln, dict):
-                vuln_id = str(vuln.get("id", "")).strip()
-                if vuln_id:
-                    reported.add((_canonical_package_name(package), vuln_id))
+            if not isinstance(vuln, dict):
+                continue
+            vuln_id = str(vuln.get("id", "")).strip()
+            if scopes:
+                _check_finding_scope(
+                    scopes,
+                    package,
+                    dependency.get("version"),
+                    vuln_id,
+                    vuln.get("aliases", []),
+                )
+            if package and vuln_id:
+                reported.add((package, vuln_id))
     return reported
 
 
@@ -376,9 +428,14 @@ def main() -> int:
             )
         return 1
 
+    if args.audit_report is None and any(
+        w.package_version is not None for w in waivers
+    ):
+        print("A versioned waiver requires --audit-report", file=sys.stderr)
+        return 1
     if args.audit_report is not None:
         try:
-            reported = load_reported_vulns(args.audit_report)
+            reported = load_reported_vulns(args.audit_report, waivers=waivers)
         except (OSError, ValueError) as exc:
             print(f"Invalid pip-audit waiver input: {exc}", file=sys.stderr)
             return 1
