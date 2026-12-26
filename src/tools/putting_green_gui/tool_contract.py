@@ -25,6 +25,7 @@ from src.shared.python.tool_contract import (
     ResultViewer,
     ToolContract,
     build_result_hints,
+    build_strict_input_schema,
     build_ui_hints,
 )
 
@@ -125,9 +126,8 @@ def _inject_nullable_enum(prop: dict[str, Any], values: list[str]) -> None:
     prop["enum"] = values
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build the JSON Schema with live preset enums from ``putting_dynamics``."""
-    schema = PuttingGreenToolInputs.model_json_schema()
+def _with_live_presets(schema: dict[str, Any]) -> dict[str, Any]:
+    """Limit both preset inputs to the names ``putting_dynamics`` knows."""
     properties = schema["properties"]
     _inject_nullable_enum(properties["green_preset"], sorted(GREEN_PRESETS))
     _inject_nullable_enum(properties["balance_type"], sorted(BALANCE_PRESETS))
@@ -140,7 +140,9 @@ def putting_green_contract() -> ToolContract:
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=_with_live_presets(
+            build_strict_input_schema(PuttingGreenToolInputs)
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
