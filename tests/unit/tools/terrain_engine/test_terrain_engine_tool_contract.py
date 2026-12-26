@@ -1,0 +1,97 @@
+"""Headless tool contract tests for terrain_engine (Epic #17252)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("jsonschema")
+pytest.importorskip("fastapi")
+
+from jsonschema import Draft202012Validator  # noqa: E402
+
+from src.api.routes.terrain import CreateEnvironmentRequest  # noqa: E402
+from src.shared.python.physics.terrain import Terrain  # noqa: E402
+from src.shared.python.physics.terrain_presets import (  # noqa: E402
+    build_environment_preset,
+    get_environment_preset_names,
+)
+from src.shared.python.tool_contract import (  # noqa: E402
+    InvalidToolInputsError,
+    validate_inputs,
+)
+from src.tools.terrain_engine.tool_contract import (  # noqa: E402
+    terrain_engine_contract,
+)
+
+pytestmark = pytest.mark.unit
+_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "schemas" / "tool-contract-v1.json"
+
+
+def test_terrain_engine_contract_matches_schema_and_blocks_qt_cv2() -> None:
+    contract = terrain_engine_contract()
+    assert contract.tool_id == "terrain_engine"
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(contract.model_dump(mode="json"))
+
+    script = (
+        "import sys; sys.modules['PyQt6'] = None; sys.modules['cv2'] = None; "
+        "from src.tools.terrain_engine.tool_contract import terrain_engine_contract; "
+        "assert terrain_engine_contract().tool_id == 'terrain_engine'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_defaults_and_every_preset_round_trip_into_request_and_builder() -> None:
+    contract = terrain_engine_contract()
+    presets = list(get_environment_preset_names())
+    assert contract.input_schema["properties"]["preset"]["enum"] == presets
+
+    filled_default = validate_inputs(contract, {})
+    req_default = CreateEnvironmentRequest.model_validate(filled_default)
+    terrain_default = build_environment_preset(
+        preset=req_default.preset,
+        width=req_default.width,
+        length=req_default.length,
+        slope_angle_deg=req_default.slope_angle_deg,
+        slope_direction_deg=req_default.slope_direction_deg,
+    )
+    assert isinstance(terrain_default, Terrain)
+
+    for preset in presets:
+        filled = validate_inputs(
+            contract,
+            {
+                "preset": preset,
+                "width": 25.0,
+                "length": 40.0,
+                "slope_angle_deg": 2.5,
+                "slope_direction_deg": 90.0,
+            },
+        )
+        req = CreateEnvironmentRequest.model_validate(filled)
+        terrain = build_environment_preset(
+            preset=req.preset,
+            width=req.width,
+            length=req.length,
+            slope_angle_deg=req.slope_angle_deg,
+            slope_direction_deg=req.slope_direction_deg,
+        )
+        assert isinstance(terrain, Terrain)
+
+
+def test_invalid_preset_and_unknown_field_fail_validation() -> None:
+    contract = terrain_engine_contract()
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"preset": "volcano"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"unexpected": 1})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"width": -5.0})
