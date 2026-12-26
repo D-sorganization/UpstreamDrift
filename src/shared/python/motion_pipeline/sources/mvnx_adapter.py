@@ -95,20 +95,24 @@ def _parse_ms_attr(raw: str, attr_name: str, frame_num: int, path: Path) -> floa
     return value_ms / 1000.0
 
 
-def _parse_timestamp_s(frame_el: Any, frame_num: int, fps: float, path: Path) -> float:
-    """Extract the frame timestamp in seconds since the start of the recording.
+def _parse_timestamp_s(
+    frame_el: Any, frame_num: int, fps: float, path: Path
+) -> tuple[str, float]:
+    """Return the clock that timed the frame and its timestamp in seconds.
 
     ``time`` counts milliseconds from the start. ``ms`` is the Unix time in
-    milliseconds, so it is only the fallback; both are validated.
+    milliseconds, so it is only the fallback; both are validated. A frame with
+    neither is timed by its frame count. The clocks have different origins, so
+    the caller must hold one clock for the whole recording.
     """
-    seconds = [
-        _parse_ms_attr(raw, attr_name, frame_num, path)
+    seconds = {
+        attr_name: _parse_ms_attr(raw, attr_name, frame_num, path)
         for attr_name in ("time", "ms")
         if (raw := frame_el.attrib.get(attr_name)) is not None and raw.strip()
-    ]
-    if seconds:
-        return seconds[0]
-    return frame_num / fps
+    }
+    if not seconds:
+        return "frame count", frame_num / fps
+    return next(iter(seconds.items()))
 
 
 def _validate_orientations(
@@ -164,6 +168,7 @@ def _parse_normal_frames(
     expected_pos = n_segments * 3
     parsed_frames: list[MarkerFrame] = []
     prev_ts: float | None = None
+    recording_clock: str | None = None
     has_orientations = False
 
     for frame_el in frames_el:
@@ -180,7 +185,14 @@ def _parse_normal_frames(
                 f"Malformed MVNX frame index={raw_idx!r} in {path}."
             ) from exc
 
-        timestamp = _parse_timestamp_s(frame_el, len(parsed_frames), fps, path)
+        clock, timestamp = _parse_timestamp_s(frame_el, len(parsed_frames), fps, path)
+        if recording_clock is None:
+            recording_clock = clock
+        elif clock != recording_clock:
+            raise AdapterContractError(
+                f"MVNX clock changed from {recording_clock!r} to {clock!r} "
+                f"at frame {frame_idx} in {path}."
+            )
         if prev_ts is not None and timestamp < prev_ts:
             raise AdapterContractError(
                 f"Non-monotonic MVNX timestamp {timestamp} < {prev_ts} in {path}."
