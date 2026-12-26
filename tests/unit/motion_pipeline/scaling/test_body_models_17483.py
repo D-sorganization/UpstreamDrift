@@ -72,14 +72,34 @@ _PLUG_IN_GAIT_POSE = {
     "RPSI": (-0.10, 1.02, -0.05),
     "LUPA": (0.0, 1.40, 0.20),
     "RUPA": (0.0, 1.40, -0.20),
+    "LUPB": (-0.06, 1.38, 0.24),
+    "RUPB": (-0.06, 1.38, -0.24),
     "LELB": (0.05, 1.15, 0.22),
     "RELB": (0.05, 1.15, -0.22),
+    "LFRM": (0.12, 1.04, 0.19),
+    "RFRM": (0.12, 1.04, -0.19),
     "LWRA": (0.20, 0.92, 0.15),
     "RWRA": (0.20, 0.92, -0.15),
+    "LWRB": (0.21, 0.92, 0.18),
+    "RWRB": (0.21, 0.92, -0.18),
+    "LFIN": (0.28, 0.84, 0.16),
+    "RFIN": (0.28, 0.84, -0.16),
+    "LTHB": (0.26, 0.86, 0.20),
+    "RTHB": (0.26, 0.86, -0.20),
+    "STRN": (0.10, 1.30, 0.0),
+    "T10": (-0.12, 1.15, 0.0),
+    "LTHI": (0.03, 0.78, 0.13),
+    "RTHI": (0.03, 0.78, -0.13),
     "LKNE": (0.05, 0.55, 0.14),
     "RKNE": (0.05, 0.55, -0.14),
+    "LTIB": (0.03, 0.33, 0.14),
+    "RTIB": (0.03, 0.33, -0.14),
     "LANK": (0.0, 0.10, 0.14),
     "RANK": (0.0, 0.10, -0.14),
+    "LHEE": (-0.06, 0.04, 0.14),
+    "RHEE": (-0.06, 0.04, -0.14),
+    "LTOE": (0.16, 0.03, 0.15),
+    "RTOE": (0.16, 0.03, -0.15),
 }
 _POSES = {
     "COCO_17": _COCO_POSE,
@@ -92,10 +112,25 @@ _POSES = {
 _ARMS = (
     (("left_shoulder",), ("left_elbow", "left_wrist", "left_index")),
     (("right_shoulder",), ("right_elbow", "right_wrist", "right_index")),
-    (("LUPA",), ("LELB", "LWRA")),
-    (("RUPA",), ("RELB", "RWRA")),
+    (("LUPA",), ("LELB", "LUPB", "LFRM", "LWRA", "LWRB", "LFIN", "LTHB")),
+    (("RUPA",), ("RELB", "RUPB", "RFRM", "RWRA", "RWRB", "RFIN", "RTHB")),
 )
-_LOWER = ("hip", "knee", "ankle", "toe", "heel", "foot", "ASI", "PSI", "KNE", "ANK")
+_LOWER = (
+    "hip",
+    "knee",
+    "ankle",
+    "toe",
+    "heel",
+    "foot",
+    "ASI",
+    "PSI",
+    "KNE",
+    "ANK",
+    "THI",
+    "TIB",
+    "HEE",
+    "TOE",
+)
 
 
 def _rotation(axis: str, angle: float) -> np.ndarray:
@@ -217,3 +252,155 @@ def test_contract_violations_are_rejected() -> None:
     no_hips = {k: v for k, v in _COCO_POSE.items() if "hip" not in k}
     with pytest.raises(ValueError, match="pelvis"):
         _build(_swing(no_hips, frames=2), "COCO_17")
+
+
+_EXPECTED_PARENTS_COCO = {
+    "left_shoulder": "_thorax",
+    "right_shoulder": "_thorax",
+    "left_elbow": "left_shoulder",
+    "right_elbow": "right_shoulder",
+    "left_wrist": "left_elbow",
+    "right_wrist": "right_elbow",
+    "left_hip": "_pelvis",
+    "right_hip": "_pelvis",
+    "left_knee": "left_hip",
+    "right_knee": "right_hip",
+    "left_ankle": "left_knee",
+    "right_ankle": "right_knee",
+}
+_EXPECTED_PARENTS_PIP = {
+    "LUPA": "_thorax",
+    "RUPA": "_thorax",
+    "LUPB": "LUPA",
+    "RUPB": "RUPA",
+    "LELB": "LUPA",
+    "RELB": "RUPA",
+    "LFRM": "LELB",
+    "RFRM": "RELB",
+    "LWRA": "LELB",
+    "RWRA": "RELB",
+    "LWRB": "LELB",
+    "RWRB": "RELB",
+    "LFIN": "LWRA",
+    "RFIN": "RWRA",
+    "LTHB": "LWRA",
+    "RTHB": "RWRA",
+    "LASI": "_pelvis",
+    "RASI": "_pelvis",
+    "LTHI": "L_hip_centre",
+    "RTHI": "R_hip_centre",
+    "LKNE": "L_hip_centre",
+    "RKNE": "R_hip_centre",
+    "LTIB": "LKNE",
+    "RTIB": "RKNE",
+    "LANK": "LKNE",
+    "RANK": "RKNE",
+    "LHEE": "LANK",
+    "RHEE": "RANK",
+    "LTOE": "LANK",
+    "RTOE": "RANK",
+}
+
+
+@pytest.mark.parametrize(
+    "schema,expected",
+    [
+        ("COCO_17", _EXPECTED_PARENTS_COCO),
+        ("BODY_25", _EXPECTED_PARENTS_COCO),
+        ("OpenPose_25", _EXPECTED_PARENTS_COCO),
+        ("MediaPipe_33", _EXPECTED_PARENTS_COCO),
+        ("plug-in-gait", _EXPECTED_PARENTS_PIP),
+    ],
+)
+def test_parentage_is_anatomically_correct_every_schema(
+    schema: str, expected: dict[str, str]
+) -> None:
+    """Direct parent assertions: swapping parents must turn this red."""
+    rig = _build(_swing(_POSES[schema], frames=2), schema)
+    for name, parent in expected.items():
+        assert rig.joints[name].parent == parent, name
+
+
+@pytest.mark.parametrize("schema", sorted(_POSES))
+def test_joint_order_is_invariant_to_marker_dict_order(schema: str) -> None:
+    """Reversed input marker order must not change joint/DOF ordering."""
+    markers = _swing(_POSES[schema], frames=2)
+    reversed_frames = [
+        MarkerFrame(
+            timestamp=frame.timestamp,
+            frame_index=frame.frame_index,
+            markers=dict(reversed(list(frame.markers.items()))),
+        )
+        for frame in markers.frames
+    ]
+    reversed_traj = MarkerTrajectory(id="swing", frames=reversed_frames)
+    rig_a = _build(markers, schema)
+    rig_b = _build(reversed_traj, schema)
+    assert list(rig_b.joints) == list(rig_a.joints)
+    assert rig_b.num_dofs == rig_a.num_dofs
+
+
+def _asymmetric_trajectory(
+    pose: dict[str, tuple[float, float, float]],
+    *,
+    left_leg: list[str],
+    right_leg: list[str],
+    left_hip: str,
+    right_hip: str,
+) -> MarkerTrajectory:
+    """Left/right limbs rotate by different angles about their own pivots."""
+    poses = []
+    for phase in np.linspace(0.0, 1.0, 21):
+        points = {name: np.asarray(p, dtype=float) for name, p in pose.items()}
+        pivots = {
+            left_hip: (left_leg, 0.9 * phase),
+            right_hip: (right_leg, -0.7 * phase),
+        }
+        for pivot_name, (distal, angle) in pivots.items():
+            if "+" in pivot_name:
+                names = pivot_name.split("+")
+                if not all(n in points for n in names):
+                    continue
+                pivot = np.mean([points[n] for n in names], axis=0)
+            elif pivot_name in points:
+                pivot = points[pivot_name]
+            else:
+                continue
+            rot = _rotation("Z", angle)
+            for name in distal:
+                if name in points:
+                    points[name] = pivot + rot @ (points[name] - pivot)
+        # Asymmetric arms: reuse _ARMS but angle differs per side by order.
+        for index, (shoulders, distal) in enumerate(_ARMS):
+            shoulder = next((s for s in shoulders if s in points), None)
+            if shoulder is None:
+                continue
+            angle = (1.1 if index % 2 == 0 else 2.0) * phase
+            rot = _rotation("Z", angle)
+            sp = points[shoulder]
+            for name in distal:
+                if name in points:
+                    points[name] = sp + rot @ (points[name] - sp)
+        poses.append(points)
+    return _trajectory(poses)
+
+
+def test_asymmetric_limb_swing_fits_every_schema() -> None:
+    """Swapped left/right parents fail when limbs move differently."""
+    coco = _asymmetric_trajectory(
+        _COCO_POSE,
+        left_leg=["left_knee", "left_ankle"],
+        right_leg=["right_knee", "right_ankle"],
+        left_hip="left_hip",
+        right_hip="right_hip",
+    )
+    assert _max_fit_error(_build(coco, "COCO_17"), coco) < _MAX_FIT_ERROR_M
+
+    pip = _asymmetric_trajectory(
+        _PLUG_IN_GAIT_POSE,
+        left_leg=["LTHI", "LKNE", "LTIB", "LANK", "LHEE", "LTOE"],
+        right_leg=["RTHI", "RKNE", "RTIB", "RANK", "RHEE", "RTOE"],
+        left_hip="LASI+LPSI",
+        right_hip="RASI+RPSI",
+    )
+    assert _max_fit_error(_build(pip, "plug-in-gait"), pip) < _MAX_FIT_ERROR_M
