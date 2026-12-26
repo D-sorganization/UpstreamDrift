@@ -1,0 +1,70 @@
+{
+  "golfer_slug": "sergio_garcia",
+  "display_name": "Sergio Garcia",
+  "wave": 3,
+  "era": "Modern Tour",
+  "club_id": "modern_tour_driver",
+  "evidence_tier": "hybrid",
+  "timing_uncertainty_ms": 20.0,
+  "sources": [
+    "Modern Tour 45.5 in carbon-head driver spec (ERA_CLUBS modern_tour_driver)",
+    "Published Modern Tour biomechanics benchmarks: deep transition squat, pronounced shaft shallowing, extreme late wrist lag"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.75,
+  "transition_pause_s": 0.025,
+  "downswing_duration_s": 0.27,
+  "follow_through_duration_s": 0.58,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.26,
+  "stance_open_deg": 12.0,
+  "address_spine_tilt_deg": 29.0,
+  "address_knee_flex_deg": 21.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.2,
+  "pelvis_turn_top_deg": 48.0,
+  "thorax_turn_top_deg": 96.0,
+  "lead_heel_lift_top_m": 0.0,
+  "transition_squat_m": 0.068,
+  "pelvis_slide_impact_m": 0.096,
+  "hand_height_top_offset_m": -0.04,
+  "shaft_plane_offset_deg": -26.0,
+  "trail_elbow_flare_top_deg": -8.0,
+  "lead_wrist_flexion_top_deg": 32.0,
+  "downswing_lag_deg": 34.0,
+  "release_rate": 1.02,
+  "finish_pelvis_turn_deg": 84.0,
+  "finish_spine_extension_deg": 18.0,
+  "finish_hand_height_offset_m": 0.08,
+  "tee_height_m": 0.044,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.26,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 2.78,
+      "uncertainty": 0.18
+    },
+    "x_factor_deg": {
+      "target": 48.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 0.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 48.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 96.0,
+      "uncertainty": 6.0
+    }
+  }
+}
