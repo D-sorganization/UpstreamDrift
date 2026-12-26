@@ -116,21 +116,19 @@ def _isolate_sidekick_module_state() -> Iterator[None]:
         yield
 
 
+class _LazyProbeModule(ModuleType):
+    """Lazy-facade stand-in whose attribute access reads its own dict."""
+
+    def __getattribute__(self, attr: str) -> object:
+        object.__getattribute__(self, "__dict__")["FLAG"]
+        return super().__getattribute__(attr)
+
+
 def test_isolation_restores_lazy_module_whose_getattribute_reads_globals() -> None:
     """Clearing a lazy module's dict must not trip __getattribute__ on restore."""
     name = "sidekick._lazy_global_probe"
-    module = ModuleType(name)
-    exec(
-        "import types\n"
-        "FLAG = object()\n"
-        "class _LazyModule(types.ModuleType):\n"
-        "    def __getattribute__(self, attr: str):\n"
-        "        FLAG\n"
-        "        return super().__getattribute__(attr)\n"
-        "MODULE_CLASS = _LazyModule\n",
-        module.__dict__,
-    )
-    module.__class__ = module.MODULE_CLASS  # type: ignore[attr-defined]
+    module = _LazyProbeModule(name)
+    object.__getattribute__(module, "__dict__")["FLAG"] = object()
     sys.modules[name] = module
     try:
         with _isolated_sidekick_module_state():
