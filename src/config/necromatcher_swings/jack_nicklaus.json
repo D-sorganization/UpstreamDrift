@@ -1,0 +1,71 @@
+{
+  "golfer_slug": "jack_nicklaus",
+  "display_name": "Jack Nicklaus",
+  "wave": 1,
+  "era": "c. 1975",
+  "club_id": "classic_persimmon_steel",
+  "evidence_tier": "hybrid",
+  "timing_uncertainty_ms": 30.0,
+  "sources": [
+    "Jack Nicklaus 'Golf My Way' (1974): upright plane, lifted lead heel, flying trail elbow, and high reverse-C finish priors",
+    "Published 1970s tour biomechanics literature: classic persimmon-and-steel driver rotary swing benchmarks"
+  ],
+  "unscored_observables": [
+    "ground_reaction_forces_N",
+    "club_shaft_deflection_mm",
+    "muscle_activation_emg"
+  ],
+  "address_hold_s": 0.04,
+  "backswing_duration_s": 0.99,
+  "transition_pause_s": 0.05,
+  "downswing_duration_s": 0.3,
+  "follow_through_duration_s": 0.68,
+  "dt_s": 0.004,
+  "stance_width_shoulder_ratio": 1.18,
+  "stance_open_deg": -8.0,
+  "address_spine_tilt_deg": 24.0,
+  "address_knee_flex_deg": 24.0,
+  "scapula_relax_offset_rad": -0.03,
+  "arm_extension_bias": 0.3,
+  "pelvis_turn_top_deg": 56.0,
+  "thorax_turn_top_deg": 114.0,
+  "lead_heel_lift_top_m": 0.072,
+  "transition_squat_m": 0.042,
+  "pelvis_slide_impact_m": 0.085,
+  "hand_height_top_offset_m": 0.18,
+  "shaft_plane_offset_deg": 24.0,
+  "trail_elbow_flare_top_deg": 38.0,
+  "lead_wrist_flexion_top_deg": -6.0,
+  "downswing_lag_deg": 24.0,
+  "release_rate": 1.1,
+  "finish_pelvis_turn_deg": 112.0,
+  "finish_spine_extension_deg": 34.0,
+  "finish_hand_height_offset_m": 0.16,
+  "tee_height_m": 0.038,
+  "reference_benchmarks": {
+    "stance_width_shoulder_ratio": {
+      "target": 1.18,
+      "uncertainty": 0.08
+    },
+    "tempo_ratio": {
+      "target": 3.3,
+      "uncertainty": 0.2
+    },
+    "x_factor_deg": {
+      "target": 58.0,
+      "uncertainty": 5.0
+    },
+    "lead_heel_lift_top_mm": {
+      "target": 72.0,
+      "uncertainty": 10.0
+    },
+    "pelvis_turn_top_deg": {
+      "target": 56.0,
+      "uncertainty": 6.0
+    },
+    "thorax_turn_top_deg": {
+      "target": 114.0,
+      "uncertainty": 6.0
+    }
+  }
+}
