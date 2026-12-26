@@ -121,3 +121,6 @@ def test_ground_reaction_plots_contract_enum_parity() -> None:
     assert props["alignment_kind"]["enum"] == list(ALIGNMENT_KINDS)
     assert props["handedness"]["enum"] == list(HANDEDNESS_CHOICES)
     assert props["cop_skew"]["enum"] == list(COP_SKEW_CHOICES)
+    for field_name in ("alignment_kind", "handedness", "cop_skew"):
+        for value in props[field_name]["enum"]:
+            assert validate_inputs(contract, {field_name: value})[field_name] == value

@@ -7,7 +7,7 @@ Defines ``ground_reaction_plots_contract()`` without importing PyQt6 or
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,7 +15,14 @@ from src.shared.python.force_plates.open_fp_format.declared_import import (
     COP_SKEW_CHOICES,
 )
 from src.shared.python.force_plates.open_fp_format.overlay_file import DEFAULT_COVERAGE
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    ControlKind,
+    ResultViewer,
+    ToolContract,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
+)
 from src.tools.ground_reaction_plots.plate_import_form import (
     ALIGNMENT_KINDS,
     HANDEDNESS_CHOICES,
@@ -23,9 +30,6 @@ from src.tools.ground_reaction_plots.plate_import_form import (
 
 TOOL_ID = "ground_reaction_plots"
 TOOL_TITLE = "Ground Reaction Plots"
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
 
 
 class GroundReactionPlotsToolInputs(BaseModel):
@@ -43,14 +47,14 @@ class GroundReactionPlotsToolInputs(BaseModel):
     )
 
 
-_GROUPS = (
+_GROUPS: tuple[tuple[str, str], ...] = (
     ("source", "Force Plate Source"),
     ("plate", "Plate Declarations"),
     ("alignment", "Clock Alignment"),
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     (
         "plate_file",
         "file",
@@ -97,33 +101,16 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 
 def _input_schema() -> dict[str, Any]:
-    """Build JSON Schema with live enums from ``plate_import_form``."""
-    schema = GroundReactionPlotsToolInputs.model_json_schema()
-    properties = schema["properties"]
-    properties["alignment_kind"]["enum"] = list(ALIGNMENT_KINDS)
-    properties["handedness"]["enum"] = list(HANDEDNESS_CHOICES)
-    properties["cop_skew"]["enum"] = list(COP_SKEW_CHOICES)
-    return schema
-
-
-def _ui_hints() -> UiHints:
-    """Build ordered UI hints for the Ground Reaction Plots groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
+    """Build strict JSON Schema with live enums from ``plate_import_form``."""
+    return build_strict_input_schema(
+        GroundReactionPlotsToolInputs,
+        defaults=GroundReactionPlotsToolInputs(),
+        enums={
+            "alignment_kind": ALIGNMENT_KINDS,
+            "handedness": HANDEDNESS_CHOICES,
+            "cop_skew": COP_SKEW_CHOICES,
+        },
+    )
 
 
 def ground_reaction_plots_contract() -> ToolContract:
@@ -133,11 +120,8 @@ def ground_reaction_plots_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
