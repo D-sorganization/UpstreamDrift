@@ -120,7 +120,9 @@ def _require_unqualified_status(scientific_status: Any, is_acceptance: Any) -> N
 
 
 def _valid_arms(arms: Any) -> bool:
-    return isinstance(arms, tuple) and all(_valid_arm(arm) for arm in arms)
+    if not isinstance(arms, tuple) or not all(_valid_arm(arm) for arm in arms):
+        return False
+    return len({arm.arm_id for arm in arms}) == len(arms)
 
 
 def _valid_arm(arm: Any) -> bool:
@@ -354,6 +356,8 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         raise ComparisonTableIntegrityError("arm statuses are malformed")
     if not isinstance(report.note, str):
         raise ComparisonTableIntegrityError("note must be a string")
+    if not isinstance(report.pairs, tuple):
+        raise ComparisonTableIntegrityError("pairs must be a tuple")
     rows: list[TableRow] = []
     unmatched: list[UnmatchedRow] = []
     for pair in report.pairs:
@@ -364,7 +368,11 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
             if not isinstance(delta, VariantDelta):
                 raise TypeError(f"deltas must hold VariantDelta, got {index}")
             _check_delta(delta, pair, index)
-            rows.append(_row(pair, delta))
+            row = _row(pair, delta)
+            _require_text_cells(
+                row, f"{pair.baseline} vs {pair.variant} deltas[{index}]"
+            )
+            rows.append(row)
         rows[first:] = sorted(
             rows[first:],
             key=lambda r: _sort_key(r.observable, r.level, r.quantity),

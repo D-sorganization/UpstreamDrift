@@ -502,3 +502,59 @@ def test_table_verify_refuses_dropped_arms() -> None:
     table = build_comparison_table(report)
     with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
         verify_comparison_table(replace(table, arms=()), report)
+
+
+def test_build_render_verify_refuse_duplicate_arm_ids(tmp_path: Path) -> None:
+    arm = ArmRecord("a", "model-a", True, "pass", ())
+    with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+        build_comparison_table(
+            CrossModelReport(arms=(arm, arm), pairs=(_empty_report_pair(),), note="")
+        )
+    table, report = _unit_peak_table()
+    forged = replace(table, arms=(arm, arm))
+    _assert_not_quotable(forged, "arm statuses", tmp_path / "dup_arms.csv")
+    with pytest.raises(ComparisonTableIntegrityError, match="arm statuses"):
+        verify_comparison_table(forged, report)
+
+
+@pytest.mark.parametrize("bad_pairs", ["list", "generator"])
+def test_build_refuses_non_tuple_pairs(bad_pairs: str) -> None:
+    pair = _empty_report_pair()
+    forged_pairs: Any = [pair] if bad_pairs == "list" else (p for p in (pair,))
+    with pytest.raises(ComparisonTableIntegrityError, match="pairs must be a tuple"):
+        build_comparison_table(CrossModelReport(arms=(), pairs=forged_pairs, note=""))
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value", "pattern"),
+    [
+        ("attribution", None, "attribution"),
+        ("differing_factors", 5, "differing_factors"),
+        ("differing_factors", ["passive_stiffness"], "differing_factors"),
+    ],
+)
+def test_build_refuses_wrong_type_pair_text(
+    field: str, forged_value: Any, pattern: str
+) -> None:
+    pair = replace(_empty_report_pair(), **{field: cast(Any, forged_value)})
+    # _empty_report_pair carries no deltas; give it one so the row is built.
+    pair = replace(pair, deltas=(_delta(),))
+    with pytest.raises(ComparisonTableIntegrityError, match=pattern):
+        build_comparison_table(_pair_report(pair))
+
+
+@pytest.mark.parametrize(
+    ("field", "forged_value"),
+    [
+        ("observable", None),
+        ("level", 42),
+        ("quantity", None),
+        ("units", None),
+    ],
+)
+def test_build_refuses_wrong_type_delta_text(field: str, forged_value: Any) -> None:
+    pair = _empty_report_pair()
+    bad_delta = replace(_delta(), **{field: cast(Any, forged_value)})
+    forged_pair = replace(pair, deltas=(bad_delta,))
+    with pytest.raises(ComparisonTableIntegrityError, match=field):
+        build_comparison_table(_pair_report(forged_pair))

@@ -67,7 +67,8 @@ note are malformed, or whose rows, arms or unmatched entries carry non-string te
 non-\texttt{tuple} \texttt{differing\_factors} or a repeated (pair, observable,
 level, quantity) key (so CSV writes leave no file on refusal);
 \texttt{build\_comparison\_table} refuses forged report status or acceptance
-flags, repeated row keys, malformed arms or non-string notes, and \texttt{numpy.bool\_} peaks and
+flags, repeated row keys, repeated arm ids, non-\texttt{tuple} pair
+containers, wrong-type row text cells, malformed arms or non-string notes, and \texttt{numpy.bool\_} peaks and
 ratios; \texttt{verify\_comparison\_table} also recomputes the note, rejects
 \texttt{bool}/\texttt{numpy.bool\_} or non-numeric row fields, non-\texttt{bool}
 arm passive-stiffness flags, non-\texttt{TableRow}
