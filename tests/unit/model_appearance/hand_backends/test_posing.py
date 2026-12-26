@@ -223,6 +223,33 @@ def test_wrap_search_frees_a_finger_that_lands_on_its_tip() -> None:
         wrap_to_contact(finger, (chain,), distance, _SETTINGS, {}, samples=1)
     with pytest.raises(ValueError):
         CurlChain("finger", _chain().joints, must_touch=("thumb",))
+    with pytest.raises(ValueError, match="prefer_close"):
+        CurlChain("finger", _chain().joints, prefer_close=("thumb",))
+
+
+def test_wrap_search_closes_prefer_close_segment_before_minimizing_joint_range() -> (
+    None
+):
+    """When multiple wraps touch ``must_touch``, ``prefer_close`` chooses the
+    one that leaves the preferred segment closer to the obstacle (#15278)."""
+    finger = _PlanarFinger(base_x=-0.012)
+    finger._base = finger._base + np.array([0.0, 0.016, 0.0])
+    distance = cylinder_distance(_RADIUS)
+    plain = CurlChain("finger", _chain().joints, must_touch=("mid", "dist"))
+    closed = CurlChain(
+        "finger",
+        _chain().joints,
+        must_touch=("mid", "dist"),
+        prefer_close=("prox",),
+    )
+    r_plain = wrap_to_contact(finger, (plain,), distance, _SETTINGS, {}, samples=16)
+    r_closed = wrap_to_contact(finger, (closed,), distance, _SETTINGS, {}, samples=16)
+    assert float(distance(finger.points(r_closed.angles)).min()) >= (
+        -_SETTINGS.penetration_allowance_m - 1e-9
+    )
+    for bone in ("mid", "dist"):
+        assert r_closed.gaps[bone] <= _SETTINGS.contact_tolerance_m + 1e-9
+    assert r_closed.gaps["prox"] < r_plain.gaps["prox"] - 1e-4
 
 
 def test_a_pre_curled_joint_carries_on_from_where_it_is() -> None:
