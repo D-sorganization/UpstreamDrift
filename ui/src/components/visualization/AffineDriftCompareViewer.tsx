@@ -58,11 +58,17 @@ const needFiniteNumber = (raw: unknown, where: string): number => {
 };
 
 const needNonEmptyString = (raw: unknown, where: string): string => {
-  if (typeof raw !== 'string' || raw.length === 0) {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
     throw new Error(`Invalid AffineDrift fixture: ${where} must be a non-empty string`);
   }
   return raw;
 };
+
+/** Collapses -0 to canonical +0 so payloads never emit "-0". */
+const normalizeZero = (value: number): number => (value === 0 ? 0 : value);
+
+type MarkerEvent = 'topOfSwing' | 'impact';
+type HandoffEvent = MarkerEvent | 'scrub';
 
 /** Index of the sample closest to `instant`; ties resolve to the earlier sample.
  * Relies on `frameTimes` strictly increasing, which parsing now guarantees. */
@@ -149,15 +155,29 @@ function parseFrame(raw: unknown, runId: string, index: number): SkeletonFrame {
   }
   const frame: SkeletonFrame = {};
   for (const [joint, value] of Object.entries(raw)) {
+    // Assigning frame['__proto__'] would set the prototype instead of storing
+    // the joint, so the point would silently vanish from the overlay.
+    if (joint.trim().length === 0 || joint.trim() === '__proto__') {
+      throw new Error(
+        `Invalid AffineDrift fixture: ${runId}.frames[${index}].${joint} must be a non-empty joint name other than "__proto__"`,
+      );
+    }
     if (!Array.isArray(value) || value.length !== 2) {
       throw new Error(
         `Invalid AffineDrift fixture: ${runId}.frames[${index}].${joint} must be an [x, y] pair`,
       );
     }
-    frame[joint] = [
-      needFiniteNumber(value[0], `${runId}.frames[${index}].${joint}[0]`),
-      needFiniteNumber(value[1], `${runId}.frames[${index}].${joint}[1]`),
-    ];
+    const jointX = needFiniteNumber(value[0], `${runId}.frames[${index}].${joint}[0]`);
+    const jointY = needFiniteNumber(value[1], `${runId}.frames[${index}].${joint}[1]`);
+    // At magnitudes >= 1e21, toFixed switches to exponential notation and the
+    // padded viewport bounds overflow, so the skeleton cannot be drawn as
+    // decimal coordinates; refuse rather than rendering a vanished polyline.
+    if (Math.abs(jointX) >= 1e21 || Math.abs(jointY) >= 1e21) {
+      throw new Error(
+        `Invalid AffineDrift fixture: ${runId}.frames[${index}].${joint} must project to finite coordinates`,
+      );
+    }
+    frame[joint] = [jointX, jointY];
   }
   return frame;
 }
@@ -171,6 +191,9 @@ function parseRun(
   const where = `runs[${index}]`;
   if (!isRecord(raw)) throw new Error(`Invalid AffineDrift fixture: ${where} must be an object`);
   const id = needNonEmptyString(raw.id, `${where}.id`);
+  if (id.trim() === '__proto__') {
+    throw new Error(`Invalid AffineDrift fixture: ${where}.id "${id}" is not allowed`);
+  }
   const label = needNonEmptyString(raw.label, `${where}.label`);
   if (!Array.isArray(raw.trunk_angle_deg) || raw.trunk_angle_deg.length !== frameCount) {
     throw new Error(
@@ -249,6 +272,11 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
       );
     }
   }
+  // A strictly increasing series of finite samples can still span Infinity
+  // (e.g. -1e308..1e308); the trace axis divides by that range.
+  if (!Number.isFinite(time_s[time_s.length - 1] - time_s[0])) {
+    throw new Error('Invalid AffineDrift fixture: time_s range must be finite');
+  }
   const title = needNonEmptyString(raw.title, 'title');
   if (!isRecord(raw.units)) {
     throw new Error('Invalid AffineDrift fixture: units must be an object');
@@ -299,10 +327,29 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
   // trace path, so two runs sharing one id draw duplicate React keys: React
   // drops or duplicates a child on the next re-render, which for a scrub is
   // exactly when the two runs must stay distinguishable.
-  if (runs[0].id === runs[1].id) {
+  if (runs[0].id.trim() === runs[1].id.trim()) {
     throw new Error(
       `Invalid AffineDrift fixture: runs[1].id "${runs[1].id}" duplicates runs[0].id; the two runs must be addressable separately`,
     );
+  }
+  // Each angle is finite on its own, but a pair such as -1e308 / 1e308 makes
+  // the rendered delta Infinity; the trace bounds overflow the same way.
+  for (let f = 0; f < time_s.length; f += 1) {
+    const delta = runs[1].trunk_angle_deg[f] - runs[0].trunk_angle_deg[f];
+    if (!Number.isFinite(delta)) {
+      throw new Error(`Invalid AffineDrift fixture: trunk_angle_deg delta at frame ${f} must be finite`);
+    }
+  }
+  let minAngle = Infinity;
+  let maxAngle = -Infinity;
+  for (const run of runs) {
+    for (const angle of run.trunk_angle_deg) {
+      if (angle < minAngle) minAngle = angle;
+      if (angle > maxAngle) maxAngle = angle;
+    }
+  }
+  if (!Number.isFinite(maxAngle - minAngle)) {
+    throw new Error('Invalid AffineDrift fixture: trunk_angle_deg range must be finite');
   }
   return {
     schema_version: 'affinedrift_compare.v1',
@@ -338,14 +385,20 @@ export function AffineDriftCompareViewer({
   const [frameState, setFrameState] = useState<{
     source: AffineDriftCompareData;
     index: number;
-  }>(() => ({ source: parsed, index: initialFrame }));
+    event: HandoffEvent;
+    showPayload: boolean;
+  }>(() => ({ source: parsed, index: initialFrame, event: 'scrub', showPayload: false }));
   if (frameState.source !== parsed) {
     // Frame index is data-relative; reset it when a new fixture arrives so a
-    // stale index cannot silently clamp to the wrong frame.
-    setFrameState({ source: parsed, index: initialFrame });
+    // stale index cannot silently clamp to the wrong frame. The handoff event
+    // and preview are reset with it so they cannot leak across fixtures.
+    setFrameState({ source: parsed, index: initialFrame, event: 'scrub', showPayload: false });
   }
-  const setActiveFrameIndex = (index: number) => setFrameState({ source: parsed, index });
+  const setActiveFrameIndex = (index: number, event: HandoffEvent = 'scrub') =>
+    setFrameState({ source: parsed, index, event, showPayload: frameState.showPayload });
   const activeFrameIndex = frameState.source === parsed ? frameState.index : initialFrame;
+  const selectedEvent: HandoffEvent = frameState.source === parsed ? frameState.event : 'scrub';
+  const showPayload = frameState.source === parsed ? frameState.showPayload : false;
 
   const frameCount = parsed.time_s.length;
   const clampedFrame = Math.max(0, Math.min(frameCount - 1, activeFrameIndex));
@@ -354,6 +407,30 @@ export function AffineDriftCompareViewer({
   const impactIdx = parsed.markers.impact.frame_index;
   const topIdx = parsed.markers.top_of_swing.frame_index;
   const [runA, runB] = parsed.runs;
+
+  // Opt-in, transparent handoff preview: only the typed fields below are
+  // ever shown, and nothing is sent anywhere (zero hidden model calls).
+  const handoffPayload = useMemo(
+    () => ({
+      event: selectedEvent,
+      eventTimeS:
+        selectedEvent === 'impact'
+          ? parsed.markers.impact.time_s
+          : selectedEvent === 'topOfSwing'
+            ? parsed.markers.top_of_swing.time_s
+            : null,
+      timeS: activeTime,
+      frameIndex: clampedFrame,
+      anglesDeg: {
+        [runA.id]: runA.trunk_angle_deg[clampedFrame],
+        [runB.id]: runB.trunk_angle_deg[clampedFrame],
+      },
+      deltaDeg: normalizeZero(
+        Number((runB.trunk_angle_deg[clampedFrame] - runA.trunk_angle_deg[clampedFrame]).toFixed(2)),
+      ),
+    }),
+    [selectedEvent, parsed, activeTime, clampedFrame, runA, runB],
+  );
 
   const impactDelta = useMemo(() => {
     const angleA = runA.trunk_angle_deg[impactIdx];
@@ -424,7 +501,7 @@ export function AffineDriftCompareViewer({
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => setActiveFrameIndex(topIdx)}
+          onClick={() => setActiveFrameIndex(topIdx, 'topOfSwing')}
           className={`rounded border border-token-border px-3 py-1.5 text-xs font-medium ${
             clampedFrame === topIdx
               ? 'bg-primary text-white'
@@ -435,7 +512,7 @@ export function AffineDriftCompareViewer({
         </button>
         <button
           type="button"
-          onClick={() => setActiveFrameIndex(impactIdx)}
+          onClick={() => setActiveFrameIndex(impactIdx, 'impact')}
           className={`rounded border border-token-border px-3 py-1.5 text-xs font-medium ${
             clampedFrame === impactIdx
               ? 'bg-primary text-white'
@@ -459,6 +536,31 @@ export function AffineDriftCompareViewer({
         <span data-testid="active-time-readout" className="text-xs font-mono text-token-text">
           t = {activeTime.toFixed(2)} {parsed.units.time}
         </span>
+      </div>
+
+      <div className="mb-3">
+        <button
+          type="button"
+          onClick={() =>
+            setFrameState({
+              source: parsed,
+              index: activeFrameIndex,
+              event: selectedEvent,
+              showPayload: !showPayload,
+            })
+          }
+          className="rounded border border-token-border bg-surface-raised px-3 py-1.5 text-xs font-medium text-token-text hover:bg-surface-muted"
+        >
+          Ask Claude about this frame
+        </button>
+        {showPayload && (
+          <pre
+            data-testid="claude-handoff-payload"
+            className="mt-2 overflow-x-auto rounded border border-token-border bg-surface-raised p-2 text-xs text-token-text"
+          >
+            {JSON.stringify(handoffPayload, null, 2)}
+          </pre>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
