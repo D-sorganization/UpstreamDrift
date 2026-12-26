@@ -89,7 +89,7 @@ def test_contract_enum_parity_with_event_table() -> None:
     unit_prop = props["angle_units"]
     assert isinstance(phase_prop, dict)
     assert isinstance(unit_prop, dict)
-    assert PHASE_FILTER_OPTIONS == ("all", *TABLE_EVENTS)
+    assert ("all", *TABLE_EVENTS) == PHASE_FILTER_OPTIONS
     assert tuple(phase_prop["enum"]) == PHASE_FILTER_OPTIONS
     assert unit_prop["default"] == UNITS["angle"]
 
