@@ -42,18 +42,21 @@ def test_swing_optimizer_tool_contract_imports_without_qt_or_cv2() -> None:
         REPO_ROOT / "src" / "tools" / "swing_optimizer" / "tool_contract.py"
     ).resolve()
     probe = (
-        "import sys; from pathlib import Path; "
-        f"root = Path({str(REPO_ROOT)!r}).resolve(); "
-        f"expected = Path({str(expected)!r}).resolve(); "
-        "sys.path.insert(0, str(root)); "
-        "sys.modules['PyQt6'] = None; "
-        "sys.modules['PyQt6.QtWidgets'] = None; "
-        "sys.modules['cv2'] = None; "
-        "from src.tools.swing_optimizer import tool_contract as tc; "
-        "actual = Path(tc.__file__).resolve(); "
-        "if actual != expected: raise SystemExit(f'{actual} != {expected}'); "
-        "c = tc.swing_optimizer_contract(); "
-        "if c.tool_id != 'swing_optimizer': raise SystemExit(c.tool_id)"
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"root = Path({str(REPO_ROOT)!r}).resolve()\n"
+        f"expected = Path({str(expected)!r}).resolve()\n"
+        "sys.path.insert(0, str(root))\n"
+        "sys.modules['PyQt6'] = None\n"
+        "sys.modules['PyQt6.QtWidgets'] = None\n"
+        "sys.modules['cv2'] = None\n"
+        "from src.tools.swing_optimizer import tool_contract as tc\n"
+        "actual = Path(tc.__file__).resolve()\n"
+        "if actual != expected:\n"
+        "    raise SystemExit(f'{actual} != {expected}')\n"
+        "c = tc.swing_optimizer_contract()\n"
+        "if c.tool_id != 'swing_optimizer':\n"
+        "    raise SystemExit(c.tool_id)\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", probe],
