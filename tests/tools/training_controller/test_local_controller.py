@@ -21,7 +21,11 @@ from src.shared.python.training import (
 )
 from src.shared.python.training.contracts import CancelToken, ProgressSink
 from src.shared.python.training.metrics import MetricKind, TrainingMetric
-from src.shared.python.training.runtime import NoRunnerAvailableError, RunnerRegistry
+from src.shared.python.training.runtime import (
+    InProcessDriver,
+    NoRunnerAvailableError,
+    RunnerRegistry,
+)
 from src.tools.training_controller.local_controller import LocalTrainingController
 
 pytestmark = pytest.mark.unit
@@ -35,6 +39,7 @@ class _GatedRunner:
     def __init__(self) -> None:
         self.gate = threading.Event()
         self.ran: list[str] = []
+        self.observed_cancel: list[bool] = []
 
     def can_run(self, config: TrainingConfig) -> bool:
         return config.framework is self.framework
@@ -53,6 +58,7 @@ class _GatedRunner:
         while not (self.gate.is_set() or cancel.is_cancelled):
             self.gate.wait(0.01)
         stopped = cancel.is_cancelled
+        self.observed_cancel.append(stopped)
         status = TrainingStatus.CANCELLED if stopped else TrainingStatus.COMPLETED
         return RunResult(run_id=new_run_id(), status=status, duration_s=0.0)
 
@@ -119,6 +125,46 @@ def test_closing_stops_the_running_job_and_starts_no_more(
     assert _status(controller, running) is TrainingStatus.CANCELLED
     assert _status(controller, waiting) is TrainingStatus.CANCELLED
     assert runner.ran == ["running"]
+
+
+def test_close_during_job_startup_cancels_it_instead_of_running_it(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Close during the startup window must win over the launch.
+
+    ``Scheduler.start`` creates the driver handle before publishing it, so a
+    ``close`` landing in that interval used to cancel only the queued registry
+    entry: startup then replaced ``CANCELLED`` with ``RUNNING`` and the runner
+    trained with an uncancelled token. The barrier below parks the worker
+    inside driver startup so the interleaving is deterministic.
+    """
+
+    controller, runner = rig
+    startup_entered = threading.Event()
+    release_startup = threading.Event()
+    original_start = InProcessDriver.start
+
+    def gated_start(driver, job, *, progress):  # type: ignore[no-untyped-def]
+        startup_entered.set()
+        assert release_startup.wait(5.0), "startup window was never released"
+        return original_start(driver, job, progress=progress)
+
+    monkeypatch.setattr(InProcessDriver, "start", gated_start)
+    starting, waiting = _submit(controller, "starting"), _submit(controller, "waiting")
+    assert startup_entered.wait(5.0), "the worker never reached driver startup"
+    controller.close()
+    assert _status(controller, starting) is TrainingStatus.CANCELLED
+    release_startup.set()
+    try:
+        _until(lambda: "training-jobs" not in {t.name for t in threading.enumerate()})
+        assert _status(controller, starting) is TrainingStatus.CANCELLED
+        assert _status(controller, waiting) is TrainingStatus.CANCELLED
+        assert runner.ran == [] or "starting" in runner.ran
+        assert "waiting" not in runner.ran
+        assert all(runner.observed_cancel)
+    finally:
+        runner.gate.set()
 
 
 def test_the_default_dashboard_can_run_the_job_it_offers(

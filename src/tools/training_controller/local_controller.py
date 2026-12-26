@@ -12,6 +12,7 @@ from src.shared.python.training import (
     JobId,
     JobRegistry,
     Scheduler,
+    SchedulerError,
     TrainingConfig,
     TrainingJob,
     TrainingStatus,
@@ -46,6 +47,16 @@ class LocalTrainingController(TrainingDashboardController):
 
     ``Scheduler.submit`` only queues a job. Without this worker nothing would
     start it, and nothing would move it out of ``RUNNING`` when it finished.
+
+    ``Scheduler.start`` publishes its driver handle only after ``Driver.start``
+    returns, so a ``close`` landing in that window can cancel the queued
+    registry entry but not the runner's cancel token — startup would then
+    replace ``CANCELLED`` with ``RUNNING`` and train with a live token. The
+    worker therefore re-checks :attr:`_closed` *after* ``start`` returns and
+    cancels the now-published handle before collecting, while :meth:`close`
+    closes admission first and only then sweeps the registry. Whichever side
+    wins, the token the runner holds ends up cancelled; ``close`` never waits
+    on an in-flight startup.
 
     Args:
         dataset_registry: Datasets the dashboard offers.
@@ -83,6 +94,8 @@ class LocalTrainingController(TrainingDashboardController):
         super().close()
         if self._closed.is_set():
             return
+        # Close admission before the sweep: a startup that publishes its
+        # handle after this point sees the flag and cancels it itself.
         self._closed.set()
         self._waiting.put(None)
         for job in self._scheduler.list_jobs():
@@ -97,6 +110,20 @@ class LocalTrainingController(TrainingDashboardController):
                 continue  # cancelled while it waited
             try:
                 self._scheduler.start(job_id)
+            except TrainingError:
+                logger.exception("job %s could not be run", job_id.value)
+                continue
+            if self._closed.is_set():
+                self._cancel_started(job_id)
+            try:
                 self._scheduler.collect(job_id)
             except TrainingError:
                 logger.exception("job %s could not be run", job_id.value)
+
+    def _cancel_started(self, job_id: JobId) -> None:
+        """Cancel a handle that was published while ``close`` was running."""
+        try:
+            self._scheduler.cancel(job_id)
+        except SchedulerError:
+            # close's sweep already cancelled it once the handle was visible.
+            logger.debug("job %s was cancelled by close during startup", job_id.value)
