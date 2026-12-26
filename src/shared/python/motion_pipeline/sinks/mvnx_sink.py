@@ -55,6 +55,10 @@ def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
             raise ValueError(
                 f"MVNX segment label {name!r} must be non-empty and non-whitespace"
             )
+        if name != name.strip():
+            raise ValueError(
+                f"MVNX segment label {name!r} must not have leading or trailing whitespace"
+            )
         _validate_xml_text(name, "MVNX segment label")
         if name in seen:
             raise ValueError(f"Duplicate MVNX segment label {name!r}")
@@ -161,6 +165,8 @@ class MVNXSinkAdapter(MocapSinkAdapter):
     ) -> SinkWriteResult:
         """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
         traj, dropped = _extract_marker_trajectory(payload)
+        if traj.subject_id is not None:
+            dropped.append("subject_id")
         if dropped and not allow_lossy:
             raise LossyConversionError(
                 f"Writing to MVNX drops fields {tuple(dropped)}; "
@@ -169,10 +175,9 @@ class MVNXSinkAdapter(MocapSinkAdapter):
         labels = _collect_segment_labels(traj)
         _validate_timestamps(traj)
         fps = _infer_fps(traj)
-        content = _format_mvnx_xml(traj, labels, fps)
         return self._write_text_result(
             dst,
-            content,
+            _format_mvnx_xml(traj, labels, fps),
             frame_count=len(traj.frames),
             dropped_fields=tuple(dropped),
         )
