@@ -104,7 +104,7 @@ def test_contract_enum_parity_with_model_library() -> None:
     for engine in engine_prop["enum"]:
         assert mgr.export_for_engine(engine)["engine"] == engine
     for unsupported in ("opensim", "simscape"):
-        with pytest.raises(ValueError, match="Unsupported engine"):
+        with pytest.raises(ValueError, match="Engine must be one of"):
             mgr.export_for_engine(unsupported)
 
 

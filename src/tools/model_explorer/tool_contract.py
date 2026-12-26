@@ -4,23 +4,31 @@ Describes the inputs for selecting, converting, and inspecting URDF, MJCF, or
 OpenSim ``.osim`` models as strict JSON Schema with UI hints and result viewers,
 without importing PyQt6 or ``src.api``, so the contract can be served over HTTP
 and rendered by the schema-driven React/Tauri client.
+
+``target_engine`` is restricted to the three engines supported by
+:meth:`src.tools.model_explorer.segment_manager.SegmentManager.export_for_engine`
+(``mujoco``, ``drake``, ``pinocchio``).
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict
 
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    ControlKind,
+    ResultViewer,
+    ToolContract,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
+)
 from src.tools.model_explorer.model_library import ModelLibrary
 
 TOOL_ID = "model_explorer"
 TOOL_TITLE = "Model Explorer"
 
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
 ModelId = Literal[
     "mujoco_humanoid",
     "human_with_meshes_local",
@@ -28,7 +36,7 @@ ModelId = Literal[
     "human_with_meshes",
 ]
 ModelFormat = Literal["auto", "urdf", "mjcf", "osim"]
-TargetEngine = Literal["mujoco", "drake", "pinocchio", "opensim", "simscape"]
+TargetEngine = Literal["mujoco", "drake", "pinocchio"]
 
 DEFAULT_MODEL_ID: ModelId = "mujoco_humanoid"
 DEFAULT_MODEL_FORMAT: ModelFormat = "auto"
@@ -36,13 +44,7 @@ DEFAULT_TARGET_ENGINE: TargetEngine = "mujoco"
 
 MODEL_ID_OPTIONS: tuple[str, ...] = tuple(ModelLibrary.HUMAN_MODELS.keys())
 MODEL_FORMAT_OPTIONS: tuple[str, ...] = ("auto", "urdf", "mjcf", "osim")
-TARGET_ENGINE_OPTIONS: tuple[str, ...] = (
-    "mujoco",
-    "drake",
-    "pinocchio",
-    "opensim",
-    "simscape",
-)
+TARGET_ENGINE_OPTIONS: tuple[str, ...] = ("mujoco", "drake", "pinocchio")
 
 _EXPECTED_MODEL_IDS: tuple[str, ...] = (
     "mujoco_humanoid",
@@ -57,7 +59,7 @@ _GROUPS: tuple[tuple[str, str], ...] = (
     ("display", "Target Engine"),
 )
 # (input, control, group, unit, help), in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     (
         "model_id",
         "select",
@@ -98,7 +100,7 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
         "select",
         "display",
         None,
-        "Target simulation engine for opening or exporting the explored model.",
+        "Target simulation engine supported by SegmentManager.export_for_engine.",
     ),
     (
         "prefer_bundled",
@@ -129,49 +131,19 @@ class ModelExplorerToolInputs(BaseModel):
     prefer_bundled: bool = True
 
 
-def _ui_hints() -> UiHints:
-    """Return UI groups and ordered field hints for ``ModelExplorerToolInputs``."""
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    fields: dict[str, dict[str, Any]] = {}
-    orders: dict[str, int] = {}
-    for name, control, group, unit, text in _FIELDS:
-        order = orders.get(group, 0)
-        orders[group] = order + 1
-        hint: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": text,
-        }
-        if unit is not None:
-            hint["unit"] = unit
-        fields[name] = hint
-    return UiHints.model_validate({"groups": groups, "fields": fields})
-
-
 def _input_schema() -> dict[str, Any]:
     """Return strict JSON Schema for ``ModelExplorerToolInputs`` with defaults."""
-    schema = TypeAdapter(ModelExplorerToolInputs).json_schema()
-    schema["additionalProperties"] = False
-    properties = schema["properties"]
-    defaults = ModelExplorerToolInputs()
-    for name, prop in properties.items():
-        prop["title"] = name.replace("_", " ").title()
-        prop["default"] = getattr(defaults, name)
     actual_ids = tuple(ModelLibrary.HUMAN_MODELS.keys())
     if actual_ids != _EXPECTED_MODEL_IDS:
         raise ValueError(f"ModelLibrary.HUMAN_MODELS drifted: {actual_ids!r}")
-    properties["model_id"]["enum"] = list(MODEL_ID_OPTIONS)
-    properties["input_format"]["enum"] = list(MODEL_FORMAT_OPTIONS)
-    properties["target_engine"]["enum"] = list(TARGET_ENGINE_OPTIONS)
-    return schema
-
-
-def _result_hints() -> tuple[ResultHint, ...]:
-    """Return the ordered result viewer hints for ``model_explorer``."""
-    return tuple(
-        ResultHint(kind=kind, media_type=media_type, viewer=viewer, title=title)
-        for kind, media_type, viewer, title in _RESULTS
+    return build_strict_input_schema(
+        ModelExplorerToolInputs,
+        defaults=ModelExplorerToolInputs(),
+        enums={
+            "model_id": MODEL_ID_OPTIONS,
+            "input_format": MODEL_FORMAT_OPTIONS,
+            "target_engine": TARGET_ENGINE_OPTIONS,
+        },
     )
 
 
@@ -182,8 +154,8 @@ def model_explorer_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
-        results=_result_hints(),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
@@ -199,7 +171,6 @@ __all__ = [
     "ModelExplorerToolInputs",
     "ModelFormat",
     "ModelId",
-    "ResultViewer",
     "TargetEngine",
     "model_explorer_contract",
 ]
