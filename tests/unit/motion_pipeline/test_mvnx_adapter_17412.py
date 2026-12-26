@@ -115,6 +115,14 @@ def test_load_fails_closed_on_contract_violations(
         MVNXAdapter().load(path)
 
 
+def test_load_counts_time_from_the_start_not_from_1970(tmp_path: Path) -> None:
+    """Xsens writes the Unix time in ``ms`` and the time since the start in ``time``."""
+    text = _MINIMAL_MVNX.replace('ms="0"', 'ms="1515983008686"')
+    text = text.replace('ms="4"', 'ms="1515983008690"')
+    traj = MVNXAdapter().load(_write(tmp_path, text))
+    assert [f.timestamp for f in traj.frames] == pytest.approx([0.0, 0.004])
+
+
 def test_load_rejects_entity_expansion_and_missing_frames(tmp_path: Path) -> None:
     """XXE/DOCTYPE XML and frame-less MVNX fail closed with AdapterContractError."""
     xxe = (

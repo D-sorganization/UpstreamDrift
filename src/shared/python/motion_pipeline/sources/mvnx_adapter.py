@@ -96,11 +96,18 @@ def _parse_ms_attr(raw: str, attr_name: str, frame_num: int, path: Path) -> floa
 
 
 def _parse_timestamp_s(frame_el: Any, frame_num: int, fps: float, path: Path) -> float:
-    """Extract frame timestamp in seconds (preferring ``ms``, then ``time``)."""
-    for attr_name in ("ms", "time"):
-        raw = frame_el.attrib.get(attr_name)
-        if raw is not None and raw.strip():
-            return _parse_ms_attr(raw, attr_name, frame_num, path)
+    """Extract the frame timestamp in seconds since the start of the recording.
+
+    ``time`` counts milliseconds from the start. ``ms`` is the Unix time in
+    milliseconds, so it is only the fallback; both are validated.
+    """
+    seconds = [
+        _parse_ms_attr(raw, attr_name, frame_num, path)
+        for attr_name in ("time", "ms")
+        if (raw := frame_el.attrib.get(attr_name)) is not None and raw.strip()
+    ]
+    if seconds:
+        return seconds[0]
     return frame_num / fps
 
 
