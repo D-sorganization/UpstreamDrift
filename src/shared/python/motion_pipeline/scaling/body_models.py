@@ -88,7 +88,8 @@ _SWING_SEGS: tuple[SegmentRow, ...] = (
 )
 _PIG_SEGS: tuple[SegmentRow, ...] = (
     ("torso", None, 0.0, "CLAV", _SPH),
-    ("right_elbow", "torso", 0.35, "RELB", _SPH),
+    ("right_shoulder", "torso", 0.18, "RUPA", _SPH),
+    ("right_elbow", "right_shoulder", 0.30, "RELB", _SPH),
     ("right_wrist", "right_elbow", 0.27, "RWRA", _REV),
 )
 BODY_MODEL_REGISTRY: dict[str, BodyModelSpec] = {
@@ -214,7 +215,9 @@ def build_inferred_rig(
                 for f in mf
                 if pm in f.markers and par in f.markers
             ]
-            ln = float(np.median(ds)) if ds else nom
+            if not ds:
+                return _fail("SEGMENT_NOT_OBSERVED", spec.schema_id)
+            ln = float(np.median(ds))
             sf = ln / nom
             if not (spec.min_scale <= sf <= spec.max_scale):
                 return _fail("SCALE_OUT_OF_RANGE", spec.schema_id)
@@ -330,6 +333,10 @@ def verify_inferred_rig_fit(
     norm, err = _norm(observations)
     if err is not None or norm is None:
         return RigFitVerification(False, is_valid_tree=valid, reasons=(err or "ERR",))
+    if len(jtraj.frames) != len(norm.frames):
+        return RigFitVerification(
+            False, is_valid_tree=valid, reasons=("frame_count_mismatch",)
+        )
     rmax, rrmse, drift = _fk_errors(rig, jtraj, norm)
     if rmax > tol or rrmse > rtol:
         reasons.append("recomputed_error_exceeds_tolerance")

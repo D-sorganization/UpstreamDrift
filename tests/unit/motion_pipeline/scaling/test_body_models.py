@@ -224,3 +224,85 @@ def test_frame_without_markers_is_refused() -> None:
     t = _without(_swing(), 20, "shoulder_root", "elbow_joint", "club_tip")
     fit = fit_marker_trajectory(build_inferred_rig(t), t)
     assert fit.error_code == "FRAME_WITHOUT_MARKERS"
+
+
+def _pig_arm(n: int = 40) -> c.MarkerTrajectory:
+    """Shoulder-rooted Plug-in-Gait arm: CLAV->RUPA->RELB->RWRA rigid segments."""
+    clav = np.array([0.0, 0.0, 1.4])
+    rupa = clav + np.array([0.18, 0.0, 0.0])
+    frames = []
+    for i in range(n):
+        u = i / max(n - 1, 1)
+        r1 = _rot(-1.0 + 2.0 * u) @ _rot(0.4 * u, False)
+        r2 = r1 @ _rot(0.6 * u) @ _rot(-0.5 * u, False)
+        relb = rupa + r1 @ np.array([0.30, 0.0, 0.0])
+        rwra = relb + r2 @ np.array([0.27, 0.0, 0.0])
+        pts = {"CLAV": clav, "RUPA": rupa, "RELB": relb, "RWRA": rwra}
+        mk = {
+            k: c.Marker(name=k, x=float(v[0]), y=float(v[1]), z=float(v[2]))
+            for k, v in pts.items()
+        }
+        frames.append(c.MarkerFrame(timestamp=i / 60.0, markers=mk))
+    cal = c.Calibration(id="c", source_fps=60.0, unit_system="meters")
+    return c.MarkerTrajectory(id="pig", frames=frames, calibration=cal)
+
+
+def test_plug_in_gait_arm_fits_shoulder_rooted_chain() -> None:
+    """Blocking #1: CLAV-RELB is not rigid; the chain must root at RUPA."""
+    t = _pig_arm()
+    b = build_inferred_rig(t, schema_id="plug_in_gait_arm")
+    assert b.status == "ok"
+    assert b.rig is not None and b.rig.joints["right_elbow"].parent == "right_shoulder"
+    f = fit_marker_trajectory(b, t)
+    assert f.status == "ok" and f.max_marker_error <= 0.02
+    assert verify_inferred_rig_fit(b, f, t).passed
+
+
+def test_unobserved_segment_is_refused_not_nominal() -> None:
+    """Blocking #2: elbow/club never co-visible must not take nominal length."""
+    base = _swing(n=40)
+    frames = []
+    for i, fr in enumerate(base.frames):
+        keep = (
+            ("shoulder_root", "elbow_joint")
+            if i % 2 == 0
+            else (
+                "shoulder_root",
+                "club_tip",
+            )
+        )
+        mk = {k: m for k, m in fr.markers.items() if k in keep}
+        frames.append(fr.model_copy(update={"markers": mk}))
+    t = base.model_copy(update={"frames": frames})
+    b = build_inferred_rig(t, schema_id="two_segment_swing")
+    assert b.status == "failed" and b.error_code == "SEGMENT_NOT_OBSERVED"
+
+
+def test_wrong_trajectory_exceeds_tolerance_and_verifier_recomputes() -> None:
+    """Blocking #3: fit and verifier must refuse an honestly reported bad fit."""
+    t = _swing(n=40)
+    b = build_inferred_rig(_swing(n=40), schema_id="two_segment_swing")
+    frames = []
+    for fr in t.frames:
+        mk = dict(fr.markers)
+        tip = mk["club_tip"]
+        mk["club_tip"] = tip.model_copy(update={"x": tip.x + 0.5})
+        frames.append(fr.model_copy(update={"markers": mk}))
+    bad = t.model_copy(update={"frames": frames})
+    f = fit_marker_trajectory(b, bad)
+    assert f.status == "failed" and f.error_code == "TRACKING_TOLERANCE_EXCEEDED"
+    v = verify_inferred_rig_fit(b, f, bad)
+    assert not v.passed and "recomputed_error_exceeds_tolerance" in v.reasons
+
+
+def test_ambiguous_marker_set_is_refused() -> None:
+    """Blocking #3: markers matching two schemas must not pick the first."""
+    swing = _swing(n=10)
+    pig = _pig_arm(n=10)
+    frames = [
+        s.model_copy(update={"markers": s.markers | p.markers})
+        for s, p in zip(swing.frames, pig.frames, strict=True)
+    ]
+    t = swing.model_copy(update={"frames": frames})
+    b = build_inferred_rig(t)
+    assert b.error_code == "UNMATCHED_MARKER_SCHEMA"
