@@ -91,3 +91,11 @@ def test_finite_limit_requires_enforcement_flags(
         controller.configure_actuators(RangeOnly(), {"index": 0})
     assert RangeOnly.actuator_forcerange == [[0.0, 0.0]]
     assert RangeOnly.actuator_ctrlrange == [[0.0, 0.0]]
+
+
+def test_unlimited_provider_preserves_motor_limits(
+    model: Any, controller: MujocoFingerClampController
+) -> None:
+    before = _snapshot(model)
+    controller.configure_actuators(model, {"thumb": 2})
+    assert _snapshot(model) == before
