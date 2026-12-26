@@ -168,6 +168,41 @@ def test_prepare_validates_hyperparameters(tmp_path: Path) -> None:
         runner.prepare(bad_cfg3)
 
 
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize("key", ["epochs", "batch_size"])
+def test_prepare_rejects_bool_for_int_hyperparameters(
+    tmp_path: Path, key: str, value: bool
+) -> None:
+    """prepare refuses bool for int hyperparameters (#17543).
+
+    ``isinstance(True, int)`` is True, so before the guard ``epochs=True``
+    passed admission and silently trained a single epoch.
+    """
+    runner = NeuralMotionRunner()
+    bad_cfg = _make_config(
+        output_dir=tmp_path / "out",
+        hyperparameters={"model_id": "test", "lr": 0.001, key: value},
+    )
+    with pytest.raises(ValueError, match=key):
+        runner.prepare(bad_cfg)
+
+
+def test_prepare_accepts_plain_int_hyperparameters(tmp_path: Path) -> None:
+    """The bool guard must not reject genuine ints."""
+    runner = NeuralMotionRunner()
+    cfg = _make_config(
+        output_dir=tmp_path / "out",
+        hyperparameters={
+            "model_id": "test",
+            "epochs": 3,
+            "lr": 0.001,
+            "batch_size": 8,
+        },
+    )
+    runner.prepare(cfg)
+    assert (tmp_path / "out").is_dir()
+
+
 def test_prepare_resolves_dataset(tmp_path: Path) -> None:
     """prepare validates that dataset_id exists in DatasetRegistry."""
     dataset_registry = DatasetRegistry()
