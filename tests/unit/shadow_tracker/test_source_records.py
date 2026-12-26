@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from fractions import Fraction
+from pathlib import Path
+
 import pytest
 
 from shared.python.shadow_tracker.source_records import (
@@ -16,6 +20,22 @@ pytestmark = pytest.mark.unit
 VALID_HASH_A = "a" * 64
 VALID_HASH_B = "b" * 64
 VALID_HASH_C = "c" * 64
+
+
+def test_source_records_import_without_pytest_bootstrap() -> None:
+    """A fresh shard must be able to import this module before conftest sets aliases."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; sys.path.insert(0, '.'); "
+            "import tests.unit.shadow_tracker.test_source_records",
+        ],
+        cwd=Path(__file__).resolve().parents[3],
+        check=True,
+        timeout=30,
+    )
 
 
 def _make_source_asset(**kwargs: object) -> SourceAsset:
