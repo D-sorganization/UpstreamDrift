@@ -1,7 +1,12 @@
 """Headless versioned tool contract for Launch Monitor Analytics (Refs #17252).
 
 Defines ``launch_monitor_analytics_contract()`` without importing PyQt6 or
-``src.api``. Categorical enums come directly from ``src.tools.launch_monitor_model``.
+``src.api``. Categorical enums come directly from ``src.tools.launch_monitor_model``
+and metric column names come from ``shared.python.launch_monitor.schema.METRICS``.
+
+``predictors`` uses ``control="select"`` with ``items.enum`` so the React client
+(``ui/src/api/toolContract.ts`` / ``toolInputs.ts``) renders a multi-select and
+submits a JSON array of strings matching ``FlexibleAnalysisRequest.predictors``.
 
 The ``dispersion`` viewer is intentionally omitted until the contract exposes
 explicit forward and lateral dispersion columns.
@@ -9,16 +14,18 @@ explicit forward and lateral dispersion columns.
 
 from __future__ import annotations
 
-from typing import Any, Literal, get_args
+from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from shared.python.launch_monitor.schema import METRICS
 from src.shared.python.tool_contract import (
-    FieldHint,
-    GroupHint,
-    ResultHint,
+    ControlKind,
+    ResultViewer,
     ToolContract,
-    UiHints,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
 )
 from src.tools.launch_monitor_model import (
     AnalysisMode,
@@ -28,10 +35,7 @@ from src.tools.launch_monitor_model import (
 
 TOOL_ID = "launch_monitor_analytics"
 TOOL_TITLE = "Launch Monitor Analytics"
-ControlName = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
+_METRIC_NAMES: tuple[str, ...] = tuple(sorted(METRICS))
 
 
 class LaunchMonitorAnalyticsToolInputs(BaseModel):
@@ -52,10 +56,19 @@ class LaunchMonitorAnalyticsToolInputs(BaseModel):
     min_samples: int = Field(default=10, ge=3, strict=True)
     allow_aggregate: bool = False
 
+    @field_validator("outcome")
+    @classmethod
+    def _validate_outcome(cls, value: str) -> str:
+        """Require outcome to be a canonical metric column name."""
+        cleaned = value.strip()
+        if cleaned not in METRICS:
+            raise ValueError(f"Unknown outcome metric {value!r}")
+        return cleaned
+
     @field_validator("predictors")
     @classmethod
     def _validate_predictors(cls, values: list[str]) -> list[str]:
-        """Require unique non-empty predictor names matching ``FlexibleAnalysisRequest``."""
+        """Require unique canonical metric names matching ``FlexibleAnalysisRequest``."""
         if not values:
             raise ValueError("At least one predictor is required")
         cleaned = [v.strip() for v in values]
@@ -63,6 +76,9 @@ class LaunchMonitorAnalyticsToolInputs(BaseModel):
             raise ValueError("predictors must contain non-empty column names")
         if len(set(cleaned)) != len(cleaned):
             raise ValueError("predictors must be unique")
+        unknown = [v for v in cleaned if v not in METRICS]
+        if unknown:
+            raise ValueError(f"Unknown predictor metric(s): {unknown}")
         return cleaned
 
 
@@ -72,14 +88,14 @@ _GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, ControlName, str, str | None, str], ...] = (
-    ("outcome", "text", "analysis", None, "Target numeric metric column to analyze."),
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
+    ("outcome", "select", "analysis", None, "Target canonical numeric metric column."),
     (
         "predictors",
-        "text",
+        "select",
         "analysis",
         None,
-        "Non-empty list of unique predictor metric column names.",
+        "Non-empty multi-select of unique canonical predictor metric columns.",
     ),
     ("analysis_mode", "select", "analysis", None, "Statistical analysis mode."),
     (
@@ -138,32 +154,22 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 
 def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with explicit enum order and predictor constraints."""
-    schema = LaunchMonitorAnalyticsToolInputs.model_json_schema()
-    schema["additionalProperties"] = False
-    properties = schema["properties"]
-    properties["analysis_mode"]["enum"] = list(get_args(AnalysisMode))
-    properties["correlation_method"]["enum"] = list(get_args(CorrelationMethod))
-    properties["missing_policy"]["enum"] = list(get_args(MissingPolicy))
-    properties["predictors"]["default"] = ["club_speed"]
-    properties["predictors"]["minItems"] = 1
-    properties["predictors"]["uniqueItems"] = True
-    properties["predictors"]["items"] = {"type": "string", "minLength": 1}
-    return schema
-
-
-def _build_hints() -> UiHints:
-    """Build typed ``UiHints`` with per-group page ordering."""
-    grouped = {gid: [f for f in _FIELDS if f[2] == gid] for gid, _ in _GROUPS}
-    hints = {
-        name: FieldHint(control=ctrl, group=grp, order=idx, unit=unit, help=text)
-        for gid, items in grouped.items()
-        for idx, (name, ctrl, grp, unit, text) in enumerate(items)
-    }
-    return UiHints(
-        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
-        fields=hints,
+    """Build strict JSON Schema with canonical metric enums and predictor rules."""
+    schema = build_strict_input_schema(
+        LaunchMonitorAnalyticsToolInputs,
+        defaults=LaunchMonitorAnalyticsToolInputs(),
+        enums={
+            "outcome": _METRIC_NAMES,
+            "analysis_mode": get_args(AnalysisMode),
+            "correlation_method": get_args(CorrelationMethod),
+            "missing_policy": get_args(MissingPolicy),
+        },
     )
+    predictors = schema["properties"]["predictors"]
+    predictors["minItems"] = 1
+    predictors["uniqueItems"] = True
+    predictors["items"] = {"type": "string", "enum": list(_METRIC_NAMES)}
+    return schema
 
 
 def launch_monitor_analytics_contract() -> ToolContract:
@@ -173,19 +179,14 @@ def launch_monitor_analytics_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_build_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
 __all__ = [
     "TOOL_ID",
     "TOOL_TITLE",
-    "ControlName",
     "LaunchMonitorAnalyticsToolInputs",
-    "ResultViewer",
     "launch_monitor_analytics_contract",
 ]

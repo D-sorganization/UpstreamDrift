@@ -156,7 +156,8 @@ def test_launch_monitor_analytics_multiselect_and_every_enum_round_trip() -> Non
     assert isinstance(props, dict)
 
     web_multi = validate_inputs(
-        contract, {"predictors": ["club_speed", "ball_speed"], "outcome": "total_distance"}
+        contract,
+        {"predictors": ["club_speed", "ball_speed"], "outcome": "total_distance"},
     )
     req_multi = FlexibleAnalysisRequest(
         **(web_multi | {"predictors": tuple(web_multi["predictors"])})
@@ -166,9 +167,12 @@ def test_launch_monitor_analytics_multiselect_and_every_enum_round_trip() -> Non
 
     for metric in props["outcome"]["enum"]:
         resolved = validate_inputs(contract, {"outcome": metric})
-        assert FlexibleAnalysisRequest(
-            **(resolved | {"predictors": tuple(resolved["predictors"])})
-        ).outcome == metric
+        assert (
+            FlexibleAnalysisRequest(
+                **(resolved | {"predictors": tuple(resolved["predictors"])})
+            ).outcome
+            == metric
+        )
 
     for metric in props["predictors"]["items"]["enum"]:
         resolved = validate_inputs(contract, {"predictors": [metric]})
