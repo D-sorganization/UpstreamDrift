@@ -107,15 +107,19 @@ def _record_all() -> dict[str, Any]:
 def test_core_runs_headless_without_pyqt6() -> None:
     """Running shot_pattern_analysis.core in this checkout never imports PyQt6."""
     probe = (
-        "import sys; from pathlib import Path; "
-        f"root = Path({str(REPO_ROOT)!r}).resolve(); "
-        "sys.path.insert(0, str(root)); "
-        "import src.tools.shot_pattern_analysis.core as core_mod; "
-        "assert Path(core_mod.__file__).resolve().is_relative_to(root), "
-        "f'wrong checkout imported: {core_mod.__file__}'; "
-        "core_mod.run_analysis(core_mod.AnalysisConfig(n_shots=4)); "
-        "loaded = sorted(m for m in sys.modules if m == 'PyQt6' or m.startswith('PyQt6.')); "
-        "assert not loaded, f'PyQt6 imported: {loaded}'"
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"root = Path({str(REPO_ROOT)!r}).resolve()\n"
+        "sys.path.insert(0, str(root))\n"
+        "import src.tools.shot_pattern_analysis.core as core_mod\n"
+        "expected = (root / 'src' / 'tools' / 'shot_pattern_analysis' / 'core.py').resolve()\n"
+        "actual = Path(core_mod.__file__).resolve()\n"
+        "if actual != expected:\n"
+        "    raise SystemExit(f'wrong checkout imported: {actual} != {expected}')\n"
+        "core_mod.run_analysis(core_mod.AnalysisConfig(n_shots=4))\n"
+        "loaded = sorted(m for m in sys.modules if m == 'PyQt6' or m.startswith('PyQt6.'))\n"
+        "if loaded:\n"
+        "    raise SystemExit(f'PyQt6 imported: {loaded}')\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", probe],
