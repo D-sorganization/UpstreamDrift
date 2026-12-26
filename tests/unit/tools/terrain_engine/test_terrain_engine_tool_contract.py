@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,8 @@ from src.tools.terrain_engine.tool_contract import (  # noqa: E402
 )
 
 pytestmark = pytest.mark.unit
-_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "schemas" / "tool-contract-v1.json"
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_SCHEMA_PATH = _REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
 def test_terrain_engine_contract_matches_schema_and_blocks_qt_cv2() -> None:
@@ -44,7 +46,12 @@ def test_terrain_engine_contract_matches_schema_and_blocks_qt_cv2() -> None:
         "assert terrain_engine_contract().tool_id == 'terrain_engine'"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        [sys.executable, "-c", script],
+        cwd=str(_REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -60,8 +67,8 @@ def test_defaults_and_every_preset_round_trip_into_request_and_builder() -> None
         preset=req_default.preset,
         width=req_default.width,
         length=req_default.length,
-        slope_angle_deg=req_default.slope_angle_deg,
-        slope_direction_deg=req_default.slope_direction_deg,
+        slope=req_default.slope_angle_deg,
+        direction=req_default.slope_direction_deg,
     )
     assert isinstance(terrain_default, Terrain)
 
@@ -81,8 +88,8 @@ def test_defaults_and_every_preset_round_trip_into_request_and_builder() -> None
             preset=req.preset,
             width=req.width,
             length=req.length,
-            slope_angle_deg=req.slope_angle_deg,
-            slope_direction_deg=req.slope_direction_deg,
+            slope=req.slope_angle_deg,
+            direction=req.slope_direction_deg,
         )
         assert isinstance(terrain, Terrain)
 
