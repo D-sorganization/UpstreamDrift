@@ -103,9 +103,7 @@ def build_default_skeleton(
 
     marker_names = list(first_seen)
     root_name = (
-        _FALLBACK_ROOT_NAME
-        if _DEFAULT_ROOT_NAME in first_seen
-        else _DEFAULT_ROOT_NAME
+        _FALLBACK_ROOT_NAME if _DEFAULT_ROOT_NAME in first_seen else _DEFAULT_ROOT_NAME
     )
     limit_pi = JointLimit(lower=-math.pi, upper=math.pi)
     joints: dict[str, JointDef] = {
