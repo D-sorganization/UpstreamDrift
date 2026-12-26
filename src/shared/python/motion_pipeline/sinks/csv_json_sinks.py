@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -83,6 +84,21 @@ def _check_finite_marker_trajectory(traj: MarkerTrajectory) -> None:
                 raise ValueError(
                     f"Non-finite coordinate for marker {name!r} at frame {frame_no}"
                 )
+
+
+def _check_finite_values(value: Any, path: str) -> None:
+    """Recursively reject non-finite floats before JSON mode converts them to null."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Non-finite float at {path}: {value!r}")
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            _check_finite_values(item, f"{path}.{key}")
+        return
+    if isinstance(value, (list, tuple, set)):
+        for idx, item in enumerate(value):
+            _check_finite_values(item, f"{path}[{idx}]")
 
 
 class CSVSinkAdapter(MocapSinkAdapter):
@@ -166,6 +182,7 @@ class JSONSinkAdapter(MocapSinkAdapter):
             payload, format_label="JSON", allow_lossy=allow_lossy
         )
         _check_finite_marker_trajectory(traj)
+        _check_finite_values(traj.model_dump(mode="python"), "trajectory")
         serialized = json.dumps(
             traj.model_dump(mode="json"),
             indent=2,

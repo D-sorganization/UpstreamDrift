@@ -244,4 +244,3 @@ def test_json_sink_rejects_non_finite_metadata_preserving_dest(
     with pytest.raises(ValueError, match="Non-finite"):
         write_any(traj, out)
     assert out.read_bytes() == sentinel
-
