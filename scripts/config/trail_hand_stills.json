@@ -10,10 +10,11 @@
   "frame_px": 700,
   "frame_fill": 0.85,
   "hand_rgb": { "lead": [0.55, 0.66, 0.8], "trail": [0.86, 0.66, 0.54] },
-  "_before": "The settings #15278 changed, at their values before it (PRs #15288 and #17053). Today's code draws both cases, so the stills show what the settings did and not other work merged in between.",
+  "_before": "The settings #15278 changed, at their values before it (PRs #15288, #17053 and proximal-wrap closure). Today's code draws both cases, so the stills show what the settings did and not other work merged in between.",
   "before": {
     "trail_thumb_azimuth_deg": 20.0,
     "hand": {
+      "curl": { "proximal_close_fingers": { "trail": [] } },
       "side_close": { "trigger_spread_deg": { "trail": 0.0 } },
       "thumb": { "mcp_limits_deg": [-10.0, 50.0] },
       "pair": { "palm_fold": { "offset_m": 0.008 } },

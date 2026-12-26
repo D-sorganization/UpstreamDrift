@@ -7,6 +7,7 @@ from .base import (
     UnsupportedSinkFormatError,
 )
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
+from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .registry import get_sink, list_sinks, register_sink, write_any
@@ -16,6 +17,7 @@ __all__ = [
     "CSVSinkAdapter",
     "JSONSinkAdapter",
     "LossyConversionError",
+    "MVNXSinkAdapter",
     "MocapSinkAdapter",
     "OpenSimSTOMOTSinkAdapter",
     "QTMTSVSinkAdapter",
