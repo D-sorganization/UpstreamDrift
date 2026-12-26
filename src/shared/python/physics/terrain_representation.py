@@ -37,12 +37,15 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.logging_pkg.logging_config import get_logger
 from .terrain import (
     compute_gravity_on_slope as compute_gravity_on_slope,
     compute_roll_direction as compute_roll_direction,
     get_contact_normal as get_contact_normal,
 )
-from .terrain.elevation import ElevationGrid
+from .terrain.elevation import flat_grid, sloped_grid
+
+logger = get_logger(__name__)
 
 
 class TerrainType(Enum):
@@ -288,7 +291,7 @@ TERRAIN_MATERIAL_MAP: dict[TerrainType, str] = {
 
 
 @dataclass
-class ElevationMap(ElevationGrid):
+class ElevationMap:
     """Height map for terrain elevation.
 
     Stores elevation data on a regular grid and provides interpolated
@@ -302,6 +305,103 @@ class ElevationMap(ElevationGrid):
         origin_x: X coordinate of grid origin
         origin_y: Y coordinate of grid origin
     """
+
+    data: np.ndarray
+    resolution: float
+    width: float
+    length: float
+    origin_x: float = 0.0
+    origin_y: float = 0.0
+
+    @classmethod
+    def flat(
+        cls,
+        width: float,
+        length: float,
+        resolution: float,
+        base_elevation: float = 0.0,
+    ) -> ElevationMap:
+        """Create a flat elevation map.
+
+        Args:
+            width: Width in X direction (meters)
+            length: Length in Y direction (meters)
+            resolution: Grid spacing (meters)
+            base_elevation: Constant elevation value (meters)
+
+        Returns:
+            Flat elevation map
+        """
+        data = flat_grid(width, length, resolution, base_elevation)
+        return cls(data, resolution, width, length)
+
+    @classmethod
+    def sloped(
+        cls,
+        width: float,
+        length: float,
+        resolution: float,
+        slope_angle_deg: float,
+        slope_direction_deg: float,
+        base_elevation: float = 0.0,
+    ) -> ElevationMap:
+        """Create a uniformly sloped elevation map.
+
+        Args:
+            width: Width in X direction (meters)
+            length: Length in Y direction (meters)
+            resolution: Grid spacing (meters)
+            slope_angle_deg: Slope angle in degrees (positive = uphill)
+            slope_direction_deg: Direction of uphill slope (0=+X, 90=+Y)
+            base_elevation: Elevation at origin (meters)
+
+        Returns:
+            Sloped elevation map
+        """
+        data = sloped_grid(
+            width,
+            length,
+            resolution,
+            slope_angle_deg,
+            slope_direction_deg,
+            base_elevation,
+        )
+        return cls(data, resolution, width, length)
+
+    @classmethod
+    def from_array(
+        cls,
+        data: np.ndarray,
+        resolution: float,
+        origin_x: float = 0.0,
+        origin_y: float = 0.0,
+    ) -> ElevationMap:
+        """Create elevation map from numpy array.
+
+        Args:
+            data: 2D array of elevation values (rows=Y, cols=X)
+            resolution: Grid spacing (meters)
+            origin_x: X coordinate of grid origin
+            origin_y: Y coordinate of grid origin
+
+        Returns:
+            Elevation map from array data
+        """
+        if resolution <= 0:
+            raise ValueError("Resolution must be positive")
+
+        n_rows, n_cols = data.shape
+        width = n_cols * resolution
+        length = n_rows * resolution
+
+        return cls(
+            data=data.astype(np.float64),
+            resolution=resolution,
+            width=width,
+            length=length,
+            origin_x=origin_x,
+            origin_y=origin_y,
+        )
 
     def _to_grid_coords(self, x: float, y: float) -> tuple[float, float]:
         """Convert world coordinates to grid coordinates."""
