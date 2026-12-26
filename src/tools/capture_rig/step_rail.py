@@ -19,10 +19,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QResizeEvent
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -34,7 +32,8 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.typography import Sizes, Weights, get_qfont
 
 from . import styling, workflow
-from .labels import ElidedLabel
+from .flow_layout import FlowLayout
+from .labels import ElidedButton, ElidedLabel
 from .workflow import Status, Step, StepState
 
 #: The rail lives in a side dock: it must never widen the tile past this.
@@ -94,25 +93,15 @@ class RailLabel(ElidedLabel):
         self.setFont(get_qfont(size, weight))
 
 
-class RailStepButton(QPushButton):
+class RailStepButton(ElidedButton):
     """Keyboard-accessible step navigation with the rail's compact elision."""
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
-        self.full_text = text
         self.setFlat(True)
         self.setFont(get_qfont(Sizes.MD, Weights.MEDIUM))
-        self.setAccessibleName(text)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(28)
-
-    def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self.setText(
-            self.fontMetrics().elidedText(
-                self.full_text, Qt.TextElideMode.ElideRight, max(0, self.width() - 20)
-            )
-        )
 
 
 class StepRail(QWidget):
@@ -281,17 +270,16 @@ class StepRail(QWidget):
         self.secondary = buttons
         if not buttons:
             return
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(LayoutMetrics.SPACING_SM)
+        holder = QWidget()  # a widget, so _clear() removes the row with it
+        row = FlowLayout(holder, spacing=LayoutMetrics.SPACING_SM)
         for button in buttons:
-            row.addWidget(button)
-        self._body.addLayout(row)
+            row.add_widget(button)
+        self._body.addWidget(holder)
 
     def _button(
         self, action: str, allowed: frozenset[str], *, primary: bool
     ) -> QPushButton:
-        button = QPushButton(action_label(action, self._labels))
+        button = ElidedButton(action_label(action, self._labels))
         button.setEnabled(action in allowed)
         button.setToolTip(self.hint_of(action))
         button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
