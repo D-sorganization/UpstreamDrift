@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import math
 import subprocess
@@ -122,6 +123,7 @@ def test_motion_matching_contract_defaults_and_match_request_parity() -> None:
         "candidate_path",
         "checkpoint_path",
         "neural_model",
+        "cutoff_hz",
     }
 
     resolved = validate_inputs(contract, {})
@@ -145,6 +147,7 @@ def test_motion_matching_contract_defaults_and_match_request_parity() -> None:
         ({"stature_m": 0.0}, "stature_m"),
         ({"shooting_gain": 1.5}, "shooting_gain"),
         ({"surprise_field": True}, "surprise_field"),
+        ({"cutoff_hz": 10.0}, "cutoff_hz"),
     ):
         with pytest.raises(InvalidToolInputsError, match=match):
             validate_inputs(contract, bad_input)
@@ -190,3 +193,49 @@ def test_motion_matching_contract_enum_parity_with_request_model() -> None:
     assert props["step_mode"]["enum"] == list(request_model.STEP_MODES)
     assert props["solver"]["enum"] == list(request_model.SOLVERS)
     assert props["neural_mode"]["enum"] == list(request_model.NEURAL_MODES)
+
+
+def test_motion_matching_contract_cross_field_rules_match_request_via_validate_inputs() -> (
+    None
+):
+    """Cross-field rules are enforced by validate_inputs and the serialized JSON Schema."""
+    mod = _load_contract_module()
+    contract = mod.motion_matching_contract()
+    serialized_schema = contract.model_dump(mode="json")["input_schema"]
+    validator = Draft202012Validator(serialized_schema)
+
+    for bad_combo in (
+        {"backend": "drake", "tracking": "mj-inverse"},
+        {"backend": "pink", "ik_backend": "mujoco-minimize"},
+        {"free_wrists": True, "bound_wrists": True},
+    ):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, bad_combo)
+        assert not validator.is_valid(bad_combo), bad_combo
+
+    for backend, ik_backend, tracking, free_wrists, bound_wrists in itertools.product(
+        request_model.BACKENDS,
+        request_model.IK_BACKENDS,
+        request_model.TRACKING_BACKENDS,
+        (False, True),
+        (False, True),
+    ):
+        payload = {
+            "backend": backend,
+            "ik_backend": ik_backend,
+            "tracking": tracking,
+            "free_wrists": free_wrists,
+            "bound_wrists": bound_wrists,
+        }
+        try:
+            request_model.MatchRequest(capture="driver", club="driver", **payload)
+            req_ok = True
+        except ValueError:
+            req_ok = False
+
+        if req_ok:
+            resolved = validate_inputs(contract, payload)
+            request_model.MatchRequest(**resolved)
+        else:
+            with pytest.raises(InvalidToolInputsError):
+                validate_inputs(contract, payload)
