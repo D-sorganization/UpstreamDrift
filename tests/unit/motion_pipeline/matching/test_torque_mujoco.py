@@ -131,3 +131,154 @@ def test_mujoco_torque_phantom_pendulum_tracking_with_mujoco() -> None:
     result = s.match(ref, rig)
     assert result.fit_metrics is not None
     assert result.fit_metrics.get("rmse", 1.0) < 1.0
+
+
+@pytest.mark.unit
+def test_mujoco_torque_detects_large_error_on_inconsistent_derivatives() -> None:
+    """Red-first regression for #17484: fitted trajectory differs from reference."""
+    pytest.importorskip("mujoco")
+    import numpy as np
+
+    from src.shared.python.motion_pipeline.contracts import (
+        JointStateFrame,
+        JointTrajectory,
+    )
+
+    rig = make_simple_rig(num_joints=1)
+    t = np.arange(30, dtype=float) / 100.0
+    q_vals = 1.5 * np.sin(2.0 * np.pi * t)
+    frames = [
+        JointStateFrame(
+            timestamp=float(ts),
+            q=[float(q_vals[i])],
+            qdot=[0.0],
+            qddot=[0.1],
+            frame_index=i,
+        )
+        for i, ts in enumerate(t)
+    ]
+    ref = JointTrajectory(id="inconsistent_derivs", skeleton=rig, frames=frames)
+    solver = MuJoCoTorqueMatchingSolver()
+    result = solver.match(ref, rig)
+
+    assert result.fit_metrics is not None and result.residual_report is not None
+    assert result.fit_metrics["rmse"] > 0.5
+    assert result.fit_metrics["max_error"] > 1.0
+    assert (
+        result.tracked_trajectory is not None and result.tracked_trajectory is not ref
+    )
+    assert result.fit_metrics["rmse"] == pytest.approx(
+        solver._compute_rmse(ref, result.tracked_trajectory)
+    )
+    assert result.fit_metrics["max_error"] == pytest.approx(
+        result.residual_report["max_residual"]
+    )
+    assert result.success is False
+    assert "rmse" in (result.message or "").lower()
+
+
+@pytest.mark.unit
+def test_mujoco_torque_detects_diverged_rollout_when_torques_wrong(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wrong torques must produce a diverged rollout with large error (#17484)."""
+    pytest.importorskip("mujoco")
+    import numpy as np
+
+    def _corrupted_callback(model: object | None, data: object | None):
+        return lambda q_row, v_row, a_row: np.full_like(q_row, -5.0, dtype=np.float64)
+
+    monkeypatch.setattr(
+        MuJoCoTorqueMatchingSolver,
+        "_per_frame_callback",
+        staticmethod(_corrupted_callback),
+    )
+    result = MuJoCoTorqueMatchingSolver().match(
+        make_pendulum_reference_trajectory(num_frames=30), make_simple_rig(num_joints=1)
+    )
+    assert result.tracked_trajectory is not None and result.fit_metrics is not None
+    assert result.fit_metrics["rmse"] > 0.5 and result.fit_metrics["max_error"] > 1.0
+    assert result.success is False
+
+
+@pytest.mark.unit
+def test_mujoco_torque_metrics_compare_reference_against_simulated_trajectory() -> None:
+    """Healthy solve compares reference against simulated trajectory (#17484)."""
+    pytest.importorskip("mujoco")
+    solver = MuJoCoTorqueMatchingSolver()
+    ref = make_pendulum_reference_trajectory(num_frames=30)
+    result = solver.match(ref, make_simple_rig(num_joints=1))
+
+    assert result.success is True
+    assert (
+        result.tracked_trajectory is not None and result.tracked_trajectory is not ref
+    )
+    assert result.fit_metrics is not None and result.residual_report is not None
+    assert 0.0 < result.fit_metrics["rmse"] < 0.05
+    assert result.fit_metrics["max_error"] > 0.0
+    assert result.fit_metrics["rmse"] == pytest.approx(
+        solver._compute_rmse(ref, result.tracked_trajectory)
+    )
+    assert result.fit_metrics["max_error"] == pytest.approx(
+        result.residual_report["max_residual"]
+    )
+    assert solver._validate_result(ref, result) is True
+
+
+@pytest.mark.unit
+def test_mujoco_torque_unavailable_does_not_report_zero_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When MuJoCo cannot run, rmse/max_error must not pretend to be 0 (#17484)."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "mujoco", None)
+    result = MuJoCoTorqueMatchingSolver().match(
+        make_pendulum_reference_trajectory(num_frames=15), make_simple_rig(num_joints=1)
+    )
+    assert result.success is False and result.tracked_trajectory is None
+    assert result.fit_metrics is not None
+    assert result.fit_metrics["rmse"] > 0.1 and result.fit_metrics["max_error"] > 0.1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("kwargs", "exc_type"),
+    [
+        ({"max_rmse": True}, TypeError),
+        ({"max_rmse": "0.5"}, TypeError),
+        ({"max_rmse": float("nan")}, ValueError),
+        ({"max_rmse": float("inf")}, ValueError),
+        ({"max_rmse": 0.0}, ValueError),
+        ({"max_rmse": -0.25}, ValueError),
+        ({"max_substep_s": False}, TypeError),
+        ({"max_substep_s": "0.001"}, TypeError),
+        ({"max_substep_s": float("nan")}, ValueError),
+        ({"max_substep_s": float("inf")}, ValueError),
+        ({"max_substep_s": 0.0}, ValueError),
+        ({"max_substep_s": -0.001}, ValueError),
+        ({"cost_weights": "invalid"}, TypeError),
+    ],
+)
+def test_mujoco_torque_dbc_rejects_invalid_constructor_params(
+    kwargs: dict[str, object], exc_type: type[Exception]
+) -> None:
+    """DbC preconditions reject bool, NaN, Inf, out-of-range, and wrong types."""
+    with pytest.raises(exc_type):
+        MuJoCoTorqueMatchingSolver(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_mujoco_torque_dbc_rejects_wrong_match_argument_types() -> None:
+    """match() validates argument types fail-closed."""
+    solver = MuJoCoTorqueMatchingSolver()
+    ref = make_pendulum_reference_trajectory(num_frames=10)
+    rig = make_simple_rig(num_joints=1)
+    with pytest.raises(ValueError, match="must be provided"):
+        solver.match(None, rig)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="reference"):
+        solver.match("not-a-trajectory", rig)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="rig"):
+        solver.match(ref, "not-a-rig")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="request"):
+        solver.match(ref, rig, request="not-a-request")  # type: ignore[arg-type]

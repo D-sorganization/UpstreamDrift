@@ -7,13 +7,14 @@ Part of issue #4568. MuJoCo torque PD-tracking with residual logging.
 from __future__ import annotations
 
 import logging
-
+import math
 import time
 from xml.sax.saxutils import escape
 
 import numpy as np
 
 from ..contracts import (
+    JointStateFrame,
     JointTrajectory,
     SkeletonRig,
     TorqueFrame,
@@ -41,28 +42,62 @@ except Exception:  # pragma: no cover  # noqa: BLE001
 import os
 
 
+DEFAULT_MAX_TRACKING_RMSE_RAD: float = 1.0
+DEFAULT_MAX_SUBSTEP_S: float = 0.001
+
+
 def _use_rust_outer_loop() -> bool:
     return _HAVE_RUST and os.environ.get("RUST_OUTER_LOOP", "1") == "1"
+
+
+def _require_positive_finite_float(value: object, name: str) -> float:
+    """Validate that ``value`` is a finite, strictly positive non-bool real number."""
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0.0:
+        raise ValueError(f"{name} must be finite and strictly positive, got {numeric}")
+    return numeric
 
 
 class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
     """
     MuJoCo torque tracking motion matching solver.
 
-    Uses MuJoCo's physics engine for torque-based PD tracking
-    with residual force logging.
+    Computes inverse-dynamics joint torques with MuJoCo, replays those torques
+    through MuJoCo forward dynamics to produce the simulated tracked trajectory,
+    and evaluates tracking error metrics against the reference trajectory.
     """
 
     backend_type = MatchingBackendType.TORQUE_MUJOCO
 
-    def __init__(self, cost_weights: CostWeights | None = None):
+    def __init__(
+        self,
+        cost_weights: CostWeights | None = None,
+        *,
+        max_rmse: float = DEFAULT_MAX_TRACKING_RMSE_RAD,
+        max_substep_s: float = DEFAULT_MAX_SUBSTEP_S,
+    ) -> None:
         """
         Initialize MuJoCo torque tracking solver.
 
         Args:
             cost_weights: Cost function weights
+            max_rmse: Maximum acceptable joint-tracking RMSE (rad) for ``success=True``
+            max_substep_s: Maximum MuJoCo integration substep duration (seconds)
         """
+        if cost_weights is not None and not isinstance(cost_weights, CostWeights):
+            raise TypeError(
+                f"cost_weights must be a CostWeights instance or None, "
+                f"got {type(cost_weights).__name__}"
+            )
         super().__init__(cost_weights)
+        self._max_rmse = _require_positive_finite_float(max_rmse, "max_rmse")
+        self._max_substep_s = _require_positive_finite_float(
+            max_substep_s, "max_substep_s"
+        )
 
     @staticmethod
     def _axis_vector(axis: str) -> str:
@@ -214,6 +249,199 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         )
         return tau_all
 
+    @staticmethod
+    def _validate_match_inputs(
+        reference: object, rig: object, request: object | None
+    ) -> None:
+        if reference is None or rig is None:
+            raise ValueError("reference and rig must be provided")
+        if not isinstance(reference, JointTrajectory):
+            raise TypeError(
+                f"reference must be a JointTrajectory, got {type(reference).__name__}"
+            )
+        if not isinstance(rig, SkeletonRig):
+            raise TypeError(f"rig must be a SkeletonRig, got {type(rig).__name__}")
+        if request is not None and not isinstance(request, MotionMatchingRequest):
+            raise TypeError(
+                f"request must be a MotionMatchingRequest or None, "
+                f"got {type(request).__name__}"
+            )
+        if not reference.frames:
+            raise ValueError("reference must have at least one frame")
+
+    @staticmethod
+    def _simulate_trajectory(
+        model: object,
+        times: np.ndarray,
+        q_all: np.ndarray,
+        qdot_all: np.ndarray,
+        tau_all: np.ndarray,
+        max_substep_s: float,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Forward-simulate ``tau_all`` in MuJoCo from ``(q_all[0], qdot_all[0])``."""
+        import mujoco
+
+        substep_s = _require_positive_finite_float(max_substep_s, "max_substep_s")
+        n_frames, n_dof = q_all.shape
+        if (
+            len(times) != n_frames
+            or qdot_all.shape != q_all.shape
+            or tau_all.shape != q_all.shape
+        ):
+            raise ValueError("times, q_all, qdot_all, and tau_all shapes must match")
+        if n_frames > 1 and not bool(np.all(np.diff(times) > 0.0)):
+            raise ValueError("times must be strictly increasing for forward rollout")
+
+        sim_data = mujoco.MjData(model)  # type: ignore[arg-type]
+        opt = model.opt  # type: ignore[attr-defined]
+        prev_timestep, prev_integrator = float(opt.timestep), int(opt.integrator)
+        rk4_enum = getattr(getattr(mujoco, "mjtIntegrator", None), "mjINT_RK4", None)
+        q_sim = np.zeros((n_frames, n_dof), dtype=np.float64)
+        qdot_sim = np.zeros((n_frames, n_dof), dtype=np.float64)
+        try:
+            if rk4_enum is not None:
+                opt.integrator = rk4_enum
+            sim_data.qpos[:] = q_all[0]
+            sim_data.qvel[:] = qdot_all[0]
+            mujoco.mj_forward(model, sim_data)  # type: ignore[arg-type]
+            q_sim[0] = np.asarray(sim_data.qpos, dtype=np.float64)
+            qdot_sim[0] = np.asarray(sim_data.qvel, dtype=np.float64)
+            for i in range(n_frames - 1):
+                dt = float(times[i + 1] - times[i])
+                n_substeps = max(1, int(math.ceil(dt / substep_s)))
+                opt.timestep = dt / n_substeps
+                for step_idx in range(n_substeps):
+                    alpha = (step_idx + 0.5) / n_substeps
+                    sim_data.qfrc_applied[:] = (1.0 - alpha) * tau_all[
+                        i
+                    ] + alpha * tau_all[i + 1]
+                    mujoco.mj_step(model, sim_data)  # type: ignore[arg-type]
+                    if not (
+                        np.all(np.isfinite(sim_data.qpos))
+                        and np.all(np.isfinite(sim_data.qvel))
+                    ):
+                        raise RuntimeError(
+                            f"MuJoCo forward rollout diverged to non-finite state "
+                            f"at frame {i + 1}"
+                        )
+                q_sim[i + 1] = np.asarray(sim_data.qpos, dtype=np.float64)
+                qdot_sim[i + 1] = np.asarray(sim_data.qvel, dtype=np.float64)
+        finally:
+            opt.timestep = prev_timestep
+            opt.integrator = prev_integrator
+        return q_sim, qdot_sim
+
+    @staticmethod
+    def _build_tracked_trajectory(
+        reference: JointTrajectory,
+        rig: SkeletonRig,
+        times: np.ndarray,
+        q_sim: np.ndarray,
+        qdot_sim: np.ndarray,
+    ) -> JointTrajectory:
+        frames = [
+            JointStateFrame(
+                timestamp=float(times[i]),
+                frame_index=i,
+                q=q_sim[i].tolist(),
+                qdot=qdot_sim[i].tolist(),
+            )
+            for i in range(len(times))
+        ]
+        return JointTrajectory(
+            id=f"{reference.id}-mujoco-tracked",
+            skeleton=rig,
+            frames=frames,
+            metadata={
+                "backend": MatchingBackendType.TORQUE_MUJOCO.value,
+                "source_trajectory_id": reference.id,
+                "rollout_mode": "open_loop_forward_dynamics",
+            },
+        )
+
+    def _evaluate_rollout(
+        self,
+        reference: JointTrajectory,
+        rig: SkeletonRig,
+        model: object | None,
+        model_error: str | None,
+        times: np.ndarray,
+        q_all: np.ndarray,
+        qdot_all: np.ndarray,
+        tau_all: np.ndarray,
+        substep_s: float,
+    ) -> tuple[JointTrajectory | None, dict[str, float | int], float, bool, str | None]:
+        if model is None or model_error is not None:
+            zero_traj = self._build_tracked_trajectory(
+                reference, rig, times, np.zeros_like(q_all), np.zeros_like(qdot_all)
+            )
+            return (
+                None,
+                self._compute_residual_report(reference, zero_traj),
+                self._compute_rmse(reference, zero_traj),
+                False,
+                None,
+            )
+        try:
+            q_sim, qdot_sim = self._simulate_trajectory(
+                model, times, q_all, qdot_all, tau_all, substep_s
+            )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            inf_report: dict[str, float | int] = {
+                "mean_residual": float("inf"),
+                "max_residual": float("inf"),
+                "std_residual": 0.0,
+                "num_frames": len(times),
+            }
+            return (
+                None,
+                inf_report,
+                float("inf"),
+                True,
+                f"MuJoCo forward rollout failed: {exc}",
+            )
+        tracked = self._build_tracked_trajectory(reference, rig, times, q_sim, qdot_sim)
+        return (
+            tracked,
+            self._compute_residual_report(reference, tracked),
+            self._compute_rmse(reference, tracked),
+            True,
+            None,
+        )
+
+    def _resolve_status(
+        self,
+        mujoco_available: bool,
+        model_error: str | None,
+        simulation_error: str | None,
+        tracked_ok: bool,
+        has_torque_signal: bool,
+        rmse: float,
+        max_error: float,
+    ) -> tuple[bool, str]:
+        if model_error is not None:
+            return False, model_error
+        if simulation_error is not None:
+            return False, simulation_error
+        if not mujoco_available:
+            return False, "MuJoCo unavailable; torques are zero (no real solve)"
+        if not has_torque_signal:
+            return (
+                False,
+                "MuJoCo present but generated rig model produced zero torques (no real inverse-dynamics signal)",
+            )
+        if (
+            tracked_ok
+            and math.isfinite(rmse)
+            and math.isfinite(max_error)
+            and rmse <= self._max_rmse
+        ):
+            return True, "MuJoCo torque tracking solve OK"
+        return (
+            False,
+            f"MuJoCo forward rollout tracking RMSE {rmse:.4g} rad exceeds max_rmse {self._max_rmse:.4g} rad",
+        )
+
     def match(
         self,
         reference: JointTrajectory,
@@ -229,18 +457,14 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             request: Optional matching request with configuration
 
         Returns:
-            MotionMatchingResult with tracked trajectory and torque data.
-            ``success`` reflects whether MuJoCo actually ran: when the
-            wheel is absent no real inverse-dynamics is executed (torques
-            are all zero), so ``success`` is False.
+            MotionMatchingResult with forward-simulated tracked trajectory,
+            torque data, and real reference-vs-tracked error metrics.
 
         Raises:
-            ValueError: If the reference trajectory is empty.
+            TypeError: If ``reference``, ``rig``, or ``request`` has the wrong type.
+            ValueError: If ``reference`` or ``rig`` is None or empty.
         """
-        if reference is None or rig is None:
-            raise ValueError("reference and rig must be provided")
-        if not reference.frames:
-            raise ValueError("reference must have at least one frame")
+        self._validate_match_inputs(reference, rig, request)
 
         request_id = request.id if request else f"mujoco-torque-{reference.id}"
         t_start = time.perf_counter()
@@ -313,43 +537,47 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
 
         torque_traj = self._build_torque_trajectory(reference, rig, torque_frames)
 
-        residual_report = self._compute_residual_report(reference, reference)
-        # Compute fit metrics from real residuals rather than hardcoding 0
-        # (#7047). The tracked trajectory is the reference itself, so the
-        # joint-tracking RMSE is genuinely near zero; the max torque
-        # magnitude is reported as a non-trivial finite diagnostic.
-        rmse = self._compute_rmse(reference, reference)
+        substep_s = (
+            min(self._max_substep_s, float(request.integrator_step))
+            if request is not None
+            else self._max_substep_s
+        )
+        tracked_trajectory, residual_report, rmse, simulation_ran, simulation_error = (
+            self._evaluate_rollout(
+                reference,
+                rig,
+                model,
+                model_error,
+                times,
+                q_all,
+                qdot_all,
+                tau_all,
+                substep_s,
+            )
+        )
+        max_error = float(residual_report["max_residual"])
         max_tau = float(np.max(np.abs(tau_all))) if tau_all.size else 0.0
         solve_time = time.perf_counter() - t_start
 
-        # Real execution only happened if MuJoCo produced non-trivial
-        # torques. The empty-model fallback yields all zeros -> not a real
-        # solve, so success is False (#7047).
-        success = (
-            mujoco_available and model_error is None and bool(np.any(tau_all != 0.0))
+        success, message = self._resolve_status(
+            mujoco_available,
+            model_error,
+            simulation_error,
+            tracked_trajectory is not None,
+            bool(np.any(tau_all != 0.0)),
+            rmse,
+            max_error,
         )
 
-        if success:
-            message = "MuJoCo torque tracking solve OK"
-        elif model_error is not None:
-            message = model_error
-        elif mujoco_available:
-            message = (
-                "MuJoCo present but generated rig model produced zero torques "
-                "(no real inverse-dynamics signal)"
-            )
-        else:
-            message = "MuJoCo unavailable; torques are zero (no real solve)"
-
-        return MotionMatchingResult(
+        result = MotionMatchingResult(
             request_id=request_id,
             success=success,
-            tracked_trajectory=reference,
+            tracked_trajectory=tracked_trajectory,
             torque_trajectory=torque_traj,
             residual_report=residual_report,
             fit_metrics={
                 "rmse": float(rmse),
-                "max_error": float(residual_report["max_residual"]),
+                "max_error": max_error,
                 "max_torque": max_tau,
             },
             solve_time=float(solve_time),
@@ -364,5 +592,11 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                 "model_nv": model_nv,
                 "placeholder_model": False,
                 "production_ready": mujoco_available and model_error is None,
+                "rollout_mode": "open_loop_forward_dynamics",
+                "max_rmse_threshold": self._max_rmse,
+                "simulation_ran": simulation_ran,
             },
         )
+        if tracked_trajectory is not None:
+            self._validate_result(reference, result)
+        return result
