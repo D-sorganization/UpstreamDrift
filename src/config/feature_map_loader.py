@@ -121,10 +121,12 @@ class FeatureMap:
 
     @classmethod
     def load(cls, path: Path = MAP_PATH) -> FeatureMap:
+        """Parse the map stored at ``path``; raise ``ValueError`` on a bad entry."""
         return cls.from_raw(json.loads(path.read_text(encoding="utf-8")))
 
     @classmethod
     def from_raw(cls, raw: Mapping[str, Any]) -> FeatureMap:
+        """Build a map from a decoded document, validating every entry."""
         _check(raw.get("schema_version") == SCHEMA_VERSION, "unknown schema_version")
         features = tuple(Feature.from_raw(entry) for entry in raw["features"])
         ids = {feature.feature_id for feature in features}
