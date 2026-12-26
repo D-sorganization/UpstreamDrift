@@ -33,7 +33,7 @@ _PIPELINE_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         "select",
         "source",
         None,
-        "Swing-state source provider (manual or physics engine when available).",
+        "Where the swing comes from: these inputs, or a physics engine swing.",
     ),
     (
         "clubhead_speed_ms",
@@ -54,7 +54,7 @@ _PIPELINE_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         "number",
         "swing",
         "kg",
-        "Effective clubhead mass (> 0 kg).",
+        "Effective clubhead mass (> 0 kg); an engine swing uses its model's own.",
     ),
 )
 _PIPELINE_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
@@ -94,7 +94,13 @@ class SwingFlightPipelineContractInputs(BaseModel):
 
 def swing_flight_pipeline_contract() -> ToolContract:
     """Return the version-1 contract of the ``swing_flight_pipeline`` tile."""
-    provider_ids = tuple(p.provider_id for p in available_swing_state_providers())
+    # The function lists every known provider. The desktop disables the ones that
+    # cannot run here, and a run would refuse them.
+    provider_ids = tuple(
+        provider.provider_id
+        for provider in available_swing_state_providers()
+        if provider.is_available()
+    )
     schema = build_strict_input_schema(
         SwingFlightPipelineContractInputs,
         defaults=SwingFlightPipelineContractInputs(),

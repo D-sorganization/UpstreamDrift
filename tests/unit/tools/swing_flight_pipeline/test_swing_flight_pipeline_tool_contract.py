@@ -66,11 +66,10 @@ def test_swing_flight_pipeline_contract_schema_and_headless_import() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_provider_select_enum_matches_registered_providers() -> None:
+def test_provider_select_offers_only_providers_that_can_run() -> None:
     contract = swing_flight_pipeline_contract()
     providers = available_swing_state_providers()
-    expected_ids = [p.provider_id for p in providers]
-    provider_map = {p.provider_id: p for p in providers}
+    expected_ids = [p.provider_id for p in providers if p.is_available()]
 
     props = contract.input_schema["properties"]
     for name, hint in contract.ui_hints.fields.items():
@@ -80,8 +79,10 @@ def test_provider_select_enum_matches_registered_providers() -> None:
 
     enum_ids = props["provider_id"]["enum"]
     assert enum_ids == expected_ids
-    for pid in enum_ids:
-        assert pid in provider_map
+    assert "manual" in enum_ids
+    for unavailable in ("drake", "pinocchio"):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, {"provider_id": unavailable})
 
 
 def test_bounds_align_with_swing_state_provider_contracts() -> None:
