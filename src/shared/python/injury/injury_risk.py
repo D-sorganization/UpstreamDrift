@@ -55,7 +55,12 @@ class InjuryType(Enum):
 
 @dataclass
 class RiskFactor:
-    """A single risk factor contributing to injury risk."""
+    """A single risk factor contributing to injury risk.
+
+    ``threshold_safe``/``threshold_high`` describe the quantity that is scored:
+    ``deviation`` when supplied, otherwise ``value``. ``value`` always keeps the
+    raw measurement for display.
+    """
 
     name: str
     value: float
@@ -64,6 +69,15 @@ class RiskFactor:
     weight: float = 1.0
     modifiable: bool = True
     description: str = ""
+    deviation: float | None = None
+
+    def score(self) -> float:
+        """Return the 0-100 risk score for this factor.
+
+        Postconditions: 0.0 <= score <= 100.0.
+        """
+        scored = self.value if self.deviation is None else self.deviation
+        return _band_score(scored, self.threshold_safe, self.threshold_high)
 
 
 @dataclass
@@ -96,6 +110,19 @@ class InjuryRiskReport:
 
     # Honesty label surfaced to UI and reports (#15011).
     limitations: str = ""
+
+
+def _band_score(value: float, safe: float, high: float) -> float:
+    """Map a value onto a 0-100 risk score for a safe/high band.
+
+    Preconditions: ``high > safe``.
+    Postconditions: 0.0 <= result <= 100.0; ``value <= safe`` scores 0.0.
+    """
+    if value <= safe:
+        return 0.0
+    if value >= high:
+        return 100.0
+    return ((value - safe) / (high - safe)) * 100.0
 
 
 class InjuryRiskScorer:
@@ -344,22 +371,21 @@ class InjuryRiskScorer:
         # Swing tempo
         if "tempo_ratio" in swing_metrics:
             tempo = swing_metrics["tempo_ratio"]
-            # Optimal is ~3:1 backswing:downswing
+            # Optimal is ~3:1 backswing:downswing; risk follows the distance
+            # from that ideal, so the band applies to the deviation, not the ratio.
             tempo_error = abs(tempo - 3.0)
-            self.risk_factors.append(
-                RiskFactor(
-                    name="swing_tempo",
-                    value=tempo,
-                    threshold_safe=0.5,
-                    threshold_high=1.5,
-                    weight=0.4,
-                    modifiable=True,
-                    description="Backswing:downswing tempo ratio (coaching heuristic)",
-                )
+            tempo_factor = RiskFactor(
+                name="swing_tempo",
+                value=tempo,
+                threshold_safe=0.5,
+                threshold_high=1.5,
+                weight=0.4,
+                modifiable=True,
+                description="Backswing:downswing tempo ratio (coaching heuristic)",
+                deviation=tempo_error,
             )
-            report.technique_risk_score += (
-                self._value_to_score(tempo_error, 0.5, 1.5) * 0.4
-            )
+            self.risk_factors.append(tempo_factor)
+            report.technique_risk_score += tempo_factor.score() * 0.4
 
         # Early extension
         if "early_extension" in swing_metrics:
@@ -388,26 +414,21 @@ class InjuryRiskScorer:
             raise ValueError("training_load must be provided")
         if "acwr" in training_load:
             acwr = training_load["acwr"]
-            # Optimal range is 0.8-1.3
-            if acwr < 0.8:
-                acwr_risk = (0.8 - acwr) * 50
-            elif acwr > 1.3:
-                acwr_risk = (acwr - 1.3) * 100
-            else:
-                acwr_risk = 0
-
-            self.risk_factors.append(
-                RiskFactor(
-                    name="acwr",
-                    value=acwr,
-                    threshold_safe=0.8,
-                    threshold_high=1.5,
-                    weight=1.0,
-                    modifiable=True,
-                    description="Acute:Chronic Workload Ratio",
-                )
+            # Optimal range is 0.8-1.3; risk follows the two-sided distance
+            # outside it, so 0.5 beyond the range is a high-risk deviation.
+            acwr_deviation = max(0.0, 0.8 - acwr, acwr - 1.3)
+            acwr_factor = RiskFactor(
+                name="acwr",
+                value=acwr,
+                threshold_safe=0.0,
+                threshold_high=0.5,
+                weight=1.0,
+                modifiable=True,
+                description="Acute:Chronic Workload Ratio (optimal 0.8-1.3)",
+                deviation=acwr_deviation,
             )
-            report.chronic_risk_score += acwr_risk
+            self.risk_factors.append(acwr_factor)
+            report.chronic_risk_score += acwr_factor.score()
 
         # Weekly swing count
         if "weekly_swings" in training_load:
@@ -426,14 +447,10 @@ class InjuryRiskScorer:
             report.chronic_risk_score += self._value_to_score(swings, 500, 1000) * 0.8
 
     def _value_to_score(self, value: float, safe: float, high: float) -> float:
-        """Convert a value to a 0-100 risk score."""
+        """Convert a raw value to a 0-100 risk score."""
         if value is None:
             raise ValueError("value must be provided")
-        if value <= safe:
-            return 0
-        if value >= high:
-            return 100
-        return ((value - safe) / (high - safe)) * 100
+        return _band_score(value, safe, high)
 
     def _compute_overall_scores(self, report: InjuryRiskReport) -> None:
         """Compute overall risk scores from individual factors."""
@@ -447,12 +464,15 @@ class InjuryRiskScorer:
             ]
             report.acute_risk_score = sum(weighted_scores) / sum(self.WEIGHTS.values())
 
-        # Overall score
-        report.overall_risk_score = (
+        # Overall score. Component scores are weighted sums of individually
+        # bounded factors but their weights can exceed 1, so the composite is
+        # clamped to the published 0-100 range.
+        composite = (
             0.5 * report.acute_risk_score
             + 0.3 * report.chronic_risk_score
             + 0.2 * report.technique_risk_score
         )
+        report.overall_risk_score = min(100.0, max(0.0, composite))
 
         # Determine risk level
         if report.overall_risk_score < 25:
@@ -464,15 +484,14 @@ class InjuryRiskScorer:
         else:
             report.overall_risk_level = RiskLevel.VERY_HIGH
 
-        # Identify top risks
+        # Identify top risks, excluding factors that score no risk at all.
+        scored_factors = [(factor.score(), factor) for factor in self.risk_factors]
         sorted_factors = sorted(
-            self.risk_factors,
-            key=lambda f: self._value_to_score(
-                f.value, f.threshold_safe, f.threshold_high
-            ),
+            (pair for pair in scored_factors if pair[0] > 0.0),
+            key=lambda pair: pair[0],
             reverse=True,
         )
-        report.top_risks = [f.name for f in sorted_factors[:3]]
+        report.top_risks = [factor.name for _, factor in sorted_factors[:3]]
 
     def _generate_recommendations(self, report: InjuryRiskReport) -> None:  # noqa: C901
         """Generate actionable recommendations based on risk factors."""
@@ -482,9 +501,7 @@ class InjuryRiskScorer:
 
         # Find high-risk modifiable factors
         for factor in self.risk_factors:
-            score = self._value_to_score(
-                factor.value, factor.threshold_safe, factor.threshold_high
-            )
+            score = factor.score()
             if score > 50 and factor.modifiable:
                 if "compression" in factor.name:
                     recommendations.append(

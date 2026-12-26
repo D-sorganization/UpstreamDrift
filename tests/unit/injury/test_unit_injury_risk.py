@@ -152,3 +152,51 @@ class TestInjuryRiskScorer:
         scorer = InjuryRiskScorer()
         score = scorer._value_to_score(75.0, safe=50.0, high=100.0)
         assert 0 < score < 100
+
+
+class TestRiskFollowsDistanceFromIdeal:
+    """Risk must follow distance from the ideal, not the raw measurement (#17478)."""
+
+    def test_ideal_tempo_is_not_a_top_risk(self) -> None:
+        report = InjuryRiskScorer().score(swing_metrics={"tempo_ratio": 3.0})
+
+        assert report.technique_risk_score == 0.0
+        assert "swing_tempo" not in report.top_risks
+        assert not any("tempo" in rec.lower() for rec in report.recommendations)
+
+    def test_tempo_risk_grows_with_distance_from_ideal(self) -> None:
+        near = InjuryRiskScorer().score(swing_metrics={"tempo_ratio": 3.3})
+        far = InjuryRiskScorer().score(swing_metrics={"tempo_ratio": 3.9})
+
+        assert near.technique_risk_score < far.technique_risk_score
+
+    def test_off_ideal_tempo_is_still_flagged(self) -> None:
+        report = InjuryRiskScorer().score(swing_metrics={"tempo_ratio": 4.5})
+
+        assert "swing_tempo" in report.top_risks
+        assert any("tempo" in rec.lower() for rec in report.recommendations)
+
+    def test_safe_acwr_is_not_a_top_risk(self) -> None:
+        report = InjuryRiskScorer().score(training_load={"acwr": 1.0})
+
+        assert report.chronic_risk_score == 0.0
+        assert "acwr" not in report.top_risks
+        assert not any("training load" in rec.lower() for rec in report.recommendations)
+
+    def test_optimal_acwr_range_is_risk_free(self) -> None:
+        for acwr in (0.8, 1.0, 1.3):
+            report = InjuryRiskScorer().score(training_load={"acwr": acwr})
+            assert "acwr" not in report.top_risks, acwr
+
+    def test_acwr_spike_outside_optimal_range_is_still_flagged(self) -> None:
+        report = InjuryRiskScorer().score(training_load={"acwr": 1.6})
+
+        assert "acwr" in report.top_risks
+        assert any("spike" in rec.lower() for rec in report.recommendations)
+
+    def test_overall_risk_score_stays_within_0_100(self) -> None:
+        report = InjuryRiskScorer().score(
+            training_load={"acwr": 5.0, "weekly_swings": 5000}
+        )
+
+        assert 0.0 <= report.overall_risk_score <= 100.0
