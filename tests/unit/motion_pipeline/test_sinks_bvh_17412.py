@@ -213,3 +213,16 @@ def test_bvh_sink_reports_lost_timing_limits_and_context(tmp_path: Path) -> None
         write_any(motion, out)
     res = write_any(motion, out, allow_lossy=True)
     assert res.dropped_fields == ("club", "limits", "up_axis_or_scale", "timestamps")
+
+
+def test_bvh_sink_reports_lost_labels_frame_numbers_and_rig(tmp_path: Path) -> None:
+    traj = _make_bvh_trajectory()
+    other_rig = traj.skeleton.model_copy(update={"scale": 1.1})
+    traj.skeleton.joints["Spine"].semantic_label = "lumbar"
+    traj.frames[1].frame_index = 7
+    motion = MotionTrajectory(id="motion", skeleton=other_rig, trajectory=traj)
+    out = tmp_path / "labels.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(motion, out)
+    res = write_any(motion, out, allow_lossy=True)
+    assert res.dropped_fields == ("skeleton", "semantic_label", "frame_index")

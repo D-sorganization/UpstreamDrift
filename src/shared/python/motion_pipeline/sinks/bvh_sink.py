@@ -41,6 +41,12 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
         )
 
     skeleton = traj.skeleton
+    if isinstance(payload, MotionTrajectory) and payload.skeleton != skeleton:
+        dropped.append("skeleton")
+    if any(joint.semantic_label for joint in skeleton.joints.values()):
+        dropped.append("semantic_label")
+    if any(frame.frame_index not in (None, i) for i, frame in enumerate(traj.frames)):
+        dropped.append("frame_index")
     if any(joint.limits for joint in skeleton.joints.values()):
         dropped.append("limits")
     if (skeleton.up_axis, skeleton.scale) != ("+Y", 1.0):
