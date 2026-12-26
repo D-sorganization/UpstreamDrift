@@ -6,12 +6,14 @@ from .base import (
     SinkWriteResult,
     UnsupportedSinkFormatError,
 )
+from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .registry import get_sink, list_sinks, register_sink, write_any
 from .trc_sink import TRCSinkAdapter
 
 __all__ = [
     "LossyConversionError",
     "MocapSinkAdapter",
+    "OpenSimSTOMOTSinkAdapter",
     "SinkWriteResult",
     "TRCSinkAdapter",
     "UnsupportedSinkFormatError",

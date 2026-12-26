@@ -33,8 +33,12 @@ def _make_skeleton() -> SkeletonRig:
     return SkeletonRig(
         id="test-rig",
         joints={
-            "pelvis_tilt": JointDef(name="pelvis_tilt", parent=None, axes=["X"], children=["hip_flexion_r"]),
-            "hip_flexion_r": JointDef(name="hip_flexion_r", parent="pelvis_tilt", axes=["X"]),
+            "pelvis_tilt": JointDef(
+                name="pelvis_tilt", parent=None, axes=["X"], children=["hip_flexion_r"]
+            ),
+            "hip_flexion_r": JointDef(
+                name="hip_flexion_r", parent="pelvis_tilt", axes=["X"]
+            ),
         },
         root_joint="pelvis_tilt",
     )
@@ -85,7 +89,9 @@ def test_opensim_sink_registered_and_exact_binary64_round_trip(
     assert isinstance(loaded, MotionTrajectory)
     assert list(loaded.skeleton.joints.keys()) == ["pelvis_tilt", "hip_flexion_r"]
     for src_f, dst_f in zip(traj.frames, loaded.trajectory.frames, strict=True):
-        assert math.isclose(src_f.timestamp, dst_f.timestamp, abs_tol=1e-12, rel_tol=0.0)
+        assert math.isclose(
+            src_f.timestamp, dst_f.timestamp, abs_tol=1e-12, rel_tol=0.0
+        )
         for sv, dv in zip(src_f.q, dst_f.q, strict=True):
             assert math.isclose(sv, dv, abs_tol=1e-12, rel_tol=0.0)
 
@@ -132,17 +138,45 @@ def test_opensim_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
     assert "projected_to_joints" in res_proj.dropped_fields
 
 
-def test_opensim_sink_rejects_unsupported_payload_and_bad_column_width(
+def test_opensim_sink_rejects_unsupported_payload_and_whitespace_names(
     tmp_path: Path,
 ) -> None:
     with pytest.raises(TypeError):
         write_any("not-a-trajectory", tmp_path / "bad.mot")
 
-    skel = _make_skeleton()
-    bad_traj = JointTrajectory(
-        id="bad-width",
-        skeleton=skel,
-        frames=[JointStateFrame(timestamp=0.0, q=[0.1, 0.2, 0.3], frame_index=0)],
+    ws_skel = SkeletonRig(
+        id="ws-rig",
+        joints={"bad joint": JointDef(name="bad joint", parent=None, axes=["X"])},
+        root_joint="bad joint",
     )
-    with pytest.raises(ValueError, match="column"):
-        write_any(bad_traj, tmp_path / "bad_width.sto")
+    ws_traj = JointTrajectory(
+        id="ws-traj",
+        skeleton=ws_skel,
+        frames=[JointStateFrame(timestamp=0.0, q=[0.1], frame_index=0)],
+    )
+    with pytest.raises(ValueError, match="whitespace"):
+        write_any(ws_traj, tmp_path / "bad_ws.sto")
+
+
+def test_opensim_sink_expands_multi_dof_joints_and_round_trips(
+    tmp_path: Path,
+) -> None:
+    skel = SkeletonRig(
+        id="multi-dof",
+        joints={
+            "hip_r": JointDef(name="hip_r", parent=None, axes=["X", "Y"]),
+        },
+        root_joint="hip_r",
+    )
+    traj = JointTrajectory(
+        id="multi-traj",
+        skeleton=skel,
+        frames=[JointStateFrame(timestamp=0.0, q=[0.3, -0.4], frame_index=0)],
+    )
+    out = tmp_path / "multi.mot"
+    res = write_any(traj, out)
+    assert res.lossy is False
+    loaded = OpenSimSTOMOTAdapter().load(out)
+    assert list(loaded.skeleton.joints.keys()) == ["hip_r_X", "hip_r_Y"]
+    for sv, dv in zip(traj.frames[0].q, loaded.trajectory.frames[0].q, strict=True):
+        assert math.isclose(sv, dv, abs_tol=1e-12, rel_tol=0.0)
