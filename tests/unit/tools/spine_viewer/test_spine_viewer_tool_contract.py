@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from src.shared.python.spine.coupling_data import available_laws
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
@@ -76,27 +75,25 @@ def test_spine_viewer_contract_matches_manifest_and_schema() -> None:
 
     assert tuple(r.kind for r in contract.results) == (
         "load_heatmap",
-        "angle_stack",
         "study_receipt",
     )
 
 
 def test_spine_viewer_contract_defaults_and_fail_closed_validation() -> None:
-    """Defaults validate cleanly and invalid options or unknown fields fail closed."""
+    """Viewer-only defaults validate cleanly and removed/unknown fields fail closed."""
     mod = _load_contract_module()
     contract = mod.spine_viewer_contract()
 
     resolved = validate_inputs(contract, {})
+    assert set(resolved) == {"receipt_path", "load_quantity"}
     assert resolved["load_quantity"] == "compression"
-    assert resolved["coupling_law"] == sorted(available_laws())[0]
-    assert resolved["scientific_status_filter"] == "all"
-    assert resolved["show_unqualified_banner"] is True
     assert resolved["receipt_path"] is None
     assert set(resolved) == set(ordered_fields(contract))
 
     for bad_input, match in (
         ({"load_quantity": "torsion"}, "load_quantity"),
-        ({"coupling_law": "unknown_law"}, "coupling_law"),
+        ({"show_unqualified_banner": False}, "show_unqualified_banner"),
+        ({"coupling_law": "bruno2015_regional"}, "coupling_law"),
         ({"scientific_status_filter": "certified"}, "scientific_status_filter"),
         ({"surprise_field": True}, "surprise_field"),
     ):
@@ -105,11 +102,10 @@ def test_spine_viewer_contract_defaults_and_fail_closed_validation() -> None:
 
 
 def test_spine_viewer_contract_enum_parity() -> None:
-    """Schema enums stay in lockstep with core.LOAD_QUANTITIES and available_laws()."""
+    """Schema enum stays in lockstep with core.LOAD_QUANTITIES."""
     mod = _load_contract_module()
     contract = mod.spine_viewer_contract()
     props = contract.input_schema["properties"]
     assert isinstance(props, dict)
 
     assert props["load_quantity"]["enum"] == list(LOAD_QUANTITIES)
-    assert props["coupling_law"]["enum"] == sorted(available_laws())
