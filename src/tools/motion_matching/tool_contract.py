@@ -175,25 +175,26 @@ def _cross_field_rules() -> list[JsonValue]:
 
 def motion_matching_contract() -> ToolContract:
     """Return the versioned headless contract for the ``motion_matching`` tile."""
-    schema: dict[str, JsonValue] = build_strict_input_schema(
-        MotionMatchingToolInputs,
-        enums={
-            "capture": request_model.CAPTURES,
-            "club": request_model.CLUBS,
-            "backend": request_model.BACKENDS,
-            "ik_backend": request_model.IK_BACKENDS,
-            "tracking": request_model.TRACKING_BACKENDS,
-            "step_mode": request_model.STEP_MODES,
-            "solver": request_model.SOLVERS,
-            "neural_mode": request_model.NEURAL_MODES,
-        },
-    )
-    schema["allOf"] = _cross_field_rules()
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=schema,
+        input_schema={
+            **build_strict_input_schema(
+                MotionMatchingToolInputs,
+                enums={
+                    "capture": request_model.CAPTURES,
+                    "club": request_model.CLUBS,
+                    "backend": request_model.BACKENDS,
+                    "ik_backend": request_model.IK_BACKENDS,
+                    "tracking": request_model.TRACKING_BACKENDS,
+                    "step_mode": request_model.STEP_MODES,
+                    "solver": request_model.SOLVERS,
+                    "neural_mode": request_model.NEURAL_MODES,
+                },
+            ),
+            "allOf": _cross_field_rules(),
+        },
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
