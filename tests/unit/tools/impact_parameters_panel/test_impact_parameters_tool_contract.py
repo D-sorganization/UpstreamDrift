@@ -14,6 +14,7 @@ from src.shared.python.impact_parameters.target_frame import (
     UD_DEFAULT_FRAME_ID,
     UD_DEFAULT_TARGET_DIR,
     UD_DEFAULT_UP,
+    TargetFrame,
 )
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
@@ -107,7 +108,7 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     assert defaults["source_path"] == ""
     assert defaults["impact_time_s"] is None
     assert defaults["handedness"] == "right"
-    assert defaults["heading_deg"] == 0.0
+    assert "heading_deg" not in contract.input_schema["properties"]
     assert list(defaults["target_dir"]) == list(UD_DEFAULT_TARGET_DIR)
     assert list(defaults["up"]) == list(UD_DEFAULT_UP)
     assert list(defaults["ball_m"]) == [0.0, 0.0, 0.0]
@@ -117,12 +118,27 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     assert defaults["include_d_plane"] is True
     assert defaults["include_unavailable_reasons"] is True
 
+    frame = TargetFrame(
+        target_dir=tuple(defaults["target_dir"]),  # type: ignore[arg-type]
+        up=tuple(defaults["up"]),  # type: ignore[arg-type]
+        ball_m=tuple(defaults["ball_m"]),  # type: ignore[arg-type]
+        handedness=str(defaults["handedness"]),
+        ground_height_m=float(defaults["ground_height_m"]),  # type: ignore[arg-type]
+        frame_id=str(defaults["frame_id"]),
+    )
+    assert frame.handedness == "right"
+    for h in HANDEDNESS:
+        val = validate_inputs(contract, {"handedness": h})
+        assert TargetFrame(handedness=str(val["handedness"])).handedness == h
+    for u in UNITS:
+        assert validate_inputs(contract, {"units": u})["units"] == u
+
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"handedness": "ambidextrous"})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"units": "kph"})
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"heading_deg": 270.0})
+        validate_inputs(contract, {"heading_deg": 15.0})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"impact_time_s": -0.5})
     with pytest.raises(InvalidToolInputsError):
