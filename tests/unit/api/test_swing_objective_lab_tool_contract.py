@@ -66,3 +66,29 @@ def test_out_of_bounds_and_unknown_inputs_fail_validation() -> None:
         validate_inputs(contract, {"node_count": 2})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"unknown_param": 1})
+
+
+def test_every_select_hint_has_schema_options() -> None:
+    """Mirror ui/src/api/toolContract.ts: every select control must expose options."""
+    contract = contract_mod.swing_objective_lab_contract()
+    props = contract.input_schema["properties"]
+    for name, hint in contract.ui_hints.fields.items():
+        if hint.control != "select":
+            continue
+        raw = props[name]
+        if isinstance(raw.get("anyOf"), list):
+            branches = [b for b in raw["anyOf"] if b.get("type") != "null"]
+            assert len(branches) == 1, f"{name} has ambiguous anyOf"
+            raw = branches[0]
+        choice = raw["items"] if raw.get("type") == "array" and isinstance(raw.get("items"), dict) else raw
+        options = choice.get("enum") or ([choice["const"]] if "const" in choice else [])
+        assert options, f"input {name!r} is a select without options"
+
+
+def test_ui_hint_help_matches_request_model_descriptions() -> None:
+    """Keep field help text derived from SwingObjectiveCompareRequest (zero drift)."""
+    contract = contract_mod.swing_objective_lab_contract()
+    model_props = SwingObjectiveCompareRequest.model_json_schema()["properties"]
+    for name, hint in contract.ui_hints.fields.items():
+        assert hint.help == model_props[name]["description"], name
+
