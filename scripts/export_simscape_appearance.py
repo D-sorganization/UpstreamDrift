@@ -57,6 +57,9 @@ REQUIRED_RENDER_VIEWS = ("face_on", "down_the_line")
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _BANNER_HEIGHT_PX = 44
 _PANEL_GAP_PX = 16
+# The R8 stills predate the light skin (#13163) and light shoe (#15280) defaults,
+# so the panel must not claim the spec that the Simscape panel shows.
+MUJOCO_STILL_LABEL = "MuJoCo (R8 still, 2026-10-16 colours, not the current spec)"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SPEC = (
     REPO_ROOT / "docs/development/full_body_models/full_body_spec_anthro_driver.json"
@@ -482,6 +485,8 @@ def validate_render_receipt(
     for view in REQUIRED_RENDER_VIEWS:
         if view not in by_view:
             raise ValueError(f"render receipt is missing view {view!r}")
+        if by_view[view].get("mujoco_label") != MUJOCO_STILL_LABEL:
+            raise ValueError(f"{view} comparison was composed with another label")
         _validate_render_view(by_view[view], repo_root)
 
 
@@ -508,11 +513,12 @@ def compose_comparison_evidence(
             mj,
             cmp_p,
             f"Simscape GS3DX (R2025b, Shared Spec) - {tview}",
-            f"MuJoCo (R8 Shared Spec) - {tview}",
+            f"{MUJOCO_STILL_LABEL} - {tview}",
         )
         entry.update(
             mujoco_still=mj.resolve().relative_to(root).as_posix(),
             mujoco_sha256=file_sha256(mj),
+            mujoco_label=MUJOCO_STILL_LABEL,
             comparison_still=cmp_p.resolve().relative_to(root).as_posix(),
             comparison_sha256=file_sha256(cmp_p),
         )

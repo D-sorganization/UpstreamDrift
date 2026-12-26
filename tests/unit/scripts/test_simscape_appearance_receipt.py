@@ -142,6 +142,7 @@ def _valid_render(exporter: Any, text: str, root: Path) -> dict[str, Any]:
                 "height_px": 72,
                 "mujoco_still": mj,
                 "mujoco_sha256": h(root / mj),
+                "mujoco_label": exporter.MUJOCO_STILL_LABEL,
                 "comparison_still": cmp_p,
                 "comparison_sha256": h(root / cmp_p),
             }
@@ -182,6 +183,7 @@ def test_compose_side_by_side_and_preconditions(exporter: Any, tmp_path: Path) -
         (lambda r, _: r["views"][0].update(simscape_sha256="f" * 64), "sha256"),
         (lambda r, _: r["views"][0].update(comparison_sha256="e" * 64), "sha256"),
         (lambda r, _: r["views"][0].update(width_px=32), "dimensions"),
+        (lambda r, _: r["views"][0].pop("mujoco_label"), "label"),
         (lambda r, p: (p / r["views"][0]["simscape_still"]).unlink(), "missing"),
     ],
 )
