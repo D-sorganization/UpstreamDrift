@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.shared.python.core.physics_constants import PUTTER_FACE_COR
 from src.shared.python.putting_dynamics.green_spec import GREEN_PRESETS
 from src.shared.python.putting_dynamics.putter_presets import BALANCE_PRESETS
 from src.shared.python.putting_dynamics.types import (
@@ -40,7 +41,9 @@ class PuttingGreenToolInputs(BaseModel):
     loft_deg: float = Field(default=TYPICAL_LOFT_DEG, ge=-6.0, le=10.0)
     head_mass_kg: float = Field(default=TYPICAL_HEAD_MASS_KG, ge=0.1, le=1.0)
     head_moi_kg_m2: float = Field(default=TYPICAL_HEAD_MOI_KG_M2, ge=1e-5, le=1e-2)
-    coefficient_of_restitution: float = Field(default=0.78, gt=0.0, lt=1.0)
+    coefficient_of_restitution: float = Field(
+        default=float(PUTTER_FACE_COR), gt=0.0, lt=1.0
+    )
     hosel_toe_m: float = Field(default=0.0, ge=-0.08, le=0.08)
     hosel_forward_m: float = Field(default=0.0, ge=-0.05, le=0.05)
     balance_type: str | None = None
