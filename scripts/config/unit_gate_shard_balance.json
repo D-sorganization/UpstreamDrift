@@ -1182,6 +1182,8 @@
     "tests/tools/training_controller/test_gui_smoke.py": 0.27,
     "tests/tools/training_controller/test_lifecycle_action_feedback.py": 0.53,
     "tests/tools/training_controller/test_live_subscriber.py": 1.31,
+    "tests/tools/training_controller/test_local_controller.py": 0.67,
+    "tests/tools/training_controller/test_swing_dataset.py": 0.55,
     "tests/tools/training_controller/test_view_model.py": 2.93,
     "tests/toplevel/wave8_toplevel/test_build_hooks.py": 0.05,
     "tests/toplevel/wave8_toplevel/test_check_markdown_links.py": 0.17,
