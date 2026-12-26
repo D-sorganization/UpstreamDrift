@@ -3,21 +3,42 @@
 from __future__ import annotations
 
 import math
+from html import escape as _xml_escape
 from pathlib import Path
 from typing import Any, ClassVar
-from html import escape as _xml_escape
-
-
-def _quote_attr(value: str) -> str:
-    """Return a double-quoted XML 1.0 attribute value with special chars escaped."""
-    return f'"{_xml_escape(value, quote=True)}"'
-
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
 from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
 from .qtm_tsv_sink import _extract_marker_trajectory
 from .trc_sink import _infer_fps
+
+
+def _validate_xml_text(value: str, field_name: str) -> None:
+    """Reject characters forbidden by XML 1.0 (including control chars and surrogates)."""
+    for ch in value:
+        cp = ord(ch)
+        is_valid = (
+            cp in (0x9, 0xA, 0xD)
+            or 0x20 <= cp <= 0xD7FF
+            or 0xE000 <= cp <= 0xFFFD
+            or 0x10000 <= cp <= 0x10FFFF
+        )
+        if not is_valid:
+            raise ValueError(
+                f"{field_name} contains forbidden XML 1.0 character U+{cp:04X}"
+            )
+
+
+def _quote_attr(value: str) -> str:
+    """Return a double-quoted XML 1.0 attribute value with special/whitespace chars escaped."""
+    escaped = (
+        _xml_escape(value, quote=True)
+        .replace("\t", "&#9;")
+        .replace("\n", "&#10;")
+        .replace("\r", "&#13;")
+    )
+    return f'"{escaped}"'
 
 
 def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
@@ -34,6 +55,7 @@ def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
             raise ValueError(
                 f"MVNX segment label {name!r} must be non-empty and non-whitespace"
             )
+        _validate_xml_text(name, "MVNX segment label")
         if name in seen:
             raise ValueError(f"Duplicate MVNX segment label {name!r}")
         seen.add(name)
@@ -89,6 +111,7 @@ def _format_mvnx_xml(
 ) -> str:
     """Serialize *traj* as MVNX v4 XML with exact binary64 meter coordinates."""
     subject_label = traj.id or "subject"
+    _validate_xml_text(subject_label, "MVNX subject label")
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<mvnx version="4">',
