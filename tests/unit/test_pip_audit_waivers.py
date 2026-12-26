@@ -561,3 +561,70 @@ def test_versioned_cli_flag_requires_exact_coverage(
     else:
         assert (result, captured.out) == (1, "")
         assert "version" in captured.err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("version_fields", "diagnostic"),
+    [
+        ('"package_version": null', "package_version"),
+        ('"package_version": "2.0", "package_version": "1.0"', "duplicate"),
+    ],
+)
+def test_cli_refuses_ambiguous_version_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    version_fields: str,
+    diagnostic: str,
+) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    entry = json.dumps(_valid_entry(package="my-pkg", vuln=_ADVISORY))
+    manifest = tmp_path / "waivers.json"
+    # Write raw JSON so duplicate fields survive until the real decoder.
+    manifest.write_text(
+        '{"schema_version": 1, "waivers": ['
+        + entry[:-1]
+        + ", "
+        + version_fields
+        + "}]}",
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"dependencies": [_finding()]}), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check",
+            "--waiver-file",
+            str(manifest),
+            "--audit-report",
+            str(report),
+            "--today",
+            "2026-12-25",
+        ],
+    )
+
+    result = module.main()
+    captured = capsys.readouterr()
+    assert (result, captured.out) == (1, "")
+    assert diagnostic in captured.err
+
+
+@pytest.mark.unit
+def test_audit_readers_reject_duplicate_report_keys(tmp_path: Path) -> None:
+    from scripts.ci import check_pip_audit_severity, check_pip_audit_waivers
+
+    report = tmp_path / "report.json"
+    report.write_text(
+        r'{"dependencies":[{"name":"my-pkg","version":"2.0","versi\u006fn":"1.0",'
+        r'"vulns":[{"id":"CVE-2024-0001"}]}]}',
+        encoding="utf-8",
+    )
+    for reader in (
+        check_pip_audit_waivers.load_reported_vulns,
+        check_pip_audit_severity.load_advisories,
+    ):
+        with pytest.raises(ValueError, match="duplicate.*version"):
+            reader(report)

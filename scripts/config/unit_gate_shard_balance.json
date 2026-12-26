@@ -1,14 +1,10 @@
 {
   "source": "https://github.com/D-sorganization/UpstreamDrift/actions/runs/47340493670",
   "commit": "288dfdd6fd861926a0b7250d7c50911bee80732c",
-  "jobs": [
-    145067007757,
-    145067007785,
-    145067007711
-  ],
+  "jobs": [145067007757, 145067007785, 145067007711],
   "workers": 4,
   "shard_count": 6,
-  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited 3-shard merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. tests/unit/motion_pipeline/matching/test_inverse_solvers_report_no_fit.py (added for #17484) carries its own local JUnit testcase-seconds sum from a single serial run (0.327 -> 0.33) until the next merge_group measurement covers it. The gate packs these per-file sums longest-first across shard_count (6) legs. workers is the xdist width of that run; these sums are not wall-clock. 550 modules that had no sum were added from merge_group run 51956611572; no earlier sum was changed. tests/unit/optimization/test_ztcf_zvcf_perturbation_envelope_14559.py carries its own JUnit sum (4.41 s over 32 cases) recorded with the module's first landing (#17458) because a new gate module would otherwise be hashed blind and the unweighted share would cross the 0.40 bound; refresh it from the next merge_group run.",
+  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited 3-shard merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. tests/unit/motion_pipeline/matching/test_inverse_solvers_report_no_fit.py (added for #17484) carries its own local JUnit testcase-seconds sum from a single serial run (0.327 -> 0.33) until the next merge_group measurement covers it. The sums for tests/unit/api/test_tailnet_access_boundary_17251.py and tests/unit/api/test_tailnet_artifact_stream_auth_17251.py were dropped with the unused modules they covered (#17251), for the same reason: a weight for an absent module reserves leg time the leg never pays. The gate packs these per-file sums longest-first across shard_count (6) legs. workers is the xdist width of that run; these sums are not wall-clock. 550 modules that had no sum were added from merge_group run 51956611572; no earlier sum was changed. tests/unit/optimization/test_ztcf_zvcf_perturbation_envelope_14559.py carries its own JUnit sum (4.41 s over 32 cases) recorded with the module's first landing (#17458) because a new gate module would otherwise be hashed blind and the unweighted share would cross the 0.40 bound; refresh it from the next merge_group run.",
   "files": {
     "src/engines/lower_body_model/tests/test_simulator.py": 0.01,
     "src/shared/python/chat/tests/test_attachment_upload_rejection.py": 0.02,
@@ -1574,8 +1570,6 @@
     "tests/unit/api/test_simulation_ws_auth_15767.py": 1.29,
     "tests/unit/api/test_startup_deferred_imports_12901.py": 17.11,
     "tests/unit/api/test_tailnet_access.py": 2.78,
-    "tests/unit/api/test_tailnet_access_boundary_17251.py": 1.8,
-    "tests/unit/api/test_tailnet_artifact_stream_auth_17251.py": 0.94,
     "tests/unit/api/test_tailnet_ingress.py": 1.65,
     "tests/unit/api/test_task_manager_cancel_sticky.py": 0.37,
     "tests/unit/api/test_video_glyph_route.py": 0.48,
