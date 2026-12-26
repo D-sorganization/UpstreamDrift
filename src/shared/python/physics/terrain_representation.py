@@ -43,6 +43,7 @@ from .terrain import (
     compute_roll_direction as compute_roll_direction,
     get_contact_normal as get_contact_normal,
 )
+from .terrain.elevation import flat_grid, sloped_grid
 
 logger = get_logger(__name__)
 
@@ -331,22 +332,8 @@ class ElevationMap:
         Returns:
             Flat elevation map
         """
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
-
-        data = np.full((n_rows, n_cols), base_elevation, dtype=np.float64)
-
-        return cls(
-            data=data,
-            resolution=resolution,
-            width=width,
-            length=length,
-        )
+        data = flat_grid(width, length, resolution, base_elevation)
+        return cls(data, resolution, width, length)
 
     @classmethod
     def sloped(
@@ -371,38 +358,15 @@ class ElevationMap:
         Returns:
             Sloped elevation map
         """
-        if width <= 0 or length <= 0:
-            raise ValueError("Width and length must be positive")
-        if resolution <= 0:
-            raise ValueError("Resolution must be positive")
-        if abs(slope_angle_deg) > 89:
-            logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
-
-        n_cols = int(width / resolution)
-        n_rows = int(length / resolution)
-
-        # Create coordinate grids
-        x = np.arange(n_cols) * resolution
-        y = np.arange(n_rows) * resolution
-        X, Y = np.meshgrid(x, y)
-
-        # Calculate elevation based on slope
-        slope_rad = math.radians(slope_angle_deg)
-        dir_rad = math.radians(slope_direction_deg)
-
-        # Slope gradient components
-        grad_magnitude = math.tan(slope_rad)
-        grad_x = grad_magnitude * math.cos(dir_rad)
-        grad_y = grad_magnitude * math.sin(dir_rad)
-
-        data = base_elevation + grad_x * X + grad_y * Y
-
-        return cls(
-            data=data,
-            resolution=resolution,
-            width=width,
-            length=length,
+        data = sloped_grid(
+            width,
+            length,
+            resolution,
+            slope_angle_deg,
+            slope_direction_deg,
+            base_elevation,
         )
+        return cls(data, resolution, width, length)
 
     @classmethod
     def from_array(
