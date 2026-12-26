@@ -179,3 +179,25 @@ def test_build_ui_hints_fails_closed_on_duplicate_group_ids() -> None:
             (("dup", "First"), ("dup", "Second")),
             (("mode", "select", "dup", None, "Dup group."),),
         )
+
+
+def test_build_strict_input_schema_does_not_widen_mixed_union_enums() -> None:
+    """Mixed unions (``str | int``, ``str | int | None``) must not bypass enum."""
+    from jsonschema import Draft202012Validator
+
+    class _MixedUnionInputs(BaseModel):
+        model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+        value: str | int = "a"
+        maybe_value: str | int | None = None
+
+    schema = build_strict_input_schema(
+        _MixedUnionInputs,
+        defaults=_MixedUnionInputs(),
+        enums={"value": ("a", "b"), "maybe_value": ("a", "b")},
+    )
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid({"value": "a"}) is True
+    assert validator.is_valid({"value": 42}) is False
+    assert validator.is_valid({"maybe_value": 42}) is False
+    assert validator.is_valid({"value": "z"}) is False
