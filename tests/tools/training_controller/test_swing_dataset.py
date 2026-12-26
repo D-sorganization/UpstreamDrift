@@ -46,9 +46,10 @@ def test_an_incomplete_folder_is_refused(tmp_path: Path, missing: str) -> None:
 
 def test_a_nonexistent_folder_is_refused(tmp_path: Path) -> None:
     registry = DatasetRegistry()
-    missing_dir = tmp_path / "does_not_exist"
-    with pytest.raises(ValueError, match=SWING_DATASET_FILES[0]):
-        add_swing_dataset(registry, missing_dir)
+    folder = tmp_path / "does_not_exist"
+    assert not folder.exists()
+    with pytest.raises(ValueError, match="trials.parquet"):
+        add_swing_dataset(registry, folder)
     assert not registry.list()
 
 

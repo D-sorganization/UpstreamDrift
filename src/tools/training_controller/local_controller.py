@@ -50,15 +50,11 @@ class LocalTrainingController(TrainingDashboardController):
     ``Scheduler.submit`` only queues a job. Without this worker nothing would
     start it, and nothing would move it out of ``RUNNING`` when it finished.
 
-    ``Scheduler.start`` publishes its driver handle only after ``Driver.start``
-    returns, so a ``close`` landing in that window can cancel the queued
-    registry entry but not the runner's cancel token — startup would then
-    replace ``CANCELLED`` with ``RUNNING`` and train with a live token. The
-    worker therefore re-checks :attr:`_closed` *after* ``start`` returns and
-    cancels the now-published handle before collecting, while :meth:`close`
-    closes admission first and only then sweeps the registry. Whichever side
-    wins, the token the runner holds ends up cancelled; ``close`` never waits
-    on an in-flight startup.
+    The scheduler serializes handle publication with cancellation. If a job
+    is cancelled during driver startup, its handle is cancelled on publication
+    without reviving the registry entry. Closing admission before sweeping
+    jobs prevents the worker from starting another queued job; completion of
+    a snapshot job during the sweep is harmless. Close never waits for startup.
 
     Args:
         dataset_registry: Datasets the dashboard offers.
@@ -98,18 +94,12 @@ class LocalTrainingController(TrainingDashboardController):
         with self._close_lock:
             if self._closed.is_set():
                 return
-            # Close admission before the sweep: a startup that publishes its
-            # handle after this point sees the flag and cancels it itself.
+            # Close admission before taking the cancellation snapshot.
             self._closed.set()
             self._waiting.put(None)
         for job in self._scheduler.list_jobs():
             if not job.status.is_terminal:
-                try:
-                    self._scheduler.cancel(job.job_id)
-                except SchedulerError:
-                    logger.debug(
-                        "job %s ended before close could cancel it", job.job_id.value
-                    )
+                self._cancel_if_active(job.job_id)
 
     def _run_jobs(self) -> None:
         while (job_id := self._waiting.get()) is not None:
@@ -123,16 +113,16 @@ class LocalTrainingController(TrainingDashboardController):
                 logger.exception("job %s could not be run", job_id.value)
                 continue
             if self._closed.is_set():
-                self._cancel_started(job_id)
+                self._cancel_if_active(job_id)
             try:
                 self._scheduler.collect(job_id)
             except TrainingError:
                 logger.exception("job %s could not be run", job_id.value)
 
-    def _cancel_started(self, job_id: JobId) -> None:
-        """Cancel a handle that was published while ``close`` was running."""
+    def _cancel_if_active(self, job_id: JobId) -> None:
+        """Tolerate completion or cancellation after taking the close snapshot."""
         try:
             self._scheduler.cancel(job_id)
         except SchedulerError:
-            # close's sweep already cancelled it once the handle was visible.
-            logger.debug("job %s was cancelled by close during startup", job_id.value)
+            if not self._scheduler.get(job_id).status.is_terminal:
+                raise

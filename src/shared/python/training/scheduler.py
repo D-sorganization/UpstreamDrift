@@ -263,6 +263,7 @@ class Scheduler:
         "_progress_factory",
         "_registry",
         "_runners",
+        "_starting",
     )
 
     def __init__(
@@ -299,6 +300,7 @@ class Scheduler:
         self._clock = clock
         self._observers: list[StatusObserver] = []
         self._handles: dict[JobId, JobHandle] = {}
+        self._starting: set[JobId] = set()
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ submit
@@ -365,41 +367,51 @@ class Scheduler:
     # ------------------------------------------------------------------ start
 
     def start(self, job_id: JobId) -> TrainingJob:
-        """Move a ``QUEUED`` job to ``RUNNING`` and hand it to the driver."""
+        """Start a queued job, preserving any cancellation during driver startup.
 
-        job = self._registry.get(job_id)
-        if job.status is not TrainingStatus.QUEUED:
-            raise SchedulerError(
-                f"cannot start job {job_id.value!r} in status {job.status.value!r}"
-            )
-        now = self._clock()
-        run_id = new_run_id()
-        job_with_run = TrainingJob(
-            job_id=job.job_id,
-            config=job.config,
-            status=job.status,
-            created_at=job.created_at,
-            started_at=job.started_at,
-            completed_at=job.completed_at,
-            error_message=job.error_message,
-            run_id=run_id,
-        )
-        progress = self._progress_factory(job_with_run)
-        handle = self._driver.start(job_with_run, progress=progress)
-        running = job_with_run.with_status(TrainingStatus.RUNNING, now=now)
-        cancelled_during_start = False
+        Admission, handle publication and registry transitions share the lifecycle
+        lock. Driver startup runs outside it, so cancel need not wait for startup.
+        A cancellation accepted in that window cancels the handle on publication.
+        """
+
         with self._lock:
-            self._handles[job_id] = handle
-            current = self._registry.get(job_id)
-            if current.status is TrainingStatus.CANCELLED:
-                cancelled_during_start = True
-            else:
+            job = self._registry.get(job_id)
+            if job.status is not TrainingStatus.QUEUED or job_id in self._starting:
+                raise SchedulerError(
+                    f"cannot start job {job_id.value!r} in status {job.status.value!r}"
+                )
+            self._starting.add(job_id)
+        try:
+            now = self._clock()
+            run_id = new_run_id()
+            job_with_run = TrainingJob(
+                job_id=job.job_id,
+                config=job.config,
+                status=job.status,
+                created_at=job.created_at,
+                started_at=job.started_at,
+                completed_at=job.completed_at,
+                error_message=job.error_message,
+                run_id=run_id,
+            )
+            progress = self._progress_factory(job_with_run)
+            # Driver startup may block. Keep cancellation responsive while it runs.
+            handle = self._driver.start(job_with_run, progress=progress)
+            with self._lock:
+                self._handles[job_id] = handle
+                current = self._registry.get(job_id)
+                if current.status is TrainingStatus.CANCELLED:
+                    # Cancellation won before publication: stop the actual token,
+                    # retain its terminal status, and leave the handle collectable.
+                    self._driver.cancel(handle)
+                    return current
+                running = job_with_run.with_status(TrainingStatus.RUNNING, now=now)
                 self._registry.replace(running)
-        if cancelled_during_start:
-            self._driver.cancel(handle)
-            return current
-        self._notify(job, running, now)
-        return running
+            self._notify(job, running, now)
+            return running
+        finally:
+            with self._lock:
+                self._starting.discard(job_id)
 
     # ------------------------------------------------------------------ cancel
 
@@ -421,11 +433,11 @@ class Scheduler:
                     f"{job.status.value!r}"
                 )
             handle = self._handles.get(job_id)
+            if handle is not None:
+                self._driver.cancel(handle)
             now = self._clock()
             cancelled = job.with_status(TrainingStatus.CANCELLED, now=now)
             self._registry.replace(cancelled)
-        if handle is not None:
-            self._driver.cancel(handle)
         self._notify(job, cancelled, now)
         return cancelled
 
@@ -440,28 +452,30 @@ class Scheduler:
         intent marker the dashboard reads.
         """
 
-        job = self._registry.get(job_id)
-        if job.status is not TrainingStatus.RUNNING:
-            raise SchedulerError(
-                f"can only pause RUNNING jobs (got {job.status.value!r})"
-            )
-        now = self._clock()
-        paused = job.with_status(TrainingStatus.PAUSED, now=now)
-        self._registry.replace(paused)
+        with self._lock:
+            job = self._registry.get(job_id)
+            if job.status is not TrainingStatus.RUNNING:
+                raise SchedulerError(
+                    f"can only pause RUNNING jobs (got {job.status.value!r})"
+                )
+            now = self._clock()
+            paused = job.with_status(TrainingStatus.PAUSED, now=now)
+            self._registry.replace(paused)
         self._notify(job, paused, now)
         return paused
 
     def resume(self, job_id: JobId) -> TrainingJob:
         """Transition a ``PAUSED`` job back to ``RUNNING``."""
 
-        job = self._registry.get(job_id)
-        if job.status is not TrainingStatus.PAUSED:
-            raise SchedulerError(
-                f"can only resume PAUSED jobs (got {job.status.value!r})"
-            )
-        now = self._clock()
-        running = job.with_status(TrainingStatus.RUNNING, now=now)
-        self._registry.replace(running)
+        with self._lock:
+            job = self._registry.get(job_id)
+            if job.status is not TrainingStatus.PAUSED:
+                raise SchedulerError(
+                    f"can only resume PAUSED jobs (got {job.status.value!r})"
+                )
+            now = self._clock()
+            running = job.with_status(TrainingStatus.RUNNING, now=now)
+            self._registry.replace(running)
         self._notify(job, running, now)
         return running
 
@@ -483,24 +497,25 @@ class Scheduler:
                 f"no driver handle for job {job_id.value!r} (was it started?)"
             )
         result = self._driver.result(handle, timeout=timeout)
-        job = self._registry.get(job_id)
-        if job.status.is_terminal:
-            # cancel() already updated registry; preserve that.
-            return result
-        now = self._clock()
-        if result.status is TrainingStatus.FAILED:
-            updated = job.with_status(
-                TrainingStatus.FAILED,
-                now=now,
-                error_message=result.error or "runner reported failure",
-            )
-        elif result.status in (TrainingStatus.COMPLETED, TrainingStatus.CANCELLED):
-            updated = job.with_status(result.status, now=now)
-        else:  # pragma: no cover - driver guarantees terminal
-            raise SchedulerError(
-                f"driver returned non-terminal status {result.status.value!r}"
-            )
-        self._registry.replace(updated)
+        with self._lock:
+            job = self._registry.get(job_id)
+            if job.status.is_terminal:
+                # cancel() already updated registry; preserve that.
+                return result
+            now = self._clock()
+            if result.status is TrainingStatus.FAILED:
+                updated = job.with_status(
+                    TrainingStatus.FAILED,
+                    now=now,
+                    error_message=result.error or "runner reported failure",
+                )
+            elif result.status in (TrainingStatus.COMPLETED, TrainingStatus.CANCELLED):
+                updated = job.with_status(result.status, now=now)
+            else:  # pragma: no cover - driver guarantees terminal
+                raise SchedulerError(
+                    f"driver returned non-terminal status {result.status.value!r}"
+                )
+            self._registry.replace(updated)
         self._notify(job, updated, now)
         return result
 
