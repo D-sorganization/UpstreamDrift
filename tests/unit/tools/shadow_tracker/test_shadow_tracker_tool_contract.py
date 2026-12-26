@@ -109,9 +109,7 @@ def test_shadow_tracker_defaults_round_trip_to_video_import_options() -> None:
         camera_id=str(resolved["camera_id"]),
         subject_id=str(resolved["subject_id"]),
         max_frames=(
-            None
-            if resolved["max_frames"] is None
-            else int(resolved["max_frames"])  # type: ignore[arg-type]
+            None if resolved["max_frames"] is None else int(resolved["max_frames"])  # type: ignore[arg-type]
         ),
         rights_status=resolved["rights_status"],  # type: ignore[arg-type]
         rights_note=str(resolved["rights_note"]),
