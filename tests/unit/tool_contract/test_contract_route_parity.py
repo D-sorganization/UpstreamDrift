@@ -1,19 +1,21 @@
-"""Every headless tool contract must match its real backend route (#17523).
+"""Every headless tool page must be able to submit its own controls (#17523).
 
-A contract is built from the request model of the route it drives, and its
-``ui_hints`` drive the form that posts to that route. This module checks the
-match repo-wide, so a new tool cannot ship a contract whose controls the route
-would refuse:
+``ui_hints`` drive the form whose values the contract's input schema checks. This
+module checks the match repo-wide, so a new tool cannot ship controls its own
+schema would refuse:
 
 * every contract module on disk exposes exactly one contract builder, so no
   contract escapes this check;
 * every contract belongs to a launcher tile and no two share a tool id;
-* every hinted control kind can carry the value its property schema declares
+* every control kind can carry the value its property schema declares
   (a ``text`` control over a mapping field makes the input unsubmittable);
-* a representative value of every control is accepted by that property schema,
-  which is the exact schema the route validates the posted body against;
-* every contract the tool-contract route serves is byte-identical to the one
-  its builder returns.
+* every select has options, and what an untouched list select sends is accepted;
+* a representative value of every control is accepted by that property schema;
+* every contract the tool-contract route serves equals the one its builder
+  returns.
+
+Nothing here calls the route a tool runs on. A contract whose route ignores an
+input, or returns an empty result, still passes and needs its own test.
 """
 
 from __future__ import annotations
@@ -46,12 +48,20 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CONTROL_TYPES: Mapping[ControlKind, frozenset[str]] = {
     "number": frozenset({"number", "integer"}),
     "slider": frozenset({"number", "integer"}),
-    "select": frozenset({"string", "array", "integer"}),
+    "select": frozenset({"string", "array", "integer", "number"}),
     "toggle": frozenset({"boolean"}),
     "text": frozenset({"string"}),
     "file": frozenset({"string"}),
     "vector3": frozenset({"array"}),
 }
+#: The control the page draws for an input without a hint, by its type.
+_DEFAULT_CONTROLS: Mapping[str, ControlKind] = {
+    "boolean": "toggle",
+    "integer": "number",
+    "number": "number",
+}
+#: Names tried on an input with a ``pattern``. Add one for a new kind of file.
+_FILE_NAMES = ("a.c3d", "a.csv", "a.json", "a.mot", "a.mp4", "a.npz", "a.xlsx")
 
 
 def _contract_modules() -> tuple[str, ...]:
@@ -95,6 +105,18 @@ _CONTRACTS = _contracts()
 _TOOL_IDS = sorted(_CONTRACTS)
 
 
+def _inline(node: Any, defs: Mapping[str, Any]) -> Any:
+    """Return ``node`` with every local ``$ref`` replaced by what it names."""
+    if isinstance(node, list):
+        return [_inline(item, defs) for item in node]
+    if not isinstance(node, dict):
+        return node
+    own = {key: value for key, value in node.items() if key != "$ref"}
+    if "$ref" in node:
+        own = {**defs[node["$ref"].removeprefix("#/$defs/")], **own}
+    return {key: _inline(value, defs) for key, value in own.items()}
+
+
 def _flatten(prop: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return ``prop`` with its first non-null ``anyOf`` branch merged in."""
     branches = prop.get("anyOf")
@@ -126,8 +148,9 @@ def _candidates(flat: Mapping[str, Any]) -> list[Any]:
         return list(enum)
     kinds = _types(flat)
     if "array" in kinds:
-        items = flat.get("items") or {"type": "number"}
-        return [[value] for value in _candidates(_flatten(items))]
+        items = _candidates(_flatten(flat.get("items") or {"type": "number"}))
+        size = max(1, int(flat.get("minItems", 1)))
+        return [items[:size], *([value] * size for value in items)]
     if "boolean" in kinds:
         return [True, False]
     if kinds & {"number", "integer"}:
@@ -144,7 +167,7 @@ def _candidates(flat: Mapping[str, Any]) -> list[Any]:
             numbers.append(flat["maximum"])
         return numbers
     text = "x" * int(flat.get("minLength", 1))
-    return [text, "a", ""]
+    return [text, "a", "", *(_FILE_NAMES if "pattern" in flat else ())]
 
 
 def _sample(prop: Mapping[str, Any]) -> tuple[Any, list[str]]:
@@ -189,30 +212,84 @@ def test_every_contract_is_a_launcher_tile_and_unique() -> None:
     assert {contract.tool_id for contract in registry.contracts()} == set(_TOOL_IDS)
 
 
-@pytest.mark.parametrize("tool_id", _TOOL_IDS)
-def test_every_control_kind_fits_its_property_type(tool_id: str) -> None:
-    """A control's widget value must be the type its property declares."""
-    contract = _CONTRACTS[tool_id]
-    properties = contract.input_schema["properties"]
-    mismatched = {
-        name: (hint.control, sorted(_types(properties[name])))
-        for name, hint in contract.ui_hints.fields.items()
-        if not _types(properties[name]) & _CONTROL_TYPES[hint.control]
-    }
-    assert mismatched == {}, f"{tool_id}: control kinds its schema cannot accept"
+def _has_options(flat: Mapping[str, Any]) -> bool:
+    """Return whether a select of this property has anything to choose."""
+    items = flat.get("items")
+    choice = _flatten(items) if isinstance(items, dict) else flat
+    return bool(choice.get("enum")) or "const" in choice
+
+
+def _fault(control: ControlKind | None, prop: Mapping[str, Any]) -> str | None:
+    """Return why the page cannot submit ``prop`` through ``control``, if so."""
+    flat = _flatten(prop)
+    kinds = _types(prop)
+    if control is None:
+        fallback = _DEFAULT_CONTROLS.get(str(flat.get("type")), "text")
+        control = "select" if _has_options(flat) else fallback
+    if not kinds & (_CONTROL_TYPES[control] | {"enum"}):
+        return f"a {control} control cannot send {sorted(kinds)}"
+    if control == "select" and not _has_options(flat):
+        return "a select without options"
+    if control == "select" and "array" in kinds:
+        # The page always sends a list select, as its default or as [].
+        untouched = flat.get("default") or []
+        if errors := list(_validator(prop).iter_errors(untouched)):
+            return f"untouched, it sends {untouched}: {errors[0].message}"
+    value, refused = _sample(prop)
+    return f"{value!r} is refused: {refused}" if refused else None
 
 
 @pytest.mark.parametrize("tool_id", _TOOL_IDS)
 def test_every_control_can_submit_its_value(tool_id: str) -> None:
-    """What each control sends passes the property schema the route validates."""
+    """What each control sends passes the schema of its input."""
     contract = _CONTRACTS[tool_id]
-    properties = contract.input_schema["properties"]
-    refused = {}
-    for name, hint in contract.ui_hints.fields.items():
-        value, errors = _sample(properties[name])
-        if errors:
-            refused[name] = (hint.control, value, errors)
-    assert refused == {}, f"{tool_id}: controls the route would refuse"
+    schema: dict[str, Any] = contract.input_schema
+    properties = _inline(schema["properties"], schema.get("$defs", {}))
+    hints = contract.ui_hints.fields
+    faults = {
+        name: fault
+        for name, prop in properties.items()
+        if (fault := _fault(hints[name].control if name in hints else None, prop))
+    }
+    assert faults == {}, f"{tool_id}: controls its own schema would refuse"
+
+
+_CHOICE = {"type": "string", "enum": ["a", "b"]}
+
+
+@pytest.mark.parametrize(
+    ("control", "prop"),
+    [
+        ("text", {"anyOf": [{"type": "object"}, {"type": "null"}]}),
+        ("text", {"type": "array", "items": _CHOICE}),
+        ("select", {"type": "array", "items": {"type": "string"}, "default": ["a"]}),
+        ("select", {"type": "array", "items": _CHOICE, "minItems": 1}),
+        ("select", {"type": "string"}),
+        ("file", {"type": "string", "pattern": r"\.unknown$"}),
+        (None, {"type": "object"}),
+    ],
+)
+def test_an_input_the_page_cannot_submit_is_caught(
+    control: ControlKind | None, prop: dict[str, Any]
+) -> None:
+    assert _fault(control, prop)
+
+
+@pytest.mark.parametrize(
+    ("control", "prop"),
+    [
+        ("select", {"type": "number", "enum": [0.25, 1.0]}),
+        ("select", {"$ref": "#/$defs/Choice"}),
+        ("select", {"type": "array", "items": _CHOICE}),
+        ("file", {"type": "string", "pattern": r"\.[cC]3[dD]$"}),
+        ("vector3", {"type": "array", "items": {"type": "number"}, "minItems": 3}),
+        (None, {"type": "boolean"}),
+    ],
+)
+def test_an_input_the_page_can_submit_is_accepted(
+    control: ControlKind | None, prop: dict[str, Any]
+) -> None:
+    assert _fault(control, _inline(prop, {"Choice": _CHOICE})) is None
 
 
 def test_every_served_contract_equals_its_builder() -> None:
