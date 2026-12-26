@@ -13,6 +13,7 @@ regenerate and review the diff from the repository root::
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from typing import Any
 import pytest
 
 from bunkershot3d.sand import PlayingCondition
+from src.shared.python.physics.rust_kernel import is_rust_available
 from src.tools.bunker_shot_gui.design import (
     SandCondition,
     SolverSetup,
@@ -103,6 +105,62 @@ def _assert_matches(actual: Any, expected: Any, path: str = "root") -> None:
         assert actual == expected, path
 
 
+_CARRY_UNAVAILABLE_PREFIX = "carry: upstream_physics Rust kernel not available"
+
+
+def _assert_matches_for_runtime(
+    actual: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    rust_available: bool,
+) -> None:
+    """Compare recorded outputs, accounting for absent ``upstream_physics`` wheel.
+
+    When ``rust_available`` is True, compares the full fixture verbatim.
+    When False (hosted CI without the Rust wheel), requires ``carry_m`` to be
+    ``None`` with the explicit ``carry: upstream_physics ...`` unavailability
+    reason, and still checks every non-Rust field and metric strictly.
+    """
+    if rust_available:
+        _assert_matches(actual, expected)
+        return
+    assert set(actual) == set(expected), "root"
+    for name in expected:
+        act_case = actual[name]
+        exp_case = expected[name]
+        assert isinstance(act_case, dict) and isinstance(exp_case, dict), name
+        assert set(act_case) == set(exp_case), name
+
+        act_metrics = act_case["metrics"]
+        exp_metrics = exp_case["metrics"]
+        assert isinstance(act_metrics, dict) and isinstance(exp_metrics, dict), (
+            f"{name}.metrics"
+        )
+        assert set(act_metrics) == set(exp_metrics), f"{name}.metrics"
+        assert act_metrics["carry_m"] is None, f"{name}.metrics.carry_m"
+
+        act_unavail = act_case["unavailable"]
+        assert isinstance(act_unavail, list), f"{name}.unavailable"
+        carry_reasons = [
+            msg
+            for msg in act_unavail
+            if isinstance(msg, str) and msg.startswith(_CARRY_UNAVAILABLE_PREFIX)
+        ]
+        assert len(carry_reasons) == 1, f"{name}.unavailable missing carry reason"
+        filtered_unavail = [msg for msg in act_unavail if msg not in carry_reasons]
+
+        act_non_rust = {
+            **act_case,
+            "metrics": {k: v for k, v in act_metrics.items() if k != "carry_m"},
+            "unavailable": filtered_unavail,
+        }
+        exp_non_rust = {
+            **exp_case,
+            "metrics": {k: v for k, v in exp_metrics.items() if k != "carry_m"},
+        }
+        _assert_matches(act_non_rust, exp_non_rust, f"root.{name}")
+
+
 def test_workbench_model_runs_headless_without_pyqt6() -> None:
     """Running WorkbenchModel.run_shot in this checkout never imports PyQt6."""
     probe = (
@@ -132,7 +190,68 @@ def test_recorded_golden_outputs_match_workbench_model() -> None:
     """Recorded golden outputs match WorkbenchModel.run_shot within float tolerance."""
     assert FIXTURE.is_file(), f"Missing golden fixture {FIXTURE}"
     expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    _assert_matches(_record_all(), expected)
+    _assert_matches_for_runtime(
+        _record_all(), expected, rust_available=is_rust_available()
+    )
+
+
+def test_no_rust_runtime_comparison_rejects_non_carry_drift() -> None:
+    """Even without the Rust wheel, non-carry drift and unexpected carry fail."""
+    expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    valid_no_rust = copy.deepcopy(expected)
+    for case in valid_no_rust.values():
+        case["metrics"]["carry_m"] = None
+        case["unavailable"] = [f"{_CARRY_UNAVAILABLE_PREFIX} (simulated)"]
+    _assert_matches_for_runtime(valid_no_rust, expected, rust_available=False)
+
+    drifted_force = copy.deepcopy(valid_no_rust)
+    drifted_force["default_firm"]["metrics"]["peak_force_n"] += 1.0
+    with pytest.raises(AssertionError, match="peak_force_n"):
+        _assert_matches_for_runtime(drifted_force, expected, rust_available=False)
+
+    unexpected_carry = copy.deepcopy(valid_no_rust)
+    unexpected_carry["default_firm"]["metrics"]["carry_m"] = 0.5
+    with pytest.raises(AssertionError, match="carry_m"):
+        _assert_matches_for_runtime(unexpected_carry, expected, rust_available=False)
+
+    missing_reason = copy.deepcopy(valid_no_rust)
+    missing_reason["default_firm"]["unavailable"] = []
+    with pytest.raises(AssertionError, match="unavailable"):
+        _assert_matches_for_runtime(missing_reason, expected, rust_available=False)
+
+
+def test_recorded_golden_matches_when_rust_wheel_is_blocked() -> None:
+    """Simulates hosted CI without upstream_physics in a fresh subprocess."""
+    probe = "\n".join(
+        [
+            "import importlib.util, json, sys",
+            "from pathlib import Path",
+            "class _BlockRust:",
+            "    def find_spec(self, fullname, path, target=None):",
+            "        if fullname == 'upstream_physics' or fullname.startswith('upstream_physics.'):",
+            "            raise ModuleNotFoundError('blocked for CI simulation')",
+            "        return None",
+            "sys.meta_path.insert(0, _BlockRust())",
+            f"root = Path({str(REPO_ROOT)!r}).resolve()",
+            "sys.path.insert(0, str(root))",
+            "p = root / 'tests/tools/bunker_shot_gui/test_b4_recorded_core_outputs_17252.py'",
+            "spec = importlib.util.spec_from_file_location('b4_no_rust_probe', p)",
+            "mod = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(mod)",
+            "from src.shared.python.physics.rust_kernel import is_rust_available",
+            "assert not is_rust_available()",
+            "expected = json.loads(mod.FIXTURE.read_text(encoding='utf-8'))",
+            "mod._assert_matches_for_runtime(mod._record_all(), expected, rust_available=False)",
+        ]
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
 
 
 def test_recorded_scenarios_are_deterministic() -> None:
