@@ -549,10 +549,11 @@ bounds is checked. The chapter gives the measured coverage under
 
 The club-speed change the physics plant predicts for a 20 % stiffness change is about
 as large as its numerical sensitivity: with the simulation lead-in time it varies from
--0.050 to -0.016 m/s on the reference arc (`test_shaft_start_state.py`). The simulation
+-0.053 to -0.016 m/s on the reference arc (`test_shaft_start_state.py`). The simulation
 now starts the shaft at the rate of its static bend, which keeps the sign but not the
-size, and #17197 is still open. The intervals sample that lead-in, the central change
-does not. Do not quote it as a result.
+size. #17197 is closed with that remainder disclosed as an allowance of 0.040 m/s, not
+removed. The intervals sample that lead-in, the central change does not. Do not quote
+it as a result.
 
 The physics plant refuses three cases that would finish with wrong numbers. In the first, no
 static bend was found in which the shaft is in balance at the start. This did not happen in

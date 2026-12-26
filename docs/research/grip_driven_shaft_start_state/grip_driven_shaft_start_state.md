@@ -133,11 +133,21 @@ synthetic, not a measured swing. Club-speed change at impact for stiffness scale
 | Spread | 0.152 | 0.030 |
 
 Rate-start changes at 0.2 ms and 0.5 ms steps agree to four decimals; the test
-uses 0.5 ms. The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` =
-0.035 m/s, chosen just above the measured 0.0304 m/s, not derived. Each lead-in
-time must fall in the band -0.035 ± 0.0175 m/s, which is one allowance wide and
-excludes zero, so the band bounds the spread and fixes the sign. The 0.20 s case
-runs in the default selection; the others are marked `slow`:
+uses 0.5 ms.
+
+Lead-ins 50 ms apart miss both extremes of the rate-start column. On a 12.5 ms
+grid from 0.20 s to 0.45 s, refined to 2.5 ms around the extremes, the change runs
+from -0.0529 m/s at 0.235 s to -0.0161 m/s at 0.325 s, a spread of 0.0368 m/s. A
+second trough at 0.425 s reaches -0.0476 m/s. The rest-start column was not
+measured on that grid.
+
+The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` = 0.040 m/s, chosen
+just above the measured 0.0368 m/s, not derived. It was 0.035 m/s while only the
+table's spread of 0.0304 m/s was known. Each lead-in time must fall in the band
+-0.035 ± 0.020 m/s, which is one allowance wide and excludes zero, so the band
+bounds the spread and fixes the sign. The test runs the six lead-ins of the table
+and the two extremes. The 0.20 s case runs in the default selection; the others
+are marked `slow`:
 
 ```bash
 python3 -m pytest tests/unit/club_fitting/test_lead_in_sensitivity_17197.py \

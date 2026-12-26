@@ -275,13 +275,15 @@ has been scored.
 - **Stiffness change and lead-in.** On the synthetic reference arc (driver,
   stiffness scale 1.0 to 0.8), the club-speed change is -0.050, -0.020 and
   -0.043 m/s for simulation lead-ins of 0.25, 0.35 and 0.45 s. For lead-ins from
-  0.20 to 0.45 s it keeps one sign and varies by 0.034 m/s, about as much as the
-  change itself. A start at rest, as before the fix on `main`, gave -0.127 to
+  0.20 to 0.45 s it keeps one sign and runs from -0.053 m/s at 0.235 s to
+  -0.016 m/s at 0.325 s: it varies by 0.037 m/s, about as much as the change
+  itself. A start at rest, as before the fix on `main`, gave -0.127 to
   +0.041 m/s, both signs (`test_shaft_start_state.py`). The remainder comes from the
-  acceleration of the static bend, which the start does not match, and #17197 is
-  still open. The intervals include a sampled lead-in of 0.10 s either way; the
-  central change does not. At a fixed lead-in the interval would be narrow and wrong
-  (`test_outcome_chain.py`).
+  acceleration of the static bend, which the start does not match. #17197 is
+  closed with that remainder disclosed, not removed: the simulation states an
+  allowance of 0.040 m/s for it. The intervals include a sampled lead-in of 0.10 s
+  either way; the central change does not. At a fixed lead-in the interval would be
+  narrow and wrong (`test_outcome_chain.py`).
 - Strikes are at face centre, so off-centre effects are absent.
 - Sign conventions assume a right-handed golfer.
 - Bending stiffness is calibrated from a flex frequency rating, not from a bench

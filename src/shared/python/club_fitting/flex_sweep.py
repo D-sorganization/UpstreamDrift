@@ -75,9 +75,10 @@ def stiffness_scale_label(flex: str, stiffness_scale: float = 1.0) -> str:
 EI_PROVENANCE_DEFAULT = cs.PROFILE_STATUS
 EI_PROVENANCES: tuple[str, ...] = (EI_PROVENANCE_DEFAULT, "measured_bench_ei_v1")
 #: Largest spread of the reference-arc club-speed change (stiffness scale 1.0 to
-#: 0.8) across lead-in times 0.20-0.45 s, m/s (#17197). Measured 0.0304; held by
-#: tests/unit/club_fitting/test_lead_in_sensitivity_17197.py.
-LEAD_IN_ALLOWANCE_MPS = 0.035
+#: 0.8) across lead-in times 0.20-0.45 s, m/s (#17197). Measured 0.0368, between
+#: the extremes at 0.235 s and 0.325 s; lead-ins 50 ms apart miss both and give
+#: 0.0304. Held by tests/unit/club_fitting/test_lead_in_sensitivity_17197.py.
+LEAD_IN_ALLOWANCE_MPS = 0.040
 #: Limits the owner requires beside every fitting result (#15684).
 DISCLOSURES: dict[str, str] = {
     "open_loop_same_motion_assumption": (
