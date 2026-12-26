@@ -7,13 +7,19 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 35.0,
   "sources": [
-    "Ben Hogan's Five Lessons (1957): closed stance, flat swing plane, bowed lead wrist, and hip-led transition priors",
-    "Published 1950s tour biomechanics literature: classic persimmon-and-steel driver rotary swing benchmarks"
+    "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
+    "Hybrid combines the classic_persimmon_steel equipment preset with an illustrative motion profile. The era describes styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
     "club_shaft_deflection_mm",
-    "lead_forearm_pronation_rate_deg_s"
+    "lead_forearm_pronation_rate_deg_s",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.78,
@@ -42,30 +48,5 @@
   "finish_spine_extension_deg": 10.0,
   "finish_hand_height_offset_m": -0.04,
   "tee_height_m": 0.032,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {
-      "target": 1.24,
-      "uncertainty": 0.08
-    },
-    "tempo_ratio": {
-      "target": 2.89,
-      "uncertainty": 0.18
-    },
-    "x_factor_deg": {
-      "target": 48.0,
-      "uncertainty": 5.0
-    },
-    "lead_heel_lift_top_mm": {
-      "target": 8.0,
-      "uncertainty": 10.0
-    },
-    "pelvis_turn_top_deg": {
-      "target": 46.0,
-      "uncertainty": 6.0
-    },
-    "thorax_turn_top_deg": {
-      "target": 94.0,
-      "uncertainty": 6.0
-    }
-  }
+  "reference_benchmarks": {}
 }

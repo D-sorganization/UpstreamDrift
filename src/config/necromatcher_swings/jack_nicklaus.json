@@ -7,13 +7,19 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 30.0,
   "sources": [
-    "Jack Nicklaus 'Golf My Way' (1974): upright plane, lifted lead heel, flying trail elbow, and high reverse-C finish priors",
-    "Published 1970s tour biomechanics literature: classic persimmon-and-steel driver rotary swing benchmarks"
+    "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
+    "Hybrid combines the classic_persimmon_steel equipment preset with an illustrative motion profile. The era describes styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
     "club_shaft_deflection_mm",
-    "muscle_activation_emg"
+    "muscle_activation_emg",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.99,
@@ -42,30 +48,5 @@
   "finish_spine_extension_deg": 34.0,
   "finish_hand_height_offset_m": 0.16,
   "tee_height_m": 0.038,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {
-      "target": 1.18,
-      "uncertainty": 0.08
-    },
-    "tempo_ratio": {
-      "target": 3.3,
-      "uncertainty": 0.2
-    },
-    "x_factor_deg": {
-      "target": 58.0,
-      "uncertainty": 5.0
-    },
-    "lead_heel_lift_top_mm": {
-      "target": 72.0,
-      "uncertainty": 10.0
-    },
-    "pelvis_turn_top_deg": {
-      "target": 56.0,
-      "uncertainty": 6.0
-    },
-    "thorax_turn_top_deg": {
-      "target": 114.0,
-      "uncertainty": 6.0
-    }
-  }
+  "reference_benchmarks": {}
 }

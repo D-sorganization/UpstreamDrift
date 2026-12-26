@@ -6,9 +6,17 @@
   "club_finish": "persimmon_mahogany",
   "glove": "none",
   "cap_style": "flat_cap",
-  "cap_material": "cap_navy",
+  "cap_material": "cap_white",
   "hair_style": "short_crop",
   "shoe_material": "shoe_leather",
-  "shirt_rgb": [0.95, 0.95, 0.93],
-  "trousers_rgb": [0.22, 0.23, 0.25]
+  "shirt_rgb": [
+    0.95,
+    0.95,
+    0.93
+  ],
+  "trousers_rgb": [
+    0.4,
+    0.38,
+    0.34
+  ]
 }

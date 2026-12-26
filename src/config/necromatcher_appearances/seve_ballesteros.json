@@ -10,6 +10,14 @@
   "hair_style": "side_swept",
   "facial_hair": "moustache",
   "shoe_material": "shoe_leather",
-  "shirt_rgb": [0.09, 0.16, 0.38],
-  "trousers_rgb": [0.68, 0.69, 0.7]
+  "shirt_rgb": [
+    0.1,
+    0.16,
+    0.29
+  ],
+  "trousers_rgb": [
+    0.1,
+    0.19,
+    0.35
+  ]
 }

@@ -33,6 +33,7 @@ from src.shared.python.model_appearance.hand_backends.skinned_pair import pair_f
 from src.shared.python.model_appearance.hand_backends.skinned_settings import (
     default_settings,
     load_settings_mapping,
+    set_proximal_close,
     settings_from_mapping,
 )
 from src.shared.python.model_appearance.hand_backends.trail_grip_qa import (
@@ -184,6 +185,75 @@ def test_a_seat_refuses_a_palm_closing_of_the_wrong_type() -> None:
         {"pad_reach_m": 1, "pad_max_shift_m": 0.008, "fold_offset_m": 0.008}
     )
     assert whole.pad_reach_m == 1.0 and isinstance(whole.pad_reach_m, float)
+
+
+def test_the_covered_seat_keeps_its_own_proximal_close() -> None:
+    """#15278: closing the first segments of the default trail hand wrapped this
+    seat's middle finger 22.4 degrees off square, past its bound of 22. The seat
+    closes none; the default trail hand still closes middle and little. The
+    tilt itself is measured in the slow lane."""
+    seat = sch.trail_seat(_SEAT)
+    assert seat.proximal_close_fingers == ()
+    settings = sch.seat_settings(seat)
+    assert settings.proximal_close_for("trail") == ()
+    usual = default_settings()
+    assert settings.proximal_close_for("lead") == usual.proximal_close_for("lead")
+    assert usual.proximal_close_for("trail") == ("middle", "little")
+    # ``None`` inherits the hand's default; empty does not.
+    inherits = dataclasses.replace(seat, proximal_close_fingers=None)
+    assert sch.seat_settings(inherits) == dataclasses.replace(
+        settings, proximal_close_fingers=usual.proximal_close_fingers
+    ), "the seat's own value changes the proximal close and nothing else"
+
+
+def test_only_the_covered_seat_sets_a_proximal_close() -> None:
+    assert sch.seat_settings(sch.trail_seat()) is default_settings()
+    for name in cast(dict[str, Any], _Q["owner_trail_seats"]):
+        if name != _SEAT:
+            seat = sch.trail_seat(name)
+            assert seat.proximal_close_fingers is None, name
+            close = sch.seat_settings(seat).proximal_close_for("trail")
+            assert close == ("middle", "little"), name
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (("thumb",), ValueError),
+        (("middle", "pinky"), ValueError),
+        ("middle", TypeError),
+        (5, TypeError),
+        ({"trail": ["middle"]}, TypeError),
+    ],
+)
+def test_a_malformed_proximal_close_is_refused(
+    bad: Any, error: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unknown finger or a wrong shape raises; it is never ignored."""
+    seat = sch.trail_seat(_SEAT)
+    with pytest.raises(error, match="proximal_close_fingers"):
+        dataclasses.replace(seat, proximal_close_fingers=bad)
+    raw = copy.deepcopy(dict(load_settings_mapping()))
+    with pytest.raises(error, match="proximal_close_fingers"):
+        set_proximal_close(raw, "trail", bad)
+    quality = copy.deepcopy(dict(_Q))
+    cast(Any, quality)["owner_trail_seats"][_SEAT]["proximal_close_fingers"] = bad
+    monkeypatch.setattr(sch, "load_hand_visual_quality", lambda: quality)
+    with pytest.raises(error, match="proximal_close_fingers"):
+        sch.trail_seat(_SEAT)
+
+
+def test_a_proximal_close_is_set_for_a_known_hand_only() -> None:
+    raw = copy.deepcopy(dict(load_settings_mapping()))
+    before = copy.deepcopy(raw)
+    for side in ("middle", "left", ""):
+        with pytest.raises(ValueError, match="side"):
+            set_proximal_close(raw, side, ("middle",))
+    assert raw == before, "a refused hand changes nothing"
+    set_proximal_close(raw, "lead", ("ring",))
+    settings = settings_from_mapping(raw)
+    assert settings.proximal_close_for("lead") == ("ring",)
+    assert settings.proximal_close_for("trail") == ("middle", "little")
 
 
 # Building this seat's pair holds the knuckles in range over several wraps and

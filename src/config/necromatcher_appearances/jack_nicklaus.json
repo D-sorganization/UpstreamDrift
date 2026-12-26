@@ -9,6 +9,14 @@
   "cap_material": "cap_navy",
   "hair_style": "swept_back",
   "shoe_material": "shoe_leather",
-  "shirt_rgb": [0.92, 0.76, 0.16],
-  "trousers_rgb": [0.22, 0.23, 0.26]
+  "shirt_rgb": [
+    0.78,
+    0.57,
+    0.16
+  ],
+  "trousers_rgb": [
+    0.11,
+    0.17,
+    0.23
+  ]
 }
