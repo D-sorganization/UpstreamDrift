@@ -562,10 +562,12 @@ class Scheduler:
 
     @property
     def registry(self) -> JobRegistry:
+        """Return the job registry backing this scheduler."""
         return self._registry
 
     @property
     def runners(self) -> RunnerRegistry:
+        """Return the runner registry used to resolve job adapters."""
         return self._runners
 
     def get(self, job_id: JobId) -> TrainingJob:
