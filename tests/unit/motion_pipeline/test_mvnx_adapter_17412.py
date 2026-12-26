@@ -50,7 +50,7 @@ def test_supports_detect_metadata_and_load(tmp_path: Path) -> None:
     """Valid namespaced MVNX file is detected, summarized, and loaded in SI meters."""
     path = _write(tmp_path, _MINIMAL_MVNX)
     assert MVNXAdapter.supports(path)
-    assert detect_format(path) == "mvnx"
+    assert detect_format(path) is MVNXAdapter
 
     adapter = MVNXAdapter()
     meta = adapter.metadata(path)
@@ -103,7 +103,10 @@ def test_load_fails_closed_on_contract_violations(
     """Invalid headers, counts, coordinates, quaternions, or timestamps raise."""
     if pattern == 'time="0" ms="0"':
         # Make second normal frame timestamp strictly earlier than first.
-        text = _MINIMAL_MVNX.replace('time="0" ms="0">\n        <position>0.1', 'time="10" ms="10">\n        <position>0.1')
+        text = _MINIMAL_MVNX.replace(
+            'time="0" ms="0">\n        <position>0.1',
+            'time="10" ms="10">\n        <position>0.1',
+        )
     else:
         text = _MINIMAL_MVNX.replace(mutation, pattern, 1)
     assert text != _MINIMAL_MVNX
