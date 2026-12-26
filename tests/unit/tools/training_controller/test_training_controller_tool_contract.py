@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
+from pydantic import JsonValue
 
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
@@ -58,14 +59,41 @@ def test_training_controller_contract_schema_and_headless_import() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
+def _int(value: JsonValue) -> int:
+    assert isinstance(value, int) and not isinstance(value, bool)
+    return value
+
+
+def _opt_int(value: JsonValue) -> int | None:
+    if value is None:
+        return None
+    return _int(value)
+
+
+def _str(value: JsonValue) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _opt_str(value: JsonValue) -> str | None:
+    if value is None:
+        return None
+    return _str(value)
+
+
 def test_select_enums_match_training_framework() -> None:
     contract = training_controller_contract()
     props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
     for name, hint in contract.ui_hints.fields.items():
         if hint.control == "select":
-            enum_vals = props[name].get("enum")
+            prop = props[name]
+            assert isinstance(prop, dict), name
+            enum_vals = prop.get("enum")
             assert isinstance(enum_vals, list) and len(enum_vals) > 0, name
-    assert props["framework"]["enum"] == [f.value for f in TrainingFramework]
+    fw_prop = props["framework"]
+    assert isinstance(fw_prop, dict)
+    assert fw_prop["enum"] == [f.value for f in TrainingFramework]
 
 
 def test_bounds_align_with_training_config_and_resource_request(tmp_path: Path) -> None:
@@ -112,38 +140,20 @@ def test_defaults_and_frameworks_round_trip_into_training_config(
 
     filled_default = validate_inputs(contract, {})
     default_req = ResourceRequest(
-        cpu_cores=int(filled_default["cpu_cores"]),
-        gpu_count=int(filled_default["gpu_count"]),
-        memory_mb=int(filled_default["memory_mb"]),
-        gpu_memory_mb=(
-            int(filled_default["gpu_memory_mb"])
-            if filled_default["gpu_memory_mb"] is not None
-            else None
-        ),
+        cpu_cores=_int(filled_default["cpu_cores"]),
+        gpu_count=_int(filled_default["gpu_count"]),
+        memory_mb=_int(filled_default["memory_mb"]),
+        gpu_memory_mb=_opt_int(filled_default["gpu_memory_mb"]),
     )
     default_cfg = TrainingConfig(
-        framework=TrainingFramework(str(filled_default["framework"])),
-        entry_point=str(filled_default["entry_point"]),
+        framework=TrainingFramework(_str(filled_default["framework"])),
+        entry_point=_str(filled_default["entry_point"]),
         output_dir=tmp_path,
-        dataset_id=(
-            str(filled_default["dataset_id"])
-            if filled_default["dataset_id"] is not None
-            else None
-        ),
+        dataset_id=_opt_str(filled_default["dataset_id"]),
         resources=default_req,
-        max_epochs=(
-            int(filled_default["max_epochs"])
-            if filled_default["max_epochs"] is not None
-            else None
-        ),
-        max_steps=(
-            int(filled_default["max_steps"])
-            if filled_default["max_steps"] is not None
-            else None
-        ),
-        seed=(
-            int(filled_default["seed"]) if filled_default["seed"] is not None else None
-        ),
+        max_epochs=_opt_int(filled_default["max_epochs"]),
+        max_steps=_opt_int(filled_default["max_steps"]),
+        seed=_opt_int(filled_default["seed"]),
     )
     assert default_cfg.framework == TrainingFramework.PYTORCH
 
@@ -161,20 +171,20 @@ def test_defaults_and_frameworks_round_trip_into_training_config(
             },
         )
         req = ResourceRequest(
-            cpu_cores=int(filled["cpu_cores"]),
-            gpu_count=int(filled["gpu_count"]),
-            memory_mb=int(filled["memory_mb"]),
-            gpu_memory_mb=int(filled["gpu_memory_mb"]),
+            cpu_cores=_int(filled["cpu_cores"]),
+            gpu_count=_int(filled["gpu_count"]),
+            memory_mb=_int(filled["memory_mb"]),
+            gpu_memory_mb=_opt_int(filled["gpu_memory_mb"]),
         )
         cfg = TrainingConfig(
-            framework=TrainingFramework(str(filled["framework"])),
-            entry_point=str(filled["entry_point"]),
+            framework=TrainingFramework(_str(filled["framework"])),
+            entry_point=_str(filled["entry_point"]),
             output_dir=tmp_path,
-            dataset_id=str(filled["dataset_id"]),
+            dataset_id=_opt_str(filled["dataset_id"]),
             resources=req,
-            max_epochs=int(filled["max_epochs"]),
-            max_steps=int(filled["max_steps"]),
-            seed=int(filled["seed"]),
+            max_epochs=_opt_int(filled["max_epochs"]),
+            max_steps=_opt_int(filled["max_steps"]),
+            seed=_opt_int(filled["seed"]),
         )
         assert cfg.framework == fw
         assert cfg.resources.requires_gpu is True
