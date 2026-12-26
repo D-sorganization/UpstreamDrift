@@ -99,9 +99,9 @@ def test_mvnx_sink_registered_and_round_trips_within_tolerance(tmp_path: Path) -
         assert list(dst_f.markers) == list(src_f.markers)
         for name, src_m in src_f.markers.items():
             dst_m = dst_f.markers[name]
-            assert dst_m.x == pytest.approx(src_m.x, abs=1e-12)
-            assert dst_m.y == pytest.approx(src_m.y, abs=1e-12)
-            assert dst_m.z == pytest.approx(src_m.z, abs=1e-12)
+            assert dst_m.x == src_m.x
+            assert dst_m.y == src_m.y
+            assert dst_m.z == src_m.z
 
 
 def test_mvnx_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
@@ -165,9 +165,43 @@ def test_mvnx_sink_rejects_invalid_payloads_and_frames(tmp_path: Path) -> None:
 
 
 def test_mvnx_sink_escapes_xml_special_characters_in_labels(tmp_path: Path) -> None:
-    labels = ("L_Hand&Grip", "Seg<1>")
+    labels = ('L_Hand&"Grip"', "Seg<1>\nLine2\tTab\rCR")
     traj = _sample_trajectory(labels=labels)
+    traj.id = 'subj\n"1"\t<x>'
     out = tmp_path / "escaped.mvnx"
     write_any(traj, out)
+    root = ET.fromstring(out.read_text(encoding="utf-8"))
+    subject = root.find("subject")
+    assert subject is not None
+    assert subject.attrib["label"] == traj.id
     loaded = MVNXAdapter().load(out)
     assert tuple(loaded.frames[0].markers) == labels
+
+    colliding = ("Hand\nTip", "Hand Tip")
+    col_traj = _sample_trajectory(labels=colliding)
+    col_out = tmp_path / "colliding.mvnx"
+    col_res = write_any(col_traj, col_out)
+    assert col_res.lossy is False
+    assert col_res.dropped_fields == ()
+    col_loaded = MVNXAdapter().load(col_out)
+    assert tuple(col_loaded.frames[0].markers) == colliding
+
+
+@pytest.mark.parametrize("bad_char", ["\x00", "\x0b", "\ufffe", "\ud800"])
+def test_mvnx_sink_rejects_forbidden_xml_chars_and_surrogates_preserving_dest(
+    tmp_path: Path, bad_char: str
+) -> None:
+    seg_dst = tmp_path / "bad_seg.mvnx"
+    seg_dst.write_text("SENTINEL", encoding="utf-8")
+    seg_traj = _sample_trajectory(labels=(f"Seg{bad_char}A", "RightHand"))
+    with pytest.raises(ValueError, match="XML 1.0"):
+        write_any(seg_traj, seg_dst)
+    assert seg_dst.read_text(encoding="utf-8") == "SENTINEL"
+
+    subj_dst = tmp_path / "bad_subj.mvnx"
+    subj_dst.write_text("SENTINEL", encoding="utf-8")
+    subj_traj = _sample_trajectory()
+    subj_traj.id = f"Subj{bad_char}ID"
+    with pytest.raises(ValueError, match="XML 1.0"):
+        write_any(subj_traj, subj_dst)
+    assert subj_dst.read_text(encoding="utf-8") == "SENTINEL"
