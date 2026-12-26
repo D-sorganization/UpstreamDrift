@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from .contract import (
+    ControlKind,
     FieldHint,
     GroupHint,
     ResultHint,
+    ResultViewer,
     ToolContract,
     UiHints,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
     known_tile_ids,
     ordered_fields,
     render_tool_contract_schema,
@@ -31,12 +36,14 @@ from .runners import (
 )
 
 __all__ = [
+    "ControlKind",
     "DuplicateToolRunnerError",
     "FieldHint",
     "GroupHint",
     "InputError",
     "InvalidToolInputsError",
     "ResultHint",
+    "ResultViewer",
     "ToolContract",
     "ToolContractRegistry",
     "ToolRunRecord",
@@ -47,6 +54,9 @@ __all__ = [
     "UiHints",
     "UnknownToolContractError",
     "UnknownToolRunnerError",
+    "build_result_hints",
+    "build_strict_input_schema",
+    "build_ui_hints",
     "input_digest",
     "known_tile_ids",
     "ordered_fields",

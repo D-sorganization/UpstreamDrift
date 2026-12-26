@@ -19,6 +19,9 @@ from src.api.routes.cross_engine_tool_contract import (  # noqa: E402
     perturbation_contract,
 )
 from src.shared.python.tool_contract import ToolContract, input_digest  # noqa: E402
+from src.tools.putting_analytics_gui.tool_contract import (  # noqa: E402
+    putting_analytics_contract,
+)
 from src.tools.swing_report_package.tool_contract import (  # noqa: E402
     swing_report_contract,
 )
@@ -44,6 +47,7 @@ def test_list_gives_id_title_and_version_of_each_contract(client: TestClient) ->
     assert response.status_code == 200
     titles = {
         "perturbation_analysis": "Perturbation Analysis",
+        "putting_analytics": "Putting Analytics",
         "shot_pattern_analysis": "Shot Pattern Analysis",
         "swing_report_package": "Swing Report Package",
     }
@@ -55,7 +59,7 @@ def test_list_gives_id_title_and_version_of_each_contract(client: TestClient) ->
 
 @pytest.mark.parametrize(
     "contract",
-    [perturbation_contract(), swing_report_contract()],
+    [perturbation_contract(), putting_analytics_contract(), swing_report_contract()],
     ids=lambda contract: contract.tool_id,
 )
 def test_contract_is_served_whole_and_matches_the_schema(
