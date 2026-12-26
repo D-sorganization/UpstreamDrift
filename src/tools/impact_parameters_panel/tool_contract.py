@@ -13,7 +13,7 @@ orientation inputs.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,7 +54,7 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         "file",
         "source",
         None,
-        "Optional path to a swing export JSON or C3D capture file.",
+        "Swing export JSON or C3D capture file.",
     ),
     (
         "impact_time_s",
@@ -112,20 +112,6 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
         None,
         "Speed unit for clubhead speed rows ('mph' or 'm/s').",
     ),
-    (
-        "include_d_plane",
-        "toggle",
-        "display",
-        None,
-        "Include D-plane and path-view angles in the returned card payload.",
-    ),
-    (
-        "include_unavailable_reasons",
-        "toggle",
-        "display",
-        None,
-        "Preserve explicit reasons for unavailable quantities instead of zeroing.",
-    ),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
     ("impact_card", "application/json", "report_preview", "Impact Parameters Card"),
@@ -143,7 +129,7 @@ class ImpactParametersToolInputs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
-    source_path: str = ""
+    source_path: str = Field(min_length=1)
     impact_time_s: float | None = Field(default=None, ge=0.0)
     handedness: Handedness = DEFAULT_HANDEDNESS
     target_dir: tuple[float, float, float] = UD_DEFAULT_TARGET_DIR
@@ -152,33 +138,22 @@ class ImpactParametersToolInputs(BaseModel):
     ground_height_m: float = 0.0
     frame_id: str = UD_DEFAULT_FRAME_ID
     units: SpeedUnit = DEFAULT_SPEED_UNIT
-    include_d_plane: bool = True
-    include_unavailable_reasons: bool = True
-
-
-def _input_schema() -> dict[str, Any]:
-    """Return strict JSON Schema for ``ImpactParametersToolInputs`` with defaults."""
-    if tuple(HANDEDNESS) != ("right", "left"):
-        raise ValueError(f"target_frame.HANDEDNESS drifted: {HANDEDNESS!r}")
-    if tuple(UNITS) != ("mph", "m/s"):
-        raise ValueError(f"panel_model.UNITS drifted: {UNITS!r}")
-    return build_strict_input_schema(
-        ImpactParametersToolInputs,
-        defaults=ImpactParametersToolInputs(),
-        enums={
-            "handedness": HANDEDNESS,
-            "units": UNITS,
-        },
-    )
 
 
 def impact_parameters_contract() -> ToolContract:
     """Return the version-1 contract of the ``impact_parameters`` launcher tile."""
+    if tuple(HANDEDNESS) != ("right", "left"):
+        raise ValueError(f"target_frame.HANDEDNESS drifted: {HANDEDNESS!r}")
+    if tuple(UNITS) != ("mph", "m/s"):
+        raise ValueError(f"panel_model.UNITS drifted: {UNITS!r}")
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=build_strict_input_schema(
+            ImpactParametersToolInputs,
+            enums={"handedness": HANDEDNESS, "units": UNITS},
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )

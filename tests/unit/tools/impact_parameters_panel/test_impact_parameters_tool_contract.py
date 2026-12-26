@@ -104,8 +104,12 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     """Defaults must match ADR-0041 target frame and invalid inputs must fail closed."""
     pytest.importorskip("jsonschema")
     contract = impact_parameters_contract()
-    defaults = validate_inputs(contract, {})
-    assert defaults["source_path"] == ""
+    source = {"source_path": "swing.c3d"}
+    defaults = validate_inputs(contract, source)
+    assert defaults["source_path"] == "swing.c3d"
+    for missing in ({}, {"source_path": ""}):
+        with pytest.raises(InvalidToolInputsError, match="source_path"):
+            validate_inputs(contract, missing)
     assert defaults["impact_time_s"] is None
     assert defaults["handedness"] == "right"
     assert "heading_deg" not in contract.input_schema["properties"]
@@ -115,8 +119,9 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     assert defaults["ground_height_m"] == 0.0
     assert defaults["frame_id"] == UD_DEFAULT_FRAME_ID
     assert defaults["units"] == "mph"
-    assert defaults["include_d_plane"] is True
-    assert defaults["include_unavailable_reasons"] is True
+    # The card always carries both, so neither is a choice.
+    for fixed in ("include_d_plane", "include_unavailable_reasons"):
+        assert fixed not in defaults
 
     frame = TargetFrame(
         target_dir=tuple(defaults["target_dir"]),  # type: ignore[arg-type]
@@ -128,18 +133,18 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
     )
     assert frame.handedness == "right"
     for h in HANDEDNESS:
-        val = validate_inputs(contract, {"handedness": h})
+        val = validate_inputs(contract, {**source, "handedness": h})
         assert TargetFrame(handedness=str(val["handedness"])).handedness == h
     for u in UNITS:
-        assert validate_inputs(contract, {"units": u})["units"] == u
+        assert validate_inputs(contract, {**source, "units": u})["units"] == u
 
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"handedness": "ambidextrous"})
+        validate_inputs(contract, {**source, "handedness": "ambidextrous"})
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"units": "kph"})
+        validate_inputs(contract, {**source, "units": "kph"})
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"heading_deg": 15.0})
+        validate_inputs(contract, {**source, "heading_deg": 15.0})
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"impact_time_s": -0.5})
+        validate_inputs(contract, {**source, "impact_time_s": -0.5})
     with pytest.raises(InvalidToolInputsError):
-        validate_inputs(contract, {"unknown_param": 123})
+        validate_inputs(contract, {**source, "unknown_param": 123})
