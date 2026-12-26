@@ -1062,20 +1062,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
-### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
-
-- **State:** shipped
-- **Shipped:** 2026-12-11
-- **Owner:** unassigned
-- **Issue:** #15765
-- **Branch:** merged via #16385
-- **PR:** #16385, #16404, #16421, #16505, #16409
-- **Paths:** see #16385
-- **Started:** 2026-12-08
-- **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
-- **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
-- **Next step:** Shipped in PR #16385.
-
 ### DL-#16929 · Fix(Model-Generation): Far COM Is Not Stable on Degenerate Support (FC-020); Mark TestStaticStability Unit and Cast Mock Links for Mypy
 
 - **State:** shipped
