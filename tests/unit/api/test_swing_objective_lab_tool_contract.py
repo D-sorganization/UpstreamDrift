@@ -92,7 +92,7 @@ def test_objective_keys_match_the_optimizer() -> None:
         optimizer = swing_objectives._get_swing_objectives_module()
     except HTTPException as exc:
         pytest.skip(f"swing objective optimizer not installed: {exc.detail}")
-    assert contract_mod.OBJECTIVE_KEYS == tuple(optimizer.SWING_OBJECTIVES)
+    assert tuple(optimizer.SWING_OBJECTIVES) == contract_mod.OBJECTIVE_KEYS
 
 
 def test_every_select_hint_has_schema_options() -> None:
