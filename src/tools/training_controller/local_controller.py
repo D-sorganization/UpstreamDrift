@@ -17,7 +17,6 @@ from src.shared.python.training import (
     TrainingJob,
     TrainingStatus,
 )
-from src.shared.python.training.errors import TrainingError
 from src.shared.python.training.metrics import TrainingMetric
 from src.shared.python.training.runtime import InProcessDriver, RunnerRegistry
 
@@ -105,19 +104,7 @@ class LocalTrainingController(TrainingDashboardController):
         while (job_id := self._waiting.get()) is not None:
             if self._closed.is_set():
                 return
-            if self._scheduler.get(job_id).status is not TrainingStatus.QUEUED:
-                continue  # cancelled while it waited
-            try:
-                self._scheduler.start(job_id)
-            except TrainingError:
-                logger.exception("job %s could not be run", job_id.value)
-                continue
-            if self._closed.is_set():
-                self._cancel_if_active(job_id)
-            try:
-                self._scheduler.collect(job_id)
-            except TrainingError:
-                logger.exception("job %s could not be run", job_id.value)
+            self._scheduler.run_job(job_id, should_cancel=self._closed.is_set)
 
     def _cancel_if_active(self, job_id: JobId) -> None:
         """Tolerate completion or cancellation after taking the close snapshot."""

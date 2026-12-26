@@ -35,6 +35,10 @@ from src.tools.training_controller.local_controller import LocalTrainingControll
 pytestmark = pytest.mark.unit
 
 
+class _UncaughtRunnerError(Exception):
+    """Exception outside InProcessDriver._RUNNER_FAILURE_TYPES."""
+
+
 class _GatedRunner:
     """Reports one metric, then waits for its gate; the ``bad`` job raises."""
 
@@ -50,12 +54,16 @@ class _GatedRunner:
 
     def prepare(self, config: TrainingConfig) -> None:
         self.ran.append(config.entry_point)
+        if config.entry_point == "boom-prepare":
+            raise _UncaughtRunnerError("prepare exploded")
 
     def run(
         self, config: TrainingConfig, *, progress: ProgressSink, cancel: CancelToken
     ) -> RunResult:
         if config.entry_point == "bad":
             raise ValueError("no such dataset")
+        if config.entry_point == "boom":
+            raise _UncaughtRunnerError("unexpected runner crash")
         progress.emit_metric(
             TrainingMetric("loss", 0.5, step=1, timestamp=1.0, kind=MetricKind.LOSS)
         )
@@ -395,3 +403,63 @@ def test_the_default_dashboard_can_run_the_job_it_offers(
                     runners.resolve(config)
     finally:
         controller.close()
+
+
+def test_uncaught_runner_exception_fails_job_and_advances_queue(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+) -> None:
+    controller, runner = rig
+    runner.gate.set()
+    boom, after = _submit(controller, "boom"), _submit(controller, "after")
+    _until(lambda: _status(controller, after) is TrainingStatus.COMPLETED)
+    failed = controller.get_job(boom.job_id)
+    assert failed is not None
+    assert failed.status is TrainingStatus.FAILED
+    assert "_UncaughtRunnerError" in (failed.error_message or "")
+    assert "unexpected runner crash" in (failed.error_message or "")
+    assert runner.ran == ["boom", "after"]
+    assert "training-jobs" in {t.name for t in threading.enumerate()}
+
+
+def test_uncaught_prepare_exception_fails_job_and_advances_queue(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+) -> None:
+    controller, runner = rig
+    runner.gate.set()
+    boom, after = _submit(controller, "boom-prepare"), _submit(controller, "after")
+    _until(lambda: _status(controller, after) is TrainingStatus.COMPLETED)
+    failed = controller.get_job(boom.job_id)
+    assert failed is not None
+    assert failed.status is TrainingStatus.FAILED
+    assert "_UncaughtRunnerError" in (failed.error_message or "")
+    assert "prepare exploded" in (failed.error_message or "")
+    assert runner.ran == ["boom-prepare", "after"]
+    assert "training-jobs" in {t.name for t in threading.enumerate()}
+
+
+def test_unexpected_collect_exception_fails_job_and_advances_queue(
+    rig: tuple[LocalTrainingController, _GatedRunner],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller, runner = rig
+    runner.gate.set()
+    original_collect = Scheduler.collect
+    crashed_once = False
+
+    def failing_collect(scheduler, job_id, *, timeout=None):  # type: ignore[no-untyped-def]
+        nonlocal crashed_once
+        if not crashed_once:
+            crashed_once = True
+            raise _UncaughtRunnerError("collect boundary crash")
+        return original_collect(scheduler, job_id, timeout=timeout)
+
+    monkeypatch.setattr(Scheduler, "collect", failing_collect)
+    first, after = _submit(controller, "first"), _submit(controller, "after")
+    _until(lambda: _status(controller, after) is TrainingStatus.COMPLETED)
+    failed = controller.get_job(first.job_id)
+    assert failed is not None
+    assert failed.status is TrainingStatus.FAILED
+    assert "_UncaughtRunnerError" in (failed.error_message or "")
+    assert "collect boundary crash" in (failed.error_message or "")
+    assert runner.ran == ["first", "after"]
+    assert "training-jobs" in {t.name for t in threading.enumerate()}
