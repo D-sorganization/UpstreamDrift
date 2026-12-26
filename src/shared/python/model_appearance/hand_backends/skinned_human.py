@@ -254,7 +254,9 @@ def _palm_ids(asset: SkinnedHandAsset) -> NDArray[np.int64]:
 
 
 def _finger_chains(
-    settings: SkinnedHumanSettings, index_knuckle_rad: float = 0.0
+    settings: SkinnedHumanSettings,
+    side: HandSide,
+    index_knuckle_rad: float = 0.0,
 ) -> tuple[CurlChain, ...]:
     """Finger chains, knuckle first.
 
@@ -266,6 +268,7 @@ def _finger_chains(
     on its tip. Each following joint then carries on from where it was left.
     """
     pip_gain, dip_gain = settings.pip_per_mcp, settings.dip_per_pip
+    close_prox = set(settings.proximal_close_for(side))
     chains = []
     for finger in FINGERS:
         limits = settings.finger_limits_rad(finger)
@@ -291,7 +294,10 @@ def _finger_chains(
             ),
             CurlJoint(dist, *limits["dist"], limits["dist"][0]),
         )
-        chains.append(CurlChain(finger, joints, must_touch=(mid, dist)))
+        prefer = (prox,) if finger in close_prox else ()
+        chains.append(
+            CurlChain(finger, joints, must_touch=(mid, dist), prefer_close=prefer)
+        )
     return tuple(chains)
 
 
@@ -929,7 +935,7 @@ def _solve_right_hand(
         _aim_thumb(hand, _turned(targets, turn), posed, thumb_radius_m)
         _bend_wrist(hand, side)
         return _SolvedHand(hand, posed, targets, obstacle, skin, pad, points)
-    chains = _finger_chains(settings, crook.get("index_prox", 0.0))
+    chains = _finger_chains(settings, side, crook.get("index_prox", 0.0))
     # Of a pair, the fingers that hold the grip aim for the grip itself; the
     # other hand is only in their way. The rest may come to rest on it.
     held = settings.pair_grip_fingers if paired else ()
