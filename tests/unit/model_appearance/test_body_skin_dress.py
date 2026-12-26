@@ -526,8 +526,11 @@ def test_the_skin_neck_is_drawn_in_and_closed_by_a_plug_of_its_own() -> None:
             dataclasses.replace(cap, **change)
 
 
-def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]:
-    """Front collar lag (mm) relative to head frame and rim-to-skin gap (mm) at address."""
+def _posed_at_address(
+    settings: dress.DressSettings,
+) -> tuple[dress.Layer, np.ndarray, np.ndarray, np.ndarray, pose.Rigid]:
+    """Dress the skin with ``settings``, pose it at address forward flexion, and
+    return rest shirt, posed shirt, posed skin, collar-rim indices, head motion."""
     posing = pose.load_pose_settings()
     weights = pose.smooth_shoulder_weights(SKIN, FITTED, posing)
     layers = dress.dress_skin(SKIN, FITTED, weights, settings)
@@ -535,7 +538,6 @@ def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]
     rim_idx = _rim(shirt)
     collar_idx = rim_idx[shirt.vertices[rim_idx, 2] > FITTED.joints["shoulder_l"][2]]
     neck = FITTED.joints["neck"]
-    front = collar_idx[shirt.vertices[collar_idx, 0] > neck[0]]
     hip_mid = 0.5 * (FITTED.joints["hip_l"] + FITTED.joints["hip_r"])
     thorax_m = pose.Rigid.about(Rotation.from_euler("y", 0.45).as_matrix(), hip_mid)
     neck_posed = thorax_m.apply(neck)
@@ -552,11 +554,76 @@ def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]
     moves = pose.shoulder_transforms(motions, FITTED, posing)
     posed_shirt = pose.pose_skin(shirt.vertices, shirt.weights, SKIN.groups, moves)
     posed_skin = pose.pose_skin(bare.vertices, bare.weights, SKIN.groups, moves)
+    return shirt, posed_shirt, posed_skin, collar_idx, head_m
+
+
+def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]:
+    """Front collar lag (mm) relative to head frame and rim-to-skin gap (mm) at address."""
+    shirt, posed_shirt, posed_skin, collar_idx, head_m = _posed_at_address(settings)
+    neck = FITTED.joints["neck"]
+    front = collar_idx[shirt.vertices[collar_idx, 0] > neck[0]]
     lag = np.linalg.norm(
         head_m.apply(shirt.vertices[front]) - posed_shirt[front], axis=1
     )
     seam = cKDTree(posed_skin).query(posed_shirt[collar_idx])[0]
     return 1.0e3 * float(lag.max()), 1.0e3 * float(seam.max())
+
+
+#: Measurement window of the neck-lead probe (#15295): skin counts as the
+#: opening front within these bands of the frontmost rim vertex. They bound
+#: what is measured, not the acceptance.
+RIM_BAND_M = 0.01
+NECK_HALF_M = 0.05
+RIM_LOOKBACK_M = 0.06
+
+
+def _address_neck_lead_mm(settings: dress.DressSettings) -> tuple[float, float]:
+    """In the head frame at address: how far (mm) the neck skin leads the
+    collar opening's front, and the largest rim-to-skin gap (mm) all round."""
+    _, posed_shirt, posed_skin, collar_idx, head_m = _posed_at_address(settings)
+    rim = head_m.inverse().apply(posed_shirt[collar_idx])
+    skin = head_m.inverse().apply(posed_skin)
+    front = rim[np.argmax(rim[:, 0])]
+    near = (
+        (np.abs(skin[:, 2] - front[2]) < RIM_BAND_M)
+        & (np.abs(skin[:, 1]) < NECK_HALF_M)
+        & (skin[:, 0] > front[0] - RIM_LOOKBACK_M)
+    )
+    ahead = float(skin[near][:, 0].max() - front[0])
+    gap = float(cKDTree(skin).query(rim)[0].max())
+    return 1.0e3 * ahead, 1.0e3 * gap
+
+
+def _upright_collar_gap_mm() -> float:
+    """Largest collar rim-to-skin gap (mm) in the upright default pose."""
+    shirt, bare = LAYERS["shirt"], LAYERS["skin"]
+    rim_idx = _rim(shirt)
+    collar_idx = rim_idx[shirt.vertices[rim_idx, 2] > FITTED.joints["shoulder_l"][2]]
+    return 1.0e3 * float(
+        cKDTree(bare.vertices).query(shirt.vertices[collar_idx])[0].max()
+    )
+
+
+def test_at_address_the_skinned_neck_stays_inside_the_opening_front() -> None:
+    """#15295 acceptance: at address the neck front is no more than 5 mm ahead
+    of the opening, and the gap stays in the default-pose band all round."""
+    ahead_mm, gap_mm = _address_neck_lead_mm(SETTINGS)
+    assert ahead_mm <= LIMITS["neck_ahead_of_opening_mm"], (ahead_mm, gap_mm)
+    drift = gap_mm - _upright_collar_gap_mm()
+    assert abs(drift) <= LIMITS["address_gap_slack_mm"], (ahead_mm, gap_mm, drift)
+
+
+def test_the_collar_head_follow_keeps_the_neck_behind_the_opening() -> None:
+    """The head-follow blend is load-bearing on the skinned path: without it
+    the neck leads the opening front by at least the declared gain margin."""
+    blended, _ = _address_neck_lead_mm(SETTINGS)
+    unblended, _ = _address_neck_lead_mm(
+        dataclasses.replace(SETTINGS, collar_head_follow=0.0)
+    )
+    assert unblended >= blended + LIMITS["collar_follow_ahead_gain_mm"], (
+        blended,
+        unblended,
+    )
 
 
 def test_collar_follows_head_at_address_pose() -> None:

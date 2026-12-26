@@ -222,3 +222,102 @@ def test_mass_guardrail_rejects_drift(
         sgf.verify_analytic_only_mass_guardrail(
             baseline, dict(baseline, **change), settings
         )
+
+
+@pytest.mark.parametrize(
+    "missing_key", ["body_mass", "body_inertia", "body_ipos", "jnt_range"]
+)
+def test_mass_guardrail_rejects_missing_required_analytic_keys(
+    settings: sgf.ScapulaFollowSettings, missing_key: str
+) -> None:
+    """Omitting any required analytic physics array from baseline must fail closed."""
+    baseline = _mass_baseline()
+    baseline.pop(missing_key)
+    with pytest.raises(ValueError, match=missing_key):
+        sgf.verify_analytic_only_mass_guardrail(baseline, dict(baseline), settings)
+
+
+@pytest.mark.parametrize("opt_key", ["jnt_pos", "jnt_axis"])
+def test_mass_guardrail_rejects_asymmetric_optional_joint_keys(
+    settings: sgf.ScapulaFollowSettings, opt_key: str
+) -> None:
+    """Optional joint placement/axis arrays present on only one side cannot skip checks."""
+    sample = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    with pytest.raises(ValueError, match=opt_key):
+        sgf.verify_analytic_only_mass_guardrail(
+            _mass_baseline(), dict(_mass_baseline(), **{opt_key: sample}), settings
+        )
+    with pytest.raises(ValueError, match=opt_key):
+        sgf.verify_analytic_only_mass_guardrail(
+            dict(_mass_baseline(), **{opt_key: sample}), _mass_baseline(), settings
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_array",
+    [np.array([]), np.array([np.inf, 1.35, 1.35]), np.array([np.nan, 1.35, 1.35])],
+    ids=["empty", "inf", "nan"],
+)
+def test_mass_guardrail_rejects_empty_or_nonfinite_analytic_arrays(
+    settings: sgf.ScapulaFollowSettings, bad_array: np.ndarray
+) -> None:
+    """Empty or non-finite analytic arrays must never certify drift-free physics."""
+    baseline = dict(_mass_baseline(), body_mass=bad_array)
+    with pytest.raises(ValueError, match="body_mass"):
+        sgf.verify_analytic_only_mass_guardrail(
+            baseline, dict(baseline, body_mass=bad_array.copy()), settings
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("skin_contype", False), ("skin_conaffinity", False), ("nq", True)],
+)
+def test_mass_guardrail_rejects_bool_integer_flags(
+    settings: sgf.ScapulaFollowSettings, field: str, value: bool
+) -> None:
+    """Boolean values must not pass integer collision or DOF equality checks."""
+    baseline = _mass_baseline()
+    if field == "nq":
+        narrow = replace(settings, expected_nq=1)
+        with pytest.raises((TypeError, ValueError), match="nq"):
+            sgf.verify_analytic_only_mass_guardrail(
+                dict(baseline, nq=True), dict(baseline, nq=True), narrow
+            )
+        return
+    with pytest.raises((TypeError, ValueError), match=field):
+        sgf.verify_analytic_only_mass_guardrail(
+            baseline, dict(baseline, **{field: value}), settings
+        )
+
+
+@pytest.mark.parametrize("bad_val", [np.nan, np.inf])
+def test_evaluate_girdle_surface_rejects_nonfinite_inputs(bad_val: float) -> None:
+    """Non-finite posed vertices or displacements must raise, never bypass comparisons."""
+    rig = _closed_girdle_prism(0.85)
+    bind = rig["bind_vertices_m"]
+    posed = bind.copy()
+    posed[0, 0] = bad_val
+    args = (rig["faces"], rig["seam_pairs"], rig["girdle_vertex_ids"])
+    with pytest.raises(ValueError, match="finite"):
+        sgf.evaluate_girdle_surface_at_pose(
+            bind, posed, *args, np.array([0.01, 0.0, 0.0]), alpha=0.75
+        )
+    with pytest.raises(ValueError, match="finite"):
+        sgf.evaluate_girdle_surface_at_pose(
+            bind, bind.copy(), *args, np.array([bad_val, 0.0, 0.0]), alpha=0.75
+        )
+
+
+def test_audit_rejects_bool_range_and_axis(
+    settings: sgf.ScapulaFollowSettings,
+) -> None:
+    """Boolean jnt_range_m and boolean scapula_axis must be refused."""
+    rig = _closed_girdle_prism(0.85)
+    rig["jnt_range_m"] = (False, True)
+    with pytest.raises((TypeError, ValueError), match="jnt_range_m"):
+        sgf.audit_scapula_follow_sweep(rig, settings)
+    raw = settings.to_dict()
+    raw["scapula_axis"] = [True, False, False]
+    with pytest.raises((TypeError, ValueError), match="scapula_axis"):
+        sgf.ScapulaFollowSettings.from_dict(raw)
