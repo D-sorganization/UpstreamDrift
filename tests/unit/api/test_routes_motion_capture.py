@@ -317,14 +317,14 @@ def test_c3d_upload_pipeline_failure_is_reported_inline(
 ) -> None:
     """A failed hand-off keeps the recording and reports the error (#8865).
 
-    The stock orchestrator has no default skeleton for marker input, so the
-    solve fails; the upload must still register a playable recording and
-    surface the pipeline error rather than 4xx/5xx the whole request.
+    An unknown IK backend makes the real pipeline fail; the upload must still
+    register a playable recording and surface the pipeline error rather than
+    4xx/5xx the whole request.
     """
     with mm_c3d_file.open("rb") as fh:
         response = client.post(
             "/tools/motion-capture/upload-c3d",
-            params={"run_pipeline": "true"},
+            params={"run_pipeline": "true", "ik_backend": "unknown"},
             files={"file": ("swing.c3d", fh, "application/octet-stream")},
         )
     assert response.status_code == 200, response.text
@@ -333,7 +333,7 @@ def test_c3d_upload_pipeline_failure_is_reported_inline(
     pipeline = data["pipeline"]
     assert pipeline["success"] is False
     assert pipeline["result"] is None
-    assert isinstance(pipeline["error"], str) and pipeline["error"]
+    assert "unknown" in pipeline["error"]
 
 
 def test_source_list_matches_desktop_launcher_capabilities(

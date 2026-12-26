@@ -35,6 +35,7 @@ path:
 from __future__ import annotations
 
 import logging
+import math
 import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -293,6 +294,29 @@ def forward_kinematics(rig: SkeletonRig, q: list[float]) -> dict[str, _Vec3]:
             float(positions[row, 2]),
         )
         for name, row in name_to_row.items()
+    }
+
+
+def marker_fit_error(
+    markers: MarkerTrajectory, trajectory: JointTrajectory
+) -> dict[str, float]:
+    """Return how far the solved joints are from their markers, in marker units.
+
+    Raises:
+        ValueError: If the frames don't pair up or no marker matches a joint.
+    """
+    rig = trajectory.skeleton
+    gaps: list[float] = []
+    for frame, state in zip(markers.frames, trajectory.frames, strict=True):
+        positions = forward_kinematics(rig, state.q)
+        observed = {name: (m.x, m.y, m.z) for name, m in frame.markers.items()}
+        for joint, target in GeometricIKSolver._match_targets(observed, rig):
+            gaps.append(math.dist(positions[joint], target))
+    if not gaps:
+        raise ValueError("No marker matches a joint in the rig")
+    return {
+        "ik_marker_rmse": math.sqrt(sum(gap * gap for gap in gaps) / len(gaps)),
+        "ik_marker_max_error": max(gaps),
     }
 
 
