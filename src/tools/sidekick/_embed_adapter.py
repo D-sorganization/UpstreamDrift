@@ -66,6 +66,18 @@ class _SidekickEmbedAdapter:
 
         widget = AIAssistantPanel(parent)
         service = getattr(parent, "sidekick_action_service", None)
+        if service is None:
+            # The launcher only assigns the attribute onto its embedded host
+            # when it has one to assign to. Fall back to the top-level window,
+            # whose ``sidekick_action_service`` property builds the gated,
+            # audited service on demand; without this the chat opens unarmed.
+            window_getter = getattr(parent, "window", None)
+            if callable(window_getter):
+                try:
+                    window = window_getter()
+                except RuntimeError:  # wrapped C++ object already deleted
+                    window = None
+                service = getattr(window, "sidekick_action_service", None)
         if service is not None:
             setter = getattr(widget, "set_action_service", None)
             if callable(setter):

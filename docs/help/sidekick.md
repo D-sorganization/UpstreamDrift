@@ -27,10 +27,15 @@ It is the desktop counterpart to the browser AI Assistant page.
   settings dialog.
 - Optionally a codebase index, built by `IndexingController` for RAG
   retrieval.
-- Optionally a `sidekick_action_service`: if the launcher host exposes an
-  attribute of that name, the embed adapter passes it to a panel that has a
-  `set_action_service` hook. The current `AIAssistantPanel` has none, so
-  the adapter logs a warning and the chat opens without host actions.
+- Optionally a `sidekick_action_service`: the embed adapter reads that
+  attribute from the host it is given and, when the host does not carry it,
+  falls back to the top-level launcher window, whose
+  `sidekick_action_service` property builds the gated service on demand. The
+  adapter then calls `AIAssistantPanel.set_action_service`, which declares the
+  service's registered actions to the provider as `sidekick-action-*` tools,
+  adds the derived action catalogue to the system prompt, and offers
+  `invoke_sidekick_action`, which runs an action through the service on the GUI
+  thread. The panel does not yet execute tool calls returned by the model.
 
 ## Outputs
 
@@ -65,7 +70,7 @@ conversation state cheaply and holds no scarce GPU resource.
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): *Core Theses Registry*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): _Core Theses Registry_.
 
 ## Limitations
 
@@ -82,8 +87,15 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
 - It needs a configured provider and, for hosted models, network access
   and valid credentials. Without them the panel opens but cannot reply.
 - Maturity is **beta**.
-- The assistant cannot drive host actions yet: no chat surface calls the
-  launcher's `sidekick_action_service` (#17305).
+- The chat panel advertises and dispatches launcher actions (#17305), but the
+  streamed reply is not yet an agent loop: `StreamWorker` sends the tool
+  catalogue and renders text, and does not itself turn a provider tool call
+  into an `invoke_sidekick_action()` round trip. That execution loop is the
+  remaining piece and is tracked separately from #17305.
+- The advertised catalogue currently holds only `host.*` actions in the shipped
+  launcher: `UpstreamDriftLauncher` never constructs an `EmbeddedHostWidget`,
+  so `_ensure_sidekick_action_service()` passes `embedded_host=None` and the
+  `subtab.*` namespace is not registered.
 - That service is default-deny. It allows tab navigation, opening tiles
   and read-only queries; simulation configure and run also need
   `_confirmed=True`, and report "not implemented" when the launcher has no
