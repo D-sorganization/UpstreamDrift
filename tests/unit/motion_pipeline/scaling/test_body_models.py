@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from typing import Literal
 
 import numpy as np
 import pytest
@@ -34,7 +35,7 @@ def _swing(
     q2s: tuple[float, float] = (-0.8, 0.8),
     sc: float = 1.0,
     n: int = 60,
-    units: str = "meters",
+    units: Literal["meters", "millimeters", "pixels"] = "meters",
     up: c.UpAxis = "+Z",
     drop: tuple[str, ...] = (),
     extra: tuple[str, ...] = (),
