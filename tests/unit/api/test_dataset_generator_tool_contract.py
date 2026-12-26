@@ -54,7 +54,9 @@ def test_dataset_generator_contract_schema_no_router_no_path_qt_free() -> None:
 
 def test_defaults_and_every_export_format_round_trip() -> None:
     contract = contract_mod.dataset_generator_contract()
-    assert tuple(contract.input_schema["properties"]["export_format"]["enum"]) == _FORMATS
+    assert (
+        tuple(contract.input_schema["properties"]["export_format"]["enum"]) == _FORMATS
+    )
 
     filled_default = validate_inputs(contract, {})
     req_default = DatasetGenerationRequest.model_validate(filled_default)
