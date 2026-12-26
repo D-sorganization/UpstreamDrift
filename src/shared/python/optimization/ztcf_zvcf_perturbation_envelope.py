@@ -75,10 +75,15 @@ class DeliveryTargetDeg:
 class PerturbationEnvelopeConfig:
     """Trust-region schedule and delivery tolerances for one evaluation."""
 
-    eta_accept: float = 0.15
+    # Defaults mirror TrustRegionConfig in show_c3_trust_region_step.py so the
+    # two gates cannot disagree on rho thresholds or radius schedule (#17458).
+    eta_accept: float = 0.25
     eta_expand: float = 0.75
-    min_radius_nm: float = 1e-3
-    max_radius_nm: float = 100.0
+    shrink_factor: float = 0.25
+    expand_factor: float = 2.0
+    boundary_ratio: float = 0.90
+    min_radius_nm: float = 1e-4
+    max_radius_nm: float = 50.0
     n_probes: int = 16
     speed_atol_mps: float = 0.5
     face_atol_deg: float = 0.5
@@ -127,6 +132,7 @@ class PerturbationEnvelopeReportV1:
     step_accepted: bool
     next_trust_radius_nm: float
     delivery_targets_met: bool
+    input_fingerprint_sha256: str
     receipt_sha256: str
 
 
@@ -171,20 +177,48 @@ def _seed_value(value: object) -> int:
     return seed
 
 
+#: Canonical #14559 delivery ceilings; a config may narrow but never widen.
+_TOLERANCE_CEILINGS = {
+    "face_atol_deg": 0.5,
+    "path_atol_deg": 1.5,
+    "aoa_atol_deg": 1.0,
+    "speed_atol_mps": 0.5,
+}
+
+
 def _validated_config(cfg: PerturbationEnvelopeConfig) -> PerturbationEnvelopeConfig:
     """Return ``cfg`` once its ordering, positivity and types hold."""
-    names = ("eta_accept", "eta_expand", "min_radius_nm", "max_radius_nm")
-    accept, expand, low, high = (_raw_scalar(getattr(cfg, n), n) for n in names)
-    atol = _raw_scalar(cfg.speed_atol_mps, "speed_atol_mps")
+    names = (
+        "eta_accept",
+        "eta_expand",
+        "shrink_factor",
+        "expand_factor",
+        "boundary_ratio",
+        "min_radius_nm",
+        "max_radius_nm",
+    )
+    accept, expand, shrink, grown, boundary, low, high = (
+        _raw_scalar(getattr(cfg, n), n) for n in names
+    )
     _check(0.0 < accept < expand < 1.0, _HYG, "need 0 < eta_accept < eta_expand < 1")
+    _check(
+        0.0 < shrink < 1.0 < grown,
+        _HYG,
+        "need 0 < shrink_factor < 1 < expand_factor",
+    )
+    _check(0.0 < boundary <= 1.0, _HYG, "need 0 < boundary_ratio <= 1", boundary)
     _check(0.0 < low <= high, _HYG, "need 0 < min_radius_nm <= max_radius_nm")
-    _check(0.0 < atol <= 0.5, _HYG, "need 0 < speed_atol_mps <= 0.5", atol)
     probes = cfg.n_probes
     ok = isinstance(probes, (int, np.integer)) and not isinstance(probes, bool)
     _check(ok and int(probes) >= 1, _HYG, "n_probes must be an int >= 1", probes)
-    for name in ("face", "path", "aoa"):
-        field = f"{name}_atol_deg"
-        _check(_raw_scalar(getattr(cfg, field), field) >= 0.0, _HYG, f"{field} >= 0")
+    for field, ceiling in _TOLERANCE_CEILINGS.items():
+        value = _raw_scalar(getattr(cfg, field), field)
+        _check(
+            0.0 < value <= ceiling,
+            _HYG,
+            f"{field} must be in (0, {ceiling}] (non-widening ceiling)",
+            value,
+        )
     return cfg
 
 
@@ -227,15 +261,82 @@ def _digest(report: PerturbationEnvelopeReportV1) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _decide(rho: float, cfg: PerturbationEnvelopeConfig, radius: float) -> tuple:
-    """Classify the step by ``rho``; return ``(decision, next_radius_nm)``."""
-    if rho >= cfg.eta_expand:
-        decision, grown = "ACCEPT_EXPAND", radius * 2.0
+def _decide(
+    rho: float, cfg: PerturbationEnvelopeConfig, radius: float, step_l2: float
+) -> tuple:
+    """Classify by ``rho`` exactly as the SHOW-C3 step gate does.
+
+    Expand only when ``rho > eta_expand`` and the step sits at the ball
+    boundary (``step_l2 >= boundary_ratio * radius``); accept at
+    ``rho >= eta_accept``; otherwise reject and shrink by ``shrink_factor``.
+    """
+    if rho > cfg.eta_expand and step_l2 >= cfg.boundary_ratio * radius:
+        decision, grown = "ACCEPT_EXPAND", radius * cfg.expand_factor
     elif rho >= cfg.eta_accept:
         decision, grown = "ACCEPT_KEEP", radius
     else:
-        decision, grown = "REJECT_SHRINK", radius / 2.0
+        decision, grown = "REJECT_SHRINK", radius * cfg.shrink_factor
     return decision, float(min(max(grown, cfg.min_radius_nm), cfg.max_radius_nm))
+
+
+def _canon_floats(value: object) -> object:
+    """Map ``-0.0`` to ``+0.0`` recursively for a canonical digest payload."""
+    if isinstance(value, float):
+        return value + 0.0
+    if isinstance(value, np.ndarray):
+        return [float(v) + 0.0 for v in value.ravel(order="C")]
+    if isinstance(value, list):
+        return [_canon_floats(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _canon_floats(v) for k, v in value.items()}
+    return value
+
+
+def _input_fingerprint(
+    *,
+    ztcf_id: str,
+    zvcf_id: str,
+    frame_id: str,
+    units: str,
+    seed: int,
+    a_ztcf: NDArray[np.float64],
+    a_zvcf: NDArray[np.float64],
+    a_full: NDArray[np.float64],
+    hb: NDArray[np.float64],
+    delta_tau: NDArray[np.float64],
+    matched: tuple,
+    candidate: tuple,
+    target: tuple,
+    radius: float,
+    actual: float,
+    predicted: float,
+    cfg: PerturbationEnvelopeConfig,
+) -> str:
+    """SHA-256 over the validated inputs and config (not just the verdict)."""
+    payload = _canon_floats(
+        {
+            "schema": SCHEMA,
+            "ztcf_id": ztcf_id,
+            "zvcf_id": zvcf_id,
+            "frame_id": frame_id,
+            "units": units,
+            "seed": seed,
+            "a_ztcf_rad_s2": a_ztcf,
+            "a_zvcf_base_rad_s2": a_zvcf,
+            "a_full_base_rad_s2": a_full,
+            "control_operator_hb": list(hb),
+            "delta_tau_nm": delta_tau,
+            "matched_delivery": list(matched),
+            "candidate_delivery": list(candidate),
+            "target_delivery": list(target),
+            "trust_radius_nm": radius,
+            "actual_reduction": actual,
+            "predicted_reduction": predicted,
+            "config": asdict(cfg),
+        }
+    )
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def evaluate_perturbation_envelope(
@@ -271,7 +372,12 @@ def evaluate_perturbation_envelope(
     scale = max(1.0, float(np.max(np.abs(a_full))))
     _check(closure_err <= ZERO_TOL * scale, _ZVC, "closure breach", closure_err)
     step_l2 = float(np.linalg.norm(delta_tau))
-    _check(step_l2 <= radius + ZERO_TOL, _TRV, "step leaves the ball", step_l2)
+    _check(
+        step_l2 <= radius + ZERO_TOL * max(1.0, radius),
+        _TRV,
+        "step leaves the ball",
+        step_l2,
+    )
 
     delta_a = np.asarray(hb @ delta_tau, dtype=np.float64)
     delta_a.setflags(write=False)
@@ -280,7 +386,7 @@ def evaluate_perturbation_envelope(
     probes = _ball_probes(nu, radius, int(cfg.n_probes), seed)
     probe_max = float(np.max(np.linalg.norm(probes @ hb.T, axis=1)))
     rho = actual / predicted
-    decision, next_radius = _decide(rho, cfg, radius)
+    decision, next_radius = _decide(rho, cfg, radius, step_l2)
 
     m_face, m_path, m_aoa, m_speed = _scalars(inp.matched_delivery, "matched")
     c_face, c_path, c_aoa, c_speed = _scalars(inp.candidate_delivery, "cand")
@@ -290,6 +396,26 @@ def evaluate_perturbation_envelope(
         and abs(c_path - t_path) <= cfg.path_atol_deg
         and abs(c_aoa - t_aoa) <= cfg.aoa_atol_deg
         and abs(c_speed - m_speed) <= cfg.speed_atol_mps
+    )
+
+    fingerprint = _input_fingerprint(
+        ztcf_id=inp.ztcf_id,
+        zvcf_id=inp.zvcf_id,
+        frame_id=inp.frame_id,
+        units=inp.units,
+        seed=seed,
+        a_ztcf=a_ztcf,
+        a_zvcf=a_zvcf,
+        a_full=a_full,
+        hb=hb,
+        delta_tau=delta_tau,
+        matched=(m_face, m_path, m_aoa, m_speed),
+        candidate=(c_face, c_path, c_aoa, c_speed),
+        target=(t_face, t_path, t_aoa),
+        radius=radius,
+        actual=actual,
+        predicted=predicted,
+        cfg=cfg,
     )
 
     # Field order mirrors PerturbationEnvelopeReportV1; the digest is added below.
@@ -309,6 +435,7 @@ def evaluate_perturbation_envelope(
         decision != "REJECT_SHRINK",
         next_radius,
         bool(met),
+        fingerprint,
         "",
     )
     report = replace(draft, receipt_sha256=_digest(draft))
