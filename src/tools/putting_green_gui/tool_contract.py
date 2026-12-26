@@ -8,7 +8,7 @@ the shared physics core.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,16 +20,15 @@ from src.shared.python.putting_dynamics.types import (
     TYPICAL_LOFT_DEG,
 )
 from src.shared.python.tool_contract import (
-    FieldHint,
-    GroupHint,
-    ResultHint,
+    ControlKind,
+    ResultViewer,
     ToolContract,
-    UiHints,
+    build_result_hints,
+    build_ui_hints,
 )
 
 TOOL_ID = "putting_green"
 TOOL_TITLE = "Putting Green Simulator"
-ControlKind = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
 
 
 class PuttingGreenToolInputs(BaseModel):
@@ -105,25 +104,10 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("random_seed", "number", "shot", None, "Deterministic PRNG seed."),
 )
 
-_RESULTS: tuple[ResultHint, ...] = (
-    ResultHint(
-        kind="trajectory_3d",
-        media_type="application/json",
-        viewer="kinematics_3d",
-        title="3-D Ball Trajectory",
-    ),
-    ResultHint(
-        kind="aim_solution",
-        media_type="application/json",
-        viewer="report_preview",
-        title="Aim and Pace Solution",
-    ),
-    ResultHint(
-        kind="putt_record",
-        media_type="application/json",
-        viewer="download",
-        title="Simulation Record",
-    ),
+_RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
+    ("trajectory_3d", "application/json", "kinematics_3d", "3-D Ball Trajectory"),
+    ("aim_solution", "application/json", "report_preview", "Aim and Pace Solution"),
+    ("putt_record", "application/json", "download", "Simulation Record"),
 )
 
 
@@ -147,24 +131,6 @@ def _input_schema() -> dict[str, Any]:
     return schema
 
 
-def _ui_hints() -> UiHints:
-    """Build ordered UI hints for the Putting Green input groups and fields."""
-    fields = {
-        name: FieldHint(
-            control=ctrl,
-            group=grp,
-            order=sum(1 for _, _, g, _, _ in _FIELDS[:idx] if g == grp),
-            unit=unit,
-            help=help_text,
-        )
-        for idx, (name, ctrl, grp, unit, help_text) in enumerate(_FIELDS)
-    }
-    return UiHints(
-        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
-        fields=fields,
-    )
-
-
 def putting_green_contract() -> ToolContract:
     """Return the versioned headless contract for the ``putting_green`` tile."""
     return ToolContract(
@@ -172,8 +138,8 @@ def putting_green_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
-        results=_RESULTS,
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
