@@ -38,14 +38,18 @@ def test_the_panel_lists_the_loaded_engines_joints() -> None:
 def test_a_command_reaches_the_loaded_engine_and_keeps_the_others() -> None:
     engine = MockPhysicsEngine(num_joints=3)
     engine.set_control(np.array([0.5, 0.0, 0.25]))
-    command = ActuatorCommandRequest(actuator_index=1, value=1.5)
+    command = ActuatorCommandRequest(
+        actuator_index=1, value=1.5, control_type="constant", parameters={}
+    )
     reply = asyncio.run(send_actuator_command(command, _manager(engine), None))
     assert reply.status == "ok"
     np.testing.assert_allclose(engine.get_applied_control(), [0.5, 1.5, 0.25])
 
 
 def test_a_command_without_an_engine_is_not_reported_as_applied() -> None:
-    command = ActuatorCommandRequest(actuator_index=1, value=1.5)
+    command = ActuatorCommandRequest(
+        actuator_index=1, value=1.5, control_type="constant", parameters={}
+    )
     with pytest.raises(HTTPException) as exc:
         asyncio.run(send_actuator_command(command, _manager(None), None))
     assert exc.value.status_code == 400
