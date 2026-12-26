@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
+from src.shared.python.motion_pipeline.contracts import (
+    Axis,
+    JointDef,
+    JointStateFrame,
+    JointTrajectory,
+    SkeletonRig,
+)
 from src.shared.python.motion_pipeline.matching.base import MotionMatchingResult
 from src.shared.python.motion_pipeline.matching.torque_mujoco import (
     MuJoCoTorqueMatchingSolver,
@@ -24,8 +33,11 @@ def test_mujoco_torque_solver_match_returns_result_with_invariants() -> None:
     result = s.match(ref, rig)
     assert isinstance(result, MotionMatchingResult)
     assert result.metadata.get("backend") == "mujoco_torque"
-    assert result.residual_report is not None
-    assert result.residual_report["num_frames"] == ref.num_frames
+    if result.metadata["simulation_ran"]:
+        assert result.residual_report is not None
+        assert result.residual_report["num_frames"] == ref.num_frames
+    else:
+        assert result.residual_report is None
 
 
 def test_mujoco_torque_success_reflects_real_execution() -> None:
@@ -96,8 +108,7 @@ def test_mujoco_torque_refuses_dimension_mismatch(
 
 def test_mujoco_torque_metrics_are_finite_not_hardcoded() -> None:
     """fit_metrics must be computed from real residuals and be finite (#7047)."""
-    import math
-
+    pytest.importorskip("mujoco")
     s = MuJoCoTorqueMatchingSolver()
     ref = make_pendulum_reference_trajectory(num_frames=20)
     rig = make_simple_rig(num_joints=1)
@@ -131,3 +142,220 @@ def test_mujoco_torque_phantom_pendulum_tracking_with_mujoco() -> None:
     result = s.match(ref, rig)
     assert result.fit_metrics is not None
     assert result.fit_metrics.get("rmse", 1.0) < 1.0
+
+
+@pytest.mark.unit
+def test_mujoco_torque_detects_large_error_on_inconsistent_derivatives() -> None:
+    """Red-first regression for #17484: fitted trajectory differs from reference."""
+    pytest.importorskip("mujoco")
+    import numpy as np
+
+    rig = make_simple_rig(num_joints=1)
+    t = np.arange(30, dtype=float) / 100.0
+    q_vals = 1.5 * np.sin(2.0 * np.pi * t)
+    frames = [
+        JointStateFrame(
+            timestamp=float(ts),
+            q=[float(q_vals[i])],
+            qdot=[0.0],
+            qddot=[0.1],
+            frame_index=i,
+        )
+        for i, ts in enumerate(t)
+    ]
+    ref = JointTrajectory(id="inconsistent_derivs", skeleton=rig, frames=frames)
+    solver = MuJoCoTorqueMatchingSolver()
+    result = solver.match(ref, rig)
+
+    assert result.fit_metrics is not None and result.residual_report is not None
+    assert result.fit_metrics["rmse"] > 0.3
+    assert result.fit_metrics["max_error"] > 0.5
+    assert math.isfinite(result.fit_metrics["max_feedback_torque"])
+    assert result.fit_metrics["max_feedback_torque"] > 0.0
+    assert (
+        result.tracked_trajectory is not None and result.tracked_trajectory is not ref
+    )
+    assert result.fit_metrics["rmse"] == pytest.approx(
+        solver._compute_rmse(ref, result.tracked_trajectory)
+    )
+    assert result.fit_metrics["max_error"] == pytest.approx(
+        result.residual_report["max_residual"]
+    )
+    assert result.success is False
+    assert "rmse" in (result.message or "").lower()
+
+
+@pytest.mark.unit
+def test_mujoco_torque_detects_diverged_rollout_when_torques_wrong(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wrong torques must produce a diverged rollout with large error (#17484)."""
+    pytest.importorskip("mujoco")
+    import numpy as np
+
+    def _corrupted_callback(model: object | None, data: object | None):
+        return lambda q_row, v_row, a_row: np.full_like(q_row, -5.0, dtype=np.float64)
+
+    monkeypatch.setattr(
+        MuJoCoTorqueMatchingSolver,
+        "_per_frame_callback",
+        staticmethod(_corrupted_callback),
+    )
+    result = MuJoCoTorqueMatchingSolver().match(
+        make_pendulum_reference_trajectory(num_frames=30), make_simple_rig(num_joints=1)
+    )
+    assert result.tracked_trajectory is not None and result.fit_metrics is not None
+    assert result.fit_metrics["rmse"] > 0.5 and result.fit_metrics["max_error"] > 1.0
+    assert result.success is False
+
+
+@pytest.mark.unit
+def test_mujoco_torque_metrics_compare_reference_against_simulated_trajectory() -> None:
+    """Healthy solve compares reference against simulated trajectory (#17484)."""
+    pytest.importorskip("mujoco")
+    solver = MuJoCoTorqueMatchingSolver()
+    ref = make_pendulum_reference_trajectory(num_frames=30)
+    result = solver.match(ref, make_simple_rig(num_joints=1))
+
+    assert result.success is True
+    assert (
+        result.tracked_trajectory is not None and result.tracked_trajectory is not ref
+    )
+    assert result.fit_metrics is not None and result.residual_report is not None
+    assert 0.0 < result.fit_metrics["rmse"] < 0.05
+    assert result.fit_metrics["max_error"] > 0.0
+    assert result.fit_metrics["rmse"] == pytest.approx(
+        solver._compute_rmse(ref, result.tracked_trajectory)
+    )
+    assert result.fit_metrics["max_error"] == pytest.approx(
+        result.residual_report["max_residual"]
+    )
+    assert solver._validate_result(ref, result) is True
+
+
+@pytest.mark.unit
+def test_mujoco_torque_unavailable_does_not_report_zero_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a rollout there is no tracking error to report (#17484)."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "mujoco", None)
+    result = MuJoCoTorqueMatchingSolver().match(
+        make_pendulum_reference_trajectory(num_frames=15), make_simple_rig(num_joints=1)
+    )
+    assert result.success is False and result.tracked_trajectory is None
+    assert result.residual_report is None
+    assert result.fit_metrics is not None
+    assert "rmse" not in result.fit_metrics and "max_error" not in result.fit_metrics
+
+
+def _arm_rig() -> SkeletonRig:
+    """Spine, shoulder, elbow and wrist: nine hinges in one chain."""
+    chain: dict[str, tuple[list[float], list[Axis]]] = {
+        "spine": ([0.0, 0.0, 1.0], ["X", "Y", "Z"]),
+        "shoulder": ([0.0, 0.2, 0.5], ["X", "Y", "Z"]),
+        "elbow": ([0.0, 0.3, 0.0], ["X"]),
+        "wrist": ([0.0, 0.25, -0.1], ["X", "Z"]),
+    }
+    names = list(chain)
+    return SkeletonRig(
+        id="arm",
+        root_joint="spine",
+        joints={
+            name: JointDef(
+                name=name,
+                parent=names[i - 1] if i else None,
+                children=names[i + 1 : i + 2],
+                tpose_offset=chain[name][0],
+                axes=chain[name][1],
+            )
+            for i, name in enumerate(names)
+        },
+    )
+
+
+def _sine_reference(rig: SkeletonRig, frames: int, amplitude: float) -> JointTrajectory:
+    return JointTrajectory(
+        id="sine",
+        skeleton=rig,
+        frames=[
+            JointStateFrame(
+                timestamp=i / 100.0,
+                q=[
+                    amplitude * math.sin(2.0 * math.pi * i / 100.0 + dof)
+                    for dof in range(rig.num_dofs)
+                ],
+                frame_index=i,
+            )
+            for i in range(frames)
+        ],
+    )
+
+
+@pytest.mark.unit
+def test_mujoco_torque_tracks_a_one_second_multi_joint_motion() -> None:
+    """An ordinary swing-length motion must not fail through open-loop drift."""
+    pytest.importorskip("mujoco")
+    rig = _arm_rig()
+    result = MuJoCoTorqueMatchingSolver().match(_sine_reference(rig, 101, 0.5), rig)
+    assert result.success is True, result.message
+    assert result.fit_metrics is not None
+    assert 0.0 < result.fit_metrics["rmse"] < 0.05
+    feedback = result.fit_metrics["max_feedback_torque"]
+    assert 0.0 < feedback < 0.5 * result.fit_metrics["max_torque"]
+
+
+@pytest.mark.unit
+def test_mujoco_torque_refuses_a_rollout_that_mujoco_reset() -> None:
+    """MuJoCo resets a bad state to the rest pose; that is not a tracked motion."""
+    pytest.importorskip("mujoco")
+    rig = make_simple_rig(num_joints=1)
+    result = MuJoCoTorqueMatchingSolver().match(_sine_reference(rig, 30, 1e12), rig)
+    assert result.success is False
+    assert result.tracked_trajectory is None
+    assert "reset" in (result.message or "")
+    assert result.fit_metrics is not None and "rmse" not in result.fit_metrics
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("kwargs", "exc_type"),
+    [
+        ({"max_rmse": True}, TypeError),
+        ({"max_rmse": "0.5"}, TypeError),
+        ({"max_rmse": float("nan")}, ValueError),
+        ({"max_rmse": float("inf")}, ValueError),
+        ({"max_rmse": 0.0}, ValueError),
+        ({"max_rmse": -0.25}, ValueError),
+        ({"max_substep_s": False}, TypeError),
+        ({"max_substep_s": "0.001"}, TypeError),
+        ({"max_substep_s": float("nan")}, ValueError),
+        ({"max_substep_s": float("inf")}, ValueError),
+        ({"max_substep_s": 0.0}, ValueError),
+        ({"max_substep_s": -0.001}, ValueError),
+        ({"cost_weights": "invalid"}, TypeError),
+    ],
+)
+def test_mujoco_torque_dbc_rejects_invalid_constructor_params(
+    kwargs: dict[str, object], exc_type: type[Exception]
+) -> None:
+    """DbC preconditions reject bool, NaN, Inf, out-of-range, and wrong types."""
+    with pytest.raises(exc_type):
+        MuJoCoTorqueMatchingSolver(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_mujoco_torque_dbc_rejects_wrong_match_argument_types() -> None:
+    """match() validates argument types fail-closed."""
+    solver = MuJoCoTorqueMatchingSolver()
+    ref = make_pendulum_reference_trajectory(num_frames=10)
+    rig = make_simple_rig(num_joints=1)
+    with pytest.raises(ValueError, match="must be provided"):
+        solver.match(None, rig)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="reference"):
+        solver.match("not-a-trajectory", rig)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="rig"):
+        solver.match(ref, "not-a-rig")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="request"):
+        solver.match(ref, rig, request="not-a-request")  # type: ignore[arg-type]
