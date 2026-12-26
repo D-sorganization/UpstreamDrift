@@ -3793,6 +3793,7 @@
     "tests/unit/tools/starting_pose_matcher/test_clear_overrides_state.py": 0.54,
     "tests/unit/tools/starting_pose_matcher/test_core_math_and_loaders.py": 4.78,
     "tests/unit/tools/starting_pose_matcher/test_core_xlsx_adapters.py": 1.12,
+    "tests/unit/tools/starting_pose_matcher/test_data_sources_loading.py": 1.5,
     "tests/unit/tools/starting_pose_matcher/test_data_sources_panel.py": 1.09,
     "tests/unit/tools/starting_pose_matcher/test_engine_combo.py": 0.32,
     "tests/unit/tools/starting_pose_matcher/test_joint_slider_panel.py": 0.83,
