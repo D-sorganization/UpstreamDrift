@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import MocapSinkAdapter, SinkWriteResult, UnsupportedSinkFormatError
+from .mvnx_sink import MVNXSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .trc_sink import TRCSinkAdapter
 
@@ -70,5 +71,6 @@ def write_any(
     return sink.write_checked(payload, dst, allow_lossy=allow_lossy)
 
 
+register_sink(MVNXSinkAdapter)
 register_sink(QTMTSVSinkAdapter)
 register_sink(TRCSinkAdapter)

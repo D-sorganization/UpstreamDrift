@@ -1,0 +1,149 @@
+"""Xsens MVNX XML (``.mvnx``) marker-trajectory sink adapter (#17412)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any, ClassVar
+from xml.sax.saxutils import quoteattr
+
+from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
+
+from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
+from .qtm_tsv_sink import _extract_marker_trajectory
+from .trc_sink import _infer_fps
+
+
+def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
+    """Validate frame completeness and return ordered unique segment labels."""
+    frames = traj.frames
+    if not frames:
+        raise ValueError("Cannot write an empty MarkerTrajectory to MVNX")
+
+    first_markers = frames[0].markers
+    labels: list[str] = []
+    seen: set[str] = set()
+    for name in first_markers:
+        if not name or not name.strip():
+            raise ValueError(
+                f"MVNX segment label {name!r} must be non-empty and non-whitespace"
+            )
+        if name in seen:
+            raise ValueError(f"Duplicate MVNX segment label {name!r}")
+        seen.add(name)
+        labels.append(name)
+
+    if not labels:
+        raise ValueError("MarkerTrajectory contains no segments to write to MVNX")
+
+    expected = tuple(labels)
+    expected_set = set(expected)
+    for frame_pos, frame in enumerate(frames):
+        markers = frame.markers
+        if set(markers) != expected_set:
+            raise ValueError(
+                f"MVNX frame {frame_pos} segment mismatch: "
+                f"expected {expected}, got {tuple(markers)}"
+            )
+        for name in expected:
+            marker = markers[name]
+            if marker.occluded:
+                raise ValueError(
+                    f"MVNX cannot encode occluded segment {name!r} at frame {frame_pos}"
+                )
+            for axis, val in (("x", marker.x), ("y", marker.y), ("z", marker.z)):
+                if not math.isfinite(val):
+                    raise ValueError(
+                        f"MVNX segment {name!r} coordinate {axis} is non-finite "
+                        f"at frame {frame_pos}"
+                    )
+    return expected
+
+
+def _validate_timestamps(traj: MarkerTrajectory) -> None:
+    """Ensure every frame timestamp is finite, non-negative, and monotonic."""
+    prev_ts: float | None = None
+    for pos, frame in enumerate(traj.frames):
+        ts = float(frame.timestamp)
+        if not math.isfinite(ts):
+            raise ValueError(f"MVNX frame {pos} has non-finite timestamp {ts!r}")
+        if ts < 0.0:
+            raise ValueError(f"MVNX frame {pos} has negative timestamp {ts!r}")
+        if prev_ts is not None and ts < prev_ts:
+            raise ValueError(
+                f"MVNX timestamps must be monotonic: frame {pos} has {ts!r} < {prev_ts!r}"
+            )
+        prev_ts = ts
+
+
+def _format_mvnx_xml(
+    traj: MarkerTrajectory,
+    labels: tuple[str, ...],
+    fps: float,
+) -> str:
+    """Serialize *traj* as MVNX v4 XML with exact binary64 meter coordinates."""
+    subject_label = traj.id or "subject"
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<mvnx version="4">',
+        (
+            f"  <subject label={quoteattr(subject_label)} "
+            f"frameRate={quoteattr(repr(float(fps)))} "
+            f'segmentCount="{len(labels)}">'
+        ),
+        "    <segments>",
+    ]
+    for seg_id, label in enumerate(labels, start=1):
+        lines.append(f'      <segment id="{seg_id}" label={quoteattr(label)}/>')
+    lines.extend(["    </segments>", "    <frames>"])
+
+    for pos, frame in enumerate(traj.frames):
+        ts = float(frame.timestamp)
+        markers = frame.markers
+        coords: list[str] = []
+        for name in labels:
+            marker = markers[name]
+            coords.extend(
+                [repr(float(marker.x)), repr(float(marker.y)), repr(float(marker.z))]
+            )
+        frame_idx = frame.frame_index if frame.frame_index is not None else pos
+        ms_attr = quoteattr(repr(ts * 1000.0))
+        lines.append(
+            f'      <frame index="{frame_idx}" type="normal" ms={ms_attr}>'
+            f"<position>{' '.join(coords)}</position></frame>"
+        )
+
+    lines.extend(["    </frames>", "  </subject>", "</mvnx>"])
+    return "\n".join(lines) + "\n"
+
+
+class MVNXSinkAdapter(MocapSinkAdapter):
+    """Write a ``MarkerTrajectory`` (or 6DOF projection) as Xsens ``.mvnx`` XML."""
+
+    format_name: ClassVar[str] = "mvnx"
+    file_extensions: ClassVar[tuple[str, ...]] = (".mvnx",)
+
+    def write(
+        self,
+        payload: Any,
+        dst: Path,
+        *,
+        allow_lossy: bool = False,
+    ) -> SinkWriteResult:
+        """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
+        traj, dropped = _extract_marker_trajectory(payload)
+        if dropped and not allow_lossy:
+            raise LossyConversionError(
+                f"Writing to MVNX drops fields {tuple(dropped)}; "
+                "pass allow_lossy=True to opt in"
+            )
+        labels = _collect_segment_labels(traj)
+        _validate_timestamps(traj)
+        fps = _infer_fps(traj)
+        content = _format_mvnx_xml(traj, labels, fps)
+        return self._write_text_result(
+            dst,
+            content,
+            frame_count=len(traj.frames),
+            dropped_fields=tuple(dropped),
+        )

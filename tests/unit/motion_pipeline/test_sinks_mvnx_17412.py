@@ -31,20 +31,7 @@ def _sample_trajectory(
     with_residual: bool = False,
     labels: tuple[str, str] = ("Pelvis", "RightHand"),
 ) -> MarkerTrajectory:
-    cal = (
-        Calibration(
-            intrinsic_matrix=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            extrinsic_matrix=[
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            camera_id="cam0",
-        )
-        if with_calibration
-        else None
-    )
+    cal = Calibration(id="cal0", source_fps=100.0) if with_calibration else None
     frames = [
         MarkerFrame(
             timestamp=i * 0.01,
@@ -143,7 +130,7 @@ def test_mvnx_sink_rejects_invalid_payloads_and_frames(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         write_any({"not": "a trajectory"}, dst)
 
-    empty = MarkerTrajectory(id="empty", frames=[])
+    empty = MarkerTrajectory.model_construct(id="empty", frames=[], calibration=None)
     with pytest.raises(ValueError, match="empty"):
         write_any(empty, dst)
 
