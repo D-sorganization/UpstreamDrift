@@ -1,4 +1,4 @@
-"""Period attire trims for the skinned golfer: tie, placket hook, socks (#16432).
+"""Period attire trims for the skinned golfer: tie and socks (#16432).
 
 Pure visual ``Layer`` solids lifted ``gap_m`` along garment/skin normals and
 bound to underlying weights (zero mass, inertia, or contact). Headless.
@@ -24,7 +24,6 @@ from src.shared.python.model_appearance.body_skin_placket import (
     _front,
     _slab,
     _worn,
-    shirt_placket,
 )
 from src.shared.python.model_appearance.body_skin_trim import (
     Array,
@@ -227,7 +226,7 @@ def attach_period_trims(
     cloth_fn: Callable[..., str],
     full_skin: Layer | None = None,
 ) -> dict[str, tuple[Trim, str]]:
-    """Attach placket (non-default attires), tie, and knee-high socks as plain skins."""
+    """Attach a tie and knee-high socks as plain skins."""
     from src.shared.python.model_appearance import body_skin_attire as attire
 
     worn, loaded = (
@@ -235,19 +234,7 @@ def attach_period_trims(
         attire.load_attire_settings(),
     )
     shirt_mat, trouser_mat = materials["shirt"], materials["trousers"]
-    shirt_rgba = tuple(
-        float(v)
-        for v in next(m for m in root.iter("material") if m.get("name") == shirt_mat)
-        .get("rgba", "")
-        .split()
-    )
     out: dict[str, tuple[Trim, str]] = {}
-    if worn and worn not in (attire.NO_ATTIRE, loaded.default):
-        if (ps := loaded.worn_placket(worn)) is not None:
-            out |= {
-                n: (r, cloth_fn(root, shirt_mat, n, ps.rgba(n, shirt_rgba)))
-                for n, r in shirt_placket(layers["shirt"], ps).items()
-            }
     if (ts := loaded.worn_tie(worn)) is not None:
         out |= {
             n: (r, cloth_fn(root, shirt_mat, n, ts.rgba(n)))
