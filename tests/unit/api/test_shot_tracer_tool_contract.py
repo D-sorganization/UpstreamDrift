@@ -89,12 +89,12 @@ def test_defaults_and_every_flight_model_round_trip_and_simulate() -> None:
     contract = shot_tracer_contract()
     filled_default = validate_inputs(contract, {})
     req_default = BallFlightSimulationRequest.model_validate(filled_default)
-    traj_default = FlightModelRegistry.get_model(req_default.model_name).simulate(
+    result_default = FlightModelRegistry.get_model(req_default.model_name).simulate(
         req_default.to_launch_conditions(),
         max_time=0.5,
         dt=0.05,
     )
-    _assert_finite_trajectory(list(traj_default))
+    _assert_finite_trajectory(list(result_default.trajectory))
 
     for model in FlightModelType:
         filled = validate_inputs(
@@ -102,12 +102,12 @@ def test_defaults_and_every_flight_model_round_trip_and_simulate() -> None:
             {"model_name": model.value, "max_time_s": 0.5, "time_step_s": 0.05},
         )
         req = BallFlightSimulationRequest.model_validate(filled)
-        traj = FlightModelRegistry.get_model(req.model_name).simulate(
+        result = FlightModelRegistry.get_model(req.model_name).simulate(
             req.to_launch_conditions(),
             max_time=0.5,
             dt=0.05,
         )
-        _assert_finite_trajectory(list(traj))
+        _assert_finite_trajectory(list(result.trajectory))
 
 
 def test_invalid_inputs_rejected() -> None:
