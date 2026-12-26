@@ -4217,6 +4217,19 @@ export interface ToolInputsRequest {
 }
 
 /**
+ * One run; ``results`` maps each kind its contract declares to its value.
+ */
+export interface ToolRunStatus {
+  run_id: string;
+  tool_id: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  progress_percent: number;
+  input_digest: string;
+  error: string | null;
+  results: Record<string, JsonValue> | null;
+}
+
+/**
  * Request model for trajectory recording control. See issue #1202
  */
 export interface TrajectoryRecordRequest {
