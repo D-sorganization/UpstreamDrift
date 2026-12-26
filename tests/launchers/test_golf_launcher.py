@@ -14,6 +14,13 @@ from src.launchers.upstream_drift_launcher import (  # noqa: E402
 )
 from src.launchers.ui_components import StartupResults  # noqa: E402
 
+# The launcher imports this package on first use. Bind it at collection, before
+# src/shared/python/ai/tests/test_access_policy.py puts a bare stand-in for
+# src.shared.python into sys.modules for the rest of the worker.
+from src.shared.python.gui_pkg.draggable_tabs import (  # noqa: E402
+    DraggableTabWidget as _DraggableTabWidget,  # noqa: F401
+)
+
 pytestmark = pytest.mark.unit
 
 
