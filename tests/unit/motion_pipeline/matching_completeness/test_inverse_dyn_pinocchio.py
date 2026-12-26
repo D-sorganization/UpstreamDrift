@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 import pytest
 
@@ -111,4 +113,4 @@ def test_match_rejects_empty_reference():
     rig = _pendulum_rig()
     solver = PinocchioInverseDynMatchingSolver()
     with pytest.raises(ValueError):
-        solver.match(None, rig)
+        solver.match(cast(JointTrajectory, None), rig)
