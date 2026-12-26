@@ -260,7 +260,8 @@ def _fk_errors(
                 act = float(
                     np.linalg.norm(np.asarray(fk[jn]) - np.asarray(fk[jd.parent]))
                 )
-                drift = max(drift, abs(act - exp))
+                rel = abs(act - exp) / exp if exp > 0 else abs(act - exp)
+                drift = max(drift, rel)
     rmse = math.sqrt(sum(sq) / len(sq)) if sq else math.inf
     return (max_e if sq else math.inf), rmse, drift
 
@@ -302,6 +303,12 @@ def verify_inferred_rig_fit(
     rmse_tol: float = 0.01,
 ) -> RigFitVerification:
     """Independently recompute kinematic tree validity and FK marker error."""
+    if not isinstance(rig_result, InferredRigResult):
+        raise TypeError("rig_result must be InferredRigResult")
+    if not isinstance(fit_result, TrajectoryFitResult):
+        raise TypeError("fit_result must be TrajectoryFitResult")
+    if not isinstance(observations, c.MarkerTrajectory):
+        raise TypeError("observations must be MarkerTrajectory")
     tol, rtol = _req_tols(max_error_tol, rmse_tol)
     rig, jtraj = rig_result.rig, fit_result.joint_trajectory
     if rig is None or jtraj is None:
@@ -320,8 +327,24 @@ def verify_inferred_rig_fit(
         reasons.append("recomputed_error_exceeds_tolerance")
     if drift > 1e-4:
         reasons.append("segment_length_drift_exceeded")
-    d1 = abs(fit_result.max_marker_error - rmax)
-    d2 = abs(fit_result.rmse_marker_error - rrmse)
-    if d1 > 1e-4 or d2 > 1e-4:
+    claimed_vals = (fit_result.max_marker_error, fit_result.rmse_marker_error)
+    claimed_ok = all(
+        isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and math.isfinite(float(v))
+        for v in claimed_vals
+    )
+    if not claimed_ok:
         reasons.append("forged_error_metrics_detected")
+    else:
+        for claimed, recomputed in zip(claimed_vals, (rmax, rrmse), strict=True):
+            scale = max(
+                abs(float(claimed)),
+                abs(recomputed) if math.isfinite(recomputed) else 0.0,
+            )
+            if not math.isfinite(recomputed) or abs(float(claimed) - recomputed) > (
+                1e-9 + 1e-6 * scale
+            ):
+                reasons.append("forged_error_metrics_detected")
+                break
     return RigFitVerification(not reasons, rmax, rrmse, valid, drift, tuple(reasons))

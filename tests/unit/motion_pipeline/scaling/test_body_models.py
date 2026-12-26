@@ -154,3 +154,37 @@ def test_units_forged_records_and_dbc() -> None:
         build_inferred_rig(h, schema_id="two_segment_swing").error_code
         == "SCALE_OUT_OF_RANGE"
     )
+
+
+@pytest.mark.parametrize(
+    "bad_tol", [True, float("nan"), float("inf"), 0.0, -0.01, "0.02", None]
+)
+def test_verify_rejects_invalid_tolerances_and_wrong_types(bad_tol: object) -> None:
+    """Verify rejects bool/NaN/inf/out-of-range/wrong-typed tolerances and inputs."""
+    t = _swing(n=10)
+    b = build_inferred_rig(t, schema_id="two_segment_swing")
+    f = fit_marker_trajectory(b, t)
+    with pytest.raises((TypeError, ValueError)):
+        verify_inferred_rig_fit(b, f, t, max_error_tol=bad_tol)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        verify_inferred_rig_fit(b, f, t, rmse_tol=bad_tol)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        verify_inferred_rig_fit("bad", f, t)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        verify_inferred_rig_fit(b, "bad", t)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        verify_inferred_rig_fit(b, f, "bad")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("claimed", [float("nan"), float("inf"), True, "0.0"])
+def test_verify_rejects_forged_nonfinite_or_wrongtyped_claimed_metrics(
+    claimed: object,
+) -> None:
+    """Forged claimed metrics that are non-finite or wrong-typed must not pass."""
+    t = _swing(n=10)
+    b = build_inferred_rig(t, schema_id="two_segment_swing")
+    f = fit_marker_trajectory(b, t)
+    forged = dataclasses.replace(f, max_marker_error=claimed)  # type: ignore[arg-type]
+    ver = verify_inferred_rig_fit(b, forged, t)
+    assert not ver.passed
+    assert "forged_error_metrics_detected" in ver.reasons
