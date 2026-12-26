@@ -10,21 +10,16 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from src.shared.python.force_plates.open_fp_format.declared_import import (
-    COP_SKEW_CHOICES,
-)
-from src.shared.python.force_plates.open_fp_format.overlay_file import DEFAULT_COVERAGE
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
     ToolContractRegistry,
-    ordered_fields,
     validate_against_manifest,
     validate_inputs,
 )
 from src.tools.ground_reaction_plots.plate_import_form import (
-    ALIGNMENT_KINDS,
-    HANDEDNESS_CHOICES,
+    FORM_FIELDS,
+    context_from_form,
 )
 
 pytestmark = pytest.mark.unit
@@ -86,41 +81,99 @@ def test_ground_reaction_plots_contract_matches_manifest_and_schema() -> None:
     )
 
 
-def test_ground_reaction_plots_contract_defaults_and_validation() -> None:
-    """Defaults validate cleanly and invalid options or unknown fields fail closed."""
-    mod = _load_contract_module()
-    contract = mod.ground_reaction_plots_contract()
+MODEL = {"ground_reaction_file": "model.json"}
+TRIAL = {
+    **MODEL,
+    "plate_file": "swing.json",
+    "uncertainty_source": "calibration record",
+    "force_floor_n": 5.0,
+    "force_fraction": 0.01,
+    "cop_m": 0.004,
+    "sensing_depth_m": 0.02,
+    "sensing_depth_sigma_m": 0.001,
+    "capacity_n": 9000.0,
+    "skew_s": 0.0,
+    "origin_m": [0.0, 0.0, 0.0],
+    "offset_s": 0.1,
+    "sigma_offset_s": 0.002,
+    "alignment_note": "lined up by hand",
+}
 
-    resolved = validate_inputs(contract, {})
-    assert resolved["handedness"] == "RH"
-    assert resolved["alignment_kind"] == "manual"
-    assert resolved["cop_skew"] == "unknown"
-    assert resolved["min_coverage"] == DEFAULT_COVERAGE
-    assert resolved["plate_file"] is None
-    assert resolved["cross_correlation_model"] is None
-    assert set(resolved) == set(ordered_fields(contract))
 
-    for bad_input, match in (
+def _form_texts(inputs: dict) -> dict[str, str]:
+    """Write validated inputs the way the desktop form holds them."""
+    keys = {field.key for field in FORM_FIELDS} & set(inputs)
+    return {
+        key: ", ".join(map(str, inputs[key]))
+        if isinstance(inputs[key], list)
+        else str(inputs[key])
+        for key in keys
+    }
+
+
+def _contract() -> ToolContract:
+    return _load_contract_module().ground_reaction_plots_contract()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"alignment_kind": "cross_correlation", "derived_from_model": "model-7"}],
+)
+def test_accepted_trial_inputs_are_ones_the_desktop_form_reads(extra: dict) -> None:
+    """Inputs the contract accepts build the tool's own import context."""
+    context = context_from_form(
+        _form_texts(validate_inputs(_contract(), TRIAL | extra))
+    )
+    assert context.declared.capacity_n == 9000.0
+    assert context.alignment.offset_s == 0.1
+    assert context.alignment.derived_from_model == extra.get("derived_from_model")
+
+
+def test_every_form_row_is_an_input_with_the_forms_own_choices() -> None:
+    """No row is missing, renamed or given another default than the form's."""
+    props = _contract().input_schema["properties"]
+    assert set(props) == {
+        "ground_reaction_file",
+        "plate_file",
+        *(field.key for field in FORM_FIELDS),
+    }
+    for field in FORM_FIELDS:
+        if field.choices:
+            assert props[field.key]["enum"] == list(field.choices)
+            assert props[field.key]["default"] == field.initial
+
+
+def test_model_alone_is_enough_but_a_trial_needs_its_declarations() -> None:
+    """A trial with nothing declared is refused, naming every missing row."""
+    assert validate_inputs(_contract(), MODEL)["handedness"] == "RH"
+    with pytest.raises(InvalidToolInputsError) as refused:
+        validate_inputs(_contract(), MODEL | {"plate_file": "swing.json"})
+    needed = {f.key for f in FORM_FIELDS if f.required and not f.initial}
+    assert {error.field for error in refused.value.errors} == needed
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"ground_reaction_file": " "}, "ground_reaction_file"),
         ({"handedness": "BOTH"}, "handedness"),
         ({"alignment_kind": "guessed"}, "alignment_kind"),
+        ({"alignment_kind": "cross_correlation"}, "derived_from_model"),
+        ({"derived_from_model": "model-7"}, "derived_from_model"),
         ({"cop_skew": "correlated"}, "cop_skew"),
-        ({"min_coverage": 0.0}, "min_coverage"),
+        ({"force_floor_n": 0.0}, "force_floor_n"),
+        ({"skew_s": -1.0}, "skew_s"),
+        ({"origin_m": [0.0, 0.0]}, "origin_m"),
         ({"surprise_field": True}, "surprise_field"),
-    ):
-        with pytest.raises(InvalidToolInputsError, match=match):
-            validate_inputs(contract, bad_input)
+    ],
+)
+def test_values_the_tool_refuses_are_refused_by_name(change: dict, field: str) -> None:
+    """Each bad value fails closed on its own field."""
+    with pytest.raises(InvalidToolInputsError) as refused:
+        validate_inputs(_contract(), TRIAL | change)
+    assert [error.field for error in refused.value.errors] == [field]
 
 
-def test_ground_reaction_plots_contract_enum_parity() -> None:
-    """Schema enums stay in lockstep with plate_import_form and declared_import."""
-    mod = _load_contract_module()
-    contract = mod.ground_reaction_plots_contract()
-    props = contract.input_schema["properties"]
-    assert isinstance(props, dict)
-
-    assert props["alignment_kind"]["enum"] == list(ALIGNMENT_KINDS)
-    assert props["handedness"]["enum"] == list(HANDEDNESS_CHOICES)
-    assert props["cop_skew"]["enum"] == list(COP_SKEW_CHOICES)
-    for field_name in ("alignment_kind", "handedness", "cop_skew"):
-        for value in props[field_name]["enum"]:
-            assert validate_inputs(contract, {field_name: value})[field_name] == value
+def test_no_result_uses_a_viewer_that_cannot_show_it() -> None:
+    """``kinematics_3d`` draws joints and frames, not force vectors."""
+    assert "kinematics_3d" not in {r.viewer for r in _contract().results}
