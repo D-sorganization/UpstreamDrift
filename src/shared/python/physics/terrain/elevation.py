@@ -32,6 +32,39 @@ def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int
     return int(length / resolution), int(width / resolution)
 
 
+def flat_grid(
+    width: float, length: float, resolution: float, base_elevation: float
+) -> np.ndarray:
+    """Return a grid with one elevation; sizes are checked by ``grid_shape``."""
+    return np.full(
+        grid_shape(width, length, resolution), base_elevation, dtype=np.float64
+    )
+
+
+def sloped_grid(
+    width: float,
+    length: float,
+    resolution: float,
+    slope_angle_deg: float,
+    slope_direction_deg: float,
+    base_elevation: float,
+) -> np.ndarray:
+    """Return a uniformly sloped grid that rises towards ``slope_direction_deg``.
+
+    Sizes are checked by ``grid_shape``. The direction is 0 for +X and 90 for +Y.
+    """
+    n_rows, n_cols = grid_shape(width, length, resolution)
+    if abs(slope_angle_deg) > 89:
+        logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
+
+    X, Y = np.meshgrid(np.arange(n_cols) * resolution, np.arange(n_rows) * resolution)
+    grad_magnitude = math.tan(math.radians(slope_angle_deg))
+    dir_rad = math.radians(slope_direction_deg)
+    grad_x = grad_magnitude * math.cos(dir_rad)
+    grad_y = grad_magnitude * math.sin(dir_rad)
+    return base_elevation + grad_x * X + grad_y * Y
+
+
 @dataclass
 class ElevationMap:
     """Height map for terrain elevation.
@@ -56,16 +89,8 @@ class ElevationMap:
         base_elevation: float = 0.0,
     ) -> "ElevationMap":
         """Create a flat elevation map."""
-        n_rows, n_cols = grid_shape(width, length, resolution)
-
-        data = np.full((n_rows, n_cols), base_elevation, dtype=np.float64)
-
-        return cls(
-            data=data,
-            resolution=resolution,
-            width=width,
-            length=length,
-        )
+        data = flat_grid(width, length, resolution, base_elevation)
+        return cls(data, resolution, width, length)
 
     @classmethod
     def sloped(
@@ -78,29 +103,15 @@ class ElevationMap:
         base_elevation: float = 0.0,
     ) -> "ElevationMap":
         """Create a uniformly sloped elevation map."""
-        n_rows, n_cols = grid_shape(width, length, resolution)
-        if abs(slope_angle_deg) > 89:
-            logger.warning(f"Steep slope angle: {slope_angle_deg} degrees")
-
-        x = np.arange(n_cols) * resolution
-        y = np.arange(n_rows) * resolution
-        X, Y = np.meshgrid(x, y)
-
-        slope_rad = math.radians(slope_angle_deg)
-        dir_rad = math.radians(slope_direction_deg)
-
-        grad_magnitude = math.tan(slope_rad)
-        grad_x = grad_magnitude * math.cos(dir_rad)
-        grad_y = grad_magnitude * math.sin(dir_rad)
-
-        data = base_elevation + grad_x * X + grad_y * Y
-
-        return cls(
-            data=data,
-            resolution=resolution,
-            width=width,
-            length=length,
+        data = sloped_grid(
+            width,
+            length,
+            resolution,
+            slope_angle_deg,
+            slope_direction_deg,
+            base_elevation,
         )
+        return cls(data, resolution, width, length)
 
     @classmethod
     def from_array(
