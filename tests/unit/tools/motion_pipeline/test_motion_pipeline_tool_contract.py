@@ -11,7 +11,11 @@ from typing import Any
 import jsonschema
 import pytest
 
-from src.shared.python.motion_pipeline.orchestrator import PipelineConfig
+from src.shared.python.motion_pipeline.orchestrator import (
+    AdapterOverride,
+    MotionPipeline,
+    PipelineConfig,
+)
 from src.shared.python.motion_pipeline.sources.registry import registered_adapters
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
@@ -27,7 +31,7 @@ SCHEMA_PATH = REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
 def _defaults(contract: Any) -> dict[str, Any]:
-    return {
+    return {"source_file": "swing.trc"} | {
         name: prop["default"]
         for name, prop in contract.input_schema["properties"].items()
         if "default" in prop
@@ -96,11 +100,10 @@ def test_motion_pipeline_defaults_and_all_enums_round_trip_pipeline_config() -> 
     contract = motion_pipeline_contract()
     defaults = _defaults(contract)
     cfg = build_pipeline_config(validate_inputs(contract, defaults))
-    assert isinstance(cfg, PipelineConfig)
-    assert cfg.matching_model_urdf is None
+    assert cfg == PipelineConfig(adapter=AdapterOverride(format="auto"))
 
     props = contract.input_schema["properties"]
-    for key in ("source_format", "ik_backend", "matching_backend", "output_format"):
+    for key in ("source_format", "ik_backend", "matching_backend"):
         values = props[key]["enum"]
         assert values
         for val in values:
@@ -110,16 +113,40 @@ def test_motion_pipeline_defaults_and_all_enums_round_trip_pipeline_config() -> 
             assert isinstance(built, PipelineConfig)
 
 
+def test_motion_pipeline_contract_needs_a_capture_file() -> None:
+    from src.tools.motion_pipeline.tool_contract import motion_pipeline_contract
+
+    contract = motion_pipeline_contract()
+    assert contract.ui_hints.fields["source_file"].control == "file"
+    for values in ({}, {"source_file": " "}):
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, values)
+
+
+def test_motion_pipeline_offers_no_backend_the_orchestrator_refuses() -> None:
+    from src.tools.motion_pipeline.tool_contract import (
+        build_pipeline_config,
+        motion_pipeline_contract,
+    )
+
+    contract = motion_pipeline_contract()
+    nothing: Any = None
+    for backend in contract.input_schema["properties"]["ik_backend"]["enum"]:
+        config = build_pipeline_config({**_defaults(contract), "ik_backend": backend})
+        result = MotionPipeline(config)._run_inverse_kinematics(nothing, nothing)
+        assert "retired" not in (result.error or "")
+        assert "Unknown" not in (result.error or "")
+
+
 @pytest.mark.parametrize(
     "override",
     [
         {"source_format": "unknown_format_xyz"},
         {"ik_backend": "bogus_ik"},
         {"matching_backend": "bogus_matcher"},
-        {"output_format": "bogus_output"},
-        {"position_weight": -0.1},
-        {"orientation_weight": float("nan")},
-        {"velocity_weight": float("inf")},
+        {"ik_backend": "opensim"},
+        {"matching_backend": "pink"},
+        {"matching_backend": "pinocchio"},
         {"unknown_extra": 1},
     ],
 )

@@ -4,6 +4,8 @@ Defines ``motion_pipeline_contract()`` without importing PyQt6 or OpenCV at
 module import time. Accepted source formats are read directly from
 ``src.shared.python.motion_pipeline.sources.registry.registered_adapters()``,
 and server filesystem paths (``matching_model_urdf``) are intentionally omitted.
+Only choices the orchestrator can run are offered: the other IK backends are
+retired (ADR-0051), and Pinocchio matching cannot succeed without that URDF.
 """
 
 from __future__ import annotations
@@ -29,9 +31,8 @@ from src.shared.python.tool_contract import (
 TOOL_ID = "motion_pipeline"
 TOOL_TITLE = "Motion Pipeline"
 
-IKBackendName = Literal["geometric", "mujoco", "drake", "pinocchio", "opensim"]
-MatchingBackendName = Literal["mujoco", "drake", "pinocchio", "opensim", "pink"]
-OutputFormatName = Literal["json", "trc", "csv"]
+IKBackendName = Literal["geometric", "pinocchio"]
+MatchingBackendName = Literal["mujoco", "drake"]
 
 
 def source_format_options() -> tuple[str, ...]:
@@ -45,36 +46,21 @@ class MotionPipelineToolInputs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
+    source_file: str = Field(pattern=r"\S", max_length=512)
     source_format: str = Field(default="auto", min_length=1)
     ik_backend: IKBackendName = "geometric"
     matching_backend: MatchingBackendName = "mujoco"
-    output_format: OutputFormatName = "json"
-    position_weight: float = Field(default=1.0, ge=0.0, le=100.0)
-    orientation_weight: float = Field(default=1.0, ge=0.0, le=100.0)
-    velocity_weight: float = Field(default=0.1, ge=0.0, le=100.0)
     strict_hooks: bool = False
 
 
-_GROUPS: tuple[tuple[str, str], ...] = (
-    ("pipeline", "Pipeline Stages"),
-    ("weights", "Cost Weights"),
-)
+_GROUPS: tuple[tuple[str, str], ...] = (("pipeline", "Pipeline Stages"),)
 
 _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
+    ("source_file", "file", "pipeline", None, "Motion capture file to process."),
     ("source_format", "select", "pipeline", None, "Input mocap format or auto."),
     ("ik_backend", "select", "pipeline", None, "Inverse kinematics backend."),
     ("matching_backend", "select", "pipeline", None, "Motion matching engine backend."),
-    ("output_format", "select", "pipeline", None, "Serialized pipeline output format."),
     ("strict_hooks", "toggle", "pipeline", None, "Fail closed on stage hook errors."),
-    (
-        "position_weight",
-        "number",
-        "weights",
-        None,
-        "Marker/joint position cost weight.",
-    ),
-    ("orientation_weight", "number", "weights", None, "Orientation cost weight."),
-    ("velocity_weight", "number", "weights", None, "Velocity smoothness cost weight."),
 )
 
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
@@ -94,7 +80,10 @@ def _input_schema() -> dict[str, Any]:
 def build_pipeline_config(
     values: Mapping[str, Any] | MotionPipelineToolInputs,
 ) -> PipelineConfig:
-    """Validate flat tool inputs and build a real ``PipelineConfig``."""
+    """Validate flat tool inputs and build a real ``PipelineConfig``.
+
+    ``source_file`` is not part of the config; pass it to ``MotionPipeline.run``.
+    """
     parsed = (
         values
         if isinstance(values, MotionPipelineToolInputs)
@@ -104,19 +93,13 @@ def build_pipeline_config(
     fmt = parsed.source_format.lower()
     if fmt not in valid_formats:
         raise ValueError(
-            f"Unknown source_format {parsed.source_format!r}; expected one of {valid_formats}"
+            f"Unknown source_format {parsed.source_format!r}; "
+            f"expected one of {valid_formats}"
         )
     return PipelineConfig(
         adapter=AdapterOverride(format=fmt),
         ik_backend=parsed.ik_backend,
         matching_backend=parsed.matching_backend,
-        matching_model_urdf=None,
-        cost_weights={
-            "position": parsed.position_weight,
-            "orientation": parsed.orientation_weight,
-            "velocity": parsed.velocity_weight,
-        },
-        output_format=parsed.output_format,
         strict_hooks=parsed.strict_hooks,
     )
 
