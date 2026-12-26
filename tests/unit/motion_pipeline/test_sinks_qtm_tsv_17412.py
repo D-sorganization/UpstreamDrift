@@ -103,3 +103,31 @@ def test_qtm_tsv_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
 def test_qtm_tsv_sink_rejects_unsupported_payload(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         write_any("not-a-marker-trajectory", tmp_path / "bad.tsv")
+
+
+def test_qtm_tsv_sink_fails_closed_on_populated_residual_preserving_dest(
+    tmp_path: Path,
+) -> None:
+    traj = MarkerTrajectory(
+        id="residual-probe",
+        frames=[
+            MarkerFrame(
+                timestamp=0.0,
+                frame_index=1,
+                markers={
+                    "A": Marker(name="A", x=1.0, y=2.0, z=3.0, residual=0.75),
+                },
+            )
+        ],
+    )
+    dst = tmp_path / "existing.tsv"
+    sentinel = b"PREEXISTING_SENTINEL"
+    dst.write_bytes(sentinel)
+
+    with pytest.raises(LossyConversionError):
+        write_any(traj, dst)
+    assert dst.read_bytes() == sentinel
+
+    res = write_any(traj, dst, allow_lossy=True)
+    assert res.lossy is True
+    assert "residual" in res.dropped_fields
