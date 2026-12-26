@@ -14,7 +14,7 @@ Contract scope:
 
 from __future__ import annotations
 
-from typing import Any, Literal, get_args
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,6 +23,7 @@ from src.shared.python.tool_contract import (
     ResultViewer,
     ToolContract,
     build_result_hints,
+    build_strict_input_schema,
     build_ui_hints,
 )
 
@@ -68,25 +69,13 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with explicit verdict enum order."""
-    schema = MatchedSwingBrowserToolInputs.model_json_schema()
-    schema["additionalProperties"] = False
-    verdict_prop = schema["properties"]["verdict"]
-    verdicts = list(get_args(AcceptanceVerdict))
-    for branch in verdict_prop.get("anyOf", []):
-        if branch.get("type") == "string":
-            branch["enum"] = verdicts
-    return schema
-
-
 def matched_swing_browser_contract() -> ToolContract:
     """Return the versioned headless contract for ``matched_swing_browser``."""
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=build_strict_input_schema(MatchedSwingBrowserToolInputs),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
