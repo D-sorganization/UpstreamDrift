@@ -17,6 +17,7 @@ from src.shared.python.tool_contract import (
     validate_inputs,
 )
 from src.tools.model_explorer.model_library import ModelLibrary
+from src.tools.model_explorer.segment_manager import SegmentManager
 from src.tools.model_explorer.tool_contract import (
     MODEL_FORMAT_OPTIONS,
     MODEL_ID_OPTIONS,
@@ -96,7 +97,15 @@ def test_contract_enum_parity_with_model_library() -> None:
     assert tuple(ModelLibrary.HUMAN_MODELS.keys()) == MODEL_ID_OPTIONS
     assert tuple(model_id_prop["enum"]) == MODEL_ID_OPTIONS
     assert tuple(fmt_prop["enum"]) == MODEL_FORMAT_OPTIONS
+    assert TARGET_ENGINE_OPTIONS == ("mujoco", "drake", "pinocchio")
     assert tuple(engine_prop["enum"]) == TARGET_ENGINE_OPTIONS
+
+    mgr = SegmentManager()
+    for engine in engine_prop["enum"]:
+        assert mgr.export_for_engine(engine)["engine"] == engine
+    for unsupported in ("opensim", "simscape"):
+        with pytest.raises(ValueError, match="Unsupported engine"):
+            mgr.export_for_engine(unsupported)
 
 
 def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
@@ -116,6 +125,17 @@ def test_contract_validates_defaults_and_rejects_bad_inputs() -> None:
         validate_inputs(contract, {"model_id": "nonexistent_human"})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"input_format": "fbx"})
+    for mid in MODEL_ID_OPTIONS:
+        assert validate_inputs(contract, {"model_id": mid})["model_id"] == mid
+    for fmt in MODEL_FORMAT_OPTIONS:
+        assert validate_inputs(contract, {"input_format": fmt})["input_format"] == fmt
+    for eng in ("mujoco", "drake", "pinocchio"):
+        assert validate_inputs(contract, {"target_engine": eng})["target_engine"] == eng
+
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"target_engine": "opensim"})
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(contract, {"target_engine": "simscape"})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"target_engine": "godot"})
     with pytest.raises(InvalidToolInputsError):
