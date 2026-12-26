@@ -96,17 +96,8 @@ def _is(field: str, rule: dict[str, Any]) -> dict[str, Any]:
     return {"properties": {field: rule}, "required": [field]}
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build the strict schema, with the rules the loaders apply to the files."""
-    schema = build_strict_input_schema(
-        MotionTargetPreviewToolInputs,
-        defaults=MotionTargetPreviewToolInputs(),
-        enums={
-            "phase": core.PHASE_KEYS,
-            "event_preset": sorted(core.EVENT_LABEL_PRESETS),
-            "body_skeleton_style": session_schema.BODY_SKELETON_STYLES,
-        },
-    )
+def _with_file_rules(schema: dict[str, Any]) -> dict[str, Any]:
+    """Add the rules the loaders apply to the files."""
     properties = schema["properties"]
     # An optional input is left out, never sent as null.
     for name, prop in properties.items():
@@ -131,7 +122,17 @@ def motion_target_preview_contract() -> ToolContract:
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=_with_file_rules(
+            build_strict_input_schema(
+                MotionTargetPreviewToolInputs,
+                defaults=MotionTargetPreviewToolInputs(),
+                enums={
+                    "phase": core.PHASE_KEYS,
+                    "event_preset": sorted(core.EVENT_LABEL_PRESETS),
+                    "body_skeleton_style": session_schema.BODY_SKELETON_STYLES,
+                },
+            )
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
