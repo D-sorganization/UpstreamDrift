@@ -119,3 +119,6 @@ def test_starting_pose_matcher_contract_enum_parity() -> None:
     assert props["body_skeleton_style"]["enum"] == list(
         session_schema.BODY_SKELETON_STYLES
     )
+    for field_name in ("phase", "event_preset", "body_skeleton_style"):
+        for value in props[field_name]["enum"]:
+            assert validate_inputs(contract, {field_name: value})[field_name] == value

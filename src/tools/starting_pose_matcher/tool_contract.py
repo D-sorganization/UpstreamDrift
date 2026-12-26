@@ -6,18 +6,22 @@ enums and defaults are sourced directly from ``core`` and ``session_schema``.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    ControlKind,
+    ResultViewer,
+    ToolContract,
+    build_result_hints,
+    build_strict_input_schema,
+    build_ui_hints,
+)
 from src.tools.starting_pose_matcher import core, session_schema
 
 TOOL_ID = "starting_pose_matcher"
 TOOL_TITLE = "Starting-Pose Matcher"
-ResultViewer = Literal[
-    "dispersion_chart", "kinematics_3d", "report_preview", "download"
-]
 
 
 class StartingPoseMatcherToolInputs(BaseModel):
@@ -38,7 +42,7 @@ class StartingPoseMatcherToolInputs(BaseModel):
     loop: bool = True
 
 
-_GROUPS = (
+_GROUPS: tuple[tuple[str, str], ...] = (
     ("sources", "Target Sources"),
     ("alignment", "Alignment & Events"),
     ("playback", "Playback"),
@@ -46,7 +50,7 @@ _GROUPS = (
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("use_body_target", "toggle", "sources", None, "Include body marker target."),
     ("use_club_target", "toggle", "sources", None, "Include club marker target."),
     ("use_ball_target", "toggle", "sources", None, "Include ball target reference."),
@@ -83,35 +87,16 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 
 def _input_schema() -> dict[str, Any]:
-    """Build JSON Schema with live enums from ``core`` and ``session_schema``."""
-    schema = StartingPoseMatcherToolInputs.model_json_schema()
-    properties = schema["properties"]
-    properties["phase"]["enum"] = list(core.PHASE_KEYS)
-    properties["event_preset"]["enum"] = sorted(core.EVENT_LABEL_PRESETS)
-    properties["body_skeleton_style"]["enum"] = list(
-        session_schema.BODY_SKELETON_STYLES
+    """Build strict JSON Schema with live enums from ``core`` and ``session_schema``."""
+    return build_strict_input_schema(
+        StartingPoseMatcherToolInputs,
+        defaults=StartingPoseMatcherToolInputs(),
+        enums={
+            "phase": core.PHASE_KEYS,
+            "event_preset": sorted(core.EVENT_LABEL_PRESETS),
+            "body_skeleton_style": session_schema.BODY_SKELETON_STYLES,
+        },
     )
-    return schema
-
-
-def _ui_hints() -> UiHints:
-    """Build ordered UI hints for the Starting-Pose Matcher groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
 
 
 def starting_pose_matcher_contract() -> ToolContract:
@@ -121,11 +106,8 @@ def starting_pose_matcher_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
-        results=tuple(
-            ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
-            for kind, media, viewer, title in _RESULTS
-        ),
+        ui_hints=build_ui_hints(_GROUPS, _FIELDS),
+        results=build_result_hints(_RESULTS),
     )
 
 
