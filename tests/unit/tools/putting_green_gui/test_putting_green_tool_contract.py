@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 
 from src.shared.python.putting_dynamics.green_spec import GREEN_PRESETS
 from src.shared.python.putting_dynamics.putter_presets import BALANCE_PRESETS
+from src.shared.python.putting_dynamics.types import PutterState
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
     ToolContract,
@@ -100,7 +101,8 @@ def test_putting_green_contract_defaults_and_fail_closed_validation() -> None:
     resolved = validate_inputs(contract, {})
     assert resolved["putter_speed_mps"] == 1.8
     assert resolved["stimp_rating"] == 10.0
-    assert resolved["coefficient_of_restitution"] == 0.78
+    assert resolved["coefficient_of_restitution"] == PutterState().cor
+    assert "0.78" not in Path(mod.__file__).read_text(encoding="utf-8")
     assert resolved["hole_x_m"] == 3.0
     assert resolved["hole_y_m"] == 0.0
     assert resolved["green_preset"] is None
