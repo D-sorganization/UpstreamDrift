@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -79,12 +80,12 @@ def test_opensim_sink_registered_and_exact_binary64_round_trip(
 
     traj = _make_joint_trajectory()
     out = tmp_path / f"roundtrip{ext}"
-    res = write_any(traj, out)
+    res = write_any(traj, out, allow_lossy=True)
     assert res.path == out
     assert res.format_name == "opensim_sto_mot"
     assert res.frame_count == 2
-    assert res.lossy is False
-    assert res.dropped_fields == ()
+    assert res.lossy is True
+    assert res.dropped_fields == ("id",)
 
     loaded = OpenSimSTOMOTAdapter().load(out)
     assert isinstance(loaded, MotionTrajectory)
@@ -95,6 +96,65 @@ def test_opensim_sink_registered_and_exact_binary64_round_trip(
         )
         for sv, dv in zip(src_f.q, dst_f.q, strict=True):
             assert math.isclose(sv, dv, abs_tol=1e-12, rel_tol=0.0)
+
+
+def test_opensim_sink_requires_opt_in_for_the_unrecoverable_trajectory_id(
+    tmp_path: Path,
+) -> None:
+    """The reader synthesises its own trajectory id, so every write is lossy."""
+    out = tmp_path / "bare.mot"
+    with pytest.raises(LossyConversionError, match="id"):
+        write_any(_make_joint_trajectory(), out)
+    assert not out.exists()
+
+
+def test_opensim_sink_reports_motion_provenance_identity_and_created_at(
+    tmp_path: Path,
+) -> None:
+    """A ``MotionTrajectory`` carrying only provenance is still lossy."""
+    traj = _make_joint_trajectory()
+    motion = MotionTrajectory(
+        id="motion-1",
+        skeleton=traj.skeleton,
+        trajectory=traj,
+        source_provenance={"format": "bvh", "source_file": "swing.bvh"},
+    )
+    out = tmp_path / "provenance.mot"
+    with pytest.raises(LossyConversionError, match="source_provenance"):
+        write_any(motion, out)
+    assert not out.exists()
+
+    res = write_any(motion, out, allow_lossy=True)
+    assert res.lossy is True
+    assert {"id", "created_at", "source_provenance"} <= set(res.dropped_fields)
+
+
+def test_opensim_sink_reports_every_motion_field_a_reload_cannot_restore(
+    tmp_path: Path,
+) -> None:
+    """No declared ``MotionTrajectory`` field outside the carried pair is exempt."""
+    traj = _make_joint_trajectory()
+    traj.metadata["operator"] = "ds"
+    motion = MotionTrajectory(
+        id="motion-1",
+        skeleton=traj.skeleton,
+        trajectory=traj,
+        marker_reference=MarkerTrajectory(
+            id="m-1",
+            markers=["LASI"],
+            frames=[MarkerFrame(timestamp=0.0, positions={"LASI": [0.1, 0.2, 0.3]})],
+        ),
+        subject={"height_m": 1.8},
+        sport="golf",
+        club="driver",
+        source_provenance={"format": "bvh"},
+        metadata={"capture": "rig-a"},
+    )
+    res = write_any(motion, tmp_path / "inventory.mot", allow_lossy=True)
+    reported = set(res.dropped_fields)
+    unreachable = set(MotionTrajectory.model_fields) - {"skeleton", "trajectory"}
+    assert unreachable <= reported
+    assert {"trajectory_id", "trajectory_metadata"} <= reported
 
 
 def test_opensim_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
@@ -156,7 +216,7 @@ def test_opensim_sink_rejects_unsupported_payload_and_whitespace_names(
         frames=[JointStateFrame(timestamp=0.0, q=[0.1], frame_index=0)],
     )
     with pytest.raises(ValueError, match="whitespace"):
-        write_any(ws_traj, tmp_path / "bad_ws.sto")
+        write_any(ws_traj, tmp_path / "bad_ws.sto", allow_lossy=True)
 
 
 def test_opensim_sink_expands_multi_dof_joints_and_reports_the_lost_skeleton(
@@ -178,7 +238,7 @@ def test_opensim_sink_expands_multi_dof_joints_and_reports_the_lost_skeleton(
     with pytest.raises(LossyConversionError, match="skeleton"):
         write_any(traj, out)
     res = write_any(traj, out, allow_lossy=True)
-    assert res.dropped_fields == ("skeleton",)
+    assert res.dropped_fields == ("id", "skeleton")
     loaded = OpenSimSTOMOTAdapter().load(out)
     assert list(loaded.skeleton.joints.keys()) == ["hip_r_X", "hip_r_Y"]
     for sv, dv in zip(traj.frames[0].q, loaded.trajectory.frames[0].q, strict=True):
@@ -194,7 +254,13 @@ def test_opensim_sink_reports_dropped_offsets_and_motion_context(
     )
     traj.skeleton.joints["hip_flexion_r"].tpose_offset = [0.0, -0.4, 0.0]
     res = write_any(motion, tmp_path / "context.mot", allow_lossy=True)
-    assert res.dropped_fields == ("club", "skeleton")
+    assert set(res.dropped_fields) == {
+        "id",
+        "club",
+        "created_at",
+        "trajectory_id",
+        "skeleton",
+    }
 
 
 def test_opensim_sink_rejects_repeated_column_names(tmp_path: Path) -> None:
@@ -226,6 +292,41 @@ def test_opensim_sink_reports_a_lost_up_axis_or_scale(
     assert not out.exists()
 
 
+def _repoint_root(skeleton: SkeletonRig) -> SkeletonRig:
+    """Declare the trailing joint as root while the column order is unchanged."""
+    return skeleton.model_copy(update={"root_joint": "hip_flexion_r"})
+
+
+def _unlink_children(skeleton: SkeletonRig) -> SkeletonRig:
+    """Drop every declared child link while each parent link stays intact."""
+    joints = {
+        name: joint.model_copy(update={"children": []})
+        for name, joint in skeleton.joints.items()
+    }
+    return skeleton.model_copy(update={"joints": joints})
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(_repoint_root, id="root_joint"),
+        pytest.param(_unlink_children, id="children"),
+    ],
+)
+def test_opensim_sink_reports_a_lost_root_joint_or_child_chain(
+    tmp_path: Path, mutate: Callable[[SkeletonRig], SkeletonRig]
+) -> None:
+    """The reader derives root and children from column order, so both are lost."""
+    traj = _make_joint_trajectory()
+    traj.skeleton = mutate(traj.skeleton)
+    out = tmp_path / "shape.mot"
+    with pytest.raises(LossyConversionError, match="skeleton"):
+        write_any(traj, out)
+    assert not out.exists()
+    res = write_any(traj, out, allow_lossy=True)
+    assert "skeleton" in res.dropped_fields
+
+
 def test_opensim_sink_reports_lost_labels_frame_numbers_and_rig(
     tmp_path: Path,
 ) -> None:
@@ -235,7 +336,13 @@ def test_opensim_sink_reports_lost_labels_frame_numbers_and_rig(
     motion = MotionTrajectory(id="motion-1", skeleton=other_rig, trajectory=traj)
     out = tmp_path / "labels.mot"
     res = write_any(motion, out, allow_lossy=True)
-    assert res.dropped_fields == ("skeleton", "frame_index")
+    assert set(res.dropped_fields) == {
+        "skeleton",
+        "frame_index",
+        "id",
+        "created_at",
+        "trajectory_id",
+    }
 
     labelled = _make_joint_trajectory()
     labelled.skeleton.joints["pelvis_tilt"].semantic_label = "pelvis"
