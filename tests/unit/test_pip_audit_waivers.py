@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -177,8 +178,6 @@ def test_main_emits_stale_waivers_to_stderr(tmp_path, monkeypatch, capsys):
 
 
 def _write_manifest(tmp_path: Path, waivers: list[dict[str, object]]) -> Path:
-    import json
-
     waiver_file = tmp_path / "waivers.json"
     waiver_file.write_text(
         json.dumps({"schema_version": 1, "waivers": waivers}),
@@ -495,3 +494,57 @@ def test_main_fails_loudly_on_contract_error_without_emitting_flags(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert expected_field in captured.err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("rows", "allowed"),
+    [
+        pytest.param(None, False, id="no-report"),
+        pytest.param([("my.pkg", "1.0")], True, id="exact-canonical"),
+        pytest.param([("my-pkg", "1.0"), ("other", "1.1")], True, id="unrelated"),
+        pytest.param([("my-pkg", "1.0"), ("alias", "1.1")], False, id="shared-alias"),
+        pytest.param([("my-pkg", "1.1")], False, id="wrong-version"),
+        pytest.param([("my-pkg", None)], False, id="missing-version"),
+        pytest.param([("my-pkg", 1.0)], False, id="non-string-version"),
+        pytest.param([("my-pkg", "1.0"), ("my-pkg", "1.1")], False, id="mixed"),
+        pytest.param([("shared", "1.0"), ("my-pkg", "1.0")], False, id="shared-id"),
+    ],
+)
+def test_versioned_cli_flag_requires_exact_coverage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rows: list[tuple[str, object]] | None,
+    allowed: bool,
+) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    advisory = "CVE-2024-0001"
+    entry = _valid_entry(package="My_Pkg", package_version="1.0", vuln=advisory)
+    manifest = _write_manifest(tmp_path, [entry])
+    args = ["check", "--waiver-file", str(manifest), "--today", "2026-12-25"]
+    if rows is not None:
+        dependencies = []
+        for name, version in rows:
+            finding: dict[str, object] = {"id": advisory}
+            if name in {"other", "alias"}:
+                finding = {
+                    "id": "GHSA-demo",
+                    "aliases": [advisory] if name == "alias" else [],
+                }
+            row: dict[str, object] = {"name": name, "vulns": [finding]}
+            if version is not None:
+                row["version"] = version
+            dependencies.append(row)
+        report = tmp_path / "report.json"
+        report.write_text(json.dumps({"dependencies": dependencies}), encoding="utf-8")
+        args.extend(["--audit-report", str(report)])
+    monkeypatch.setattr(sys, "argv", args)
+
+    result = module.main()
+    captured = capsys.readouterr()
+    if allowed:
+        assert (result, captured.out) == (0, f"--ignore-vuln\n{advisory}\n")
+    else:
+        assert (result, captured.out) == (1, "")
+        assert "version" in captured.err
