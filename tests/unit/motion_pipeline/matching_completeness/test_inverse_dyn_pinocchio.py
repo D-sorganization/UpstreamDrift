@@ -95,7 +95,8 @@ def test_match_postconditions():
     # tracked_trajectory == reference (kinematic IK pass-through)
     assert result.tracked_trajectory is traj
     assert result.solve_time is not None and result.solve_time >= 0
-    assert "rmse" in result.fit_metrics
+    # Nothing was simulated, so there is no fit to report.
+    assert result.fit_metrics is None and result.residual_report is None
     assert result.success is False
 
 
