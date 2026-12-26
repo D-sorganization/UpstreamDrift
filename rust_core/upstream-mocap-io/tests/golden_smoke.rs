@@ -111,3 +111,16 @@ fn parse_bvh_smoke() {
     assert!(data.num_dofs > 0);
     assert!(data.fps > 0.0);
 }
+
+#[test]
+fn parse_bvh_rejects_rows_that_do_not_match_the_channel_layout() {
+    let header = "HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\n\
+                  CHANNELS 3 Zrotation Xrotation Yrotation\n}\n\
+                  MOTION\nFrames: 1\nFrame Time: 0.01\n";
+    let parse = |row: &str| bvh::parse_bvh_text(&format!("{header}{row}\n"));
+
+    assert_eq!(parse("1 2 3").expect("valid row").motion, [1.0, 2.0, 3.0]);
+    for row in ["1 2", "1 2 3 4", "1 x 3"] {
+        assert!(parse(row).is_err(), "row {row:?} must be rejected");
+    }
+}
