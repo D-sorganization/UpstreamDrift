@@ -82,11 +82,23 @@ def _reject_json_constant(value: str) -> Any:
     raise WaiverContractError(f"invalid JSON constant: {value}")
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject repeated decoded keys before a later value can replace the first."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise WaiverContractError(f"duplicate JSON key: {key[:80]!r}")
+        result[key] = value
+    return result
+
+
 def loads_bounded_json(text: str, *, ceiling: int) -> Any:
-    """Parse JSON with a byte ceiling and no NaN/Infinity constants."""
+    """Parse bounded JSON with unique object keys and finite constants."""
     if len(text.encode("utf-8")) > ceiling:
         raise WaiverContractError("JSON payload exceeds size ceiling")
-    return json.loads(text, parse_constant=_reject_json_constant)
+    return json.loads(
+        text, parse_constant=_reject_json_constant, object_pairs_hook=_unique_object
+    )
 
 
 def _is_wildcard_token(value: str) -> bool:
@@ -184,17 +196,11 @@ def _parse_waiver(item: object) -> Waiver:
     missing_fields = [field for field in REQUIRED_FIELDS if field not in item]
     if missing_fields:
         raise WaiverContractError(f"missing waiver field: {missing_fields[0]}")
-    package_version_raw = item.get("package_version")
-    if package_version_raw is None:
-        package_version = None
-    else:
-        if isinstance(package_version_raw, bool) or not isinstance(
-            package_version_raw, str
-        ):
-            raise WaiverContractError("waiver field must be a string: package_version")
-        package_version = package_version_raw.strip()
-        if _is_wildcard_token(package_version):
-            raise WaiverContractError("wildcard waiver field refused: package_version")
+    package_version = (
+        _require_key_string(item, "package_version")
+        if "package_version" in item
+        else None
+    )
     waiver = Waiver(
         vuln=_validate_advisory_id(_require_key_string(item, "vuln"), "vuln"),
         package=_require_key_string(item, "package"),
