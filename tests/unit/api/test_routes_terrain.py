@@ -10,6 +10,8 @@ from src.api.routes import terrain as terrain_routes
 from src.api.routes.terrain import router
 from src.shared.python.physics.terrain_presets import build_environment_preset
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture
 def app() -> FastAPI:
