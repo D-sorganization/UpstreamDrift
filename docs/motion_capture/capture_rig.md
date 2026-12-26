@@ -283,6 +283,11 @@ cameras then. A camera that is not delivering reads `No live picture`; its last
 frame is never left on screen. Pictures refresh about ten times a second and
 only on the step you are looking at.
 
+**Connect** and **Assign** end with a Next button (#16848). Connect's opens once
+a camera shows a live picture, and Assign's once every camera has an angle;
+until then a note beside it says what is missing. The numbered steps at the top
+still go to those steps at any time.
+
 ### Live Camera HUD
 
 While the cameras preview, a row of chips sits over the live view and over the

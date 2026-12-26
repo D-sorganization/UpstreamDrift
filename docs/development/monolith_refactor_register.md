@@ -109,6 +109,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1036 | `src/tools/bunker_shot_gui/report.py` |
 | 1035 | `src/api/services/chat_service.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
+| 1034 | `src/tools/capture_rig/simple_panel.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
 | 1027 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
@@ -126,7 +127,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
-| 995 | `src/tools/capture_rig/simple_panel.py` |
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
