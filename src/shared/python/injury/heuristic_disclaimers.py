@@ -24,8 +24,10 @@ SPINAL_LOAD_HEURISTIC_LIMITATIONS: str = (
 
 INJURY_RISK_SCORER_LIMITATIONS: str = (
     "Composite scores combine unvalidated screening heuristics (spinal, joint, "
-    "technique, and training-load bands). Weights and numeric cutoffs are "
-    "engineering defaults for relative comparison, not validated clinical "
+    "technique, and training-load bands; tempo risk scales with distance from "
+    "a 3:1 ratio and ACWR risk scales on both sides outside 0.8-1.3, "
+    "triggering advice below 0.55 or above 1.4). Weights and numeric cutoffs "
+    "are engineering defaults for relative comparison, not validated clinical "
     "thresholds or diagnoses."
 )
 
