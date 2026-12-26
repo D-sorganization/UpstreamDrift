@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -41,7 +42,6 @@ from src.shared.python.theme.tool_stylesheet import (
     PRIMARY_ACTION_HOVER_COLOR,
 )
 from src.shared.python.training import (
-    Dataset,
     DatasetRegistry,
     JobId,
     TrainingConfig,
@@ -50,6 +50,7 @@ from src.shared.python.training import (
 
 from .controller import TrainingDashboardController
 from .local_controller import LocalTrainingController
+from .swing_dataset import SWING_DATASET_FILES, add_swing_dataset
 from .view_model import DashboardModel, MetricSeries, ResourceSnapshot
 
 # Setup Logger per PEP 8 & GEMINI.md
@@ -633,6 +634,7 @@ class MainWidget(QWidget):
     def _on_submit_clicked(self) -> None:
         dialog = SubmitDialog(self.controller, self)
         dialog.exec()
+        self._update_datasets()  # Browse may have added one
 
     # ---- lifecycle actions (#8884) --------------------------------------
     #
@@ -764,10 +766,16 @@ class SubmitDialog(QDialog):
 
         # Dataset Selector
         self.dataset_combo = QComboBox(self)
-        datasets = self.controller.dataset_registry.list()
-        for ds in datasets:
+        for ds in self.controller.dataset_registry.list():
             self.dataset_combo.addItem(ds.name, ds.dataset_id)
-        form_layout.addRow("Dataset:", self.dataset_combo)
+        self.browse_button = QPushButton("Browse...", self)
+        self.browse_button.setToolTip(
+            f"Choose a folder with {' and '.join(SWING_DATASET_FILES)}"
+        )
+        dataset_row = QHBoxLayout()
+        dataset_row.addWidget(self.dataset_combo, 1)
+        dataset_row.addWidget(self.browse_button)
+        form_layout.addRow("Dataset:", dataset_row)
 
         layout.addLayout(form_layout)
 
@@ -796,6 +804,25 @@ class SubmitDialog(QDialog):
         # Signals
         self.submit_button.clicked.connect(self._on_submit_clicked)
         self.cancel_btn.clicked.connect(self.reject)
+        self.browse_button.clicked.connect(self._on_browse_clicked)
+
+    def _on_browse_clicked(self) -> None:
+        """Let the user pick a dataset folder, then select it."""
+        folder = QFileDialog.getExistingDirectory(self, "Choose Swing Dataset Folder")
+        if not folder:
+            return
+        self.error_label.hide()
+        try:
+            dataset = add_swing_dataset(self.controller.dataset_registry, Path(folder))
+        except (ValueError, OSError) as exc:
+            logger.warning("Dataset folder refused: %s", exc)
+            self._show_error(f"Could not use that folder: {exc}")
+            return
+        if self.dataset_combo.findData(dataset.dataset_id) < 0:
+            self.dataset_combo.addItem(dataset.name, dataset.dataset_id)
+        self.dataset_combo.setCurrentIndex(
+            self.dataset_combo.findData(dataset.dataset_id)
+        )
 
     def _on_submit_clicked(self) -> None:
         self.error_label.hide()
@@ -812,6 +839,10 @@ class SubmitDialog(QDialog):
         if not output_dir_str:
             logger.warning("Submission blocked: empty output directory")
             self._show_error("Output directory is required.")
+            return
+        if dataset_id is None:
+            logger.warning("Submission blocked: no dataset")
+            self._show_error("Dataset is required. Use Browse to choose its folder.")
             return
 
         try:
@@ -837,16 +868,7 @@ def build_default_controller() -> TrainingDashboardController:
     """Build the controller that trains the inverse-CVAE model on this machine."""
     from src.shared.python.training.runtime import PyTorchCVAERunner, RunnerRegistry
 
-    datasets = DatasetRegistry(
-        initial=(
-            Dataset(
-                dataset_id="dataset-1",
-                name="Dataset 1",
-                path=Path(tempfile.gettempdir()) / "dataset-1",
-                format="custom",
-            ),
-        )
-    )
+    datasets = DatasetRegistry()
     runners = RunnerRegistry()
     runners.register(PyTorchCVAERunner(datasets))
     return LocalTrainingController(datasets, runners)

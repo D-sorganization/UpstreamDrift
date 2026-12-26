@@ -26,7 +26,8 @@ The GUI binds the read-model onto:
 - a per-job detail pane with live-metric visualization and resource telemetry,
 - a Submit / Cancel / Pause / Resume action toolbar running compatibility gates,
 - host-resource telemetry via `training.resource_monitor`,
-- dataset selection and validation integration.
+- dataset selection: Browse in the submit dialog adds a folder that holds `trials.parquet`
+  and `timesteps.parquet` for as long as the dashboard is open.
 
 ## Public Surface
 
