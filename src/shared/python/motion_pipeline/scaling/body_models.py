@@ -86,15 +86,8 @@ _SWING_SEGS: tuple[SegmentRow, ...] = (
     ("upper_arm", "root", 0.55, "elbow_joint", _SPH),
     ("forearm_club", "upper_arm", 1.05, "club_tip", _REV),
 )
-_PIG_SEGS: tuple[SegmentRow, ...] = (
-    ("torso", None, 0.0, "CLAV", _SPH),
-    ("right_shoulder", "torso", 0.18, "RUPA", _SPH),
-    ("right_elbow", "right_shoulder", 0.30, "RELB", _SPH),
-    ("right_wrist", "right_elbow", 0.27, "RWRA", _REV),
-)
 BODY_MODEL_REGISTRY: dict[str, BodyModelSpec] = {
     "two_segment_swing": BodyModelSpec("two_segment_swing", "1.0.0", _SWING_SEGS),
-    "plug_in_gait_arm": BodyModelSpec("plug_in_gait_arm", "1.0.0", _PIG_SEGS),
 }
 
 

@@ -16,6 +16,7 @@ from src.shared.python.motion_pipeline.scaling import (
     fit_marker_trajectory,
     verify_inferred_rig_fit,
 )
+from src.shared.python.motion_pipeline.scaling import body_models
 
 pytestmark = pytest.mark.unit
 
@@ -226,83 +227,105 @@ def test_frame_without_markers_is_refused() -> None:
     assert fit.error_code == "FRAME_WITHOUT_MARKERS"
 
 
-def _pig_arm(n: int = 40) -> c.MarkerTrajectory:
-    """Shoulder-rooted Plug-in-Gait arm: CLAV->RUPA->RELB->RWRA rigid segments."""
-    clav = np.array([0.0, 0.0, 1.4])
-    rupa = clav + np.array([0.18, 0.0, 0.0])
-    frames = []
-    for i in range(n):
-        u = i / max(n - 1, 1)
-        r1 = _rot(-1.0 + 2.0 * u) @ _rot(0.4 * u, False)
-        r2 = r1 @ _rot(0.6 * u) @ _rot(-0.5 * u, False)
-        relb = rupa + r1 @ np.array([0.30, 0.0, 0.0])
-        rwra = relb + r2 @ np.array([0.27, 0.0, 0.0])
-        pts = {"CLAV": clav, "RUPA": rupa, "RELB": relb, "RWRA": rwra}
-        mk = {
-            k: c.Marker(name=k, x=float(v[0]), y=float(v[1]), z=float(v[2]))
-            for k, v in pts.items()
-        }
-        frames.append(c.MarkerFrame(timestamp=i / 60.0, markers=mk))
-    cal = c.Calibration(id="c", source_fps=60.0, unit_system="meters")
-    return c.MarkerTrajectory(id="pig", frames=frames, calibration=cal)
-
-
-def test_plug_in_gait_arm_fits_shoulder_rooted_chain() -> None:
-    """Blocking #1: CLAV-RELB is not rigid; the chain must root at RUPA."""
-    t = _pig_arm()
-    b = build_inferred_rig(t, schema_id="plug_in_gait_arm")
-    assert b.status == "ok"
-    assert b.rig is not None and b.rig.joints["right_elbow"].parent == "right_shoulder"
-    f = fit_marker_trajectory(b, t)
-    assert f.status == "ok" and f.max_marker_error <= 0.02
-    assert verify_inferred_rig_fit(b, f, t).passed
-
-
-def test_unobserved_segment_is_refused_not_nominal() -> None:
-    """Blocking #2: elbow/club never co-visible must not take nominal length."""
-    base = _swing(n=40)
-    frames = []
-    for i, fr in enumerate(base.frames):
-        keep = (
-            ("shoulder_root", "elbow_joint")
-            if i % 2 == 0
-            else (
-                "shoulder_root",
-                "club_tip",
-            )
+@pytest.mark.parametrize("schema_id", [None, "plug_in_gait_arm"])
+def test_plug_in_gait_arm_is_not_advertised_or_inferred(schema_id: str | None) -> None:
+    t = _swing(n=10)
+    names = dict(
+        zip(
+            ("shoulder_root", "elbow_joint", "club_tip"),
+            ("CLAV", "RELB", "RWRA"),
+            strict=True,
         )
-        mk = {k: m for k, m in fr.markers.items() if k in keep}
-        frames.append(fr.model_copy(update={"markers": mk}))
-    t = base.model_copy(update={"frames": frames})
-    b = build_inferred_rig(t, schema_id="two_segment_swing")
-    assert b.status == "failed" and b.error_code == "SEGMENT_NOT_OBSERVED"
-
-
-def test_wrong_trajectory_exceeds_tolerance_and_verifier_recomputes() -> None:
-    """Blocking #3: fit and verifier must refuse an honestly reported bad fit."""
-    t = _swing(n=40)
-    b = build_inferred_rig(_swing(n=40), schema_id="two_segment_swing")
-    frames = []
-    for fr in t.frames:
-        mk = dict(fr.markers)
-        tip = mk["club_tip"]
-        mk["club_tip"] = tip.model_copy(update={"x": tip.x + 0.5})
-        frames.append(fr.model_copy(update={"markers": mk}))
-    bad = t.model_copy(update={"frames": frames})
-    f = fit_marker_trajectory(b, bad)
-    assert f.status == "failed" and f.error_code == "TRACKING_TOLERANCE_EXCEEDED"
-    v = verify_inferred_rig_fit(b, f, bad)
-    assert not v.passed and "recomputed_error_exceeds_tolerance" in v.reasons
-
-
-def test_ambiguous_marker_set_is_refused() -> None:
-    """Blocking #3: markers matching two schemas must not pick the first."""
-    swing = _swing(n=10)
-    pig = _pig_arm(n=10)
+    )
     frames = [
-        s.model_copy(update={"markers": s.markers | p.markers})
-        for s, p in zip(swing.frames, pig.frames, strict=True)
+        f.model_copy(
+            update={
+                "markers": {
+                    names[k]: m.model_copy(update={"name": names[k]})
+                    for k, m in f.markers.items()
+                }
+            }
+        )
+        for f in t.frames
     ]
-    t = swing.model_copy(update={"frames": frames})
-    b = build_inferred_rig(t)
-    assert b.error_code == "UNMATCHED_MARKER_SCHEMA"
+    result = build_inferred_rig(
+        t.model_copy(update={"frames": frames}), schema_id=schema_id
+    )
+    assert result.status == "failed" and result.rig is None
+    assert result.error_code == "UNMATCHED_MARKER_SCHEMA"
+    assert "plug_in_gait_arm" not in result.available_models
+
+
+@pytest.mark.parametrize("occluded", [False, True])
+def test_segment_without_simultaneous_marker_observations_is_refused(
+    occluded: bool,
+) -> None:
+    t = _swing(n=10)
+    frames = []
+    for i, frame in enumerate(t.frames):
+        markers = dict(frame.markers)
+        hidden = "elbow_joint" if i % 2 else "club_tip"
+        if occluded:
+            markers[hidden] = markers[hidden].model_copy(update={"occluded": True})
+        else:
+            del markers[hidden]
+        frames.append(frame.model_copy(update={"markers": markers}))
+    result = build_inferred_rig(t.model_copy(update={"frames": frames}))
+    assert result.status == "failed" and result.rig is None
+    assert result.error_code == "SEGMENT_NOT_OBSERVED"
+    assert not result.segment_lengths and not result.scale_factors
+
+
+def _wrong_observations(t: c.MarkerTrajectory) -> c.MarkerTrajectory:
+    frames = list(t.frames)
+    markers = dict(frames[0].markers)
+    tip = markers["club_tip"]
+    markers["club_tip"] = tip.model_copy(update={"z": tip.z + 2.0})
+    frames[0] = frames[0].model_copy(update={"markers": markers})
+    return t.model_copy(update={"frames": frames})
+
+
+def test_wrong_trajectory_exceeds_tracking_tolerance() -> None:
+    t = _swing(n=10)
+    result = fit_marker_trajectory(build_inferred_rig(t), _wrong_observations(t))
+    assert result.status == "failed"
+    assert result.error_code == "TRACKING_TOLERANCE_EXCEEDED"
+    assert result.max_marker_error > 0.02
+
+
+def test_verifier_rejects_wrong_trajectory_with_honest_error_metrics() -> None:
+    t = _swing(n=10)
+    rig = build_inferred_rig(t)
+    wrong = _wrong_observations(t)
+    fit = fit_marker_trajectory(rig, wrong)
+    verdict = verify_inferred_rig_fit(rig, dataclasses.replace(fit, status="ok"), wrong)
+    assert verdict.recomputed_max_error == pytest.approx(fit.max_marker_error)
+    assert verdict.recomputed_rmse_error == pytest.approx(fit.rmse_marker_error)
+    assert not verdict.passed
+    assert verdict.reasons == ("recomputed_error_exceeds_tolerance",)
+
+
+def test_ambiguous_marker_schemas_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = BODY_MODEL_REGISTRY["two_segment_swing"]
+    monkeypatch.setitem(
+        BODY_MODEL_REGISTRY,
+        "duplicate_swing",
+        dataclasses.replace(spec, schema_id="duplicate_swing"),
+    )
+    result = build_inferred_rig(_swing(n=10))
+    assert result.status == "failed" and result.rig is None
+    assert result.error_code == "UNMATCHED_MARKER_SCHEMA"
+
+
+def test_verifier_checks_segment_length_drift(monkeypatch: pytest.MonkeyPatch) -> None:
+    t = _swing(n=10)
+    rig = build_inferred_rig(t)
+    fit = fit_marker_trajectory(rig, t)
+    monkeypatch.setattr(
+        body_models,
+        "_fk_errors",
+        lambda *_: (fit.max_marker_error, fit.rmse_marker_error, 0.01),
+    )
+    verdict = verify_inferred_rig_fit(rig, fit, t)
+    assert not verdict.passed
+    assert verdict.reasons == ("segment_length_drift_exceeded",)
