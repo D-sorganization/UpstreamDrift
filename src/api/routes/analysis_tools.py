@@ -65,11 +65,12 @@ class DriftControlRatioRequest(BaseModel):
 class ContractionEstimateRequest(BaseModel):
     """Request body for deterministic contraction-rate estimation."""
 
+    # The upper limits hold one request to 200,000 flow evaluations.
     decay_rate: float = Field(default=1.0, gt=0.0)
-    dimension: int = Field(default=3, gt=0)
+    dimension: int = Field(default=3, gt=0, le=64)
     horizon: float = Field(default=1.0, gt=0.0)
-    n_steps: int = Field(default=100, ge=2)
-    n_trials: int = Field(default=16, gt=0)
+    n_steps: int = Field(default=100, ge=2, le=2000)
+    n_trials: int = Field(default=16, gt=0, le=100)
     perturbation_scale: float = Field(default=1e-3, gt=0.0)
 
 
@@ -155,7 +156,7 @@ def _collect_metrics(engine_manager: EngineManager) -> dict[str, Any]:
 
     metrics: dict[str, Any] = {}
 
-    sim_time = getattr(engine, "time", 0.0)
+    sim_time = engine.get_time()
     metrics["sim_time"] = sim_time
 
     try:
@@ -238,9 +239,8 @@ async def estimate_contraction_rate(
             horizon=request.horizon,
             n_steps=request.n_steps,
         )
-        result = verifier.verify(
-            n_trials=request.n_trials,
-            perturbation_scale=request.perturbation_scale,
+        result = await anyio.to_thread.run_sync(
+            verifier.verify, request.n_trials, request.perturbation_scale
         )
         return {
             "estimated_rate": float(result.estimated_rate),
@@ -484,7 +484,7 @@ async def get_analysis_statistics(
             _compute_statistics, snapshots, total - len(snapshots), since, limit
         )
         return AnalysisStatisticsResponse(
-            sim_time=getattr(engine, "time", 0.0),
+            sim_time=engine.get_time(),
             sample_count=len(snapshots),
             metrics=summaries,
             time_series=time_series,

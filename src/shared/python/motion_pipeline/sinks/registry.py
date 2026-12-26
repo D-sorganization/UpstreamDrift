@@ -7,6 +7,7 @@ from typing import Any
 
 from .base import MocapSinkAdapter, SinkWriteResult, UnsupportedSinkFormatError
 from .mvnx_sink import MVNXSinkAdapter
+from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .trc_sink import TRCSinkAdapter
 
@@ -72,5 +73,6 @@ def write_any(
 
 
 register_sink(MVNXSinkAdapter)
+register_sink(OpenSimSTOMOTSinkAdapter)
 register_sink(QTMTSVSinkAdapter)
 register_sink(TRCSinkAdapter)
