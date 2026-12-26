@@ -1,61 +1,113 @@
 """Headless versioned tool contract for Grip Wrench Plots (Refs #17252).
 
 Defines ``grip_wrench_plots_contract()`` without importing PyQt6 or
-``src.api``. All categorical enums come directly from
-``src.shared.python.loop_nullspace.sensitivity_options.option_catalogue``.
+``src.api``.
+
+Contract scope:
+- ``H-NOISE-SIGNAL-DEPENDENT`` is intentionally omitted because this flat
+  contract does not expose ``signal_gain`` / ``signal_bounds``.
+- ``pink`` spectrum is intentionally omitted because this contract does not
+  expose ``band_hz`` (two-element bandpass tuple).
+- Bandwidth rule: ``ornstein_uhlenbeck`` (when ``persistent=False``) requires
+  ``bandwidth_hz > 0``; ``white`` and ``persistent=True`` require
+  ``bandwidth_hz is None``.
+- Desktop engine and ``strategy_set`` selectors are omitted here; defaults
+  delegate to the full backend strategy catalogue.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.shared.python.loop_nullspace.sensitivity_options import option_catalogue
-from src.shared.python.tool_contract import ResultHint, ToolContract, UiHints
+from src.shared.python.tool_contract import (
+    FieldHint,
+    GroupHint,
+    ResultHint,
+    ToolContract,
+    UiHints,
+)
+from src.tools.grip_wrench_plots.variability_request import parse_channels
 
 TOOL_ID = "grip_wrench_plots"
 TOOL_TITLE = "Grip Wrench Plots"
+ControlName = Literal["number", "slider", "select", "toggle", "text", "file", "vector3"]
 ResultViewer = Literal[
     "dispersion_chart", "kinematics_3d", "report_preview", "download"
 ]
 
+_EXCLUDED_MECHANISMS = frozenset({"H-NOISE-SIGNAL-DEPENDENT"})
+_EXCLUDED_SPECTRA = frozenset({"pink"})
+_DEFAULT_MECHANISM = "H-GEOMETRIC-PRELOAD"
 
-def _first_id(key: str) -> str:
-    """Return the first canonical option id from ``option_catalogue()[key]``."""
-    return str(option_catalogue()[key][0]["id"])
+
+def _allowed_ids(key: str, *, exclude: frozenset[str] = frozenset()) -> list[str]:
+    """Return catalogue ids for *key*, excluding unsupported entries."""
+    return [
+        str(entry["id"])
+        for entry in option_catalogue()[key]
+        if str(entry["id"]) not in exclude
+    ]
 
 
 class GripWrenchPlotsToolInputs(BaseModel):
     """Flat, JSON-Schema-ready inputs for grip-wrench sensitivity plotting."""
 
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     disturbance_name: str = Field(
         default="shoulder_noise", min_length=1, max_length=128
     )
-    stage: str = Field(default_factory=lambda: _first_id("stages"), min_length=1)
-    spectrum: str = Field(default_factory=lambda: _first_id("spectra"), min_length=1)
+    stage: str = Field(default_factory=lambda: _allowed_ids("stages")[0], min_length=1)
+    spectrum: str = Field(default="white", min_length=1)
     persistent: bool = False
     units: str = Field(default="N*m", min_length=1, max_length=32)
     channels: str = Field(default="shoulder=0.004", min_length=1, max_length=512)
     bandwidth_hz: float | None = Field(default=None, gt=0.0)
-    mechanism: str = Field(
-        default_factory=lambda: _first_id("mechanisms"), min_length=1
+    mechanism: str = Field(default=_DEFAULT_MECHANISM, min_length=1)
+    outcome: str = Field(
+        default_factory=lambda: _allowed_ids("outcomes")[0], min_length=1
     )
-    outcome: str = Field(default_factory=lambda: _first_id("outcomes"), min_length=1)
+
+    @field_validator("channels")
+    @classmethod
+    def _validate_channels(cls, value: str) -> str:
+        """Delegate channel syntax and finiteness checks to ``parse_channels``."""
+        parse_channels(value)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_bandwidth_rule(self) -> GripWrenchPlotsToolInputs:
+        """Mirror ``DisturbanceSpec`` bandwidth rules for white/OU/persistent."""
+        if self.persistent:
+            if self.bandwidth_hz is not None:
+                raise ValueError("persistent disturbances must omit bandwidth_hz")
+            return self
+        if self.spectrum == "ornstein_uhlenbeck" and self.bandwidth_hz is None:
+            raise ValueError("ornstein_uhlenbeck spectrum requires bandwidth_hz > 0")
+        if self.spectrum == "white" and self.bandwidth_hz is not None:
+            raise ValueError("white spectrum must not specify bandwidth_hz")
+        return self
 
 
-_GROUPS = (
+_GROUPS: tuple[tuple[str, str], ...] = (
     ("disturbance", "Disturbance Declaration"),
     ("analysis", "Sensitivity Analysis"),
 )
 
 # (field, control, group, unit, help) in page order.
-_FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
+_FIELDS: tuple[tuple[str, ControlName, str, str | None, str], ...] = (
     ("disturbance_name", "text", "disturbance", None, "Label for the disturbance."),
     ("stage", "select", "disturbance", None, "Torque/state injection stage."),
-    ("spectrum", "select", "disturbance", None, "Disturbance noise spectrum."),
+    (
+        "spectrum",
+        "select",
+        "disturbance",
+        None,
+        "Disturbance noise spectrum (white or ornstein_uhlenbeck).",
+    ),
     (
         "persistent",
         "toggle",
@@ -76,7 +128,7 @@ _FIELDS: tuple[tuple[str, str, str, str | None, str], ...] = (
         "number",
         "disturbance",
         "Hz",
-        "Optional finite positive bandwidth cutoff.",
+        "Required (> 0) for ornstein_uhlenbeck; omitted for white or persistent.",
     ),
     ("mechanism", "select", "analysis", None, "Nullspace sensitivity mechanism id."),
     ("outcome", "select", "analysis", None, "Target swing outcome id."),
@@ -100,40 +152,36 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 
 def _input_schema() -> dict[str, Any]:
-    """Build JSON Schema with live enums from ``option_catalogue()``."""
-    cat = option_catalogue()
+    """Build strict JSON Schema with runnable enums from ``option_catalogue()``."""
     schema = GripWrenchPlotsToolInputs.model_json_schema()
+    schema["additionalProperties"] = False
     properties = schema["properties"]
-    for field_name, cat_key in (
-        ("stage", "stages"),
-        ("spectrum", "spectra"),
-        ("mechanism", "mechanisms"),
-        ("outcome", "outcomes"),
-    ):
-        ids = [str(entry["id"]) for entry in cat[cat_key]]
+    enum_map = (
+        ("stage", _allowed_ids("stages")),
+        ("spectrum", _allowed_ids("spectra", exclude=_EXCLUDED_SPECTRA)),
+        ("mechanism", _allowed_ids("mechanisms", exclude=_EXCLUDED_MECHANISMS)),
+        ("outcome", _allowed_ids("outcomes")),
+    )
+    for field_name, ids in enum_map:
         properties[field_name]["enum"] = ids
-        properties[field_name]["default"] = ids[0]
+        properties[field_name]["default"] = (
+            _DEFAULT_MECHANISM if field_name == "mechanism" else ids[0]
+        )
     return schema
 
 
-def _ui_hints() -> UiHints:
-    """Build ordered UI hints for the Grip Wrench Plots groups and fields."""
-    fields: dict[str, dict[str, Any]] = {}
-    group_orders: dict[str, int] = {}
-    for name, control, group, unit, help_text in _FIELDS:
-        order = group_orders.get(group, 0)
-        group_orders[group] = order + 1
-        entry: dict[str, Any] = {
-            "control": control,
-            "group": group,
-            "order": order,
-            "help": help_text,
-        }
-        if unit is not None:
-            entry["unit"] = unit
-        fields[name] = entry
-    groups = [{"id": gid, "title": title} for gid, title in _GROUPS]
-    return UiHints.model_validate({"groups": groups, "fields": fields})
+def _build_hints() -> UiHints:
+    """Build typed ``UiHints`` with per-group page ordering."""
+    grouped = {gid: [f for f in _FIELDS if f[2] == gid] for gid, _ in _GROUPS}
+    hints = {
+        name: FieldHint(control=ctrl, group=grp, order=idx, unit=unit, help=text)
+        for gid, items in grouped.items()
+        for idx, (name, ctrl, grp, unit, text) in enumerate(items)
+    }
+    return UiHints(
+        groups=tuple(GroupHint(id=gid, title=title) for gid, title in _GROUPS),
+        fields=hints,
+    )
 
 
 def grip_wrench_plots_contract() -> ToolContract:
@@ -143,7 +191,7 @@ def grip_wrench_plots_contract() -> ToolContract:
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
         input_schema=_input_schema(),
-        ui_hints=_ui_hints(),
+        ui_hints=_build_hints(),
         results=tuple(
             ResultHint(kind=kind, media_type=media, viewer=viewer, title=title)
             for kind, media, viewer, title in _RESULTS
@@ -152,8 +200,10 @@ def grip_wrench_plots_contract() -> ToolContract:
 
 
 __all__ = [
-    "GripWrenchPlotsToolInputs",
     "TOOL_ID",
     "TOOL_TITLE",
+    "ControlName",
+    "GripWrenchPlotsToolInputs",
+    "ResultViewer",
     "grip_wrench_plots_contract",
 ]
