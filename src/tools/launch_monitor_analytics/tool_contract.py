@@ -153,18 +153,8 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 )
 
 
-def _input_schema() -> dict[str, Any]:
-    """Build strict JSON Schema with canonical metric enums and predictor rules."""
-    schema = build_strict_input_schema(
-        LaunchMonitorAnalyticsToolInputs,
-        defaults=LaunchMonitorAnalyticsToolInputs(),
-        enums={
-            "outcome": _METRIC_NAMES,
-            "analysis_mode": get_args(AnalysisMode),
-            "correlation_method": get_args(CorrelationMethod),
-            "missing_policy": get_args(MissingPolicy),
-        },
-    )
+def _with_predictor_rules(schema: dict[str, Any]) -> dict[str, Any]:
+    """Limit the predictors to a non-empty choice of known metrics."""
     predictors = schema["properties"]["predictors"]
     predictors["minItems"] = 1
     predictors["uniqueItems"] = True
@@ -178,7 +168,18 @@ def launch_monitor_analytics_contract() -> ToolContract:
         schema_version=1,
         tool_id=TOOL_ID,
         title=TOOL_TITLE,
-        input_schema=_input_schema(),
+        input_schema=_with_predictor_rules(
+            build_strict_input_schema(
+                LaunchMonitorAnalyticsToolInputs,
+                defaults=LaunchMonitorAnalyticsToolInputs(),
+                enums={
+                    "outcome": _METRIC_NAMES,
+                    "analysis_mode": get_args(AnalysisMode),
+                    "correlation_method": get_args(CorrelationMethod),
+                    "missing_policy": get_args(MissingPolicy),
+                },
+            )
+        ),
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
