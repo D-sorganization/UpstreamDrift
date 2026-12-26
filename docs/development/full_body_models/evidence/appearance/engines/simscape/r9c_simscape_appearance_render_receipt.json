@@ -22,7 +22,8 @@
       "mujoco_still": "docs/development/full_body_models/evidence/appearance/shared_appearance_spec/r8_driver_face_on_address.png",
       "mujoco_sha256": "3fb01da43abf81821704c903c87dc274d28c705ada19d148bd14931c01e5f5de",
       "comparison_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_vs_mujoco_face_on_address.png",
-      "comparison_sha256": "454775b01d736770085950a7a91155f71e05f304180f19173521ca4a9a597563"
+      "comparison_sha256": "ada5aed725ed60aabd1f8dc4e18b31a63de4cf697ba4918e81c68c27ced29075",
+      "mujoco_label": "MuJoCo (R8 still, 2026-10-16 colours, not the current spec)"
     },
     {
       "view": "down_the_line",
@@ -33,7 +34,8 @@
       "mujoco_still": "docs/development/full_body_models/evidence/appearance/shared_appearance_spec/r8_driver_down_the_line_address.png",
       "mujoco_sha256": "23c07ac653ee7e6ceb80882135be1950b5aba4c6c80eaef7c1ee159d1341c786",
       "comparison_still": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_driver_simscape_vs_mujoco_down_the_line_address.png",
-      "comparison_sha256": "7a254b663ea86e8472109ed36e31a2b7563925bd5d35195554152e0de9da5cef"
+      "comparison_sha256": "84ece9fd4af275b9eb4ed7b1c7e3a389630edc867eddf4565bb7cff8b55a1e87",
+      "mujoco_label": "MuJoCo (R8 still, 2026-10-16 colours, not the current spec)"
     }
   ]
 }
