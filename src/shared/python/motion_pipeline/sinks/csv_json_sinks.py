@@ -130,7 +130,7 @@ class CSVSinkAdapter(MocapSinkAdapter):
             writer.writerow(header)
             for idx, frame in enumerate(traj.frames, start=1):
                 frame_no = frame.frame_index if frame.frame_index is not None else idx
-                row: list[str | int] = [frame_no, f"{frame.timestamp:.9g}"]
+                row: list[str | int] = [frame_no, repr(float(frame.timestamp))]
                 for name in marker_names:
                     marker = frame.markers.get(name)
                     if marker is None or marker.occluded:
@@ -138,9 +138,9 @@ class CSVSinkAdapter(MocapSinkAdapter):
                     else:
                         row.extend(
                             (
-                                f"{marker.x:.9g}",
-                                f"{marker.y:.9g}",
-                                f"{marker.z:.9g}",
+                                repr(float(marker.x)),
+                                repr(float(marker.y)),
+                                repr(float(marker.z)),
                             )
                         )
                 writer.writerow(row)
