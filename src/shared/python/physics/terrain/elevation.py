@@ -17,9 +17,19 @@ def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int
     """Return the ``(rows, columns)`` of an elevation grid.
 
     Raises:
-        ValueError: If a size is not positive, or the grid would hold more than
-            ``MAX_ELEVATION_SAMPLES`` samples.
+        TypeError: If a size is not a real number (booleans included).
+        ValueError: If a size is not finite or positive, or the grid would
+            hold more than ``MAX_ELEVATION_SAMPLES`` samples.
     """
+    for name, size in (
+        ("width", width),
+        ("length", length),
+        ("resolution", resolution),
+    ):
+        if isinstance(size, bool) or not isinstance(size, int | float):
+            raise TypeError(f"{name} must be a real number, got {type(size).__name__}")
+        if not math.isfinite(size):
+            raise ValueError(f"{name} must be finite, got {size!r}")
     if width <= 0 or length <= 0:
         raise ValueError("Width and length must be positive")
     if resolution <= 0:

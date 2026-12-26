@@ -57,6 +57,43 @@ def test_a_grid_at_the_cap_is_built(grid, monkeypatch: pytest.MonkeyPatch) -> No
         grid.flat(10.0, 21.0, 1.0)
 
 
+@pytest.mark.parametrize("grid", MAPS)
+@pytest.mark.parametrize(
+    ("width", "length", "resolution"),
+    [
+        (True, 10.0, 1.0),
+        (10.0, True, 1.0),
+        (10.0, 10.0, True),
+        ("10", 10.0, 1.0),
+        (10.0, 10.0, "1"),
+    ],
+)
+def test_a_non_numeric_grid_size_is_refused(grid, width, length, resolution) -> None:
+    with pytest.raises(TypeError):
+        grid.flat(width, length, resolution)
+    with pytest.raises(TypeError):
+        grid.sloped(width, length, resolution, 1.0, 0.0)
+
+
+@pytest.mark.parametrize("grid", MAPS)
+@pytest.mark.parametrize(
+    ("width", "length", "resolution"),
+    [
+        (float("nan"), 10.0, 1.0),
+        (float("inf"), 10.0, 1.0),
+        (10.0, float("nan"), 1.0),
+        (10.0, float("inf"), 1.0),
+        (10.0, 10.0, float("nan")),
+        (10.0, 10.0, float("inf")),
+    ],
+)
+def test_a_non_finite_grid_size_is_refused(grid, width, length, resolution) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        grid.flat(width, length, resolution)
+    with pytest.raises(ValueError, match="finite"):
+        grid.sloped(width, length, resolution, 1.0, 0.0)
+
+
 def test_only_the_putting_green_is_too_fine_for_the_desktop_maximum() -> None:
     """The desktop tool offers up to 1000 m by 2000 m for every preset."""
     refused = []
