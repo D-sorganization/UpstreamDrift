@@ -16,7 +16,7 @@ read-only copies of the Tools repository.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -33,6 +33,80 @@ LEGACY_CONTEXT_KEYS: frozenset[str] = frozenset(
 )
 
 _DEFAULT_MAX_EVENTS = 50
+_MAX_HOST_CONTEXT_FIELD_LEN = 256
+_HOST_CONTEXT_FIELDS: frozenset[str] = frozenset(
+    {"active_tile_id", "selected_run_id", "current_pose_ref"}
+)
+
+
+class ChatHostContext(BaseModel):
+    """Typed host-surface context forwarded by the web chat client (#17307).
+
+    Optional fields stay ``None`` when unknown rather than being fabricated.
+    """
+
+    active_tile_id: str | None = None
+    selected_run_id: str | None = None
+    current_pose_ref: str | None = None
+
+    def to_compact_dict(self) -> dict[str, str]:
+        """Return only populated fields as a plain string dictionary."""
+        result: dict[str, str] = {}
+        for field_name in ("active_tile_id", "selected_run_id", "current_pose_ref"):
+            val = getattr(self, field_name)
+            if val is not None:
+                result[field_name] = val
+        return result
+
+
+def parse_host_context(raw: Any) -> ChatHostContext | None:
+    """Validate and normalize an untrusted ``host_context`` payload (#17307).
+
+    Preconditions (DbC):
+        - ``raw`` is ``None`` or a :class:`Mapping` containing only keys in
+          ``_HOST_CONTEXT_FIELDS``.
+        - Every non-``None`` field value is a ``str`` (never ``bool``, ``int``,
+          ``float``/``NaN``/``inf``, or container) within length bounds.
+
+    Returns:
+        A :class:`ChatHostContext` with non-empty trimmed fields, or ``None``
+        when ``raw`` is ``None`` or has no populated fields.
+
+    Raises:
+        ValueError: If ``raw`` violates the typed host-context contract.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError("host_context must be an object mapping")
+
+    unknown = sorted(set(raw.keys()) - _HOST_CONTEXT_FIELDS)
+    if unknown:
+        raise ValueError(
+            f"host_context contains unsupported keys: {', '.join(map(str, unknown))}"
+        )
+
+    cleaned: dict[str, str] = {}
+    for key in ("active_tile_id", "selected_run_id", "current_pose_ref"):
+        val = raw.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            raise ValueError(f"host_context.{key} must be a string")
+        stripped = val.strip()
+        if not stripped:
+            continue
+        if len(stripped) > _MAX_HOST_CONTEXT_FIELD_LEN:
+            raise ValueError(
+                f"host_context.{key} exceeds {_MAX_HOST_CONTEXT_FIELD_LEN} characters"
+            )
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError(f"host_context.{key} contains control characters")
+        cleaned[key] = stripped
+
+    if not cleaned:
+        return None
+    return ChatHostContext(**cleaned)
 
 
 class SimulationRunContext(BaseModel):

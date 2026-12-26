@@ -104,7 +104,7 @@ def _tie_panel(
     across = (widths[:, None] * np.linspace(-0.5, 0.5, _COLS)[None, :]).ravel()
     flat = np.column_stack([across, np.repeat(rows_z, _COLS)])
     foot = np.column_stack([_front(shirt, flat), flat])
-    faces = Delaunay(flat).simplices.astype(np.int64)
+    faces: Faces = Delaunay(flat).simplices.astype(np.int64)
     normal = vertex_normals(foot, faces)
     if float(normal[:, 0].mean()) < 0.0:
         faces, normal = faces[:, ::-1], -normal
@@ -115,10 +115,10 @@ def _tie_panel(
 def shirt_tie(shirt: Layer, settings: TieSettings) -> dict[str, Trim]:
     """Return ``tie`` and ``tie_knot`` trims bound to ``shirt`` front sternum."""
     s, h, kw = settings.start_m, settings.knot_height_m, settings.knot_width_m
-    knot_d = np.linspace(s, s + h, _KNOT_ROWS)
-    blade_d = np.linspace(s + 0.85 * h, s + settings.length_m, _ROWS)
-    knot_w = kw * (1.0 - 0.5 * np.linspace(0.0, 1.0, _KNOT_ROWS))
-    t, w = np.linspace(0.0, 1.0, _ROWS), settings.width_m
+    knot_d = np.linspace(s, s + h, _KNOT_ROWS, dtype=np.float64)
+    blade_d = np.linspace(s + 0.85 * h, s + settings.length_m, _ROWS, dtype=np.float64)
+    knot_w = kw * (1.0 - 0.5 * np.linspace(0.0, 1.0, _KNOT_ROWS, dtype=np.float64))
+    t, w = np.linspace(0.0, 1.0, _ROWS, dtype=np.float64), settings.width_m
     blade_w = np.where(
         t <= 0.86,
         0.42 * kw + (w - 0.42 * kw) * (t / 0.86),

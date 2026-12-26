@@ -90,9 +90,16 @@ def _check(condition: bool, message: str) -> None:
         raise ComparisonTableContractError("pre-condition", message)
 
 
+def _is_numpy_bool(raw: Any) -> bool:
+    # ``numpy.bool_`` is neither a Python ``bool`` nor a ``float``, so
+    # ``float(raw)`` would silently coerce it to 0.0/1.0.
+    raw_type = type(raw)
+    return raw_type.__name__ in ("bool", "bool_") and raw_type.__module__ == "numpy"
+
+
 def _finite(raw: Any, name: str) -> float:
     _check(
-        not isinstance(raw, (bool, str, bytes, complex)),
+        not isinstance(raw, (bool, str, bytes, complex)) and not _is_numpy_bool(raw),
         f"{name} must be a real number",
     )
     try:
@@ -390,7 +397,17 @@ def write_table_csv(table: ComparisonTable, path: str | Path) -> Path:
     return out
 
 
-def _same_row(recorded: TableRow, expected: TableRow) -> str:
+def _close_recorded(recorded: Any, expected: float) -> bool:
+    try:
+        value = _finite(recorded, "recorded")
+    except ComparisonTableContractError:
+        return False
+    return _close(value, expected)
+
+
+def _same_row(recorded: Any, expected: TableRow) -> str:
+    if not isinstance(recorded, TableRow):
+        return "type"
     if recorded.observable != expected.observable:
         return "observable"
     if (recorded.level, recorded.quantity) != (expected.level, expected.quantity):
@@ -401,12 +418,12 @@ def _same_row(recorded: TableRow, expected: TableRow) -> str:
     if recorded.differing_factors != expected.differing_factors:
         return "differing_factors"
     for name in ("baseline_peak", "variant_peak", "delta"):
-        if not _close(getattr(recorded, name), getattr(expected, name)):
+        if not _close_recorded(getattr(recorded, name), getattr(expected, name)):
             return name
     if (recorded.ratio is None) != (expected.ratio is None):
         return "ratio"
     left, right = recorded.ratio, expected.ratio
-    if left is not None and right is not None and not _close(left, right):
+    if left is not None and right is not None and not _close_recorded(left, right):
         return "ratio"
     return ""
 
@@ -427,6 +444,8 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
             f"report must be a CrossModelReport, got {type(report).__name__}"
         )
     expected = build_comparison_table(report)
+    if not isinstance(table.rows, tuple):
+        raise ComparisonTableIntegrityError("rows must be a tuple")
     if len(table.rows) != len(expected.rows):
         raise ComparisonTableIntegrityError(
             f"row count {len(table.rows)} != recomputed {len(expected.rows)}"
@@ -445,8 +464,8 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
         raise ComparisonTableIntegrityError("arm statuses do not recompute")
     if table.note != expected.note:
         raise ComparisonTableIntegrityError("note does not recompute")
-    if (table.scientific_status, table.is_acceptance) != (
-        expected.scientific_status,
-        expected.is_acceptance,
+    if (
+        table.scientific_status != expected.scientific_status
+        or table.is_acceptance is not expected.is_acceptance
     ):
         raise ComparisonTableIntegrityError("scientific status does not recompute")
