@@ -36,9 +36,11 @@ class BodyModelSpec:
     max_scale: float = 2.5
 
     def required_markers(self) -> frozenset[str]:
+        """Return required marker names for this schema."""
         return frozenset(row[3] for row in self.segments)
 
     def marker_for(self, seg_id: str) -> str:
+        """Return the primary marker name attached to ``seg_id``."""
         return next(row[3] for row in self.segments if row[0] == seg_id)
 
 
